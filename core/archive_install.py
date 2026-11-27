@@ -1126,8 +1126,9 @@ def extract_zip(
     traversal entries and ArchiveInstallError for corrupt or encrypted archives.
 
     Each file's mode is set as it is created rather than with a later chmod.
-    With `exec_bits`, the apply_execute_bits() rule is applied from the bytes
-    being written, so no second pass has to reopen every file. `workers` > 1
+    With `exec_bits`, the apply_execute_bits() rule (execute bits and owner
+    write) is applied from the bytes being written, so no second pass has to
+    reopen every file. `workers` > 1
     inflates and writes files concurrently, which uses spare cores locally and
     hides per-file latency on network filesystems.
     """
@@ -1216,7 +1217,9 @@ def extract_zip(
                             current = stat.S_IMODE(os.fstat(fd).st_mode)
                             wanted = mode or current
                             if exec_bits:
-                                wanted = _exec_mode(target, head, wanted)
+                                # Owner write too: games write saves and
+                                # configs into their own folder.
+                                wanted = _exec_mode(target, head, wanted) | stat.S_IWUSR
                             if wanted != current:
                                 try:
                                     _fchmod(fd, wanted)
@@ -2054,10 +2057,13 @@ def extract_with_tool(
 
 
 def apply_execute_bits(root: str) -> int:
-    """Linux execute-bit pass: .sh/.x86/.x86_64 or ELF files gain +x.
+    """Linux permission pass: .sh/.x86/.x86_64 or ELF files gain +x, and
+    every file gains owner write.
 
     Returns the number of files made executable. Uses `is_elf` so zips made
-    on Windows (no mode data) still launch.
+    on Windows (no mode data) still launch. Owner write is added because
+    archives can store read-only files, and games write saves and configs
+    into their own folder.
     """
     if _is_windows():
         return 0
@@ -2070,29 +2076,33 @@ def apply_execute_bits(root: str) -> int:
             try:
                 if os.path.islink(path):
                     continue
-                mode = os.stat(path).st_mode
+                st_mode = os.stat(path).st_mode
                 # FIFOs/sockets/devices would block is_elf on open; only
                 # regular files can be launchers.
-                if not stat.S_ISREG(mode):
+                if not stat.S_ISREG(st_mode):
                     continue
+                mode = stat.S_IMODE(st_mode)
             except OSError:
                 continue
-            if mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+            new_mode = mode | stat.S_IWUSR
+            made_exec = False
+            if not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
+                lower = name.lower()
+                if lower.endswith((".sh", ".x86", ".x86_64")) or is_elf(path):
+                    new_mode |= stat.S_IXUSR
+                    if mode & stat.S_IRGRP:
+                        new_mode |= stat.S_IXGRP
+                    if mode & stat.S_IROTH:
+                        new_mode |= stat.S_IXOTH
+                    made_exec = True
+            if new_mode == mode:
                 continue
-            lower = name.lower()
-            needs_exec = lower.endswith((".sh", ".x86", ".x86_64")) or is_elf(path)
-            if not needs_exec:
-                continue
-            new_mode = mode | stat.S_IXUSR
-            if mode & stat.S_IRGRP:
-                new_mode |= stat.S_IXGRP
-            if mode & stat.S_IROTH:
-                new_mode |= stat.S_IXOTH
             try:
                 os.chmod(path, new_mode)
-                changed += 1
             except OSError:
                 continue
+            if made_exec:
+                changed += 1
     return changed
 
 

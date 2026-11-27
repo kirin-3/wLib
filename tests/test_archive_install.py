@@ -304,6 +304,38 @@ def test_execute_bits_for_sh_and_elf(tmp_path):
     assert changed >= 2
 
 
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_permission_pass_gives_read_only_files_owner_write(tmp_path):
+    import stat
+
+    save = tmp_path / "save.rpgsave"
+    save.write_text("{}")
+    save.chmod(0o444)
+    launcher = tmp_path / "Game.sh"
+    launcher.write_text("#!/bin/sh\n")
+    launcher.chmod(0o444)
+    changed = apply_execute_bits(str(tmp_path))
+    assert stat.S_IMODE(save.stat().st_mode) == 0o644
+    assert stat.S_IMODE(launcher.stat().st_mode) == 0o755
+    # Only files made executable are counted.
+    assert changed == 1
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_install_zip_gives_read_only_members_owner_write(tmp_path):
+    import stat
+
+    archive = tmp_path / "g.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        info = zipfile.ZipInfo("Game/www/save/config.rpgsave")
+        info.external_attr = (stat.S_IFREG | 0o444) << 16
+        zf.writestr(info, "{}")
+    out = tmp_path / "out"
+    _ = extract_zip(str(archive), str(out), exec_bits=True)
+    target = out / "Game/www/save/config.rpgsave"
+    assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
 def test_flatten_wrapper_vs_multi(tmp_path):
     single = tmp_path / "single"
     single.mkdir()
