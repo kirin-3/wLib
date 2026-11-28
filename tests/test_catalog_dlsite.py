@@ -18,6 +18,7 @@ from catalog_server.runner import run_source
 from catalog_server.sources.base import SourceContext
 from catalog_server.sources.dlsite import (
     DlsiteSource,
+    merge_details,
     parse_english_listing,
     parse_genre_list,
     parse_listing,
@@ -204,8 +205,12 @@ def test_genre_list_and_product_json_parsers():
     assert product_genres["058"] == "Totally Happy"
 
 
-def test_non_adult_works_are_dropped_and_circles_merged(tmp_path):
-    transport = _transport()
+@pytest.mark.parametrize("unrated_average", [None, 0])
+def test_non_adult_works_are_dropped_and_circles_merged(tmp_path, unrated_average):
+    details = fixture_json("dlsite_product_info.json")
+    details["VJ01006811"].update(rate_average_2dp=4.53, rate_count=120)
+    details["VJ01006817"].update(rate_average_2dp=unrated_average, rate_count=2)
+    transport = _transport(details=details)
     ctx, _ = make_context(tmp_path, transport)
     source = DlsiteSource()
     ctx.state.put("dlsite", "sweep_cursor", [1, 1])
@@ -218,16 +223,48 @@ def test_non_adult_works_are_dropped_and_circles_merged(tmp_path):
     assert stored[0][1] == "アニム" and stored[1][1] == "縁"
     assert {row[2] for row in stored} == {3}
     assert json.loads(stored[0][3])
+    assert json.loads(
+        rows(ctx.catalog, "SELECT genre_ids FROM dlsite_works ORDER BY product_id")[0][
+            0
+        ]
+    ) == ["080", "122", "138", "182", "171", "176"]
     assert stored[0][4].startswith("https://img.dlsite.jp/")
     assert (
         stored[0][5] == "https://www.dlsite.com/pro/work/=/product_id/VJ01006811.html"
     )
     # The all-ages work is remembered as skipped, not stored.
     assert ctx.state.skipped_dlsite(["VJ01006709"]) == {"VJ01006709"}
+    assert rows(
+        ctx.catalog,
+        "SELECT rating, rating_count FROM dlsite_works ORDER BY product_id",
+    ) == [(4.53, 120), (None, None)]
     info_requests = [
         request for request in transport.requests if "info/ajax" in request.url
     ]
+    assert len(info_requests) == 2
     assert "VJ01006811,VJ01006817,VJ01006709" in info_requests[0].url
+
+
+@pytest.mark.parametrize(
+    ("genre_ids", "expected"), [(["001", "002"], ["001", "002"]), (["001"], [])]
+)
+def test_genre_ids_follow_genre_names(tmp_path, genre_ids, expected):
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    listed = [
+        {
+            "product_id": "RJ123456",
+            "circle_id": "RG1",
+            "circle": "Studio",
+            "genres": ["Big Breasts", "Tentacle"],
+            "genre_ids": genre_ids,
+        },
+    ]
+    details = {"RJ123456": {"age_category": 3, "work_name": "A game"}}
+    works, _ = merge_details("maniax", listed, details)
+    ctx.catalog.upsert("dlsite_works", "product_id", works, ctx.now())
+    names, ids = rows(ctx.catalog, "SELECT genres, genre_ids FROM dlsite_works")[0]
+    assert json.loads(names) == ["Big Breasts", "Tentacle"]
+    assert json.loads(ids) == expected
 
 
 def test_sweep_walks_maniax_then_pro(tmp_path):

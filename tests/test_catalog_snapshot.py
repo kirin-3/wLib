@@ -5,11 +5,13 @@ import sqlite3
 
 from catalog_server.groups import rebuild_groups
 from catalog_server.snapshot import build_snapshot, snapshot_name
-from catalog_server.store import CatalogStore
+from catalog_server.store import open_stores
+from core.catalog_format import SCHEMA_VERSION
 
 
 def test_snapshot_decompresses_to_a_readable_catalog(tmp_path):
-    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    catalog, state = open_stores(str(tmp_path / "data"))
+    state.upsert_dlsite_genres({"1": "Genre"}, "2026-10-26T00:00:00Z")
     catalog.upsert(
         "f95_threads",
         "thread_id",
@@ -31,6 +33,30 @@ def test_snapshot_decompresses_to_a_readable_catalog(tmp_path):
     db.write_bytes(raw)
     conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     assert conn.execute("PRAGMA quick_check").fetchone() == ("ok",)
+    assert SCHEMA_VERSION == 1
+    tables = {
+        row[0]
+        for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert "tag_map" in tables
+    assert "dlsite_genres" not in tables
+    for table, metadata in (
+        (
+            "dlsite_works",
+            {
+                "rating",
+                "rating_count",
+                "genre_ids",
+                "description",
+                "description_checked_at",
+            },
+        ),
+        ("vndb_vns", {"description", "rating", "votecount"}),
+        ("ryuu_posts", {"original_title", "language", "description"}),
+    ):
+        assert metadata <= {
+            row[1] for row in conn.execute(f"PRAGMA table_info({table})")
+        }
     assert dict(conn.execute("SELECT key, value FROM meta")) == {
         "schema_version": "1",
         "built_at": "2026-10-27T05:12:09Z",
@@ -44,6 +70,8 @@ def test_snapshot_decompresses_to_a_readable_catalog(tmp_path):
         ("f95", "1", "f95:1")
     ]
     conn.close()
+    catalog.close()
+    state.close()
     # Only the compressed file is left behind.
     assert sorted(path.name for path in (tmp_path / "out").iterdir()) == [snapshot.name]
 

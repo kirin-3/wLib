@@ -158,6 +158,10 @@ test("names the source of the shown rating", () => {
     "F95 rating",
   );
   assert.equal(ratingSourceLabel([{ ...f95, primary: false }, { ...lc, primary: true }]), "LC rating");
+  assert.equal(
+    ratingSourceLabel([{ ...f95, primary: false }, { ...dlsite, rating: "4.5/5", primary: true }]),
+    "DLsite rating",
+  );
   assert.equal(ratingSourceLabel([dlsite]), "");
   assert.equal(ratingSourceLabel([{ ...lc, ignored: true }]), "");
 });

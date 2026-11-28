@@ -4,9 +4,17 @@ import re
 
 import pytest
 
-from catalog_fakes import FakeTransport, fixture_bytes, make_context, rows
+from catalog_fakes import (
+    FakeTransport,
+    fixture_bytes,
+    fixture_json,
+    json_response,
+    make_context,
+    rows,
+)
+from catalog_server.config import DESCRIPTION_MAX_CHARS
 from catalog_server.net import Response
-from catalog_server.sources.ryuugames import RyuugamesSource, clean_title
+from catalog_server.sources.ryuugames import RyuugamesSource, clean_title, parse_post
 
 
 def _transport():
@@ -40,6 +48,115 @@ def test_posts_store_ids_version_and_categories(tmp_path):
     assert cover.startswith("https://www.ryuugames.com/wp-content/uploads/")
     assert json.loads(stored[169623][4]) == ["RJ01071738"]
     assert json.loads(stored[24446][6]) == ["v2480"]
+
+
+def test_parse_metadata_from_saved_posts():
+    posts = {post["id"]: post for post in fixture_json("ryuugames_posts.json")}
+    titled = parse_post(posts[24446])
+    assert titled["original_title"] == "兄嫁はいじっぱり"
+    assert titled["language"] == "Japanese"
+    assert titled["description"] == "…"
+    dashed = parse_post(posts[116270])
+    assert dashed["original_title"] is None
+    assert dashed["language"] == "Japanese, English, Chinese, etc (official)"
+
+
+def test_reread_fills_metadata_on_an_existing_post(tmp_path):
+    ctx, _ = make_context(tmp_path, _transport())
+    first_seen = "2026-10-01T00:00:00Z"
+    ctx.catalog.upsert(
+        "ryuu_posts",
+        "post_id",
+        [
+            {
+                "post_id": 24446,
+                "title": "Old title",
+                "raw_title": "Old title",
+                "url": "u",
+            }
+        ],
+        first_seen,
+    )
+    assert RyuugamesSource().sweep_step(ctx)
+    assert rows(
+        ctx.catalog,
+        "SELECT original_title, language, description, first_seen "
+        "FROM ryuu_posts WHERE post_id = 24446",
+    ) == [("兄嫁はいじっぱり", "Japanese", "…", first_seen)]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "SCREENSHOTS",
+        "LINK DOWNLOAD&nbsp;( 2.07GB )",
+        "LINK DOWNLOAD (size :<br>568 MB)",
+    ],
+)
+def test_parse_info_and_description_sections(heading):
+    post = parse_post(
+        {
+            "id": 1,
+            "content": {
+                "rendered": "<h4>INFO</h4><div>Original Title : 雪×姫</div>"
+                "<p>Language :<strong>Japanese, English</strong></p>"
+                "<h4>DESCRIPTION</h4><p>First &amp; <i>short</i> paragraph.</p>"
+                "<p>Second paragraph.<BR/>Its second line.</p>"
+                f"<h4>{heading}</h4><p>Unrelated text.</p>"
+            },
+        }
+    )
+    assert post["original_title"] == "雪×姫"
+    assert post["language"] == "Japanese, English"
+    assert post["description"] == (
+        "First & short paragraph.\n\nSecond paragraph.\nIts second line."
+    )
+
+
+def test_description_is_capped_to_snapshot_budget():
+    text = "a" * (DESCRIPTION_MAX_CHARS + 1)
+    post = parse_post(
+        {"id": 1, "content": {"rendered": f"<h4>DESCRIPTION</h4><p>{text}</p>"}}
+    )
+    assert post["description"] == text[:DESCRIPTION_MAX_CHARS]
+
+
+def test_description_cap_does_not_split_a_word():
+    kept = ("word " * ((DESCRIPTION_MAX_CHARS - 5) // 5)).rstrip()
+    post = parse_post(
+        {
+            "id": 1,
+            "content": {"rendered": f"<h4>DESCRIPTION</h4><p>{kept} incomplete</p>"},
+        }
+    )
+    assert post["description"] == kept
+
+
+@pytest.mark.parametrize("original_title", ["–", "-", ""])
+def test_a_post_without_description_is_still_stored(tmp_path, original_title):
+    transport = FakeTransport()
+    transport.route(
+        "/wp-json/wp/v2/posts",
+        json_response(
+            [
+                {
+                    "id": 1,
+                    "title": {"rendered": "Game"},
+                    "content": {
+                        "rendered": "<h4>INFO</h4><div>Original Title : "
+                        + original_title
+                        + "</div><h4>LINK DOWNLOAD</h4><p>Other text.</p>"
+                    },
+                }
+            ],
+            headers={"X-WP-TotalPages": "1"},
+        ),
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    assert RyuugamesSource().sweep_step(ctx)
+    assert rows(
+        ctx.catalog, "SELECT title, original_title, description FROM ryuu_posts"
+    ) == [("Game", None, None)]
 
 
 def test_an_empty_page_inside_the_post_list_is_a_failed_step(tmp_path):

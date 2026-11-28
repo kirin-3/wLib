@@ -19,6 +19,7 @@ from catalog_server.notify import (
 from catalog_server.runner import RunResult, SourceResult, run
 from catalog_server.sources.f95_threads import NO_LOGIN as F95_NO_LOGIN
 from catalog_server.sources.lc import NO_LOGIN as LC_NO_LOGIN
+from catalog_server.tag_map import TagMapResult
 
 WEBHOOK = "https://discord.com/api/webhooks/1/token"
 SOURCES = frozenset({"f95", "lc", "dlsite", "ryuugames", "vndb"})
@@ -111,6 +112,28 @@ def test_long_details_fit_discord_limits():
     result = _result(dlsite=SourceResult("error", detail="x" * 5000))
     payload = build_report(result, sources=SOURCES, skipped={})
     assert all(len(f["value"]) <= 1024 for f in _embed(payload)["fields"])
+
+
+def test_tag_map_issues_report_both_actions_within_discord_limits():
+    result = _result()
+    result.tag_map = TagMapResult(
+        changed=["Changed first tag"] + ["x" * 500] * 100,
+        dropped=["Dropped first row"] + ["y" * 500] * 100,
+    )
+    payload = build_report(result, sources=SOURCES, skipped={})
+    value = _field(payload, "DLsite tag map")
+    assert len(value) <= 1024
+    assert all(
+        text in value
+        for text in (
+            "Changed (101)",
+            "Dropped (101)",
+            "Changed first tag",
+            "Dropped first row",
+        )
+    )
+    assert _embed(payload)["color"] == COLOR_WARNING
+    assert "tag map" in _field(payload, "Problems")
 
 
 def test_send_report_posts_json_and_never_raises(caplog):

@@ -45,6 +45,63 @@ def test_both_databases_are_created(tmp_path):
     conn.close()
 
 
+def test_source_metadata_migration_preserves_existing_rows(tmp_path):
+    path = str(tmp_path / "catalog.sqlite")
+    old = CatalogStore(path)
+    sources = (
+        (
+            "dlsite_works",
+            "product_id",
+            "RJ123456",
+            {},
+            {
+                "rating": None,
+                "rating_count": None,
+                "genre_ids": "[]",
+                "description": None,
+                "description_checked_at": None,
+            },
+        ),
+        (
+            "vndb_vns",
+            "vn_id",
+            "v123",
+            {},
+            {"description": None, "rating": None, "votecount": None},
+        ),
+        (
+            "ryuu_posts",
+            "post_id",
+            123,
+            {"raw_title": "Raw title"},
+            {"original_title": None, "language": None, "description": None},
+        ),
+    )
+    for table, key, id_, fields, metadata in sources:
+        old.upsert(
+            table,
+            key,
+            [{key: id_, "title": "Existing", "url": "u", **fields}],
+            "2026-10-26T00:00:00Z",
+        )
+        for column in metadata:
+            old.conn.execute(f"ALTER TABLE {table} DROP COLUMN {column}")
+    old.conn.execute("DROP TABLE tag_map")
+    old.close()
+
+    catalog = CatalogStore(path)
+    try:
+        assert "tag_map" in _tables(path)
+        for table, key, id_, _, metadata in sources:
+            columns = ", ".join(metadata)
+            row = catalog.conn.execute(
+                f"SELECT {key}, title, {columns} FROM {table}"
+            ).fetchone()
+            assert row == (id_, "Existing", *metadata.values())
+    finally:
+        catalog.close()
+
+
 def test_upsert_keeps_first_seen_and_clears_removed(tmp_path):
     catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
     row = {"thread_id": 1, "title": "A", "tags": [1, 2], "url": "u"}
@@ -132,6 +189,31 @@ def test_failed_f95_read_keeps_the_stored_review_count(tmp_path):
         assert catalog.f95_details_queue(since_ts=20, limit=10) == []
     finally:
         catalog.close()
+
+
+def test_tag_map_run_record_migration_preserves_history(tmp_path):
+    path = str(tmp_path / "state.sqlite")
+    state = StateStore(path)
+    now = "2026-11-28T00:00:00Z"
+    original_id = state.start_run(now)
+    state.finish_run(original_id, now, "before.sqlite.xz")
+    state.conn.execute("ALTER TABLE runs DROP COLUMN tag_map")
+    state.close()
+
+    state = StateStore(path)
+    try:
+        new_id = state.start_run(now)
+        issues = {"rows": 1, "changed": ["Line 2"], "dropped": []}
+        state.finish_run(new_id, now, "after.sqlite.xz", tag_map=issues)
+        new, original = state.recent_runs()
+        assert (new["id"], new["tag_map"]) == (new_id, issues)
+        assert (original["id"], original["published"], original["tag_map"]) == (
+            original_id,
+            "before.sqlite.xz",
+            None,
+        )
+    finally:
+        state.close()
 
 
 def test_state_values_round_trip(tmp_path):

@@ -114,6 +114,14 @@ CREATE TABLE IF NOT EXISTS f95_tag_names (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS tag_map (
+    site TEXT NOT NULL,
+    tag_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target TEXT NOT NULL,
+    PRIMARY KEY (site, tag_id, action, target)
+);
 CREATE TABLE IF NOT EXISTS f95_prefix_names (
     id INTEGER PRIMARY KEY,
     name TEXT NOT NULL,
@@ -220,7 +228,8 @@ CREATE TABLE IF NOT EXISTS runs (
     id INTEGER PRIMARY KEY,
     started_at TEXT NOT NULL,
     finished_at TEXT,
-    published TEXT
+    published TEXT,
+    tag_map TEXT
 );
 CREATE TABLE IF NOT EXISTS run_sources (
     run_id INTEGER NOT NULL,
@@ -370,17 +379,47 @@ class CatalogStore:
                     "ALTER TABLE f95_thread_details ADD COLUMN "
                     + "rating_count_attempted INTEGER NOT NULL DEFAULT 0"
                 )
-        dlsite = {
-            str(row[1])
-            for row in _rows(self.conn.execute("PRAGMA table_info(dlsite_works)"))
-        }
-        with self.conn:
-            for column in ("title_en", "circle_en", "genres_en"):
-                if column not in dlsite:
-                    _ = self.conn.execute(
-                        f"ALTER TABLE dlsite_works ADD COLUMN {column} TEXT"
-                    )
+        self._add_source_metadata_columns()
         self.set_meta(META_SCHEMA_VERSION, str(SCHEMA_VERSION))
+
+    def _add_source_metadata_columns(self) -> None:
+        with self.conn:
+            for table, additions in (
+                (
+                    "dlsite_works",
+                    {
+                        "title_en": "TEXT",
+                        "circle_en": "TEXT",
+                        "genres_en": "TEXT",
+                        "rating": "REAL",
+                        "rating_count": "INTEGER",
+                        "genre_ids": "TEXT NOT NULL DEFAULT '[]'",
+                        "description": "TEXT",
+                        "description_checked_at": "TEXT",
+                    },
+                ),
+                (
+                    "vndb_vns",
+                    {"description": "TEXT", "rating": "REAL", "votecount": "INTEGER"},
+                ),
+                (
+                    "ryuu_posts",
+                    {
+                        "original_title": "TEXT",
+                        "language": "TEXT",
+                        "description": "TEXT",
+                    },
+                ),
+            ):
+                columns = {
+                    str(row[1])
+                    for row in _rows(self.conn.execute(f"PRAGMA table_info({table})"))
+                }
+                for column, definition in additions.items():
+                    if column not in columns:
+                        _ = self.conn.execute(
+                            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                        )
 
     def _add_origin_columns(self) -> None:
         """Catalogs created before `origin` existed get the column added."""
@@ -863,12 +902,37 @@ class CatalogStore:
                 [(key, name, category) for key, (name, category) in prefixes.items()],
             )
 
+    def f95_tag_names(self) -> dict[str, str]:
+        """F95 tag names keyed by their case-insensitive spelling."""
+        return {
+            str(name).casefold(): str(name)
+            for (name,) in _rows(
+                self.conn.execute("SELECT name FROM f95_tag_names ORDER BY id")
+            )
+        }
+
+    def replace_tag_map(self, rows: Iterable[tuple[str, str, str, str, str]]) -> int:
+        with self.conn:
+            _ = self.conn.execute("DELETE FROM tag_map")
+            cursor = self.conn.executemany(
+                "INSERT INTO tag_map (site, tag_id, name, action, target) "
+                + "VALUES (?, ?, ?, ?, ?) ON CONFLICT(site, tag_id, action, target) DO NOTHING",
+                rows,
+            )
+        return cursor.rowcount
+
 
 class StateStore:
     def __init__(self, path: str) -> None:
         self.conn: sqlite3.Connection = sqlite3.connect(path)
         _ = self.conn.execute("PRAGMA journal_mode=WAL")
         _ = self.conn.executescript(STATE_SCHEMA)
+        columns = {
+            str(row[1]) for row in _rows(self.conn.execute("PRAGMA table_info(runs)"))
+        }
+        if "tag_map" not in columns:
+            with self.conn:
+                _ = self.conn.execute("ALTER TABLE runs ADD COLUMN tag_map TEXT")
 
     def close(self) -> None:
         self.conn.close()
@@ -966,11 +1030,23 @@ class StateStore:
             )
         return int(cursor.lastrowid or 0)
 
-    def finish_run(self, run_id: int, now: str, published: str | None) -> None:
+    def finish_run(
+        self,
+        run_id: int,
+        now: str,
+        published: str | None,
+        *,
+        tag_map: dict[str, object] | None = None,
+    ) -> None:
         with self.conn:
             _ = self.conn.execute(
-                "UPDATE runs SET finished_at = ?, published = ? WHERE id = ?",
-                (now, published, run_id),
+                "UPDATE runs SET finished_at = ?, published = ?, tag_map = ? WHERE id = ?",
+                (
+                    now,
+                    published,
+                    json.dumps(tag_map) if tag_map is not None else None,
+                    run_id,
+                ),
             )
 
     def record_source(
@@ -1100,13 +1176,13 @@ class StateStore:
     def recent_runs(self, limit: int = 5) -> list[dict[str, object]]:
         runs = _rows(
             self.conn.execute(
-                "SELECT id, started_at, finished_at, published FROM runs "
+                "SELECT id, started_at, finished_at, published, tag_map FROM runs "
                 + "ORDER BY id DESC LIMIT ?",
                 (limit,),
             )
         )
         result: list[dict[str, object]] = []
-        for run_id, started_at, finished_at, published in runs:
+        for run_id, started_at, finished_at, published, tag_map in runs:
             sources = _rows(
                 self.conn.execute(
                     "SELECT source, status, rows, requests, detail FROM run_sources "
@@ -1120,6 +1196,9 @@ class StateStore:
                     "started_at": started_at,
                     "finished_at": finished_at,
                     "published": published,
+                    "tag_map": cast(object, json.loads(tag_map))
+                    if isinstance(tag_map, str)
+                    else None,
                     "sources": [
                         {
                             "source": source,

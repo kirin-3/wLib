@@ -5,7 +5,7 @@ remaining budget, then links, then (optionally) the snapshot and publish."""
 import logging
 import os
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 
 from core.catalog_format import SOURCE_COUNT, SOURCE_UPDATED_AT
 
@@ -17,6 +17,7 @@ from .snapshot import build_snapshot
 from .sources import Source, SourceContext
 from .sources.f95 import load_names
 from .store import SOURCE_TABLES, CatalogStore, StateStore, utc_now
+from .tag_map import MAP_PATH, TagMapResult, publish_tag_map
 
 log = logging.getLogger("catalog_server.run")
 
@@ -45,6 +46,7 @@ class RunResult:
     finished_at: str = ""
     links: int | None = None
     groups: int | None = None
+    tag_map: TagMapResult | None = None
     # The error that ended the run after the sources, e.g. a failed upload.
     error: str = ""
 
@@ -165,6 +167,7 @@ def run(
         groups = rebuild_groups(catalog)
         result.groups = groups
         log.info("groups: %d", groups)
+        result.tag_map = publish_tag_map(catalog, state, MAP_PATH)
         if storage is not None:
             counts = manifest_sources(catalog, state)
             refusal = publish_refusal(published_sources(storage), counts)
@@ -198,7 +201,12 @@ def run(
     finally:
         # A failed link rebuild or publish still closes the run, with nothing marked published.
         result.finished_at = now()
-        state.finish_run(result.run_id, result.finished_at, published)
+        state.finish_run(
+            result.run_id,
+            result.finished_at,
+            published,
+            tag_map=asdict(result.tag_map) if result.tag_map is not None else None,
+        )
         if report is not None:
             try:
                 report(result)

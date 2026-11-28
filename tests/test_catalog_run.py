@@ -190,6 +190,48 @@ def test_cli_sources_none_only_publishes(tmp_path):
     assert "v1/manifest.json" in storage.objects
 
 
+@pytest.mark.parametrize("broken_file", [False, True])
+def test_run_publishes_and_records_tag_map_issues(tmp_path, monkeypatch, broken_file):
+    from test_catalog_publish import MemoryStorage
+
+    ctx, clock = make_context(tmp_path, FakeTransport())
+    path = tmp_path / "map.tsv"
+    path.write_text(
+        "malformed header\n"
+        if broken_file
+        else (
+            "genre_id\taction\ttarget\tnote\n"
+            "1\ttag\tbad F95 tag\tGenre name\n"
+            "2\tbad-action\t\tDropped\n"
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setattr("catalog_server.runner.MAP_PATH", path)
+    storage = MemoryStorage()
+    result = run(
+        ctx.catalog,
+        ctx.state,
+        ctx.pacer,
+        {},
+        [],
+        storage=storage,
+        work_dir=str(tmp_path),
+        now=clock.iso,
+        force_publish=True,
+    )
+    assert result.manifest is not None
+    record = ctx.state.recent_runs()[0]["tag_map"]
+    if broken_file:
+        assert "TSV header" in record["file_problem"]
+        assert rows(ctx.catalog, "SELECT * FROM tag_map") == []
+    else:
+        assert "unknown F95 tag" in record["changed"][0]
+        assert "unknown action" in record["dropped"][0]
+        assert rows(ctx.catalog, "SELECT tag_id, action, target FROM tag_map") == [
+            ("001", "keep", "Genre name"),
+        ]
+
+
 def test_cli_refuses_to_publish_an_empty_catalog(tmp_path):
     from test_catalog_publish import MemoryStorage
 

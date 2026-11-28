@@ -15,6 +15,8 @@ const DISPLAY_NAMES: Record<string, string> = {
   vndb: "VNDB",
   ryuugames: "Ryuugames",
 };
+const DLSITE_RATING = { rating: "4.5/5 (120 reviews)", rating_count: 120 };
+const VNDB_RATING = { rating: "3.9/5 (340 reviews)", rating_count: 340 };
 
 const RESOLVED_FIELDS = [
   "title",
@@ -128,7 +130,8 @@ const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
           link.source === "dlsite"
             ? `${baseDev} (DLsite)`
             : `${DISPLAY_NAMES[link.source]} Circle`,
-        ...(link.source === "dlsite" ? { original_title: "原題サンプル" } : {}),
+        ...(link.source === "dlsite" ? { original_title: "原題サンプル", ...DLSITE_RATING } : {}),
+        ...(link.source === "vndb" ? VNDB_RATING : {}),
       },
     });
   }
@@ -146,6 +149,7 @@ const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
         developer: `${baseDev} (DLsite)`,
         original_title: "オリジナルタイトル",
         language: "Japanese, English",
+        ...DLSITE_RATING,
       },
     });
   } else if (f95Id && !seenSites.has("vndb")) {
@@ -159,6 +163,7 @@ const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
         title: `${baseTitle} (VNDB Edition)`,
         developer: `${baseDev} (VNDB)`,
         original_title: "オリジナルタイトル",
+        ...VNDB_RATING,
       },
     });
   }

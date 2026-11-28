@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Ryuugames through the WordPress REST API.
 
-Post bodies are read only to pull out store IDs and the developer; the body
-itself, and with it every download link, is never stored.
+Post bodies supply store IDs, developer, original title, language and the
+description section. The full body and download links are never stored.
 """
 
 import re
@@ -12,7 +12,7 @@ from typing import cast
 from urllib.parse import quote
 
 from ..net import Response
-from .base import SourceContext, periodic_sweep_due
+from .base import SourceContext, cap_description, periodic_sweep_due
 
 # A full re-crawl reads every post body; `modified_after` covers the rest.
 SWEEP_INTERVAL = timedelta(days=7)
@@ -37,6 +37,13 @@ _IMG_RE = re.compile(
     r'<img [^>]*src="(https://www\.ryuugames\.com/wp-content/uploads/[^"]+)"'
 )
 _TAG_RE = re.compile(r"<[^>]+>")
+_BLOCK_TAG_RE = re.compile(
+    r"</?(?:br|div|p|h[1-6]|ul|ol|li|blockquote|table|tr|section)\b[^>]*>", re.I
+)
+_HEADING_RE = re.compile(r"^[A-Z][A-Z ]*$|^LINK[^\S\n]+DOWNLOAD\b", re.M)
+_INFO_FIELD_RE = re.compile(
+    r"^(original title|language)[ \t]*:[ \t]*(.*)$", re.I | re.M
+)
 _VERSION_RE = re.compile(r"\((V[^)]*)\)", re.I)
 _LANG_PREFIX_RE = re.compile(r"^\s*(?:\[[^\]]*\]\s*)+")
 _TITLE_NOISE_RE = re.compile(
@@ -55,6 +62,15 @@ def clean_title(raw: str) -> tuple[str, str | None]:
     title = _TITLE_NOISE_RE.sub("", _LANG_PREFIX_RE.sub("", raw))
     title = re.sub(r"\s{2,}", " ", title).strip(" -")
     return title or raw.strip(), version_match.group(1) if version_match else None
+
+
+def _post_section(text: str, name: str) -> str:
+    start = re.search(rf"^{name}$", text, re.M)
+    if start is None:
+        return ""
+    after_heading = text[start.end() :]
+    next_heading = _HEADING_RE.search(after_heading)
+    return after_heading[: next_heading.start() if next_heading else None].strip()
 
 
 def parse_post(post: dict[str, object]) -> dict[str, object] | None:
@@ -82,6 +98,16 @@ def parse_post(post: dict[str, object]) -> dict[str, object] | None:
     )
     text = unescape(_TAG_RE.sub("", html.replace("<br />", "\n")))
     developer = _DEVELOPER_RE.search(text)
+    section_text = unescape(
+        _TAG_RE.sub("", _BLOCK_TAG_RE.sub("\n", re.sub(r"\s+", " ", html)))
+    )
+    section_text = "\n".join(line.strip() for line in section_text.splitlines())
+    info = {
+        match.group(1).lower(): match.group(2)
+        for match in _INFO_FIELD_RE.finditer(_post_section(section_text, "INFO"))
+    }
+    original_title = info.get("original title") or None
+    description = re.sub(r"\n{3,}", "\n\n", _post_section(section_text, "DESCRIPTION"))
     cover = _IMG_RE.search(html)
     title, version = clean_title(raw_title)
     return {
@@ -89,6 +115,9 @@ def parse_post(post: dict[str, object]) -> dict[str, object] | None:
         "title": title,
         "raw_title": raw_title,
         "developer": developer.group(1).strip() if developer else None,
+        "original_title": original_title if original_title not in {"–", "-"} else None,
+        "language": info.get("language") or None,
+        "description": cap_description(description) or None,
         "version": version,
         "categories": [
             CATEGORY_NAMES[item] for item in categories if item in CATEGORY_NAMES

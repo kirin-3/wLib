@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Protocol
 
+from ..config import DESCRIPTION_MAX_CHARS
 from ..net import Pacer
 from ..store import CatalogStore, StateStore
 
@@ -22,6 +23,19 @@ class SourceContext:
         self, table: str, key: str, rows: Sequence[Mapping[str, object]]
     ) -> None:
         self.rows += self.catalog.upsert(table, key, rows, self.now())
+
+
+def cap_description(text: str, limit: int = DESCRIPTION_MAX_CHARS) -> str:
+    """Cut `text` to `limit` characters, before the last whole word when a cut splits one."""
+    text = text.strip()
+    if len(text) <= limit:
+        return text
+    prefix = text[:limit]
+    if not (text[limit].isspace() or prefix[-1].isspace()):
+        words = prefix.rsplit(maxsplit=1)
+        if len(words) == 2:
+            prefix = words[0]
+    return prefix.rstrip()
 
 
 def _parse_utc(value: str) -> datetime:

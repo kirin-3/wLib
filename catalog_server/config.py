@@ -10,6 +10,8 @@ DEFAULT_DATA_DIR = "/var/lib/wlib-catalog"
 SNAPSHOTS_TO_KEEP = 4
 # xz preset 6 needs about 94 MB of compressor memory; 9 would swap the e2-micro.
 XZ_PRESET = 6
+# Longest stored source description (VNDB, Ryuugames, DLsite), cut at a word boundary.
+DESCRIPTION_MAX_CHARS = 1500
 
 
 @dataclass(frozen=True)

@@ -870,6 +870,34 @@ def _clean_text(value: object) -> str:
     return str(value or "").strip()
 
 
+def _source_select_columns(
+    conn: sqlite3.Connection, table: str, required: str, optional: tuple[str, ...]
+) -> str:
+    columns = _table_columns(conn, table)
+    return ", ".join([required, *(column for column in optional if column in columns)])
+
+
+def _add_catalog_rating(
+    values: SourceValues, rating: object, raw_count: object, *, scale: int = 1
+) -> None:
+    from core.sources.base import format_rating
+
+    if isinstance(rating, bool) or not isinstance(rating, int | float):
+        return
+    normalized = rating / scale
+    if not 0 < normalized <= 5:
+        return
+    count = (
+        raw_count
+        if isinstance(raw_count, int)
+        and not isinstance(raw_count, bool)
+        and raw_count > 0
+        else None
+    )
+    values["rating"] = format_rating(normalized, count)
+    values["rating_count"] = count
+
+
 def source_catalog_values(
     site: str, external_ids: Sequence[str]
 ) -> dict[str, SourceValues]:
@@ -879,8 +907,6 @@ def source_catalog_values(
     `values_at` equal to `meta.built_at`. Removed rows (`removed_at IS NOT NULL`)
     and missing/disabled catalogs return no values.
     """
-    from core.sources.base import format_rating
-
     site_key = str(site or "").strip().lower()
     if not external_ids or database.get_setting("catalog_enabled") == "0":
         return {}
@@ -963,23 +989,13 @@ def source_catalog_values(
                         if cover:
                             values["cover_image_path"] = cover
 
-                        raw_rating = data.get("rating")
-                        if (
-                            not isinstance(raw_rating, bool)
-                            and isinstance(raw_rating, int | float)
-                            and 0 < raw_rating <= 5
-                        ):
-                            raw_count = data.get("detail_rating_count")
-                            count = (
-                                raw_count
-                                if site_key == "f95"
-                                and isinstance(raw_count, int)
-                                and not isinstance(raw_count, bool)
-                                and raw_count > 0
-                                else None
-                            )
-                            values["rating"] = format_rating(float(raw_rating), count)
-                            values["rating_count"] = count
+                        _add_catalog_rating(
+                            values,
+                            data.get("rating"),
+                            data.get("detail_rating_count")
+                            if site_key == "f95"
+                            else None,
+                        )
 
                         if site_key == "lc":
                             engine, _flags = lewdcorner.prefix_details(
@@ -1019,6 +1035,12 @@ def source_catalog_values(
             elif site_key == "dlsite":
                 if "dlsite_works" not in tables:
                     return {}
+                select_columns = _source_select_columns(
+                    conn,
+                    "dlsite_works",
+                    "product_id, title, title_en, circle, circle_en, cover_url",
+                    ("rating", "rating_count", "description"),
+                )
                 ids_str = sorted(
                     {str(v).strip().upper() for v in external_ids if str(v).strip()}
                 )
@@ -1028,17 +1050,18 @@ def source_catalog_values(
                     rows = cast(
                         list[sqlite3.Row],
                         conn.execute(
-                            "SELECT product_id, title, title_en, circle, circle_en, cover_url "
-                            + f"FROM dlsite_works WHERE removed_at IS NULL AND product_id IN ({marks})",
+                            f"SELECT {select_columns} FROM dlsite_works "
+                            + f"WHERE removed_at IS NULL AND product_id IN ({marks})",
                             chunk,
                         ).fetchall(),
                     )
                     for row in rows:
-                        jp_title = _clean_text(cast(object, row["title"]))
-                        title_en = _clean_text(cast(object, row["title_en"]))
-                        circle = _clean_text(cast(object, row["circle"]))
-                        circle_en = _clean_text(cast(object, row["circle_en"]))
-                        cover = _clean_text(cast(object, row["cover_url"]))
+                        data = {key: cast(object, row[key]) for key in row.keys()}
+                        jp_title = _clean_text(data["title"])
+                        title_en = _clean_text(data["title_en"])
+                        circle = _clean_text(data["circle"])
+                        circle_en = _clean_text(data["circle_en"])
+                        cover = _clean_text(data["cover_url"])
                         values = {}
                         if title_en or jp_title:
                             values["title"] = title_en or jp_title
@@ -1048,13 +1071,25 @@ def source_catalog_values(
                             values["developer"] = circle_en or circle
                         if cover:
                             values["cover_image_path"] = cover
+                        _add_catalog_rating(
+                            values, data.get("rating"), data.get("rating_count")
+                        )
+                        overview = _clean_text(data.get("description"))
+                        if overview:
+                            values["overview"] = overview
                         if built_at:
                             values["values_at"] = built_at
-                        results[str(cast(object, row["product_id"]))] = values
+                        results[str(data["product_id"])] = values
 
             elif site_key == "vndb":
                 if "vndb_vns" not in tables:
                     return {}
+                select_columns = _source_select_columns(
+                    conn,
+                    "vndb_vns",
+                    "vn_id, title, alttitle, developers, cover_url",
+                    ("rating", "votecount", "description"),
+                )
                 ids_str = sorted(
                     {str(v).strip().lower() for v in external_ids if str(v).strip()}
                 )
@@ -1064,21 +1099,22 @@ def source_catalog_values(
                     rows = cast(
                         list[sqlite3.Row],
                         conn.execute(
-                            "SELECT vn_id, title, alttitle, developers, cover_url "
-                            + f"FROM vndb_vns WHERE removed_at IS NULL AND vn_id IN ({marks})",
+                            f"SELECT {select_columns} FROM vndb_vns "
+                            + f"WHERE removed_at IS NULL AND vn_id IN ({marks})",
                             chunk,
                         ).fetchall(),
                     )
                     for row in rows:
+                        data = {key: cast(object, row[key]) for key in row.keys()}
                         devs = [
                             dev.strip()
-                            for dev in _strings(cast(object, row["developers"]))
+                            for dev in _strings(data["developers"])
                             if dev.strip()
                         ]
-                        title = _clean_text(cast(object, row["title"]))
-                        original_title = _clean_text(cast(object, row["alttitle"]))
+                        title = _clean_text(data["title"])
+                        original_title = _clean_text(data["alttitle"])
                         developer = ", ".join(devs)
-                        cover = _clean_text(cast(object, row["cover_url"]))
+                        cover = _clean_text(data["cover_url"])
                         values = {}
                         if title:
                             values["title"] = title
@@ -1088,13 +1124,25 @@ def source_catalog_values(
                             values["developer"] = developer
                         if cover:
                             values["cover_image_path"] = cover
+                        _add_catalog_rating(
+                            values, data.get("rating"), data.get("votecount"), scale=20
+                        )
+                        overview = _clean_text(data.get("description"))
+                        if overview:
+                            values["overview"] = overview
                         if built_at:
                             values["values_at"] = built_at
-                        results[str(cast(object, row["vn_id"]))] = values
+                        results[str(data["vn_id"])] = values
 
             elif site_key == "ryuugames":
                 if "ryuu_posts" not in tables:
                     return {}
+                select_columns = _source_select_columns(
+                    conn,
+                    "ryuu_posts",
+                    "post_id, title, developer, cover_url",
+                    ("original_title", "language", "description"),
+                )
                 ids = _sqlite_ids([str(v) for v in external_ids])
                 for offset in range(0, len(ids), 500):
                     chunk = ids[offset : offset + 500]
@@ -1102,15 +1150,19 @@ def source_catalog_values(
                     rows = cast(
                         list[sqlite3.Row],
                         conn.execute(
-                            "SELECT post_id, title, developer, cover_url "
-                            + f"FROM ryuu_posts WHERE removed_at IS NULL AND post_id IN ({marks})",
+                            f"SELECT {select_columns} FROM ryuu_posts "
+                            + f"WHERE removed_at IS NULL AND post_id IN ({marks})",
                             chunk,
                         ).fetchall(),
                     )
                     for row in rows:
-                        title = _clean_text(cast(object, row["title"]))
-                        developer = _clean_text(cast(object, row["developer"]))
-                        cover = _clean_text(cast(object, row["cover_url"]))
+                        data = {key: cast(object, row[key]) for key in row.keys()}
+                        title = _clean_text(data["title"])
+                        developer = _clean_text(data["developer"])
+                        cover = _clean_text(data["cover_url"])
+                        original_title = _clean_text(data.get("original_title"))
+                        language = _clean_text(data.get("language"))
+                        overview = _clean_text(data.get("description"))
                         values = {}
                         if title:
                             values["title"] = title
@@ -1118,9 +1170,15 @@ def source_catalog_values(
                             values["developer"] = developer
                         if cover:
                             values["cover_image_path"] = cover
+                        if original_title:
+                            values["original_title"] = original_title
+                        if language:
+                            values["language"] = language
+                        if overview:
+                            values["overview"] = overview
                         if built_at:
                             values["values_at"] = built_at
-                        results[str(cast(object, row["post_id"]))] = values
+                        results[str(data["post_id"])] = values
     except (sqlite3.Error, OSError, ValueError):
         return {}
     return results

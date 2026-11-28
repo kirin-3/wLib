@@ -65,11 +65,11 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _JAPANESE_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
 
 
-def _normalize_genre_id(raw: object) -> str:
+def normalize_genre_id(raw: object) -> str:
     text = str(raw or "").strip()
-    if not text or not text.isdigit():
+    if not text.isascii() or not text.isdecimal():
         return ""
-    return str(int(text)).zfill(3)
+    return text.lstrip("0").zfill(3)
 
 
 def _english_or_none(english: object, japanese: object) -> str | None:
@@ -106,7 +106,7 @@ def parse_listing(payload: object) -> tuple[list[dict[str, object]], int]:
                 genres.append(name)
                 gid_match = _GENRE_ID_RE.search(href)
                 genre_ids.append(
-                    _normalize_genre_id(gid_match.group(1)) if gid_match else ""
+                    normalize_genre_id(gid_match.group(1)) if gid_match else ""
                 )
         items.append(
             {
@@ -143,7 +143,7 @@ def parse_genre_list(html: str) -> dict[str, str]:
     """
     genres: dict[str, str] = {}
     for raw_id, inner in cast(list[tuple[str, str]], _GENRE_LIST_LINK_RE.findall(html)):
-        genre_id = _normalize_genre_id(raw_id)
+        genre_id = normalize_genre_id(raw_id)
         cleaned = _HTML_TAG_RE.sub("", _SPAN_RE.sub("", inner))
         name = unescape(cleaned).strip()
         if genre_id and name and not _JAPANESE_RE.search(name):
@@ -168,7 +168,7 @@ def parse_product_genres(payload: object) -> dict[str, str]:
         if not isinstance(entry, dict):
             continue
         entry_dict = cast(dict[str, object], entry)
-        genre_id = _normalize_genre_id(
+        genre_id = normalize_genre_id(
             entry_dict.get("search_val") or entry_dict.get("id")
         )
         name = unescape(str(entry_dict.get("name") or "")).strip()
@@ -205,6 +205,11 @@ def merge_details(
         image = str(info.get("work_image") or "")
         title = str(info.get("work_name") or "")
         jp_genres = cast(list[str], item.get("genres") or [])
+        genre_ids = cast(list[str], item.get("genre_ids") or [])
+        if len(genre_ids) != len(jp_genres):
+            genre_ids = []
+        rating = info.get("rate_average_2dp")
+        rating_count = info.get("rate_count")
         row: dict[str, object] = {
             "product_id": product_id,
             "site": str(info.get("site_id") or site),
@@ -214,6 +219,9 @@ def merge_details(
             "work_type": info.get("work_type"),
             "age_category": ADULT_AGE_CATEGORY,
             "genres": jp_genres,
+            "genre_ids": genre_ids,
+            "rating": rating if rating and rating_count else None,
+            "rating_count": rating_count if rating and rating_count else None,
             "released_at": info.get("regist_date"),
             "cover_url": f"https:{image}" if image.startswith("//") else image or None,
             "url": WORK_URL.format(site=site, product_id=product_id),
@@ -227,14 +235,11 @@ def merge_details(
         if en_circles is not None and product_id in en_circles:
             row["circle_en"] = _english_or_none(en_circles[product_id], item["circle"])
         if genre_names is not None:
-            genre_ids = cast(list[str], item.get("genre_ids") or [])
             row["genres_en"] = [
                 genre_names.get(gid) or jp_name
                 for jp_name, gid in zip(
                     jp_genres,
-                    genre_ids
-                    if len(genre_ids) == len(jp_genres)
-                    else [""] * len(jp_genres),
+                    genre_ids or [""] * len(jp_genres),
                     strict=True,
                 )
             ]

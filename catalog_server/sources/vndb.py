@@ -5,17 +5,29 @@ that link to DLsite or Steam. VNDB data is under the Open Database License.
 There is no incremental mode; the whole set is refreshed once a week.
 """
 
+import re
 from datetime import timedelta
 from typing import cast
 
-from .base import SourceContext, periodic_sweep_due
+from .base import SourceContext, cap_description, periodic_sweep_due
 
 API_URL = "https://api.vndb.org/kana/{endpoint}"
 REFRESH_INTERVAL = timedelta(days=7)
 # Tags at or above this score, and without spoilers, are stored by name.
 MIN_TAG_RATING = 1.0
+_DESCRIPTION_MARKUP = re.compile(
+    r"\[(/?)(spoiler|url|quote|code|raw|b|i|u|s)(?:=[^\]\r\n]*)?\]|</?[a-z][^<>]*>",
+    re.IGNORECASE,
+)
+# Removed spoilers and codes can leave doubled spaces and empty paragraphs.
+_SPACE_RUN_RE = re.compile(r"[ \t]{2,}")
+_LINE_EDGE_RE = re.compile(r"[ \t]*\n[ \t]*")
+_BLANK_LINES_RE = re.compile(r"\n{3,}")
 
-VN_FIELDS = "id,title,alttitle,released,olang,image.url,developers.name,tags.name,tags.rating,tags.spoiler"
+VN_FIELDS = (
+    "id,title,alttitle,released,olang,image.url,developers.name,"
+    "tags.name,tags.rating,tags.spoiler,description,rating,votecount"
+)
 RELEASE_FIELDS = "id,title,released,vns.id,extlinks.name,extlinks.id"
 PHASES = ("vn", "release")
 
@@ -44,6 +56,29 @@ def _dicts(value: object) -> list[dict[str, object]]:
     ]
 
 
+def clean_vndb_description(value: object) -> str | None:
+    """Remove formatting and spoiler contents while preserving paragraph breaks."""
+    if not isinstance(value, str):
+        return None
+    text = value.replace("\r\n", "\n").replace("\r", "\n")
+    parts: list[str] = []
+    cursor = 0
+    spoiler_depth = 0
+    for match in _DESCRIPTION_MARKUP.finditer(text):
+        if spoiler_depth == 0:
+            parts.append(text[cursor : match.start()])
+        if (match.group(2) or "").lower() == "spoiler":
+            spoiler_depth = (
+                max(0, spoiler_depth - 1) if match.group(1) else spoiler_depth + 1
+            )
+        cursor = match.end()
+    if spoiler_depth == 0:
+        parts.append(text[cursor:])
+    description = _SPACE_RUN_RE.sub(" ", "".join(parts))
+    description = _BLANK_LINES_RE.sub("\n\n", _LINE_EDGE_RE.sub("\n", description))
+    return cap_description(description) or None
+
+
 def parse_vn(item: dict[str, object]) -> dict[str, object]:
     vn_id = str(item["id"])
     image = item.get("image")
@@ -69,6 +104,9 @@ def parse_vn(item: dict[str, object]) -> dict[str, object]:
         else None,
         "olang": item.get("olang") if isinstance(item.get("olang"), str) else None,
         "tags": [str(tag.get("name")) for tag in tags],
+        "description": clean_vndb_description(item.get("description")),
+        "rating": item.get("rating"),
+        "votecount": item.get("votecount"),
         "cover_url": cast(dict[str, object], image).get("url")
         if isinstance(image, dict)
         else None,

@@ -12,6 +12,7 @@ from core.sources import (
     Capability,
     SourceRef,
     all_providers,
+    choose,
     get_provider,
     identify_url,
     sources_for_games,
@@ -403,6 +404,91 @@ def test_catalog_group_partners_missing_table_returns_empty(fixture_catalog):
     fixture_catalog.execute("DROP TABLE game_groups")
     fixture_catalog.commit()
     assert game_lookup.catalog_group_partners([("f95", "72813")]) == {}
+
+
+def test_older_dlsite_catalog_checks_columns_once_across_batches(
+    fixture_catalog, monkeypatch
+):
+    columns_checked = []
+    read_columns = game_lookup._table_columns
+
+    def track_columns(conn, table):
+        columns_checked.append(table)
+        return read_columns(conn, table)
+
+    monkeypatch.setattr(game_lookup, "_table_columns", track_columns)
+    result = game_lookup.source_catalog_values(
+        "dlsite", ["RJ01000000", "RJ02000000", *(f"RJ{i:06}" for i in range(501))]
+    )
+    assert columns_checked == ["dlsite_works"]
+    assert result["RJ01000000"] == {
+        "title": "Witch House",
+        "original_title": "魔女の家",
+        "developer": "Studio W",
+        "cover_image_path": "https://img.dlsite.jp/rj01.jpg",
+        "values_at": "2026-11-20T12:00:00Z",
+    }
+    assert result["RJ02000000"]["title"] == "日本語のみ"
+
+
+def test_dlsite_only_game_resolves_rating_and_multiline_overview(fixture_catalog):
+    for column, kind in (
+        ("rating", "REAL"),
+        ("rating_count", "INTEGER"),
+        ("description", "TEXT"),
+    ):
+        fixture_catalog.execute(f"ALTER TABLE dlsite_works ADD COLUMN {column} {kind}")
+    fixture_catalog.execute(
+        "UPDATE dlsite_works SET rating = 4.53, rating_count = 120, description = ? "
+        "WHERE product_id = 'RJ02000000'",
+        (" First line.\nSecond line. ",),
+    )
+    fixture_catalog.commit()
+    source = SourceRef("dlsite", "RJ02000000", "")
+    values = get_provider("dlsite").catalog_values([source])
+    chosen = choose({}, [source], {"dlsite": values["RJ02000000"]})
+    assert chosen["rating"] == "4.5/5 (120 reviews)"
+    assert chosen["rating_count"] == 120
+    assert chosen["overview"] == "First line.\nSecond line."
+
+
+@pytest.mark.parametrize(
+    ("rating", "expected"),
+    [(78.45, "3.9/5 (340 reviews)"), (0, None), (None, None), (100.01, None)],
+)
+def test_vndb_rating_uses_a_five_point_scale(fixture_catalog, rating, expected):
+    fixture_catalog.execute("ALTER TABLE vndb_vns ADD COLUMN rating REAL")
+    fixture_catalog.execute("ALTER TABLE vndb_vns ADD COLUMN votecount INTEGER")
+    fixture_catalog.execute("ALTER TABLE vndb_vns ADD COLUMN description TEXT")
+    fixture_catalog.execute(
+        "UPDATE vndb_vns SET rating = ?, votecount = 340, description = ? "
+        "WHERE vn_id = 'v100'",
+        (rating, " First paragraph.\n\nSecond paragraph. "),
+    )
+    fixture_catalog.commit()
+    source = SourceRef("vndb", "v100", "")
+    values = get_provider("vndb").catalog_values([source])["v100"]
+    assert values.get("rating") == expected
+    assert values.get("rating_count") == (340 if expected else None)
+    chosen = choose({}, [source], {"vndb": values})
+    assert chosen["overview"] == "First paragraph.\n\nSecond paragraph."
+
+
+def test_ryuugames_only_game_resolves_its_metadata(fixture_catalog):
+    for column in ("original_title", "language", "description"):
+        fixture_catalog.execute(f"ALTER TABLE ryuu_posts ADD COLUMN {column} TEXT")
+    fixture_catalog.execute(
+        "UPDATE ryuu_posts SET original_title = ?, language = ?, description = ? "
+        "WHERE post_id = 42",
+        ("雪×姫", "Japanese, English", " First paragraph.\n\nSecond paragraph. "),
+    )
+    fixture_catalog.commit()
+    source = SourceRef("ryuugames", "42", "")
+    values = get_provider("ryuugames").catalog_values([source])
+    chosen = choose({}, [source], {"ryuugames": values["42"]})
+    assert chosen["original_title"] == "雪×姫"
+    assert chosen["language"] == "Japanese, English"
+    assert chosen["overview"] == "First paragraph.\n\nSecond paragraph."
 
 
 def test_sources_for_games_covers_all_spec_scenarios(fixture_catalog):

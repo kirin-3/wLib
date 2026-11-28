@@ -90,6 +90,12 @@ def build_report(
         problems.append(f"Publish refused: {result.publish_refused}")
     if result.error:
         problems.append(f"Run failed: {_cut(result.error, _DETAIL_LIMIT)}")
+    tag_map = result.tag_map
+    map_issues = (
+        [("Changed", tag_map.changed), ("Dropped", tag_map.dropped)] if tag_map else []
+    )
+    if tag_map and (tag_map.file_problem or any(rows for _, rows in map_issues)):
+        problems.append("The DLsite tag map has problems. See the tag map field.")
 
     published = result.manifest is not None
     if not published:
@@ -129,6 +135,26 @@ def build_report(
     ]
     if notes:
         fields.append({"name": "Notes", "value": _cut("\n".join(notes), _FIELD_LIMIT)})
+    if tag_map:
+        if tag_map.file_problem:
+            fields.append(
+                {
+                    "name": "DLsite tag map",
+                    "value": _cut(tag_map.file_problem, _FIELD_LIMIT),
+                }
+            )
+        elif any(rows for _, rows in map_issues):
+            lines_by_action = [
+                _cut(
+                    f"**{action} ({len(rows)})**\n" + "\n".join(rows),
+                    (_FIELD_LIMIT - 2) // 2,
+                )
+                for action, rows in map_issues
+                if rows
+            ]
+            fields.append(
+                {"name": "DLsite tag map", "value": "\n\n".join(lines_by_action)}
+            )
     return {
         "username": "wLib catalog",
         # Text from sites and errors must never ping anyone.
