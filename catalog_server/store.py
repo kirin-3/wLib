@@ -5,7 +5,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import cast
 
 from core.catalog_format import META_SCHEMA_VERSION, SCHEMA_VERSION
@@ -281,6 +281,11 @@ DETAIL_TABLES: dict[str, str] = {
     "f95_threads": "f95_thread_details",
     "lc_threads": "lc_thread_details",
 }
+# Builder-only steps that fill columns of a source table, counted by a query.
+DETAIL_COUNTS: dict[str, str] = {
+    "dlsite_details": "SELECT COUNT(*) FROM dlsite_works "
+    + "WHERE description_checked_at IS NOT NULL",
+}
 
 # Tables each source owns, for removal marking and manifest counts.
 SOURCE_TABLES: dict[str, tuple[tuple[str, str], ...]] = {
@@ -317,6 +322,13 @@ def _queue_kind(rank: str, kind: str | None) -> str:
     if kind == QUEUE_BACKFILL:
         return f"AND ({rank}) != 0 "
     raise ValueError(f"unknown queue kind: {kind}")
+
+
+# A DLsite work first seen this recently is new for the description queue.
+DLSITE_DETAILS_NEW_DAYS = 7
+# Game-group sites whose entries already give the game an overview, so a
+# DLsite work grouped with one of them needs no DLsite description.
+DLSITE_DETAILS_COVERED_BY: tuple[str, ...] = ("f95", "lc", "vndb", "ryuugames")
 
 
 def _owned(source: str) -> str:
@@ -547,6 +559,55 @@ class CatalogStore:
                     (now, sweep_started_at),
                 ).rowcount
         return marked
+
+    def dlsite_details_queue(
+        self, kind: str, limit: int, *, now: str | None = None
+    ) -> list[tuple[str, str]]:
+        """DLsite works whose short description was never read, as (product ID, work URL).
+
+        Only current works, without the smartphone editions (`appx`), and
+        without works whose game group also holds an entry of a
+        `DLSITE_DETAILS_COVERED_BY` site. The groups are read here each
+        time, so the queue follows the latest `rebuild_groups()`.
+        `QUEUE_CHANGED`: works first seen in the last `DLSITE_DETAILS_NEW_DAYS`
+        days, newest first. `QUEUE_BACKFILL`: the others, newest release first.
+        """
+        cutoff = (
+            datetime.strptime(now or utc_now(), "%Y-%m-%dT%H:%M:%SZ")
+            - timedelta(days=DLSITE_DETAILS_NEW_DAYS)
+        ).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if kind == QUEUE_CHANGED:
+            part = "AND w.first_seen >= :cutoff ORDER BY w.first_seen DESC, "
+        elif kind == QUEUE_BACKFILL:
+            part = "AND w.first_seen < :cutoff ORDER BY w.released_at DESC, "
+        else:
+            raise ValueError(f"unknown queue kind: {kind}")
+        covered = ", ".join(f"'{site}'" for site in DLSITE_DETAILS_COVERED_BY)
+        rows = self.conn.execute(
+            "SELECT w.product_id, w.url FROM dlsite_works w "
+            + "WHERE w.removed_at IS NULL AND w.description_checked_at IS NULL "
+            + "AND COALESCE(w.site, '') != 'appx' "
+            + "AND NOT EXISTS (SELECT 1 FROM game_groups g "
+            + "JOIN game_groups other ON other.group_key = g.group_key "
+            + "WHERE g.src = 'dlsite' AND g.id = w.product_id "
+            + f"AND other.src IN ({covered})) "
+            + part
+            + "w.product_id LIMIT :limit",
+            {"cutoff": cutoff, "limit": limit},
+        )
+        return cast(list[tuple[str, str]], rows.fetchall())
+
+    def set_dlsite_description(
+        self, product_id: str, description: str | None, now: str
+    ) -> int:
+        """Store a read short description (None for an empty or non-English one)
+        and mark the work read, so the queue leaves it out."""
+        with self.conn:
+            return self.conn.execute(
+                "UPDATE dlsite_works SET description = ?, description_checked_at = ? "
+                + "WHERE product_id = ?",
+                (description, now, product_id),
+            ).rowcount
 
     def f95_newest_ts(self) -> int | None:
         row = cast(
@@ -890,6 +951,9 @@ class CatalogStore:
     def count(self, source: str, *, whole_table: bool = False) -> int:
         """Current rows the source owns; `whole_table` counts every current row
         of its main table, e.g. all LC threads for the manifest."""
+        if source in DETAIL_COUNTS:
+            row = cast(tuple[int], self.conn.execute(DETAIL_COUNTS[source]).fetchone())
+            return row[0]
         if source in DETAIL_TABLES:
             row = cast(
                 tuple[int],

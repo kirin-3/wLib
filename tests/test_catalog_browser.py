@@ -297,6 +297,15 @@ def test_each_login_cookie_goes_only_to_its_site(monkeypatch):
     ]
 
 
+def test_dlsite_descriptions_go_the_same_way_as_the_dlsite_listing(monkeypatch):
+    from catalog_server.__main__ import NetworkSettings
+
+    monkeypatch.delenv("WLIB_CATALOG_F95_COOKIE", raising=False)
+    monkeypatch.delenv("WLIB_CATALOG_LC_COOKIE", raising=False)
+    monkeypatch.setenv("WLIB_CATALOG_BROWSER_SITES", "dlsite")
+    assert NetworkSettings().browser_sites == {"dlsite", "dlsite_details"}
+
+
 def test_cli_refuses_an_lc_cookie_without_the_lc_browser(tmp_path, monkeypatch):
     monkeypatch.delenv("WLIB_CATALOG_F95_COOKIE", raising=False)
     monkeypatch.setenv("WLIB_CATALOG_LC_COOKIE", COOKIE)

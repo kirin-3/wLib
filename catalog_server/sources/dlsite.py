@@ -62,7 +62,7 @@ _SPAN_RE = re.compile(r"<span\b[^>]*>.*?</span>", re.S)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 # Kana and CJK ideographs: the English genre list shows some newer genres
 # with their Japanese name, which product.json does translate.
-_JAPANESE_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
+JAPANESE_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
 
 
 def normalize_genre_id(raw: object) -> str:
@@ -146,7 +146,7 @@ def parse_genre_list(html: str) -> dict[str, str]:
         genre_id = normalize_genre_id(raw_id)
         cleaned = _HTML_TAG_RE.sub("", _SPAN_RE.sub("", inner))
         name = unescape(cleaned).strip()
-        if genre_id and name and not _JAPANESE_RE.search(name):
+        if genre_id and name and not JAPANESE_RE.search(name):
             genres[genre_id] = name
     return genres
 

@@ -9,6 +9,7 @@ from catalog_server.config import (
     SITE_LIMITS,
     USER_AGENT,
     SiteLimits,
+    proxy_env_name,
     site_proxies_from_env,
 )
 from catalog_server.net import (
@@ -244,7 +245,52 @@ def test_urllib_transport_sends_through_the_proxy():
 def test_site_proxies_come_from_the_environment(monkeypatch):
     monkeypatch.setenv("WLIB_CATALOG_DLSITE_PROXY", " http://127.0.0.1:8888 ")
     monkeypatch.delenv("WLIB_CATALOG_F95_PROXY", raising=False)
-    assert site_proxies_from_env() == {"dlsite": "http://127.0.0.1:8888"}
+    # The DLsite descriptions use the DLsite proxy; there is no env of their own.
+    assert site_proxies_from_env() == {
+        "dlsite": "http://127.0.0.1:8888",
+        "dlsite_details": "http://127.0.0.1:8888",
+    }
+
+
+def test_dlsite_details_has_its_own_budgets_and_the_dlsite_proxy_env():
+    assert SITE_LIMITS["dlsite_details"] == SiteLimits(
+        min_delay=3.0, budget=120, window=3600.0, background_budget=60
+    )
+    assert proxy_env_name("dlsite_details") == "WLIB_CATALOG_DLSITE_PROXY"
+    assert proxy_env_name("dlsite") == "WLIB_CATALOG_DLSITE_PROXY"
+    assert proxy_env_name("f95") == "WLIB_CATALOG_F95_PROXY"
+
+
+def test_dlsite_details_sends_through_the_dlsite_proxy(tmp_path, monkeypatch):
+    monkeypatch.setenv("WLIB_CATALOG_DLSITE_PROXY", "http://127.0.0.1:8888")
+    transport = _ok_transport()
+    clock = FakeClock()
+    pacer = Pacer(
+        StateStore(str(tmp_path / "state.sqlite")),
+        transport,
+        clock=clock,
+        sleep=clock.sleep,
+        proxies=site_proxies_from_env(),
+    )
+    pacer.request("dlsite_details", "https://www.dlsite.com/maniax/api/=/product.json")
+    assert transport.requests[0].proxy == "http://127.0.0.1:8888"
+
+
+def test_dlsite_details_budgets_are_apart_from_the_listing(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, _ok_transport(), clock=clock, sleep=clock.sleep)
+    for _ in range(60):
+        pacer.request("dlsite_details", "https://www.dlsite.com/a", lane="background")
+    with pytest.raises(BudgetExhausted):
+        pacer.request("dlsite_details", "https://www.dlsite.com/a", lane="background")
+    assert pacer.remaining("dlsite_details") == 60
+    assert pacer.remaining("dlsite") == 200
+    assert pacer.remaining("dlsite", "background") == 120
+    for _ in range(60):
+        pacer.request("dlsite_details", "https://www.dlsite.com/a", lane="fresh")
+    with pytest.raises(BudgetExhausted):
+        pacer.request("dlsite_details", "https://www.dlsite.com/a", lane="fresh")
 
 
 @pytest.mark.parametrize(
@@ -367,8 +413,7 @@ def test_a_429_on_one_key_does_not_pause_an_unrelated_key(tmp_path):
     transport.route("details", json_response({}, status=429))
     transport.route(lambda request: True, json_response({"ok": True}))
     state = StateStore(str(tmp_path / "state.sqlite"))
-    limits = {**SITE_LIMITS, "dlsite_details": SiteLimits(min_delay=3.0)}
-    pacer = Pacer(state, transport, clock=clock, sleep=clock.sleep, limits=limits)
+    pacer = Pacer(state, transport, clock=clock, sleep=clock.sleep)
     with pytest.raises(RateLimited):
         pacer.request("dlsite_details", "https://www.dlsite.com/details")
     pacer.request("dlsite", "https://www.dlsite.com/listing")
@@ -394,6 +439,7 @@ def test_every_site_has_its_hourly_budgets():
         "lc_threads": (60, 3600.0, 10),
         "lc_plus": (40, 3600.0, 5),
         "dlsite": (200, 3600.0, 120),
+        "dlsite_details": (120, 3600.0, 60),
         "ryuugames": (60, 3600.0, 20),
         "vndb": (150, 300.0, None),
     }

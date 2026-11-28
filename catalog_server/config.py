@@ -48,6 +48,12 @@ SITE_LIMITS: dict[str, SiteLimits] = {
     "dlsite": SiteLimits(
         min_delay=3.0, budget=200, window=3600.0, background_budget=120
     ),
+    # One product.json per work for its short description: the backlog on
+    # the background lane, new works on the fresh lane. Apart from the
+    # listing, so the backlog never uses up the listing's budget.
+    "dlsite_details": SiteLimits(
+        min_delay=3.0, budget=120, window=3600.0, background_budget=60
+    ),
     "ryuugames": SiteLimits(
         min_delay=3.0, budget=60, window=3600.0, background_budget=20
     ),
@@ -86,8 +92,12 @@ class R2Config:
         return f"https://{self.account_id}.r2.cloudflarestorage.com"
 
 
+# Pacer keys that send through another key's proxy (same host, same proxy env).
+PROXY_SHARED_WITH: dict[str, str] = {"dlsite_details": "dlsite"}
+
+
 def proxy_env_name(site: str) -> str:
-    return f"WLIB_CATALOG_{site.upper()}_PROXY"
+    return f"WLIB_CATALOG_{PROXY_SHARED_WITH.get(site, site).upper()}_PROXY"
 
 
 def site_proxies_from_env() -> dict[str, str]:

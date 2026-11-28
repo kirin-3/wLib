@@ -212,10 +212,12 @@ class NetworkSettings:
     def __init__(self) -> None:
         self.proxies: dict[str, str] = site_proxies_from_env()
         sites = set(browser_sites_from_env())
-        # Thread pages and the Plus listings go the same way as their feed.
+        # Thread pages, the Plus listings and the DLsite descriptions go the
+        # same way as their feed.
         for feed, steps in (
             ("f95", ("f95_threads",)),
             ("lc", ("lc_plus", "lc_threads")),
+            ("dlsite", ("dlsite_details",)),
         ):
             if feed in sites:
                 sites.update(steps)

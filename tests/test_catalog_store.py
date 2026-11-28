@@ -758,3 +758,119 @@ def test_details_from_before_dlsite_ids_are_read_again_last(tmp_path):
         assert catalog.lc_details_queue(75, 10) == [(8, 80)]
     finally:
         catalog.close()
+
+
+def _dlsite_work(product_id, released_at, site="maniax"):
+    return {
+        "product_id": product_id,
+        "site": site,
+        "title": product_id,
+        "released_at": released_at,
+        "url": f"https://www.dlsite.com/{site}/work/=/product_id/{product_id}.html",
+    }
+
+
+def _group(catalog, group_key, *members):
+    with catalog.conn:
+        catalog.conn.executemany(
+            "INSERT INTO game_groups (src, id, group_key) VALUES (?, ?, ?)",
+            [(src, entry, group_key) for src, entry in members],
+        )
+
+
+def test_dlsite_details_queue_splits_new_works_from_the_backlog(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    old, recent, now = (
+        "2026-01-01T00:00:00Z",
+        "2026-02-08T00:00:00Z",
+        "2026-02-10T00:00:00Z",
+    )
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [
+            _dlsite_work("RJ1", "2020-01-01 00:00:00"),
+            _dlsite_work("RJ2", "2025-01-01 00:00:00"),
+            _dlsite_work("RJ3", None),
+            _dlsite_work("RJ4", "2024-01-01 00:00:00", site="appx"),
+            _dlsite_work("RJ5", "2023-01-01 00:00:00"),
+            _dlsite_work("RJ9", "2019-01-01 00:00:00"),
+        ],
+        old,
+    )
+    catalog.upsert(
+        "dlsite_works", "product_id", [_dlsite_work("RJ6", "2019-01-01")], recent
+    )
+    catalog.upsert(
+        "dlsite_works", "product_id", [_dlsite_work("RJ7", "2018-01-01")], now
+    )
+    # A read work (also an empty one) and a removed work are left out.
+    catalog.set_dlsite_description("RJ5", None, now)
+    with catalog.conn:
+        catalog.conn.execute(
+            "UPDATE dlsite_works SET removed_at = ? WHERE product_id = 'RJ9'", (now,)
+        )
+    assert catalog.dlsite_details_queue("changed", 10, now=now) == [
+        ("RJ7", _dlsite_work("RJ7", None)["url"]),
+        ("RJ6", _dlsite_work("RJ6", None)["url"]),
+    ]
+    # Newest release first; a work without a date comes last.
+    assert [
+        product_id
+        for product_id, _url in catalog.dlsite_details_queue("backfill", 10, now=now)
+    ] == ["RJ2", "RJ1", "RJ3"]
+    assert [
+        product_id
+        for product_id, _url in catalog.dlsite_details_queue("backfill", 1, now=now)
+    ] == ["RJ2"]
+    # Eight days later RJ6 is part of the backlog.
+    assert [
+        product_id
+        for product_id, _url in catalog.dlsite_details_queue(
+            "backfill", 10, now="2026-02-16T00:00:01Z"
+        )
+    ] == ["RJ2", "RJ1", "RJ6", "RJ3"]
+
+
+def test_dlsite_details_queue_leaves_out_works_that_another_source_covers(
+    tmp_path,
+):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    now = "2026-02-10T00:00:00Z"
+    works = ["RJ10", "RJ11", "RJ12", "RJ13", "RJ14", "RJ15", "RJ16"]
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [
+            _dlsite_work(work, f"2020-01-{index + 1:02d}")
+            for index, work in enumerate(works)
+        ],
+        "2026-01-01T00:00:00Z",
+    )
+    _group(catalog, "f95:1", ("f95", "1"), ("dlsite", "RJ10"))
+    _group(catalog, "lc:2", ("lc", "2"), ("dlsite", "RJ11"))
+    _group(catalog, "dlsite:RJ12", ("dlsite", "RJ12"), ("vndb", "v3"))
+    _group(catalog, "dlsite:RJ13", ("dlsite", "RJ13"), ("ryuugames", "4"))
+    # Grouped only with DLsite works, or with nothing: still read.
+    _group(catalog, "dlsite:RJ14", ("dlsite", "RJ14"), ("dlsite", "RJ15"))
+    _group(catalog, "dlsite:RJ16", ("dlsite", "RJ16"))
+    queue = catalog.dlsite_details_queue("backfill", 10, now=now)
+    assert [product_id for product_id, _url in queue] == ["RJ16", "RJ15", "RJ14"]
+    # A rebuild that drops the last covering partner puts the work back.
+    with catalog.conn:
+        catalog.conn.execute("DELETE FROM game_groups WHERE src = 'f95'")
+    queue = catalog.dlsite_details_queue("backfill", 10, now=now)
+    assert [product_id for product_id, _url in queue] == [
+        "RJ16",
+        "RJ15",
+        "RJ14",
+        "RJ10",
+    ]
+
+
+def test_dlsite_details_queue_refuses_an_unknown_kind(tmp_path):
+    import pytest
+
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    with pytest.raises(ValueError, match="unknown queue kind"):
+        catalog.dlsite_details_queue("all", 10)
