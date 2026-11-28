@@ -13,6 +13,7 @@ from catalog_server.config import (
 )
 from catalog_server.net import (
     BudgetExhausted,
+    background_spacing,
     Pacer,
     RateLimited,
     Request,
@@ -32,9 +33,9 @@ def test_f95_budget_holds_across_two_runs(tmp_path):
     transport = _ok_transport()
     state = StateStore(str(tmp_path / "state.sqlite"))
     first = Pacer(state, transport, clock=clock, sleep=clock.sleep)
-    for _ in range(60):
+    for _ in range(40):
         first.request("f95", "https://f95zone.to/a")
-    # A second run in the same hour only gets what is left of the 90.
+    # A second run in the same hour only gets what is left of the 70.
     state.close()
     state = StateStore(str(tmp_path / "state.sqlite"))
     second = Pacer(state, transport, clock=clock, sleep=clock.sleep)
@@ -43,8 +44,8 @@ def test_f95_budget_holds_across_two_runs(tmp_path):
         second.request("f95", "https://f95zone.to/a")
     with pytest.raises(BudgetExhausted):
         second.request("f95", "https://f95zone.to/a")
-    assert len(transport.requests) == 90
-    # Every 3 s apart, and never more than 90 in any rolling hour.
+    assert len(transport.requests) == 70
+    # Every 3 s apart, and never more than 70 in any rolling hour.
     times = state.request_times("f95", 0)
     assert all(b - a >= 3.0 for a, b in zip(times, times[1:], strict=False))
 
@@ -55,13 +56,13 @@ def test_waiting_for_budget_sleeps_until_the_window_frees(tmp_path):
     pacer = Pacer(
         state, _ok_transport(), clock=clock, sleep=clock.sleep, wait_for_budget={"f95"}
     )
-    for _ in range(91):
+    for _ in range(71):
         pacer.request("f95", "https://f95zone.to/a")
     times = state.request_times("f95", 0)
     assert times[-1] - times[0] >= 3600
     for index in range(len(times)):
         window = [t for t in times if times[index] - 3600 < t <= times[index]]
-        assert len(window) <= 90
+        assert len(window) <= 70
 
 
 def test_vndb_waits_out_its_150_per_five_minutes(tmp_path):
@@ -261,24 +262,59 @@ def test_site_proxies_refuse_unsupported_urls(monkeypatch, value):
         site_proxies_from_env()
 
 
-def test_run_budget_ends_one_run_and_the_next_run_starts_fresh(tmp_path):
+def _limits(**kwargs):
+    values = {"min_delay": 3.0, "budget": 20, "window": 3600.0, "background_budget": 5}
+    values.update(kwargs)
+    return {"f95": SiteLimits(**values), "dlsite": SiteLimits(**values)}
+
+
+def test_background_cap_leaves_the_fresh_lane_working(tmp_path):
     clock = FakeClock()
     transport = _ok_transport()
-    limits = {"dlsite": SiteLimits(min_delay=3.0, run_budget=5)}
     state = StateStore(str(tmp_path / "state.sqlite"))
-    first = Pacer(state, transport, clock=clock, sleep=clock.sleep, limits=limits)
+    pacer = Pacer(state, transport, clock=clock, sleep=clock.sleep, limits=_limits())
     for _ in range(5):
-        first.request("dlsite", "https://www.dlsite.com/a")
+        pacer.request("f95", "https://f95zone.to/a", lane="background")
     with pytest.raises(BudgetExhausted):
-        first.request("dlsite", "https://www.dlsite.com/a")
-    # The cap counts this run only, not a rolling window.
-    second = Pacer(state, transport, clock=clock, sleep=clock.sleep, limits=limits)
-    for _ in range(5):
-        second.request("dlsite", "https://www.dlsite.com/a")
-    assert len(transport.requests) == 10
+        pacer.request("f95", "https://f95zone.to/a", lane="background")
+    for _ in range(4):
+        pacer.request("f95", "https://f95zone.to/a", lane="fresh")
+    assert pacer.remaining("f95") == 11
+    assert pacer.remaining("f95", "background") == 0
+    assert len(state.request_times("f95", 0, "background")) == 5
+    assert len(state.request_times("f95", 0, "fresh")) == 4
+    # The oldest background request leaves the hour first.
+    first = state.request_times("f95", 0, "background")[0]
+    assert pacer.free_at("f95", "background") == first + 3600
+    assert pacer.free_at("f95", "fresh") is None
 
 
-def test_until_swept_ignores_the_run_budget(tmp_path):
+def test_full_total_budget_blocks_the_background_lane(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(
+        state, _ok_transport(), clock=clock, sleep=clock.sleep, limits=_limits()
+    )
+    for _ in range(20):
+        pacer.request("f95", "https://f95zone.to/a", lane="fresh")
+    with pytest.raises(BudgetExhausted):
+        pacer.request("f95", "https://f95zone.to/a", lane="background")
+    assert state.request_times("f95", 0, "background") == []
+
+
+def test_using_lane_sets_the_lane_of_requests_that_name_none(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, _ok_transport(), clock=clock, sleep=clock.sleep)
+    with pacer.using_lane("background"):
+        pacer.request("dlsite", "https://www.dlsite.com/a")
+    pacer.request("dlsite", "https://www.dlsite.com/b")
+    assert len(state.request_times("dlsite", 0, "background")) == 1
+    assert len(state.request_times("dlsite", 0, "fresh")) == 1
+    assert pacer.lane == "fresh"
+
+
+def test_until_swept_skips_the_background_cap(tmp_path):
     clock = FakeClock()
     transport = _ok_transport()
     state = StateStore(str(tmp_path / "state.sqlite"))
@@ -288,12 +324,91 @@ def test_until_swept_ignores_the_run_budget(tmp_path):
         clock=clock,
         sleep=clock.sleep,
         wait_for_budget={"dlsite"},
-        limits={"dlsite": SiteLimits(min_delay=3.0, run_budget=2)},
+        limits=_limits(),
     )
-    for _ in range(5):
-        pacer.request("dlsite", "https://www.dlsite.com/a")
-    assert len(transport.requests) == 5
+    for _ in range(25):
+        pacer.request("dlsite", "https://www.dlsite.com/a", lane="background")
+    # It waits out the total budget of 20 but not the lane cap of 5.
+    times = state.request_times("dlsite", 0)
+    assert len(times) == 25
+    assert times[-1] - times[0] >= 3600
 
 
-def test_dlsite_has_a_run_budget():
-    assert SITE_LIMITS["dlsite"].run_budget is not None
+def test_a_pause_survives_a_new_pacer_and_ends_after_six_hours(tmp_path):
+    clock = FakeClock()
+    transport = FakeTransport()
+    transport.route("f95zone", json_response({}, status=429))
+    path = str(tmp_path / "state.sqlite")
+    state = StateStore(path)
+    first = Pacer(state, transport, clock=clock, sleep=clock.sleep)
+    with pytest.raises(RateLimited):
+        first.request("f95", "https://f95zone.to/a")
+    state.close()
+
+    state = StateStore(path)
+    transport.routes.clear()
+    transport.route(lambda request: True, json_response({"ok": True}))
+    second = Pacer(state, transport, clock=clock, sleep=clock.sleep)
+    assert "f95" in second.paused
+    assert second.pause_end("f95") == pytest.approx(clock() + 6 * 3600, abs=10)
+    assert second.pause_end("f95_threads") == second.pause_end("f95")
+    with pytest.raises(RateLimited):
+        second.request("f95", "https://f95zone.to/b")
+    assert len(transport.requests) == 1
+    clock.now += 6 * 3600
+    assert second.paused == {}
+    second.request("f95", "https://f95zone.to/c")
+    assert len(transport.requests) == 2
+
+
+def test_a_429_on_one_key_does_not_pause_an_unrelated_key(tmp_path):
+    clock = FakeClock()
+    transport = FakeTransport()
+    transport.route("details", json_response({}, status=429))
+    transport.route(lambda request: True, json_response({"ok": True}))
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    limits = {**SITE_LIMITS, "dlsite_details": SiteLimits(min_delay=3.0)}
+    pacer = Pacer(state, transport, clock=clock, sleep=clock.sleep, limits=limits)
+    with pytest.raises(RateLimited):
+        pacer.request("dlsite_details", "https://www.dlsite.com/details")
+    pacer.request("dlsite", "https://www.dlsite.com/listing")
+    assert set(pacer.paused) == {"dlsite_details"}
+    assert pacer.pause_end("dlsite") is None
+
+
+def test_background_spacing_spreads_the_lane_over_the_hour():
+    assert background_spacing(1, SITE_LIMITS["f95"]) == 6 * 60
+    assert background_spacing(4, SITE_LIMITS["dlsite"]) == 2 * 60
+    assert background_spacing(3, SITE_LIMITS["vndb"]) == 0
+
+
+def test_every_site_has_its_hourly_budgets():
+    budgets = {
+        site: (limits.budget, limits.window, limits.background_budget)
+        for site, limits in SITE_LIMITS.items()
+    }
+    assert budgets == {
+        "f95": (70, 3600.0, 10),
+        "f95_threads": (70, 3600.0, 10),
+        "lc": (70, 3600.0, 10),
+        "lc_threads": (60, 3600.0, 10),
+        "lc_plus": (40, 3600.0, 5),
+        "dlsite": (200, 3600.0, 120),
+        "ryuugames": (60, 3600.0, 20),
+        "vndb": (150, 300.0, None),
+    }
+
+
+def test_free_at_for_several_requests(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(
+        state, _ok_transport(), clock=clock, sleep=clock.sleep, limits=_limits()
+    )
+    assert pacer.free_at("dlsite", "background", 9) is None
+    for _ in range(3):
+        pacer.request("dlsite", "https://www.dlsite.com/a", lane="background")
+    times = state.request_times("dlsite", 0, "background")
+    # Room for 4 more of the cap of 5 once the two oldest have left.
+    assert pacer.free_at("dlsite", "background", 4) == times[1] + 3600
+    assert pacer.free_at("dlsite", "background", 2) is None

@@ -425,6 +425,7 @@ class DlsiteSource:
                 new, total = self._page(ctx, listing, page, only_new=True)
                 if new == 0 or page * PER_PAGE >= total:
                     break
+                ctx.checkpoint()
 
     def sweep_due(self, ctx: SourceContext) -> bool:
         return periodic_sweep_due(ctx, self.name, SWEEP_INTERVAL)
@@ -441,9 +442,11 @@ class DlsiteSource:
         )
         if page * PER_PAGE < total:
             ctx.state.put(self.name, "sweep_cursor", [listing, page + 1])
+            ctx.checkpoint()
             return False
         if listing + 1 < len(LISTINGS):
             ctx.state.put(self.name, "sweep_cursor", [listing + 1, 1])
+            ctx.checkpoint()
             return False
         return True
 

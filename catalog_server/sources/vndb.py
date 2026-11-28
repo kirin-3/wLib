@@ -179,9 +179,11 @@ class VndbSource:
             )
         if body.get("more") is True and items:
             ctx.state.put(self.name, "sweep_cursor", [phase, str(items[-1]["id"])])
+            ctx.checkpoint()
             return False
         if phase == "vn":
             ctx.state.put(self.name, "sweep_cursor", ["release", None])
+            ctx.checkpoint()
             return False
         return True
 

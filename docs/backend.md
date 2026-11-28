@@ -54,7 +54,7 @@ details and slower tool checks in parallel.
 holding the installed manifest, `last_check` and `last_error`. `Api.__init__`
 creates `self.catalog` and starts a daemon-thread check unless the
 `catalog_enabled` setting is `"0"` (default on). A check skips when the last one
-was under 12 hours ago unless forced, fetches the manifest
+was under 6 hours ago unless forced, fetches the manifest
 (`https://wlib-db.thekirin.net/v1/manifest.json`, overridable with
 `WLIB_CATALOG_MANIFEST_URL`), and downloads the snapshot only when its SHA-256
 differs from the installed one and its `schema_version` is in

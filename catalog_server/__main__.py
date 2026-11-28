@@ -1,16 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Command line: `python -m catalog_server run|status|check-f95-login|check-lc-login`."""
+"""Command line: `python -m catalog_server serve|run|status|check-f95-login|check-lc-login`."""
 
 import argparse
 import json
 import logging
-import os
 import re
+import signal
 import sys
 import time
-from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import contextmanager
-from typing import IO
+from collections.abc import Callable, Mapping, Sequence
 
 from core.catalog_format import SOURCES
 
@@ -25,12 +23,20 @@ from .config import (
     r2_config_from_env,
     site_proxies_from_env,
 )
+from .daemon import DAEMON_KEY, RETRY_KEY, SLOT_KEY, Daemon, Watchdog, iso, slot_after
+from .locks import (
+    StepLock,
+    busy_message,
+    serve_lock,
+    serve_lock_held,
+    tool_lock,
+)
 from .net import Pacer, Request, Transport, urllib_transport
 from .notify import build_report, send_report
 from .publish import R2Storage, Storage
 from .runner import RunResult, run
 from .sources import STEPS, get_sources
-from .store import SOURCE_TABLES, open_stores
+from .store import LANE_BACKGROUND, SOURCE_TABLES, open_stores
 
 log = logging.getLogger("catalog_server")
 
@@ -106,7 +112,25 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help="publish even when the catalog is empty or a source lost over half its rows",
     )
-    _ = commands.add_parser("status", help="show recent runs and source cursors")
+    serve_parser = commands.add_parser(
+        "serve",
+        help="run the builder continuously: hourly checks, spread-out sweeps, "
+        + "publishes at 00, 06, 12 and 18 UTC",
+    )
+    _ = serve_parser.add_argument(
+        "--sources",
+        type=_source_list,
+        default=list(STEPS),
+        help="comma-separated sources to collect, or 'all' (default)",
+    )
+    _ = serve_parser.add_argument(
+        "--no-publish",
+        action="store_true",
+        help="rebuild links and the tag map at each publish time, but upload nothing",
+    )
+    _ = commands.add_parser(
+        "status", help="show the builder, recent runs, budgets, pauses and cursors"
+    )
     _ = commands.add_parser(
         "check-f95-login",
         help="open F95 in the browser with the login cookie and report the account",
@@ -118,45 +142,44 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _try_lock(handle: IO[str]) -> bool:
-    # The builder runs on Linux; the Windows branch keeps the tests importable there.
-    if sys.platform == "win32":
-        import msvcrt  # pyright: ignore[reportUnreachable]
-
-        try:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            return False
-        return True
-    import fcntl
-
-    try:
-        fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
-        return False
-    return True
-
-
-@contextmanager
-def _run_lock(folder: str) -> Generator[bool]:
-    """Yield False when another run holds the lock, so runs never overlap."""
-    os.makedirs(folder, exist_ok=True)
-    with open(os.path.join(folder, "run.lock"), "w") as handle:
-        yield _try_lock(handle)
+ALREADY_RUNNING = (
+    "the catalog builder already runs on this data folder (serve.lock); "
+    + "stop it first, e.g. systemctl stop wlib-catalog.service"
+)
 
 
 def _status(folder: str) -> int:
     catalog, state = open_stores(folder)
+    now = time.time()
     try:
+        last = state.last_published_run()
+        slot = state.get(DAEMON_KEY, SLOT_KEY)
+        retry = state.get(DAEMON_KEY, RETRY_KEY)
+        next_publish: str | None = None
+        if isinstance(slot, (int, float)):
+            upcoming = slot_after(float(slot))
+            if isinstance(retry, (int, float)):
+                upcoming = min(upcoming, float(retry))
+            next_publish = iso(upcoming)
         report = {
+            "daemon": {
+                "running": serve_lock_held(folder),
+                "last_publish": last["finished_at"] if last else None,
+                "next_publish": next_publish,
+            },
+            "pauses": {
+                site: {"until": iso(until), "reason": reason}
+                for site, (until, reason) in state.pauses(now).items()
+            },
             "runs": state.recent_runs(),
             "sources": {
                 name: {
                     "rows": catalog.count(name),
                     **state.source_status(name),
                     "state": state.items(name),
-                    "requests_last_hour": len(
-                        state.request_times(name, time.time() - 3600)
+                    "requests_last_hour": len(state.request_times(name, now - 3600)),
+                    "background_requests_last_hour": len(
+                        state.request_times(name, now - 3600, LANE_BACKGROUND)
                     ),
                 }
                 for name in STEPS
@@ -248,9 +271,9 @@ def _check_login(
         browser is None
     ):  # NetworkSettings needs the site in the browser sites for a cookie.
         return 2
-    with _run_lock(folder) as acquired:
+    with tool_lock(folder) as acquired:
         if not acquired:
-            log.error("a catalog run is in progress; try again when it ends")
+            log.error("%s; try again later", busy_message())
             return 1
         # One request to the home page, outside the Pacer: its budget is for
         # the site's rate-limited feed, which this does not use.
@@ -333,9 +356,10 @@ def main(
     if args.command == "status":
         return _status(folder)
 
+    collects = args.command in ("run", "serve")
     try:
         settings = NetworkSettings()
-        webhook = discord_webhook_from_env() if args.command == "run" else None
+        webhook = discord_webhook_from_env() if collects else None
     except ValueError as exc:
         log.error("%s", exc)
         return 2
@@ -372,7 +396,7 @@ def main(
     log.info("lc_plus and lc_threads requests are guest requests and send no cookie")
 
     selected = list(args.sources)
-    until = list(args.until_swept)
+    until = list(args.until_swept) if args.command == "run" else []
     for name in until:
         if name not in selected:
             selected.append(name)
@@ -387,19 +411,25 @@ def main(
     for name, reason in skipped.items():
         log.info("%s: skipped, %s", name, reason)
         selected.remove(name)
+    steps = [name for name in STEPS if name in selected]
 
-    # Only runs that publish (or try to) send a report.
+    # Only publishing runs (or tries) send a report.
     report = (
         _discord_report(webhook, skipped, webhook_transport)
         if webhook is not None and storage is not None
         else None
     )
-    with _run_lock(folder) as acquired:
+    with serve_lock(folder) as acquired:
         if not acquired:
-            log.info("another catalog run is in progress; skipping this one")
-            return 0
+            log.error("%s", ALREADY_RUNNING)
+            return 1
+        if args.command == "serve":
+            return _serve(
+                folder, settings, browser, transport, sleep, storage, report, steps
+            )
         catalog, state = open_stores(folder)
         browser = settings.browser(browser)
+        step_lock = StepLock(folder)
         try:
             pacer = Pacer(
                 state,
@@ -414,13 +444,15 @@ def main(
                 state,
                 pacer,
                 get_sources(),
-                [name for name in STEPS if name in selected],
+                steps,
                 storage=storage,
                 work_dir=folder,
                 force_publish=args.force_publish,
                 report=report,
+                step_lock=step_lock,
             )
         finally:
+            step_lock.close()
             if browser is not None:
                 browser.close()
             catalog.close()
@@ -436,6 +468,67 @@ def main(
         and result.sources[name].status != "ok"
     ]
     return 1 if failed or unswept or result.publish_refused else 0
+
+
+def _serve(
+    folder: str,
+    settings: NetworkSettings,
+    given_browser: BrowserTransport | None,
+    transport: Transport,
+    sleep: Callable[[float], None],
+    storage: Storage | None,
+    report: Callable[[RunResult], None] | None,
+    steps: Sequence[str],
+) -> int:
+    catalog, state = open_stores(folder)
+    browser = settings.browser(given_browser)
+    watchdog = Watchdog()
+    step_lock = StepLock(folder, while_waiting=watchdog.idle)
+    try:
+        pacer = Pacer(
+            state,
+            transport,
+            sleep=sleep,
+            proxies=settings.proxies,
+            transports=settings.transports(browser),
+            may_wait=False,
+        )
+        daemon = Daemon(
+            catalog,
+            state,
+            pacer,
+            get_sources(),
+            steps,
+            storage=storage,
+            work_dir=folder,
+            browser=browser,
+            report=report,
+            step_lock=step_lock,
+            watchdog=watchdog,
+        )
+
+        def stop(signum: int, _frame: object) -> None:
+            log.info(
+                "got %s; stopping at the next page boundary",
+                signal.Signals(signum).name,
+            )
+            daemon.request_stop()
+
+        previous = {
+            signum: signal.signal(signum, stop)
+            for signum in (signal.SIGTERM, signal.SIGINT)
+        }
+        try:
+            return daemon.run()
+        finally:
+            for signum, handler in previous.items():
+                _ = signal.signal(signum, handler)
+    finally:
+        step_lock.close()
+        if browser is not None:
+            browser.close()
+        catalog.close()
+        state.close()
 
 
 if __name__ == "__main__":

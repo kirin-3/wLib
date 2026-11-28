@@ -180,8 +180,8 @@ class LcPlusSource:
         try:
             listing = parse_listing(response.text())
         except LcPlusPageError as exc:
-            # Store nothing and stop the LC steps for this run.
-            ctx.pacer.paused[self.name] = str(exc)
+            # Store nothing and pause the LC steps.
+            ctx.pacer.pause(self.name, str(exc))
             raise
         if listing.skipped:
             log.warning(
@@ -275,6 +275,7 @@ class LcPlusSource:
                 unchanged = self._store(ctx, node, listing.cards)
                 if unchanged or not listing.cards or page >= (listing.last_page or 1):
                     break
+                ctx.checkpoint()
                 page += 1
 
     def sweep_due(self, ctx: SourceContext) -> bool:
@@ -312,11 +313,13 @@ class LcPlusSource:
         _ = self._store(ctx, node, listing.cards)
         if page < total:
             ctx.state.put(self.name, "sweep_page", page + 1)
+            ctx.checkpoint()
             return False
         if index + 1 < len(FORUMS):
             ctx.state.put(self.name, "sweep_forum", index + 1)
             ctx.state.put(self.name, "sweep_page", 1)
             ctx.state.put(self.name, "sweep_total_pages", None)
+            ctx.checkpoint()
             return False
         return True
 

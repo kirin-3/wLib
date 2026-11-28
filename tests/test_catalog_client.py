@@ -223,19 +223,22 @@ def test_unchanged_hash_downloads_only_the_manifest(tmp_path, server):
     assert [request["path"] for request in server.requests] == ["/v1/manifest.json"]
 
 
-def test_checks_at_most_every_12_hours_unless_forced(tmp_path, server):
+def test_checks_at_most_every_6_hours_unless_forced(tmp_path, server):
     server.publish(tmp_path, "2026-10-27T05:00:00Z")
     clock = Clock()
     _client(tmp_path, clock).check()
     server.requests.clear()
-    # Restarted within the hour: a new client reads the sidecar and skips.
-    clock.now += 3600
+    # Restarted 5 hours later: a new client reads the sidecar and skips.
+    clock.now += 5 * 3600
     assert _client(tmp_path, clock).check()["skipped"] == "recent"
     assert server.requests == []
-    assert _client(tmp_path, clock).check(force=True)["success"] is True
-    assert len(server.requests) == 1
-    clock.now += 12 * 3600 + 1
+    # 7 hours after the last check it fetches the manifest again.
+    clock.now += 2 * 3600
     _client(tmp_path, clock).check()
+    assert len(server.requests) == 1
+    # A forced check never waits.
+    clock.now += 60
+    assert _client(tmp_path, clock).check(force=True)["success"] is True
     assert len(server.requests) == 2
 
 

@@ -3,7 +3,8 @@
 
 import os
 
-from catalog_server.__main__ import _run_lock  # pyright: ignore[reportPrivateUsage]
+from catalog_fakes import held_run_lock
+from catalog_server import locks
 from catalog_server.store import CATALOG_FILE, CatalogStore
 from catalog_server.tools import import_review_counts
 
@@ -88,18 +89,20 @@ def test_backfill_reads_threads_without_a_count_first(tmp_path):
         assert catalog.fill_f95_rating_counts([(1, 75)]) == 1
         # Thread 1 has more views but already has an imported count.
         assert catalog.f95_details_queue(since_ts=20, limit=10) == [(2, 10), (1, 10)]
+        assert catalog.f95_details_queue(20, 10, "backfill") == [(2, 10), (1, 10)]
+        assert catalog.f95_details_queue(20, 10, "changed") == []
     finally:
         catalog.close()
 
 
-def test_import_refuses_during_a_run(tmp_path, capsys):
+def test_import_reports_a_busy_builder_after_the_timeout(tmp_path, capsys, monkeypatch):
+    monkeypatch.setattr(locks, "TOOL_LOCK_TIMEOUT_SECONDS", 0.2)
     _catalog(str(tmp_path)).close()
     counts = tmp_path / "counts.tsv"
     counts.write_text("1\t120\n", encoding="utf-8")
-    with _run_lock(str(tmp_path)) as acquired:
-        assert acquired
+    with held_run_lock(tmp_path):
         assert (
             import_review_counts.main([str(counts), "--data-dir", str(tmp_path)]) == 1
         )
-    assert "in progress" in capsys.readouterr().err
+    assert "builder busy" in capsys.readouterr().err
     assert _counts(str(tmp_path))[1] is None

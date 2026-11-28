@@ -5,6 +5,7 @@ import re
 import pytest
 
 from catalog_fakes import (
+    lanes,
     FakeTransport,
     fixture_bytes,
     fixture_json,
@@ -14,7 +15,7 @@ from catalog_fakes import (
 )
 from catalog_server.config import SiteLimits
 from catalog_server.net import HttpStatusError, Pacer, Response
-from catalog_server.runner import run_source
+from catalog_server.runner import background_step, fresh_step, run_source
 from catalog_server.sources.base import SourceContext
 from catalog_server.sources.dlsite import (
     DlsiteSource,
@@ -650,12 +651,16 @@ def test_failed_english_listing_or_empty_english_details_keeps_stored_title_en(
         ) == [("Summer Witches!",)]
 
 
-def test_run_budget_stops_the_sweep_and_the_next_run_resumes_it(tmp_path):
+def test_background_cap_stops_the_sweep_and_a_later_step_resumes_it(tmp_path):
     listing = fixture_json("dlsite_listing.json")
     listing["page_info"]["count"] = 150
     transport = _transport(listing)
     ctx, clock = make_context(tmp_path, transport)
-    limits = {"dlsite": SiteLimits(min_delay=3.0, run_budget=20)}
+    limits = {
+        "dlsite": SiteLimits(
+            min_delay=3.0, budget=200, window=3600.0, background_budget=20
+        )
+    }
     source = DlsiteSource()
 
     first = run_source(
@@ -675,6 +680,8 @@ def test_run_budget_stops_the_sweep_and_the_next_run_resumes_it(tmp_path):
 
     results = []
     for _ in range(10):
+        # The background lane's cap frees an hour later.
+        clock.now += 3600
         result = run_source(
             source,
             SourceContext(
@@ -693,3 +700,17 @@ def test_run_budget_stops_the_sweep_and_the_next_run_resumes_it(tmp_path):
     assert all(result.requests <= 20 for result in results)
     assert ctx.state.source_status("dlsite")["sweep_completed_at"] is not None
     assert ctx.state.get("dlsite", "sweep_cursor") is None
+
+
+def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
+    transport = _transport()
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.state.mark_sweep_completed("dlsite", "2026-01-01T00:00:00Z")
+    fresh_step(DlsiteSource(), ctx)
+    fresh = len(transport.requests)
+    assert fresh > 0
+    ctx.state.put("dlsite", "sweep_cursor", [0, 1])
+    background_step(DlsiteSource(), ctx)
+    found = lanes(ctx.state, "dlsite")
+    assert found[:fresh] == ["fresh"] * fresh
+    assert found[fresh:] and set(found[fresh:]) == {"background"}

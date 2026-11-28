@@ -6,10 +6,17 @@ from datetime import UTC, datetime
 
 import pytest
 
-from catalog_fakes import FakeClock, FakeTransport, fixture_bytes, make_context, rows
+from catalog_fakes import (
+    FakeClock,
+    FakeTransport,
+    fixture_bytes,
+    lanes,
+    make_context,
+    rows,
+)
 from catalog_server.__main__ import build_parser
 from catalog_server.net import Response
-from catalog_server.runner import run_source
+from catalog_server.runner import background_step, fresh_step, run_source
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.lc_plus import (
     LcPlusPageError,
@@ -453,9 +460,15 @@ def test_the_real_budget_is_40_listing_pages_per_hour(tmp_path):
     transport.route("/forums/", Response(200, page.encode()))
     ctx, _ = _context(tmp_path, transport)
     assert SITE_LIMITS["lc_plus"].min_delay == 5.0
+    # The sweep's own lane stops at 5 pages per hour.
     result = run_source(LcPlusSource(), ctx)
-    assert result.status == "budget" and result.requests == 40
-    assert ctx.state.get("lc_plus", "sweep_page") == 41
+    assert result.status == "budget" and result.requests == 5
+    assert ctx.state.get("lc_plus", "sweep_page") == 6
+    # A first load waits out only the total budget of 40.
+    ctx.pacer.wait_for_budget = frozenset({"lc_plus"})
+    for _ in range(35):
+        assert LcPlusSource().sweep_step(ctx) is False
+    assert ctx.pacer.remaining("lc_plus") == 0
 
 
 def test_a_short_final_page_can_resume_without_a_saved_total(tmp_path):
@@ -517,7 +530,7 @@ def test_a_completed_sweep_marks_only_premium_rows(tmp_path):
 def test_a_paused_lc_step_stops_the_listing(tmp_path):
     transport = FakeTransport()
     ctx, _ = _context(tmp_path, transport)
-    ctx.pacer.paused["lc"] = "rate limited (HTTP 429)"
+    ctx.pacer.pause("lc", "rate limited (HTTP 429)")
     result = run_source(LcPlusSource(), ctx)
     assert result.status == "rate_limited" and transport.requests == []
 
@@ -566,3 +579,21 @@ def test_a_full_or_empty_first_page_without_page_links_is_an_error(tmp_path, cou
         )
         == []
     )
+
+
+def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
+    first = _with_last_page("lc_plus_119_page1.html", 5)
+    pages = {
+        (119, 1): first,
+        (119, 2): first,
+        (213, 1): _one_page("lc_plus_213_page1.html"),
+    }
+    transport = _listing_transport(pages)
+    ctx, _ = _context(tmp_path, transport)
+    ctx.state.mark_sweep_completed("lc_plus", NOW)
+    LcPlusSource()._store(ctx, 119, parse_listing(first).cards)
+    ctx.catalog.conn.execute("UPDATE lc_threads SET ts = 1 WHERE thread_id = 25444")
+    ctx.catalog.conn.commit()
+    fresh_step(LcPlusSource(), ctx)
+    assert background_step(LcPlusSource(), ctx) is False
+    assert lanes(ctx.state, "lc_plus") == ["fresh", "fresh", "fresh", "background"]

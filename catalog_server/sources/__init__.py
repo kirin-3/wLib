@@ -2,7 +2,7 @@
 """Source adapters. Each one writes pages to the catalog as it goes and keeps
 its cursor in state.sqlite, so an interrupted run resumes where it stopped."""
 
-from .base import Source, SourceContext
+from .base import BackfillSource, Source, SourceContext, Yield
 from .dlsite import DlsiteSource
 from .f95 import F95Source
 from .f95_threads import F95ThreadsSource
@@ -12,7 +12,14 @@ from .lc_threads import LcThreadsSource
 from .ryuugames import RyuugamesSource
 from .vndb import VndbSource
 
-__all__ = ["STEPS", "Source", "SourceContext", "get_sources"]
+__all__ = [
+    "STEPS",
+    "BackfillSource",
+    "Source",
+    "SourceContext",
+    "Yield",
+    "get_sources",
+]
 
 # Everything a run can collect, in run order: the app's SOURCES plus
 # builder-only steps. Thread steps follow their feed so the browser keeps its

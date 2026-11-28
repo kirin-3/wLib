@@ -599,7 +599,7 @@ const CATALOG_OFF_ITEMS = [
 export function catalogStepCopy(enabled: boolean, installed: boolean): CatalogStepCopy {
   const off = installed ? "When off, wLib deletes its local copy." : "When off, wLib does not download it.";
   return {
-    help: `When on, wLib checks for a new catalog at most twice a day. ${off} You can change this in Settings → Sources.`,
+    help: `When on, wLib checks for a new catalog at most every 6 hours. ${off} You can change this in Settings → Sources.`,
     heading: enabled ? "What you get" : "Without the catalog",
     tone: enabled ? "brand" : "muted",
     items: enabled ? CATALOG_ON_ITEMS : CATALOG_OFF_ITEMS,

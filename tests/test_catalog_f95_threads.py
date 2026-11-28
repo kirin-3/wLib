@@ -9,12 +9,20 @@ from catalog_fakes import FakeTransport, fixture_bytes, make_context, rows
 from catalog_server.__main__ import main
 from catalog_server.net import Response
 from catalog_server.runner import run_source
+from catalog_server.sources.base import SourceContext
 from catalog_server.sources.f95_threads import (
     F95ThreadsSource,
     first_post_html,
     parse_first_post,
     parse_languages,
 )
+
+
+def _read_queue(source: F95ThreadsSource, ctx: SourceContext) -> None:
+    """The fresh check (changed threads), then the backfill to its end."""
+    source.incremental(ctx)
+    while not source.backfill_step(ctx):
+        pass
 
 
 def _ids(details: dict[str, object]) -> dict[str, list[str]]:
@@ -199,7 +207,7 @@ def test_changed_threads_first_then_most_viewed_old_ones(tmp_path):
     )
     source = F95ThreadsSource()
     # The first run takes the newest feed `ts` as "now": nothing has changed yet.
-    source.incremental(ctx)
+    _read_queue(source, ctx)
     assert [_thread_id(r.url) for r in transport.requests] == [2, 1]
     assert ctx.state.get("f95_threads", "since_ts") == 200
     status, original, aliases = _details(ctx)[1][1:4]
@@ -216,12 +224,12 @@ def test_changed_threads_first_then_most_viewed_old_ones(tmp_path):
         "thread_id",
         [_thread(1, 300, views=5), _thread(3, 250, views=1), _thread(4, 50, views=999)],
     )
-    source.incremental(ctx)
+    _read_queue(source, ctx)
     assert [_thread_id(r.url) for r in transport.requests] == [1, 3, 4]
     assert _details(ctx)[1][0] == 300
 
     transport.requests.clear()
-    source.incremental(ctx)
+    _read_queue(source, ctx)
     assert transport.requests == []
 
 
@@ -248,7 +256,7 @@ def test_thread_reader_collects_the_f95_review_count(tmp_path, rating, expected)
     transport.route("/threads/1/", Response(200, page.text().encode() + rating))
     ctx, _ = make_context(tmp_path, transport)
     ctx.upsert("f95_threads", "thread_id", [_thread(1, 10)])
-    F95ThreadsSource().incremental(ctx)
+    _read_queue(F95ThreadsSource(), ctx)
 
     assert ctx.catalog.conn.execute(
         "SELECT rating_count, rating_count_attempted FROM f95_thread_details WHERE thread_id = 1"
@@ -272,7 +280,7 @@ def test_missing_and_unreadable_threads_are_kept_so_the_queue_moves(tmp_path):
     ctx.upsert(
         "f95_threads", "thread_id", [_thread(1, 30), _thread(2, 20), _thread(3, 10)]
     )
-    F95ThreadsSource().incremental(ctx)
+    _read_queue(F95ThreadsSource(), ctx)
     statuses = {thread_id: values[1] for thread_id, values in _details(ctx).items()}
     assert statuses == {1: "missing", 2: "unreadable", 3: "ok"}
 
@@ -292,13 +300,54 @@ def test_the_step_stops_at_its_own_budget(tmp_path):
     transport = FakeTransport()
     transport.route("/threads/", _page())
     ctx, _ = make_context(tmp_path, transport)
+    # Every thread is new since the last check, so the fresh check reads them.
+    ctx.state.put("f95_threads", "since_ts", 0)
     ctx.upsert("f95_threads", "thread_id", [_thread(n, n) for n in range(1, 101)])
     result = run_source(F95ThreadsSource(), ctx)
     assert result.status == "budget"
-    assert result.requests == 90
-    assert len(_details(ctx)) == 90
+    assert result.requests == 70
+    assert len(_details(ctx)) == 70
     # The feed's own budget is untouched.
-    assert ctx.pacer.remaining("f95") == 90
+    assert ctx.pacer.remaining("f95") == 70
+
+
+def test_the_backfill_stops_at_its_background_budget(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/", _page())
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert("f95_threads", "thread_id", [_thread(n, n) for n in range(1, 101)])
+    result = run_source(F95ThreadsSource(), ctx)
+    assert result.status == "budget"
+    assert result.requests == 10
+    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 10
+    assert ctx.pacer.remaining("f95_threads") == 60
+
+
+def test_the_fresh_check_reads_changed_threads_and_a_background_step_one_old_one(
+    tmp_path,
+):
+    transport = FakeTransport()
+    transport.route("/threads/", _page())
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 100, views=5)])
+    ctx.state.put("f95_threads", "since_ts", 150)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(2, 200), _thread(3, 300), _thread(4, 50, views=9)],
+    )
+    source = F95ThreadsSource()
+    assert ctx.catalog.f95_details_queue(150, 10, "changed") == [(3, 300), (2, 200)]
+    assert ctx.catalog.f95_details_queue(150, 10, "backfill") == [(4, 50), (1, 100)]
+    with ctx.pacer.using_lane("fresh"):
+        source.incremental(ctx)
+    assert [_thread_id(r.url) for r in transport.requests] == [3, 2]
+    assert source.backfill_due(ctx)
+    with ctx.pacer.using_lane("background"):
+        assert source.backfill_step(ctx) is False
+    assert [_thread_id(r.url) for r in transport.requests] == [3, 2, 4]
+    assert len(ctx.state.request_times("f95_threads", 0, "fresh")) == 2
+    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 1
 
 
 def test_cli_skips_thread_pages_without_the_login(tmp_path, monkeypatch, caplog):
@@ -416,7 +465,7 @@ def test_the_step_waits_while_f95_is_rate_limited(tmp_path):
     transport = FakeTransport()
     ctx, _ = make_context(tmp_path, transport)
     ctx.upsert("f95_threads", "thread_id", [_thread(1, 10)])
-    ctx.pacer.paused["f95"] = "rate limited (HTTP 429)"
+    ctx.pacer.pause("f95", "rate limited (HTTP 429)")
     result = run_source(F95ThreadsSource(), ctx)
     assert result.status == "rate_limited"
     assert transport.requests == []

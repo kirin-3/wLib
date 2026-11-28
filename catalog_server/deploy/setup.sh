@@ -2,7 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Install the wLib catalog builder on the VPS (Rocky Linux). Run as root.
 # Safe to run again: it updates the checkout, venv and units in place.
-# The timer is installed but left off; enable it after the first publish.
+# The builder is a long-running service. A fresh install leaves it off; enable
+# it after the first load. An update restarts it when it is enabled.
+# The old twice-a-day timer (wlib-catalog.timer) is stopped and removed.
 set -euo pipefail
 
 REPO_URL="${WLIB_CATALOG_REPO:-https://github.com/kirin-3/wLib.git}"
@@ -71,18 +73,24 @@ fi
 PLAYWRIGHT_BROWSERS_PATH="$BROWSERS_DIR" "$APP_DIR/.venv/bin/python" -m patchright install chromium
 chown -R root:root "$APP_DIR"
 
+# The builder used to run from a timer; the service now runs all the time.
+if [ -e /etc/systemd/system/wlib-catalog.timer ]; then
+    systemctl disable --now wlib-catalog.timer || true
+    rm -f /etc/systemd/system/wlib-catalog.timer
+fi
 install -m 0644 "$APP_DIR/catalog_server/deploy/wlib-catalog.service" /etc/systemd/system/
-install -m 0644 "$APP_DIR/catalog_server/deploy/wlib-catalog.timer" /etc/systemd/system/
 install -m 0644 "$APP_DIR/catalog_server/deploy/wlib-catalog-tunnel.service" /etc/systemd/system/
 systemctl daemon-reload
-systemd-analyze verify /etc/systemd/system/wlib-catalog.service /etc/systemd/system/wlib-catalog.timer \
+systemd-analyze verify /etc/systemd/system/wlib-catalog.service \
     /etc/systemd/system/wlib-catalog-tunnel.service
 if systemctl is-enabled --quiet wlib-catalog-tunnel.service; then
     systemctl restart wlib-catalog-tunnel.service
 fi
 
-if systemctl is-enabled --quiet wlib-catalog.timer; then
-    echo "Installed. The timer is enabled."
+if systemctl is-enabled --quiet wlib-catalog.service; then
+    # It stops at the next page boundary and resumes from its cursors.
+    systemctl restart wlib-catalog.service
+    echo "Installed. The builder service is enabled and was restarted."
 else
-    echo "Installed. The timer is off; enable it with: systemctl enable --now wlib-catalog.timer"
+    echo "Installed. The builder service is off; start it with: systemctl enable --now wlib-catalog.service"
 fi

@@ -17,8 +17,8 @@ import re
 import sys
 from collections.abc import Iterable, Sequence
 
-from ..__main__ import _run_lock  # pyright: ignore[reportPrivateUsage]
 from ..config import data_dir
+from ..locks import busy_message, tool_lock
 from ..store import CATALOG_FILE, CatalogStore
 
 _THREAD_RE = re.compile(r"[1-9]\d*")
@@ -67,12 +67,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     for message in errors:
         print(message, file=sys.stderr)
     folder = args.data_dir or data_dir()
-    with _run_lock(folder) as acquired:
+    with tool_lock(folder) as acquired:
         if not acquired:
-            print(
-                "a catalog run is in progress; try again when it finishes",
-                file=sys.stderr,
-            )
+            print(f"{busy_message()}; nothing was changed", file=sys.stderr)
             return 1
         catalog = CatalogStore(os.path.join(folder, CATALOG_FILE))
         try:

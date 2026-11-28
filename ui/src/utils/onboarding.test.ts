@@ -260,7 +260,7 @@ test("catalogStepCopy names the deletion only when a local copy exists", () => {
   assert.doesNotMatch(none, /delete/i);
   assert.match(none, /When off, wLib does not download it\./);
   for (const help of [installed, none]) {
-    assert.match(help, /^When on, wLib checks for a new catalog at most twice a day\./);
+    assert.match(help, /^When on, wLib checks for a new catalog at most every 6 hours\./);
     assert.match(help, /Settings → Sources\.$/);
     assert.doesNotMatch(help, /deleted|!/);
   }

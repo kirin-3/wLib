@@ -83,14 +83,15 @@ def test_failed_snapshot_upload_leaves_the_manifest_alone(tmp_path):
     assert storage.objects["v1/manifest.json"]["data"] == b"previous"
 
 
-def test_retention_keeps_the_four_newest(tmp_path):
+def test_retention_keeps_the_eight_newest(tmp_path):
     storage = MemoryStorage()
-    stamps = [f"2026-10-2{day}T05:00:00Z" for day in range(1, 6)]
+    stamps = [f"2026-10-2{day}T05:00:00Z" for day in range(1, 10)]
     for index, stamp in enumerate(stamps):
         publish(storage, _snapshot(tmp_path / str(index), stamp), SOURCES)
     kept = sorted(storage.list_keys("v1/snapshots/"))
-    assert len(kept) == 4
+    assert len(kept) == 8
     assert "v1/snapshots/catalog-20261021T050000Z.sqlite.xz" not in kept
+    assert "v1/snapshots/catalog-20261022T050000Z.sqlite.xz" in kept
     current = json.loads(storage.objects["v1/manifest.json"]["data"])["snapshot"][
         "path"
     ]

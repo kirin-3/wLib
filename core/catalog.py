@@ -47,7 +47,7 @@ CATALOG_FILE = "catalog.db"
 SIDECAR_FILE = "catalog.json"
 # Sidecar key: SHA-256 of the installed (decompressed) catalog.db.
 SIDECAR_DB_SHA256 = "catalog_sha256"
-CHECK_INTERVAL_SECONDS = 12 * 60 * 60
+CHECK_INTERVAL_SECONDS = 6 * 60 * 60
 # After a failed check (offline, server error) the next start tries again sooner.
 FAILED_CHECK_RETRY_SECONDS = 15 * 60
 MAX_SNAPSHOT_BYTES = 200 * 1024 * 1024

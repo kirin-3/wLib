@@ -187,6 +187,7 @@ class RyuugamesSource:
             total = self._fetch(ctx, url, page=page)
             if page >= total:
                 break
+            ctx.checkpoint()
             page += 1
         ctx.state.put(self.name, "modified_since", started)
 
@@ -207,6 +208,7 @@ class RyuugamesSource:
         if page >= total:
             return True
         ctx.state.put(self.name, "sweep_page", page + 1)
+        ctx.checkpoint()
         return False
 
     def reset_sweep(self, ctx: SourceContext) -> None:

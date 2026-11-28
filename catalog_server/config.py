@@ -7,7 +7,8 @@ REPOSITORY_URL = "https://github.com/kirin-3/wLib"
 USER_AGENT = f"wLib-catalog-builder/1 (+{REPOSITORY_URL})"
 
 DEFAULT_DATA_DIR = "/var/lib/wlib-catalog"
-SNAPSHOTS_TO_KEEP = 4
+# The current snapshot and the seven before it (about two days).
+SNAPSHOTS_TO_KEEP = 8
 # xz preset 6 needs about 94 MB of compressor memory; 9 would swap the e2-micro.
 XZ_PRESET = 6
 # Longest stored source description (VNDB, Ryuugames, DLsite), cut at a word boundary.
@@ -19,28 +20,57 @@ class SiteLimits:
     min_delay: float
     budget: int | None = None
     window: float = 0.0
-    # Wait out a full budget instead of ending the source's run; for short windows.
+    # Wait out a full budget instead of ending the source's step; for short windows.
     wait: bool = False
-    # Requests one run may send; the rest of a sweep continues in the next run.
-    run_budget: int | None = None
+    # Sweep and backfill requests per hour. They also count against `budget`,
+    # and the daemon spreads them over the hour. None: no lane of its own.
+    background_budget: int | None = None
 
+
+# The background lane's hard cap counts the requests of the last hour.
+BACKGROUND_WINDOW = 3600.0
 
 # One entry per pacer key. F95's anonymous limit is about 100 per hour.
 SITE_LIMITS: dict[str, SiteLimits] = {
-    "f95": SiteLimits(min_delay=3.0, budget=90, window=3600.0),
+    "f95": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),
     # Thread pages, outside the feed's limit. About 80 threads change per day.
-    "f95_threads": SiteLimits(min_delay=5.0, budget=90, window=3600.0),
+    "f95_threads": SiteLimits(
+        min_delay=5.0, budget=70, window=3600.0, background_budget=10
+    ),
     # LewdCorner's login-gated feed, and its guest thread pages on their own budget.
-    "lc": SiteLimits(min_delay=3.0, budget=90, window=3600.0),
-    "lc_threads": SiteLimits(min_delay=5.0, budget=60, window=3600.0),
+    "lc": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),
+    "lc_threads": SiteLimits(
+        min_delay=5.0, budget=60, window=3600.0, background_budget=10
+    ),
     # The guest listings of the Plus forums, 20 threads per page (about 35 pages).
-    "lc_plus": SiteLimits(min_delay=5.0, budget=40, window=3600.0),
-    # A full sweep is about 2,800 requests, so it spans three runs. Without
-    # a cap it took every run until the service timeout and nothing published.
-    "dlsite": SiteLimits(min_delay=3.0, run_budget=1000),
-    "ryuugames": SiteLimits(min_delay=3.0),
+    "lc_plus": SiteLimits(min_delay=5.0, budget=40, window=3600.0, background_budget=5),
+    # A full sweep is about 2,800 requests: about a day at 120 per hour.
+    "dlsite": SiteLimits(
+        min_delay=3.0, budget=200, window=3600.0, background_budget=120
+    ),
+    "ryuugames": SiteLimits(
+        min_delay=3.0, budget=60, window=3600.0, background_budget=20
+    ),
     "vndb": SiteLimits(min_delay=1.0, budget=150, window=300.0, wait=True),
 }
+
+# A 429, a rate-limit answer or an LC challenge pauses the pacer key this long.
+PAUSE_SECONDS = 6 * 60 * 60
+
+# The daemon: a fresh check per source every hour, publishes at these UTC hours.
+FRESH_INTERVAL_SECONDS = 60 * 60
+PUBLISH_HOURS_UTC = (0, 6, 12, 18)
+PUBLISH_RETRY_SECONDS = 30 * 60
+# The headless browser restarts after this long, between steps.
+BROWSER_RESTART_SECONDS = 60 * 60
+# The longest idle sleep, so a stop request is seen quickly.
+MAX_IDLE_SECONDS = 60.0
+# The process exits when no step boundary happens for this long (a hung page).
+WATCHDOG_SECONDS = 20 * 60
+# Operator tools wait this long for the builder's current step to end.
+TOOL_LOCK_TIMEOUT_SECONDS = 10 * 60
+# The gap at each step boundary in which a waiting tool takes the lock.
+LOCK_GAP_SECONDS = 0.2
 
 
 @dataclass(frozen=True)

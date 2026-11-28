@@ -7,7 +7,7 @@ its last update. Only items in the game forums are kept; other forums are
 skipped and counted in the log. The feed answers only a logged-in account: an
 answer without a login stores nothing and ends this step. The guest steps
 (`lc_plus`, `lc_threads`) still run; a rate limit or a challenge on any LC
-step stops all of them for the run (`lc_pause`).
+step stops all of them for the pause (`lc_pause`).
 """
 
 import logging
@@ -43,11 +43,12 @@ class LcLoginError(ValueError):
 
 
 def lc_pause(pacer: Pacer) -> str | None:
-    """Why LC is paused for this run (a rate limit or a challenge on any LC
-    step), or None. A lost feed login does not pause LC."""
+    """Why LC is paused (a rate limit or a challenge on any LC step), or
+    None. A lost feed login does not pause LC."""
+    paused = pacer.paused
     for step in LC_STEPS:
-        if step in pacer.paused:
-            return f"{step} is paused: {pacer.paused[step]}"
+        if step in paused:
+            return f"{step} is paused: {paused[step]}"
     return None
 
 
@@ -209,6 +210,7 @@ class LcSource:
                 or (pages is not None and page >= pages)
             ):
                 break
+            ctx.checkpoint()
             page += 1
         # Only advance once every page above the old mark was stored.
         ctx.state.put(self.name, "hwm_ts", newest)
@@ -240,6 +242,7 @@ class LcSource:
         if page >= total:
             return True
         ctx.state.put(self.name, "sweep_page", page + 1)
+        ctx.checkpoint()
         return False
 
     def reset_sweep(self, ctx: SourceContext) -> None:

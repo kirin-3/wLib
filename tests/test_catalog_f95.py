@@ -2,7 +2,10 @@
 import json
 import re
 
+import pytest
+
 from catalog_fakes import (
+    lanes,
     FakeTransport,
     fixture_bytes,
     fixture_json,
@@ -12,6 +15,7 @@ from catalog_fakes import (
 )
 from catalog_server.net import RateLimited, Response
 from catalog_server.runner import run_source
+from catalog_server.sources.base import Yield
 from catalog_server.sources.f95 import F95Source, load_names, parse_page
 
 
@@ -363,3 +367,58 @@ def test_a_refusal_without_json_says_so(tmp_path):
     assert result.detail == (
         "F95FeedRefused: F95 refused the feed (HTTP 403) without its JSON answer"
     )
+
+
+def test_the_fresh_check_and_the_sweep_use_their_lanes(tmp_path):
+    entries = sorted(_entries(), key=lambda entry: -entry["ts"])
+
+    def transport(request):
+        number = _page_number(request)
+        return _page(number, entries[(number - 1) * 2 : number * 2], total=3)
+
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.state.put("f95", "hwm_ts", entries[2]["ts"])
+    result = run_source(F95Source(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    # Pages 1-2 in the fresh check, the sweep's 3 pages, then the closing check.
+    assert lanes(ctx.state, "f95") == [
+        "fresh",
+        "fresh",
+        "background",
+        "background",
+        "background",
+        "fresh",
+    ]
+
+
+def test_a_source_loop_checkpoints_after_each_page_and_a_yield_keeps_the_cursor(
+    tmp_path,
+):
+    entries = sorted(_entries(), key=lambda entry: -entry["ts"])
+    fetched = []
+
+    def transport(request):
+        number = _page_number(request)
+        fetched.append(number)
+        return _page(number, entries[(number - 1) * 2 : number * 2], total=3)
+
+    ctx, _ = make_context(tmp_path, transport)
+    checkpoints = []
+    ctx.on_checkpoint = lambda: checkpoints.append(len(fetched))
+    ctx.state.put("f95", "hwm_ts", 0)
+    F95Source().incremental(ctx)
+    # After pages 1 and 2; page 3 ends the step.
+    assert checkpoints == [1, 2]
+
+    def stop():
+        raise Yield("stop")
+
+    ctx.on_checkpoint = stop
+    fetched.clear()
+    with pytest.raises(Yield):
+        F95Source().sweep_step(ctx)
+    assert fetched == [1]
+    assert ctx.state.get("f95", "sweep_page") == 2
+    ctx.on_checkpoint = None
+    assert F95Source().sweep_step(ctx) is False
+    assert fetched == [1, 2]

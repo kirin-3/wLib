@@ -72,7 +72,7 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 
     <SettingRow data-settings-row="catalog-static-0" data-settings-bound v-show="settingsRowVisible('catalog-static-0')"
       label="Download the game catalog" control-id="catalog-enabled"
-      help="A shared list of games from F95Zone, DLsite, Ryuugames and VNDB, checked at most twice a day. wLib only downloads it; nothing from your library is sent."
+      help="A shared list of games from F95Zone, DLsite, Ryuugames and VNDB, checked at most every 6 hours. wLib only downloads it; nothing from your library is sent."
       :save-state="saveStatus.state.value" :save-error="saveStatus.error.value">
       <label class="relative inline-flex items-center cursor-pointer shrink-0">
         <input

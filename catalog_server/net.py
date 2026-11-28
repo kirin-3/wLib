@@ -2,9 +2,11 @@
 """Outgoing requests: one at a time per site, paced, with budgets kept in state.sqlite."""
 
 import json
+import logging
 import ssl
 import time
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Generator, Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from http.client import HTTPException, HTTPResponse
 from typing import cast
@@ -12,8 +14,16 @@ from urllib.error import HTTPError, URLError
 from urllib.request import HTTPSHandler, ProxyHandler, build_opener, urlopen
 from urllib.request import Request as UrllibRequest
 
-from .config import SITE_LIMITS, USER_AGENT, SiteLimits
-from .store import StateStore
+from .config import (
+    BACKGROUND_WINDOW,
+    PAUSE_SECONDS,
+    SITE_LIMITS,
+    USER_AGENT,
+    SiteLimits,
+)
+from .store import LANE_BACKGROUND, LANE_FRESH, StateStore
+
+log = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -101,11 +111,32 @@ def urllib_transport(request: Request) -> Response:
         raise ConnectionError(f"{request.url}: {exc}") from exc
 
 
-class Pacer:
-    """Sends every builder request; enforces delay and budget per site.
+# Pacer keys that stop while another key is paused: thread pages follow
+# their feed, and every LC step follows the others (`sources.lc.lc_pause`).
+PAUSE_FOLLOWS: Mapping[str, tuple[str, ...]] = {
+    "f95_threads": ("f95",),
+    "lc_plus": ("lc", "lc_threads"),
+    "lc_threads": ("lc", "lc_plus"),
+}
 
-    After a 429 or a rate-limit body the site stays paused until this Pacer
-    (one run) ends, so the next run tries again.
+
+def background_spacing(requests: int, limits: SiteLimits) -> float:
+    """Seconds from the start of a background step that sent `requests` to the
+    next one, so the lane spreads its hourly budget evenly; 0 without a lane."""
+    if limits.background_budget is None or limits.background_budget <= 0:
+        return 0.0
+    return requests * BACKGROUND_WINDOW / limits.background_budget
+
+
+class Pacer:
+    """Sends every builder request; enforces delay and budgets per site.
+
+    Each request goes through a lane: `fresh` (changes since the last check)
+    or `background` (sweeps and backfills). Both lanes count against the
+    site's total budget; the background lane also has its own hourly cap.
+    After a 429, a rate-limit body or an LC challenge the site stays paused
+    for `PAUSE_SECONDS`. The pause is kept in state.sqlite, so a new Pacer
+    (a restarted builder) sees it too.
     """
 
     def __init__(
@@ -119,46 +150,136 @@ class Pacer:
         limits: Mapping[str, SiteLimits] = SITE_LIMITS,
         proxies: Mapping[str, str] | None = None,
         transports: Mapping[str, Transport] | None = None,
+        may_wait: bool = True,
     ) -> None:
         self._state: StateStore = state
         self._transport: Transport = transport
         self._clock: Callable[[], float] = clock
         self._sleep: Callable[[float], None] = sleep
-        # Sites whose budget is waited out instead of ending the source's run.
+        # Sites whose budget is waited out instead of ending the source's
+        # step, for a first load. They skip the background cap.
         self.wait_for_budget: frozenset[str] = frozenset(wait_for_budget)
         self._limits: Mapping[str, SiteLimits] = limits
         # Per-site proxy URL, e.g. DLsite through a host outside its blocked regions.
         self._proxies: Mapping[str, str] = dict(proxies or {})
         # Per-site transport in place of `transport`, e.g. the headless browser.
         self._transports: Mapping[str, Transport] = dict(transports or {})
-        self.paused: dict[str, str] = {}
+        # False in the daemon: a full budget ends the step instead of sleeping
+        # in it, also for sites with `wait`, so the loop works on other sites.
+        self._may_wait: bool = may_wait
+        # The lane of requests that do not name one; see `using_lane`.
+        self.lane: str = LANE_FRESH
         self.sent: dict[str, int] = {}
 
-    def remaining(self, site: str) -> int | None:
-        limits = self._limits[site]
-        if limits.budget is None:
-            return None
-        used = len(self._state.request_times(site, self._clock() - limits.window))
-        return max(0, limits.budget - used)
+    def clock(self) -> float:
+        return self._clock()
 
-    def _wait_turn(self, site: str) -> None:
+    @contextmanager
+    def using_lane(self, lane: str) -> Generator[None]:
+        """Send the requests inside the block through `lane`."""
+        previous = self.lane
+        self.lane = lane
+        try:
+            yield
+        finally:
+            self.lane = previous
+
+    @property
+    def paused(self) -> dict[str, str]:
+        """The reason of every active pause, by pacer key."""
+        return {
+            site: reason
+            for site, (_until, reason) in self._state.pauses(self._clock()).items()
+        }
+
+    def pause(self, site: str, reason: str) -> None:
+        """Stop requests to `site` for `PAUSE_SECONDS`; kept across restarts."""
+        until = self._clock() + PAUSE_SECONDS
+        self._state.set_pause(site, until, reason)
+        log.warning("%s paused for %d hours: %s", site, PAUSE_SECONDS // 3600, reason)
+
+    def pause_end(self, site: str) -> float | None:
+        """When `site` and the keys it follows are all out of their pause, or None."""
+        now = self._clock()
+        ends = [
+            pause[0]
+            for key in (site, *PAUSE_FOLLOWS.get(site, ()))
+            if (pause := self._state.pause(key, now)) is not None
+        ]
+        return max(ends) if ends else None
+
+    def remaining(self, site: str, lane: str | None = None) -> int | None:
+        """Requests `site` may still send in this window; the lane cap too for `background`."""
         limits = self._limits[site]
-        if (
-            limits.run_budget is not None
-            and site not in self.wait_for_budget
-            and self.sent.get(site, 0) >= limits.run_budget
-        ):
-            raise BudgetExhausted(site)
+        now = self._clock()
+        left: list[int] = []
         if limits.budget is not None:
-            while True:
-                now = self._clock()
-                times = self._state.request_times(site, now - limits.window)
-                if len(times) < limits.budget:
-                    break
-                if not limits.wait and site not in self.wait_for_budget:
-                    raise BudgetExhausted(site)
-                # The oldest request in the window drops out first.
-                self._sleep(max(1.0, times[0] + limits.window - now + 0.5))
+            used = len(self._state.request_times(site, now - limits.window))
+            left.append(max(0, limits.budget - used))
+        if self._lane_capped(site, lane or LANE_FRESH):
+            assert limits.background_budget is not None
+            used = len(
+                self._state.request_times(
+                    site, now - BACKGROUND_WINDOW, LANE_BACKGROUND
+                )
+            )
+            left.append(max(0, limits.background_budget - used))
+        return min(left) if left else None
+
+    def _lane_capped(self, site: str, lane: str) -> bool:
+        return (
+            lane == LANE_BACKGROUND
+            and self._limits[site].background_budget is not None
+            and site not in self.wait_for_budget
+        )
+
+    def free_at(
+        self, site: str, lane: str | None = None, count: int = 1
+    ) -> float | None:
+        """When `count` more requests of `site` in `lane` fit its budgets; None when they fit now.
+
+        At that moment the oldest request that is in the way is still at the
+        window's edge; a request is sent only after it."""
+        limits = self._limits[site]
+        now = self._clock()
+        ends: list[float] = []
+
+        def room(times: list[float], cap: int, window: float) -> None:
+            over = len(times) + count - cap
+            # With an empty window nothing can leave it: a step bigger than
+            # the cap goes now and stops at the cap.
+            if over > 0 and times:
+                # The `over` oldest requests must leave the window first.
+                ends.append(times[min(over, len(times)) - 1] + window)
+
+        if limits.budget is not None:
+            room(
+                self._state.request_times(site, now - limits.window),
+                limits.budget,
+                limits.window,
+            )
+        if self._lane_capped(site, lane or self.lane):
+            cap = limits.background_budget
+            assert cap is not None
+            room(
+                self._state.request_times(
+                    site, now - BACKGROUND_WINDOW, LANE_BACKGROUND
+                ),
+                cap,
+                BACKGROUND_WINDOW,
+            )
+        return max(ends) if ends else None
+
+    def _wait_turn(self, site: str, lane: str) -> None:
+        limits = self._limits[site]
+        while True:
+            free = self.free_at(site, lane)
+            if free is None:
+                break
+            waits = site in self.wait_for_budget or (limits.wait and self._may_wait)
+            if not waits:
+                raise BudgetExhausted(site)
+            self._sleep(max(1.0, free - self._clock() + 0.5))
         last = self._state.last_request_at(site)
         if last is not None:
             remaining = limits.min_delay - (self._clock() - last)
@@ -170,13 +291,16 @@ class Pacer:
         site: str,
         url: str,
         *,
+        lane: str | None = None,
         method: str = "GET",
         json_body: object = None,
         is_rate_limited: Callable[[Response], bool] | None = None,
         ok_statuses: Collection[int] = (),
     ) -> Response:
-        if site in self.paused:
-            raise RateLimited(site, self.paused[site])
+        lane = lane or self.lane
+        pause = self._state.pause(site, self._clock())
+        if pause is not None:
+            raise RateLimited(site, pause[1])
         headers = {"User-Agent": USER_AGENT, "Accept": "application/json, */*"}
         body = None
         if json_body is not None:
@@ -185,7 +309,7 @@ class Pacer:
         attempt = 0
         while True:
             attempt += 1
-            self._wait_turn(site)
+            self._wait_turn(site, lane)
             status: int | None = None
             try:
                 transport = self._transports.get(site, self._transport)
@@ -199,7 +323,7 @@ class Pacer:
                 self._sleep(RETRY_BACKOFF_SECONDS * attempt)
                 continue
             finally:
-                self._state.log_request(site, self._clock(), status)
+                self._state.log_request(site, self._clock(), status, lane)
                 self.sent[site] = self.sent.get(site, 0) + 1
             if response.status < 500 or attempt >= RETRY_ATTEMPTS:
                 break
@@ -208,7 +332,7 @@ class Pacer:
             is_rate_limited is not None and is_rate_limited(response)
         ):
             reason = f"rate limited (HTTP {response.status})"
-            self.paused[site] = reason
+            self.pause(site, reason)
             raise RateLimited(site, reason)
         if response.status >= 400 and response.status not in ok_statuses:
             raise HttpStatusError(site, response.status, url)

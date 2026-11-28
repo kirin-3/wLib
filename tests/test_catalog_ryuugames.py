@@ -5,6 +5,7 @@ import re
 import pytest
 
 from catalog_fakes import (
+    lanes,
     FakeTransport,
     fixture_bytes,
     fixture_json,
@@ -14,6 +15,7 @@ from catalog_fakes import (
 )
 from catalog_server.config import DESCRIPTION_MAX_CHARS
 from catalog_server.net import Response
+from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources.ryuugames import RyuugamesSource, clean_title, parse_post
 
 
@@ -228,3 +230,14 @@ def test_clean_title():
         None,
     )
     assert clean_title("Saimin App (RJ01071738)")[0] == "Saimin App"
+
+
+def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
+    transport = _transport()
+    ctx, clock = make_context(tmp_path, transport)
+    source = RyuugamesSource()
+    assert background_step(source, ctx) is True
+    clock.now += 3600
+    fresh_step(source, ctx)
+    # The first sweep's page (it sets the mark for later checks), then the hourly check.
+    assert lanes(ctx.state, "ryuugames") == ["background", "fresh"]

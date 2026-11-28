@@ -3,9 +3,10 @@
 aliases, language (as written and as a list of names) and the developer's
 external IDs with their links.
 
-Threads whose feed `ts` is newer than their stored details are read first,
-newest first. Spare budget then fills in threads that were never read, most
-viewed first, along with older details needing a count backfill.
+Threads whose feed `ts` is newer than their stored details are read in the
+fresh check, newest first. Background steps then fill in threads that were
+never read, one per step and most viewed first, along with older details
+needing a count backfill.
 Only logged-in pages are used: F95 hides links from guests.
 """
 
@@ -17,6 +18,7 @@ from typing import override
 from core.f95_rating import extract_f95_review_count
 
 from ..net import RateLimited
+from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext
 from .post_ids import SECTION_LABELS, external_ids, parse_languages
 
@@ -228,14 +230,32 @@ class F95ThreadsSource:
             thread_id, thread_ts, ctx.now(), details
         )
 
+    def _check_pause(self, ctx: SourceContext) -> None:
+        if (paused := ctx.pacer.paused.get("f95")) is not None:
+            # F95 rate-limited the feed; leave it alone until the pause ends.
+            raise RateLimited(self.name, f"f95 is paused: {paused}")
+
     def incremental(self, ctx: SourceContext) -> None:
-        if "f95" in ctx.pacer.paused:
-            # F95 rate-limited the feed in this run; leave it alone until the next one.
-            raise RateLimited(self.name, f"f95 is paused: {ctx.pacer.paused['f95']}")
+        """Read every thread whose page changed since it was read."""
+        self._check_pause(ctx)
         since = self._since(ctx)
-        while queue := ctx.catalog.f95_details_queue(since, QUEUE_CHUNK):
+        while queue := ctx.catalog.f95_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED):
             for thread_id, thread_ts in queue:
                 self._read(ctx, thread_id, thread_ts)
+                ctx.checkpoint()
+
+    def backfill_due(self, ctx: SourceContext) -> bool:
+        return bool(ctx.catalog.f95_details_queue(self._since(ctx), 1, QUEUE_BACKFILL))
+
+    def backfill_step(self, ctx: SourceContext) -> bool:
+        """Read the first backfill thread; True when the backfill is empty."""
+        self._check_pause(ctx)
+        queue = ctx.catalog.f95_details_queue(self._since(ctx), 1, QUEUE_BACKFILL)
+        if not queue:
+            return True
+        thread_id, thread_ts = queue[0]
+        self._read(ctx, thread_id, thread_ts)
+        return False
 
     def sweep_due(self, ctx: SourceContext) -> bool:
         del ctx

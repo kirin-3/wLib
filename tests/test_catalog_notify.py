@@ -273,3 +273,45 @@ def test_cli_refuses_a_bad_webhook(tmp_path, monkeypatch):
         main(["--data-dir", str(tmp_path), "run", "--no-publish", "--sources", "none"])
         == 2
     )
+
+
+def test_a_publish_reports_its_whole_cycle_and_only_its_own_map_rows(
+    tmp_path, monkeypatch
+):
+    from catalog_server import runner
+    from test_catalog_daemon import NOON, StepSource, _daemon
+    from test_catalog_publish import MemoryStorage
+
+    maps = iter(
+        [
+            TagMapResult(rows=2, changed=["Line 2: old problem"]),
+            TagMapResult(rows=2, dropped=["Line 9: new problem"]),
+        ]
+    )
+    monkeypatch.setattr(runner, "publish_tag_map", lambda *_args: next(maps))
+    payloads = []
+    daemon, _, state = _daemon(
+        tmp_path,
+        [StepSource("f95"), StepSource("dlsite", per_page=4)],
+        storage=MemoryStorage(),
+        report=lambda result: payloads.append(
+            build_report(result, sources=SOURCES, skipped={})
+        ),
+    )
+    daemon.run(until=NOON + 6 * 3600 + 60)
+    assert len(payloads) == 2
+    second = payloads[1]
+    record = next(run for run in state.recent_runs() if run["published"])
+    assert (record["started_at"], record["finished_at"][:16]) == (
+        "2027-01-15T12:00:00Z",
+        "2027-01-15T18:00",
+    )
+    requests = {row["source"]: row["requests"] for row in record["sources"]}
+    # Six hours of steps in one record: 6 fresh checks and 10 sweep pages an hour.
+    assert requests["f95"] >= 60
+    sources = _field(second, "Sources")
+    assert "**f95** (ok)" in sources and f"{requests['f95']:,} req" in sources
+    assert f"{requests['dlsite']:,} req" in sources
+    tag_map = _field(second, "DLsite tag map")
+    assert "Line 9: new problem" in tag_map
+    assert "Line 2: old problem" not in tag_map

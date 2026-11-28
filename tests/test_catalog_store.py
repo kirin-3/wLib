@@ -216,6 +216,43 @@ def test_tag_map_run_record_migration_preserves_history(tmp_path):
         state.close()
 
 
+def test_old_request_log_gets_the_lane_column_and_counts_as_fresh(tmp_path):
+    path = str(tmp_path / "state.sqlite")
+    conn = sqlite3.connect(path)
+    conn.executescript(
+        "CREATE TABLE request_log (id INTEGER PRIMARY KEY, site TEXT NOT NULL, "
+        "at REAL NOT NULL, status INTEGER);"
+        "INSERT INTO request_log (site, at, status) VALUES ('f95', 100.0, 200);"
+    )
+    conn.close()
+
+    state = StateStore(path)
+    try:
+        state.log_request("f95", 200.0, 200, "background")
+        assert state.request_times("f95", 0) == [100.0, 200.0]
+        assert state.request_times("f95", 0, "fresh") == [100.0]
+        assert state.request_times("f95", 0, "background") == [200.0]
+    finally:
+        state.close()
+
+
+def test_pauses_are_stored_until_their_end(tmp_path):
+    path = str(tmp_path / "state.sqlite")
+    state = StateStore(path)
+    state.set_pause("f95", 1000.0, "rate limited (HTTP 429)")
+    state.close()
+
+    state = StateStore(path)
+    try:
+        assert state.pause("f95", 999.0) == (1000.0, "rate limited (HTTP 429)")
+        assert state.pause("f95", 1000.0) is None
+        assert state.pause("dlsite", 0.0) is None
+        assert state.pauses(500.0) == {"f95": (1000.0, "rate limited (HTTP 429)")}
+        assert state.pauses(1500.0) == {}
+    finally:
+        state.close()
+
+
 def test_state_values_round_trip(tmp_path):
     state = StateStore(str(tmp_path / "state.sqlite"))
     state.put("f95", "sweep_page", 12)
@@ -377,6 +414,8 @@ def test_lc_details_queue_reads_changed_threads_before_never_read_ones(tmp_path)
     catalog.upsert_lc_details(4, 50, now, {"status": "missing"})
     # since=250: thread 3 is new after the first run; 2 is an old never-read thread.
     assert catalog.lc_details_queue(250, 10) == [(3, 300), (1, 100), (2, 200)]
+    assert catalog.lc_details_queue(250, 10, "changed") == [(3, 300), (1, 100)]
+    assert catalog.lc_details_queue(250, 10, "backfill") == [(2, 200)]
     assert catalog.lc_newest_ts() == 300
     assert catalog.count("lc_threads") == 2
 
@@ -707,7 +746,11 @@ def test_details_from_before_dlsite_ids_are_read_again_last(tmp_path):
             (3, 30),
             (1, 10),
         ]
+        assert catalog.f95_details_queue(35, 10, "changed") == [(2, 20)]
+        assert catalog.f95_details_queue(35, 10, "backfill") == [(3, 30), (1, 10)]
         assert catalog.lc_details_queue(75, 10) == [(8, 80), (7, 70)]
+        assert catalog.lc_details_queue(75, 10, "changed") == [(8, 80)]
+        assert catalog.lc_details_queue(75, 10, "backfill") == [(7, 70)]
         catalog.upsert_f95_details(1, 10, now, {"status": "ok", "rating_count": 3})
         catalog.upsert_lc_details(7, 70, now, {"status": "unreadable"})
         assert catalog.f95_details_queue(since_ts=35, limit=10) == [(2, 20), (3, 30)]

@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 import pytest
 
 from catalog_fakes import FakeClock, FakeTransport, fixture_bytes, json_response
-from catalog_server.__main__ import _try_lock, main
+from catalog_server.__main__ import main
 from catalog_server.browser import BrowserTransport, f95_login_cookies, lc_login_cookies
 from catalog_server.config import (
     browser_sites_from_env,
@@ -125,7 +125,7 @@ def test_pacer_sends_browser_sites_through_the_browser_and_counts_them(tmp_path)
     assert [request.url for request in plain.requests] == [
         "https://www.ryuugames.com/a"
     ]
-    assert pacer.remaining("f95") == 89
+    assert pacer.remaining("f95") == 69
 
 
 def test_f95_login_cookie_goes_only_to_f95():
@@ -344,11 +344,14 @@ def test_check_lc_login_reports_the_account(
         assert "does not see a login" in caplog.text
 
 
-def test_check_lc_login_refuses_while_a_run_holds_the_lock(tmp_path, monkeypatch):
+def test_check_lc_login_gives_up_while_a_step_holds_the_lock(tmp_path, monkeypatch):
+    from catalog_fakes import held_run_lock
+    from catalog_server import locks
+
     _lc_env(monkeypatch)
+    monkeypatch.setattr(locks, "TOOL_LOCK_TIMEOUT_SECONDS", 0.2)
     browser = FakeBrowser(lambda url: FakePage(200, _lc_home(True)))
-    with open(tmp_path / "run.lock", "w") as handle:
-        assert _try_lock(handle)
+    with held_run_lock(tmp_path):
         result = main(
             ["--data-dir", str(tmp_path), "check-lc-login"],
             browser=BrowserTransport(

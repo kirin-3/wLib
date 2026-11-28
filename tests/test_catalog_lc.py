@@ -8,6 +8,7 @@ import re
 import pytest
 
 from catalog_fakes import (
+    lanes,
     FakeClock,
     fixture_bytes,
     fixture_json,
@@ -16,7 +17,7 @@ from catalog_fakes import (
     rows,
 )
 from catalog_server.net import Pacer, Response
-from catalog_server.runner import run_source
+from catalog_server.runner import background_step, fresh_step, run_source
 from catalog_server.sources.lc import LcSource, parse_page
 
 PAGE = fixture_json("lc_latest_page.json")
@@ -196,3 +197,17 @@ def test_a_feed_listing_turns_an_imported_premium_row_into_a_free_row(tmp_path):
     )[0]
     assert (tier, origin) == ("Free", None) and title.startswith("The Room")
     assert json.loads(prefixes) == [14, 8, 28]
+
+
+def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
+    items = _items()
+
+    def transport(request):
+        number = _page_number(request)
+        return _page(number, items[(number - 1) * 10 : number * 10], 9443)
+
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.state.put("lc", "hwm_ts", items[15]["timestamp"])
+    fresh_step(LcSource(), ctx)
+    assert background_step(LcSource(), ctx) is False
+    assert lanes(ctx.state, "lc") == ["fresh", "fresh", "fresh", "background"]

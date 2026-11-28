@@ -8,6 +8,7 @@ import pytest
 from catalog_fakes import FakeTransport, fixture_bytes, make_context, rows
 from catalog_server.net import RateLimited, Response
 from catalog_server.runner import run_source
+from catalog_server.sources.base import SourceContext
 from catalog_server.sources.lc_threads import (
     LcThreadsSource,
     first_post_html,
@@ -19,6 +20,13 @@ CHALLENGE = b"<html><head><title>Just a moment...</title></head><body>cf</body><
 NGINX_404 = (
     b"<html>\r\n<head><title>404 Not Found</title></head>\r\n<body></body></html>"
 )
+
+
+def _read_queue(source: LcThreadsSource, ctx: SourceContext) -> None:
+    """The fresh check (changed threads), then the backfill to its end."""
+    source.incremental(ctx)
+    while not source.backfill_step(ctx):
+        pass
 
 
 def _thread(thread_id, ts, views=0):
@@ -66,7 +74,7 @@ def test_threads_are_read_and_stored(tmp_path):
     transport.route("/threads/6/", Response(200, fixture_bytes("lc_thread_6.html")))
     ctx, _ = make_context(tmp_path, transport)
     ctx.catalog.upsert("lc_threads", "thread_id", [_thread(6, 100)], NOW)
-    LcThreadsSource().incremental(ctx)
+    _read_queue(LcThreadsSource(), ctx)
     status, developer, ids = _details(ctx.catalog)[6]
     assert (status, developer) == ("ok", "Nun Ya and Fallen Angel Productions")
     assert json.loads(ids)["patreon"][0]["id"] == "u:5648613"
@@ -93,7 +101,7 @@ def test_no_permission_and_not_found_are_missing(tmp_path, status, body):
     transport.route("/threads/7/", Response(status, body))
     ctx, _ = make_context(tmp_path, transport)
     ctx.catalog.upsert("lc_threads", "thread_id", [_thread(7, 100)], NOW)
-    LcThreadsSource().incremental(ctx)
+    _read_queue(LcThreadsSource(), ctx)
     assert _details(ctx.catalog)[7][0] == "missing"
     # The feed row stays as it was.
     assert rows(ctx.catalog, "SELECT title FROM lc_threads WHERE thread_id = 7") == [
@@ -124,7 +132,7 @@ def test_queue_reads_changed_threads_first(tmp_path):
     )
     ctx.catalog.upsert_lc_details(3, 250, NOW, {"status": "ok"})
     ctx.state.put("lc_threads", "since_ts", 300)
-    LcThreadsSource().incremental(ctx)
+    _read_queue(LcThreadsSource(), ctx)
     order = [request.url.rsplit("/", 2)[-2] for request in transport.requests]
     # Thread 3 changed since its details; then never-read threads by views.
     assert order == ["3", "2", "1"]
@@ -134,9 +142,9 @@ def test_skipped_while_the_lc_feed_is_paused(tmp_path):
     transport = FakeTransport()
     ctx, _ = make_context(tmp_path, transport)
     ctx.catalog.upsert("lc_threads", "thread_id", [_thread(1, 100)], NOW)
-    ctx.pacer.paused["lc"] = "rate limited (HTTP 429)"
+    ctx.pacer.pause("lc", "rate limited (HTTP 429)")
     with pytest.raises(RateLimited):
-        LcThreadsSource().incremental(ctx)
+        _read_queue(LcThreadsSource(), ctx)
     assert transport.requests == []
 
 
@@ -157,7 +165,7 @@ def test_a_plus_page_read_as_a_guest_stores_its_version_and_tags(tmp_path):
     )
     ctx, _ = make_context(tmp_path, transport)
     ctx.catalog.upsert("lc_threads", "thread_id", [_premium(24724, 100)], NOW)
-    LcThreadsSource().incremental(ctx)
+    _read_queue(LcThreadsSource(), ctx)
     version, tags = rows(ctx.catalog, "SELECT version, tags FROM lc_threads")[0]
     # The Version field, not the "[v1.2.0]" of the listing title.
     assert version == "1.20"
@@ -176,7 +184,7 @@ def test_a_free_page_keeps_the_feed_version_and_tags(tmp_path):
         [{**_thread(6, 100), "tier": "Free", "version": "v1.0", "tags": ["3dcg"]}],
         NOW,
     )
-    LcThreadsSource().incremental(ctx)
+    _read_queue(LcThreadsSource(), ctx)
     assert rows(ctx.catalog, "SELECT version, tags FROM lc_threads") == [
         ("v1.0", '["3dcg"]')
     ]
@@ -222,7 +230,7 @@ def test_a_rate_limit_on_the_plus_listing_stops_the_thread_pages(tmp_path):
     transport = FakeTransport()
     ctx, _ = make_context(tmp_path, transport)
     ctx.catalog.upsert("lc_threads", "thread_id", [_thread(1, 100)], NOW)
-    ctx.pacer.paused["lc_plus"] = "rate limited (HTTP 429)"
+    ctx.pacer.pause("lc_plus", "rate limited (HTTP 429)")
     result = run_source(LcThreadsSource(), ctx)
     assert result.status == "rate_limited" and "lc_plus" in (result.detail or "")
     assert transport.requests == []

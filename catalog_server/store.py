@@ -12,6 +12,11 @@ from core.catalog_format import META_SCHEMA_VERSION, SCHEMA_VERSION
 
 CATALOG_FILE = "catalog.sqlite"
 STATE_FILE = "state.sqlite"
+# Request lanes: `fresh` checks for changes, `background` sweeps and backfills.
+LANE_FRESH = "fresh"
+LANE_BACKGROUND = "background"
+# kv key (per pacer key) of a pause's end time and reason.
+PAUSE_KEY = "paused_until"
 # `origin` of rows and details copied from an Atlas database.
 IMPORT_ORIGIN = "import"
 # Version of the developer-ID kinds kept from first posts. Details stored with
@@ -221,7 +226,9 @@ CREATE TABLE IF NOT EXISTS request_log (
     id INTEGER PRIMARY KEY,
     site TEXT NOT NULL,
     at REAL NOT NULL,
-    status INTEGER
+    status INTEGER,
+    -- `fresh` (changes since the last check) or `background` (sweeps, backfills).
+    lane TEXT NOT NULL DEFAULT 'fresh'
 );
 CREATE INDEX IF NOT EXISTS request_log_site_at ON request_log (site, at);
 CREATE TABLE IF NOT EXISTS runs (
@@ -293,6 +300,23 @@ SOURCE_ROWS: dict[str, str] = {
     "lc": "tier = 'Free'",
     "lc_plus": "tier = 'Premium'",
 }
+
+
+# Parts of a first-post queue: threads whose page changed, and the backfill.
+QUEUE_CHANGED = "changed"
+QUEUE_BACKFILL = "backfill"
+
+
+def _queue_kind(rank: str, kind: str | None) -> str:
+    """The WHERE part that keeps one kind of a details queue (rank 0 is a
+    changed thread); empty for both."""
+    if kind is None:
+        return ""
+    if kind == QUEUE_CHANGED:
+        return f"AND ({rank}) = 0 "
+    if kind == QUEUE_BACKFILL:
+        return f"AND ({rank}) != 0 "
+    raise ValueError(f"unknown queue kind: {kind}")
 
 
 def _owned(source: str) -> str:
@@ -531,20 +555,28 @@ class CatalogStore:
         )
         return row[0]
 
-    def f95_details_queue(self, since_ts: int, limit: int) -> list[tuple[int, int]]:
+    def f95_details_queue(
+        self, since_ts: int, limit: int, kind: str | None = None
+    ) -> list[tuple[int, int]]:
         """Threads to read: changed ones newest first, then never-read ones most viewed first.
 
         The backfill also visits successful details with no count attempt.
         Among the backfill, threads with no review count come first, so
         imported counts wait. Details read before the current `IDS_VERSION`
         come last. Changed means a feed `ts` newer than the stored details, or a thread
-        never read whose `ts` is newer than `since_ts`.
+        never read whose `ts` is newer than `since_ts`. `kind` is
+        `QUEUE_CHANGED` for only the changed threads, `QUEUE_BACKFILL` for
+        only the others, and None for both, in the same order.
         """
         changed = "(t.ts > d.thread_ts OR (d.thread_id IS NULL AND t.ts > :since))"
         # Read before DLsite and FANZA IDs were kept, and not due for any other reason.
         old_ids = (
             "(d.status = 'ok' AND d.ids_version < :ids AND d.rating_count_attempted != 0 "
             + "AND t.ts <= d.thread_ts)"
+        )
+        rank = (
+            f"CASE WHEN {changed} THEN 0 WHEN {old_ids} THEN 3 "
+            + "WHEN d.rating_count IS NULL THEN 1 ELSE 2 END"
         )
         rows = self.conn.execute(
             "SELECT t.thread_id, t.ts FROM f95_threads t "
@@ -553,8 +585,8 @@ class CatalogStore:
             + "AND (d.thread_id IS NULL OR t.ts > d.thread_ts "
             + "OR (d.status = 'ok' AND d.rating_count_attempted = 0) "
             + "OR (d.status = 'ok' AND d.ids_version < :ids)) "
-            + f"ORDER BY CASE WHEN {changed} THEN 0 WHEN {old_ids} THEN 3 "
-            + "WHEN d.rating_count IS NULL THEN 1 ELSE 2 END, "
+            + _queue_kind(rank, kind)
+            + f"ORDER BY {rank}, "
             + f"CASE WHEN {changed} THEN t.ts ELSE COALESCE(t.views, 0) END DESC, "
             + "t.thread_id LIMIT :limit",
             {"since": since_ts, "limit": limit, "ids": IDS_VERSION},
@@ -623,25 +655,29 @@ class CatalogStore:
         )
         return row[0]
 
-    def lc_details_queue(self, since_ts: int, limit: int) -> list[tuple[int, int]]:
+    def lc_details_queue(
+        self, since_ts: int, limit: int, kind: str | None = None
+    ) -> list[tuple[int, int]]:
         """Like `f95_details_queue`: changed threads newest first, then never-read ones.
 
         Details imported from Atlas and never checked on LC (`thread_ts` NULL)
         count as never read. Details read before the current `IDS_VERSION`
-        come last."""
+        come last. `kind` splits the queue as in `f95_details_queue`."""
         read = "d.thread_ts IS NOT NULL"
-        changed = f"({read} OR t.ts > :since)"
         # Read on LC before DLsite and FANZA IDs were kept, and not changed since.
         old_ids = (
             f"({read} AND t.ts <= d.thread_ts AND d.status = 'ok' "
             + "AND d.origin IS NULL AND d.ids_version < :ids)"
         )
+        changed = f"({read} OR t.ts > :since)"
+        rank = f"CASE WHEN {old_ids} THEN 2 WHEN {changed} THEN 0 ELSE 1 END"
         rows = self.conn.execute(
             "SELECT t.thread_id, t.ts FROM lc_threads t "
             + "LEFT JOIN lc_thread_details d ON d.thread_id = t.thread_id "
             + "WHERE t.removed_at IS NULL AND t.ts IS NOT NULL "
             + f"AND (NOT ({read}) OR t.ts > d.thread_ts OR {old_ids}) "
-            + f"ORDER BY CASE WHEN {old_ids} THEN 2 WHEN {changed} THEN 0 ELSE 1 END, "
+            + _queue_kind(rank, kind)
+            + f"ORDER BY {rank}, "
             + f"CASE WHEN {changed} THEN t.ts ELSE COALESCE(t.views, 0) END DESC, "
             + "t.thread_id LIMIT :limit",
             {"since": since_ts, "limit": limit, "ids": IDS_VERSION},
@@ -933,6 +969,16 @@ class StateStore:
         if "tag_map" not in columns:
             with self.conn:
                 _ = self.conn.execute("ALTER TABLE runs ADD COLUMN tag_map TEXT")
+        log_columns = {
+            str(row[1])
+            for row in _rows(self.conn.execute("PRAGMA table_info(request_log)"))
+        }
+        if "lane" not in log_columns:
+            # Rows from before the lanes count against the total budget only.
+            with self.conn:
+                _ = self.conn.execute(
+                    "ALTER TABLE request_log ADD COLUMN lane TEXT NOT NULL DEFAULT 'fresh'"
+                )
 
     def close(self) -> None:
         self.conn.close()
@@ -992,24 +1038,31 @@ class StateStore:
         return {key: cast(object, json.loads(value)) for key, value in rows}
 
     # Request log, read by the pacer so budgets hold across runs.
-    def log_request(self, site: str, at: float, status: int | None) -> None:
+    def log_request(
+        self, site: str, at: float, status: int | None, lane: str = LANE_FRESH
+    ) -> None:
         with self.conn:
             _ = self.conn.execute(
-                "INSERT INTO request_log (site, at, status) VALUES (?, ?, ?)",
-                (site, at, status),
+                "INSERT INTO request_log (site, at, status, lane) VALUES (?, ?, ?, ?)",
+                (site, at, status, lane),
             )
             # Keep a day of history; budgets look back at most an hour.
             _ = self.conn.execute(
                 "DELETE FROM request_log WHERE at < ?", (at - 86400.0,)
             )
 
-    def request_times(self, site: str, since: float) -> list[float]:
+    def request_times(
+        self, site: str, since: float, lane: str | None = None
+    ) -> list[float]:
+        """Request times of `site` from `since` on, oldest first; all lanes when `lane` is None."""
+        sql = "SELECT at FROM request_log WHERE site = ? AND at >= ?"
+        params: list[object] = [site, since]
+        if lane is not None:
+            sql += " AND lane = ?"
+            params.append(lane)
         rows = cast(
             list[tuple[float]],
-            self.conn.execute(
-                "SELECT at FROM request_log WHERE site = ? AND at >= ? ORDER BY at",
-                (site, since),
-            ).fetchall(),
+            self.conn.execute(sql + " ORDER BY at", params).fetchall(),
         )
         return [row[0] for row in rows]
 
@@ -1021,6 +1074,37 @@ class StateStore:
             ).fetchone(),
         )
         return row[0]
+
+    # Pauses after a rate limit, kept so a restarted builder does not retry early.
+    def set_pause(self, site: str, until: float, reason: str) -> None:
+        self.put(site, PAUSE_KEY, {"until": until, "reason": reason})
+
+    def pause(self, site: str, now: float) -> tuple[float, str] | None:
+        """The end time and reason of `site`'s pause, or None when it is not paused at `now`."""
+        value = self.get(site, PAUSE_KEY)
+        if not isinstance(value, dict):
+            return None
+        entry = cast(dict[str, object], value)
+        until = entry.get("until")
+        reason = entry.get("reason")
+        if not isinstance(until, (int, float)) or until <= now:
+            return None
+        return float(until), str(reason or "paused")
+
+    def pauses(self, now: float) -> dict[str, tuple[float, str]]:
+        """Every pause still active at `now`, by pacer key."""
+        rows = cast(
+            list[tuple[str]],
+            self.conn.execute(
+                "SELECT source FROM kv WHERE key = ? ORDER BY source", (PAUSE_KEY,)
+            ).fetchall(),
+        )
+        found: dict[str, tuple[float, str]] = {}
+        for (site,) in rows:
+            pause = self.pause(site, now)
+            if pause is not None:
+                found[site] = pause
+        return found
 
     # Run history.
     def start_run(self, now: str) -> int:
@@ -1063,8 +1147,13 @@ class StateStore:
             _ = self.conn.execute(
                 "INSERT INTO run_sources (run_id, source, status, rows, requests, detail) "
                 + "VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(run_id, source) DO UPDATE SET "
-                + "status = excluded.status, rows = rows + excluded.rows, "
-                + "requests = requests + excluded.requests, detail = excluded.detail",
+                # A daemon cycle adds up its steps; a problem stays until the
+                # publish reports it, and a later `ok` step does not hide it.
+                + "status = CASE WHEN excluded.status = 'ok' THEN status "
+                + "ELSE excluded.status END, rows = rows + excluded.rows, "
+                + "requests = requests + excluded.requests, "
+                + "detail = CASE WHEN excluded.status = 'ok' THEN detail "
+                + "ELSE excluded.detail END",
                 (run_id, source, status, rows, requests, detail),
             )
             _ = self.conn.execute(
@@ -1173,14 +1262,32 @@ class StateStore:
             return dict.fromkeys(keys)
         return dict(zip(keys, row, strict=True))
 
-    def recent_runs(self, limit: int = 5) -> list[dict[str, object]]:
-        runs = _rows(
-            self.conn.execute(
-                "SELECT id, started_at, finished_at, published, tag_map FROM runs "
-                + "ORDER BY id DESC LIMIT ?",
-                (limit,),
-            )
+    def run_record(self, run_id: int) -> dict[str, object] | None:
+        """One run as `recent_runs` gives it, or None."""
+        found = self._runs(
+            "SELECT id, started_at, finished_at, published, tag_map FROM runs "
+            + "WHERE id = ?",
+            (run_id,),
         )
+        return found[0] if found else None
+
+    def last_published_run(self) -> dict[str, object] | None:
+        found = self._runs(
+            "SELECT id, started_at, finished_at, published, tag_map FROM runs "
+            + "WHERE published IS NOT NULL ORDER BY id DESC LIMIT 1",
+            (),
+        )
+        return found[0] if found else None
+
+    def recent_runs(self, limit: int = 5) -> list[dict[str, object]]:
+        return self._runs(
+            "SELECT id, started_at, finished_at, published, tag_map FROM runs "
+            + "ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
+
+    def _runs(self, sql: str, params: tuple[object, ...]) -> list[dict[str, object]]:
+        runs = _rows(self.conn.execute(sql, params))
         result: list[dict[str, object]] = []
         for run_id, started_at, finished_at, published, tag_map in runs:
             sources = _rows(

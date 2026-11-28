@@ -1,9 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""A Discord webhook report after each run that publishes (or tries to).
+"""A Discord webhook report after each publish (or publish attempt).
 
-The report gives each step's new, removed and total rows, the requests it
-sent, and every problem: failed or rate-limited steps, lost logins, steps
-skipped for a missing cookie, a refused publish and an error that ended the run.
+The daemon sends one report per publish, built from the cycle's run record:
+all steps since the previous publish. The report gives each step's new,
+removed and total rows, the requests it sent, and every problem: failed or
+rate-limited steps, lost logins, steps skipped for a missing cookie, a
+refused publish, an error that ended the publish, and the DLsite tag map
+rows that this publish's map check changed or dropped.
 """
 
 import json

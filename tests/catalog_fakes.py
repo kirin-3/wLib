@@ -3,7 +3,9 @@
 
 import json
 import os
-from collections.abc import Callable
+import threading
+from collections.abc import Callable, Generator
+from contextlib import contextmanager
 
 from catalog_server.net import Pacer, Request, Response
 from catalog_server.sources import SourceContext
@@ -85,3 +87,31 @@ def make_context(tmp_path, transport, clock=None, wait_for_budget=()):
 
 def rows(catalog: CatalogStore, sql: str, params=()):
     return catalog.conn.execute(sql, params).fetchall()
+
+
+def lanes(state: StateStore, site: str) -> list[str]:
+    """The lane of each request of `site` in the request log, oldest first."""
+    return [
+        str(row[0])
+        for row in state.conn.execute(
+            "SELECT lane FROM request_log WHERE site = ? ORDER BY id", (site,)
+        ).fetchall()
+    ]
+
+
+@contextmanager
+def held_run_lock(folder, release_after: float | None = None) -> Generator[None]:
+    """Hold the builder's `run.lock` like a step does; let go after `release_after` seconds."""
+    from catalog_server.locks import RUN_LOCK, try_lock, unlock
+
+    with open(os.path.join(str(folder), RUN_LOCK), "a") as handle:
+        assert try_lock(handle)
+        timer = None
+        if release_after is not None:
+            timer = threading.Timer(release_after, unlock, (handle,))
+            timer.start()
+        try:
+            yield
+        finally:
+            if timer is not None:
+                timer.join()

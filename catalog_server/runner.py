@@ -1,11 +1,16 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""One builder run: each source's incremental fetch, then its sweep with the
-remaining budget, then links, then (optionally) the snapshot and publish."""
+"""One builder run: each source's fresh check, then its sweep or backfill in
+the background lane, then links, then (optionally) the snapshot and publish.
+
+The step functions here are shared with the daemon (`daemon.py`), which runs
+the same steps one at a time on a schedule."""
 
 import logging
 import os
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
+from typing import Protocol
 
 from core.catalog_format import SOURCE_COUNT, SOURCE_UPDATED_AT
 
@@ -14,9 +19,16 @@ from .links import rebuild_links
 from .net import BudgetExhausted, Pacer, RateLimited
 from .publish import Storage, publish, publish_refusal, published_sources
 from .snapshot import build_snapshot
-from .sources import Source, SourceContext
+from .sources import BackfillSource, Source, SourceContext
 from .sources.f95 import load_names
-from .store import SOURCE_TABLES, CatalogStore, StateStore, utc_now
+from .store import (
+    LANE_BACKGROUND,
+    LANE_FRESH,
+    SOURCE_TABLES,
+    CatalogStore,
+    StateStore,
+    utc_now,
+)
 from .tag_map import MAP_PATH, TagMapResult, publish_tag_map
 
 log = logging.getLogger("catalog_server.run")
@@ -51,17 +63,41 @@ class RunResult:
     error: str = ""
 
 
-def _run_sweep(source: Source, ctx: SourceContext) -> bool:
+def fresh_step(source: Source, ctx: SourceContext) -> None:
+    """The fresh check: what changed since the last one, in the fresh lane."""
+    with ctx.pacer.using_lane(LANE_FRESH):
+        source.incremental(ctx)
+
+
+def background_due(source: Source, ctx: SourceContext) -> bool:
+    """Whether the source has sweep or backfill work for the background lane."""
+    if isinstance(source, BackfillSource):
+        return source.backfill_due(ctx)
+    return source.sweep_due(ctx)
+
+
+def background_step(source: Source, ctx: SourceContext) -> bool:
+    """One sweep page or one backfill entry in the background lane; True when
+    the sweep completed (and was closed) or the backfill is empty."""
+    if isinstance(source, BackfillSource):
+        with ctx.pacer.using_lane(LANE_BACKGROUND):
+            return source.backfill_step(ctx)
     started = ctx.state.get(source.name, "sweep_started_at")
     if not isinstance(started, str):
-        started = ctx.now()
-        ctx.state.put(source.name, "sweep_started_at", started)
-    while not source.sweep_step(ctx):
-        pass
+        ctx.state.put(source.name, "sweep_started_at", ctx.now())
+    with ctx.pacer.using_lane(LANE_BACKGROUND):
+        done = source.sweep_step(ctx)
+    if done:
+        _finish_sweep(source, ctx)
+    return done
+
+
+def _finish_sweep(source: Source, ctx: SourceContext) -> None:
+    started = ctx.state.get(source.name, "sweep_started_at")
     # Entries that moved to the front of a date-sorted feed mid-sweep were not
     # on the pages the sweep read; catch them before marking anything removed.
     try:
-        source.incremental(ctx)
+        fresh_step(source, ctx)
     except (BudgetExhausted, RateLimited):
         pass
     now = ctx.now()
@@ -77,16 +113,17 @@ def _run_sweep(source: Source, ctx: SourceContext) -> bool:
     source.reset_sweep(ctx)
     ctx.state.put(source.name, "sweep_started_at", None)
     ctx.state.mark_sweep_completed(source.name, now)
-    return True
 
 
 def run_source(source: Source, ctx: SourceContext) -> SourceResult:
     sent_before = ctx.pacer.sent.get(source.name, 0)
     result = SourceResult(status="ok")
     try:
-        source.incremental(ctx)
-        if source.sweep_due(ctx):
-            result.sweep_completed = _run_sweep(source, ctx)
+        fresh_step(source, ctx)
+        if background_due(source, ctx):
+            while not background_step(source, ctx):
+                pass
+            result.sweep_completed = not isinstance(source, BackfillSource)
     except BudgetExhausted:
         result.status = "budget"
         result.detail = "request budget used up; continues next run"
@@ -117,6 +154,87 @@ def manifest_sources(
     }
 
 
+def publish_cycle(
+    catalog: CatalogStore,
+    state: StateStore,
+    result: RunResult,
+    *,
+    storage: Storage | None,
+    work_dir: str,
+    now: Callable[[], str],
+    force_publish: bool,
+    report: Callable[[RunResult], None] | None,
+    beat: Callable[[], None] | None = None,
+) -> RunResult:
+    """Rebuild links and groups, check the tag map, build and publish the
+    snapshot, close the run record and send the report.
+
+    `beat` is called between the parts (for the daemon's watchdog). The run
+    record is closed and the report sent also when a part fails; the error is
+    raised afterwards."""
+    tick = beat or (lambda: None)
+    published: str | None = None
+    try:
+        tick()
+        links = rebuild_links(catalog, state.imported_links())
+        result.links = links
+        log.info("links: %d", links)
+        tick()
+        groups = rebuild_groups(catalog)
+        result.groups = groups
+        log.info("groups: %d", groups)
+        tick()
+        result.tag_map = publish_tag_map(catalog, state, MAP_PATH)
+        if storage is not None:
+            counts = manifest_sources(catalog, state)
+            refusal = publish_refusal(published_sources(storage), counts)
+            if refusal and not force_publish:
+                result.publish_refused = refusal
+                log.error(
+                    "not publishing: %s; pass --force-publish if this is intended",
+                    refusal,
+                )
+            else:
+                tick()
+                snapshot = build_snapshot(
+                    catalog, os.path.join(work_dir, "snapshots"), now()
+                )
+                tick()
+
+                def _published(manifest: dict[str, object]) -> None:
+                    # The manifest is live: a later retention error must not
+                    # report this run as unpublished.
+                    result.manifest = manifest
+
+                try:
+                    result.manifest = publish(
+                        storage, snapshot, counts, on_published=_published
+                    )
+                finally:
+                    if result.manifest is not None:
+                        published = snapshot.name
+                    os.remove(snapshot.path)
+    except Exception as exc:
+        result.error = f"{type(exc).__name__}: {exc}"
+        raise
+    finally:
+        # A failed link rebuild or publish still closes the run, with nothing marked published.
+        tick()
+        result.finished_at = now()
+        state.finish_run(
+            result.run_id,
+            result.finished_at,
+            published,
+            tag_map=asdict(result.tag_map) if result.tag_map is not None else None,
+        )
+        if report is not None:
+            try:
+                report(result)
+            except Exception:  # noqa: BLE001 - a failed report must not fail the run
+                log.exception("sending the run report failed")
+    return result
+
+
 def run(
     catalog: CatalogStore,
     state: StateStore,
@@ -129,15 +247,26 @@ def run(
     now: Callable[[], str] = utc_now,
     force_publish: bool = False,
     report: Callable[[RunResult], None] | None = None,
+    step_lock: "StepLockLike | None" = None,
 ) -> RunResult:
-    """`report` gets the result when the run ends, also when it ends with an error."""
+    """`report` gets the result when the run ends, also when it ends with an error.
+
+    With `step_lock` the run holds it during each source and the publish, and
+    gives it up for a moment at each checkpoint, so a waiting tool can run."""
     started_at = now()
     result = RunResult(run_id=state.start_run(started_at), started_at=started_at)
     load_names(catalog)
     for name in selected:
         source = sources[name]
-        ctx = SourceContext(catalog, state, pacer, now)
-        outcome = run_source(source, ctx)
+        ctx = SourceContext(
+            catalog,
+            state,
+            pacer,
+            now,
+            on_checkpoint=step_lock.gap if step_lock is not None else None,
+        )
+        with _held(step_lock):
+            outcome = run_source(source, ctx)
         state.record_source(
             result.run_id,
             name,
@@ -159,57 +288,28 @@ def run(
             outcome.added, outcome.removed = catalog.changes_since(name, started_at)
         outcome.total = catalog.count(name)
         result.sources[name] = outcome
-    published: str | None = None
-    try:
-        links = rebuild_links(catalog, state.imported_links())
-        result.links = links
-        log.info("links: %d", links)
-        groups = rebuild_groups(catalog)
-        result.groups = groups
-        log.info("groups: %d", groups)
-        result.tag_map = publish_tag_map(catalog, state, MAP_PATH)
-        if storage is not None:
-            counts = manifest_sources(catalog, state)
-            refusal = publish_refusal(published_sources(storage), counts)
-            if refusal and not force_publish:
-                result.publish_refused = refusal
-                log.error(
-                    "not publishing: %s; pass --force-publish if this is intended",
-                    refusal,
-                )
-            else:
-                snapshot = build_snapshot(
-                    catalog, os.path.join(work_dir, "snapshots"), now()
-                )
-
-                def _published(manifest: dict[str, object]) -> None:
-                    # The manifest is live: a later retention error must not
-                    # report this run as unpublished.
-                    result.manifest = manifest
-
-                try:
-                    result.manifest = publish(
-                        storage, snapshot, counts, on_published=_published
-                    )
-                finally:
-                    if result.manifest is not None:
-                        published = snapshot.name
-                    os.remove(snapshot.path)
-    except Exception as exc:
-        result.error = f"{type(exc).__name__}: {exc}"
-        raise
-    finally:
-        # A failed link rebuild or publish still closes the run, with nothing marked published.
-        result.finished_at = now()
-        state.finish_run(
-            result.run_id,
-            result.finished_at,
-            published,
-            tag_map=asdict(result.tag_map) if result.tag_map is not None else None,
+    with _held(step_lock):
+        return publish_cycle(
+            catalog,
+            state,
+            result,
+            storage=storage,
+            work_dir=work_dir,
+            now=now,
+            force_publish=force_publish,
+            report=report,
         )
-        if report is not None:
-            try:
-                report(result)
-            except Exception:  # noqa: BLE001 - a failed report must not fail the run
-                log.exception("sending the run report failed")
-    return result
+
+
+class StepLockLike(Protocol):
+    """The per-step lock (`locks.StepLock`), held during each step."""
+
+    def held(self) -> AbstractContextManager[None]: ...
+
+    def gap(self) -> None: ...
+
+
+@contextmanager
+def _held(lock: StepLockLike | None) -> Generator[None]:
+    with lock.held() if lock is not None else nullcontext():
+        yield

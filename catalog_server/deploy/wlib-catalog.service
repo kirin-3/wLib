@@ -1,10 +1,10 @@
 [Unit]
-Description=Build and publish the wLib game catalog
+Description=Build and publish the wLib game catalog (runs continuously)
 Wants=network-online.target
 After=network-online.target
 
 [Service]
-Type=oneshot
+Type=simple
 User=wlibcat
 Group=wlibcat
 WorkingDirectory=/opt/wlib-catalog
@@ -18,11 +18,14 @@ EnvironmentFile=-/etc/wlib-catalog/catalog.env
 EnvironmentFile=-/etc/wlib-catalog/f95.env
 # Optional LewdCorner login: WLIB_CATALOG_LC_COOKIE (root 0600); needs lc in WLIB_CATALOG_BROWSER_SITES.
 EnvironmentFile=-/etc/wlib-catalog/lc.env
-# Optional run reports: WLIB_CATALOG_DISCORD_WEBHOOK (root 0600).
+# Optional publish reports: WLIB_CATALOG_DISCORD_WEBHOOK (root 0600).
 EnvironmentFile=-/etc/wlib-catalog/discord.env
-ExecStart=/opt/wlib-catalog/.venv/bin/python -m catalog_server run
-# A run ends well before the next timer start (12 h later).
-TimeoutStartSec=9h
+ExecStart=/opt/wlib-catalog/.venv/bin/python -m catalog_server serve
+# The builder resumes from its stored cursors after a crash or a hung page.
+Restart=always
+RestartSec=60
+# On stop it finishes the page it reads (or the publish) and exits.
+TimeoutStopSec=5min
 # Headroom for the headless Chromium of WLIB_CATALOG_BROWSER_SITES.
 MemoryMax=2G
 Nice=10
@@ -39,3 +42,6 @@ ProtectControlGroups=true
 RestrictSUIDSGID=true
 LockPersonality=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

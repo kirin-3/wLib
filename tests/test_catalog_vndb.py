@@ -3,9 +3,16 @@ import json
 
 import pytest
 
-from catalog_fakes import FakeTransport, fixture_json, json_response, make_context, rows
+from catalog_fakes import (
+    FakeTransport,
+    fixture_json,
+    json_response,
+    lanes,
+    make_context,
+    rows,
+)
 from catalog_server.config import DESCRIPTION_MAX_CHARS
-from catalog_server.runner import run_source
+from catalog_server.runner import background_step, fresh_step, run_source
 from catalog_server.sources.vndb import VndbSource, clean_vndb_description
 
 
@@ -126,3 +133,12 @@ def test_paging_continues_after_the_last_id(tmp_path):
     run_source(VndbSource(), ctx)
     second_filters = json.loads(transport.requests[1].body)["filters"]
     assert ["id", ">", first["results"][-1]["id"]] in second_filters
+
+
+def test_the_refresh_uses_the_background_lane(tmp_path):
+    transport = _transport()
+    ctx, _ = make_context(tmp_path, transport)
+    fresh_step(VndbSource(), ctx)
+    assert background_step(VndbSource(), ctx) is False
+    assert background_step(VndbSource(), ctx) is True
+    assert lanes(ctx.state, "vndb") == ["background", "background"]

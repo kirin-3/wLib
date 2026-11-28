@@ -205,6 +205,7 @@ class F95Source:
                 or (total is not None and page >= total)
             ):
                 break
+            ctx.checkpoint()
             page += 1
         # Only advance once every page above the old mark was stored.
         ctx.state.put(self.name, "hwm_ts", newest)
@@ -239,6 +240,7 @@ class F95Source:
         if page >= total:
             return True
         ctx.state.put(self.name, "sweep_page", page + 1)
+        ctx.checkpoint()
         return False
 
     def reset_sweep(self, ctx: SourceContext) -> None:

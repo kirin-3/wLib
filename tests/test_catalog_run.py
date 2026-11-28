@@ -304,24 +304,26 @@ def test_failed_publish_still_finishes_the_run(tmp_path):
     assert not list((tmp_path / "snapshots").iterdir())
 
 
-def test_a_second_run_skips_while_one_holds_the_lock(tmp_path):
-    from catalog_server.__main__ import _run_lock
+@pytest.mark.parametrize("command", ["run", "serve"])
+def test_a_second_builder_exits_while_serve_holds_the_folder(tmp_path, caplog, command):
+    from catalog_server.locks import serve_lock
 
     transport = FakeTransport()
-    with _run_lock(str(tmp_path)) as acquired:
+    with serve_lock(str(tmp_path)) as acquired:
         assert acquired
         code = main(
             [
                 "--data-dir",
                 str(tmp_path),
-                "run",
+                command,
                 "--no-publish",
                 "--sources",
                 "ryuugames",
             ],
             transport=transport,
         )
-    assert code == 0 and transport.requests == []
+    assert code == 1 and transport.requests == []
+    assert "already runs on this data folder" in caplog.text
 
 
 def test_failed_link_rebuild_still_finishes_the_run(tmp_path, monkeypatch):
@@ -506,3 +508,39 @@ def test_guest_lc_steps_send_no_login_cookie_through_the_browser(tmp_path, monke
     assert guest.options["cookies"] == []
     assert any("/forums/" in url for _, url in browser.fetched)
     assert any("/threads/" in url for _, url in browser.fetched)
+
+
+def test_status_shows_the_daemon_budgets_and_pauses(tmp_path, capsys):
+    import time
+
+    from catalog_server.locks import serve_lock
+    from catalog_server.store import open_stores
+
+    now = time.time()
+    catalog, state = open_stores(str(tmp_path))
+    for offset in (100, 200, 300):
+        state.log_request("f95", now - offset, 200, "fresh")
+    state.log_request("f95", now - 50, 200, "background")
+    state.log_request("f95", now - 7200, 200, "background")
+    state.set_pause("dlsite", now + 3600, "rate limited (HTTP 429)")
+    state.put("daemon", "publish_slot", 1_800_000_000.0 - 2 * 3600)
+    run_id = state.start_run("2027-01-15T06:00:00Z")
+    state.finish_run(run_id, "2027-01-15T06:00:05Z", "catalog-x.sqlite.xz")
+    catalog.close()
+    state.close()
+
+    with serve_lock(str(tmp_path)) as acquired:
+        assert acquired
+        assert main(["--data-dir", str(tmp_path), "status"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["daemon"] == {
+        "running": True,
+        "last_publish": "2027-01-15T06:00:05Z",
+        "next_publish": "2027-01-15T12:00:00Z",
+    }
+    assert report["pauses"]["dlsite"]["reason"] == "rate limited (HTTP 429)"
+    f95 = report["sources"]["f95"]
+    assert (f95["requests_last_hour"], f95["background_requests_last_hour"]) == (4, 1)
+
+    assert main(["--data-dir", str(tmp_path), "status"]) == 0
+    assert json.loads(capsys.readouterr().out)["daemon"]["running"] is False

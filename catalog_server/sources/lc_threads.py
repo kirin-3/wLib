@@ -5,11 +5,12 @@ and the overview.
 
 LC keeps most of these in XenForo custom fields (`dl[data-field]`) above the
 post body, so only the overview comes from free text. The queue is the same
-as F95's: threads changed since their details were read first, newest first,
-then threads never read, most viewed first. Pages are read as a guest, with no
+as F95's: the fresh check reads threads changed since their details were read,
+newest first; background steps read threads never read, one per step and most
+viewed first. Pages are read as a guest, with no
 login cookie. A page must be LC's own guest page (`data-logged-in="false"`);
 anything else, such as a Cloudflare challenge or a page with a login, stops
-LC for the run and stores nothing.
+LC for the pause and stores nothing.
 
 No feed gives a Plus (`Premium`) thread's version and tags to the builder, so
 for those threads this step also stores the page's Version field and tags.
@@ -22,6 +23,7 @@ from html.parser import HTMLParser
 from typing import cast, override
 
 from ..net import RateLimited
+from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext
 from .lc import lc_pause
 from .post_ids import SECTION_LABELS, external_ids, parse_languages
@@ -235,8 +237,8 @@ class LcThreadsSource:
         return newest
 
     def _stop(self, ctx: SourceContext, reason: str) -> ValueError:
-        """Pause LC for the run (no guest step goes on) and return the error to raise."""
-        ctx.pacer.paused[self.name] = reason
+        """Pause LC (no guest step goes on) and return the error to raise."""
+        ctx.pacer.pause(self.name, reason)
         return ValueError(reason)
 
     def _read(
@@ -284,15 +286,34 @@ class LcThreadsSource:
                 thread_id, thread_ts, ctx.now(), details
             )
 
-    def incremental(self, ctx: SourceContext) -> None:
+    def _check_pause(self, ctx: SourceContext) -> None:
         if (paused := lc_pause(ctx.pacer)) is not None:
-            # An LC step was rate-limited or challenged in this run; wait for the next.
+            # An LC step was rate-limited or challenged; wait for the pause to end.
             raise RateLimited(self.name, paused)
+
+    def incremental(self, ctx: SourceContext) -> None:
+        """Read every thread whose page changed since it was read."""
+        self._check_pause(ctx)
         since = self._since(ctx)
-        while queue := ctx.catalog.lc_details_queue(since, QUEUE_CHUNK):
+        while queue := ctx.catalog.lc_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED):
             premium = ctx.catalog.lc_premium_ids(thread_id for thread_id, _ts in queue)
             for thread_id, thread_ts in queue:
                 self._read(ctx, thread_id, thread_ts, thread_id in premium)
+                ctx.checkpoint()
+
+    def backfill_due(self, ctx: SourceContext) -> bool:
+        return bool(ctx.catalog.lc_details_queue(self._since(ctx), 1, QUEUE_BACKFILL))
+
+    def backfill_step(self, ctx: SourceContext) -> bool:
+        """Read the first backfill thread; True when the backfill is empty."""
+        self._check_pause(ctx)
+        queue = ctx.catalog.lc_details_queue(self._since(ctx), 1, QUEUE_BACKFILL)
+        if not queue:
+            return True
+        thread_id, thread_ts = queue[0]
+        premium = thread_id in ctx.catalog.lc_premium_ids([thread_id])
+        self._read(ctx, thread_id, thread_ts, premium)
+        return False
 
     def sweep_due(self, ctx: SourceContext) -> bool:
         del ctx
