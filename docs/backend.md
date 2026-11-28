@@ -200,6 +200,15 @@ The core strength of wLib relies on its native Python backend, divided primarily
 
 ## Core Modules
 
+### `core/sources/` (Source Provider Registry and Field Resolver)
+
+`core/sources/` centralizes metadata source providers, source discovery for library games, and shared-field resolution:
+
+- **`core/sources/base.py`**: Defines the `SourceProvider` `typing.Protocol` (`id`, `display_name`, `order`, `capabilities`, `identify(url) -> SourceRef | None`, `url_for_id(external_id) -> str`, `catalog_values(refs) -> dict[str, SourceValues]`), `Capability` (`IDENTIFY`, `VALUES`, `VERSION`, `THREAD_STATES`), `SourceRef`, `SourceValues`, and `RESOLVED_FIELDS` (`title`, `developer`, `cover_image_path`, `rating`, `engine`, `overview`, `original_title`, `language`).
+- **`core/sources/registry.py`**: Holds the static ordered registry of providers: `f95`, `lc`, `dlsite`, `vndb`, and `ryuugames`. URL parsing reuses `core/f95zone.py`, `core/lewdcorner.py`, and `core/store_links.py`. Link-only store sites (`steam`, `itch`, `fanza`, `patreon`, `subscribestar`, `gumroad`, `other`) stay in `core/store_links.py` and are not providers.
+- **`core/sources/game_sources.py`**: Computes a game's sources (`sources_for_games`) from its own thread URLs and provider store links plus batched `game_groups` catalog partners, enforcing one source per site (own link wins), `ignored_sources`, and LC / LC Plus activation rules.
+- **Adding a new provider**: Add a catalog query branch in `core/game_lookup.py` (which remains the only read-only catalog reader), implement `SourceProvider` (and a `VersionChecker` if it supports `Capability.VERSION`), and register it in `PROVIDERS` in `core/sources/registry.py`. No new `games` columns or manual update-check branches are required.
+
 ### `core/host_platform.py` (Host Paths and Capabilities)
 
 Centralizes Linux/Windows detection, data/cache/extension paths, and platform capabilities. `Api.get_platform_capabilities()` exposes these through `getPlatformCapabilities()` in the frontend bridge. Linux-only runtime installers return `success: false` with `code: "unsupported_platform"` before starting downloads or subprocesses on Windows. Windows file/folder and HTML opening uses system associations. See [Platform Paths](architecture.md#platform-paths) for defaults and environment overrides.

@@ -247,8 +247,18 @@ def prefix_details(prefixes: Iterable[LcPrefix | str]) -> tuple[str, ThreadPrefi
 
 
 type Site = Literal["f95", "lc"]
-type LatestSite = Literal["", "f95", "lc", "both"]
+type LatestSite = str
 type SiteVersion = tuple[str, str]
+
+
+def normalize_latest_site(value: object) -> LatestSite:
+    """Validate `latest_site` against registered provider ids plus '' and 'both'."""
+    text = str(value or "").strip().lower()
+    if text in ("", "both"):
+        return text
+    from core.sources.base import BUILTIN_PROVIDER_IDS
+
+    return text if text in BUILTIN_PROVIDER_IDS else ""
 
 
 def pick_latest(

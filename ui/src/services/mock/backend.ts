@@ -21,6 +21,12 @@ import { mockRpgmSaves } from "./rpgm";
 import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
 import { MockF95Account } from "./f95Account";
+import {
+  mockGetGameSources,
+  mockResetGameFields,
+  mockSetGamePrimarySource,
+  mockSetGameSourceIgnored,
+} from "./sources";
 import { MockStorage } from "./storage";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
@@ -2472,6 +2478,22 @@ export class MockBackend {
         return this._mockStorage.clearGameFolder(Number(args[0]));
       case "open_storage_location":
         return { success: true, mock: true };
+      case "get_game_sources":
+        return mockGetGameSources(Number(args[0]));
+      case "set_game_primary_source":
+        return mockSetGamePrimarySource(Number(args[0]), String(args[1] ?? ""));
+      case "set_game_source_ignored":
+        return mockSetGameSourceIgnored(
+          Number(args[0]),
+          String(args[1] ?? ""),
+          String(args[2] ?? ""),
+          Boolean(args[3]),
+        );
+      case "reset_game_fields":
+        return mockResetGameFields(
+          Number(args[0]),
+          Array.isArray(args[1]) ? args[1].map((item) => String(item)) : [],
+        );
       default:
         return unavailable;
     }

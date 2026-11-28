@@ -470,6 +470,7 @@ def test_lc_catalog_fill_keeps_f95_and_edits(lc_catalog, monkeypatch):
     )
 
     assert api._fill_thread_details_from_catalog() == 2
+    _ = api.source_resolver.resolve_now()
     assert database.get_game(both)["tags"] == "F95 tag"
     assert database.get_game(both)["title"] == "My library title"
     assert database.get_game(lc_only)["overview"] == "Atlas overview"
@@ -483,7 +484,8 @@ def test_lc_catalog_fill_keeps_f95_and_edits(lc_catalog, monkeypatch):
     )
     lc_catalog.commit()
     sha[0] = "second"
-    assert api._fill_thread_details_from_catalog() == 1
+    _ = api._fill_thread_details_from_catalog()
+    _ = api.source_resolver.resolve_now()
     assert database.get_game(lc_only)["overview"] == "My own text"
     assert database.get_game(lc_only)["language"] == "French"
 
@@ -549,6 +551,7 @@ def test_lc_settings_trigger_catalog_fill(lc_catalog, monkeypatch):
     assert api._fill_thread_details_from_catalog() == 0
     assert database.get_game(both)["overview"] == ""
     assert api.save_settings({"lc_enabled": True})["success"]
+    assert api.source_resolver.wait_idle()
     assert api.get_settings()["lc_enabled"] is True
     assert database.get_game(free)["lc_url"].endswith("/21/")
     # The same change fills LC data now, not at the next catalog install.

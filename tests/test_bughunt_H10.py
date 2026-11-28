@@ -43,6 +43,7 @@ def test_catalog_fill_keeps_the_installed_version(lc_catalog, monkeypatch):
     database.update_game(game, {"version": ""})
 
     _ = api._fill_thread_details_from_catalog()
+    _ = api.source_resolver.resolve_now()
     assert database.get_game(game)["version"] == "1.1"
 
     lc_catalog.execute(
@@ -51,6 +52,7 @@ def test_catalog_fill_keeps_the_installed_version(lc_catalog, monkeypatch):
     lc_catalog.commit()
     sha[0] = "second"
     _ = api._fill_thread_details_from_catalog()
+    _ = api.source_resolver.resolve_now()
     stored = database.get_game(game)
     assert stored["version"] == "1.1"
     assert stored["developer"] == "New creator"

@@ -92,7 +92,7 @@ class GameRecord(TypedDict):
     f95_latest_at: NotRequired[str]
     lc_latest_version: NotRequired[str]
     lc_latest_at: NotRequired[str]
-    latest_site: NotRequired[Literal["", "f95", "lc", "both"]]
+    latest_site: NotRequired[str]
     skipped_version: NotRequired[str]
     thread_completed: NotRequired[bool]
     thread_onhold: NotRequired[int | None]

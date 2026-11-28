@@ -1,0 +1,491 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Background coalescing resolver service for multi-source game metadata (design D6)."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import closing
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import cast, final
+
+from core import database, lewdcorner
+from core.catalog import CATALOG_FILE
+from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
+from core.sources.game_sources import sources_for_games
+from core.sources.registry import get_provider
+from core.sources.resolve import (
+    apply_choice,
+    choose,
+    merge_source_values,
+)
+from core.store_links import StoreLink
+from core.thread_details import BASELINE_COLUMN
+
+BATCH_SIZE = 200
+_PAGE_SITES = frozenset({"f95", "lc"})
+
+
+@dataclass
+class ResolveResult:
+    """Outcome of a synchronous or batched source resolve pass."""
+
+    changed_ids: list[int] = field(default_factory=list)
+    visible_changed_ids: list[int] = field(default_factory=list)
+    previous_by_game: dict[int, dict[str, object]] = field(default_factory=dict)
+
+
+def _catalog_available() -> bool:
+    if database.get_setting("catalog_enabled") == "0":
+        return False
+    return (Path(database.DB_PATH).parent / CATALOG_FILE).is_file()
+
+
+def _load_target_ids(game_ids: Sequence[int] | None) -> list[int]:
+    if game_ids is not None:
+        return sorted({int(gid) for gid in game_ids})
+    with closing(database.get_connection()) as conn:
+        rows = cast(
+            list[tuple[int]],
+            conn.execute("SELECT id FROM games ORDER BY id").fetchall(),
+        )
+    return [gid for (gid,) in rows]
+
+
+def _load_games_with_links(
+    ids: Sequence[int],
+) -> list[dict[str, object]]:
+    if not ids:
+        return []
+    marks = ",".join("?" for _ in ids)
+    with closing(database.get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN")
+        try:
+            game_rows = cast(
+                list[sqlite3.Row],
+                conn.execute(
+                    f"SELECT * FROM games WHERE id IN ({marks}) ORDER BY id", ids
+                ).fetchall(),
+            )
+            link_rows = cast(
+                list[tuple[int, str, str, str]],
+                conn.execute(
+                    f"SELECT game_id, source, external_id, url FROM game_links WHERE game_id IN ({marks}) ORDER BY id",
+                    ids,
+                ).fetchall(),
+            )
+        finally:
+            conn.rollback()
+    links_by_game: dict[int, list[StoreLink]] = {}
+    for gid, source, external_id, url in link_rows:
+        links_by_game.setdefault(gid, []).append(
+            {"source": source, "id": external_id, "url": url}
+        )
+    games: list[dict[str, object]] = []
+    for row in game_rows:
+        entry = {str(key): cast(object, row[key]) for key in row.keys()}
+        gid = int(str(entry["id"]))
+        entry["links"] = links_by_game.get(gid, [])
+        games.append(entry)
+    return games
+
+
+def resolve_games(
+    game_ids: Sequence[int] | None = None,
+    *,
+    batch_size: int = BATCH_SIZE,
+    force_fields: Mapping[int, frozenset[str]] | None = None,
+    snapshot_previous: bool = False,
+) -> ResolveResult:
+    """Resolve shared metadata fields for the requested games (or all games).
+
+    Reads catalog data read-only outside the write lock, then re-reads each
+    batch inside `BEGIN IMMEDIATE` so concurrent user edits are never overwritten.
+    Never sends any network request.
+    """
+    result = ResolveResult()
+    target_ids = _load_target_ids(game_ids)
+    if not target_ids:
+        return result
+
+    chunk_size = max(1, int(batch_size))
+    catalog_on = _catalog_available()
+    lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
+    lc_plus = database.lc_plus_effective()
+
+    for offset in range(0, len(target_ids), chunk_size):
+        chunk_ids = target_ids[offset : offset + chunk_size]
+        chunk_games = _load_games_with_links(chunk_ids)
+        if not chunk_games:
+            continue
+
+        sources_by_game = sources_for_games(
+            chunk_games, lc_enabled=lc_enabled, lc_plus=lc_plus
+        )
+
+        # Fetch catalog values once per provider for the whole chunk, outside
+        # any write transaction on wlib.db.
+        refs_by_site: dict[str, list[SourceRef]] = {}
+        for refs in sources_by_game.values():
+            for ref in refs:
+                refs_by_site.setdefault(ref.site, []).append(ref)
+
+        catalog_by_site: dict[str, dict[str, SourceValues]] = {}
+        if catalog_on:
+            for site, refs in refs_by_site.items():
+                provider = get_provider(site)
+                if provider is not None:
+                    catalog_by_site[site] = provider.catalog_values(refs)
+
+        marks = ",".join("?" for _ in chunk_ids)
+        with closing(database.get_connection()) as conn, conn:
+            conn.row_factory = sqlite3.Row
+            _ = conn.execute("BEGIN IMMEDIATE")
+            fresh_rows = {
+                int(str(cast(object, row["id"]))): {
+                    str(key): cast(object, row[key]) for key in row.keys()
+                }
+                for row in cast(
+                    list[sqlite3.Row],
+                    conn.execute(
+                        f"SELECT * FROM games WHERE id IN ({marks})", chunk_ids
+                    ).fetchall(),
+                )
+            }
+            existing_states = database.get_game_source_states(
+                list(fresh_rows), connection=conn
+            )
+
+            for gid, fresh_row in fresh_rows.items():
+                active_refs = sources_by_game.get(gid, [])
+                game_states = existing_states.get(gid, {})
+                effective_values: dict[str, SourceValues] = {}
+
+                for ref in active_refs:
+                    existing = game_states.get(ref.site)
+                    same_id = (
+                        existing is not None
+                        and str(existing.get("external_id") or "") == ref.external_id
+                    )
+                    stored_vals: Mapping[str, object] = (
+                        cast(Mapping[str, object], existing.get("field_values") or {})
+                        if same_id and existing is not None
+                        else {}
+                    )
+                    stored_at = (
+                        str(existing.get("values_at") or "")
+                        if same_id and existing is not None
+                        else ""
+                    )
+
+                    if catalog_on:
+                        cat_vals = catalog_by_site.get(ref.site, {}).get(
+                            ref.external_id
+                        )
+                        if cat_vals:
+                            cat_at = str(cat_vals.get("values_at") or "")
+                            merged, merged_at = merge_source_values(
+                                stored_vals,
+                                stored_at,
+                                cat_vals,
+                                cat_at,
+                                replace_on_newer=ref.site not in _PAGE_SITES,
+                            )
+                            needs_upsert = (
+                                not same_id
+                                or existing is None
+                                or str(existing.get("origin") or "") != ref.origin
+                                or merged != stored_vals
+                                or merged_at != stored_at
+                            )
+                            if needs_upsert:
+                                database.upsert_game_source_state(
+                                    gid,
+                                    ref.site,
+                                    ref.external_id,
+                                    ref.origin,
+                                    field_values=merged,
+                                    values_at=merged_at,
+                                    connection=conn,
+                                )
+                            effective_values[ref.site] = cast(
+                                SourceValues,
+                                cast(object, {**merged, "values_at": merged_at}),
+                            )
+                        elif stored_vals and ref.site in _PAGE_SITES:
+                            effective_values[ref.site] = cast(
+                                SourceValues,
+                                cast(object, {**stored_vals, "values_at": stored_at}),
+                            )
+                    else:
+                        # Spec: when the catalog is off/missing/unreadable,
+                        # catalog sources give no values and change nothing.
+                        if stored_vals and ref.site in _PAGE_SITES:
+                            effective_values[ref.site] = cast(
+                                SourceValues,
+                                cast(object, {**stored_vals, "values_at": stored_at}),
+                            )
+
+                if catalog_on:
+                    active_site_names = [ref.site for ref in active_refs]
+                    if set(game_states) - set(active_site_names):
+                        database.prune_game_source_states(
+                            gid, active_site_names, connection=conn
+                        )
+
+                if not effective_values:
+                    continue
+
+                chosen = choose(fresh_row, active_refs, effective_values)
+                forced = force_fields.get(gid) if force_fields else None
+                updates = apply_choice(fresh_row, chosen, force_fields=forced)
+                if not updates:
+                    continue
+
+                if snapshot_previous:
+                    previous: dict[str, object] = {
+                        "primary_source": database.normalize_primary_source(
+                            fresh_row.get("primary_source")
+                        ),
+                        "ignored_sources": database.normalize_ignored_sources(
+                            fresh_row.get("ignored_sources")
+                        ),
+                        BASELINE_COLUMN: fresh_row.get(BASELINE_COLUMN),
+                    }
+                    for key in updates:
+                        if key not in previous:
+                            previous[key] = fresh_row.get(key)
+                    result.previous_by_game[gid] = previous
+
+                assignments = ", ".join(f"{col} = ?" for col in updates)
+                _ = conn.execute(
+                    f"UPDATE games SET {assignments} WHERE id = ?",
+                    (*updates.values(), gid),
+                )
+                result.changed_ids.append(gid)
+                if set(updates) - {BASELINE_COLUMN}:
+                    result.visible_changed_ids.append(gid)
+
+    return result
+
+
+def source_values_for_game(
+    game: Mapping[str, object],
+    sources: Sequence[SourceRef],
+) -> dict[str, SourceValues]:
+    """Read current effective `SourceValues` per active source for one game (read-only)."""
+    raw_id = game.get("id")
+    gid = int(str(raw_id)) if raw_id is not None else -1
+    catalog_on = _catalog_available()
+    stored_states = (
+        database.get_game_source_states([gid]).get(gid, {}) if gid > 0 else {}
+    )
+    effective: dict[str, SourceValues] = {}
+    for ref in sources:
+        existing = stored_states.get(ref.site)
+        same_id = (
+            existing is not None
+            and str(existing.get("external_id") or "") == ref.external_id
+        )
+        stored_vals: Mapping[str, object] = (
+            cast(Mapping[str, object], existing.get("field_values") or {})
+            if same_id and existing is not None
+            else {}
+        )
+        stored_at = (
+            str(existing.get("values_at") or "")
+            if same_id and existing is not None
+            else ""
+        )
+        cat_vals: SourceValues = {}
+        if catalog_on:
+            provider = get_provider(ref.site)
+            if provider is not None:
+                cat_vals = provider.catalog_values([ref]).get(ref.external_id, {})
+        if cat_vals:
+            cat_at = str(cat_vals.get("values_at") or "")
+            merged, merged_at = merge_source_values(
+                stored_vals,
+                stored_at,
+                cat_vals,
+                cat_at,
+                replace_on_newer=ref.site not in _PAGE_SITES,
+            )
+            effective[ref.site] = cast(
+                SourceValues, cast(object, {**merged, "values_at": merged_at})
+            )
+        elif stored_vals and (catalog_on or ref.site in _PAGE_SITES):
+            effective[ref.site] = cast(
+                SourceValues, cast(object, {**stored_vals, "values_at": stored_at})
+            )
+    return effective
+
+
+def snapshot_game_undo_fields(
+    game: Mapping[str, object], fields: Sequence[str] = ()
+) -> dict[str, object]:
+    """Build a `previous` payload that restores source choices and fields via `update_game`."""
+    previous: dict[str, object] = {
+        "primary_source": database.normalize_primary_source(game.get("primary_source")),
+        "ignored_sources": database.normalize_ignored_sources(
+            game.get("ignored_sources")
+        ),
+        BASELINE_COLUMN: game.get(BASELINE_COLUMN),
+    }
+    keys = set(fields) | set(RESOLVED_FIELDS) | {"rating_count", "rating_updated_at"}
+    for key in keys:
+        if key in game:
+            value = game.get(key)
+            if isinstance(value, str) and key == "ignored_sources":
+                previous[key] = json.loads(value or "[]")
+            else:
+                previous[key] = value
+    return previous
+
+
+@final
+class SourceResolveService:
+    """Coalescing background worker that resolves multi-source game fields."""
+
+    def __init__(
+        self,
+        *,
+        on_change: Callable[[list[int]], None] | None = None,
+        batch_size: int = BATCH_SIZE,
+    ) -> None:
+        self._on_change = on_change
+        self._batch_size = max(1, int(batch_size))
+        self._lock = threading.Lock()
+        self._cond = threading.Condition(self._lock)
+        self._pending_all = False
+        self._pending_ids: set[int] = set()
+        self._pending_callbacks: list[Callable[[], None]] = []
+        self._running = False
+        self._worker_active = False
+        self._closed = False
+        self._pending_db_path = ""
+        self._thread: threading.Thread | None = None
+
+    def enqueue(
+        self,
+        game_ids: Sequence[int] | None = None,
+        *,
+        on_done: Callable[[], None] | None = None,
+    ) -> None:
+        """Schedule games for background resolution; `None` means all games."""
+        should_start = False
+        with self._cond:
+            if self._closed:
+                return
+            self._pending_db_path = database.DB_PATH
+            if game_ids is None:
+                self._pending_all = True
+                self._pending_ids.clear()
+            else:
+                ids = [int(gid) for gid in game_ids]
+                if not ids and on_done is None:
+                    return
+                if not self._pending_all:
+                    self._pending_ids.update(ids)
+            if on_done is not None:
+                self._pending_callbacks.append(on_done)
+            if not self._worker_active:
+                self._worker_active = True
+                should_start = True
+            self._cond.notify_all()
+        if should_start:
+            thread = threading.Thread(target=self._worker, daemon=True)
+            with self._cond:
+                self._thread = thread
+            thread.start()
+
+    def resolve_now(
+        self,
+        game_ids: Sequence[int] | None = None,
+        *,
+        force_fields: Mapping[int, frozenset[str]] | None = None,
+        snapshot_previous: bool = False,
+    ) -> ResolveResult:
+        """Run a resolve pass synchronously on the caller's thread."""
+        return resolve_games(
+            game_ids,
+            batch_size=self._batch_size,
+            force_fields=force_fields,
+            snapshot_previous=snapshot_previous,
+        )
+
+    def wait_idle(self, timeout: float = 10.0) -> bool:
+        """Wait until all queued resolve passes finish; returns True when idle."""
+        with self._cond:
+            return self._cond.wait_for(
+                lambda: (
+                    not self._running
+                    and not self._pending_all
+                    and not self._pending_ids
+                    and not self._pending_callbacks
+                ),
+                timeout=timeout,
+            )
+
+    def shutdown(self) -> None:
+        with self._cond:
+            self._closed = True
+            self._cond.notify_all()
+            thread = self._thread
+        is_alive = getattr(thread, "is_alive", None)
+        if thread is not None and callable(is_alive) and is_alive():
+            thread.join(timeout=2.0)
+
+    def _worker(self) -> None:
+        try:
+            while True:
+                with self._cond:
+                    if self._closed or (
+                        not self._pending_all
+                        and not self._pending_ids
+                        and not self._pending_callbacks
+                    ):
+                        self._worker_active = False
+                        self._cond.notify_all()
+                        return
+                    run_all = self._pending_all
+                    batch_ids: list[int] | None = (
+                        None if run_all else sorted(self._pending_ids)
+                    )
+                    callbacks = list(self._pending_callbacks)
+                    target_db_path = self._pending_db_path
+                    self._pending_all = False
+                    self._pending_ids.clear()
+                    self._pending_callbacks.clear()
+                    self._running = True
+
+                try:
+                    if target_db_path and database.DB_PATH != target_db_path:
+                        continue
+                    if run_all or batch_ids:
+                        result = resolve_games(batch_ids, batch_size=self._batch_size)
+                        if result.visible_changed_ids and self._on_change is not None:
+                            try:
+                                self._on_change(result.visible_changed_ids)
+                            except Exception as exc:
+                                print(f"[wLib] Source resolve notify failed: {exc}")
+                    for callback in callbacks:
+                        try:
+                            callback()
+                        except Exception as exc:
+                            print(f"[wLib] Source resolve callback failed: {exc}")
+                except Exception as exc:
+                    print(f"[wLib] Source resolve failed: {exc}")
+                finally:
+                    with self._cond:
+                        self._running = False
+                        self._cond.notify_all()
+        finally:
+            with self._cond:
+                self._worker_active = False
+                self._running = False
+                self._cond.notify_all()

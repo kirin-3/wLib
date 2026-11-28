@@ -19,6 +19,7 @@ import TagColorPicker from "../TagColorPicker.vue";
 import { colorForTag, loadTagColors } from "../../utils/tagColors";
 import { pendingAreas, unsavedSummary, type PendingArea, type PendingField } from "../../utils/gameDetailPending";
 import {
+  IconArrowBackUp,
   IconBookFilled,
   IconCheck,
   IconChevronDown,
@@ -42,7 +43,17 @@ import {
 import { gamePageUrl, storeLabel } from "../../utils/storeLinks";
 import { downloadSites, latestSiteLabel, lcActive, normalizeLcThreadUrl, showLcFields, updateCheckUrl, type LewdCornerMode } from "../../utils/lewdcorner";
 import { api, onWebviewReady } from "../../services/api";
-import { notify, notifyError } from "../../utils/toast";
+import { notify, notifyError, notifyUndo } from "../../utils/toast";
+import {
+  buildIgnoredSourceRows,
+  buildSourceRows,
+  hasSourcesSection,
+  otherStoreLinks,
+  ratingSourceLabel,
+  resetFieldLabel,
+  resetTooltip,
+  type SourceRowViewModel,
+} from "../../utils/gameSources";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { getSafeNotesLinkUrl, noteLinkUrl, noteLinkLabel, noteLinkHost, hasNoteLink } from "../../utils/notesLinks";
@@ -59,6 +70,7 @@ import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, parseAliasLines, parseLi
 import type {
   AutoLaunchRuntime,
   GameAttachment,
+  GameSource,
   NoteLink,
   GameRecord,
   LaunchTarget,
@@ -323,8 +335,167 @@ watch(() => [isOpen.value, props.game?.id] as const, async ([open, gameId]) => {
   }
 }, { immediate: true });
 watch(() => props.updateCheckState.running, (running, previous) => {
-  if (previous && !running && isOpen.value) void loadScreenshots();
+  if (previous && !running && isOpen.value) {
+    void loadScreenshots();
+    void loadGameSources();
+  }
 });
+
+// Multi-source metadata & reset state (Tasks 7.1 & 7.2)
+const rawGameSources = ref<GameSource[]>([]);
+const rawIgnoredSources = ref<GameSource[]>([]);
+const sourceUserSet = ref<Record<string, string>>({});
+const sourcesBusy = ref(false);
+let sourcesRequestId = 0;
+
+const sourceRows = computed(() => buildSourceRows(rawGameSources.value));
+const ignoredSourceRows = computed(() => buildIgnoredSourceRows(rawIgnoredSources.value));
+const remainingStoreLinks = computed(() =>
+  otherStoreLinks(props.game?.links, rawGameSources.value, rawIgnoredSources.value),
+);
+const showSourcesSection = computed(() =>
+  hasSourcesSection(sourceRows.value, ignoredSourceRows.value, remainingStoreLinks.value),
+);
+
+const loadGameSources = async (explicitId?: number) => {
+  const id = explicitId ?? props.game?.id;
+  const request = ++sourcesRequestId;
+  if (!isOpen.value || typeof id !== "number") {
+    rawGameSources.value = [];
+    rawIgnoredSources.value = [];
+    sourceUserSet.value = {};
+    return;
+  }
+  try {
+    const result = await api.getGameSources(id);
+    if (request !== sourcesRequestId) return;
+    if (result.success) {
+      rawGameSources.value = result.sources ?? [];
+      rawIgnoredSources.value = result.ignored_sources ?? [];
+      sourceUserSet.value = result.user_set ?? {};
+    }
+  } catch {
+    // Keep existing source state on transient errors.
+  }
+};
+
+watch(
+  () => [isOpen.value, props.game] as const,
+  ([open, game]) => {
+    if (open && typeof game?.id === "number") {
+      void loadGameSources(game.id);
+    } else if (!open) {
+      rawGameSources.value = [];
+      rawIgnoredSources.value = [];
+      sourceUserSet.value = {};
+    }
+  },
+  { immediate: true },
+);
+
+const undoSourceAction = async (gameId: number, previous: Record<string, unknown>) => {
+  const result = await api.updateGame(gameId, previous);
+  if (!result.success) {
+    throw new Error(result.error || "Could not restore previous source state");
+  }
+  window.dispatchEvent(new Event("wlib-refresh-library"));
+  if (isOpen.value && props.game?.id === gameId) {
+    await loadGameSources(gameId);
+  }
+};
+
+const makePrimarySource = async (source: SourceRowViewModel) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  sourcesBusy.value = true;
+  try {
+    const result = await api.setGamePrimarySource(gameId, source.site);
+    if (!result.success) {
+      notifyError(result.error || "Could not change primary source.");
+      return;
+    }
+    window.dispatchEvent(new Event("wlib-refresh-library"));
+    await loadGameSources(gameId);
+    if (result.changed && result.previous) {
+      const previous = result.previous;
+      notifyUndo(`Primary source set to ${source.displayName}.`, () =>
+        undoSourceAction(gameId, previous),
+      );
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
+
+const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  sourcesBusy.value = true;
+  try {
+    const result = await api.setGameSourceIgnored(gameId, source.site, source.externalId, ignored);
+    if (!result.success) {
+      notifyError(result.error || "Could not update source.");
+      return;
+    }
+    window.dispatchEvent(new Event("wlib-refresh-library"));
+    await loadGameSources(gameId);
+    if (result.changed && result.previous) {
+      const previous = result.previous;
+      const msg = ignored
+        ? `Ignored ${source.displayName} from catalog.`
+        : `Restored ${source.displayName} from catalog.`;
+      notifyUndo(msg, () => undoSourceAction(gameId, previous));
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
+
+const resetFieldToSource = async (field: string) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  const expectedSourceValue = sourceUserSet.value[field];
+  sourcesBusy.value = true;
+  try {
+    const result = await api.resetGameFields(gameId, [field]);
+    if (!result.success) {
+      notifyError(result.error || "Could not reset field.");
+      return;
+    }
+    // Sync the reset form field + saved snapshot right away so even an unsaved
+    // draft on this field reflects the source value immediately.
+    const formKey = field === "cover_image_path" ? "cover_image" : field;
+    if (expectedSourceValue !== undefined && formKey in formSetters) {
+      const nextVal = formKey === "engine" ? normalizeEngine(expectedSourceValue) : expectedSourceValue;
+      formSetters[formKey]?.(nextVal);
+      if (savedSnapshot.value) {
+        try {
+          const snap = JSON.parse(savedSnapshot.value) as Record<string, unknown>;
+          snap[formKey] = nextVal;
+          savedSnapshot.value = JSON.stringify(snap);
+        } catch {
+          // Ignore malformed snapshot.
+        }
+      }
+    }
+    window.dispatchEvent(new Event("wlib-refresh-library"));
+    await loadGameSources(gameId);
+    if (result.changed && result.previous) {
+      const previous = result.previous;
+      notifyUndo(`${resetFieldLabel(field)} reset to source value.`, () =>
+        undoSourceAction(gameId, previous),
+      );
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
 const hasCoverImage = computed(() => !!displayedCover.value && !coverImageFailed.value);
 const galleryImages = computed(() => [
   ...(hasCoverImage.value ? [displayedCover.value] : []),
@@ -707,7 +878,9 @@ const weightedRatingNote = computed(() => {
 
 const summaryItems = computed(() => [
   {
-    label: gameLcActive.value ? (props.game?.f95_url ? "Thread rating" : "LC rating") : "F95 Rating",
+    label:
+      ratingSourceLabel(rawGameSources.value) ||
+      (gameLcActive.value ? (props.game?.f95_url ? "Thread rating" : "LC rating") : "F95 Rating"),
     value: pageRating.value || "Unavailable",
     subtext: weightedRatingNote.value,
     accent: pageRating.value ? "color: var(--rating-accent)" : "",
@@ -2706,10 +2879,100 @@ const removeAttachment = async (name: string) => {
             </div>
           </div>
 
-          <div v-if="game.links?.length" class="space-y-2">
-            <h3 class="modal-label">Store links</h3>
-            <div class="flex flex-wrap gap-2">
-              <button v-for="link in game.links" :key="`${link.source}:${link.id}`" type="button" class="modal-toolbar-action ui-action-btn" @click="api.openInBrowser(link.url)">
+          <div v-if="showSourcesSection" class="space-y-3" data-testid="game-sources-section">
+            <h3 class="modal-label">Sources</h3>
+            <div v-if="sourceRows.length" class="sources-list">
+              <div
+                v-for="source in sourceRows"
+                :key="`${source.site}:${source.externalId}`"
+                class="source-row"
+              >
+                <div class="source-row-main">
+                  <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
+                  <button
+                    type="button"
+                    class="source-link-btn"
+                    :title="source.url"
+                    @click="api.openInBrowser(source.url)"
+                  >
+                    <span class="truncate">{{ source.externalId }}</span>
+                    <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                  </button>
+                  <span v-if="source.rating" class="source-rating">
+                    <IconStarFilled class="h-3 w-3 shrink-0" aria-hidden="true" />
+                    {{ source.rating }}
+                  </span>
+                  <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
+                </div>
+                <div class="source-row-actions">
+                  <span v-if="source.primary" class="source-primary-badge">Primary</span>
+                  <button
+                    v-else-if="source.canMakePrimary"
+                    type="button"
+                    class="source-action-btn"
+                    :disabled="sourcesBusy"
+                    @click="makePrimarySource(source)"
+                  >
+                    Make primary
+                  </button>
+                  <button
+                    v-if="source.canIgnore"
+                    type="button"
+                    class="source-action-btn source-action-subtle"
+                    :disabled="sourcesBusy"
+                    @click="toggleIgnoreSource(source, true)"
+                  >
+                    Ignore
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <details v-if="ignoredSourceRows.length" class="ignored-sources-disclosure">
+              <summary class="ignored-sources-summary">
+                Ignored from catalog ({{ ignoredSourceRows.length }})
+              </summary>
+              <div class="sources-list mt-2">
+                <div
+                  v-for="source in ignoredSourceRows"
+                  :key="`ignored:${source.site}:${source.externalId}`"
+                  class="source-row source-row-ignored"
+                >
+                  <div class="source-row-main">
+                    <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
+                    <button
+                      type="button"
+                      class="source-link-btn"
+                      :title="source.url"
+                      @click="api.openInBrowser(source.url)"
+                    >
+                      <span class="truncate">{{ source.externalId }}</span>
+                      <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                    </button>
+                    <span class="source-catalog-badge">From catalog</span>
+                  </div>
+                  <div class="source-row-actions">
+                    <button
+                      type="button"
+                      class="source-action-btn"
+                      :disabled="sourcesBusy"
+                      @click="toggleIgnoreSource(source, false)"
+                    >
+                      Stop ignoring
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <div v-if="remainingStoreLinks.length" class="flex flex-wrap gap-2">
+              <button
+                v-for="link in remainingStoreLinks"
+                :key="`${link.source}:${link.id}`"
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                @click="api.openInBrowser(link.url)"
+              >
                 <IconExternalLinkFilled class="ui-action-icon" />{{ storeLabel(link.source) }} · {{ link.id }}
               </button>
             </div>
@@ -3429,17 +3692,59 @@ const removeAttachment = async (name: string) => {
         <section v-show="activeTab === 'Info'" id="game-detail-panel-Info" role="tabpanel" aria-labelledby="game-detail-tab-Info" tabindex="0" class="space-y-6">
           <div class="grid grid-cols-2 gap-4">
             <div class="col-span-2">
-              <label for="detail-title" class="modal-label">Title</label>
+              <div class="field-label-row">
+                <label for="detail-title" class="modal-label !mb-0">Title</label>
+                <button
+                  v-if="sourceUserSet.title"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('title', sourceUserSet.title)"
+                  :aria-label="resetTooltip('title', sourceUserSet.title)"
+                  @click="resetFieldToSource('title')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <input v-model="title" id="detail-title" type="text" class="modal-input w-full" />
             </div>
 
             <div class="col-span-2">
-              <label for="detail-developer" class="modal-label">Developer</label>
+              <div class="field-label-row">
+                <label for="detail-developer" class="modal-label !mb-0">Developer</label>
+                <button
+                  v-if="sourceUserSet.developer"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('developer', sourceUserSet.developer)"
+                  :aria-label="resetTooltip('developer', sourceUserSet.developer)"
+                  @click="resetFieldToSource('developer')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <input v-model="developer" id="detail-developer" type="text" placeholder="Creator or studio" class="modal-input w-full" />
             </div>
 
             <div class="col-span-2">
-              <label for="detail-original-title" class="modal-label">Original title</label>
+              <div class="field-label-row">
+                <label for="detail-original-title" class="modal-label !mb-0">Original title</label>
+                <button
+                  v-if="sourceUserSet.original_title"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('original_title', sourceUserSet.original_title)"
+                  :aria-label="resetTooltip('original_title', sourceUserSet.original_title)"
+                  @click="resetFieldToSource('original_title')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <input v-model="originalTitle" id="detail-original-title" type="text" placeholder="Title in the original language" class="modal-input w-full" />
             </div>
 
@@ -3449,7 +3754,21 @@ const removeAttachment = async (name: string) => {
             </div>
 
             <div class="col-span-2">
-              <label for="detail-language" class="modal-label">Language</label>
+              <div class="field-label-row">
+                <label for="detail-language" class="modal-label !mb-0">Language</label>
+                <button
+                  v-if="sourceUserSet.language"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('language', sourceUserSet.language)"
+                  :aria-label="resetTooltip('language', sourceUserSet.language)"
+                  @click="resetFieldToSource('language')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <input v-model="language" id="detail-language" type="text" placeholder="English, Japanese" class="modal-input w-full" />
               <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
                 Filter tags: {{ languageTags.join(", ") }}
@@ -3457,7 +3776,21 @@ const removeAttachment = async (name: string) => {
             </div>
 
             <div class="col-span-2">
-              <label for="detail-overview" class="modal-label">Overview</label>
+              <div class="field-label-row">
+                <label for="detail-overview" class="modal-label !mb-0">Overview</label>
+                <button
+                  v-if="sourceUserSet.overview"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('overview', sourceUserSet.overview)"
+                  :aria-label="resetTooltip('overview', sourceUserSet.overview)"
+                  @click="resetFieldToSource('overview')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <textarea v-model="overview" id="detail-overview" rows="6" placeholder="What the game is about" class="modal-input w-full" />
             </div>
 
@@ -3494,7 +3827,21 @@ const removeAttachment = async (name: string) => {
             </div>
 
             <div class="relative" ref="engineDropdownRef">
-              <label for="detail-engine" class="modal-label">Engine</label>
+              <div class="field-label-row">
+                <label for="detail-engine" class="modal-label !mb-0">Engine</label>
+                <button
+                  v-if="sourceUserSet.engine"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy"
+                  :title="resetTooltip('engine', sourceUserSet.engine)"
+                  :aria-label="resetTooltip('engine', sourceUserSet.engine)"
+                  @click="resetFieldToSource('engine')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <button
                 id="detail-engine"
                 type="button"
@@ -3571,7 +3918,21 @@ const removeAttachment = async (name: string) => {
             </template>
 
             <div class="col-span-2">
-              <label for="detail-cover" class="modal-label">Cover image URL</label>
+              <div class="field-label-row">
+                <label for="detail-cover" class="modal-label !mb-0">Cover image URL</label>
+                <button
+                  v-if="sourceUserSet.cover_image_path"
+                  type="button"
+                  class="field-reset-btn"
+                  :disabled="sourcesBusy || moving"
+                  :title="resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                  :aria-label="resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                  @click="resetFieldToSource('cover_image_path')"
+                >
+                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Reset</span>
+                </button>
+              </div>
               <input
                 v-model="coverImage" id="detail-cover"
                 type="text"
@@ -4256,6 +4617,211 @@ const removeAttachment = async (name: string) => {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   background: var(--bg-raised);
+}
+
+.sources-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+}
+
+.source-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+}
+
+.source-row-ignored {
+  opacity: 0.8;
+}
+
+.source-row-main {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
+.source-site-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  background: var(--bg-overlay);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+}
+
+.source-link-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  max-width: 14rem;
+  padding: 0.15rem 0.4rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  color: var(--brand);
+  background: transparent;
+  border: 1px solid transparent;
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.source-link-btn:hover {
+  background: var(--bg-overlay);
+  border-color: var(--border);
+}
+
+.source-link-btn:focus-visible,
+.source-action-btn:focus-visible,
+.ignored-sources-summary:focus-visible,
+.field-reset-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.source-rating {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--rating-accent);
+}
+
+.source-catalog-badge {
+  font-size: 0.7rem;
+  font-weight: 500;
+  padding: 0.1rem 0.45rem;
+  border-radius: 9999px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.source-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-left: auto;
+}
+
+.source-primary-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.2rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  color: var(--brand);
+  background: color-mix(in srgb, var(--brand) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--brand) 38%, transparent);
+}
+
+.source-action-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.25rem 0.6rem;
+  border-radius: 0.4rem;
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-primary);
+  background: var(--bg-overlay);
+  border: 1px solid var(--border-hover);
+  transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.source-action-btn:hover:not(:disabled) {
+  background: var(--border-hover);
+}
+
+.source-action-subtle {
+  color: var(--text-secondary);
+  background: transparent;
+  border-color: var(--border);
+}
+
+.source-action-subtle:hover:not(:disabled) {
+  color: var(--text-primary);
+  background: var(--bg-overlay);
+}
+
+.source-action-btn:disabled,
+.field-reset-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.ignored-sources-disclosure {
+  border-radius: 0.5rem;
+  border: 1px dashed var(--border);
+  padding: 0.45rem 0.65rem;
+  background: var(--bg-inset, var(--bg-surface));
+}
+
+.ignored-sources-summary {
+  cursor: pointer;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 0.25rem;
+}
+
+.ignored-sources-summary::-webkit-details-marker {
+  display: none;
+}
+
+.ignored-sources-summary::before {
+  content: "▸";
+  font-size: 0.7rem;
+  color: var(--text-muted);
+  transition: transform 0.15s ease;
+}
+
+.ignored-sources-disclosure[open] > .ignored-sources-summary::before {
+  transform: rotate(90deg);
+}
+
+.field-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.25rem;
+}
+
+.field-reset-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.12rem 0.45rem;
+  border-radius: 0.375rem;
+  font-size: 0.7rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.field-reset-btn:hover:not(:disabled) {
+  color: var(--brand);
+  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
+  background: var(--bg-overlay);
 }
 
 .launch-target-row {

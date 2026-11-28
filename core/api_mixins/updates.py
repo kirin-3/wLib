@@ -49,6 +49,8 @@ class UpdatesMixin(ApiBase):
                     single=True,
                 )
                 current = lc_result.game or current
+                if lc_result.game is not None:
+                    self.source_resolver.enqueue([game_id])
 
             f95_url = (
                 str(current.get("f95_url") or "")
@@ -74,6 +76,7 @@ class UpdatesMixin(ApiBase):
                     or {}
                 )
                 abandoned_ids: list[int] = []
+                _ = self._record_f95_page_values(f95_url, version_info)
                 finished_ids = self._update_thread_edit_metadata_for_url(
                     f95_url, version_info, abandoned_ids
                 )

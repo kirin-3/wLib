@@ -2326,3 +2326,53 @@ def test_sync_onboarding_one_way_and_device_local_step(tmp_path, monkeypatch):
         payload_skipped, {"sections": ["settings_general"]}, mirror=True, sync=True
     )
     assert database.get_setting("onboarding") == "done"
+
+
+def test_source_choices_survive_sync_merge_and_exclude_state(tmp_path, monkeypatch):
+    location = MemoryLocation()
+    sync = manager(location)
+    game_id = database.add_game(
+        "Synced Source Choices",
+        "/games/synced.exe",
+        f95_url="https://f95zone.to/threads/synced.701/",
+    )
+    assert game_id is not None
+    database.update_game(
+        game_id,
+        {"primary_source": "dlsite", "ignored_sources": ["vndb:v100"]},
+    )
+    with database.get_connection() as conn:
+        conn.execute(
+            """
+            INSERT INTO game_source_state
+                (game_id, source, external_id, origin, field_values, values_at)
+            VALUES (?, 'dlsite', 'RJ01', 'group', '{"title":"LOCAL_CACHE_ONLY"}', '2026-01-01T00:00:00Z')
+            """,
+            (game_id,),
+        )
+        conn.commit()
+    assert sync.run()["state"] == "idle"
+    assert b"LOCAL_CACHE_ONLY" not in location.data
+
+    # Another device with the same game merges via merge-once (fill_missing) and gets the choices.
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "device-b.db"))
+    database.init_db()
+    database.add_game(
+        "Synced Source Choices",
+        "/games/other.exe",
+        f95_url="https://f95zone.to/threads/synced.701/",
+    )
+    other = manager(location)
+    assert other.run()["state"] == "needs_choice"
+    assert other.run("merge-once")["state"] == "idle"
+    merged = database.get_all_games()[0]
+    assert merged["primary_source"] == "dlsite"
+    assert merged["ignored_sources"] == ["vndb:v100"]
+
+    # Changing primary_source on device B marks local_changed and pushes to remote.
+    database.update_game(int(str(merged["id"])), {"primary_source": "lc"})
+    assert other.local_changed()
+    assert other.run()["state"] == "idle"
+    pushed = json.loads(location.data)
+    assert pushed["games"][0]["metadata"]["primary_source"] == "lc"
+    assert pushed["games"][0]["metadata"]["ignored_sources"] == ["vndb:v100"]

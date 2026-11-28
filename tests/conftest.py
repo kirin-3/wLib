@@ -48,6 +48,28 @@ def _no_pending_attachment_holds(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stop_source_resolvers(monkeypatch):
+    """Stop each test's background resolve workers before the next test.
+
+    A worker that outlives its test would read or write the next test's
+    database, because `database.DB_PATH` is global.
+    """
+    from core.sources.service import SourceResolveService
+
+    created: list[SourceResolveService] = []
+    real_init = SourceResolveService.__init__
+
+    def tracking_init(self: SourceResolveService, *args: object, **kwargs: object):
+        real_init(self, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+        created.append(self)
+
+    monkeypatch.setattr(SourceResolveService, "__init__", tracking_init)
+    yield
+    for service in created:
+        service.shutdown()
+
+
+@pytest.fixture(autouse=True)
 def _no_catalog_startup_check(monkeypatch):
     """Api() would otherwise start a real catalog download on every construction."""
     from core.catalog import CatalogClient

@@ -1132,6 +1132,7 @@ class DownloadsMixin(ApiBase):
             from core.database import replace_game_links
 
             replace_game_links(installed_id, "page", incoming_links)
+            self.source_resolver.enqueue([installed_id])
 
         if game_id is None and lc_url and isinstance(installed_id, int):
             from core.database import update_game as update_game_row
@@ -1157,6 +1158,7 @@ class DownloadsMixin(ApiBase):
                     },
                 )
             _ = self._fill_thread_details_from_catalog([installed_id])
+            self.source_resolver.enqueue([installed_id])
 
         # New installs with a thread URL get the same metadata fetch as add_game.
         if f95_url and isinstance(installed_id, int):

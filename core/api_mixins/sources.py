@@ -1,0 +1,243 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""PyWebView bridge methods for game sources, primary source, ignore and field reset (design D9)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import cast
+
+from core import database
+from core.api_mixins.base import ApiBase
+from core.sources.base import RESOLVED_FIELDS
+from core.sources.game_sources import sources_for_games_detailed
+from core.sources.registry import PROVIDER_IDS, get_provider
+from core.sources.resolve import choose, effective_primary, user_set_fields
+from core.sources.service import snapshot_game_undo_fields, source_values_for_game
+
+
+def _load_game_with_links(game_id: int) -> dict[str, object] | None:
+    game = database.get_game(game_id)
+    if game is None:
+        return None
+    game["links"] = database.get_game_links(game_id)
+    return game
+
+
+def _coerce_game_id(raw: object) -> int | None:
+    if isinstance(raw, bool):
+        return None
+    try:
+        gid = int(str(raw))
+    except (TypeError, ValueError):
+        return None
+    return gid if gid > 0 else None
+
+
+class SourcesMixin(ApiBase):
+    """Bridge methods exposed for the Game Details Sources section and field resets."""
+
+    def get_game_sources(self, game_id: object) -> dict[str, object]:
+        gid = _coerce_game_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+
+        detail = sources_for_games_detailed([game]).get(gid)
+        active = detail.sources if detail is not None else []
+        ignored = detail.ignored if detail is not None else []
+
+        stored_primary = database.normalize_primary_source(game.get("primary_source"))
+        active_primary = effective_primary(active, stored_primary)
+        values = source_values_for_game(game, active)
+        chosen = choose(game, active, values, primary=stored_primary)
+        user_set = user_set_fields(game, chosen)
+
+        source_rows: list[dict[str, object]] = []
+        for ref in active:
+            provider = get_provider(ref.site)
+            src_vals: Mapping[str, object] = values.get(ref.site, {})
+            source_rows.append(
+                {
+                    "site": ref.site,
+                    "display_name": provider.display_name if provider else ref.site,
+                    "external_id": ref.external_id,
+                    "url": ref.url,
+                    "origin": ref.origin,
+                    "primary": ref.site == active_primary,
+                    "ignored": False,
+                    "rating": str(src_vals.get("rating") or ""),
+                    "rating_count": database.coerce_rating_count(
+                        src_vals.get("rating_count")
+                    ),
+                }
+            )
+
+        ignored_rows: list[dict[str, object]] = []
+        for ref in ignored:
+            provider = get_provider(ref.site)
+            ignored_rows.append(
+                {
+                    "site": ref.site,
+                    "display_name": provider.display_name if provider else ref.site,
+                    "external_id": ref.external_id,
+                    "url": ref.url,
+                    "origin": "group",
+                    "primary": False,
+                    "ignored": True,
+                    "rating": "",
+                    "rating_count": None,
+                }
+            )
+
+        return {
+            "success": True,
+            "game_id": gid,
+            "primary_source": stored_primary,
+            "effective_primary": active_primary,
+            "sources": source_rows,
+            "ignored_sources": ignored_rows,
+            "user_set": user_set,
+        }
+
+    def set_game_primary_source(
+        self, game_id: object, site: object
+    ) -> dict[str, object]:
+        gid = _coerce_game_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+
+        raw_site = str(site or "").strip().lower()
+        if raw_site and raw_site not in PROVIDER_IDS:
+            return {"success": False, "error": f"Unknown source site: {raw_site}"}
+        normalized_site = database.normalize_primary_source(raw_site)
+
+        previous = snapshot_game_undo_fields(game)
+        old_primary = database.normalize_primary_source(game.get("primary_source"))
+        if normalized_site != old_primary:
+            _ = database.update_game(gid, {"primary_source": normalized_site})
+
+        resolved = self.source_resolver.resolve_now([gid])
+        changed = (normalized_site != old_primary) or (gid in resolved.changed_ids)
+        if changed:
+            self.cover_cache.wake()
+            self._schedule_steam_sync()
+        return {
+            "success": True,
+            "changed": changed,
+            "previous": previous,
+        }
+
+    def set_game_source_ignored(
+        self,
+        game_id: object,
+        site: object,
+        external_id: object,
+        ignored: object,
+    ) -> dict[str, object]:
+        gid = _coerce_game_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+
+        normalized_site = str(site or "").strip().lower()
+        ext_id = str(external_id or "").strip()
+        if normalized_site not in PROVIDER_IDS or not ext_id:
+            return {"success": False, "error": "Invalid source identity"}
+
+        want_ignored = bool(ignored)
+        if want_ignored:
+            detail = sources_for_games_detailed([game]).get(gid)
+            own_keys: set[str] = (
+                {ref.key for ref in detail.sources if ref.origin == "own"}
+                if detail is not None
+                else set()
+            )
+            if f"{normalized_site}:{ext_id}" in own_keys:
+                return {
+                    "success": False,
+                    "error": "Only catalog-matched sources can be ignored",
+                }
+
+        previous = snapshot_game_undo_fields(game)
+        old_ignored = database.normalize_ignored_sources(game.get("ignored_sources"))
+        entry_key = f"{normalized_site}:{ext_id}"
+        if want_ignored:
+            next_ignored = database.normalize_ignored_sources([*old_ignored, entry_key])
+        else:
+            next_ignored = [item for item in old_ignored if item != entry_key]
+
+        if next_ignored != old_ignored:
+            _ = database.update_game(gid, {"ignored_sources": next_ignored})
+
+        resolved = self.source_resolver.resolve_now([gid])
+        changed = (next_ignored != old_ignored) or (gid in resolved.changed_ids)
+        if changed:
+            self.cover_cache.wake()
+            self._schedule_steam_sync()
+        return {
+            "success": True,
+            "changed": changed,
+            "previous": previous,
+        }
+
+    def reset_game_fields(self, game_id: object, fields: object) -> dict[str, object]:
+        gid = _coerce_game_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+
+        raw_fields: list[str]
+        if isinstance(fields, str):
+            raw_fields = [fields]
+        elif isinstance(fields, list | tuple | set):
+            raw_fields = [
+                str(item)
+                for item in cast(
+                    list[object] | tuple[object, ...] | set[object], fields
+                )
+            ]
+        else:
+            return {"success": False, "error": "Fields must be a list of field names"}
+
+        valid_fields = [field for field in raw_fields if field in RESOLVED_FIELDS]
+        if not valid_fields:
+            return {"success": False, "error": "No resettable fields specified"}
+
+        previous = snapshot_game_undo_fields(game, valid_fields)
+        resolved = self.source_resolver.resolve_now(
+            [gid], force_fields={gid: frozenset(valid_fields)}
+        )
+        changed = gid in resolved.changed_ids
+        if changed:
+            self.cover_cache.wake()
+            self._schedule_steam_sync()
+        return {
+            "success": True,
+            "changed": changed,
+            "previous": previous,
+        }

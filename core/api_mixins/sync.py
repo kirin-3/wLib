@@ -65,6 +65,7 @@ class SyncMixin(ApiBase):
     def restore_sync_snapshot(self, name: str) -> dict[str, object]:
         result = self.library_sync.restore_snapshot(name)
         if result.get("success"):
+            self.source_resolver.enqueue(None)
             # Upload the restored library so other devices get it too.
             _ = self.library_sync.start_run()
         return result
@@ -169,6 +170,12 @@ class SyncMixin(ApiBase):
         except Exception as exc:
             return self._backup_error_payload(exc)
 
+        imported_ids = [
+            *cast(list[int], payload.get("created_ids", [])),
+            *cast(list[int], payload.get("updated_ids", [])),
+        ]
+        if imported_ids:
+            self.source_resolver.enqueue(imported_ids)
         self.cover_cache.wake()
         # Imported games can change which shortcuts Steam should show.
         self._schedule_steam_sync()
@@ -222,6 +229,8 @@ class SyncMixin(ApiBase):
             *cast(list[int], payload.get("created_ids", [])),
             *cast(list[int], payload.get("updated_ids", [])),
         ]
+        if game_ids:
+            self.source_resolver.enqueue(game_ids)
         ids_with_url = self._game_ids_with_url(game_ids) if game_ids else []
         if ids_with_url:
             check_result = self.check_all_updates(ids_with_url, skip_archived=True)
@@ -272,6 +281,7 @@ class SyncMixin(ApiBase):
         added_ids = cast(list[int], result["added_ids"])
         metadata_check = "none"
         if added_ids:
+            self.source_resolver.enqueue(added_ids)
             metadata_check = (
                 "started"
                 if self.check_all_updates(added_ids, skip_archived=True).get("success")

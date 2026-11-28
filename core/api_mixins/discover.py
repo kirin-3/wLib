@@ -273,6 +273,7 @@ class DiscoverMixin(LibraryMixin):
                 )
             _ = self._fill_missing_f95_from_catalog([game_id])
             _ = self._fill_thread_details_from_catalog([game_id])
+            _ = self.source_resolver.resolve_now([game_id])
         self.cover_cache.wake()
 
     def discard_discover_game(self, game_id: object = None) -> dict[str, object]:

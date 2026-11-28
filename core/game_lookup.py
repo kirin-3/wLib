@@ -1,14 +1,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Resolve exact page identities using the installed, read-only catalog."""
 
+from __future__ import annotations
+
 import json
 import re
 import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
+
+if TYPE_CHECKING:
+    from core.sources.base import SourceValues
 
 from core import database, f95zone, lewdcorner
 from core.catalog import CATALOG_FILE
@@ -826,3 +831,373 @@ def screenshot_urls(url: str) -> dict[str, str]:
     except ValueError:
         pass
     return {"thumb": url, "full": url}
+
+
+def _catalog_built_at(conn: sqlite3.Connection) -> str:
+    row = cast(
+        tuple[object] | None,
+        conn.execute(
+            "SELECT value FROM meta WHERE key = ?", (META_BUILT_AT,)
+        ).fetchone(),
+    )
+    return str(row[0] or "").strip() if row else ""
+
+
+def _catalog_tables(conn: sqlite3.Connection) -> set[str]:
+    return {
+        name
+        for (name,) in cast(
+            list[tuple[str]],
+            conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall(),
+        )
+    }
+
+
+def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
+    return {
+        str(col[1])
+        for col in cast(
+            list[tuple[object, ...]],
+            conn.execute(f"PRAGMA table_info({table})").fetchall(),
+        )
+        if len(col) > 1 and col[1]
+    }
+
+
+def _clean_text(value: object) -> str:
+    return str(value or "").strip()
+
+
+def source_catalog_values(
+    site: str, external_ids: Sequence[str]
+) -> dict[str, SourceValues]:
+    """Read batched metadata values for one source site from the read-only catalog.
+
+    Returns `{external_id: SourceValues}` with only non-empty fields set and
+    `values_at` equal to `meta.built_at`. Removed rows (`removed_at IS NOT NULL`)
+    and missing/disabled catalogs return no values.
+    """
+    from core.sources.base import format_rating
+
+    site_key = str(site or "").strip().lower()
+    if not external_ids or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+
+    results: dict[str, SourceValues] = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            tables = _catalog_tables(conn)
+            built_at = _catalog_built_at(conn)
+
+            if site_key in {"f95", "lc"}:
+                table = f"{site_key}_threads"
+                if table not in tables:
+                    return {}
+                ids = _sqlite_ids([str(value) for value in external_ids])
+                if not ids:
+                    return {}
+                prefix_table = f"{site_key}_prefix_names"
+                prefix_names = (
+                    dict(
+                        cast(
+                            list[tuple[int, str]],
+                            conn.execute(
+                                f"SELECT id, name FROM {prefix_table}"
+                            ).fetchall(),
+                        )
+                    )
+                    if prefix_table in tables
+                    else {}
+                )
+                detail_table = f"{site_key}_thread_details"
+                has_details = detail_table in tables
+                detail_cols: set[str] = (
+                    _table_columns(conn, detail_table) if has_details else set()
+                )
+                select_extra: list[str] = []
+                if has_details:
+                    for col in (
+                        "overview",
+                        "language",
+                        "original_title",
+                        "rating_count",
+                        "developer",
+                    ):
+                        if col in detail_cols:
+                            select_extra.append(f"d.{col} AS detail_{col}")
+                join_sql = (
+                    f"LEFT JOIN {detail_table} d ON d.thread_id = t.thread_id AND d.status = 'ok'"
+                    if has_details
+                    else ""
+                )
+                extra_sql = (", " + ", ".join(select_extra)) if select_extra else ""
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[sqlite3.Row],
+                        conn.execute(
+                            f"SELECT t.*{extra_sql} FROM {table} t {join_sql} "
+                            + f"WHERE t.removed_at IS NULL AND t.thread_id IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for row in rows:
+                        data = {str(key): cast(object, row[key]) for key in row.keys()}
+                        values: SourceValues = {}
+                        title = _clean_text(data.get("title"))
+                        if title:
+                            values["title"] = title
+                        developer = _clean_text(
+                            data.get("detail_developer") or data.get("creator")
+                        )
+                        if developer:
+                            values["developer"] = developer
+                        cover = _clean_text(data.get("cover_url"))
+                        if cover:
+                            values["cover_image_path"] = cover
+
+                        raw_rating = data.get("rating")
+                        if (
+                            not isinstance(raw_rating, bool)
+                            and isinstance(raw_rating, int | float)
+                            and 0 < raw_rating <= 5
+                        ):
+                            raw_count = data.get("detail_rating_count")
+                            count = (
+                                raw_count
+                                if site_key == "f95"
+                                and isinstance(raw_count, int)
+                                and not isinstance(raw_count, bool)
+                                and raw_count > 0
+                                else None
+                            )
+                            values["rating"] = format_rating(float(raw_rating), count)
+                            values["rating_count"] = count
+
+                        if site_key == "lc":
+                            engine, _flags = lewdcorner.prefix_details(
+                                _named_lc_prefixes(data.get("prefixes"), prefix_names)
+                            )
+                        else:
+                            prefixes = _named_values(data.get("prefixes"), prefix_names)
+                            labels = [
+                                f95zone.normalize_prefix_label(prefix)
+                                for prefix in prefixes
+                            ]
+                            engine = next(
+                                (
+                                    prefix
+                                    for prefix, label in zip(
+                                        prefixes, labels, strict=True
+                                    )
+                                    if label not in f95zone.NON_ENGINE_PREFIXES
+                                ),
+                                "",
+                            )
+                        if engine:
+                            values["engine"] = engine
+                        overview = _clean_text(data.get("detail_overview"))
+                        if overview:
+                            values["overview"] = overview
+                        original_title = _clean_text(data.get("detail_original_title"))
+                        if original_title:
+                            values["original_title"] = original_title
+                        language = _clean_text(data.get("detail_language"))
+                        if language:
+                            values["language"] = language
+                        if built_at:
+                            values["values_at"] = built_at
+                        results[str(data["thread_id"])] = values
+
+            elif site_key == "dlsite":
+                if "dlsite_works" not in tables:
+                    return {}
+                ids_str = sorted(
+                    {str(v).strip().upper() for v in external_ids if str(v).strip()}
+                )
+                for offset in range(0, len(ids_str), 500):
+                    chunk = ids_str[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[sqlite3.Row],
+                        conn.execute(
+                            "SELECT product_id, title, title_en, circle, circle_en, cover_url "
+                            + f"FROM dlsite_works WHERE removed_at IS NULL AND product_id IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for row in rows:
+                        jp_title = _clean_text(cast(object, row["title"]))
+                        title_en = _clean_text(cast(object, row["title_en"]))
+                        circle = _clean_text(cast(object, row["circle"]))
+                        circle_en = _clean_text(cast(object, row["circle_en"]))
+                        cover = _clean_text(cast(object, row["cover_url"]))
+                        values = {}
+                        if title_en or jp_title:
+                            values["title"] = title_en or jp_title
+                        if title_en and jp_title:
+                            values["original_title"] = jp_title
+                        if circle_en or circle:
+                            values["developer"] = circle_en or circle
+                        if cover:
+                            values["cover_image_path"] = cover
+                        if built_at:
+                            values["values_at"] = built_at
+                        results[str(cast(object, row["product_id"]))] = values
+
+            elif site_key == "vndb":
+                if "vndb_vns" not in tables:
+                    return {}
+                ids_str = sorted(
+                    {str(v).strip().lower() for v in external_ids if str(v).strip()}
+                )
+                for offset in range(0, len(ids_str), 500):
+                    chunk = ids_str[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[sqlite3.Row],
+                        conn.execute(
+                            "SELECT vn_id, title, alttitle, developers, cover_url "
+                            + f"FROM vndb_vns WHERE removed_at IS NULL AND vn_id IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for row in rows:
+                        devs = [
+                            dev.strip()
+                            for dev in _strings(cast(object, row["developers"]))
+                            if dev.strip()
+                        ]
+                        title = _clean_text(cast(object, row["title"]))
+                        original_title = _clean_text(cast(object, row["alttitle"]))
+                        developer = ", ".join(devs)
+                        cover = _clean_text(cast(object, row["cover_url"]))
+                        values = {}
+                        if title:
+                            values["title"] = title
+                        if original_title:
+                            values["original_title"] = original_title
+                        if developer:
+                            values["developer"] = developer
+                        if cover:
+                            values["cover_image_path"] = cover
+                        if built_at:
+                            values["values_at"] = built_at
+                        results[str(cast(object, row["vn_id"]))] = values
+
+            elif site_key == "ryuugames":
+                if "ryuu_posts" not in tables:
+                    return {}
+                ids = _sqlite_ids([str(v) for v in external_ids])
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[sqlite3.Row],
+                        conn.execute(
+                            "SELECT post_id, title, developer, cover_url "
+                            + f"FROM ryuu_posts WHERE removed_at IS NULL AND post_id IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for row in rows:
+                        title = _clean_text(cast(object, row["title"]))
+                        developer = _clean_text(cast(object, row["developer"]))
+                        cover = _clean_text(cast(object, row["cover_url"]))
+                        values = {}
+                        if title:
+                            values["title"] = title
+                        if developer:
+                            values["developer"] = developer
+                        if cover:
+                            values["cover_image_path"] = cover
+                        if built_at:
+                            values["values_at"] = built_at
+                        results[str(cast(object, row["post_id"]))] = values
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return results
+
+
+def catalog_group_partners(
+    identities: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Return `game_groups` partner `(src, id)` pairs for each queried identity.
+
+    Uses one batched query per source site, then one batched query per group key.
+    Returns `{}` when the catalog is off, missing, unreadable, or lacks the
+    `game_groups` table (older snapshots).
+    """
+    if not identities or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+
+    by_src: dict[str, list[str]] = {}
+    for src, ext_id in identities:
+        src_clean = str(src or "").strip().lower()
+        id_clean = str(ext_id or "").strip()
+        if src_clean and id_clean:
+            by_src.setdefault(src_clean, []).append(id_clean)
+    if not by_src:
+        return {}
+
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            if "game_groups" not in _catalog_tables(conn):
+                return {}
+            identity_to_group: dict[tuple[str, str], str] = {}
+            for src, raw_ids in by_src.items():
+                unique_ids = sorted(set(raw_ids))
+                for offset in range(0, len(unique_ids), 500):
+                    chunk = unique_ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[tuple[str, str, str]],
+                        conn.execute(
+                            f"SELECT src, id, group_key FROM game_groups WHERE src = ? AND id IN ({marks})",
+                            (src, *chunk),
+                        ).fetchall(),
+                    )
+                    for row_src, row_id, group_key in rows:
+                        identity_to_group[(row_src, row_id)] = group_key
+            if not identity_to_group:
+                return {}
+
+            group_keys = sorted(set(identity_to_group.values()))
+            members_by_group: dict[str, list[tuple[str, str]]] = {}
+            for offset in range(0, len(group_keys), 500):
+                chunk = group_keys[offset : offset + 500]
+                marks = ",".join("?" for _ in chunk)
+                rows = cast(
+                    list[tuple[str, str, str]],
+                    conn.execute(
+                        f"SELECT group_key, src, id FROM game_groups WHERE group_key IN ({marks}) ORDER BY src, id",
+                        chunk,
+                    ).fetchall(),
+                )
+                for group_key, member_src, member_id in rows:
+                    members_by_group.setdefault(group_key, []).append(
+                        (member_src, member_id)
+                    )
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+
+    partners: dict[tuple[str, str], list[tuple[str, str]]] = {}
+    for identity, group_key in identity_to_group.items():
+        group_partners = [
+            member
+            for member in members_by_group.get(group_key, ())
+            if member != identity
+        ]
+        if group_partners:
+            partners[identity] = group_partners
+    return partners

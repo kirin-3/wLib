@@ -619,9 +619,10 @@ class SettingsMixin(ApiBase):
                 detect_lc_plus |= enabled and not was_lc
                 pending["lc_enabled"] = "1" if enabled else "0"
             if lc_plus_mode is not None:
-                fill_lc |= lewdcorner.plus_effective(
-                    lc_plus_mode, detected
-                ) and not lewdcorner.plus_effective(was_mode, detected)
+                was_effective = lewdcorner.plus_effective(was_mode, detected)
+                now_effective = lewdcorner.plus_effective(lc_plus_mode, detected)
+                fill_lc |= now_effective and not was_effective
+                lc_changed |= now_effective != was_effective or lc_plus_mode != was_mode
                 detect_lc_plus |= lc_plus_mode == "auto" and was_mode != "auto"
                 pending[lewdcorner.LC_PLUS_MODE] = lc_plus_mode
                 # Kept for an older wLib that reads the old switch: "1" only for Yes.

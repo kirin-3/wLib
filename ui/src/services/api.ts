@@ -1277,7 +1277,9 @@ export interface GameRecord {
   f95_latest_at?: string;
   lc_latest_version?: string;
   lc_latest_at?: string;
-  latest_site?: "" | "f95" | "lc" | "both";
+  latest_site?: string;
+  primary_source?: string;
+  ignored_sources?: string[];
   cover_image_path?: string;
   cover_local?: string | null;
   cover_local_url?: string;
@@ -1947,6 +1949,32 @@ export interface DiscoverLibraryMark {
 }
 
 /** One Discover card: a catalog game group from the device-local index. */
+export interface GameSource {
+  site: string;
+  display_name: string;
+  external_id: string;
+  url: string;
+  origin: "own" | "group";
+  primary: boolean;
+  ignored: boolean;
+  rating: string;
+  rating_count: number | null;
+}
+
+export interface GameSourcesResponse extends ApiBasicResponse {
+  game_id?: number;
+  primary_source?: string;
+  effective_primary?: string;
+  sources?: GameSource[];
+  ignored_sources?: GameSource[];
+  user_set?: Record<string, string>;
+}
+
+export interface SourceActionResponse extends ApiBasicResponse {
+  changed?: boolean;
+  previous?: Record<string, unknown>;
+}
+
 export interface DiscoverCard {
   key: string;
   title: string;
@@ -3265,6 +3293,33 @@ class ApiService {
 
   async openStorageLocation(target: string): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("open_storage_location", target);
+  }
+
+  async getGameSources(gameId: number): Promise<GameSourcesResponse> {
+    return this.invoke<GameSourcesResponse>("get_game_sources", gameId);
+  }
+
+  async setGamePrimarySource(gameId: number, site: string): Promise<SourceActionResponse> {
+    return this.invokeLibraryChange<SourceActionResponse>("set_game_primary_source", gameId, site);
+  }
+
+  async setGameSourceIgnored(
+    gameId: number,
+    site: string,
+    externalId: string,
+    ignored: boolean,
+  ): Promise<SourceActionResponse> {
+    return this.invokeLibraryChange<SourceActionResponse>(
+      "set_game_source_ignored",
+      gameId,
+      site,
+      externalId,
+      ignored,
+    );
+  }
+
+  async resetGameFields(gameId: number, fields: string[]): Promise<SourceActionResponse> {
+    return this.invokeLibraryChange<SourceActionResponse>("reset_game_fields", gameId, fields);
   }
 }
 

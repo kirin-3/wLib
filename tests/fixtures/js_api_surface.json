@@ -239,6 +239,9 @@
   "get_game_screenshots": [
     "game_id"
   ],
+  "get_game_sources": [
+    "game_id"
+  ],
   "get_game_steam_state": [
     "game_id"
   ],
@@ -492,6 +495,10 @@
     "game_id",
     "target_ids"
   ],
+  "reset_game_fields": [
+    "game_id",
+    "fields"
+  ],
   "resolve_extension_pairing": [
     "request_id",
     "allow"
@@ -571,9 +578,19 @@
     "game_id",
     "path"
   ],
+  "set_game_primary_source": [
+    "game_id",
+    "site"
+  ],
   "set_game_save_folder": [
     "game_id",
     "path"
+  ],
+  "set_game_source_ignored": [
+    "game_id",
+    "site",
+    "external_id",
+    "ignored"
   ],
   "set_game_steam_shortcut": [
     "game_id",

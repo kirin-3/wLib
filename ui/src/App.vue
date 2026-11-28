@@ -404,16 +404,19 @@ const releaseToastPointer = (id: number, event: MouseEvent) => {
 };
 
 // Ctrl+N opens Add Game from any view; LibraryView handles ?action=add.
+// Ctrl+Z runs the newest Undo toast (outside text inputs), even from a modal
+// that created the toast (e.g. GameDetailModal source actions, Discover wishlist).
 const handleGlobalShortcut = (event: KeyboardEvent) => {
   if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-  if (document.querySelector('[aria-modal="true"]')) return;
   const target = event.target instanceof Element ? event.target : null;
   if (event.key.toLowerCase() === "z") {
     if (target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+    if (!toasts.some((item) => item.undo)) return;
     event.preventDefault();
     void runNewestUndo();
     return;
   }
+  if (document.querySelector('[aria-modal="true"]')) return;
   if (event.key.toLowerCase() !== "n") return;
   event.preventDefault();
   void router.push({ path: "/", query: { action: "add" } });

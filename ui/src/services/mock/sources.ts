@@ -1,0 +1,355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import type {
+  GameRecord,
+  GameSource,
+  GameSourcesResponse,
+  SourceActionResponse,
+} from "../api";
+import { readMockGames } from "./games";
+
+const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
+const DISPLAY_NAMES: Record<string, string> = {
+  f95: "F95Zone",
+  lc: "LewdCorner",
+  dlsite: "DLsite",
+  vndb: "VNDB",
+  ryuugames: "Ryuugames",
+};
+
+const RESOLVED_FIELDS = [
+  "title",
+  "developer",
+  "cover_image_path",
+  "rating",
+  "engine",
+  "overview",
+  "original_title",
+  "language",
+] as const;
+
+const writeMockGames = (games: GameRecord[]): void => {
+  try {
+    localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+  } catch {
+    // Ignore storage errors in restricted previews.
+  }
+};
+
+const extractThreadId = (url: string | undefined): string => {
+  if (!url) return "";
+  const match = url.match(/threads\/(?:[^/]*\.)?(\d+)/i);
+  return match?.[1] ?? "";
+};
+
+interface MockSourceEntry {
+  site: string;
+  external_id: string;
+  url: string;
+  origin: "own" | "group";
+  values: Partial<Record<(typeof RESOLVED_FIELDS)[number], string>> & {
+    rating_count?: number | null;
+  };
+}
+
+const baseTitleByGame = new Map<number, string>();
+const baseDeveloperByGame = new Map<number, string>();
+
+const stableBaseTitle = (game: GameRecord): string => {
+  const existing = baseTitleByGame.get(game.id);
+  if (existing) return existing;
+  const clean = game.title.replace(/\s*\((?:DLsite|VNDB) Edition\)$/, "").trim() || game.title;
+  baseTitleByGame.set(game.id, clean);
+  return clean;
+};
+
+const stableBaseDeveloper = (game: GameRecord): string => {
+  const existing = baseDeveloperByGame.get(game.id);
+  if (existing) return existing;
+  const clean = (game.developer || "F95 Studio").replace(/\s*\((?:DLsite|VNDB)\)$/, "").trim();
+  baseDeveloperByGame.set(game.id, clean);
+  return clean;
+};
+
+const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
+  const entries: MockSourceEntry[] = [];
+  const seenSites = new Set<string>();
+  const baseTitle = stableBaseTitle(game);
+  const baseDev = stableBaseDeveloper(game);
+
+  const f95Id = extractThreadId(game.f95_url);
+  if (f95Id) {
+    seenSites.add("f95");
+    entries.push({
+      site: "f95",
+      external_id: f95Id,
+      url: game.f95_url || `https://f95zone.to/threads/${f95Id}/`,
+      origin: "own",
+      values: {
+        title: baseTitle,
+        developer: baseDev,
+        cover_image_path: game.cover_image_path || "",
+        rating: game.rating || "4.6/5 (312 reviews)",
+        rating_count: game.rating_count ?? 312,
+        engine: game.engine || "Ren'Py",
+        overview: game.overview || "",
+        language: game.language || "English",
+      },
+    });
+  }
+
+  const lcId = extractThreadId(game.lc_url);
+  if (lcId) {
+    seenSites.add("lc");
+    entries.push({
+      site: "lc",
+      external_id: lcId,
+      url: game.lc_url || `https://lewdcorner.com/threads/${lcId}/`,
+      origin: "own",
+      values: {
+        title: baseTitle,
+        developer: baseDev,
+        rating: "4.4/5",
+        rating_count: null,
+      },
+    });
+  }
+
+  for (const link of game.links || []) {
+    if (!(link.source in DISPLAY_NAMES) || seenSites.has(link.source)) continue;
+    seenSites.add(link.source);
+    entries.push({
+      site: link.source,
+      external_id: link.id,
+      url: link.url,
+      origin: "own",
+      values: {
+        title: link.source === "dlsite" ? `${baseTitle} (DLsite Edition)` : baseTitle,
+        developer:
+          link.source === "dlsite"
+            ? `${baseDev} (DLsite)`
+            : `${DISPLAY_NAMES[link.source]} Circle`,
+        ...(link.source === "dlsite" ? { original_title: "原題サンプル" } : {}),
+      },
+    });
+  }
+
+  // Provide a realistic catalog-group match in preview for F95 games.
+  if (f95Id && !seenSites.has("dlsite")) {
+    const rjId = `RJ01${f95Id.padStart(6, "0").slice(-6)}`;
+    entries.push({
+      site: "dlsite",
+      external_id: rjId,
+      url: `https://www.dlsite.com/maniax/work/=/product_id/${rjId}.html`,
+      origin: "group",
+      values: {
+        title: `${baseTitle} (DLsite Edition)`,
+        developer: `${baseDev} (DLsite)`,
+        original_title: "オリジナルタイトル",
+        language: "Japanese, English",
+      },
+    });
+  } else if (f95Id && !seenSites.has("vndb")) {
+    const vnId = `v${f95Id.slice(-5) || "42001"}`;
+    entries.push({
+      site: "vndb",
+      external_id: vnId,
+      url: `https://vndb.org/${vnId}`,
+      origin: "group",
+      values: {
+        title: `${baseTitle} (VNDB Edition)`,
+        developer: `${baseDev} (VNDB)`,
+        original_title: "オリジナルタイトル",
+      },
+    });
+  }
+
+  entries.sort(
+    (a, b) =>
+      PROVIDER_ORDER.indexOf(a.site as (typeof PROVIDER_ORDER)[number]) -
+      PROVIDER_ORDER.indexOf(b.site as (typeof PROVIDER_ORDER)[number]),
+  );
+  return entries;
+};
+
+const chooseValues = (
+  entries: MockSourceEntry[],
+  primarySite: string,
+): Record<string, string> => {
+  const firstEntry = entries[0];
+  if (!firstEntry) return {};
+  const activePrimary = entries.some((e) => e.site === primarySite)
+    ? primarySite
+    : firstEntry.site;
+  const prioritized = [
+    ...entries.filter((e) => e.site === activePrimary),
+    ...entries.filter((e) => e.site !== activePrimary),
+  ];
+  const chosen: Record<string, string> = {};
+  for (const field of RESOLVED_FIELDS) {
+    for (const entry of prioritized) {
+      const value = entry.values[field]?.trim();
+      if (value) {
+        chosen[field] = value;
+        break;
+      }
+    }
+  }
+  return chosen;
+};
+
+const snapshotPrevious = (game: GameRecord): Record<string, unknown> => {
+  const prev: Record<string, unknown> = {
+    primary_source: game.primary_source || "",
+    ignored_sources: Array.isArray(game.ignored_sources)
+      ? [...game.ignored_sources]
+      : [],
+  };
+  for (const field of RESOLVED_FIELDS) {
+    prev[field] = (game as unknown as Record<string, unknown>)[field] ?? "";
+  }
+  return prev;
+};
+
+export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
+  const game = readMockGames().find((item) => item.id === gameId);
+  if (!game) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const ignoredSet = new Set(game.ignored_sources || []);
+  const allEntries = buildMockEntries(game);
+  const activeEntries = allEntries.filter(
+    (entry) => !(entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`)),
+  );
+  const ignoredEntries = allEntries.filter(
+    (entry) => entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`),
+  );
+
+  const storedPrimary = (game.primary_source || "").trim().toLowerCase();
+  const effectivePrimary =
+    activeEntries.find((entry) => entry.site === storedPrimary)?.site ??
+    activeEntries[0]?.site ??
+    "";
+
+  const chosen = chooseValues(activeEntries, effectivePrimary);
+  const userSet: Record<string, string> = {};
+  const gameMap = game as unknown as Record<string, unknown>;
+  for (const field of RESOLVED_FIELDS) {
+    const sourceVal = (chosen[field] || "").trim();
+    const storedVal = String(gameMap[field] ?? "").trim();
+    if (sourceVal && storedVal !== sourceVal) {
+      userSet[field] = sourceVal;
+    }
+  }
+
+  const toRow = (entry: MockSourceEntry, ignored: boolean): GameSource => ({
+    site: entry.site,
+    display_name: DISPLAY_NAMES[entry.site] || entry.site,
+    external_id: entry.external_id,
+    url: entry.url,
+    origin: entry.origin,
+    primary: !ignored && entry.site === effectivePrimary,
+    ignored,
+    rating: ignored ? "" : entry.values.rating || "",
+    rating_count: ignored ? null : entry.values.rating_count ?? null,
+  });
+
+  return {
+    success: true,
+    game_id: gameId,
+    primary_source: storedPrimary,
+    effective_primary: effectivePrimary,
+    sources: activeEntries.map((entry) => toRow(entry, false)),
+    ignored_sources: ignoredEntries.map((entry) => toRow(entry, true)),
+    user_set: userSet,
+  };
+};
+
+export const mockSetGamePrimarySource = (
+  gameId: number,
+  site: string,
+): SourceActionResponse => {
+  const games = readMockGames();
+  const index = games.findIndex((item) => item.id === gameId);
+  if (index < 0) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const game = games[index];
+  if (!game) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const previous = snapshotPrevious(game);
+  // Like the real resolver, fields the user set keep their value.
+  const userSet = mockGetGameSources(gameId).user_set || {};
+  const normalized = site.trim().toLowerCase();
+  const updated: GameRecord = { ...game, primary_source: normalized };
+  const ignoredSet = new Set(updated.ignored_sources || []);
+  const activeEntries = buildMockEntries(updated).filter(
+    (entry) => !(entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`)),
+  );
+  const chosen = chooseValues(activeEntries, normalized);
+  const updatedMap = updated as unknown as Record<string, unknown>;
+  for (const field of RESOLVED_FIELDS) {
+    if (chosen[field] && !(field in userSet)) {
+      updatedMap[field] = chosen[field];
+    }
+  }
+  games[index] = updated;
+  writeMockGames(games);
+  return { success: true, changed: true, previous };
+};
+
+export const mockSetGameSourceIgnored = (
+  gameId: number,
+  site: string,
+  externalId: string,
+  ignored: boolean,
+): SourceActionResponse => {
+  const games = readMockGames();
+  const index = games.findIndex((item) => item.id === gameId);
+  if (index < 0) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const game = games[index];
+  if (!game) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const previous = snapshotPrevious(game);
+  const key = `${site.trim().toLowerCase()}:${externalId.trim()}`;
+  const current = new Set(game.ignored_sources || []);
+  if (ignored) current.add(key);
+  else current.delete(key);
+  const updated: GameRecord = { ...game, ignored_sources: Array.from(current) };
+  games[index] = updated;
+  writeMockGames(games);
+  return { success: true, changed: true, previous };
+};
+
+export const mockResetGameFields = (
+  gameId: number,
+  fields: string[],
+): SourceActionResponse => {
+  const games = readMockGames();
+  const index = games.findIndex((item) => item.id === gameId);
+  if (index < 0) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const game = games[index];
+  if (!game) {
+    return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const previous = snapshotPrevious(game);
+  const info = mockGetGameSources(gameId);
+  const userSet = info.user_set || {};
+  const updated: GameRecord = { ...game };
+  const updatedMap = updated as unknown as Record<string, unknown>;
+  let changed = false;
+  for (const field of fields) {
+    if (userSet[field]) {
+      updatedMap[field] = userSet[field];
+      changed = true;
+    }
+  }
+  games[index] = updated;
+  writeMockGames(games);
+  return { success: true, changed, previous };
+};

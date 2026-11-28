@@ -3001,3 +3001,111 @@ def test_engine_other_becomes_others_at_start():
     assert get_game(game_id)["engine"] == "Others"
     init_db()
     assert get_game(game_id)["engine"] == "Others"
+
+
+def test_source_state_and_columns_migrate_old_database_preserving_rows(
+    tmp_path, monkeypatch
+):
+    from core import database
+
+    old_db = tmp_path / "old-wlib.db"
+    monkeypatch.setattr(database, "DB_PATH", str(old_db))
+    with closing(sqlite3.connect(old_db)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE games (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                f95_url TEXT,
+                exe_path TEXT NOT NULL,
+                version TEXT,
+                progress TEXT DEFAULT '',
+                developer TEXT DEFAULT '',
+                last_played TIMESTAMP,
+                cover_image_path TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO games (title, f95_url, exe_path, version, developer) VALUES (?, ?, ?, ?, ?)",
+            (
+                "Legacy Game",
+                "https://f95zone.to/threads/legacy.42/",
+                "/games/legacy.exe",
+                "0.5",
+                "Old Dev",
+            ),
+        )
+        conn.commit()
+
+    init_db()
+
+    with closing(get_connection()) as conn:
+        table_cols = [
+            row[1] for row in conn.execute("PRAGMA table_info(game_source_state)")
+        ]
+        assert table_cols == [
+            "game_id",
+            "source",
+            "external_id",
+            "origin",
+            "field_values",
+            "values_at",
+            "latest_version",
+            "latest_at",
+        ]
+        game_cols = {row[1] for row in conn.execute("PRAGMA table_info(games)")}
+        assert {"primary_source", "ignored_sources"}.issubset(game_cols)
+
+    games = get_all_games()
+    assert len(games) == 1
+    game = games[0]
+    game_id = int(str(game["id"]))
+    assert game["title"] == "Legacy Game"
+    assert game["developer"] == "Old Dev"
+    assert game["primary_source"] == ""
+    assert game["ignored_sources"] == []
+
+    # update_game allows primary_source, ignored_sources, and thread_details_baseline (including None).
+    updated = update_game(
+        game_id,
+        {
+            "primary_source": "DLsite",
+            "ignored_sources": ["VNDB:v100", "vndb:v100", "bad-entry", "dlsite:RJ01"],
+            "thread_details_baseline": json.dumps({"overview": "Old overview"}),
+        },
+    )
+    assert updated["primary_source"] == "dlsite"
+    assert updated["ignored_sources"] == ["vndb:v100", "dlsite:RJ01"]
+    stored = get_game(game_id)
+    assert stored is not None
+    assert stored["primary_source"] == "dlsite"
+    assert json.loads(str(stored["ignored_sources"])) == ["vndb:v100", "dlsite:RJ01"]
+    assert (
+        json.loads(str(stored["thread_details_baseline"]))["overview"] == "Old overview"
+    )
+
+    update_game(game_id, {"thread_details_baseline": None})
+    assert get_game(game_id)["thread_details_baseline"] is None
+
+    # game_source_state cascades on delete and does not bump sync time.
+    update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
+    with closing(get_connection()) as conn:
+        conn.execute(
+            """
+            INSERT INTO game_source_state
+                (game_id, source, external_id, origin, field_values, values_at)
+            VALUES (?, 'dlsite', 'RJ01', 'group', '{"title":"T"}', '2026-01-01T00:00:00Z')
+            """,
+            (game_id,),
+        )
+        conn.commit()
+    assert get_setting("sync_local_modified_at") == "2000-01-01T00:00:00Z"
+    delete_game(game_id)
+    with closing(get_connection()) as conn:
+        assert (
+            conn.execute(
+                "SELECT COUNT(*) FROM game_source_state WHERE game_id = ?", (game_id,)
+            ).fetchone()[0]
+            == 0
+        )

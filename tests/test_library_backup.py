@@ -4535,3 +4535,57 @@ def test_onboarding_import_ignores_blank_or_invalid_values(mirror, incoming):
         mirror=mirror,
     )
     assert get_setting("onboarding") == ""
+
+
+def test_source_choices_backup_round_trip_defaults_and_excludes_state():
+    game_id = add_game(
+        "Source Choice Game",
+        "/games/choice.exe",
+        f95_url="https://f95zone.to/threads/choice.901/",
+    )
+    assert game_id is not None
+    update_game(
+        game_id,
+        {"primary_source": "dlsite", "ignored_sources": ["vndb:v100", "ryuugames:99"]},
+    )
+    with closing(get_connection()) as conn:
+        conn.execute(
+            """
+            INSERT INTO game_source_state
+                (game_id, source, external_id, origin, field_values, values_at, latest_version)
+            VALUES (?, 'ryuugames', '99', 'own', '{"developer":"SECRET_STATE_DEV"}', '2026-01-01T00:00:00Z', '9.9')
+            """,
+            (game_id,),
+        )
+        conn.commit()
+
+    backup = build_library_backup({"sections": [SECTION_METADATA]})
+    serialized = json.dumps(backup)
+    assert "SECRET_STATE_DEV" not in serialized
+    assert "game_source_state" not in serialized
+    meta = backup["games"][0]["metadata"]
+    assert meta["primary_source"] == "dlsite"
+    assert meta["ignored_sources"] == ["vndb:v100", "ryuugames:99"]
+
+    # Import into a clean library restores both columns.
+    with closing(get_connection()) as conn:
+        conn.execute("DELETE FROM games")
+        conn.commit()
+    assert (
+        apply_library_backup(backup, {"sections": [SECTION_METADATA]})["created"] == 1
+    )
+    restored = get_all_games()[0]
+    assert restored["primary_source"] == "dlsite"
+    assert restored["ignored_sources"] == ["vndb:v100", "ryuugames:99"]
+
+    # A backup without primary_source / ignored_sources imports with defaults.
+    old_backup = base_backup(
+        [{"metadata": {"title": "Old Format Game", "developer": "Old Dev"}}]
+    )
+    assert (
+        apply_library_backup(old_backup, {"sections": [SECTION_METADATA]})["created"]
+        == 1
+    )
+    by_title = {game["title"]: game for game in get_all_games()}
+    assert by_title["Old Format Game"]["primary_source"] == ""
+    assert by_title["Old Format Game"]["ignored_sources"] == []

@@ -47,7 +47,6 @@ from core.api_mixins.types import (
     PickerCommandResult,
     BrowseBackend,
     ExtensionServiceStatus,
-    GameRecord,
     RuntimeInstallTarget,
     WebviewModule,
     URLResponseContext,
@@ -57,6 +56,7 @@ if TYPE_CHECKING:
     from webview import Window
 
     from core.game_files import GameHooks, MoveJob, MoveOutcome
+    from core.sources.service import SourceResolveService
     from core.storage_cleanup import CleanupContext
     from core.web_video import Converter
     from core.downloads.manager import DownloadManager
@@ -70,10 +70,11 @@ normalize_thread_url: Callable[[str], str] = cast(
 _torrent_exit_hook = False
 
 
-# Device-local: the catalog snapshot SHA-256 whose ratings were last filled.
+# Device-local: catalog fill / first-start markers (never exported or synced).
 CATALOG_RATING_FILL_SETTING = "catalog_rating_fill_sha"
 CATALOG_DETAILS_FILL_SETTING = "catalog_details_fill_sha"
 CATALOG_F95_FILL_DONE_SETTING = "catalog_f95_fill_done"
+SOURCES_RESOLVED_ONCE_SETTING = "sources_resolved_once"
 
 
 class ApiBase:
@@ -107,9 +108,13 @@ class ApiBase:
         except Exception as exc:
             print(f"[wLib] Failed to prune orphan attachments on startup: {exc}")
         from core.library_sync import SyncManager
+        from core.sources.service import SourceResolveService
 
+        self.source_resolver: SourceResolveService = hide_from_js(
+            SourceResolveService(on_change=self._on_sources_resolved)
+        )
         self.library_sync: SyncManager = hide_from_js(
-            SyncManager(on_pull=self._refresh_synced_library)
+            SyncManager(on_pull=self._on_sync_pull)
         )
         from core.game_covers import CoverCacheService, LcImageKeys
 
@@ -279,6 +284,7 @@ class ApiBase:
         import atexit
 
         _ = atexit.register(self._game_moves.shutdown)
+        _ = atexit.register(self.source_resolver.shutdown)
         # Video conversion for the built-in player, one game at a time.
         # _web_media_jobs holds the running job; guarded by _status_lock.
         self._web_media_jobs: dict[int, dict[str, object]] = {}
@@ -334,6 +340,15 @@ class ApiBase:
         )
         if self._catalog_enabled():
             _ = self._start_catalog()
+            if database.get_setting(SOURCES_RESOLVED_ONCE_SETTING) != "1":
+                from pathlib import Path
+
+                from core.catalog import CATALOG_FILE
+
+                if (Path(database.DB_PATH).parent / CATALOG_FILE).is_file():
+                    self.source_resolver.enqueue(
+                        None, on_done=self._mark_sources_resolved_once
+                    )
 
     def _load_webview_module(self) -> WebviewModule | None:
         import importlib
@@ -995,6 +1010,41 @@ class ApiBase:
             except Exception:
                 pass
 
+    def _on_sources_resolved(self, _changed_ids: list[int]) -> None:
+        self._refresh_synced_library()
+
+    def _on_sync_pull(self) -> None:
+        self.source_resolver.enqueue(None)
+        self._refresh_synced_library()
+
+    def _mark_sources_resolved_once(self) -> None:
+        if self._catalog_enabled():
+            database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+
+    def _record_f95_page_values(
+        self,
+        url: str,
+        metadata: Mapping[str, object],
+        *,
+        enqueue: bool = True,
+    ) -> list[int]:
+        """Store F95 thread-page values in `game_source_state` with their read time."""
+        from core.sources.resolve import (
+            extract_f95_page_values,
+            store_page_values_for_url,
+        )
+
+        values = extract_f95_page_values(metadata)
+        if not values:
+            return []
+        try:
+            updated_ids = store_page_values_for_url("f95", url, values)
+        except Exception:
+            return []
+        if enqueue and updated_ids:
+            self.source_resolver.enqueue(updated_ids)
+        return updated_ids
+
     def _fetch_added_game_metadata(
         self, game_id: int, normalized_url: str, needs_metadata_backfill: bool
     ) -> None:
@@ -1007,6 +1057,9 @@ class ApiBase:
             )
 
             if metadata_result.get("success"):
+                _ = self._record_f95_page_values(
+                    normalized_url, metadata_result, enqueue=False
+                )
                 _ = self._update_thread_edit_metadata_for_url(
                     normalized_url, metadata_result
                 )
@@ -1025,6 +1078,10 @@ class ApiBase:
                 _ = self._fill_thread_details_from_catalog([game_id])
             except Exception as e:  # catalog details are optional
                 print(f"Failed to fill catalog details for game {game_id}: {e}")
+            try:
+                _ = self.source_resolver.resolve_now([game_id])
+            except Exception as e:  # source resolution is optional
+                print(f"Failed to resolve sources for game {game_id}: {e}")
             self.cover_cache.wake()
             with self._metadata_lock:
                 self._metadata_pending.discard(game_id)
@@ -1178,25 +1235,22 @@ class ApiBase:
     def _backfill_missing_metadata_for_url(
         self, url: str, metadata: Mapping[str, object]
     ) -> int:
+        """Give the games with ``url`` what a thread page read found.
+
+        The page values become the F95 source's values and the source fields
+        (cover, developer, engine, ...) follow `game-sources` at once, so a
+        field the user set or cleared is kept. Empty tags are filled from the
+        page. Returns the number of games that changed.
+        """
         normalized_url = normalize_thread_url(url)
         if not normalized_url:
             return 0
 
-        from core.f95zone import split_thread_title
-
+        recorded_ids = self._record_f95_page_values(
+            normalized_url, metadata, enqueue=False
+        )
         engine_value = str(metadata.get("engine") or "").strip()
         tags_value = self._normalize_tags_csv(metadata.get("tags"))
-        cover_value = str(metadata.get("cover_image") or "").strip()
-        # The thread heading names the developer ("Title [v1] [Dev]").
-        developer_value = split_thread_title(str(metadata.get("title") or ""))[2]
-
-        if (
-            not engine_value
-            and not tags_value
-            and not cover_value
-            and not developer_value
-        ):
-            return 0
 
         import sqlite3
 
@@ -1208,7 +1262,7 @@ class ApiBase:
             _ = conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, engine, tags, tags_user_edited, cover_image_path, developer FROM games WHERE f95_url = ?",
+                "SELECT id, engine, tags, tags_user_edited FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             games = cast(list[sqlite3.Row], cursor.fetchall())
@@ -1217,17 +1271,19 @@ class ApiBase:
                 fields: dict[str, str] = {}
                 engine_current = str(cast(object, game["engine"]) or "").strip()
                 tags_current = str(cast(object, game["tags"]) or "").strip()
-                cover_current = str(
-                    cast(object, game["cover_image_path"]) or ""
-                ).strip()
                 game_id = cast(object, game["id"])
                 if not isinstance(game_id, int):
                     continue
 
-                # Older scrapes stored a non-engine prefix such as "VN"; replace it.
-                if engine_value and (
-                    self._is_missing_text(engine_current)
-                    or normalize_prefix_label(engine_current) in NON_ENGINE_PREFIXES
+                # Older scrapes stored a non-engine prefix such as "VN" or a
+                # placeholder; replace it. An empty engine follows the sources.
+                if (
+                    engine_value
+                    and engine_current
+                    and (
+                        self._is_missing_text(engine_current)
+                        or normalize_prefix_label(engine_current) in NON_ENGINE_PREFIXES
+                    )
                 ):
                     fields["engine"] = engine_value
                 tags_user_edited = bool(cast(object, game["tags_user_edited"]))
@@ -1239,11 +1295,6 @@ class ApiBase:
                     fields["tags"] = tags_value
                     # The tags came from F95, so they are the F95 baseline too.
                     fields["f95_tags"] = tags_value
-                if cover_value and self._is_missing_text(cover_current):
-                    fields["cover_image_path"] = cover_value
-                developer_current = str(cast(object, game["developer"]) or "").strip()
-                if developer_value and not developer_current:
-                    fields["developer"] = developer_value
 
                 if fields:
                     set_clause = ", ".join(f"{key} = ?" for key in fields)
@@ -1259,26 +1310,24 @@ class ApiBase:
             updated_ids.update(
                 self._fill_empty_f95_tags_for_url(normalized_url, tags_value)
             )
-        if updated_ids:
+        resolved = self.source_resolver.resolve_now(recorded_ids)
+        updated_ids.update(resolved.visible_changed_ids)
+        if resolved.visible_changed_ids:
             self.cover_cache.wake()
         return len(updated_ids)
 
     def _store_f95_rating_for_url(
         self, url: str, metadata: Mapping[str, object]
     ) -> dict[int, dict[str, object]]:
-        """Store the thread page's F95 rating on each game with ``url``.
+        """Apply the thread page's F95 rating to each game with ``url``.
 
-        Writes ``rating`` as "X.X/5 (count)" (or "X.X/5" with no readable
-        count), ``rating_count`` as the parsed positive review count (or NULL),
-        and ``rating_updated_at`` as the read time. A page with no rating
-        changes nothing. Returns, for each game whose rating text or count
-        changed, its previous ``rating``, ``rating_count`` and
-        ``rating_updated_at``.
+        The rating ("X.X/5 (count)", or "X.X/5" with no readable count)
+        becomes the F95 source's value with the read time, and the game's
+        rating then follows its sources (`game-sources`), so a game whose
+        primary source is not F95 keeps that source's rating. A page with no
+        rating changes nothing. Returns, for each game whose visible fields
+        changed, their previous values for an Undo.
         """
-        from datetime import UTC, datetime
-
-        from core.f95_rating import parse_f95_review_count
-
         normalized_url = normalize_thread_url(url)
         raw_rating = metadata.get("rating")
         if (
@@ -1288,51 +1337,39 @@ class ApiBase:
             or not 0 < raw_rating <= 5
         ):
             return {}
-        count_text = str(metadata.get("rating_count") or "").strip()
-        parsed_count = parse_f95_review_count(count_text)
-        rating_count = (
-            parsed_count if parsed_count is not None and parsed_count > 0 else None
+        game_ids = self._record_f95_page_values(
+            normalized_url,
+            {"rating": raw_rating, "rating_count": metadata.get("rating_count")},
+            enqueue=False,
         )
-        rating_text = (
-            f"{raw_rating:.1f}/5 ({count_text})"
-            if rating_count is not None
-            else f"{raw_rating:.1f}/5"
+        return self._resolve_now_for_undo(game_ids)
+
+    def _resolve_now_for_undo(
+        self, game_ids: Sequence[int], force_fields: frozenset[str] | None = None
+    ) -> dict[int, dict[str, object]]:
+        """Resolve ``game_ids`` now; return each changed game's old visible values.
+
+        ``force_fields`` take the chosen source value even when the user set
+        them. A game whose only change is the rating read time is left out.
+        """
+        from core.sources.resolve import undo_values
+
+        if not game_ids:
+            return {}
+        result = self.source_resolver.resolve_now(
+            list(game_ids),
+            force_fields={game_id: force_fields for game_id in game_ids}
+            if force_fields
+            else None,
+            snapshot_previous=True,
         )
-        read_at = datetime.now(UTC).isoformat()
-
-        import sqlite3
-
-        from core.database import coerce_rating_count, get_connection
-
         previous: dict[int, dict[str, object]] = {}
-        with closing(get_connection()) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            _ = cursor.execute(
-                "SELECT id, rating, rating_count, rating_updated_at FROM games WHERE f95_url = ?",
-                (normalized_url,),
-            )
-            rows = cast(list[sqlite3.Row], cursor.fetchall())
-            for game in rows:
-                game_id = cast(object, game["id"])
-                if not isinstance(game_id, int):
-                    continue
-                current = str(cast(object, game["rating"]) or "")
-                current_count = coerce_rating_count(cast(object, game["rating_count"]))
-                if current != rating_text or current_count != rating_count:
-                    previous[game_id] = {
-                        "rating": current,
-                        "rating_count": current_count,
-                        "rating_updated_at": str(
-                            cast(object, game["rating_updated_at"]) or ""
-                        ),
-                    }
-            if rows:
-                _ = cursor.execute(
-                    "UPDATE games SET rating = ?, rating_count = ?, rating_updated_at = ? WHERE f95_url = ?",
-                    (rating_text, rating_count, read_at, normalized_url),
-                )
-                conn.commit()
+        for game_id, snapshot in result.previous_by_game.items():
+            values = undo_values(snapshot)
+            if set(values) - {"rating_updated_at"}:
+                previous[game_id] = values
+        if any("cover_image_path" in values for values in previous.values()):
+            self.cover_cache.wake()
         return previous
 
     def _on_catalog_installed(self) -> None:
@@ -1341,7 +1378,6 @@ class ApiBase:
             self.catalog.catalog_path, self.catalog.installed_sha256()
         )
         _ = self._fill_lc_threads_from_catalog()
-        _ = self._fill_ratings_from_catalog()
         if (
             self._catalog_enabled()
             and database.get_setting(CATALOG_F95_FILL_DONE_SETTING) != "1"
@@ -1353,6 +1389,17 @@ class ApiBase:
                 _ = self._fill_missing_f95_from_catalog(None)
                 database.update_setting(CATALOG_F95_FILL_DONE_SETTING, "1")
         _ = self._fill_thread_details_from_catalog()
+        if self._catalog_enabled():
+            from core.game_lookup import f95_thread_ratings
+
+            built_at, _ = f95_thread_ratings(())
+            on_done = (
+                self._mark_sources_resolved_once
+                if built_at
+                and database.get_setting(SOURCES_RESOLVED_ONCE_SETTING) != "1"
+                else None
+            )
+            self.source_resolver.enqueue(None, on_done=on_done)
         # In Auto, an extension that connected before the first catalog held
         # LC threads found nothing to read; check again now.
         self._start_lc_plus_detection("connect")
@@ -1360,12 +1407,12 @@ class ApiBase:
     def _fill_missing_f95_from_catalog(
         self, game_ids: Sequence[int] | None = None
     ) -> list[int]:
-        """Fill empty F95 metadata fields from the installed catalog.
+        """Fill empty F95 tags from the installed catalog (one-time pass / add-time).
 
-        Writes only empty developer, cover_image_path, engine, and rating (as
-        ``X.X/5`` with ``rating_updated_at = built_at``), plus ``tags`` and
-        ``f95_tags`` when the tag baseline is NULL, tags are empty, and the
-        user has not edited tags. Never touches version. Returns changed IDs.
+        Developer, cover, engine, and rating now follow `game-sources` via
+        `SourceResolveService`. This helper writes only ``tags`` and ``f95_tags``
+        when the tag baseline is NULL, tags are empty, and the user has not
+        edited tags. Never touches version. Returns changed IDs.
         """
         import sqlite3
 
@@ -1399,8 +1446,7 @@ class ApiBase:
             rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
-                    "SELECT id, f95_url, developer, cover_image_path, engine, "
-                    + "rating, tags, f95_tags, tags_user_edited "
+                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited "
                     + f"FROM games WHERE {where}",
                     params,
                 ).fetchall(),
@@ -1424,33 +1470,6 @@ class ApiBase:
                 entry = entries.get(thread_id)
                 if not entry:
                     continue
-                fields: dict[str, str] = {}
-                developer_val = str(entry.get("developer") or "").strip()
-                if developer_val and self._is_missing_text(
-                    cast(object, row["developer"])
-                ):
-                    fields["developer"] = developer_val
-
-                cover_val = str(entry.get("coverImage") or "").strip()
-                if cover_val and self._is_missing_text(
-                    cast(object, row["cover_image_path"])
-                ):
-                    fields["cover_image_path"] = cover_val
-
-                engine_val = str(entry.get("engine") or "").strip()
-                if engine_val and self._is_missing_text(cast(object, row["engine"])):
-                    fields["engine"] = engine_val
-
-                raw_rating = entry.get("rating")
-                if (
-                    self._is_missing_text(cast(object, row["rating"]))
-                    and not isinstance(raw_rating, bool)
-                    and isinstance(raw_rating, int | float)
-                    and 0 < raw_rating <= 5
-                ):
-                    fields["rating"] = f"{round(float(raw_rating), 1):.1f}/5"
-                    fields["rating_updated_at"] = built_at
-
                 tags_val = self._normalize_tags_csv(entry.get("tags"))
                 baseline = cast(object, row["f95_tags"])
                 tags_user_edited = bool(cast(object, row["tags_user_edited"]))
@@ -1460,14 +1479,9 @@ class ApiBase:
                     and not tags_user_edited
                     and self._is_missing_text(cast(object, row["tags"]))
                 ):
-                    fields["tags"] = tags_val
-                    fields["f95_tags"] = tags_val
-
-                if fields:
-                    assignments = ", ".join(f"{column} = ?" for column in fields)
                     _ = conn.execute(
-                        f"UPDATE games SET {assignments} WHERE id = ?",
-                        (*fields.values(), game_id),
+                        "UPDATE games SET tags = ?, f95_tags = ? WHERE id = ?",
+                        (tags_val, tags_val, game_id),
                     )
                     changed_ids.append(game_id)
 
@@ -1501,13 +1515,14 @@ class ApiBase:
         Each LC game's newest version is picked again for the new setting.
         When a setting turned on, new LC threads, and games that the setting
         made LC-active, also get their catalog data now instead of after the
-        next catalog install.
+        next catalog install. Source fields re-resolve for every setting change.
         """
         if database.refresh_latest_versions():
             self._refresh_synced_library()
         if turned_on:
             _ = self._fill_lc_threads_from_catalog()
             _ = self._fill_thread_details_from_catalog()
+        self.source_resolver.enqueue(None)
 
     def _fill_lc_threads_from_catalog(self) -> int:
         from core import lewdcorner
@@ -1544,6 +1559,12 @@ class ApiBase:
             THREAD_DETAIL_FIELDS,
             merge_thread_details,
         )
+
+        # Shared metadata fields (title, developer, cover_image_path, rating,
+        # engine, overview, original_title, language) are owned by
+        # SourceResolveService; this pass handles non-resolver fields only.
+        non_resolver_detail_fields = ("aliases", "external_links")
+        non_resolver_lc_fields = ("version", "tags", "thread_completed")
 
         if not self._catalog_enabled():
             return 0
@@ -1610,18 +1631,21 @@ class ApiBase:
             for game, f95_id, lc_id in zip(games, f95_ids, lc_ids, strict=True):
                 f95 = details.get(int(f95_id)) if f95_id.isdigit() else None
                 f95_entry = f95_entries.get(f95_id, {})
-                combined = dict(f95 or {})
+                combined: dict[str, object] = (
+                    {key: f95[key] for key in non_resolver_detail_fields if key in f95}
+                    if f95
+                    else {}
+                )
                 game_changed = False
                 lc_entry = lc_entries.get(lc_id)
                 game_id = int(str(game["id"]))
                 if lc_entry:
                     entry = combined_thread_entry(f95_entry, lc_entry)
-                    for key in THREAD_DETAIL_FIELDS:
+                    for key in non_resolver_detail_fields:
                         if not combined.get(key) and entry.get(key):
                             combined[key] = entry[key]
-                    for field in LC_FILL_FIELDS:
-                        key = "coverImage" if field == "cover_image_path" else field
-                        value = entry.get(key)
+                    for field in non_resolver_lc_fields:
+                        value = entry.get(field)
                         if value is not None and (
                             value != "" or field == "thread_completed"
                         ):
@@ -1710,109 +1734,6 @@ class ApiBase:
             self._refresh_synced_library()
         return changed
 
-    def _fill_ratings_from_catalog(self) -> int:
-        """Fill F95 ratings and review counts from the installed catalog, once per snapshot.
-
-        Runs on the catalog thread after a snapshot installs and once at
-        startup. A catalog rating fills an empty rating, and replaces a stored
-        one only when the catalog was built after that rating was read (or
-        the read time is unknown) and either the value at one decimal differs
-        or the catalog supplies a positive review count that differs from the
-        stored count. Zero, missing and out-of-range catalog ratings are
-        skipped. Tags are never touched. Returns the number of games changed.
-        """
-        import re
-        import sqlite3
-        from datetime import UTC, datetime
-
-        from core.database import (
-            coerce_rating_count,
-            get_connection,
-            get_setting,
-            update_setting,
-        )
-        from core.f95zone import extract_thread_id
-        from core.game_lookup import f95_thread_ratings
-
-        if not self._catalog_enabled():
-            return 0
-        snapshot_sha = self.catalog.installed_sha256()
-        if not snapshot_sha or get_setting(CATALOG_RATING_FILL_SETTING) == snapshot_sha:
-            return 0
-
-        def parse_time(value: object) -> datetime | None:
-            try:
-                parsed = datetime.fromisoformat(str(value or "").strip())
-            except ValueError:
-                return None
-            return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
-
-        changed = 0
-        with closing(get_connection()) as conn:
-            conn.row_factory = sqlite3.Row
-            rows = cast(
-                list[sqlite3.Row],
-                conn.execute(
-                    "SELECT id, f95_url, rating, rating_count, rating_updated_at FROM games WHERE f95_url IS NOT NULL AND f95_url != ''"
-                ).fetchall(),
-            )
-            games: list[tuple[int, int, str, int | None, str]] = []
-            for row in rows:
-                thread_id = extract_thread_id(cast(object, row["f95_url"]))
-                game_id = cast(object, row["id"])
-                if thread_id.isdigit() and isinstance(game_id, int):
-                    games.append(
-                        (
-                            game_id,
-                            int(thread_id),
-                            str(cast(object, row["rating"]) or "").strip(),
-                            coerce_rating_count(cast(object, row["rating_count"])),
-                            str(cast(object, row["rating_updated_at"]) or "").strip(),
-                        )
-                    )
-            if not games:
-                update_setting(CATALOG_RATING_FILL_SETTING, snapshot_sha)
-                return 0
-            built_at, ratings = f95_thread_ratings([game[1] for game in games])
-            built_time = parse_time(built_at)
-            if built_time is None:
-                return 0  # an unreadable catalog; try again with the next run
-            for game_id, thread_id, stored, stored_count, read_at in games:
-                entry = ratings.get(thread_id)
-                if entry is None:
-                    continue
-                catalog_rating, catalog_count = entry
-                if not 0 < catalog_rating <= 5:
-                    continue
-                if stored:
-                    read_time = parse_time(read_at)
-                    if read_time is not None and read_time >= built_time:
-                        continue
-                    match = re.search(r"\d+(?:\.\d+)?", stored)
-                    same_rating = bool(
-                        match
-                        and round(float(match.group()), 1) == round(catalog_rating, 1)
-                    )
-                    if same_rating and (
-                        catalog_count is None or catalog_count == stored_count
-                    ):
-                        continue
-                rating_text = f"{round(catalog_rating, 1):.1f}/5"
-                if catalog_count is not None:
-                    suffix = "review" if catalog_count == 1 else "reviews"
-                    rating_text = f"{rating_text} ({catalog_count:,} {suffix})"
-                _ = conn.execute(
-                    "UPDATE games SET rating = ?, rating_count = ?, rating_updated_at = ? WHERE id = ?",
-                    (rating_text, catalog_count, built_at, game_id),
-                )
-                changed += 1
-            if changed:
-                conn.commit()
-        update_setting(CATALOG_RATING_FILL_SETTING, snapshot_sha)
-        if changed:
-            self._refresh_synced_library()
-        return changed
-
     def _update_cancelled_now(self) -> bool:
         with self._update_lock:
             return self._update_cancelled
@@ -1820,20 +1741,23 @@ class ApiBase:
     def _refresh_f95_info_for_url(
         self, url: str, metadata: Mapping[str, object]
     ) -> dict[int, dict[str, object]]:
-        """Refresh the cover and the F95 tags of each game with ``url``.
+        """Refresh the source fields and the F95 tags of each game with ``url``.
 
-        Replaces a stored remote cover that differs from the thread's, and
-        merges the thread's tags with the user's tag changes
-        (``core.f95_tags``). Returns, for each game where a field changed,
-        the previous values of only the changed fields. Only "Refresh F95
-        info" calls this; the automatic backfill never overwrites a cover.
+        The page values become the F95 source's values and the games'
+        cover, rating and other source fields follow their sources
+        (`game-sources`), so a field the user set stays. The thread's tags
+        merge with the user's tag changes (``core.f95_tags``). Returns, for
+        each game where a field changed, the previous values of only the
+        changed fields. Only "Refresh F95 info" calls this.
         """
         from core.f95_tags import merge_f95_tags, split_tags
 
         normalized_url = normalize_thread_url(url)
         if not normalized_url:
             return {}
-        cover_value = str(metadata.get("cover_image") or "").strip()
+        recorded_ids = self._record_f95_page_values(
+            normalized_url, metadata, enqueue=False
+        )
         f95_tags = split_tags(self._normalize_tags_csv(metadata.get("tags"))) or []
 
         import sqlite3
@@ -1841,12 +1765,11 @@ class ApiBase:
         from core.database import get_connection
 
         changes: dict[int, dict[str, object]] = {}
-        cover_changed = False
         with closing(get_connection()) as conn:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, cover_image_path, tags, f95_tags, user_f95_tags, tags_user_edited FROM games WHERE f95_url = ?",
+                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             for game in cast(list[sqlite3.Row], cursor.fetchall()):
@@ -1855,14 +1778,6 @@ class ApiBase:
                     continue
                 fields: dict[str, object] = {}
                 previous: dict[str, object] = {}
-                current_cover = str(
-                    cast(object, game["cover_image_path"]) or ""
-                ).strip()
-                if cover_value and current_cover != cover_value:
-                    fields["cover_image_path"] = cover_value
-                    previous["cover_image_path"] = current_cover
-                    cover_changed = True
-
                 stored_tags = str(cast(object, game["tags"]) or "")
                 raw_baseline = cast(object, game["f95_tags"])
                 stored_baseline = None if raw_baseline is None else str(raw_baseline)
@@ -1896,8 +1811,15 @@ class ApiBase:
                     changes[game_id] = previous
             if changes:
                 conn.commit()
-        if cover_changed:
-            self.cover_cache.wake()
+        # "Refresh F95 info" is the user's request for the source cover, so it
+        # replaces a cover that drifted from its source, as it always did.
+        refreshed = self._resolve_now_for_undo(
+            recorded_ids, force_fields=frozenset({"cover_image_path"})
+        )
+        for game_id, old_values in refreshed.items():
+            game_changes = changes.setdefault(game_id, {})
+            for key, value in old_values.items():
+                _ = game_changes.setdefault(key, value)
         return changes
 
     def _update_thread_edit_metadata_for_url(
@@ -2102,8 +2024,8 @@ class ApiBase:
         a pass.
         """
         from core.database import get_all_games, get_setting
-        from core.game_lookup import f95_thread_entries, lc_thread_entries
-        from core import extension_bridge
+        from core.sources import registry
+        from core.sources.base import UpdateCheckContext
 
         wanted_ids: set[int] | None = None
         if game_ids is not None:
@@ -2126,79 +2048,35 @@ class ApiBase:
         if game_ids is None or automatic or skip_archived:
             archived_games = [game for game in all_games_raw if is_archived(game)]
             all_games_raw = [game for game in all_games_raw if not is_archived(game)]
-        games_with_url: list[GameRecord] = []
-        from core.store_links import coerce_store_links
 
-        ryuu_games: list[tuple[dict[str, object], str]] = []
-        lc_games: dict[int, dict[str, object]] = {}
-        empty_f95_tag_ids: set[int] = set()
         lc_enabled = lewdcorner.setting_enabled(get_setting("lc_enabled"))
-        for game in all_games_raw:
-            game_id = game.get("id")
-            url = game.get("f95_url")
-            if (
-                not refresh_info
-                and isinstance(game_id, int)
-                and lewdcorner.lc_active(game, lc_enabled)
-            ):
-                lc_games[game_id] = game
-            elif isinstance(game_id, int) and not url and self._catalog_enabled():
-                ryuu_link = next(
-                    (
-                        link
-                        for link in coerce_store_links(game.get("links"))
-                        if link["source"] == "ryuugames"
-                    ),
-                    None,
-                )
-                if ryuu_link and not refresh_info:
-                    ryuu_games.append((game, ryuu_link["url"]))
-            if (
-                not isinstance(game_id, int)
-                or not isinstance(url, str)
-                or not url.strip()
-            ):
-                continue
-            baseline = game.get("f95_tags")
-            if not refresh_info and isinstance(baseline, str) and not baseline.strip():
-                empty_f95_tag_ids.add(game_id)
-            games_with_url.append(
-                {
-                    "id": game_id,
-                    "title": str(game.get("title") or ""),
-                    "version": str(game.get("version") or ""),
-                    "f95_url": url.strip(),
-                    "exe_path": str(game.get("exe_path") or ""),
-                    "latest_version": str(game.get("latest_version") or ""),
-                    "f95_latest_version": str(
-                        game.get("f95_latest_version")
-                        or (
-                            game.get("latest_version")
-                            if not game.get("latest_site")
-                            else ""
-                        )
-                        or ""
-                    ),
-                    "skipped_version": str(game.get("skipped_version") or ""),
-                    "thread_completed": bool(game.get("thread_completed")),
-                    "play_status": str(game.get("play_status") or ""),
-                }
+        catalog_enabled = self._catalog_enabled()
+        selected_by_checker = [
+            (
+                checker,
+                checker.select(
+                    all_games_raw,
+                    lc_enabled=lc_enabled,
+                    catalog_enabled=catalog_enabled,
+                    refresh_info=bool(refresh_info),
+                ),
             )
-
-        lc_only = {
-            game_id for game_id, game in lc_games.items() if not game.get("f95_url")
+            for checker in registry.version_checkers()
+        ]
+        selected_by_site = {
+            checker.site: bucket for checker, bucket in selected_by_checker
         }
-        # A library-wide check saves the feed cursor, so it also stores the
-        # feed items of the Archived LC games it leaves out (no request, no
-        # result); else the cursor would hide them once they are unarchived.
-        archived_lc_games = {
-            int(str(game["id"])): game
-            for game in archived_games
-            if game_ids is None
-            and not refresh_info
-            and isinstance(game.get("id"), int)
-            and lewdcorner.lc_active(game, lc_enabled)
+        distinct_selected_ids = {
+            int(str(game["id"]))
+            for _checker, bucket in selected_by_checker
+            for game in bucket
+            if isinstance(game.get("id"), int)
         }
+        first_f95_title = (
+            str(selected_by_site["f95"][0].get("title") or "")
+            if selected_by_site.get("f95")
+            else ""
+        )
 
         # Check-and-set in one critical section. _update_running stays True
         # until the worker exits (even after cancel), so runs never overlap.
@@ -2209,25 +2087,16 @@ class ApiBase:
             self._update_cancelled = False
             self._update_outcome = "running"
             self._update_error = ""
-            self._update_total = len(games_with_url) + len(lc_only) + len(ryuu_games)
+            self._update_total = len(distinct_selected_ids)
             self._update_checked = 0
             # The callback fires after a game finishes, so show the game being checked now.
             self._update_current = (
-                "Reading LewdCorner"
-                if lc_games
-                else games_with_url[0]["title"]
-                if games_with_url
-                else ""
+                "Reading LewdCorner" if selected_by_site.get("lc") else first_f95_title
             )
             self._update_results = []
             self._update_refresh_info = bool(refresh_info)
             self._update_delay_seconds = self._get_bulk_check_delay_seconds()
 
-        games_by_url = {g["f95_url"]: g for g in games_with_url}
-        next_title_by_url = {
-            g["f95_url"]: nxt["title"]
-            for g, nxt in zip(games_with_url, games_with_url[1:], strict=False)
-        }
         previous_latest_versions = {
             int(str(game["id"])): str(game.get("latest_version") or "")
             for game in all_games_raw
@@ -2238,390 +2107,78 @@ class ApiBase:
             outcome = "failed"
             error = "Update check interrupted before completion"
             try:
-                lc_results: dict[int, lewdcorner_updates.CheckResult] = {}
-                feed_cursor = ""
-                if lc_games:
-                    lc_urls = {
-                        game_id: lewdcorner.normalize_thread_url(game.get("lc_url"))
-                        for game_id, game in lc_games.items()
-                    }
-                    lc_catalog = lc_thread_entries(
-                        [lewdcorner.extract_thread_id(url) for url in lc_urls.values()]
+
+                def _set_current(title: str) -> None:
+                    with self._update_lock:
+                        self._update_current = title
+
+                def _append_result(entry: dict[str, object]) -> None:
+                    with self._update_lock:
+                        self._update_results.append(entry)
+
+                def _increment_checked() -> None:
+                    with self._update_lock:
+                        self._update_checked += 1
+
+                def _record_f95_result(
+                    entry: dict[str, object], next_title: str
+                ) -> None:
+                    with self._update_lock:
+                        self._update_results.append(entry)
+                        self._update_checked += 1
+                        self._update_current = next_title
+
+                def _check_f95_versions(
+                    urls: list[str],
+                    callback: Callable[[str, object], bool],
+                ) -> dict[str, object]:
+                    def _wrapped(url: str, result: object) -> bool:
+                        return callback(url, result)
+
+                    raw = self._coerce_string_key_dict(
+                        self.scraper.check_versions(urls, _wrapped)
                     )
-                    feed_read = lewdcorner_updates.FeedRead({})
-                    feed_error: lewdcorner.LcUpdateError | None = None
-                    if extension_bridge.is_available(site="lc"):
-                        try:
-                            feed_read = lewdcorner_updates.read_feed(
-                                self._update_cancelled_now
-                            )
-                        except lewdcorner.LcUpdateError as exc:
-                            feed_error = exc
-                    feed = feed_read.items
-                    for game_id, game in lc_games.items():
-                        if self._update_cancelled_now():
-                            return
-                        url = lc_urls[game_id]
-                        thread_id = lewdcorner.extract_thread_id(url)
-                        result = lewdcorner_updates.check_thread(
-                            game_id,
-                            url,
-                            game.get("lc_latest_version"),
-                            lc_catalog.get(thread_id, {}),
-                            feed_item=feed.get(thread_id),
-                            feed_error=feed_error,
-                        )
-                        lc_results[game_id] = result
-                        if game_id in lc_only:
-                            error_code = result.error.code if result.error else ""
-                            current = result.game or game
-                            version = (
-                                str(current.get("latest_version") or "")
-                                if not result.error
-                                else ""
-                            )
-                            entry: dict[str, object] = {
-                                "id": game_id,
-                                "title": str(game.get("title") or ""),
-                                **self._version_check_fields(current, version),
-                                "newly_finished": result.newly_finished,
-                                "newly_abandoned": result.newly_abandoned,
-                                "error": str(result.error) if result.error else "",
-                                "error_code": error_code,
-                            }
-                            with self._update_lock:
-                                if (
-                                    result.version_checked
-                                    or result.newly_finished
-                                    or result.error
-                                ) and not (
-                                    automatic
-                                    and error_code == "lc_extension_unavailable"
-                                ):
-                                    self._update_results.append(entry)
-                                self._update_checked += 1
-                    for game_id, game in archived_lc_games.items():
-                        if self._update_cancelled_now():
-                            return
-                        url = lewdcorner.normalize_thread_url(game.get("lc_url"))
-                        item = feed.get(lewdcorner.extract_thread_id(url))
-                        if item is not None:
-                            lewdcorner_updates.store_feed_item(
-                                game_id, url, game.get("lc_latest_version"), item
-                            )
-                    # Only a check of every LC game applied the whole feed; the
-                    # cursor is saved once the whole check has finished.
-                    if game_ids is None:
-                        feed_cursor = feed_read.cursor
+                    return raw if raw is not None else {}
+
+                def _get_f95_metadata(url: str) -> dict[str, object] | None:
+                    return self._coerce_string_key_dict(
+                        self.scraper.get_thread_metadata(url)
+                    )
+
+                ctx = UpdateCheckContext(
+                    game_ids=game_ids,
+                    archived_games=archived_games,
+                    lc_enabled=lc_enabled,
+                    catalog_enabled=catalog_enabled,
+                    refresh_info=bool(refresh_info),
+                    automatic=bool(automatic),
+                    is_cancelled=self._update_cancelled_now,
+                    set_current=_set_current,
+                    append_result=_append_result,
+                    increment_checked=_increment_checked,
+                    record_f95_result=_record_f95_result,
+                    version_check_fields=self._version_check_fields,
+                    is_actionable_version=self._is_actionable_remote_version,
+                    check_f95_versions=_check_f95_versions,
+                    get_f95_thread_metadata=_get_f95_metadata,
+                    build_scraper_error=self._build_scraper_error_payload,
+                    record_f95_page_values=self._record_f95_page_values,
+                    update_thread_edit_metadata=self._update_thread_edit_metadata_for_url,
+                    store_f95_rating=self._store_f95_rating_for_url,
+                    refresh_f95_info=self._refresh_f95_info_for_url,
+                    fill_empty_f95_tags=self._fill_empty_f95_tags_for_url,
+                    coerce_dict=self._coerce_string_key_dict,
+                )
+                for checker, selected in selected_by_checker:
+                    if self._update_cancelled_now():
+                        return
+                    checker.run(selected, ctx)
+
                 if self._update_cancelled_now():
                     return
-
-                urls = [game["f95_url"] for game in games_with_url]
-                f95_catalog = f95_thread_entries(
-                    [extract_thread_id(url) for url in urls]
-                )
-                f95_checked = 0
-                with self._update_lock:
-                    self._update_current = (
-                        games_with_url[0]["title"] if games_with_url else ""
-                    )
-
-                def check_callback(url: str, result: object) -> bool:
-                    nonlocal f95_checked
-                    game = games_by_url.get(url)
-                    if not game:
-                        return True
-
-                    with self._update_lock:
-                        if self._update_cancelled:
-                            return False  # Stop checking
-
-                    result_dict = self._coerce_string_key_dict(result)
-                    if result_dict is None:
-                        result_dict = {}
-
-                    current: Mapping[str, object] = game
-                    winner = ""
-                    lc_result = lc_results.get(game["id"])
-                    newly_finished = bool(lc_result and lc_result.newly_finished)
-                    newly_abandoned = bool(lc_result and lc_result.newly_abandoned)
-                    abandoned_ids: list[int] = []
-                    thread_metadata: dict[str, object] | None = None
-                    catalog_entry = f95_catalog.get(extract_thread_id(url), {})
-                    # Previous rating of each game whose rating a page read changed.
-                    rating_previous: dict[int, dict[str, object]] = {}
-                    wishlisted = not str(game.get("exe_path") or "").strip()
-                    callback_error = str(result_dict.get("error") or "")
-                    callback_error_code = str(result_dict.get("code") or "")
-                    callback_fallback = result_dict.get("browser_fallback")
-                    callback_browser_fallback = (
-                        str(callback_fallback)
-                        if callback_fallback in ("unavailable", "failed", "logged_out")
-                        else ""
-                    )
-                    if not result_dict.get("success"):
-                        # Same guidance as a single check, so the results list
-                        # says what to do about blocked and login pages.
-                        callback_error = str(
-                            self._build_scraper_error_payload(
-                                result_dict, "Update check failed"
-                            )["error"]
-                        )
-
-                    if result_dict.get(
-                        "success"
-                    ) and self._is_actionable_remote_version(
-                        result_dict.get("version")
-                    ):
-                        remote_version = str(result_dict.get("version") or "").strip()
-                        try:
-                            stored = lewdcorner_updates.store_f95_version(
-                                game["id"],
-                                url,
-                                remote_version,
-                                catalog_entry,
-                                fallback_states=lc_result.states if lc_result else None,
-                                page_read=database.thread_states_from(result_dict)
-                                is not None,
-                            )
-                            if stored is not None:
-                                saved, stored_abandoned = stored
-                                newly_abandoned = newly_abandoned or stored_abandoned
-                                current = saved
-                                winner = str(saved.get("latest_version") or "")
-                                wishlisted = not str(
-                                    saved.get("exe_path") or ""
-                                ).strip()
-                        except Exception as exc:
-                            callback_error = f"Failed to save update data: {exc}"
-                            callback_error_code = "db_write_failed"
-                        # A page fallback already read the thread; store what it
-                        # found for this game too, not only wishlist prefixes.
-                        page_metadata = any(
-                            key in result_dict
-                            for key in (
-                                "thread_main_post_checked_at",
-                                "thread_completed",
-                                "screenshots",
-                                "store_links",
-                            )
-                        )
-                        if (
-                            not callback_error
-                            and not page_metadata
-                            and wishlisted
-                            and str(game.get("f95_latest_version") or "").strip()
-                            and normalize_version(game.get("f95_latest_version"))
-                            != normalize_version(remote_version)
-                        ):
-                            try:
-                                metadata = self._coerce_string_key_dict(
-                                    self.scraper.get_thread_metadata(url)
-                                )
-                                thread_metadata = metadata
-                                if metadata and metadata.get("success"):
-                                    finished_ids = (
-                                        self._update_thread_edit_metadata_for_url(
-                                            url, metadata, abandoned_ids
-                                        )
-                                    )
-                                    newly_finished = (
-                                        newly_finished or game["id"] in finished_ids
-                                    )
-                                    rating_previous.update(
-                                        self._store_f95_rating_for_url(url, metadata)
-                                    )
-                            except Exception:
-                                pass
-                    elif result_dict.get("success"):
-                        callback_error = "Could not extract a version from thread"
-                        callback_error_code = "extract_failed"
-
-                    # A page fallback may have read the thread even when its
-                    # version could not be used: keep the Completed flag,
-                    # screenshots, links and edit metadata it found.
-                    if any(
-                        key in result_dict
-                        for key in ("thread_completed", "screenshots", "store_links")
-                    ):
-                        try:
-                            finished_ids = self._update_thread_edit_metadata_for_url(
-                                url, result_dict, abandoned_ids
-                            )
-                            newly_finished = newly_finished or (
-                                wishlisted and game["id"] in finished_ids
-                            )
-                        except Exception:
-                            pass
-                        try:
-                            rating_previous.update(
-                                self._store_f95_rating_for_url(url, result_dict)
-                            )
-                        except Exception:
-                            pass
-
-                    info_previous: dict[str, object] = {}
-                    if refresh_info and not self._update_cancelled_now():
-                        try:
-                            if thread_metadata is None:
-                                if "cover_image" in result_dict and (
-                                    "thread_main_post_checked_at" in result_dict
-                                ):
-                                    # The page fallback already read the thread.
-                                    thread_metadata = dict(result_dict)
-                                    thread_metadata["success"] = True
-                                else:
-                                    thread_metadata = self._coerce_string_key_dict(
-                                        self.scraper.get_thread_metadata(url)
-                                    )
-                            if thread_metadata and thread_metadata.get("success"):
-                                for game_id, old in self._store_f95_rating_for_url(
-                                    url, thread_metadata
-                                ).items():
-                                    _ = rating_previous.setdefault(game_id, old)
-                                info_previous.update(
-                                    self._refresh_f95_info_for_url(
-                                        url, thread_metadata
-                                    ).get(game["id"], {})
-                                )
-                        except Exception:
-                            pass  # A failed thread read keeps the current info.
-                        info_previous.update(rating_previous.get(game["id"], {}))
-
-                    if (
-                        game["id"] in empty_f95_tag_ids
-                        and not self._update_cancelled_now()
-                    ):
-                        tag_source = catalog_entry
-                        if thread_metadata and thread_metadata.get("success"):
-                            tag_source = thread_metadata
-                        elif "thread_main_post_checked_at" in result_dict:
-                            tag_source = result_dict
-                        if tags := tag_source.get("tags"):
-                            _ = self._fill_empty_f95_tags_for_url(url, tags)
-
-                    note = ""
-                    if lc_result:
-                        if (
-                            callback_error
-                            and lc_result.version_checked
-                            and lc_result.game
-                        ):
-                            note = callback_error
-                            current = lc_result.game
-                            winner = str(current.get("latest_version") or "")
-                            callback_error = callback_error_code = (
-                                callback_browser_fallback
-                            ) = ""
-                        elif lc_result.error and not (
-                            automatic
-                            and lc_result.error.code == "lc_extension_unavailable"
-                        ):
-                            note = str(lc_result.error)
-
-                    with self._update_lock:
-                        result_entry: dict[str, object] = {
-                            "id": game["id"],
-                            "title": game["title"],
-                            **self._version_check_fields(current, winner),
-                            "newly_finished": newly_finished,
-                            "newly_abandoned": newly_abandoned
-                            or game["id"] in abandoned_ids,
-                            "error": callback_error,
-                            "error_code": callback_error_code,
-                        }
-                        if note:
-                            result_entry["note"] = note
-                        if callback_browser_fallback:
-                            result_entry["browser_fallback"] = callback_browser_fallback
-                        if refresh_info:
-                            # Only a visible change counts; a new F95 tag
-                            # baseline alone is bookkeeping.
-                            result_entry["info_changed"] = any(
-                                field in info_previous
-                                for field in ("cover_image_path", "rating", "tags")
-                            )
-                            result_entry["previous"] = info_previous
-                        self._update_results.append(result_entry)
-                        self._update_checked += 1
-                        f95_checked += 1
-                        self._update_current = next_title_by_url.get(url, "")
-                    return True
-
-                bulk_results = self._coerce_string_key_dict(
-                    self.scraper.check_versions(urls, check_callback)
-                )
-                if bulk_results is None:
-                    bulk_results = {}
-
-                batch_error_payload = self._coerce_string_key_dict(
-                    bulk_results.get("__batch_error__")
-                )
-                if batch_error_payload is None:
-                    batch_error_payload = {}
-
-                batch_error = bool(batch_error_payload)
-
-                with self._update_lock:
-                    should_append_batch_error = (
-                        batch_error and f95_checked == 0 and bool(games_with_url)
-                    )
-
-                if should_append_batch_error:
-                    with self._update_lock:
-                        for game in games_with_url:
-                            self._update_results.append(
-                                {
-                                    "id": game["id"],
-                                    "title": game["title"],
-                                    "current_version": game["version"],
-                                    "latest_version": "",
-                                    "has_update": False,
-                                    "error": str(
-                                        batch_error_payload.get(
-                                            "error", "Batch update check failed"
-                                        )
-                                    ),
-                                    "error_code": str(
-                                        batch_error_payload.get("code", "batch_failed")
-                                    ),
-                                }
-                            )
-
-                from core.game_lookup import resolve_page
-                from core.database import get_game, update_game
-
-                for catalog_game, page_url in ryuu_games:
-                    with self._update_lock:
-                        if self._update_cancelled:
-                            break
-                        self._update_current = str(catalog_game.get("title") or "")
-                    try:
-                        remote = resolve_page(page_url)["catalog_entry"].get("version")
-                        if self._is_actionable_remote_version(remote):
-                            game_id = int(str(catalog_game["id"]))
-                            current = get_game(game_id)
-                            if current is not None and not current.get("f95_url"):
-                                version = str(remote).strip()
-                                _ = update_game(game_id, {"latest_version": version})
-                                catalog_result: dict[str, object] = {
-                                    "id": game_id,
-                                    "title": str(current.get("title") or ""),
-                                    **self._version_check_fields(
-                                        {**current, "latest_site": ""}, version
-                                    ),
-                                    "newly_finished": False,
-                                    "error": "",
-                                    "error_code": "",
-                                }
-                                with self._update_lock:
-                                    self._update_results.append(catalog_result)
-                    except Exception:
-                        pass  # Catalog problems never fail a library update pass.
-                    finally:
-                        with self._update_lock:
-                            self._update_checked += 1
-                            self._update_current = ""
+                feed_cursor = ctx.feed_cursor
+                batch_error = ctx.batch_error
+                batch_error_payload = ctx.batch_error_payload
 
                 # A cancelled check keeps the old cursor, so the next check
                 # reads the same feed items again.

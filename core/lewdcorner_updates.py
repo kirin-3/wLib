@@ -151,6 +151,9 @@ def check_thread(
     error: lc.LcUpdateError | None = None
     note: lc.LcUpdateError | None = None
     lc_completed_from_feed = False
+    page_engine = ""
+    if feed_item and feed_item.prefixes:
+        page_engine = lc.prefix_details(feed_item.prefixes)[0]
     if feed_item and actionable_remote_version(feed_item.version):
         version, at = feed_item.version, feed_item.at or database.utc_now_iso()
         lc_completed_from_feed = bool(feed_item.at)
@@ -166,7 +169,9 @@ def check_thread(
             page = lc.parse_thread_page(response.body, response.status, premium=premium)
             version = page.version
             if page.prefixes:
-                page_flags = lc.prefix_details(page.prefixes)[1]
+                lc_engine, page_flags = lc.prefix_details(page.prefixes)
+                if lc_engine:
+                    page_engine = lc_engine
                 completed = completed or page_flags.completed
                 flags = flags or page_flags
             if not actionable_remote_version(version):
@@ -220,6 +225,18 @@ def check_thread(
     )
     if saved is None:
         return CheckResult(error=error or lc.LcUpdateError("lc_extract_failed"))
+    if page_engine:
+        from core.sources.resolve import store_page_values_for_game
+
+        thread_id = lc.extract_thread_id(url)
+        if thread_id:
+            _ = store_page_values_for_game(
+                game_id,
+                "lc",
+                thread_id,
+                {"engine": page_engine},
+                read_at=at or database.utc_now_iso(),
+            )
     current, newly_finished, newly_abandoned = saved
     return CheckResult(current, newly_finished, error, note, newly_abandoned, states)
 

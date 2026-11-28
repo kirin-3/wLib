@@ -709,6 +709,7 @@ class LibraryMixin(ApiBase):
                             f"LewdCorner thread could not be attached: {normalized_lc}"
                         )
                     )
+                self.source_resolver.enqueue([attach_lc_id])
                 self._refresh_synced_library()
                 return {
                     "success": True,
@@ -816,6 +817,8 @@ class LibraryMixin(ApiBase):
                 args=(game_id, normalized_url, needs_metadata_backfill),
                 daemon=True,
             ).start()
+        elif game_id is not None and fetch_metadata:
+            self.source_resolver.enqueue([game_id])
 
         return {
             "success": True,
@@ -1286,12 +1289,43 @@ class LibraryMixin(ApiBase):
             except GameSavesError as exc:
                 return {"success": False, "error": str(exc)}
 
+        raw_links = updated_fields.pop("links", None)
+        has_links_update = isinstance(raw_links, list)
+        source_trigger_keys = {
+            "f95_url",
+            "lc_url",
+            "lc_mode",
+            "primary_source",
+            "ignored_sources",
+        }
+        from core.thread_details import BASELINE_COLUMN
+
+        triggers_source_resolve = BASELINE_COLUMN not in updated_fields and (
+            has_links_update
+            or any(key in updated_fields for key in source_trigger_keys)
+        )
+
         try:
-            applied_fields = update_game_fn(coerced_id, updated_fields)
+            applied_fields = (
+                update_game_fn(coerced_id, updated_fields) if updated_fields else {}
+            )
+            if has_links_update:
+                from core.database import replace_game_links
+                from core.store_links import coerce_store_links
+
+                replace_game_links(
+                    coerced_id,
+                    "user",
+                    coerce_store_links(cast(object, raw_links)),
+                    replace_all=True,
+                )
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not update game"}
+
+        if triggers_source_resolve:
+            self.source_resolver.enqueue([coerced_id])
 
         response: dict[str, object] = {"success": True}
         if (

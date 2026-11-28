@@ -37,6 +37,7 @@ from core.thread_details import (
     BASELINE_COLUMN,
     LIST_FIELDS,
     THREAD_DETAIL_FIELDS,
+    normalize_baseline,
     normalize_detail,
 )
 from core.thread_details import column_value as thread_detail_column_value
@@ -150,6 +151,8 @@ SYNC_GAME_COLUMNS = (
     "collections",
     *THREAD_DETAIL_FIELDS,
     BASELINE_COLUMN,
+    "primary_source",
+    "ignored_sources",
 )
 CANONICAL_LAUNCH_MODES = (
     DEFAULT_LAUNCH_MODE,
@@ -278,6 +281,38 @@ def web_player_devtools_enabled() -> bool:
 def normalize_tool_override(value: object) -> str:
     normalized = str(value or "").strip().lower()
     return normalized if normalized in {"default", "on", "off"} else "default"
+
+
+def normalize_primary_source(value: object) -> str:
+    """User-chosen primary source provider id, or '' for automatic."""
+    normalized = str(value or "").strip().lower()
+    return normalized if normalized and len(normalized) <= 40 else ""
+
+
+def normalize_ignored_sources(value: object) -> list[str]:
+    """Deduplicated list of 'site:id' keys that catalog groups cannot add."""
+    if isinstance(value, str):
+        try:
+            value = cast(object, json.loads(value))
+        except (ValueError, TypeError):
+            return []
+    if not isinstance(value, list):
+        return []
+    cleaned: list[str] = []
+    seen: set[str] = set()
+    for item in cast(list[object], value):
+        if not isinstance(item, str):
+            continue
+        site, sep, external_id = item.partition(":")
+        site = site.strip().lower()
+        external_id = external_id.strip()
+        if not sep or not site or not external_id:
+            continue
+        key = f"{site}:{external_id}"
+        if key not in seen:
+            seen.add(key)
+            cleaned.append(key)
+    return cleaned
 
 
 def normalize_play_status(
@@ -700,6 +735,178 @@ def _coerce_bool_int(value: object) -> int:
     if isinstance(value, int | float):
         return 1 if value != 0 else 0
     return 1 if str(value or "").strip().lower() in {"1", "true", "yes", "on"} else 0
+
+
+def compare_iso_moments(left: str, right: str) -> int | None:
+    """Compare two ISO timestamps (-1, 0, 1) or None when either is empty."""
+    return _compare_moments(left, right)
+
+
+def get_game_source_states(
+    game_ids: Sequence[int],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> dict[int, dict[str, dict[str, object]]]:
+    """Read `game_source_state` rows grouped as `{game_id: {source: row}}`."""
+    unique_ids = sorted({int(gid) for gid in game_ids})
+    result: dict[int, dict[str, dict[str, object]]] = {gid: {} for gid in unique_ids}
+    if not unique_ids:
+        return result
+    if connection is None:
+        with closing(get_connection()) as conn:
+            return get_game_source_states(unique_ids, connection=conn)
+    for offset in range(0, len(unique_ids), 500):
+        chunk = unique_ids[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[tuple[int, str, str, str, str, str, str, str]],
+            connection.execute(
+                "SELECT game_id, source, external_id, origin, field_values, values_at, "
+                + f"latest_version, latest_at FROM game_source_state WHERE game_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for (
+            gid,
+            source,
+            external_id,
+            origin,
+            raw_values,
+            values_at,
+            latest_version,
+            latest_at,
+        ) in rows:
+            parsed: dict[str, object] = {}
+            try:
+                decoded = cast(object, json.loads(raw_values or "{}"))
+                if isinstance(decoded, dict):
+                    parsed = {
+                        str(k): v
+                        for k, v in cast(dict[object, object], decoded).items()
+                    }
+            except ValueError:
+                parsed = {}
+            result.setdefault(gid, {})[source] = {
+                "game_id": gid,
+                "source": source,
+                "external_id": external_id,
+                "origin": origin,
+                "field_values": parsed,
+                "values_at": values_at or "",
+                "latest_version": latest_version or "",
+                "latest_at": latest_at or "",
+            }
+    return result
+
+
+def upsert_game_source_state(
+    game_id: int,
+    source: str,
+    external_id: str,
+    origin: str,
+    *,
+    field_values: Mapping[str, object] | None = None,
+    values_at: str | None = None,
+    latest_version: str | None = None,
+    latest_at: str | None = None,
+    connection: sqlite3.Connection | None = None,
+) -> None:
+    """Insert or update one device-local `game_source_state` row."""
+    if connection is None:
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            upsert_game_source_state(
+                game_id,
+                source,
+                external_id,
+                origin,
+                field_values=field_values,
+                values_at=values_at,
+                latest_version=latest_version,
+                latest_at=latest_at,
+                connection=conn,
+            )
+        return
+
+    existing = cast(
+        tuple[str, str, str, str, str] | None,
+        connection.execute(
+            "SELECT external_id, field_values, values_at, latest_version, latest_at "
+            + "FROM game_source_state WHERE game_id = ? AND source = ?",
+            (game_id, source),
+        ).fetchone(),
+    )
+    if existing is not None and existing[0] == external_id:
+        stored_values_json = existing[1]
+        stored_values_at = existing[2]
+        stored_latest_version = existing[3]
+        stored_latest_at = existing[4]
+    else:
+        stored_values_json = "{}"
+        stored_values_at = ""
+        stored_latest_version = ""
+        stored_latest_at = ""
+
+    next_values_json = (
+        json.dumps(dict(field_values), ensure_ascii=False)
+        if field_values is not None
+        else stored_values_json
+    )
+    next_values_at = values_at if values_at is not None else stored_values_at
+    next_latest_version = (
+        latest_version if latest_version is not None else stored_latest_version
+    )
+    next_latest_at = latest_at if latest_at is not None else stored_latest_at
+
+    _ = connection.execute(
+        """
+        INSERT INTO game_source_state
+            (game_id, source, external_id, origin, field_values, values_at, latest_version, latest_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(game_id, source) DO UPDATE SET
+            external_id = excluded.external_id,
+            origin = excluded.origin,
+            field_values = excluded.field_values,
+            values_at = excluded.values_at,
+            latest_version = excluded.latest_version,
+            latest_at = excluded.latest_at
+        """,
+        (
+            game_id,
+            source,
+            external_id,
+            origin,
+            next_values_json,
+            next_values_at,
+            next_latest_version,
+            next_latest_at,
+        ),
+    )
+
+
+def prune_game_source_states(
+    game_id: int,
+    active_sources: Sequence[str],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> None:
+    """Remove `game_source_state` rows for sources no longer on `game_id`."""
+    if connection is None:
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            prune_game_source_states(game_id, active_sources, connection=conn)
+        return
+    kept = sorted(set(active_sources))
+    if not kept:
+        _ = connection.execute(
+            "DELETE FROM game_source_state WHERE game_id = ?", (game_id,)
+        )
+        return
+    marks = ",".join("?" for _ in kept)
+    _ = connection.execute(
+        f"DELETE FROM game_source_state WHERE game_id = ? AND source NOT IN ({marks})",
+        (game_id, *kept),
+    )
 
 
 def find_game_by_f95_url(
@@ -1307,6 +1514,24 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_download_jobs_position ON download_jobs(position)"
     )
+    # Device-local cache of per-source values and non-F95/LC version state
+    # (core/sources/). Rebuilt from the catalog; never exported or synced.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS game_source_state (
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            source TEXT NOT NULL,
+            external_id TEXT NOT NULL,
+            origin TEXT NOT NULL,
+            field_values TEXT NOT NULL DEFAULT '{}',
+            values_at TEXT NOT NULL DEFAULT '',
+            latest_version TEXT NOT NULL DEFAULT '',
+            latest_at TEXT NOT NULL DEFAULT '',
+            PRIMARY KEY (game_id, source)
+        )
+    """)
+    _ = cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_game_source_state_source ON game_source_state(source, external_id)"
+    )
 
     _ = cursor.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('proton_path', '')"
@@ -1472,6 +1697,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("language", "TEXT DEFAULT ''"),
         ("external_links", "TEXT DEFAULT '[]'"),
         ("thread_details_baseline", "TEXT"),
+        ("primary_source", "TEXT DEFAULT ''"),
+        ("ignored_sources", "TEXT DEFAULT '[]'"),
     ]
 
     for col_name, col_type in new_columns:
@@ -2147,6 +2374,12 @@ def get_all_games() -> list[dict[str, object]]:
         )
         for field in LIST_FIELDS:
             game_dict[field] = normalize_detail(field, game_dict.get(field))
+        game_dict["primary_source"] = normalize_primary_source(
+            game_dict.get("primary_source")
+        )
+        game_dict["ignored_sources"] = normalize_ignored_sources(
+            game_dict.get("ignored_sources")
+        )
         game_id = int(str(game_dict["id"]))
         game_dict["launch_targets"] = targets_by_game.get(game_id, [])
         game_dict["links"] = links_by_game.get(game_id, [])
@@ -2721,10 +2954,14 @@ def update_game(
         *THREAD_STATE_COLUMNS,
         THREAD_STATES_AT_COLUMN,
         *THREAD_DETAIL_FIELDS,
+        BASELINE_COLUMN,
+        "primary_source",
+        "ignored_sources",
     }
     # Only allow known columns
     # `f95_tags` may be set back to NULL ("no baseline yet"), as an undo does,
-    # `rating_count` back to NULL ("unknown"), and the thread states back to unknown.
+    # `rating_count` back to NULL ("unknown"), `thread_details_baseline` back
+    # to NULL ("never filled"), and the thread states back to unknown.
     safe_fields: dict[str, object] = {
         k: v
         for k, v in fields.items()
@@ -2733,6 +2970,7 @@ def update_game(
             v is not None
             or k == "f95_tags"
             or k == "rating_count"
+            or k == BASELINE_COLUMN
             or k in THREAD_STATE_COLUMNS
             or k == THREAD_STATES_AT_COLUMN
         )
@@ -2788,6 +3026,16 @@ def update_game(
     for field in THREAD_DETAIL_FIELDS:
         if field in safe_fields:
             safe_fields[field] = thread_detail_column_value(field, safe_fields[field])
+    if BASELINE_COLUMN in safe_fields:
+        safe_fields[BASELINE_COLUMN] = normalize_baseline(safe_fields[BASELINE_COLUMN])
+    if "primary_source" in safe_fields:
+        safe_fields["primary_source"] = normalize_primary_source(
+            safe_fields["primary_source"]
+        )
+    if "ignored_sources" in safe_fields:
+        safe_fields["ignored_sources"] = json.dumps(
+            normalize_ignored_sources(safe_fields["ignored_sources"])
+        )
 
     if "play_status" in safe_fields:
         safe_fields["play_status"] = normalize_play_status(safe_fields["play_status"])
@@ -2809,6 +3057,10 @@ def update_game(
         safe_fields["html_player"] = normalize_html_player(safe_fields["html_player"])
     if "launch_mode" in safe_fields:
         safe_fields["launch_mode"] = normalize_launch_mode(safe_fields["launch_mode"])
+    if "latest_site" in safe_fields:
+        safe_fields["latest_site"] = lewdcorner.normalize_latest_site(
+            safe_fields["latest_site"]
+        )
 
     with closing(get_connection()) as conn:
         conn.row_factory = sqlite3.Row
@@ -2951,6 +3203,10 @@ def update_game(
     for field in LIST_FIELDS:
         if field in safe_fields:
             safe_fields[field] = normalize_detail(field, safe_fields[field])
+    if "ignored_sources" in safe_fields:
+        safe_fields["ignored_sources"] = normalize_ignored_sources(
+            safe_fields["ignored_sources"]
+        )
     return safe_fields
 
 

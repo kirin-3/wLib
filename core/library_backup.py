@@ -114,6 +114,8 @@ METADATA_FIELDS = (
     *THREAD_DETAIL_FIELDS,
     # Kept with the details so the catalog never overwrites restored edits.
     BASELINE_COLUMN,
+    "primary_source",
+    "ignored_sources",
     "links",
 )
 USER_STATE_FIELDS = (
@@ -1611,6 +1613,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return lewdcorner.validated_thread_url(value)
     if field == "lc_mode":
         return lewdcorner.normalize_mode(value)
+    if field == "latest_site":
+        return lewdcorner.normalize_latest_site(value)
     if field == "lc_dismissed":
         dismissed = _coerce_text(value).strip()
         return (
@@ -1644,6 +1648,10 @@ def _normalize_game_field(field: str, value: object) -> object:
     if field == BASELINE_COLUMN:
         # NULL means "never filled from the catalog".
         return normalize_baseline(value)
+    if field == "primary_source":
+        return database.normalize_primary_source(value)
+    if field == "ignored_sources":
+        return json.dumps(database.normalize_ignored_sources(value))
     if field in database.THREAD_STATE_COLUMNS:
         # NULL keeps the "not known yet" state.
         return database.coerce_thread_state(value)
@@ -2355,7 +2363,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
     if field in ("collections", "note_links"):
         # Membership and note links are JSON lists; "[]" means none yet.
         return _coerce_text(local_value).strip() in ("", "[]")
-    if field in ("screenshots", "aliases", "external_links"):
+    if field in ("screenshots", "aliases", "external_links", "ignored_sources"):
         return _coerce_text(local_value).strip() in ("", "[]")
     if field == "launch_mode":
         # New games start on the default mode, which nobody chose.

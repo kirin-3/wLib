@@ -51,6 +51,19 @@ def test_a_field_without_a_baseline_keeps_its_value():
     assert updates["overview"] == "A game."
 
 
+def test_merge_keeps_a_field_cleared_by_the_user_after_fill():
+    first = merge_thread_details({}, CATALOG)
+    cleared = {**first, "overview": "", "aliases": []}
+    newer = {**CATALOG, "overview": "Newer overview", "aliases": ["New Alias"]}
+    updates = merge_thread_details(cleared, newer)
+    assert "overview" not in updates
+    assert "aliases" not in updates
+    # Baseline keeps the values wLib last applied so future snapshots still respect the clear.
+    baseline = json.loads(str(cleared[BASELINE_COLUMN]))
+    assert baseline["overview"] == "A game."
+    assert baseline["aliases"] == ["Alias"]
+
+
 def _details_catalog(tmp_path: Path, thread_id: int, **fields: object) -> None:
     values = {**CATALOG, **fields}
     ids = {"patreon": [{"id": "dev", "url": url} for url in values["external_links"]]}  # pyright: ignore[reportGeneralTypeIssues]
@@ -83,13 +96,15 @@ def _row(game_id: int) -> dict[str, object]:
 def test_fill_applies_new_snapshots_and_keeps_edits(
     rating_catalog, tmp_path, monkeypatch
 ):
-    _add_thread, sha = rating_catalog
+    add_thread, sha = rating_catalog
+    add_thread(1, None)
     _details_catalog(tmp_path, 1)
     filled, other = _game(1), _game(2)
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
 
     assert api._fill_thread_details_from_catalog() == 1
+    _ = api.source_resolver.resolve_now()
     game = _row(filled)
     assert game["overview"] == "A game."
     assert game["aliases"] == ["Alias"]
@@ -98,10 +113,11 @@ def test_fill_applies_new_snapshots_and_keeps_edits(
 
     _ = database.update_game(filled, {"original_title": "My title"})
     _details_catalog(tmp_path, 1, overview="Changed", original_title="新しい")
-    # Same snapshot: nothing is read again.
+    # Same snapshot: details fill skips.
     assert api._fill_thread_details_from_catalog() == 0
     sha["value"] = "sha-2"
-    assert api._fill_thread_details_from_catalog() == 1
+    _ = api._fill_thread_details_from_catalog()
+    _ = api.source_resolver.resolve_now()
     game = _row(filled)
     assert game["overview"] == "Changed"
     assert game["original_title"] == "My title"
@@ -110,12 +126,15 @@ def test_fill_applies_new_snapshots_and_keeps_edits(
 def test_a_game_added_later_is_filled_without_a_new_snapshot(
     rating_catalog, tmp_path, monkeypatch
 ):
+    add_thread, _sha = rating_catalog
+    add_thread(5, None)
     _details_catalog(tmp_path, 5)
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     assert api._fill_thread_details_from_catalog() == 0
     game_id = _game(5)
     assert api._fill_thread_details_from_catalog([game_id]) == 1
+    _ = api.source_resolver.resolve_now([game_id])
     assert _row(game_id)["language"] == "English (MTL), Japanese"
 
 
@@ -195,11 +214,14 @@ def test_update_game_cleans_the_fields_and_a_new_thread_clears_them():
 def test_details_and_baseline_round_trip_through_a_backup(
     tmp_path, rating_catalog, monkeypatch
 ):
+    add_thread, _sha = rating_catalog
+    add_thread(1, None)
     _details_catalog(tmp_path, 1)
     game_id = _game(1)
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     _ = api._fill_thread_details_from_catalog()
+    _ = api.source_resolver.resolve_now()
     _ = database.update_game(game_id, {"overview": "Edited"})
     exported = api.export_library_backup(destination_path=str(tmp_path / "b.json"))
     assert exported["success"] is True
@@ -273,9 +295,17 @@ def test_a_read_that_changes_no_state_does_not_bump_the_sync_time():
     assert database.get_setting("sync_local_modified_at") != before
 
 
-def test_lc_catalog_rating_fill_clears_rating_count(rating_catalog, monkeypatch):
+def test_lc_catalog_rating_fill_clears_rating_count(
+    rating_catalog, tmp_path, monkeypatch
+):
     _add_thread, _sha = rating_catalog
     database.update_setting("lc_enabled", "1")
+    with sqlite3.connect(tmp_path / "catalog.db") as catalog:
+        catalog.execute(
+            "INSERT OR REPLACE INTO lc_threads "
+            "(thread_id, title, rating, url, first_seen, last_seen) "
+            "VALUES (50, 'LC Rated', 4.3, 'https://lewdcorner.com/threads/50/', '', '')"
+        )
     game_id = database.add_game(
         "LC Rated",
         "",
@@ -295,14 +325,11 @@ def test_lc_catalog_rating_fill_clears_rating_count(rating_catalog, monkeypatch)
             ),
         )
         conn.commit()
-    monkeypatch.setattr(
-        "core.game_lookup.lc_thread_entries",
-        lambda _ids: {"50": {"rating": "4.3/5"}},
-    )
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
 
-    assert api._fill_thread_details_from_catalog([game_id]) == 1
+    res = api.source_resolver.resolve_now([game_id])
+    assert game_id in res.visible_changed_ids
     game = _row(game_id)
     assert game["rating"] == "4.3/5"
     assert game["rating_count"] is None

@@ -91,16 +91,13 @@ def normalize_baseline(value: object) -> str | None:
     if not isinstance(decoded, dict):
         return None
     source = cast(dict[str, object], decoded)
-    return json.dumps(
-        {
-            field: normalize_detail(field, source.get(field))
-            for field in (
-                *THREAD_DETAIL_FIELDS,
-                *(field for field in LC_FILL_FIELDS if field in source),
-            )
-        },
-        ensure_ascii=False,
-    )
+    known = (*THREAD_DETAIL_FIELDS, *LC_FILL_FIELDS)
+    cleaned = {
+        field: normalize_detail(field, source.get(field))
+        for field in known
+        if field in source
+    }
+    return json.dumps(cleaned, ensure_ascii=False)
 
 
 def merge_thread_details(
@@ -114,35 +111,53 @@ def merge_thread_details(
         else None
     )
     updates: dict[str, object] = {}
-    new_baseline: dict[str, object] = {
-        field: baseline[field]
-        for field in LC_FILL_FIELDS
-        if baseline is not None and field in baseline
-    }
+    known = (*THREAD_DETAIL_FIELDS, *LC_FILL_FIELDS)
+    new_baseline: dict[str, object] = (
+        {field: baseline[field] for field in known if field in baseline}
+        if baseline is not None
+        else {}
+    )
     for field in (
-        *THREAD_DETAIL_FIELDS,
-        *(field for field in LC_FILL_FIELDS if field in catalog),
+        *(f for f in THREAD_DETAIL_FIELDS if f in catalog),
+        *(f for f in LC_FILL_FIELDS if f in catalog),
     ):
         if field == "tags" and current.get("tags_user_edited"):
             continue
         new = normalize_detail(field, catalog.get(field))
-        new_baseline[field] = new
         stored = normalize_detail(field, current.get(field))
-        untouched = (
-            baseline is not None
-            and field not in FILL_EMPTY_ONLY_FIELDS
-            and stored == normalize_detail(field, baseline.get(field))
+        base_val = (
+            normalize_detail(field, baseline.get(field))
+            if baseline is not None and field in baseline
+            else None
         )
-        empty = not stored or (
-            field == "thread_completed"
-            and stored == "0"
-            and not (baseline and field in baseline)
+        has_baseline = (
+            base_val is not None
+            and bool(base_val)
+            and not (field == "thread_completed" and base_val == "0")
         )
-        if (empty or untouched) and stored != new:
-            updates[field] = column_value(field, new)
+        new_nonempty = bool(new) and not (field == "thread_completed" and new == "0")
+        if not new_nonempty:
+            continue
+        if has_baseline:
+            if field in FILL_EMPTY_ONLY_FIELDS:
+                if not stored and stored != new:
+                    updates[field] = column_value(field, new)
+                    new_baseline[field] = new
+            elif stored == base_val:
+                if stored != new:
+                    updates[field] = column_value(field, new)
+                new_baseline[field] = new
+        else:
+            empty = not stored or (field == "thread_completed" and stored == "0")
+            if empty:
+                if stored != new:
+                    updates[field] = column_value(field, new)
+                new_baseline[field] = new
+            elif stored == new and field not in FILL_EMPTY_ONLY_FIELDS:
+                new_baseline[field] = new
     if "rating" in updates:
         updates["rating_count"] = None
-    encoded = json.dumps(new_baseline, ensure_ascii=False)
-    if updates or current.get(BASELINE_COLUMN) != encoded:
+    encoded = json.dumps(new_baseline, ensure_ascii=False) if new_baseline else None
+    if updates or (encoded is not None and current.get(BASELINE_COLUMN) != encoded):
         updates[BASELINE_COLUMN] = encoded
     return updates

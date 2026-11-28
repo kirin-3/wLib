@@ -1120,6 +1120,25 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     if body.get("action") == "attach_lc":
                         wishlist_response = self._attach_lc(body.get("url"))
                     else:
+                        from core.sources.base import SourceValues
+                        from core.sources.resolve import (
+                            extract_f95_page_values,
+                            extract_lc_page_values,
+                            store_page_values_for_game,
+                        )
+
+                        raw_source_url = body.get("url")
+                        raw_lc_id = lewdcorner.extract_thread_id(raw_source_url)
+                        raw_f95_id = (
+                            "" if raw_lc_id else extract_thread_id(raw_source_url)
+                        )
+                        raw_page_values: SourceValues = (
+                            extract_lc_page_values(body)
+                            if raw_lc_id
+                            else extract_f95_page_values(body)
+                            if raw_f95_id
+                            else {}
+                        )
                         payload = self._prepare_game_payload(body)
                         wishlist_response = api_ref.add_game(
                             title=str(payload.get("title") or ""),
@@ -1153,6 +1172,22 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                             ),
                             original_title=str(payload.get("original_title") or ""),
                         )
+                        added_id = wishlist_response.get("id")
+                        if (
+                            wishlist_response.get("success")
+                            and isinstance(added_id, int)
+                            and raw_page_values
+                        ):
+                            if raw_lc_id:
+                                _ = store_page_values_for_game(
+                                    added_id, "lc", raw_lc_id, raw_page_values
+                                )
+                                api_ref.source_resolver.enqueue([added_id])
+                            elif raw_f95_id:
+                                _ = store_page_values_for_game(
+                                    added_id, "f95", raw_f95_id, raw_page_values
+                                )
+                                api_ref.source_resolver.enqueue([added_id])
                     if wishlist_response.get("attached") is True and not (
                         body.get("action") == "attach_lc"
                         or wishlist_response.get("attached_lc")
@@ -1261,6 +1296,8 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         "f95_post",
                         coerce_store_links(body["links"]),
                     )
+                    if api_ref is not None:
+                        api_ref.source_resolver.enqueue([int(str(game["id"]))])
             except Exception as exc:
                 status = 400
                 response = {"success": False, "error": str(exc)}

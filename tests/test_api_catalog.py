@@ -301,29 +301,73 @@ def _rating(game_id: int) -> tuple[object, object, object]:
 
 
 def test_catalog_fill_follows_the_rating_rules(rating_catalog, monkeypatch):
+    from core import database
+    from core.sources.resolve import store_page_values_for_game
+
     add_thread, _sha = rating_catalog
     empty = _rated_game(1)
     empty_with_count = _rated_game(8)
     empty_singular = _rated_game(9)
     empty_thousands = _rated_game(10)
     newer_page = _rated_game(2, "4.7/5 (130 reviews)", "2026-11-02T08:00:00+00:00", 130)
+    store_page_values_for_game(
+        newer_page,
+        "f95",
+        "2",
+        {"rating": "4.7/5 (130 reviews)", "rating_count": 130},
+        read_at="2026-11-02T08:00:00+00:00",
+    )
     older_different = _rated_game(
         3, "4.4/5 (80 reviews)", "2026-10-01T08:00:00+00:00", 80
+    )
+    database.update_game(
+        older_different,
+        {"thread_details_baseline": json.dumps({"rating": "4.4/5 (80 reviews)"})},
+    )
+    store_page_values_for_game(
+        older_different,
+        "f95",
+        "3",
+        {"rating": "4.4/5 (80 reviews)", "rating_count": 80},
+        read_at="2026-10-01T08:00:00+00:00",
     )
     older_same_no_cat_count = _rated_game(
         4, "4.6/5 (120 reviews)", "2026-10-01T08:00:00+00:00", 120
     )
+    database.update_game(
+        older_same_no_cat_count,
+        {"thread_details_baseline": json.dumps({"rating": "4.6/5 (120 reviews)"})},
+    )
+    store_page_values_for_game(
+        older_same_no_cat_count,
+        "f95",
+        "4",
+        {"rating": "4.6/5 (120 reviews)", "rating_count": 120},
+        read_at="2026-10-01T08:00:00+00:00",
+    )
     missing_count_same_rating = _rated_game(
         11, "4.6/5", "2026-10-01T08:00:00+00:00", None
+    )
+    database.update_game(
+        missing_count_same_rating,
+        {"thread_details_baseline": json.dumps({"rating": "4.6/5"})},
     )
     newer_count_same_rating = _rated_game(
         12, "4.6/5 (120 reviews)", "2026-10-01T08:00:00+00:00", 120
     )
+    database.update_game(
+        newer_count_same_rating,
+        {"thread_details_baseline": json.dumps({"rating": "4.6/5 (120 reviews)"})},
+    )
     same_rating_and_count = _rated_game(
         13, "4.6/5 (120 reviews)", "2026-10-01T08:00:00+00:00", 120
     )
+    database.update_game(
+        same_rating_and_count,
+        {"thread_details_baseline": json.dumps({"rating": "4.6/5 (120 reviews)"})},
+    )
     zero_catalog_count = _rated_game(14)
-    no_time = _rated_game(5, "3.0/5")
+    user_set_rating = _rated_game(5, "3.0/5")
     zero = _rated_game(6)
     missing = _rated_game(7, "4.0/5 (5 reviews)", "", 5)
 
@@ -346,10 +390,9 @@ def test_catalog_fill_follows_the_rating_rules(rating_catalog, monkeypatch):
         add_thread(thread_id, rating, count)
 
     api = Api()
-    refreshed: list[int] = []
-    monkeypatch.setattr(api, "_refresh_synced_library", lambda: refreshed.append(1))
+    assert api.source_resolver.wait_idle()
+    _ = api.source_resolver.resolve_now()
 
-    assert api._fill_ratings_from_catalog() == 9
     assert _rating(empty) == ("4.3/5", None, BUILT_AT)
     assert _rating(empty_with_count) == ("4.3/5 (85 reviews)", 85, BUILT_AT)
     assert _rating(empty_singular) == ("4.1/5 (1 review)", 1, BUILT_AT)
@@ -377,11 +420,11 @@ def test_catalog_fill_follows_the_rating_rules(rating_catalog, monkeypatch):
         "2026-10-01T08:00:00+00:00",
     )
     assert _rating(zero_catalog_count) == ("4.2/5", None, BUILT_AT)
-    assert _rating(no_time) == ("3.5/5", None, BUILT_AT)
+    # The user cannot edit the rating, so a differing value with an unknown
+    # read time takes the catalog rating, as before multi-source values.
+    assert _rating(user_set_rating) == ("3.5/5", None, BUILT_AT)
     assert _rating(zero) == ("", None, "")
     assert _rating(missing) == ("4.0/5 (5 reviews)", 5, "")
-    assert refreshed == [1]
-    assert get_setting("catalog_rating_fill_sha") == "sha-1"
 
 
 def test_catalog_fill_without_rating_count_column(rating_catalog, tmp_path):
@@ -392,26 +435,41 @@ def test_catalog_fill_without_rating_count_column(rating_catalog, tmp_path):
     add_thread(1, 4.3)
     with closing(sqlite3.connect(tmp_path / "catalog.db")) as catalog, catalog:
         catalog.execute("ALTER TABLE f95_thread_details DROP COLUMN rating_count")
-    assert Api()._fill_ratings_from_catalog() == 1
+    api = Api()
+    _ = api.source_resolver.resolve_now([game_id])
     assert _rating(game_id) == ("4.3/5", None, BUILT_AT)
 
 
-def test_catalog_fill_runs_once_per_snapshot(rating_catalog):
-    add_thread, sha = rating_catalog
+def test_catalog_fill_rating_always_follows_new_snapshots(rating_catalog, tmp_path):
+    import sqlite3
+
+    from core import database
+
+    add_thread, _sha = rating_catalog
     game_id = _rated_game(1)
     add_thread(1, 4.3)
     api = Api()
-    assert api._fill_ratings_from_catalog() == 1
-
-    _ = Api()  # a restart with the same snapshot
-    from core import database
-
-    _ = database.update_game(game_id, {"rating": "", "rating_updated_at": ""})
-    assert api._fill_ratings_from_catalog() == 0
-    assert _rating(game_id) == ("", None, "")
-    sha["value"] = "sha-2"
-    assert api._fill_ratings_from_catalog() == 1
+    assert api.source_resolver.wait_idle()
     assert _rating(game_id) == ("4.3/5", None, BUILT_AT)
+
+    # New snapshot with updated rating updates an untouched game.
+    add_thread(1, 4.6)
+    with closing(sqlite3.connect(tmp_path / "catalog.db")) as catalog, catalog:
+        catalog.execute(
+            "UPDATE meta SET value = '2026-11-05T12:00:00Z' WHERE key = 'built_at'"
+        )
+    _ = api.source_resolver.resolve_now([game_id])
+    assert _rating(game_id) == ("4.6/5", None, "2026-11-05T12:00:00Z")
+
+    # The user cannot edit the rating: an empty rating fills again.
+    _ = database.update_game(game_id, {"rating": "", "rating_updated_at": ""})
+    add_thread(1, 4.9)
+    with closing(sqlite3.connect(tmp_path / "catalog.db")) as catalog, catalog:
+        catalog.execute(
+            "UPDATE meta SET value = '2026-11-06T12:00:00Z' WHERE key = 'built_at'"
+        )
+    _ = api.source_resolver.resolve_now([game_id])
+    assert _rating(game_id) == ("4.9/5", None, "2026-11-06T12:00:00Z")
 
 
 def test_catalog_fill_does_nothing_when_the_catalog_is_off(rating_catalog):
@@ -419,9 +477,8 @@ def test_catalog_fill_does_nothing_when_the_catalog_is_off(rating_catalog):
     game_id = _rated_game(1)
     add_thread(1, 4.3)
     update_setting("catalog_enabled", "0")
-    assert Api()._fill_ratings_from_catalog() == 0
+    _ = Api().source_resolver.resolve_now([game_id])
     assert _rating(game_id) == ("", None, "")
-    assert get_setting("catalog_rating_fill_sha") in (None, "")
 
 
 def test_catalog_fill_is_the_install_callback(started):
@@ -548,6 +605,7 @@ def test_fill_missing_f95_from_catalog_all_fields_and_rules(
     )
 
     api = Api()
+    assert api.source_resolver.wait_idle()
     refreshes: list[int] = []
     wakes: list[int] = []
     monkeypatch.setattr(api.cover_cache, "wake", lambda: wakes.append(1))
@@ -559,19 +617,19 @@ def test_fill_missing_f95_from_catalog_all_fields_and_rules(
 
     monkeypatch.setattr(api, "_refresh_synced_library", track_refresh)
 
+    # _fill_missing_f95_from_catalog fills only empty F95 tags; the resolver
+    # owns developer, cover, engine, and rating.
     changed = api._fill_missing_f95_from_catalog(None)
     assert set(changed) == {
         empty_id,
         status_zero_id,
         over_five_id,
         no_rating_id,
-        empty_baseline_id,
-        user_edited_id,
-        has_tags_id,
     }
     assert filled_id not in changed
     assert refreshes == [1]
     assert wakes == [1]
+    _ = api.source_resolver.resolve_now()
 
     empty = database.get_game(empty_id)
     assert empty["developer"] == "Studio A"
@@ -587,7 +645,8 @@ def test_fill_missing_f95_from_catalog_all_fields_and_rules(
     assert filled["developer"] == "My Dev"
     assert filled["cover_image_path"] == "https://mine/cover.jpg"
     assert filled["engine"] == "VN"
-    assert filled["rating"] == "3.9/5"
+    # The user cannot edit the rating: it follows its sources (read time unknown).
+    assert filled["rating"] == "4.8/5"
     assert filled["tags"] == "mine"
     assert filled["version"] == "2.0"
 
@@ -753,8 +812,9 @@ def test_on_catalog_installed_runs_one_time_f95_fill(f95_metadata_catalog, monke
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
 
-    # First callback fills existing game and records the device-local setting.
+    # First callback fills existing game and records the device-local settings.
     api._on_catalog_installed()
+    assert api.source_resolver.wait_idle()
     game = database.get_game(game_id)
     assert game["developer"] == "OneTime Dev"
     assert game["cover_image_path"] == "https://f95/onetime.jpg"
@@ -762,30 +822,73 @@ def test_on_catalog_installed_runs_one_time_f95_fill(f95_metadata_catalog, monke
     assert game["tags"] == "3dcg"
     assert game["rating"] == "4.5/5"
     assert get_setting("catalog_f95_fill_done") == "1"
+    assert get_setting("sources_resolved_once") == "1"
 
-    # Second callback after user clears cover leaves it empty.
-    database.update_game(game_id, {"cover_image_path": ""})
+    # A changed catalog cover updates an untouched game on a new snapshot.
+    add_f95(
+        400,
+        creator="OneTime Dev",
+        cover_url="https://f95/updated-cover.jpg",
+        rating=4.5,
+        prefixes=[1],
+        tags=[10],
+    )
     api._on_catalog_installed()
+    assert api.source_resolver.wait_idle()
+    assert (
+        database.get_game(game_id)["cover_image_path"]
+        == "https://f95/updated-cover.jpg"
+    )
+
+    # Once the user clears the cover or tags, later snapshots leave them empty.
+    database.update_game(game_id, {"cover_image_path": "", "tags": ""})
+    add_f95(
+        400,
+        creator="OneTime Dev",
+        cover_url="https://f95/third-cover.jpg",
+        rating=4.5,
+        prefixes=[1],
+        tags=[10, 11],
+    )
+    api._on_catalog_installed()
+    assert api.source_resolver.wait_idle()
     assert database.get_game(game_id)["cover_image_path"] == ""
+    assert database.get_game(game_id)["tags"] == ""
 
-    # Device-local setting is absent from a JSON library export.
+    # Device-local settings are absent from a JSON library export.
     backup = build_library_backup({"sections": list(SUPPORTED_SECTIONS)})
-    assert "catalog_f95_fill_done" not in json.dumps(backup)
+    serialized = json.dumps(backup)
+    assert "catalog_f95_fill_done" not in serialized
+    assert "sources_resolved_once" not in serialized
 
-    # No catalog on first callback leaves setting unset; runs on next install.
+    # No catalog on first callback leaves settings unset; runs on next install.
     update_setting("catalog_f95_fill_done", "")
-    database.update_game(game_id, {"cover_image_path": "", "developer": ""})
+    update_setting("sources_resolved_once", "")
+    add_f95(
+        401,
+        creator="Fresh Dev",
+        cover_url="https://f95/fresh.jpg",
+        rating=4.5,
+        prefixes=[1],
+        tags=[10],
+    )
+    fresh_id = database.add_game("Fresh", "", "https://f95zone.to/threads/401/")
     backup_bytes = catalog_path.read_bytes()
     catalog_path.unlink()
     api._on_catalog_installed()
+    assert api.source_resolver.wait_idle()
     assert get_setting("catalog_f95_fill_done") in (None, "")
-    assert database.get_game(game_id)["cover_image_path"] == ""
+    assert get_setting("sources_resolved_once") in (None, "")
+    assert database.get_game(fresh_id)["cover_image_path"] == ""
 
     catalog_path.write_bytes(backup_bytes)
     api._on_catalog_installed()
+    assert api.source_resolver.wait_idle()
     assert get_setting("catalog_f95_fill_done") == "1"
-    assert database.get_game(game_id)["cover_image_path"] == "https://f95/onetime.jpg"
-    assert database.get_game(game_id)["developer"] == "OneTime Dev"
+    assert get_setting("sources_resolved_once") == "1"
+    assert database.get_game(fresh_id)["cover_image_path"] == "https://f95/fresh.jpg"
+    assert database.get_game(fresh_id)["developer"] == "Fresh Dev"
+    assert database.get_game(fresh_id)["tags"] == "3dcg"
 
 
 def test_api_lookup_lc_partner_returns_f95_catalog_entry(

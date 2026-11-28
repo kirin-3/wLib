@@ -137,7 +137,26 @@ Stores the library records and their associated configuration flags.
 | `aliases` | `TEXT DEFAULT '[]'` | JSON list of other titles. `update_game` also takes plain text with one title per line (never split on commas); read back as `list[str]`. Same fill and edit rules. |
 | `language` | `TEXT DEFAULT ''` | The first post's Language text as written, e.g. `English (Sonnet 5.5 & Opus 5.5), Japanese`. The UI makes `Language: <name>` filter tags from it. Same fill and edit rules. |
 | `external_links` | `TEXT DEFAULT '[]'` | JSON list of the developer's http(s) links (Patreon, SubscribeStar, itch, Ko-fi, Steam, Discord) from the first post; read back as `list[str]`. Same fill and edit rules. |
-| `thread_details_baseline` | `TEXT` (nullable) | JSON object of the five detail values the catalog applied last. NULL means never filled. A detail field takes a new catalog value only while it is empty or equal to its baseline value, so user edits are kept (`core/thread_details.py`). Cleared with the five fields when `f95_url` moves to another thread. |
+| `thread_details_baseline` | `TEXT` (nullable) | Source baseline: JSON object of the resolved and detail field values wLib applied last (`title`, `developer`, `cover_image_path`, `rating`, `engine`, `overview`, `original_title`, `language`, plus `aliases`, `external_links`, and LC-only `tags`, `version`, `thread_completed`). `NULL` means never filled. A field whose stored value differs from its baseline (including a field cleared after wLib applied a value) counts as user-set and is kept until reset. Exported and synced with game metadata; accepted by `update_game` for Undo. |
+| `primary_source` | `TEXT DEFAULT ''` | User-chosen primary source provider id (for example `f95`, `lc`, `dlsite`, `vndb`, `ryuugames`), or `''` for automatic order (`f95`, `lc`, `dlsite`, `vndb`, `ryuugames`). Exported and synced with game metadata; in `SYNC_GAME_COLUMNS` and the `update_game` allowlist. |
+| `ignored_sources` | `TEXT DEFAULT '[]'` | JSON array of `"site:id"` strings for catalog-group sources the user ignored for this game (decoded as `list[str]` on read). Ignored entries are never re-added by future catalog snapshots. Exported and synced with game metadata; in `SYNC_GAME_COLUMNS` and the `update_game` allowlist. |
+
+### Table: `game_source_state`
+
+Device-local cache of per-source metadata values and non-F95/LC version state (`core/sources/`). It is never exported or synced, has no sync triggers, and is rebuilt from the installed catalog and live thread reads. Deleting a game cascades to its rows.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `game_id` | `INTEGER NOT NULL` | References `games.id` with `ON DELETE CASCADE`. |
+| `source` | `TEXT NOT NULL` | Provider id (`f95`, `lc`, `dlsite`, `vndb`, `ryuugames`). Primary key is `(game_id, source)`. |
+| `external_id` | `TEXT NOT NULL` | Stable site identity for this source. |
+| `origin` | `TEXT NOT NULL` | `'own'` (from the game's own thread URL or store link) or `'group'` (added via catalog `game_groups`). |
+| `field_values` | `TEXT NOT NULL DEFAULT '{}'` | JSON object of resolved-candidate field values (`SourceValues`) from this source. |
+| `values_at` | `TEXT NOT NULL DEFAULT ''` | ISO timestamp of the catalog build or thread page read that produced `field_values`. |
+| `latest_version` | `TEXT NOT NULL DEFAULT ''` | Latest observed version for sources without dedicated columns on `games` (such as `ryuugames`). |
+| `latest_at` | `TEXT NOT NULL DEFAULT ''` | ISO timestamp of `latest_version`, or empty when unknown. |
+
+`idx_game_source_state_source(source, external_id)` indexes lookups by source identity.
 
 ### Table: `game_links`
 
