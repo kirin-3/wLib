@@ -1084,6 +1084,9 @@ def test_check_for_updates_stores_page_rating(monkeypatch):
     )
 
     assert api.check_for_updates(url)["success"] is True
+    # The check queues a background resolve pass; let it end before the
+    # manual rating below, or it can write the page rating back over it.
+    assert api.source_resolver.wait_idle()
 
     game = get_all_games()[0]
     assert game["rating"] == "4.6/5 (120 reviews)"
@@ -1101,6 +1104,7 @@ def test_check_for_updates_stores_page_rating(monkeypatch):
     page.pop("rating")
     page.pop("rating_count")
     assert api.check_for_updates(url)["success"] is True
+    assert api.source_resolver.wait_idle()
     game = get_all_games()[0]
     assert game["rating"] == "4.1/5 (30 reviews)"
     assert game["rating_count"] == 30
