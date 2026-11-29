@@ -151,6 +151,15 @@ def test_an_idle_daemon_sleeps_until_the_next_due_item(tmp_path):
     assert all(b - a <= 61 for a, b in pairwise(idle))
 
 
+def test_a_first_start_stores_its_publish_slot(tmp_path):
+    from catalog_server.daemon import DAEMON_KEY, SLOT_KEY, slot_after
+
+    daemon, clock, state = _daemon(tmp_path, [])
+    stored = state.get(DAEMON_KEY, SLOT_KEY)
+    assert isinstance(stored, (int, float))
+    assert slot_after(float(stored)) == daemon.next_publish() > clock.now
+
+
 def test_a_restart_keeps_the_hourly_schedule(tmp_path):
     daemon, clock, state = _daemon(tmp_path, [StepSource("f95", sweep=False)])
     daemon.run(until=START + 10)

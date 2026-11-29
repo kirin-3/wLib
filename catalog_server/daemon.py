@@ -219,6 +219,9 @@ class Daemon:
         self._slot_done: float = (
             float(slot) if isinstance(slot, (int, float)) else slot_at_or_before(now)
         )
+        if not isinstance(slot, (int, float)):
+            # Stored at once, so `status` shows the next publish before the first one.
+            state.put(DAEMON_KEY, SLOT_KEY, self._slot_done)
         retry = state.get(DAEMON_KEY, RETRY_KEY)
         self._retry_at: float | None = (
             float(retry) if isinstance(retry, (int, float)) else None
