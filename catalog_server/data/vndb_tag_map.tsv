@@ -1,0 +1,222 @@
+# VNDB tag map. A row also applies to the tags below its tag in VNDB's
+# tag tree, unless a tag below has its own row (see docs/catalog.md).
+# Tags that the map does not reach are dropped (the vndb `*` row).
+tag_id	action	target	note
+# The 200 most used tags (2026-11-29 catalog, after the tag ID filter).
+g133	tag	male protagonist	Male Protagonist
+g214	keep		Nukige
+g23	drop		Sexual Content
+g733	keep		Defloration
+g3171	keep		High School Student Heroine
+g1297	drop		Doggy Style
+g1581	drop		Cowgirl
+g268	keep		Only a Single Heroine
+g134	tag	female protagonist	Female Protagonist
+g878	drop		Missionary Position
+g304	keep		High Sexual Content
+g1190	tag	oral sex	Cunnilingus
+g373	keep		Student Heroine
+g756	tag	virgin	Only Virgin Heroines
+g1393	keep		Outdoor Sex
+g3172	keep		Sex with Protagonist Only
+g191	keep		Heroine with Glasses
+g137	keep		Adult Protagonist
+g1736	drop		Sitting Sex
+g1735	drop		Standing Sex
+g96	tag	romance	Romance
+g465	keep		Adult Heroine
+g201	keep		Protagonist's Childhood Friend as a Heroine
+g735	keep		Sex in Public Places
+g2138	drop		Quickie Fix Position
+g875	keep		Twin Tail Heroine
+g380	drop		Early Sexual Content
+g2002	tag	gay	Boy x Boy Romance Only
+g464	keep		Heroine with Sexual Experience
+g220	tag	bdsm	Bondage
+g84	tag	rape	Rape
+g1085	tag	bukkake	Bukkake
+g3065	tag	gay	Male on Male Sex Only
+g154	tag	loli	Loli Heroine
+g894	tag	oral sex	Sixty-nine
+g905	drop		Sounds of Copulation
+g721	tag	sex toys	Vibrators
+g1796	drop		Bathroom Sex
+g1764	tag	ahegao	Ahegao
+g82	tag	lesbian	Lesbian Sex
+g420	keep		Under the Same Roof
+g1184	keep		High School Student Protagonist
+g104	tag	humor	Comedy
+g1324	keep		Female Ejaculation
+g48	tag	school setting	High School
+g178	tag	rape	Tentacle Rape
+g178	tag	tentacles	Tentacle Rape
+g544	keep		Student Protagonist
+g177	keep		Teacher Heroine
+g515	keep		Married Heroine
+g2252	keep		Perverted Heroine
+g677	keep		Ponytail Heroine
+g2063	drop		Background Moans
+g2232	keep		Only Adult Heroines
+g2	tag	fantasy	Fantasy
+g3203	keep		Protagonist's Younger Sister as a Heroine
+g916	tag	oral sex	Blowjob
+g880	keep		Protagonist in Relationship
+g461	keep		Heroine with Zettai Ryouiki
+g986	tag	lactation	Lactation During Sex
+g1080	keep		Intercrural Sex
+g2920	keep		Heroine Having Sex with Others
+g602	keep		Tsundere Heroine
+g396	tag	pregnancy	Pregnant Sex
+g1582	drop		Reverse Cowgirl
+g511	tag	rape	High Amounts of Rape
+g186	keep		Ojousama Heroine
+g1738	drop		Butterfly
+g2237	keep		Heroine with Pubic Hair
+g112	keep		Maid Heroine
+g1380	tag	cheating	Infidelity
+g221	keep		Modern Day Japan
+g1356	drop		Ejaculation Choice
+g3162	keep		Protagonist's Full Sister as a Heroine
+g530	keep		Tomboy Heroine
+g978	tag	pregnancy	Impregnation
+g718	tag	female domination	Female Domination
+g1084	tag	multiple penetration	Multiple Penetration
+g513	tag	netorare	Netorare
+g83	tag	gay	Male on Male Sex
+g752	tag	furry	Furry
+g1323	tag	rape	Gang Rape
+g1323	tag	group sex	Gang Rape
+g1955	drop		Kissing Scene
+g2228	keep		Sex at School
+g594	keep		Dark Skinned Heroine
+g2437	tag	multiple penetration	Double Penetration (Group Sex)
+g2437	tag	group sex	Double Penetration (Group Sex)
+g2437	tag	anal sex	Double Penetration (Group Sex)
+g2331	drop		French Kiss
+g1283	tag	voyeurism	Voyeurism
+g1185	keep		University Student Protagonist
+g1824	keep		Sex in Front of an Audience
+g1595	drop		Sex in Water
+g1269	keep		Brocon Heroine
+g906	tag	internal view	Internal Exhibition of Sex
+g1579	tag	sex toys	Anal Toys
+g195	keep		Deredere Heroine
+g533	tag	big tits	Big Breast Sizes Heroine
+g615	keep		Perverted Protagonist
+g743	keep		More Than Seven Heroines
+g856	keep		Heroine with Swimsuits
+g1737	drop		Spoons
+g47	tag	school setting	School
+g670	keep		Protagonist with Sexual Experience
+g514	keep		Netori
+g228	keep		Protagonist's Non-blood-related Sister as a Heroine
+g147	keep		Drama
+g1396	tag	loli	Only Loli Heroines
+g2548	tag	furry	Sex Involving Furries
+g236	keep		Low Sexual Content
+g19	keep		Mystery
+g65	keep		Fighting Heroine
+g1196	keep		White Haired Heroine
+g1580	keep		Excessive Semen
+g115	keep		Miko Heroine
+g1742	keep		Discreet Sex
+g4	keep		Magic
+g3039	tag	bdsm	Rope Bondage
+g95	keep		Non-blood-related Brother/Sister Incest
+g844	tag	exhibitionism	Exhibitionism
+g219	tag	slave	Sexual Slavery
+g1086	keep		Anilingus
+g3105	tag	corruption	Sexual Corruption
+g1117	tag	bdsm	BDSM
+g3104	keep		Only Non-Virgin Heroines
+g1053	keep		Heroine with Ahoge
+g578	keep		Protagonist's Kouhai as a Heroine
+g406	tag	rape	Rapist Protagonist
+g1171	tag	spanking	Erotic Spanking
+g749	tag	anal sex	Anal Penetration
+g1920	keep		Heroine's Mother as a Heroine
+g751	tag	titfuck	Boobjob
+g2109	tag	bdsm	Sexual Blindfold
+g113	keep		Protagonist's Senpai as a Heroine
+g1441	keep		Only a Single Hero
+g2110	drop		Reverse Missionary
+g475	keep		Teacher Protagonist
+g401	keep		Protagonist with Glasses
+g394	tag	pregnancy	Pregnancy
+g294	keep		Princess Heroine
+g194	keep		Classic Tsundere Heroine
+g1986	tag	lesbian	Girl x Girl Romance Only
+g107	keep		Kuudere Heroine
+g143	keep		Modern Day
+g258	keep		Shy Heroine
+g1170	tag	gay	Bara
+g454	keep		Slice of Life
+g1312	keep		University Student Heroine
+g903	keep		Promiscuous Heroine
+g760	drop		Summer
+g1823	tag	slave	Sexual Slavery (Choukyou Variation)
+g7	tag	horror	Horror
+g105	tag	sci-fi	Science Fiction
+g692	keep		Proactive Protagonist
+g1739	drop		Piledriver
+g839	keep		Foreigner Heroine
+g416	keep		Protagonist's Cousin as a Heroine
+g635	keep		Nurse Heroine
+g1640	tag	rape	Monster Rape
+g1640	tag	monster	Monster Rape
+g2387	keep		Only Younger Heroines
+g531	tag	mind control	Erotic Mind Control
+g300	drop		Late Sexual Content
+g676	drop		Flashback
+g937	tag	mind control	Mind Control
+g2552	keep		Muscular Hero
+g139	keep		Fighting Protagonist
+g975	drop		Short Sexual Scenes
+g668	tag	male protagonist	Shota Protagonist
+g668	tag	shota	Shota Protagonist
+g731	drop		Condoms
+g681	keep		Energetic Heroine
+g3317	keep		Only Blood-related Heroines
+g193	keep		Modern Tsundere Heroine
+g1335	drop		Central Heroine
+g343	tag	twins	Twin Sisters as Heroines
+g650	keep		Protagonist's Blood-related Mother as a Heroine
+g897	tag	scat	Scat
+g2079	keep		Facesitting
+g1333	keep		Protagonist's Girlfriend as a Heroine
+
+# Parent tags: one row covers the most used tags below them.
+g917	tag	handjob	Handjob
+g750	tag	footjob	Footjob
+g1087	tag	masturbation	Masturbation
+g179	tag	group sex	Group Sex
+g156	tag	loli	Lolicon
+g88	tag	incest	Blood-related Incest
+g1515	keep		Fingering
+g689	tag	urination	Urination Fetish
+g587	keep		Small Breast Sizes Heroine (Non-Loli)
+g2871	keep		Heroine Sisters
+g184	tag	shota	Shotacon
+
+# Tags below a mapped tag whose meaning differs from the row above.
+g345	tag	sci-fi	Extraterrestrial
+g6	tag	superpowers	Superpowers
+g1041	tag	possession	Possession
+g356	tag	parody	Parody
+g1663	keep		Netorase
+g3832	keep		Reverse Netorase
+g1710	tag	swinging	Swinging
+g207	keep		Attempted Rape
+g2251	keep		Naizuri
+g1281	tag	group sex	Group Sex of Several Females
+g1281	tag	lesbian	Group Sex of Several Females
+g1328	tag	group sex	Group Sex of Several Males
+g1328	tag	gay	Group Sex of Several Males
+g91	tag	incest	Blood-related Sister/Sister Incest
+g91	tag	lesbian	Blood-related Sister/Sister Incest
+g947	tag	incest	Blood-related Mother/Daughter Incest
+g947	tag	lesbian	Blood-related Mother/Daughter Incest
+g1698	tag	incest	Blood-related Brother/Brother Incest
+g1698	tag	gay	Blood-related Brother/Brother Incest
+g1697	tag	incest	Blood-related Father/Son Incest
+g1697	tag	gay	Blood-related Father/Son Incest

@@ -29,7 +29,7 @@ from .store import (
     StateStore,
     utc_now,
 )
-from .tag_map import MAP_PATH, TagMapResult, publish_tag_map
+from .tag_map import MAP_PATHS, TagMapResult, publish_tag_map
 
 log = logging.getLogger("catalog_server.run")
 
@@ -184,7 +184,7 @@ def publish_cycle(
         result.groups = groups
         log.info("groups: %d", groups)
         tick()
-        result.tag_map = publish_tag_map(catalog, state, MAP_PATH)
+        result.tag_map = publish_tag_map(catalog, state, MAP_PATHS)
         if storage is not None:
             counts = manifest_sources(catalog, state)
             refusal = publish_refusal(published_sources(storage), counts)

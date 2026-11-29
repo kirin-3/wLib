@@ -5,6 +5,7 @@ import json
 import os
 import sqlite3
 from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import cast
 
@@ -258,6 +259,16 @@ CREATE TABLE IF NOT EXISTS dlsite_genres (
     name_en TEXT,
     checked_at TEXT
 );
+-- VNDB's tag tree from the weekly tags dump (never published). `parents`
+-- is a JSON list of tag IDs; `meta` marks grouping tags.
+CREATE TABLE IF NOT EXISTS vndb_tags (
+    tag_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    category TEXT NOT NULL,
+    meta INTEGER NOT NULL,
+    applicable INTEGER NOT NULL,
+    parents TEXT NOT NULL
+);
 -- Link pairs from the last `tools.import_links` run (never published; only
 -- the links made from them are). Each import replaces the whole list.
 CREATE TABLE IF NOT EXISTS imported_links (
@@ -329,6 +340,18 @@ DLSITE_DETAILS_NEW_DAYS = 7
 # Game-group sites whose entries already give the game an overview, so a
 # DLsite work grouped with one of them needs no DLsite description.
 DLSITE_DETAILS_COVERED_BY: tuple[str, ...] = ("f95", "lc", "vndb", "ryuugames")
+
+
+@dataclass(frozen=True)
+class VndbTag:
+    """One tag of VNDB's tag tree, as kept in `state.sqlite`."""
+
+    tag_id: str
+    name: str
+    category: str
+    meta: bool
+    applicable: bool
+    parents: tuple[str, ...]
 
 
 def _owned(source: str) -> str:
@@ -436,7 +459,12 @@ class CatalogStore:
                 ),
                 (
                     "vndb_vns",
-                    {"description": "TEXT", "rating": "REAL", "votecount": "INTEGER"},
+                    {
+                        "description": "TEXT",
+                        "rating": "REAL",
+                        "votecount": "INTEGER",
+                        "tag_ids": "TEXT NOT NULL DEFAULT '[]'",
+                    },
                 ),
                 (
                     "ryuu_posts",
@@ -1255,6 +1283,52 @@ class StateStore:
                 "INSERT OR IGNORE INTO dlsite_skipped (product_id) VALUES (?)",
                 [(value,) for value in ids],
             )
+
+    def replace_vndb_tags(self, tags: Iterable[VndbTag]) -> int:
+        """Replace the VNDB tag tree in one transaction; returns the tag count."""
+        with self.conn:
+            _ = self.conn.execute("DELETE FROM vndb_tags")
+            cursor = self.conn.executemany(
+                "INSERT OR REPLACE INTO vndb_tags "
+                + "(tag_id, name, category, meta, applicable, parents) "
+                + "VALUES (?, ?, ?, ?, ?, ?)",
+                [
+                    (
+                        tag.tag_id,
+                        tag.name,
+                        tag.category,
+                        int(tag.meta),
+                        int(tag.applicable),
+                        json.dumps(list(tag.parents)),
+                    )
+                    for tag in tags
+                ],
+            )
+        return cursor.rowcount
+
+    def vndb_tags(self) -> dict[str, VndbTag]:
+        """The stored VNDB tag tree by tag ID; empty before the first dump."""
+        found = cast(
+            list[tuple[str, str, str, int, int, str]],
+            self.conn.execute(
+                "SELECT tag_id, name, category, meta, applicable, parents "
+                + "FROM vndb_tags"
+            ).fetchall(),
+        )
+        tags: dict[str, VndbTag] = {}
+        for tag_id, name, category, meta, applicable, parents in found:
+            raw = cast(object, json.loads(parents))
+            tags[tag_id] = VndbTag(
+                tag_id,
+                name,
+                category,
+                bool(meta),
+                bool(applicable),
+                tuple(str(parent) for parent in cast(list[object], raw))
+                if isinstance(raw, list)
+                else (),
+            )
+        return tags
 
     def has_dlsite_genres(self) -> bool:
         return (

@@ -5,8 +5,9 @@ The daemon sends one report per publish, built from the cycle's run record:
 all steps since the previous publish. The report gives each step's new,
 removed and total rows, the requests it sent, and every problem: failed or
 rate-limited steps, lost logins, steps skipped for a missing cookie, a
-refused publish, an error that ended the publish, and the DLsite tag map
-rows that this publish's map check changed or dropped.
+refused publish, an error that ended the publish, the tag map rows (DLsite
+and VNDB) that this publish's map check changed or dropped, an unreadable map
+file, and problems with the VNDB tag tree.
 """
 
 import json
@@ -95,10 +96,18 @@ def build_report(
         problems.append(f"Run failed: {_cut(result.error, _DETAIL_LIMIT)}")
     tag_map = result.tag_map
     map_issues = (
-        [("Changed", tag_map.changed), ("Dropped", tag_map.dropped)] if tag_map else []
+        [
+            ("File", tag_map.file_problem.splitlines()),
+            ("Changed", tag_map.changed),
+            ("Dropped", tag_map.dropped),
+            ("Warnings", tag_map.warnings),
+        ]
+        if tag_map
+        else []
     )
-    if tag_map and (tag_map.file_problem or any(rows for _, rows in map_issues)):
-        problems.append("The DLsite tag map has problems. See the tag map field.")
+    map_issues = [(action, rows) for action, rows in map_issues if rows]
+    if map_issues:
+        problems.append("The tag map has problems. See the tag map field.")
 
     published = result.manifest is not None
     if not published:
@@ -138,26 +147,14 @@ def build_report(
     ]
     if notes:
         fields.append({"name": "Notes", "value": _cut("\n".join(notes), _FIELD_LIMIT)})
-    if tag_map:
-        if tag_map.file_problem:
-            fields.append(
-                {
-                    "name": "DLsite tag map",
-                    "value": _cut(tag_map.file_problem, _FIELD_LIMIT),
-                }
-            )
-        elif any(rows for _, rows in map_issues):
-            lines_by_action = [
-                _cut(
-                    f"**{action} ({len(rows)})**\n" + "\n".join(rows),
-                    (_FIELD_LIMIT - 2) // 2,
-                )
-                for action, rows in map_issues
-                if rows
-            ]
-            fields.append(
-                {"name": "DLsite tag map", "value": "\n\n".join(lines_by_action)}
-            )
+    if map_issues:
+        # Each part gets an equal share, so one long list cannot hide the others.
+        share = (_FIELD_LIMIT - 2 * (len(map_issues) - 1)) // len(map_issues)
+        lines_by_action = [
+            _cut(f"**{action} ({len(rows)})**\n" + "\n".join(rows), share)
+            for action, rows in map_issues
+        ]
+        fields.append({"name": "Tag map", "value": "\n\n".join(lines_by_action)})
     return {
         "username": "wLib catalog",
         # Text from sites and errors must never ping anyone.

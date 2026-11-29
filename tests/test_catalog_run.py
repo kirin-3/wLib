@@ -206,7 +206,11 @@ def test_run_publishes_and_records_tag_map_issues(tmp_path, monkeypatch, broken_
         ),
         encoding="utf-8",
     )
-    monkeypatch.setattr("catalog_server.runner.MAP_PATH", path)
+    vndb_path = tmp_path / "vndb.tsv"
+    vndb_path.write_text("tag_id\taction\ttarget\tnote\n", encoding="utf-8")
+    monkeypatch.setattr(
+        "catalog_server.runner.MAP_PATHS", {"dlsite": path, "vndb": vndb_path}
+    )
     storage = MemoryStorage()
     result = run(
         ctx.catalog,
@@ -223,13 +227,20 @@ def test_run_publishes_and_records_tag_map_issues(tmp_path, monkeypatch, broken_
     record = ctx.state.recent_runs()[0]["tag_map"]
     if broken_file:
         assert "TSV header" in record["file_problem"]
-        assert rows(ctx.catalog, "SELECT * FROM tag_map") == []
+        assert rows(ctx.catalog, "SELECT site, tag_id FROM tag_map ORDER BY 1") == [
+            ("dlsite", "*"),
+            ("vndb", "*"),
+        ]
     else:
         assert "unknown F95 tag" in record["changed"][0]
         assert "unknown action" in record["dropped"][0]
-        assert rows(ctx.catalog, "SELECT tag_id, action, target FROM tag_map") == [
-            ("001", "keep", "Genre name"),
-        ]
+        assert rows(
+            ctx.catalog,
+            "SELECT tag_id, action, target FROM tag_map WHERE site = 'dlsite' "
+            + "ORDER BY tag_id",
+        ) == [("*", "keep", ""), ("001", "keep", "Genre name")]
+    # No tag tree is stored yet, so the record names it.
+    assert "no VNDB tag tree" in record["warnings"][0]
 
 
 def test_cli_refuses_to_publish_an_empty_catalog(tmp_path):

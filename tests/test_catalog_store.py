@@ -67,7 +67,12 @@ def test_source_metadata_migration_preserves_existing_rows(tmp_path):
             "vn_id",
             "v123",
             {},
-            {"description": None, "rating": None, "votecount": None},
+            {
+                "description": None,
+                "rating": None,
+                "votecount": None,
+                "tag_ids": "[]",
+            },
         ),
         (
             "ryuu_posts",
@@ -100,6 +105,18 @@ def test_source_metadata_migration_preserves_existing_rows(tmp_path):
             assert row == (id_, "Existing", *metadata.values())
     finally:
         catalog.close()
+
+
+def test_upserted_vn_keeps_its_tag_ids(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    row = {"vn_id": "v1", "title": "A", "url": "u", "tag_ids": ["g133", "g7"]}
+    catalog.upsert("vndb_vns", "vn_id", [row], "2026-01-01T00:00:00Z")
+    catalog.upsert("vndb_vns", "vn_id", [{**row, "title": "B"}], "2026-02-01T00:00:00Z")
+    assert catalog.conn.execute("SELECT title, tag_ids FROM vndb_vns").fetchone() == (
+        "B",
+        json.dumps(["g133", "g7"]),
+    )
+    catalog.close()
 
 
 def test_upsert_keeps_first_seen_and_clears_removed(tmp_path):
@@ -874,3 +891,30 @@ def test_dlsite_details_queue_refuses_an_unknown_kind(tmp_path):
     catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
     with pytest.raises(ValueError, match="unknown queue kind"):
         catalog.dlsite_details_queue("all", 10)
+
+
+def test_vndb_tag_tree_is_replaced_and_read_back(tmp_path):
+    from catalog_server.store import VndbTag
+
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    try:
+        assert state.vndb_tags() == {}
+        old = VndbTag("g1", "Old", "cont", False, True, ())
+        assert state.replace_vndb_tags([old]) == 1
+        tags = [
+            VndbTag("g7", "Jealousy", "cont", False, True, ("g1",)),
+            VndbTag("g8", "Grouping", "ero", True, False, ()),
+            VndbTag("g9", "Netorare", "ero", False, True, ("g7", "g8")),
+        ]
+        assert state.replace_vndb_tags(tags) == 3
+        assert state.vndb_tags() == {tag.tag_id: tag for tag in tags}
+    finally:
+        state.close()
+
+
+def test_the_vndb_tag_tree_is_never_in_the_published_catalog(tmp_path):
+    catalog, state = open_stores(str(tmp_path / "data"))
+    catalog.close()
+    state.close()
+    assert "vndb_tags" in _tables(tmp_path / "data" / "state.sqlite")
+    assert "vndb_tags" not in _tables(tmp_path / "data" / "catalog.sqlite")

@@ -163,3 +163,112 @@ def test_legacy_genres_use_only_an_explicit_read_only_state(
         "# Coverage: 2/3 genre uses (66.7%)",
         "# Genre uses without a resolved ID: 1",
     ]
+
+
+def _vndb_files(tmp_path):
+    from catalog_server.store import VndbTag
+
+    path = tmp_path / "catalog.sqlite"
+    state_path = tmp_path / "state.sqlite"
+    catalog = CatalogStore(str(path))
+    state = StateStore(str(state_path))
+    now = "2026-11-28T00:00:00Z"
+    vns = [
+        ("v1", ["g7", "g8"]),
+        ("v2", ["g8", "g20"]),
+        ("v3", ["g8"]),
+        ("v4", ["g20"]),
+    ]
+    catalog.upsert(
+        "vndb_vns",
+        "vn_id",
+        [
+            {"vn_id": vn_id, "title": vn_id, "url": "u", "tag_ids": tag_ids}
+            for vn_id, tag_ids in vns
+        ]
+        + [{"vn_id": "v5", "title": "Removed", "url": "u", "tag_ids": ["g8"]}],
+        now,
+    )
+    with catalog.conn:
+        catalog.conn.execute(
+            "UPDATE vndb_vns SET removed_at = ? WHERE vn_id = 'v5'", (now,)
+        )
+    state.replace_vndb_tags(
+        [
+            VndbTag("g1", "Theme", "cont", True, False, ()),
+            VndbTag("g7", "Jealousy", "cont", False, True, ("g1",)),
+            VndbTag("g8", "Netorare", "ero", False, True, ("g7",)),
+            VndbTag("g20", "Unrelated", "cont", False, True, ("g1",)),
+        ]
+    )
+    catalog.close()
+    state.close()
+    map_path = tmp_path / "vndb.tsv"
+    map_path.write_text(
+        "tag_id\taction\ttarget\tnote\n"
+        "g7\ttag\tcheating\tJealousy\n"
+        "g1\tkeep\t\tTheme\n",
+        encoding="utf-8",
+    )
+    return path, state_path, map_path
+
+
+def test_a_vndb_tag_reached_from_above(tmp_path, capsys, monkeypatch):
+    # Spec scenario "A VNDB tag reached from above".
+    path, state_path, map_path = _vndb_files(tmp_path)
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("The tag map report opened a network connection")
+
+    monkeypatch.setattr(socket, "socket", no_network)
+    args = [str(path), str(map_path), "--site", "vndb", "--state", str(state_path)]
+    assert main(args) == 0
+    assert capsys.readouterr().out.splitlines() == [
+        "tag_id\tname\tvns\taction\ttarget\tsource",
+        "g20\tUnrelated\t2\t\t\t",
+        "g8\tNetorare\t3\ttag\tcheating\tg7",
+        "g7\tJealousy\t1\ttag\tcheating\t",
+        "# Coverage: 4/6 tag uses (66.7%)",
+        "# Not published: vndb line 3 (tag g1): 'Theme' is a grouping tag; "
+        + "the row is not published.",
+    ]
+
+
+def test_the_vndb_report_without_a_tree_says_so(tmp_path, capsys):
+    path, _, map_path = _vndb_files(tmp_path)
+    assert main([str(path), str(map_path), "--site", "vndb"]) == 0
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1:4] == [
+        "g8\t\t3\t\t\t",
+        "g20\t\t2\t\t\t",
+        "g7\tJealousy\t1\ttag\tcheating\t",
+    ]
+    assert lines[-1].startswith("# No VNDB tag tree")
+
+
+def test_the_vndb_report_is_read_only_and_sends_no_request(
+    tmp_path, capsys, monkeypatch
+):
+    path, state_path, map_path = _vndb_files(tmp_path)
+    opened = []
+    connect = sqlite3.connect
+
+    def checked_connect(database, **kwargs):
+        conn = connect(database, **kwargs)
+        with pytest.raises(sqlite3.OperationalError, match="readonly"):
+            conn.execute("CREATE TABLE unexpected_write (id)")
+        opened.append(database)
+        return conn
+
+    def no_network(*args, **kwargs):
+        raise AssertionError("The tag map report opened a network connection")
+
+    monkeypatch.setattr(sqlite3, "connect", checked_connect)
+    monkeypatch.setattr(socket, "socket", no_network)
+    # A read-only file must be enough.
+    for file in (path, state_path):
+        file.chmod(0o444)
+    args = [str(path), str(map_path), "--site", "vndb", "--state", str(state_path)]
+    assert main(args) == 0
+    assert set(opened) == {db.as_uri() + "?mode=ro" for db in (path, state_path)}
+    assert "g8\tNetorare\t3\ttag\tcheating\tg7" in capsys.readouterr().out

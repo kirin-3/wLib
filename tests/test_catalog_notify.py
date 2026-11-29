@@ -121,7 +121,7 @@ def test_tag_map_issues_report_both_actions_within_discord_limits():
         dropped=["Dropped first row"] + ["y" * 500] * 100,
     )
     payload = build_report(result, sources=SOURCES, skipped={})
-    value = _field(payload, "DLsite tag map")
+    value = _field(payload, "Tag map")
     assert len(value) <= 1024
     assert all(
         text in value
@@ -134,6 +134,37 @@ def test_tag_map_issues_report_both_actions_within_discord_limits():
     )
     assert _embed(payload)["color"] == COLOR_WARNING
     assert "tag map" in _field(payload, "Problems")
+
+
+def test_tag_map_file_problems_and_tree_warnings_share_the_field():
+    result = _result()
+    result.tag_map = TagMapResult(
+        rows=3,
+        dropped=["vndb line 4 (tag g2): 'Grouping' is a grouping tag"],
+        file_problem="Could not read the DLsite tag map: missing",
+        warnings=[
+            "vndb: the VNDB tags dump download on 2027-01-15T08:00:00Z failed "
+            + "(HttpStatusError: 503); the map used the tag tree stored before."
+            + " x" * 600
+        ],
+    )
+    payload = build_report(result, sources=SOURCES, skipped={})
+    value = _field(payload, "Tag map")
+    assert len(value) <= 1024
+    assert "**File (1)**\nCould not read the DLsite tag map: missing" in value
+    assert "**Dropped (1)**\nvndb line 4 (tag g2)" in value
+    assert "**Warnings (1)**" in value
+    assert "download on 2027-01-15T08:00:00Z failed" in value
+    assert _embed(payload)["color"] == COLOR_WARNING
+    assert "tag map" in _field(payload, "Problems")
+
+
+def test_a_clean_tag_map_adds_no_field():
+    result = _result()
+    result.tag_map = TagMapResult(rows=10)
+    payload = build_report(result, sources=SOURCES, skipped={})
+    assert "Tag map" not in [field["name"] for field in _embed(payload)["fields"]]
+    assert _embed(payload)["color"] == COLOR_OK
 
 
 def test_send_report_posts_json_and_never_raises(caplog):
@@ -239,7 +270,10 @@ def test_cli_sends_a_report_only_for_publishing_runs(tmp_path, monkeypatch):
         webhook_transport=webhook,
     )
     assert code == 0 and len(webhook.requests) == 1
-    assert _embed(json.loads(webhook.requests[0].body))["title"] == "Catalog published"
+    payload = json.loads(webhook.requests[0].body)
+    # A new data folder has no VNDB tag tree yet; the report names that.
+    assert _embed(payload)["title"] == "Catalog published, with problems"
+    assert "no VNDB tag tree" in _field(payload, "Tag map")
 
     code = main(
         ["--data-dir", str(tmp_path), "run", "--sources", "none", "--no-publish"],
@@ -312,6 +346,6 @@ def test_a_publish_reports_its_whole_cycle_and_only_its_own_map_rows(
     sources = _field(second, "Sources")
     assert "**f95** (ok)" in sources and f"{requests['f95']:,} req" in sources
     assert f"{requests['dlsite']:,} req" in sources
-    tag_map = _field(second, "DLsite tag map")
+    tag_map = _field(second, "Tag map")
     assert "Line 9: new problem" in tag_map
     assert "Line 2: old problem" not in tag_map
