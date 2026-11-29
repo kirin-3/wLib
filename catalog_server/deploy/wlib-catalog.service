@@ -26,6 +26,9 @@ Restart=always
 RestartSec=60
 # On stop it finishes the page it reads (or the publish) and exits.
 TimeoutStopSec=5min
+# SIGTERM goes to the builder only. Its headless Chromium must stay up until
+# the page ends; the builder closes it. Anything left gets SIGKILL.
+KillMode=mixed
 # Headroom for the headless Chromium of WLIB_CATALOG_BROWSER_SITES.
 MemoryMax=2G
 Nice=10
