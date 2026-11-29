@@ -1182,7 +1182,7 @@ async function syncSiteScripts() {
         const id = `wlib-${site}`;
         const allowed = await siteApi.permissions.contains({origins:[origin]});
         const existing = registered.find(script => script.id === id);
-        const files = ['store-links.js','widget-placement.js','site-widget.js',`sites/${site}.js`];
+        const files = ['store-links.js','widget-placement.js','widget-recheck.js','site-widget.js',`sites/${site}.js`];
         // Browsers may report registered paths with a leading slash or as full extension URLs.
         const registeredFiles = (existing?.js || []).map(file => String(file).replace(/^[a-z-]+:\/\/[^/]+\//i,'').replace(/^\//,''));
         const stale = existing && JSON.stringify(registeredFiles) !== JSON.stringify(files);

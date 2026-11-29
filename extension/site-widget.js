@@ -86,7 +86,13 @@
             const value = document.createElement('span'); value.className = `wlib-play-status ${playStatusClass(playStatus)}`; value.textContent = playStatus;
             line.append(value); library.append(divider,line);
         }
+        let disarmReturnCheck;
+        function stopReturnCheck() {
+            disarmReturnCheck?.();
+            disarmReturnCheck = undefined;
+        }
         function failure(response) {
+            stopReturnCheck();
             status.textContent = response
                 ? response.error || 'Open wLib and try again.'
                 : 'wLib extension updated. Refresh this page.';
@@ -94,11 +100,18 @@
             actions.replaceChildren();
             button('Retry',check,{iconName:'libraryPlus'});
         }
-        async function check() {
-            status.textContent = 'Checking wLib…';
+        async function check({onReturn = false} = {}) {
+            if (!onReturn) {
+                stopReturnCheck();
+                status.textContent = 'Checking wLib…';
+            }
+            const pendingReturnCheck = disarmReturnCheck;
             const response = await send({action:'checkGameInWLib',url:pageUrl,ids});
-            if (!response?.success || !response.data) { failure(response); return; }
-            const state = response.data;
+            const state = response?.success ? response.data : undefined;
+            // Preserve the pending Add actions on a miss or a connection error.
+            if (onReturn && (pendingReturnCheck !== disarmReturnCheck || !state?.exists)) return;
+            if (!state) { failure(response); return; }
+            if (onReturn) stopReturnCheck();
             warning.hidden = !state.appOutdated;
             actions.replaceChildren();
             status.textContent = '';
@@ -117,7 +130,15 @@
             if (!state.exists) {
                 button('Add to wLib',async () => {
                     const reply = await send({action:'addGameToWLib',payload});
-                    if (!reply?.success) failure(reply); else status.textContent = 'Game sent to wLib successfully.';
+                    if (!reply?.success) {
+                        failure(reply);
+                        return;
+                    }
+                    status.textContent = 'Finish adding the game in wLib…';
+                    disarmReturnCheck ??= WLibWidgetRecheck.armReturnCheck(async () => {
+                        const state = await check({onReturn: true});
+                        return Boolean(state?.exists);
+                    });
                 },{iconName:'libraryPlus'});
                 button('Wishlist',async () => {
                     const reply = await send({action:'wishlistGameInWLib',payload});
@@ -126,6 +147,7 @@
                     } else failure(reply);
                 },{variant:'secondary'});
             }
+            return state;
         }
         void check();
     }

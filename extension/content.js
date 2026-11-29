@@ -218,7 +218,7 @@ function initWLibExtension() {
     }
 }
 
-async function initThreadPageExtension() {
+async function initThreadPageExtension({statusText = '', checkResult} = {}) {
     if (document.getElementById(WLIB_THREAD_ROOT_ID)) return;
 
     const gameInfo = extractGameInfo();
@@ -227,7 +227,7 @@ async function initThreadPageExtension() {
     const wrapper = document.querySelector('.message-threadStarterPost .bbWrapper');
     const links = globalThis.WLibStoreLinks?.collectF95Links(wrapper);
     gameInfo.links = links || [];
-    const checkResult = await checkGameInWLib(gameInfo.url, gameInfo.links);
+    checkResult ??= await checkGameInWLib(gameInfo.url, gameInfo.links);
     if (checkResult.exists && links !== null && links !== undefined) {
         sendRuntimeMessage({action:"saveThreadLinks", payload:{url:gameInfo.url, links}}, () => {});
     }
@@ -240,7 +240,7 @@ async function initThreadPageExtension() {
     gameInfo.appOutdated = checkResult.appOutdated;
     gameInfo.pairingNote = checkResult.pairingNote || '';
     gameInfo.canAttachThread = checkResult.canAttachThread;
-    injectUI(gameInfo);
+    await injectUI(gameInfo, statusText);
 }
 
 function initLatestAlphaPageExtension() {
@@ -629,7 +629,7 @@ function setActionButtonContent(button, label, iconName, variant) {
     button.classList.toggle('is-success-action', variant === 'success');
 }
 
-async function injectUI(gameInfo) {
+async function injectUI(gameInfo, statusText) {
     const container = document.createElement('div');
     container.id = WLIB_THREAD_ROOT_ID;
     container.className = 'wlib-add-container';
@@ -663,6 +663,7 @@ async function injectUI(gameInfo) {
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'wlib-add-btn';
+    const wishlistBtn = document.createElement('button');
     const actionRow = document.createElement('div');
     actionRow.className = 'wlib-action-row';
 
@@ -699,7 +700,7 @@ async function injectUI(gameInfo) {
     const statusEl = document.createElement('div');
     statusEl.className = 'wlib-status';
     statusEl.setAttribute('aria-live', 'polite');
-    if (unreachable) statusEl.textContent = gameInfo.failureText;
+    statusEl.textContent = unreachable ? gameInfo.failureText : statusText;
 
     const collapsedToggle = document.createElement('button');
     collapsedToggle.type = 'button';
@@ -721,7 +722,9 @@ async function injectUI(gameInfo) {
         placement = next;
         WLibWidgetPlacement.apply(container, placement);
     });
+    let disarmReturnCheck;
     const removeWidget = () => {
+        disarmReturnCheck?.();
         stopWatchingPlacement();
         container.remove();
     };
@@ -763,30 +766,34 @@ async function injectUI(gameInfo) {
                 }, 2000);
             });
         } else {
+            wishlistBtn.disabled = true;
             setActionButtonContent(btn, 'Adding...', 'libraryPlus', 'default');
 
             sendRuntimeMessage({
                 action: 'addGameToWLib',
                 payload: gameInfo
             }, (error, response) => {
+                btn.disabled = false;
+                wishlistBtn.disabled = false;
                 if (error) {
                     statusEl.textContent = wlibConnectionStatusMessage();
-                    btn.disabled = false;
                     setActionButtonContent(btn, 'Retry', 'libraryPlus', 'default');
                     console.error('wLib Extension Error:', error.message);
                     return;
                 }
 
                 if (response && response.success) {
-                    setActionButtonContent(btn, 'Added to wLib', 'libraryPlus', 'success');
-                    statusEl.textContent = 'Game sent to wLib successfully.';
-                    setTimeout(() => {
-                        container.style.opacity = '0';
-                        setTimeout(removeWidget, 300);
-                    }, 3000);
+                    setActionButtonContent(btn, 'Add to wLib', 'libraryPlus', 'default');
+                    statusEl.textContent = 'Finish adding the game in wLib…';
+                    disarmReturnCheck ??= WLibWidgetRecheck.armReturnCheck(async () => {
+                        const checkResult = await checkGameInWLib(gameInfo.url, gameInfo.links);
+                        if (!checkResult.exists || !container.isConnected || btn.disabled) return false;
+                        removeWidget();
+                        await initThreadPageExtension({checkResult});
+                        return true;
+                    });
                 } else {
                     statusEl.textContent = wlibResponseError(error, response);
-                    btn.disabled = false;
                     setActionButtonContent(btn, 'Retry', 'libraryPlus', 'default');
                 }
             });
@@ -794,7 +801,6 @@ async function injectUI(gameInfo) {
     });
 
     if (!gameInfo.existsInWLib && !unreachable) {
-        const wishlistBtn = document.createElement('button');
         wishlistBtn.type = 'button';
         wishlistBtn.className = 'wlib-add-btn wlib-wishlist-btn';
         wishlistBtn.textContent = 'Wishlist';
@@ -811,16 +817,11 @@ async function injectUI(gameInfo) {
                 if (error) {
                     console.error('wLib Extension Error:', error.message);
                 }
-                if (response?.success) {
-                    wishlistBtn.textContent = 'Wishlisted';
-                    statusEl.textContent = 'Wishlisted';
-                    setTimeout(() => {
-                        container.style.opacity = '0';
-                        setTimeout(removeWidget, 300);
-                    }, 3000);
-                } else if (response?.error_code === 'duplicate_url') {
-                    wishlistBtn.textContent = 'Already in wLib';
-                    statusEl.textContent = 'Already in wLib';
+                if (response?.success || response?.error_code === 'duplicate_url') {
+                    removeWidget();
+                    void initThreadPageExtension({
+                        statusText: response.success ? 'Wishlisted' : 'Already in wLib',
+                    });
                 } else {
                     wishlistBtn.disabled = false;
                     btn.disabled = false;

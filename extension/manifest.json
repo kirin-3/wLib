@@ -1,7 +1,7 @@
 {
     "manifest_version": 3,
     "name": "wLib",
-    "version": "1.2.15",
+    "version": "1.2.16",
     "description": "Recognise, add and wishlist games in wLib from F95Zone, LewdCorner, DLsite, VNDB and Ryuugames.",
     "permissions": [
         "storage",
@@ -50,6 +50,7 @@
             "js": [
                 "store-links.js",
                 "widget-placement.js",
+                "widget-recheck.js",
                 "content.js"
             ]
         },
