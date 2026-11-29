@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol, cast, final
 
-from core.downloads import failures, queue_settings
+from core.downloads import failures, queue_settings, roots
 from core.downloads.pacing import split_limit
 
 PREPARING = "preparing"
@@ -198,6 +198,10 @@ class Worker(Protocol):
         """
         ...
 
+    def forget(self, job: QueueJob) -> None:
+        """Drop the job's in-memory state and touch no file (its root is not available)."""
+        ...
+
     def snapshot(self, job: QueueJob) -> WorkerState: ...
 
     def restore(self, job: QueueJob) -> bool:
@@ -238,6 +242,7 @@ class DownloadQueue:
         self._workers: dict[str, Worker] = {worker.kind: worker for worker in workers}
         self._running_games = running_games
         self._on_battery = on_battery
+        self._custom_free_space = free_space
         self._free_space = free_space or _staging_free_space
         self._clock = clock
         self._run_thread = run_thread
@@ -697,18 +702,6 @@ class DownloadQueue:
                 for job in self._jobs.values()
             ):
                 raise QueueError("This game is already in the downloads")
-            now = self._clock()
-            job = QueueJob(
-                id=uuid.uuid4().hex,
-                kind=kind,
-                game_id=game_id,
-                title=title,
-                version=version,
-                state=PREPARING,
-                source=dict(source),
-                created_at=now,
-                updated_at=now,
-            )
             # The same build and mirror again resumes the old partial file.
             # Workers add their own keys (part_file, archive) to the old source.
             same = (
@@ -720,15 +713,45 @@ class DownloadQueue:
                     if kind == "host" and key == "site"
                     else replaced.source.get(key) == value
                     for key, value in source.items()
-                    if key != "archive_password"
+                    if key not in ("archive_password", "staging_root")
                 )
             )
+            carry_part = ""
+            target_root: Path | None = None
             if same and replaced is not None:
                 if not replaced.source.get("part_file"):
                     _ = self._worker(replaced).snapshot(replaced)
-                if replaced.source.get("part_file"):
-                    # Startup cleanup keeps the partial files that jobs name.
-                    job.source["part_file"] = replaced.source["part_file"]
+                replaced_part = str(replaced.source.get("part_file") or "")
+                if replaced_part:
+                    old_root = roots.job_root(replaced.source)
+                    if roots.is_available(old_root):
+                        carry_part = replaced_part
+                        target_root = old_root
+            if target_root is None:
+                raw_root = source.get("staging_root")
+                target_root = (
+                    Path(raw_root.strip())
+                    if isinstance(raw_root, str) and raw_root.strip()
+                    else roots.current_root()
+                )
+            if not roots.is_available(target_root):
+                raise QueueError(roots.MSG_ROOT_MISSING)
+            now = self._clock()
+            job = QueueJob(
+                id=uuid.uuid4().hex,
+                kind=kind,
+                game_id=game_id,
+                title=title,
+                version=version,
+                state=PREPARING,
+                source={**dict(source), "staging_root": str(target_root)},
+                created_at=now,
+                updated_at=now,
+            )
+            if carry_part:
+                # Startup cleanup keeps the partial files that jobs name.
+                job.source["part_file"] = carry_part
+            roots.remember(target_root)
             ordered = self._ordered()
             if replaced is not None:
                 index = ordered.index(replaced)
@@ -944,6 +967,45 @@ class DownloadQueue:
         if jobs:
             self.poke()
 
+    def forget_root_jobs(self, root: Path) -> int:
+        """Drop every queued job whose `staging_root` is `root`, touching no files."""
+        target = roots.root_identity(root)
+        with self._lock:
+            jobs = [
+                job
+                for job in self._jobs.values()
+                if roots.root_identity(roots.job_root(job.source)) == target
+            ]
+            for job in jobs:
+                _ = self._jobs.pop(job.id, None)
+                self._store.delete(job.id)
+            if jobs:
+                self._renumber()
+                self._evaluate_holds()
+                self._fill_slots(self._clock())
+        for job in jobs:
+            try:
+                self._worker(job).forget(job)
+            except Exception as exc:
+                _log(f"forget failed for a {job.kind} job: {type(exc).__name__}")
+        if jobs:
+            self.poke()
+        return len(jobs)
+
+    def in_use_roots(self) -> set[Path]:
+        """Download roots referenced by any job still in the queue."""
+        with self._lock:
+            return {roots.job_root(job.source) for job in self._jobs.values()}
+
+    def queued_job_count_for_root(self, root: Path) -> int:
+        target = roots.root_identity(root)
+        with self._lock:
+            return sum(
+                1
+                for job in self._jobs.values()
+                if roots.root_identity(roots.job_root(job.source)) == target
+            )
+
     def _remove_data(self, job: QueueJob, *, keep_partial: bool = False) -> None:
         try:
             self._worker(job).remove(job, keep_partial=keep_partial)
@@ -1089,23 +1151,78 @@ class DownloadQueue:
     def _forecast(self) -> dict[str, object]:
         needed = 0
         unknown = 0
+        needed_by_root: dict[str, tuple[Path, int]] = {}
         for job in self._jobs.values():
             if job.state == READY:
                 continue
             if job.bytes_total is None or job.bytes_total <= 0:
                 unknown += 1
             else:
-                needed += max(0, job.bytes_total - job.bytes_done)
-        try:
-            free: int | None = self._free_space()
-        except OSError:
-            free = None
+                remaining = max(0, job.bytes_total - job.bytes_done)
+                needed += remaining
+                root = roots.job_root(job.source)
+                ident = roots.root_identity(root)
+                prev = needed_by_root.get(ident)
+                needed_by_root[ident] = (root, (prev[1] if prev else 0) + remaining)
+        if self._custom_free_space is not None:
+            try:
+                free: int | None = self._custom_free_space()
+            except OSError:
+                free = None
+            return {
+                "needed": needed,
+                "free": free,
+                "unknown": unknown,
+                "fits": free is None or needed <= free,
+                "missing": max(0, needed - free) if free is not None else 0,
+            }
+        if not needed_by_root:
+            try:
+                free = _free_space_for_root(roots.current_root())
+            except OSError:
+                free = None
+            return {
+                "needed": needed,
+                "free": free,
+                "unknown": unknown,
+                "fits": free is None or needed <= free,
+                "missing": max(0, needed - free) if free is not None else 0,
+            }
+        if len(needed_by_root) == 1:
+            only_root, only_needed = next(iter(needed_by_root.values()))
+            try:
+                free = _free_space_for_root(only_root)
+            except OSError:
+                free = None
+            return {
+                "needed": needed,
+                "free": free,
+                "unknown": unknown,
+                "fits": free is None or only_needed <= free,
+                "missing": max(0, only_needed - free) if free is not None else 0,
+            }
+        missing_total = 0
+        worst_free: int | None = None
+        for root, root_needed in needed_by_root.values():
+            try:
+                root_free = _free_space_for_root(root)
+            except OSError:
+                continue
+            short = max(0, root_needed - root_free)
+            missing_total += short
+            if short > 0 and (worst_free is None or root_free < worst_free):
+                worst_free = root_free
+        if worst_free is None:
+            try:
+                worst_free = _free_space_for_root(roots.current_root())
+            except OSError:
+                worst_free = None
         return {
             "needed": needed,
-            "free": free,
+            "free": worst_free,
             "unknown": unknown,
-            "fits": free is None or needed <= free,
-            "missing": max(0, needed - free) if free is not None else 0,
+            "fits": missing_total == 0,
+            "missing": missing_total,
         }
 
     # --- startup (2.5, 2.6) -----------------------------------------------
@@ -1137,6 +1254,7 @@ class DownloadQueue:
                 job.kind == "host"
                 and job.state in (PAUSED, ATTENTION, RETRY_WAIT)
                 and job.updated_at < now - STALE_HOST_JOB_SECONDS
+                and roots.is_available(roots.job_root(job.source))
             ):
                 self._store.delete(job.id)
                 expired.append(job)
@@ -1161,6 +1279,22 @@ class DownloadQueue:
             restarted: list[QueueJob] = []
             for job in saved:
                 worker = self._workers[job.kind]
+                job_root = roots.job_root(job.source)
+                if not roots.is_available(job_root):
+                    # Keep the DB row untouched so original state returns when the root does.
+                    job.state = ATTENTION
+                    job.reason = ""
+                    job.error_code = failures.DOWNLOAD_ROOT_MISSING
+                    job.error_text = roots.MSG_ROOT_MISSING
+                    self._jobs[job.id] = job
+                    continue
+                cleared_missing = False
+                if job.error_code == failures.DOWNLOAD_ROOT_MISSING:
+                    job.error_code = ""
+                    job.error_text = ""
+                    if job.state == ATTENTION:
+                        job.state = QUEUED
+                    cleared_missing = True
                 try:
                     alive = worker.restore(job)
                 except Exception as exc:
@@ -1188,7 +1322,9 @@ class DownloadQueue:
                 self._jobs[job.id] = job
                 # Save only a change: a save sets `updated_at`, and an untouched
                 # failed host job must still age out after 30 days.
-                if (job.state, job.reason) != before:
+                if cleared_missing:
+                    self._save(job, "state", "reason", "error_code", "error_text")
+                elif (job.state, job.reason) != before:
                     self._save(job, "state", "reason")
             claimed = set(self._jobs)
             adopted: list[QueueJob] = []
@@ -1289,10 +1425,18 @@ def _public_source(job: QueueJob) -> dict[str, object]:
     return {key: job.source[key] for key in _PUBLIC_SOURCE_KEYS if key in job.source}
 
 
-def _staging_free_space() -> int:
+def _free_space_for_root(root: Path) -> int:
     from core.downloads.transfer import staging_dir
 
-    return shutil.disk_usage(staging_dir()).free
+    if roots.is_default_root(root):
+        return shutil.disk_usage(staging_dir()).free
+    if not roots.is_available(root):
+        raise FileNotFoundError(str(root))
+    return shutil.disk_usage(root).free
+
+
+def _staging_free_space() -> int:
+    return _free_space_for_root(roots.current_root())
 
 
 def _resolved(path: str) -> Path | None:

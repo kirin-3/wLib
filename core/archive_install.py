@@ -3204,20 +3204,11 @@ def _checked_exe_relpath(exe_relpath: str) -> str:
     return "/".join(parts)
 
 
-def _torrent_area() -> str:
-    from core.downloads.torrents import torrents_dir
-
-    return _real(str(torrents_dir()))
-
-
 def in_torrent_area(path: str) -> bool:
-    """Whether `path` lies inside wLib's torrent staging area."""
-    try:
-        root = _torrent_area()
-        real = _real(path)
-    except OSError:
-        return False
-    return real != root and _is_within(real, root)
+    """Whether `path` lies inside any known download root's torrent staging area."""
+    from core.downloads import roots
+
+    return roots.is_inside_known_area(path, "torrent")
 
 
 def _checked_torrent_folder(path: str) -> str:

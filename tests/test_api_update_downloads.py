@@ -60,7 +60,6 @@ def test_opaque_links_refresh_and_browser(monkeypatch):
 
 def test_archive_inspection_identifies_staging(tmp_path, monkeypatch):
     from core.database import init_db
-    from core.downloads import transfer
     from core.downloads.manager import manager
 
     init_db()
@@ -70,7 +69,7 @@ def test_archive_inspection_identifies_staging(tmp_path, monkeypatch):
     outside = tmp_path / "external.zip"
     inside.write_bytes(b"PK\x03\x04")
     outside.write_bytes(b"PK\x03\x04")
-    monkeypatch.setattr(transfer, "staging_dir", lambda: stage)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: stage)
     api = Api.__new__(Api)
     api._update_downloads = UpdateDownloads(manager)
     assert api.inspect_archive(str(inside))["downloaded_by_wlib"] is True

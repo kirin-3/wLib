@@ -26,6 +26,7 @@ from core.downloads.transfer import disk_error
         ("Not enough disk space for the download", failures.DISK),
         ("Not enough disk space: 100 bytes needed", failures.DISK),
         ("Could not save the download: Permission denied", failures.WRITE),
+        ("Download folder not available", failures.DOWNLOAD_ROOT_MISSING),
         ("Invalid download job", failures.UNKNOWN),
         # hosts
         ("link expired or removed", failures.REMOVED),
@@ -118,8 +119,6 @@ def test_queued_host_job_1010_fails_as_challenge_without_retry(tmp_path, monkeyp
     from urllib.error import HTTPError
 
     from core.database import init_db
-    from core.downloads import manager as manager_module
-    from core.downloads import workers as workers_module
     from core.downloads.hosts import buzzheavier
     from core.downloads.manager import DownloadManager
     from core.downloads.pacing import SpeedLimiter
@@ -129,9 +128,7 @@ def test_queued_host_job_1010_fails_as_challenge_without_retry(tmp_path, monkeyp
     assert failures.classify("blocked by a challenge") == failures.CHALLENGE
     assert not failures.retryable(failures.CHALLENGE)
 
-    monkeypatch.setattr("core.downloads.transfer.staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager_module, "staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(workers_module, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
 
     def fail_1010(request, **_kwargs):
         raise HTTPError(

@@ -531,3 +531,71 @@ def test_preview_names_the_largest_items_for_the_confirmation(tmp_path: Path):
     covers = cleanup.preview("cover_cache")
     assert covers["items"] == []
     assert covers["more_items"] == 0
+
+
+def test_cleanup_download_archives_covers_multiple_roots_and_open_uses_current(
+    tmp_path: Path, monkeypatch
+):
+    from core.api import Api
+    from core.database import init_db
+    from core.downloads import roots
+
+    init_db()
+    api = Api.__new__(Api)
+
+    data_dir = tmp_path / "data"
+    default_dl = data_dir / "downloads"
+    default_dl.mkdir(parents=True)
+    default_zip = default_dl / "default-old.zip"
+    _ = default_zip.write_bytes(b"a" * 4096)
+
+    drive_custom = tmp_path / "CustomDrive"
+    drive_missing = tmp_path / "MissingDrive"
+    drive_custom.mkdir()
+    drive_missing.mkdir()
+    assert (
+        api.save_settings({roots.FOLDER_SETTING: str(drive_missing)})["success"] is True
+    )
+    assert (
+        api.save_settings({roots.FOLDER_SETTING: str(drive_custom)})["success"] is True
+    )
+    (drive_missing / roots.SUBFOLDER).rmdir()
+
+    custom_root = drive_custom / roots.SUBFOLDER
+    custom_zip = custom_root / "custom-old.zip"
+    _ = custom_zip.write_bytes(b"b" * 4096)
+    custom_part = custom_root / "active.part"
+    _ = custom_part.write_bytes(b"p" * 4096)
+    user_zip = drive_custom / "user-keep.zip"
+    _ = user_zip.write_bytes(b"u" * 4096)
+
+    ctx = CleanupContext(data_dir=lambda: str(data_dir))
+    scan, cleanup = _make_services(tmp_path, lambda: ctx)
+    assert scan.start_scan()["success"] is True
+    assert scan.wait_idle(timeout=5.0)
+
+    preview = cleanup.preview("download_archives")
+    assert preview["success"] is True
+    assert preview["count"] == 2
+    labels = sorted(
+        str(item["label"]) for item in cast(list[dict[str, object]], preview["items"])
+    )
+    assert labels == ["custom-old.zip", "default-old.zip"]
+
+    ran = cleanup.run(str(preview["preview_id"]))
+    assert ran["success"] is True
+    assert not default_zip.exists()
+    assert not custom_zip.exists()
+    assert custom_part.is_file()
+    assert user_zip.is_file()
+
+    # Open folder on download_archives opens the current root.
+    opened: list[str] = []
+    monkeypatch.setattr(
+        api,
+        "_open_path_with_system_handler",
+        lambda path: (opened.append(path), {"success": True})[1],
+    )
+    res = api.open_storage_location("download_archives")
+    assert res["success"] is True
+    assert opened == [str(custom_root)]

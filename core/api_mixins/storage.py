@@ -180,10 +180,13 @@ class StorageMixin(ApiBase):
                 exe = absolute_game_path(game.get("exe_path"))
                 resolved = os.path.dirname(exe) if exe else ""
         else:
+            from core.downloads import roots as download_roots
+
             data_dir = get_data_dir()
+            current_download_root = download_roots.current_root()
             category_paths: dict[str, str] = {
-                "download_archives": os.path.join(data_dir, "downloads"),
-                "torrent_data": os.path.join(data_dir, "downloads", "torrents"),
+                "download_archives": str(current_download_root),
+                "torrent_data": str(download_roots.torrent_area(current_download_root)),
                 "proton_builds": get_proton_dir(),
                 "shared_wine_prefix": os.path.abspath(
                     os.path.expanduser(

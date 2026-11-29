@@ -24,6 +24,7 @@ from urllib.parse import urlsplit
 
 from core import extension_bridge
 from core.archive_formats import archive_suffix
+from core.downloads import roots
 from core.downloads.hosts import buzzheavier, mega, pixeldrain
 from core.downloads.pacing import SpeedLimiter, host_limiter
 from core.downloads.transfer import (
@@ -32,7 +33,6 @@ from core.downloads.transfer import (
     FileInfo,
     delete_part,
     resume_part_name,
-    staging_dir,
     transfer,
 )
 
@@ -100,10 +100,17 @@ class _Signals:
 
 @final
 class _Job:
-    def __init__(self, job_id: str, game_id: int, host: str) -> None:
+    def __init__(
+        self,
+        job_id: str,
+        game_id: int,
+        host: str,
+        directory: Path | None = None,
+    ) -> None:
         self.id = job_id
         self.game_id = game_id
         self.host = host
+        self.directory: Path | None = directory
         self.outcome = IDLE
         self.stage = "waiting"
         self.bytes = 0
@@ -151,11 +158,21 @@ class DownloadManager:
 
     # --- jobs -------------------------------------------------------------
 
-    def add(self, job_id: str, game_id: int, host: str) -> None:
+    def add(
+        self,
+        job_id: str,
+        game_id: int,
+        host: str,
+        *,
+        directory: Path | None = None,
+    ) -> None:
         """Create the in-memory record for a queue job (idempotent)."""
         with self._lock:
-            if job_id not in self._jobs:
-                self._jobs[job_id] = _Job(job_id, game_id, host)
+            existing = self._jobs.get(job_id)
+            if existing is None:
+                self._jobs[job_id] = _Job(job_id, game_id, host, directory=directory)
+            elif directory is not None:
+                existing.directory = directory
 
     def prepare(self, job_id: str, resolve: Resolve) -> None:
         """Resolve the link now, outside any slot."""
@@ -206,11 +223,24 @@ class DownloadManager:
             job.signals.interrupt.set()
 
     def restore_finished(
-        self, job_id: str, game_id: int, host: str, archive_path: str
+        self,
+        job_id: str,
+        game_id: int,
+        host: str,
+        archive_path: str,
+        *,
+        directory: Path | None = None,
     ) -> None:
         """Re-create a finished job after a restart, so its archive can be installed."""
+        resolved_dir = directory or (
+            Path(archive_path).parent if archive_path else None
+        )
         with self._lock:
-            job = self._jobs.setdefault(job_id, _Job(job_id, game_id, host))
+            job = self._jobs.setdefault(
+                job_id, _Job(job_id, game_id, host, directory=resolved_dir)
+            )
+            if resolved_dir is not None:
+                job.directory = resolved_dir
             job.outcome, job.stage, job.archive_path = DONE, "done", archive_path
 
     def set_rate(self, bytes_per_second: float) -> None:
@@ -344,6 +374,9 @@ class DownloadManager:
 
     def _run(self, job: _Job, resolve: Resolve | None, signals: _Signals) -> None:
         try:
+            target_dir = job.directory or roots.current_root()
+            if not roots.is_available(target_dir):
+                raise DownloadError(roots.MSG_ROOT_MISSING)
             if not job.url:
                 if resolve is None:
                     raise DownloadError(
@@ -381,7 +414,7 @@ class DownloadManager:
                     # transfer(), a pause (also set by forget(keep_partial=True))
                     # keeps it.
                     if not paused:
-                        _ = delete_part(part_name)
+                        _ = delete_part(part_name, directory=target_dir)
                     raise DownloadError("cancelled")
                 raise DownloadPaused()
 
@@ -412,6 +445,7 @@ class DownloadManager:
                 signals.cancel,
                 progress,
                 verify,
+                directory=target_dir,
                 pause=signals.pause,
                 limiter=self._limiter,
                 interrupt=signals.interrupt,
@@ -451,13 +485,19 @@ class DownloadManager:
         with self._lock:
             self._open_archives.discard(Path(expanduser(path)).resolve())
 
-    def delete_archive(self, path: str) -> bool:
-        """Delete a finished download's archive, when it is in staging and not open."""
+    def delete_archive(self, path: str, *, directory: Path | None = None) -> bool:
+        """Delete a finished download's archive, when it is in a known root and not open."""
         if not path:
             return False
         try:
             target = Path(path).resolve()
-            if target.parent != staging_dir().resolve():
+            parent_id = roots.root_identity(target.parent)
+            allowed = (
+                [roots.root_identity(directory)]
+                if directory is not None
+                else [roots.root_identity(r) for r in roots.known_roots()]
+            )
+            if parent_id not in allowed:
                 return False
             with self._lock:
                 if target in self._open_archives:
@@ -472,9 +512,10 @@ class DownloadManager:
     ) -> None:
         """Delete partial files no queued download can continue from, and old archives.
 
+        Runs in every available known download root and skips missing roots.
         `keep_parts` names the partial files of waiting, paused or failed
         downloads. Completed archives older than 7 days go unless an install
-        dialog holds them. The torrent area (`downloads/torrents/`) is a folder
+        dialog holds them. The torrent area (`<root>/torrents/`) is a folder
         and is never visited.
         """
         now = now if now is not None else time.time()
@@ -482,23 +523,31 @@ class DownloadManager:
         with self._lock:
             protected = set(self._open_archives)
             keep.update(job.part_name for job in self._jobs.values() if job.part_name)
-        for path in staging_dir().iterdir():
+        for root in roots.known_roots():
+            if not roots.is_available(root) or not root.is_dir():
+                continue
             try:
-                if (
-                    not path.is_file()
-                    or path.is_symlink()
-                    or path.resolve() in protected
-                ):
-                    continue
-                if path.suffix == ".part":
-                    if path.name not in keep:
-                        path.unlink()
-                elif (
-                    archive_suffix(path.name) and path.stat().st_mtime < now - 7 * 86400
-                ):
-                    path.unlink()
+                entries = list(root.iterdir())
             except OSError:
                 continue
+            for path in entries:
+                try:
+                    if (
+                        not path.is_file()
+                        or path.is_symlink()
+                        or path.resolve() in protected
+                    ):
+                        continue
+                    if path.suffix == ".part":
+                        if path.name not in keep:
+                            path.unlink()
+                    elif (
+                        archive_suffix(path.name)
+                        and path.stat().st_mtime < now - 7 * 86400
+                    ):
+                        path.unlink()
+                except OSError:
+                    continue
 
 
 manager = DownloadManager()

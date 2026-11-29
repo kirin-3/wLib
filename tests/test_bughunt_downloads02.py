@@ -17,7 +17,6 @@ import pytest
 
 from core.database import init_db, insert_download_job, list_download_jobs
 from core.downloads import manager as manager_module
-from core.downloads import workers as workers_module
 from core.downloads.manager import DownloadManager
 from core.downloads.pacing import SpeedLimiter
 from core.downloads.queue import (
@@ -88,9 +87,7 @@ def _resumable_info(
 
 
 def _patch_staging(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("core.downloads.transfer.staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager_module, "staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(workers_module, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
 
 
 def _resolve_ok(url: str = PIXELDRAIN_URL, calls: list[str] | None = None) -> Any:

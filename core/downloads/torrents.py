@@ -26,9 +26,9 @@ from pathlib import Path
 from typing import IO, cast, final
 
 from core.archive_formats import ARCHIVE_SUFFIXES as _ARCHIVE_SUFFIXES
-from core.downloads import seeding, torrent_settings
+from core.downloads import roots, seeding, torrent_settings
 from core.downloads.bencode import TorrentMeta, parse_torrent
-from core.downloads.transfer import DownloadError, staging_dir
+from core.downloads.transfer import DownloadError
 
 LOW_DISK_BYTES = 512 * 1024 * 1024
 PEER_HINT_SECONDS = 20.0
@@ -71,7 +71,8 @@ ACTIVE_STAGES = ("fetching", "downloading", "paused")
 
 
 def torrents_dir() -> Path:
-    path = staging_dir() / "torrents"
+    """Return and create the default root's torrent area (`<data dir>/downloads/torrents`)."""
+    path = roots.torrent_area(roots.default_root())
     path.mkdir(mode=0o700, parents=True, exist_ok=True)
     # The torrent folders hold the tracker passkey; an older wLib made them with the umask.
     _make_private(path)
@@ -160,6 +161,7 @@ class _Job:
         self.stage = "fetching"
         self.phase = "fetching"
         self.error = ""
+        self.area: Path | None = None
         self.folder: Path | None = None
         self.info_hash = ""
         self.total = 0
@@ -269,6 +271,7 @@ class _Job:
             "loaded_paused": self.loaded_paused,
             "rpdl_id": self.rpdl_id,
             "created": self.created,
+            "staging_root": str(self.area.parent) if self.area is not None else "",
         }
 
 
@@ -530,14 +533,28 @@ class TorrentSupervisor:
         if now - self._last_disk_check < DISK_CHECK_SECONDS:
             return
         self._last_disk_check = now
-        try:
-            free = self._free_space(torrents_dir())
-        except OSError:
-            return
-        if free >= LOW_DISK_BYTES:
-            return
+        by_area: dict[str, tuple[Path, list[_Job]]] = {}
         for job in self._jobs.values():
             if job.stage == "downloading" and not job.paused and job.bytes < job.total:
+                area = job.area or (
+                    job.folder.parent if job.folder is not None else None
+                )
+                if area is None:
+                    continue
+                ident = roots.root_identity(area)
+                entry = by_area.get(ident)
+                if entry is None:
+                    by_area[ident] = (area, [job])
+                else:
+                    entry[1].append(job)
+        for area, jobs in by_area.values():
+            try:
+                free = self._free_space(area)
+            except OSError:
+                continue
+            if free >= LOW_DISK_BYTES:
+                continue
+            for job in jobs:
                 self._set_paused(job, True)
                 job.auto_paused = True
                 job.error = MSG_LOW_DISK
@@ -684,20 +701,34 @@ class TorrentSupervisor:
 
     def _delete_folder(self, job: _Job) -> None:
         folder = job.folder
+        area = job.area
         if folder is None:
             return
         job.folder = None
+        if area is None:
+            return
+        folder_id = roots.root_identity(folder)
+        area_id = roots.root_identity(area)
         # A replacement job of the same torrent can claim the folder while this
         # (cancelled) job still finishes; the folder is then that job's, not this one's.
         if any(
             other is not job
-            and (other.info_hash == folder.name or other.folder == folder)
+            and (
+                (
+                    other.folder is not None
+                    and roots.root_identity(other.folder) == folder_id
+                )
+                or (
+                    other.info_hash == folder.name
+                    and other.area is not None
+                    and roots.root_identity(other.area) == area_id
+                )
+            )
             for other in self._jobs.values()
         ):
             return
-        root = torrents_dir().resolve()
         try:
-            if folder.resolve().parent == root:
+            if roots.root_identity(folder.resolve().parent) == area_id:
                 shutil.rmtree(folder, ignore_errors=True)
         except OSError:
             pass
@@ -714,12 +745,16 @@ class TorrentSupervisor:
         *,
         paused: bool = False,
         job_id: str = "",
+        root: Path | None = None,
     ) -> str:
         """Start a job: `fetch` returns the `.torrent` bytes (it may raise DownloadError).
 
         With `paused` the torrent is fetched, checked and added to the helper
         paused; it moves data only after `resume()` (the download queue's slot).
         """
+        target_root = root if root is not None else roots.current_root()
+        if not roots.is_available(target_root):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
         with self._lock:
             if any(
                 j.game_id == game_id and j.stage in ACTIVE_STAGES
@@ -732,6 +767,7 @@ class TorrentSupervisor:
                 if old is not None and old.stage in ACTIVE_STAGES:
                     raise DownloadError("A download is already running for this game")
                 job.id = job_id
+            job.area = roots.torrent_area(target_root)
             job.paused = paused
             self._jobs[job.id] = job
         threading.Thread(target=self._run, args=(job, fetch), daemon=True).start()
@@ -769,8 +805,17 @@ class TorrentSupervisor:
                     self._fail(job, MSG_START_FAILED)
 
     def _prepare(self, job: _Job, meta: TorrentMeta, data: bytes) -> None:
-        root = torrents_dir()
-        free = self._free_space(root)
+        download_root = (
+            job.area.parent if job.area is not None else roots.current_root()
+        )
+        if not roots.is_available(download_root):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
+        if roots.is_default_root(download_root):
+            download_root.mkdir(parents=True, exist_ok=True)
+        area = roots.torrent_area(download_root)
+        area.mkdir(mode=0o700, exist_ok=True)
+        _make_private(area)
+        free = self._free_space(area)
         if free < meta.size:
             raise DownloadError(
                 f"Not enough disk space: {_size_text(meta.size)} needed, {_size_text(free)} free"
@@ -793,8 +838,10 @@ class TorrentSupervisor:
             # any data already in it) over to this job.
             for old in same:
                 _ = self._jobs.pop(old.id, None)
+            job.area = area
             job.info_hash = meta.info_hash
-        folder = root / meta.info_hash
+        roots.remember(download_root)
+        folder = area / meta.info_hash
         folder.mkdir(mode=0o700, parents=True, exist_ok=True)
         _make_private(folder)
         (folder / "data").mkdir(exist_ok=True)
@@ -885,7 +932,11 @@ class TorrentSupervisor:
             if job is None or job.folder is None:
                 return False
             if job.stage == "paused":
-                if self._free_space(torrents_dir()) < LOW_DISK_BYTES:
+                area = job.area or job.folder.parent
+                if not roots.is_available(area.parent):
+                    job.error = roots.MSG_ROOT_MISSING
+                    return False
+                if self._free_space(area) < LOW_DISK_BYTES:
                     job.error = MSG_LOW_DISK
                     return False
                 if not self._ensure_helper(job):
@@ -1121,70 +1172,92 @@ class TorrentSupervisor:
 
     # --- startup ----------------------------------------------------------
 
+    def in_use_roots(self) -> set[Path]:
+        """Download roots that currently hold a torrent job folder."""
+        with self._lock:
+            return {
+                job.area.parent
+                for job in self._jobs.values()
+                if job.area is not None and job.folder is not None
+            }
+
     def load(self) -> None:
-        """Re-create jobs from `state.json` files and resume unfinished ones.
+        """Re-create jobs from `state.json` files across every available known root.
 
         Expired paused, failed or ended torrents are deleted here, before the
         helper can open their files, so `cleanup()` never deletes a folder the
         helper is using."""
-        root = torrents_dir()
         resumed = False
         now = time.time()
-        for folder in sorted(root.iterdir()):
-            state = _read_state(folder)
-            if state is None:
+        for download_root in roots.known_roots():
+            if not roots.is_available(download_root):
                 continue
-            if _expired(state, now):
-                shutil.rmtree(folder, ignore_errors=True)
+            area = roots.torrent_area(download_root)
+            if not area.is_dir():
                 continue
-            for path in (folder, folder / "meta.torrent", folder / "resume.dat"):
-                _make_private(path)
-            job = _Job(
-                _int(state.get("game_id")),
-                str(state.get("title") or ""),
-                str(state.get("version") or ""),
-                _int(state.get("rpdl_id")),
-            )
-            job.id = str(state.get("job_id") or job.id)
-            job.folder = folder
-            job.info_hash = folder.name
-            job.total = _int(state.get("size"))
-            job.bytes = _int(state.get("downloaded"))
-            job.uploaded = _int(state.get("uploaded"))
-            job.seeding_seconds = _int(state.get("seeding_seconds"))
-            job.created = _float(state.get("created")) or time.time()
-            job.error = str(state.get("error") or "")
-            job.seed_state = str(state.get("seed_state") or "")
-            job.paused = bool(state.get("paused"))
-            job.installed = bool(state.get("installed"))
-            job.queue_removed = bool(state.get("queue_removed"))
-            phase = str(state.get("phase") or "")
-            job.phase = phase
-            if phase in ("downloading", "paused"):
-                # The download queue decides when it moves data again.
-                job.loaded_paused = job.paused
-                job.paused = True
-                job.stage = "paused"
-                resumed = True
-            elif phase in ("finished", "ended"):
-                job.stage = "done"
-                job.seed_state = "ended" if phase == "ended" else ""
-            elif phase in ("awaiting_seed_answer", "seeding"):
-                job.stage = "done"
-                job.seed_state = (
-                    "awaiting_answer" if phase == "awaiting_seed_answer" else "seeding"
+            _make_private(area)
+            try:
+                folders = sorted(area.iterdir())
+            except OSError:
+                continue
+            for folder in folders:
+                state = _read_state(folder)
+                if state is None:
+                    continue
+                if _expired(state, now):
+                    shutil.rmtree(folder, ignore_errors=True)
+                    continue
+                for path in (folder, folder / "meta.torrent", folder / "resume.dat"):
+                    _make_private(path)
+                job = _Job(
+                    _int(state.get("game_id")),
+                    str(state.get("title") or ""),
+                    str(state.get("version") or ""),
+                    _int(state.get("rpdl_id")),
                 )
-                # An unanswered question must not seed in the meantime.
-                job.paused = phase == "awaiting_seed_answer"
-                resumed = True
-            elif phase == "failed":
-                job.stage = "failed"
-            else:
-                job.stage = phase if phase in ("done",) else "failed"
-                if job.stage == "failed" and not job.error:
-                    job.error = "Download was interrupted"
-            with self._lock:
-                self._jobs[job.id] = job
+                job.id = str(state.get("job_id") or job.id)
+                job.area = area
+                job.folder = folder
+                job.info_hash = folder.name
+                job.total = _int(state.get("size"))
+                job.bytes = _int(state.get("downloaded"))
+                job.uploaded = _int(state.get("uploaded"))
+                job.seeding_seconds = _int(state.get("seeding_seconds"))
+                job.created = _float(state.get("created")) or time.time()
+                job.error = str(state.get("error") or "")
+                job.seed_state = str(state.get("seed_state") or "")
+                job.paused = bool(state.get("paused"))
+                job.installed = bool(state.get("installed"))
+                job.queue_removed = bool(state.get("queue_removed"))
+                phase = str(state.get("phase") or "")
+                job.phase = phase
+                if phase in ("downloading", "paused"):
+                    # The download queue decides when it moves data again.
+                    job.loaded_paused = job.paused
+                    job.paused = True
+                    job.stage = "paused"
+                    resumed = True
+                elif phase in ("finished", "ended"):
+                    job.stage = "done"
+                    job.seed_state = "ended" if phase == "ended" else ""
+                elif phase in ("awaiting_seed_answer", "seeding"):
+                    job.stage = "done"
+                    job.seed_state = (
+                        "awaiting_answer"
+                        if phase == "awaiting_seed_answer"
+                        else "seeding"
+                    )
+                    # An unanswered question must not seed in the meantime.
+                    job.paused = phase == "awaiting_seed_answer"
+                    resumed = True
+                elif phase == "failed":
+                    job.stage = "failed"
+                else:
+                    job.stage = phase if phase in ("done",) else "failed"
+                    if job.stage == "failed" and not job.error:
+                        job.error = "Download was interrupted"
+                with self._lock:
+                    self._jobs[job.id] = job
         with self._lock:
             for job in list(self._jobs.values()):
                 self._delete_if_unused(job)
@@ -1203,34 +1276,43 @@ class TorrentSupervisor:
     def cleanup(self, *, now: float | None = None) -> None:
         """Delete orphaned torrent folders and paused or failed ones untouched for 30 days."""
         now = now if now is not None else time.time()
-        root = torrents_dir()
         with self._lock:
             known = {
                 j.folder.resolve() for j in self._jobs.values() if j.folder is not None
             }
             protected = set(self._open)
-        for folder in root.iterdir():
+        for download_root in roots.known_roots():
+            if not roots.is_available(download_root):
+                continue
+            area = roots.torrent_area(download_root)
+            if not area.is_dir():
+                continue
             try:
-                if folder.is_symlink() or not folder.is_dir():
-                    continue
-                resolved = folder.resolve()
-                if resolved in protected or any(
-                    p == resolved or resolved in p.parents for p in protected
-                ):
-                    continue
-                state = _read_state(folder)
-                if resolved not in known or state is None:
-                    shutil.rmtree(folder, ignore_errors=True)
-                    continue
-                if _expired(state, now):
-                    shutil.rmtree(folder, ignore_errors=True)
-                    with self._lock:
-                        for job_id in [
-                            j.id for j in self._jobs.values() if j.folder == folder
-                        ]:
-                            _ = self._jobs.pop(job_id, None)
+                entries = list(area.iterdir())
             except OSError:
                 continue
+            for folder in entries:
+                try:
+                    if folder.is_symlink() or not folder.is_dir():
+                        continue
+                    resolved = folder.resolve()
+                    if resolved in protected or any(
+                        p == resolved or resolved in p.parents for p in protected
+                    ):
+                        continue
+                    state = _read_state(folder)
+                    if resolved not in known or state is None:
+                        shutil.rmtree(folder, ignore_errors=True)
+                        continue
+                    if _expired(state, now):
+                        shutil.rmtree(folder, ignore_errors=True)
+                        with self._lock:
+                            for job_id in [
+                                j.id for j in self._jobs.values() if j.folder == folder
+                            ]:
+                                _ = self._jobs.pop(job_id, None)
+                except OSError:
+                    continue
 
 
 def _int(value: object) -> int:

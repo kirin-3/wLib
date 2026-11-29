@@ -37,6 +37,7 @@ class FakeWorker:
         self.started: list[str] = []
         self.stopped: list[str] = []
         self.removed: list[str] = []
+        self.forgotten: list[str] = []
         self.kept: list[bool] = []
         self.shares: list[tuple[int, bool]] = []
         self.cleaned: list[list[str]] = []
@@ -64,6 +65,9 @@ class FakeWorker:
         self.removed.append(job.id)
         self.kept.append(keep_partial)
         self._state(job.id).phase = PHASE_STOPPED
+
+    def forget(self, job):
+        self.forgotten.append(job.id)
 
     def snapshot(self, job):
         state = self._state(job.id)

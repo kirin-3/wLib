@@ -46,26 +46,46 @@ async function run() {
     title.cloneNode = () => title;
     const createElement = () => {
         const element = new Element();
+        Object.defineProperty(element, 'isConnected', {
+            get: () => body.children.includes(element),
+        });
         element.remove = () => {
             body.children = body.children.filter(child => child !== element);
         };
         return element;
     };
+    const windowListeners = new Map();
+    const docListeners = new Map();
+    const bindEvents = map => ({
+        addEventListener: (event, cb) => {
+            if (!map.has(event)) map.set(event, new Set());
+            map.get(event).add(cb);
+        },
+        removeEventListener: (event, cb) => {
+            map.get(event)?.delete(cb);
+        },
+    });
     const document = {
         body, createElement, createTextNode: text => ({text}), readyState: 'complete',
+        visibilityState: 'visible',
         getElementById: id => body.children.find(child => child.id === id),
         querySelector: selector => selector === 'h1.p-title-value' ? title : null,
         querySelectorAll: () => [],
+        ...bindEvents(docListeners),
     };
+    let exists = action === 'open';
     const chrome = {
         runtime: {
             id: 'wlib',
             sendMessage(message, callback) {
                 if (message.action === 'checkGameInWLib') {
                     callback(reachable
-                        ? {success: true, data: {exists: action === 'open'}}
+                        ? {success: true, data: {exists}}
                         : {success: false, error: 'wLib is offline'});
                 } else {
+                    if (message.action === 'addGameToWLib' || message.action === 'wishlistGameInWLib') {
+                        exists = true;
+                    }
                     callback({success: true});
                 }
             },
@@ -79,12 +99,13 @@ async function run() {
         },
     };
     const location = new URL('https://f95zone.to/threads/example.1/');
+    const windowObj = {location, ...bindEvents(windowListeners)};
     const context = vm.createContext({
-        chrome, document, window: {location}, URL, console,
+        chrome, document, window: windowObj, URL, console,
         setTimeout: callback => timers.push(callback),
         requestAnimationFrame: callback => callback(),
     });
-    for (const file of ['widget-placement.js', 'content.js']) {
+    for (const file of ['widget-placement.js', 'widget-recheck.js', 'content.js']) {
         vm.runInContext(readFileSync(join(extension, file), 'utf8'), context);
     }
     await flush();
@@ -103,15 +124,25 @@ async function run() {
     const selector = action === 'wishlist' ? '.wlib-wishlist-btn' : '.wlib-add-btn';
     original.querySelector(selector).listeners.click();
     await flush();
+    if (action === 'add') {
+        for (const cb of [...(windowListeners.get('focus') || [])]) {
+            await cb();
+        }
+        await flush();
+    }
     while (timers.length) timers.shift()();
 
+    const replaced = action !== 'open';
     assert.ok(!body.children.includes(original));
-    assert.equal(listeners.size, action === 'retry' ? 1 : 0,
+    assert.equal(listeners.size, replaced ? 1 : 0,
         'Only the visible widget should have a storage listener');
+    assert.equal((windowListeners.get('focus') || new Set()).size, 0,
+        'Removed widget must disarm return-check listeners');
     updateSide('right');
     assert.equal(original.attributes['data-side'], 'left');
-    if (action === 'retry') {
+    if (replaced) {
         const [replacement] = body.children;
+        assert.ok(replacement && replacement !== original);
         updateSide('left');
         assert.equal(replacement.attributes['data-side'], 'left');
     }

@@ -602,7 +602,7 @@ export interface UpdateDownloadJob {
 export type DownloadQueueState = "preparing" | "queued" | "retry_wait" | "held" | "running" | "paused" | "attention" | "ready";
 /** Failure codes from core/downloads/failures.py; the UI owns the words. */
 export type DownloadFailureCode =
-  | "network" | "removed" | "quota" | "challenge" | "invalid" | "disk" | "write" | "sign_in"
+  | "network" | "removed" | "quota" | "challenge" | "invalid" | "disk" | "write" | "download_root_missing" | "sign_in"
   | "extension" | "check_timeout" | "permission" | "mirror_gone" | "engine" | "unknown";
 export interface DownloadJobDetails {
   /** Worker step: resolving, needs_user, downloading, verifying, fetching, paused, done, ... */
@@ -678,6 +678,19 @@ export interface DownloadQueueSummary {
 }
 /** "started": it runs now; "yielded": a running download gave up its slot; "first": it waits at the top. */
 export interface StartDownloadNowResponse extends ApiBasicResponse { outcome?: "started" | "yielded" | "first" }
+export interface DownloadRootStatus {
+  path: string;
+  available: boolean;
+  current: boolean;
+  queued_jobs: number;
+  forgettable: boolean;
+}
+export interface DownloadRootsStatusResponse extends ApiBasicResponse {
+  roots?: DownloadRootStatus[];
+}
+export interface ForgetDownloadRootResponse extends ApiBasicResponse {
+  removed_jobs?: number;
+}
 export interface DownloadQueueStatus extends ApiBasicResponse {
   jobs?: DownloadQueueJob[];
   queue?: DownloadQueueSummary;
@@ -1519,6 +1532,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   library_folders?: string[];
   library_folder_pattern?: string;
   downloads_folder?: string;
+  /** Device-local: parent folder whose `wLib downloads` subfolder holds new in-app downloads; empty means the data folder. */
+  in_app_download_folder?: string;
   download_detection_enabled?: boolean;
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
@@ -1739,6 +1754,9 @@ export interface SettingsResponse extends GamescopeSettings {
   library_folder_pattern: string;
   downloads_folder: string;
   downloads_folder_exists: boolean;
+  /** Device-local: parent folder for new in-app downloads; empty means `<data dir>/downloads`. */
+  in_app_download_folder: string;
+  in_app_download_folder_exists: boolean;
   download_detection_enabled: boolean;
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
@@ -3056,6 +3074,12 @@ class ApiService {
   async resumeAllDownloads(): Promise<ApiBasicResponse & {count?: number}> { return this.invoke<ApiBasicResponse & {count?: number}>("resume_all_downloads"); }
   async retryDownload(jobId: string): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("retry_download", jobId); }
   async removeDownload(jobId: string): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("remove_download", jobId); }
+  async getDownloadRootsStatus(): Promise<DownloadRootsStatusResponse> {
+    return this.invoke<DownloadRootsStatusResponse>("get_download_roots_status");
+  }
+  async forgetDownloadRoot(path: string): Promise<ForgetDownloadRootResponse> {
+    return this.invoke<ForgetDownloadRootResponse>("forget_download_root", path);
+  }
   /** Lets downloads run until the current hold (game or battery) ends. */
   async resumeDownloadsNow(): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("resume_downloads_now"); }
   async findRpdlTorrents(gameId: number, version = "", refresh = false): Promise<RpdlSearchResponse> {

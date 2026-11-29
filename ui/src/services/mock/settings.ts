@@ -61,6 +61,8 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   library_folder_pattern: "{creator}/{title}/{version}",
   downloads_folder: "",
   downloads_folder_exists: true,
+  in_app_download_folder: "",
+  in_app_download_folder_exists: true,
   download_detection_enabled: true,
   storage_recount_after_changes: false,
   save_backup_keep: "all",
@@ -215,6 +217,14 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
       typeof source.downloads_folder_exists === "boolean"
         ? source.downloads_folder_exists
         : DEFAULT_MOCK_SETTINGS.downloads_folder_exists,
+    in_app_download_folder:
+      typeof source.in_app_download_folder === "string"
+        ? source.in_app_download_folder
+        : DEFAULT_MOCK_SETTINGS.in_app_download_folder,
+    in_app_download_folder_exists:
+      typeof source.in_app_download_folder_exists === "boolean"
+        ? source.in_app_download_folder_exists
+        : DEFAULT_MOCK_SETTINGS.in_app_download_folder_exists,
     download_detection_enabled:
       typeof source.download_detection_enabled === "boolean"
         ? source.download_detection_enabled

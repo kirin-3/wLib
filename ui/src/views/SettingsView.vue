@@ -221,6 +221,7 @@ const checkLcPlus = async () => {
 };
 const libraryFolderPattern = ref("{creator}/{title}/{version}");
 const downloadsFolder = ref("");
+const inAppDownloadFolder = ref("");
 const downloadDetectionEnabled = ref(true);
 const storageRecountAfterChanges = ref(false);
 // The download queue settings; the Downloads page has the same four (DownloadQuickSettings.vue).
@@ -576,6 +577,7 @@ const applySettings = (data: SettingsResponse) => {
   void refreshFolderStatus();
   libraryFolderPattern.value = data.library_folder_pattern || "{creator}/{title}/{version}";
   downloadsFolder.value = data.downloads_folder || "";
+  inAppDownloadFolder.value = data.in_app_download_folder || "";
   downloadDetectionEnabled.value = data.download_detection_enabled !== false;
   storageRecountAfterChanges.value = data.storage_recount_after_changes === true;
   downloadLimitKib.value = data.download_limit_kib ?? 0;
@@ -606,6 +608,7 @@ const formValues = () => ({
   libraryFolders: [...libraryFolders.value],
   libraryFolderPattern: libraryFolderPattern.value,
   downloadsFolder: downloadsFolder.value,
+  inAppDownloadFolder: inAppDownloadFolder.value,
   downloadDetectionEnabled: downloadDetectionEnabled.value,
   storageRecountAfterChanges: storageRecountAfterChanges.value,
   downloadLimitKib: downloadLimitKib.value,
@@ -625,6 +628,7 @@ const applyFormValues = (values: ReturnType<typeof formValues>) => {
   libraryFolders.value = [...values.libraryFolders];
   libraryFolderPattern.value = values.libraryFolderPattern;
   downloadsFolder.value = values.downloadsFolder;
+  inAppDownloadFolder.value = values.inAppDownloadFolder;
   downloadDetectionEnabled.value = values.downloadDetectionEnabled;
   storageRecountAfterChanges.value = values.storageRecountAfterChanges;
   downloadLimitKib.value = values.downloadLimitKib;
@@ -861,6 +865,19 @@ const browseDownloadsFolder = async () => {
     }
   } catch (e) {
     console.error("Browse downloads folder error", e);
+    notifyError("Error browsing directory: " + String(e));
+  }
+};
+
+const browseInAppDownloadFolder = async () => {
+  try {
+    const p = await api.browseDirectory(inAppDownloadFolder.value || "");
+    if (p) {
+      inAppDownloadFolder.value = p;
+      void inAppDownloadsSave.commit();
+    }
+  } catch (e) {
+    console.error("Browse in-app download folder error", e);
     notifyError("Error browsing directory: " + String(e));
   }
 };
@@ -1160,6 +1177,7 @@ const urmSave = makeField(urmPath, value => ({ urm_rpa_path: value }), ["urmPath
 const foldersSave = makeField(libraryValue, value => ({ library_folder: value.folder, library_folders: value.folders }), ["libraryFolder", "libraryFolders"], values => ({ folder: values.libraryFolder, folders: values.libraryFolders }));
 const patternSave = makeField(libraryFolderPattern, value => ({ library_folder_pattern: value }), ["libraryFolderPattern"], values => values.libraryFolderPattern);
 const downloadsSave = makeField(downloadsFolder, value => ({ downloads_folder: value }), ["downloadsFolder"], values => values.downloadsFolder);
+const inAppDownloadsSave = makeField(inAppDownloadFolder, value => ({ in_app_download_folder: value }), ["inAppDownloadFolder"], values => values.inAppDownloadFolder);
 const statusesSave = makeField(customStatuses, value => ({ custom_play_statuses: value }), ["customStatuses"], values => values.customStatuses);
 const detectionSave = makeField(downloadDetectionEnabled, value => ({ download_detection_enabled: value }), ["downloadDetectionEnabled"], values => values.downloadDetectionEnabled);
 const storageRecountSave = makeField(storageRecountAfterChanges, value => ({ storage_recount_after_changes: value }), ["storageRecountAfterChanges"], values => values.storageRecountAfterChanges);
@@ -1167,12 +1185,13 @@ const limitSave = makeField(downloadLimitKib, value => ({ download_limit_kib: cl
 const slotsSave = makeField(downloadMaxActive, value => ({ download_max_active: value }), ["downloadMaxActive"], values => values.downloadMaxActive);
 const playingSave = makeField(downloadPauseWhilePlaying, value => ({ download_pause_while_playing: value }), ["downloadPauseWhilePlaying"], values => values.downloadPauseWhilePlaying);
 const batterySave = makeField(downloadPauseOnBattery, value => ({ download_pause_on_battery: value }), ["downloadPauseOnBattery"], values => values.downloadPauseOnBattery);
-const autosaves = [protonSave, prefixSave, runnerSave, urmSave, foldersSave, patternSave, downloadsSave, statusesSave, detectionSave, storageRecountSave, limitSave, slotsSave, playingSave, batterySave];
+const autosaves = [protonSave, prefixSave, runnerSave, urmSave, foldersSave, patternSave, downloadsSave, inAppDownloadsSave, statusesSave, detectionSave, storageRecountSave, limitSave, slotsSave, playingSave, batterySave];
 const resetAutosaveBaselines = () => {
   protonSave.resetSaved(protonPath.value); prefixSave.resetSaved(prefixPath.value);
   runnerSave.resetSaved(rpgmakerLinuxRunnerPath.value); urmSave.resetSaved(urmPath.value);
   foldersSave.resetSaved(libraryValue.value); patternSave.resetSaved(libraryFolderPattern.value);
-  downloadsSave.resetSaved(downloadsFolder.value); statusesSave.resetSaved(customStatuses.value);
+  downloadsSave.resetSaved(downloadsFolder.value); inAppDownloadsSave.resetSaved(inAppDownloadFolder.value);
+  statusesSave.resetSaved(customStatuses.value);
   detectionSave.resetSaved(downloadDetectionEnabled.value);
   storageRecountSave.resetSaved(storageRecountAfterChanges.value);
   limitSave.resetSaved(downloadLimitKib.value); slotsSave.resetSaved(downloadMaxActive.value);
@@ -1866,7 +1885,7 @@ const browseUrm = async () => {
         </div>
 
         <SettingRow data-settings-row="library-downloads-static-3" data-settings-bound v-show="settingsRowVisible('library-downloads-static-3')"
-          layout="stacked" label="Downloads folder" control-id="settings-downloads-folder"
+          layout="stacked" label="Browser downloads folder" control-id="settings-downloads-folder"
           help="wLib looks here for archives matching games with pending updates."
           :save-state="downloadsSave.state.value" :save-error="downloadsSave.error.value">
           <div class="flex gap-3">
@@ -1880,13 +1899,37 @@ const browseUrm = async () => {
               type="text"
               class="settings-input flex-1 font-mono"
               placeholder="~/Downloads"
-              aria-label="Downloads folder"
+              aria-label="Browser downloads folder"
             />
             <button @click="browseDownloadsFolder" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
               <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
             </button>
           </div>
           <PathStatus :path="downloadsFolder" kind="dir" />
+        </SettingRow>
+
+        <SettingRow id="in-app-download-folder" data-settings-row="in-app-download-folder" data-keywords="drive location torrent rpdl staging space" data-settings-bound v-show="settingsRowVisible('in-app-download-folder')"
+          layout="stacked" label="In-app download folder" control-id="settings-in-app-download-folder"
+          help="New in-app downloads and torrents go to a 'wLib downloads' folder here. Downloads that already exist stay where they are."
+          :save-state="inAppDownloadsSave.state.value" :save-error="inAppDownloadsSave.error.value">
+          <div class="flex gap-3">
+            <input
+              id="settings-in-app-download-folder"
+              v-model="inAppDownloadFolder"
+              @blur="inAppDownloadsSave.commit()"
+              @keydown.enter.prevent="inAppDownloadsSave.commit()"
+              :disabled="!!settingsLoadError || settingsLoading"
+              data-settings-field="inAppDownloadFolder"
+              type="text"
+              class="settings-input flex-1 font-mono"
+              placeholder="wLib data folder"
+              aria-label="In-app download folder"
+            />
+            <button @click="browseInAppDownloadFolder" :disabled="!!settingsLoadError || settingsLoading" class="ui-card-btn">
+              <IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse
+            </button>
+          </div>
+          <PathStatus :path="inAppDownloadFolder" kind="dir" />
         </SettingRow>
 
         <SettingRow data-settings-row="library-downloads-static-4" data-settings-bound v-show="settingsRowVisible('library-downloads-static-4')"

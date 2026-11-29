@@ -8,7 +8,6 @@ from threading import Event
 
 import pytest
 
-from core.downloads import transfer as transfer_module
 from core.downloads.transfer import FileInfo, _resume_part, transfer
 
 
@@ -29,15 +28,11 @@ class _Held(io.BytesIO):
 
 
 def _worker(tmp_path, monkeypatch):
-    from core.downloads import manager as manager_module
-    from core.downloads import workers as workers_module
     from core.downloads.manager import DownloadManager
     from core.downloads.pacing import SpeedLimiter
     from core.downloads.workers import HostWorker
 
-    monkeypatch.setattr(transfer_module, "staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager_module, "staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(workers_module, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
     return HostWorker(DownloadManager(limiter=SpeedLimiter()))
 
 

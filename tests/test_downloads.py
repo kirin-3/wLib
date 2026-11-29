@@ -808,15 +808,12 @@ def _resumable_info(data, gate, opened, hold=0):
 def _host_queue(tmp_path, monkeypatch, probe, relink=None, **options):
     from core.database import init_db
     from core.downloads import manager as manager_module
-    from core.downloads import workers as workers_module
     from core.downloads.manager import DownloadManager
     from core.downloads.pacing import SpeedLimiter
     from core.downloads.queue import DownloadQueue
     from core.downloads.workers import HostWorker
 
-    monkeypatch.setattr("core.downloads.transfer.staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager_module, "staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(workers_module, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
     monkeypatch.setattr(manager_module.pixeldrain, "probe", probe)
     init_db()
     manager = DownloadManager(limiter=SpeedLimiter())

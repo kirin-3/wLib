@@ -228,7 +228,7 @@ def test_release_typed_home_path_allows_deleting_staged_archive(
 ) -> None:
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
-    monkeypatch.setattr(download_manager, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
     manager = download_manager.DownloadManager()
     archive = tmp_path / "Game.zip"
     archive.touch()

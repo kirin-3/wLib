@@ -927,3 +927,74 @@ def test_game_removal_moves_sandbox_and_player_to_removed_data(tmp_path: Path):
     assert cats["removed_game_data"] == parts["sandbox"] + parts["player"]
     # Save backups stay on disk (they move aside), so their size stays.
     assert cats["save_backups"] == cats_before["save_backups"]
+
+
+def test_storage_scan_counts_multiple_download_roots_and_skips_missing(tmp_path: Path):
+    import json
+
+    from core.api import Api
+    from core.database import init_db
+    from core.downloads import roots
+    from core.storage_usage import PlanInput, StorageScanService
+
+    init_db()
+    api = Api.__new__(Api)
+
+    data_dir = tmp_path / "data"
+    default_dl = data_dir / "downloads"
+    default_dl.mkdir(parents=True)
+    _ = (default_dl / "default-archive.zip").write_bytes(b"a" * 8192)
+    default_torrent = default_dl / "torrents" / ("a" * 40)
+    default_torrent.mkdir(parents=True)
+    _ = (default_torrent / "state.json").write_text(
+        json.dumps({"game_id": 1}), encoding="utf-8"
+    )
+    _ = (default_torrent / "payload.bin").write_bytes(b"t" * 8192)
+
+    drive_custom = tmp_path / "CustomDrive"
+    drive_missing = tmp_path / "MissingDrive"
+    drive_custom.mkdir()
+    drive_missing.mkdir()
+    assert (
+        api.save_settings({roots.FOLDER_SETTING: str(drive_missing)})["success"] is True
+    )
+    assert (
+        api.save_settings({roots.FOLDER_SETTING: str(drive_custom)})["success"] is True
+    )
+
+    # Simulate unmounted drive by removing its wLib downloads subfolder.
+    (drive_missing / roots.SUBFOLDER).rmdir()
+
+    custom_root = drive_custom / roots.SUBFOLDER
+    _ = (custom_root / "custom-archive.zip").write_bytes(b"b" * 16384)
+    custom_torrent = custom_root / "torrents" / ("b" * 40)
+    custom_torrent.mkdir(parents=True)
+    _ = (custom_torrent / "state.json").write_text(
+        json.dumps({"game_id": 2}), encoding="utf-8"
+    )
+    _ = (custom_torrent / "payload2.bin").write_bytes(b"u" * 16384)
+    # User file outside wLib downloads must not be counted.
+    _ = (drive_custom / "user-file.bin").write_bytes(b"z" * 65536)
+
+    service = StorageScanService(
+        load_plan_input=lambda: PlanInput(
+            games=[],
+            library_folders=[],
+            pattern="{creator}/{title}/{version}",
+            wine_prefix_path="",
+            data_dir=str(data_dir),
+            picked_roots={},
+            home_dir=str(tmp_path / "Home"),
+        ),
+        data_dir=lambda: str(data_dir),
+    )
+    assert service.start_scan()["success"] is True
+    assert service.wait_idle(timeout=5.0)
+    report = service.get_report()
+    assert report is not None
+    cats = {c["id"]: c for c in report["categories"]}
+    assert cats["download_archives"]["files"] == 2
+    assert cats["download_archives"]["bytes"] >= 8192 + 16384
+    assert cats["download_archives"]["bytes"] < 65536
+    assert cats["torrent_data"]["files"] >= 4
+    assert cats["torrent_data"]["bytes"] >= 8192 + 16384

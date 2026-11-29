@@ -8,6 +8,7 @@ import type {
   DownloadQueueJob,
   DownloadQueueSettings,
   DownloadQueueStatus,
+  DownloadRootStatus,
   UpdateDownloadJob,
 } from "../api";
 import { isWishlisted } from "../../utils/libraryGames";
@@ -23,7 +24,11 @@ const RETRY_DELAYS = [30, 120, 600];
 interface MockJob extends DownloadQueueJob {
   readyAt?: number;
   startedAt: number;
+  rootPath?: string;
 }
+
+const DEFAULT_MOCK_ROOT = "/home/user/.local/share/wLib/downloads";
+const MISSING_ROOTS_STORAGE_KEY = "wlib-mock-missing-download-roots";
 
 const now = (): number => Date.now() / 1000;
 const titleOf = (gameId: number): string => readMockGames().find((game) => game.id === gameId)?.title ?? `Game ${gameId}`;
@@ -47,6 +52,8 @@ export class MockDownloads {
   peak = 0;
   override = false;
   seeding: UpdateDownloadJob[] = [];
+  private roots: DownloadRootStatus[] = [];
+  private rootsLoaded = false;
   private last = Date.now();
   private carry = 0;
   private demoLoaded = false;
@@ -55,6 +62,89 @@ export class MockDownloads {
     private readonly gameRunning: () => boolean,
     private readonly settings: () => DownloadQueueSettings,
   ) {}
+
+  private ensureRoots(): void {
+    if (this.rootsLoaded) return;
+    this.rootsLoaded = true;
+    const raw = localStorage.getItem(MISSING_ROOTS_STORAGE_KEY);
+    if (!raw) {
+      this.roots = [
+        { path: DEFAULT_MOCK_ROOT, available: true, current: true, queued_jobs: 0, forgettable: false },
+      ];
+      return;
+    }
+    if (raw === "1") {
+      const oldRoot = "/mnt/old-drive/wLib downloads";
+      const currentRoot = "/mnt/games/wLib downloads";
+      const ids = readMockGames().map((game) => game.id);
+      const gameId = ids[0] ?? 1;
+      const held = makeJob("host", gameId, "0.9", { label: "Win/Linux", platform: "windows/linux", host: "pixeldrain", part: "" }, 1.4 * 1024 * MIB);
+      held.job_id = "mock-missing-root-job";
+      held.state = "attention";
+      held.error_code = "download_root_missing";
+      held.error_text = "Download folder not available";
+      held.bytes_done = 420 * MIB;
+      held.rootPath = oldRoot;
+      this.jobs.push(held);
+      this.renumber();
+      this.roots = [
+        { path: DEFAULT_MOCK_ROOT, available: true, current: false, queued_jobs: 0, forgettable: false },
+        { path: currentRoot, available: false, current: true, queued_jobs: 0, forgettable: false },
+        { path: oldRoot, available: false, current: false, queued_jobs: 1, forgettable: true },
+      ];
+      return;
+    }
+    try {
+      const parsed = JSON.parse(raw) as unknown;
+      if (Array.isArray(parsed)) {
+        this.roots = parsed
+          .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && typeof (item as Record<string, unknown>).path === "string")
+          .map((item) => ({
+            path: String(item.path),
+            available: item.available === true,
+            current: item.current === true,
+            queued_jobs: typeof item.queued_jobs === "number" ? item.queued_jobs : 0,
+            forgettable: item.forgettable === true,
+          }));
+        return;
+      }
+    } catch (_error) {
+      // Fall through to default root.
+    }
+    this.roots = [
+      { path: DEFAULT_MOCK_ROOT, available: true, current: true, queued_jobs: 0, forgettable: false },
+    ];
+  }
+
+  rootsStatus(): { success: true; roots: DownloadRootStatus[] } {
+    this.demo();
+    this.ensureRoots();
+    return {
+      success: true,
+      roots: this.roots.map((root) => {
+        const queued = this.jobs.filter((job) => job.rootPath === root.path).length;
+        return { ...root, queued_jobs: root.available ? queued : Math.max(queued, root.queued_jobs) };
+      }),
+    };
+  }
+
+  forgetRoot(rawPath: unknown): { success: boolean; error?: string; removed_jobs?: number } {
+    this.demo();
+    this.ensureRoots();
+    const target = typeof rawPath === "string" ? rawPath.trim() : "";
+    if (!target) return { success: false, error: "Choose a download folder to forget" };
+    const entry = this.roots.find((root) => root.path === target);
+    if (!entry) return { success: false, error: "That download folder is not remembered" };
+    if (entry.path === DEFAULT_MOCK_ROOT) return { success: false, error: "The default download folder cannot be forgotten" };
+    if (entry.current) return { success: false, error: "Change the in-app download folder before forgetting the current one" };
+    if (entry.available) return { success: false, error: "An available download folder cannot be forgotten" };
+    this.roots = this.roots.filter((root) => root.path !== target);
+    const before = this.jobs.length;
+    this.jobs = this.jobs.filter((job) => job.rootPath !== target);
+    const removedJobs = before - this.jobs.length;
+    this.renumber();
+    return { success: true, removed_jobs: removedJobs };
+  }
 
   private demo(): void {
     if (this.demoLoaded) return;
@@ -177,6 +267,7 @@ export class MockDownloads {
 
   status(includeHistory: boolean): DownloadQueueStatus {
     this.demo();
+    this.ensureRoots();
     this.advance();
     const wishlistedIds = new Set(readMockGames().filter(isWishlisted).map((game) => game.id));
     const unfinished = this.jobs.filter((job) => job.state !== "ready");

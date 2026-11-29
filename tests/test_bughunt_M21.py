@@ -83,7 +83,9 @@ def test_meta_written_again_replaces_a_wide_open_file(tmp_path):
 
 
 def test_load_tightens_files_an_older_version_left_readable():
-    root = torrents.staging_dir() / "torrents"
+    from core.downloads.transfer import staging_dir
+
+    root = staging_dir() / "torrents"
     folder = root / ("a" * 40)
     folder.mkdir(parents=True)
     _ = (folder / "meta.torrent").write_bytes(_torrent_bytes())

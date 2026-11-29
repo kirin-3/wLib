@@ -139,6 +139,7 @@ export function stateText(job: DownloadQueueJob): string {
       if (job.reason === "browser_check") return job.source.site === "lc"
         ? "Finish the LewdCorner check in your browser"
         : "Finish the check in the browser window that opened";
+      if (job.error_code === "download_root_missing") return "Download folder not available";
       return "Needs you";
     case "ready":
       if (awaitsSeedAnswer(job)) return "Finished · Keep seeding?";
@@ -232,6 +233,11 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
     }
     case "write":
       return { sentence: "wLib could not write the download to its data folder. Check the folder and the drive, then retry.", actions: ["retry", "remove"] };
+    case "download_root_missing":
+      return {
+        sentence: "Download folder not available. Reconnect the drive and restart wLib, or check Settings.",
+        actions: ["settings", "retry", "remove"],
+      };
     case "sign_in":
       if (torrent || text.includes("rpdl")) return { sentence: "Sign in to RPDL in Settings, then retry.", actions: ["settings", "retry", another, "remove"] };
       if (text.includes("f95zone")) return { sentence: "Sign in to F95Zone in your browser, then retry.", actions: ["retry", another, "remove"] };

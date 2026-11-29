@@ -15,6 +15,7 @@ CHALLENGE = "challenge"
 INVALID = "invalid"
 DISK = "disk"
 WRITE = "write"
+DOWNLOAD_ROOT_MISSING = "download_root_missing"
 SIGN_IN = "sign_in"
 EXTENSION = "extension"
 CHECK_TIMEOUT = "check_timeout"
@@ -31,6 +32,7 @@ CODES = (
     INVALID,
     DISK,
     WRITE,
+    DOWNLOAD_ROOT_MISSING,
     SIGN_IN,
     EXTENSION,
     CHECK_TIMEOUT,
@@ -83,6 +85,7 @@ _PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     ),
     (DISK, ("not enough disk space", "free disk space")),
     (WRITE, ("could not save the download", "files could not be written")),
+    (DOWNLOAD_ROOT_MISSING, ("download folder not available",)),
     (
         SIGN_IN,
         (

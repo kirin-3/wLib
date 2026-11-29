@@ -7,7 +7,7 @@ import {useRouter} from 'vue-router';
 import {
   IconAlertTriangle, IconDownload, IconInfoCircle, IconPackage, IconPlayerPause, IconPlayerPlay, IconReload, IconSettings, IconTrash, IconX,
 } from '@tabler/icons-vue';
-import {api, type DownloadOffer, type DownloadQueueJob, type UpdateDownloadJob} from '../services/api';
+import {api, type DownloadOffer, type DownloadQueueJob, type DownloadRootStatus, type UpdateDownloadJob} from '../services/api';
 import {useUpdateDownloads} from '../composables/useUpdateDownloads';
 import {gamesStore} from '../composables/useGamesStore';
 import DownloadRow from '../components/downloads/DownloadRow.vue';
@@ -29,6 +29,8 @@ const downloads = useUpdateDownloads();
 const {jobs, queue, seeding, runningGames, loaded} = downloads;
 
 const offers = ref<DownloadOffer[]>([]);
+const downloadRoots = ref<DownloadRootStatus[]>([]);
+const forgettingRoot = ref<string | null>(null);
 const settingsOpen = ref(false);
 const announcement = ref('');
 // After a move, focus goes back to the moved row once the new order arrives.
@@ -50,7 +52,44 @@ const anyPaused = computed(() => jobs.value.some((job) => job.state === 'paused'
 const forecast = computed(() => queue.value && hasUnfinished.value ? forecastText(queue.value.forecast) : null);
 const hold = computed(() => queue.value ? holdText(queue.value.hold) : '');
 const freeBytes = computed(() => queue.value?.forecast.free ?? null);
-const empty = computed(() => loaded.value && !sections.value.length);
+const missingRoots = computed(() => downloadRoots.value.filter((root) => !root.available));
+const empty = computed(() => loaded.value && !sections.value.length && !missingRoots.value.length);
+
+async function loadRoots() {
+  try {
+    const result = await api.getDownloadRootsStatus();
+    downloadRoots.value = result.success ? result.roots ?? [] : [];
+  } catch (error) { console.warn('Could not read the download folders', error); }
+}
+
+async function forgetRoot(root: DownloadRootStatus) {
+  if (!root.forgettable || forgettingRoot.value) return;
+  const count = root.queued_jobs;
+  const countSentence = count === 1
+    ? '1 queued download stored there leaves the queue.'
+    : `${count} queued downloads stored there leave the queue.`;
+  const confirmed = await confirmAction({
+    title: 'Forget this download folder?',
+    message: `wLib stops looking in ${root.path}. ${countSentence} No files are deleted.`,
+    confirmLabel: 'Forget this folder',
+    danger: true,
+  });
+  if (!confirmed) return;
+  forgettingRoot.value = root.path;
+  try {
+    const result = await api.forgetDownloadRoot(root.path);
+    if (!result.success) {
+      notify(result.error || 'Could not forget the download folder.', 'error');
+      return;
+    }
+    downloads.refresh();
+    await loadRoots();
+  } catch (error) {
+    notify(error instanceof Error ? error.message : 'Could not forget the download folder.', 'error');
+  } finally {
+    forgettingRoot.value = null;
+  }
+}
 
 async function loadOffers() {
   try {
@@ -111,7 +150,9 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
     case 'down': await move(job, index + 1, 'down'); return;
     case 'top': await move(job, 0, 'top'); return;
     case 'install': await downloads.install(job); return;
-    case 'settings': void router.push('/settings'); return;
+    case 'settings':
+      void router.push(job.error_code === 'download_root_missing' ? '/settings#in-app-download-folder' : '/settings');
+      return;
     case 'extension': void router.push(SITE_SETTINGS_ROUTE); return;
     case 'another': {
       const game = gameFor(job.game_id);
@@ -178,12 +219,13 @@ const seedText = (job: UpdateDownloadJob) => {
   return `Ratio ${ratio}${target} · ↑ ${formatSpeed(job.upload_speed ?? 0)}`;
 };
 
-const onFocus = () => { void loadOffers(); };
+const onFocus = () => { void loadOffers(); void loadRoots(); };
 onMounted(() => {
   previous = new Map(jobs.value.map((job) => [job.job_id, job]));
   downloads.startPolling();
   downloads.wantHistory(true);
   void loadOffers();
+  void loadRoots();
 });
 useEventListener(window, 'focus', onFocus);
 onBeforeUnmount(() => {
@@ -217,6 +259,53 @@ onBeforeUnmount(() => {
     <p class="sr-only" role="status" aria-live="polite" data-testid="downloads-live">{{ announcement }}</p>
 
     <div class="space-y-4">
+      <div
+        v-for="root in missingRoots"
+        :key="root.path"
+        class="banner"
+        role="status"
+        data-testid="missing-download-root"
+        :data-root-path="root.path"
+      >
+        <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+        <div class="flex-1 min-w-0">
+          <p class="font-medium">
+            {{ root.current ? 'Current in-app download folder is not available' : 'Download folder not available' }}
+          </p>
+          <p class="text-xs mt-0.5 font-mono break-all" style="color: var(--text-primary)">{{ root.path }}</p>
+          <p class="text-xs mt-1" style="color: var(--text-secondary)">
+            <template v-if="root.current">
+              Reconnect this drive, or choose another in-app download folder in Settings.
+            </template>
+            <template v-else-if="root.queued_jobs > 0">
+              {{ root.queued_jobs }} queued {{ root.queued_jobs === 1 ? 'download is' : 'downloads are' }} stored here. Reconnect the drive and restart wLib, or forget this folder.
+            </template>
+            <template v-else>
+              Downloads stored here are waiting for this drive to return.
+            </template>
+          </p>
+        </div>
+        <button
+          v-if="root.forgettable"
+          type="button"
+          class="tool-btn shrink-0"
+          :disabled="forgettingRoot === root.path"
+          data-testid="forget-download-root"
+          @click="forgetRoot(root)"
+        >
+          <IconTrash class="w-4 h-4" aria-hidden="true" />Forget this folder
+        </button>
+        <button
+          v-else-if="root.current"
+          type="button"
+          class="tool-btn shrink-0"
+          data-testid="missing-root-settings"
+          @click="router.push('/settings#in-app-download-folder')"
+        >
+          <IconSettings class="w-4 h-4" aria-hidden="true" />Open Settings
+        </button>
+      </div>
+
       <div v-if="hold" class="banner" role="status" data-testid="hold-banner">
         <IconInfoCircle class="w-4 h-4 shrink-0 mt-0.5" />
         <div class="flex-1 min-w-0">
@@ -267,7 +356,7 @@ onBeforeUnmount(() => {
             <div class="min-w-0">
               <p class="font-semibold truncate" style="color: var(--text-primary)">{{ offer.game_title }}</p>
               <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)" :title="offer.archive_path">
-                Found in your Downloads folder · version {{ offer.archive_version || offer.latest_version }}
+                Found in your browser downloads folder · version {{ offer.archive_version || offer.latest_version }}
               </p>
               <p v-if="offerRunning(offer)" class="text-xs mt-1" style="color: var(--text-muted)">Close the game to install the update.</p>
             </div>

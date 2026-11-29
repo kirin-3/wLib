@@ -13,7 +13,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import final
 
-from core.downloads import failures
+from core.downloads import failures, roots
 from core.downloads.queue import (
     ATTENTION,
     PAUSED,
@@ -32,7 +32,7 @@ from core.downloads.queue import (
 )
 from core.downloads.manager import RESUMABLE_HOSTS, DownloadManager, Resolve
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
-from core.downloads.transfer import DownloadError, delete_part, staging_dir
+from core.downloads.transfer import DownloadError, delete_part
 
 _TORRENT_DETAIL_KEYS = (
     "stage",
@@ -92,12 +92,23 @@ class TorrentWorker:
     def _rpdl_id(self, job: QueueJob) -> int:
         return _int(job.source.get("rpdl_id"))
 
+    def _root(self, job: QueueJob) -> Path:
+        return roots.job_root(job.source)
+
     def prepare(self, job: QueueJob, context: object) -> None:
+        root = self._root(job)
+        if not roots.is_available(root):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
         fetch = context.fetch if isinstance(context, TorrentContext) else None
         if fetch is None:
             if self._fetch_for is None:
                 raise DownloadError("Torrent downloads are unavailable in this build")
             fetch = self._fetch_for(self._rpdl_id(job))
+        extra_root = (
+            {"root": root}
+            if roots.root_identity(root) != roots.root_identity(roots.current_root())
+            else {}
+        )
         _ = self._supervisor().start(
             job.game_id,
             job.title,
@@ -106,9 +117,13 @@ class TorrentWorker:
             fetch,
             paused=True,
             job_id=job.id,
+            **extra_root,
         )
 
     def start(self, job: QueueJob) -> None:
+        root = self._root(job)
+        if not roots.is_available(root):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
         supervisor = self._supervisor()
         snapshot = self._snapshot(job.id)
         if (
@@ -122,6 +137,12 @@ class TorrentWorker:
         if snapshot is None or snapshot.get("stage") == "cancelled":
             if self._fetch_for is None:
                 raise DownloadError("Torrent downloads are unavailable in this build")
+            extra_root = (
+                {"root": root}
+                if roots.root_identity(root)
+                != roots.root_identity(roots.current_root())
+                else {}
+            )
             _ = supervisor.start(
                 job.game_id,
                 job.title,
@@ -130,6 +151,7 @@ class TorrentWorker:
                 self._fetch_for(self._rpdl_id(job)),
                 paused=False,
                 job_id=job.id,
+                **extra_root,
             )
             return
         if snapshot.get("stage") == "fetching":
@@ -161,6 +183,10 @@ class TorrentWorker:
         # A seeding torrent keeps its files; it leaves with "Stop seeding".
         _ = supervisor.remove(job.id)
 
+    def forget(self, job: QueueJob) -> None:
+        # The job's root is not available: its folder and state stay on that drive.
+        del job
+
     def snapshot(self, job: QueueJob) -> WorkerState:
         snapshot = self._snapshot(job.id)
         if snapshot is None:
@@ -172,6 +198,9 @@ class TorrentWorker:
         info_hash = str(snapshot.get("info_hash") or "")
         if info_hash and job.source.get("info_hash") != info_hash:
             job.source["info_hash"] = info_hash
+        staging_root = str(snapshot.get("staging_root") or "")
+        if staging_root and not job.source.get("staging_root"):
+            job.source["staging_root"] = staging_root
         details = {
             key: snapshot.get(key) for key in _TORRENT_DETAIL_KEYS if key in snapshot
         }
@@ -206,6 +235,8 @@ class TorrentWorker:
         return state
 
     def restore(self, job: QueueJob) -> bool:
+        if not roots.is_available(self._root(job)):
+            return True
         if self._snapshot(job.id) is not None:
             return True
         # A torrent whose `.torrent` never arrived has no folder; it fetches
@@ -235,6 +266,13 @@ class TorrentWorker:
             else:
                 continue
             total = snapshot.get("total")
+            source: dict[str, object] = {
+                "rpdl_id": _int(snapshot.get("rpdl_id")),
+                "info_hash": str(snapshot.get("info_hash") or ""),
+            }
+            staging_root = str(snapshot.get("staging_root") or "")
+            if staging_root:
+                source["staging_root"] = staging_root
             job = QueueJob(
                 id=job_id,
                 kind=self.kind,
@@ -242,10 +280,7 @@ class TorrentWorker:
                 title=str(snapshot.get("title") or ""),
                 version=str(snapshot.get("version") or ""),
                 state=state,
-                source={
-                    "rpdl_id": _int(snapshot.get("rpdl_id")),
-                    "info_hash": str(snapshot.get("info_hash") or ""),
-                },
+                source=source,
                 bytes_done=_int(snapshot.get("bytes")),
                 bytes_total=_int(total)
                 if isinstance(total, (int, float)) and total
@@ -311,15 +346,19 @@ class HostWorker:
         self._manager = manager
         # Reads the thread again and returns a resolve for the saved build and mirror.
         self._relink = relink
-        # The partial file each job continues from. Jobs for the same host
-        # file share one, so removing one job keeps it for the others.
-        self._parts: dict[str, str] = {}
+        # The partial file each job continues from, keyed by (root_identity, part).
+        # Jobs for the same host file in the same root share one, so removing
+        # one job keeps it for the others.
+        self._parts: dict[str, tuple[str, str]] = {}
         self._parts_lock = threading.Lock()
 
-    def _note_part(self, job_id: str, part: str) -> None:
+    def _root(self, job: QueueJob) -> Path:
+        return roots.job_root(job.source)
+
+    def _note_part(self, job_id: str, root: Path, part: str) -> None:
         with self._parts_lock:
             if part:
-                self._parts[job_id] = part
+                self._parts[job_id] = (roots.root_identity(root), part)
             else:
                 _ = self._parts.pop(job_id, None)
 
@@ -327,7 +366,9 @@ class HostWorker:
         return str(job.source.get("host") or "")
 
     def _ensure(self, job: QueueJob) -> None:
-        self._manager.add(job.id, job.game_id, self._host(job))
+        self._manager.add(
+            job.id, job.game_id, self._host(job), directory=self._root(job)
+        )
 
     def _lazy_relink(self, job: QueueJob) -> Resolve | None:
         relink = self._relink
@@ -343,6 +384,8 @@ class HostWorker:
         return resolve
 
     def prepare(self, job: QueueJob, context: object) -> None:
+        if not roots.is_available(self._root(job)):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
         self._ensure(job)
         if isinstance(context, HostContext):
             self._manager.prepare(job.id, context.resolve)
@@ -353,6 +396,8 @@ class HostWorker:
         self._manager.prepare(job.id, relink)
 
     def start(self, job: QueueJob) -> None:
+        if not roots.is_available(self._root(job)):
+            raise DownloadError(roots.MSG_ROOT_MISSING)
         self._ensure(job)
         if job.previous_error in _LINK_FAILURES:
             self._manager.drop_address(job.id)
@@ -363,25 +408,40 @@ class HostWorker:
         _ = self._manager.pause(job.id)
 
     def remove(self, job: QueueJob, *, keep_partial: bool = False) -> None:
+        root = self._root(job)
         snapshot = self._manager.snapshot(job.id) or {}
         part = str(snapshot.get("part_name") or job.source.get("part_file") or "")
         archive = str(snapshot.get("archive_path") or "")
         if not archive and job.source.get("archive"):
-            archive = str(staging_dir() / str(job.source.get("archive")))
+            archive = str(root / str(job.source.get("archive")))
         busy = self._manager.busy(job.id)
+        part_key = (roots.root_identity(root), part)
         with self._parts_lock:
             _ = self._parts.pop(job.id, None)
-            shared = part in self._parts.values()
+            shared = part_key in self._parts.values()
         # A running transfer deletes its own partial file when cancelled, and
         # keeps a resumable one when paused. A partial file that another job
         # continues from or writes stays.
         self._manager.forget(job.id, keep_partial=keep_partial)
-        if part and not busy and not keep_partial and not shared:
-            _ = delete_part(part)
-        if job.state == READY and archive:
-            _ = self._manager.delete_archive(archive)
+        if (
+            part
+            and not busy
+            and not keep_partial
+            and not shared
+            and roots.is_available(root)
+        ):
+            _ = delete_part(part, directory=root)
+        if job.state == READY and archive and roots.is_available(root):
+            _ = self._manager.delete_archive(archive, directory=root)
+
+    def forget(self, job: QueueJob) -> None:
+        # The job's root is not available: drop only what is kept in memory.
+        with self._parts_lock:
+            _ = self._parts.pop(job.id, None)
+        self._manager.forget(job.id, keep_partial=True)
 
     def snapshot(self, job: QueueJob) -> WorkerState:
+        root = self._root(job)
         snapshot = self._manager.snapshot(job.id)
         if snapshot is None:
             return WorkerState(
@@ -401,6 +461,7 @@ class HostWorker:
         # A finished job's partial file became its archive.
         self._note_part(
             job.id,
+            root,
             "" if phase == PHASE_DONE else str(job.source.get("part_file") or ""),
         )
         return WorkerState(
@@ -418,17 +479,20 @@ class HostWorker:
         )
 
     def restore(self, job: QueueJob) -> bool:
+        root = self._root(job)
+        if not roots.is_available(root):
+            return True
         if job.state == READY:
             name = str(job.source.get("archive") or "")
-            path = staging_dir() / name if name else None
+            path = root / name if name else None
             if path is None or not path.is_file():
                 return False
             self._manager.restore_finished(
-                job.id, job.game_id, self._host(job), str(path)
+                job.id, job.game_id, self._host(job), str(path), directory=root
             )
             return True
         self._ensure(job)
-        self._note_part(job.id, str(job.source.get("part_file") or ""))
+        self._note_part(job.id, root, str(job.source.get("part_file") or ""))
         return True
 
     def unclaimed(self, claimed: set[str]) -> list[QueueJob]:

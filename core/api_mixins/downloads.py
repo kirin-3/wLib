@@ -188,7 +188,73 @@ class DownloadsMixin(ApiBase):
         wanted = self._queue_job_id(job_id)
         if wanted is None or not self._download_queue.remove(wanted):
             return {"success": False, "error": _NOT_FOUND}
+        self._prune_unused_download_roots()
         return {"success": True}
+
+    def get_download_roots_status(self) -> dict[str, object]:
+        """Status of every known in-app download root (default, current, remembered)."""
+        from core.downloads import roots as download_roots
+
+        default_id = download_roots.root_identity(download_roots.default_root())
+        current_id = download_roots.root_identity(download_roots.current_root())
+        entries: list[dict[str, object]] = []
+        for root in download_roots.known_roots():
+            ident = download_roots.root_identity(root)
+            is_default = ident == default_id
+            is_current = ident == current_id
+            available = download_roots.is_available(root)
+            queued_jobs = self._download_queue.queued_job_count_for_root(root)
+            entries.append(
+                {
+                    "path": str(root),
+                    "available": available,
+                    "current": is_current,
+                    "queued_jobs": queued_jobs,
+                    "forgettable": (not is_default)
+                    and (not is_current)
+                    and (not available),
+                }
+            )
+        return {"success": True, "roots": entries}
+
+    def forget_download_root(self, path: object = None) -> dict[str, object]:
+        """Stop tracking a missing remembered download root and drop its queued jobs."""
+        from pathlib import Path
+
+        from core.downloads import roots as download_roots
+
+        if not isinstance(path, str) or not path.strip():
+            return {"success": False, "error": "Choose a download folder to forget"}
+        target = Path(path.strip())
+        target_id = download_roots.root_identity(target)
+        if download_roots.is_default_root(target):
+            return {
+                "success": False,
+                "error": "The default download folder cannot be forgotten",
+            }
+        if target_id == download_roots.root_identity(download_roots.current_root()):
+            return {
+                "success": False,
+                "error": "Change the in-app download folder before forgetting the current one",
+            }
+        remembered = next(
+            (
+                item
+                for item in download_roots.remembered_roots()
+                if download_roots.root_identity(item) == target_id
+            ),
+            None,
+        )
+        if remembered is None:
+            return {"success": False, "error": "That download folder is not remembered"}
+        if download_roots.is_available(remembered):
+            return {
+                "success": False,
+                "error": "An available download folder cannot be forgotten",
+            }
+        _ = download_roots.forget(remembered)
+        removed_jobs = self._download_queue.forget_root_jobs(remembered)
+        return {"success": True, "removed_jobs": removed_jobs}
 
     def resume_downloads_now(self) -> dict[str, object]:
         """Let downloads run until the current hold (game or battery) ends."""
@@ -519,6 +585,7 @@ class DownloadsMixin(ApiBase):
             return {"success": False, "error": "Choose Seed or Don't seed"}
         if not supervisor.answer_seed(job_id, seed, remember is True):
             return {"success": False, "error": "That question was already answered"}
+        self._prune_unused_download_roots()
         return {"success": True}
 
     def stop_seeding(self, job_id: object = None) -> dict[str, object]:
@@ -526,6 +593,7 @@ class DownloadsMixin(ApiBase):
 
         if not isinstance(job_id, str) or not supervisor.stop_seeding(job_id):
             return {"success": False, "error": "The torrent is not seeding"}
+        self._prune_unused_download_roots()
         return {"success": True}
 
     def open_update_download_in_browser(
@@ -739,11 +807,10 @@ class DownloadsMixin(ApiBase):
                 old_exe,
             )
 
-        from pathlib import Path
-        from core.downloads.transfer import staging_dir
+        from core.downloads import roots as download_roots
 
-        downloaded_by_wlib = (
-            Path(archive_path).resolve().is_relative_to(staging_dir().resolve())
+        downloaded_by_wlib = download_roots.is_inside_known_area(
+            archive_path, "staging"
         )
         from core.downloads.torrents import supervisor as torrent_supervisor
 
@@ -1127,6 +1194,7 @@ class DownloadsMixin(ApiBase):
             torrent_supervisor.release(archive_path, installed=True)
         # An installed download leaves "Ready to install".
         _ = self._download_queue.installed(archive_path)
+        self._prune_unused_download_roots()
         installed_id = result.get("game_id")
         if incoming_links and not f95_url and isinstance(installed_id, int):
             from core.database import replace_game_links

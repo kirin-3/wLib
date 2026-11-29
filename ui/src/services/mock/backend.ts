@@ -1072,6 +1072,41 @@ export class MockBackend {
           }
           payload.torrent_watch_folder = watch;
         }
+        if (Object.prototype.hasOwnProperty.call(payload, "in_app_download_folder")) {
+          const raw = payload.in_app_download_folder;
+          if (raw !== null && typeof raw !== "string") {
+            return { success: false, field: "in_app_download_folder", error: "In-app download folder must be a string" };
+          }
+          const folder = typeof raw === "string" ? raw.trim() : "";
+          if (folder) {
+            const isAbs = folder.startsWith("/") || /^[A-Za-z]:[/\\]/.test(folder);
+            if (!isAbs) {
+              return { success: false, field: "in_app_download_folder", error: "In-app download folder must be an absolute path" };
+            }
+            if (folder.toLowerCase().includes("missing")) {
+              return { success: false, field: "in_app_download_folder", error: "In-app download folder must be an existing folder" };
+            }
+            if (folder.toLowerCase().includes("readonly")) {
+              return { success: false, field: "in_app_download_folder", error: "Cannot write to download folder: Permission denied" };
+            }
+            const libs = Array.isArray(payload.library_folders)
+              ? (payload.library_folders as unknown[]).filter((p): p is string => typeof p === "string")
+              : readMockSettings().library_folders;
+            const norm = folder.replace(/[/\\]+$/, "");
+            for (const lib of libs) {
+              const libNorm = lib.replace(/[/\\]+$/, "");
+              if (libNorm && (norm === libNorm || norm.startsWith(`${libNorm}/`) || norm.startsWith(`${libNorm}\\`))) {
+                return {
+                  success: false,
+                  field: "in_app_download_folder",
+                  error: `In-app download folder cannot be inside your library folder (${lib})`,
+                };
+              }
+            }
+          }
+          payload.in_app_download_folder = folder;
+          payload.in_app_download_folder_exists = true;
+        }
         for (const [field, check] of [
           ["gamescope_output_resolution", resolutionError],
           ["gamescope_game_resolution", resolutionError],
@@ -1583,6 +1618,10 @@ export class MockBackend {
       }
       case "get_download_queue":
         return this._mockDownloads.status(args[0] === true);
+      case "get_download_roots_status":
+        return this._mockDownloads.rootsStatus();
+      case "forget_download_root":
+        return this._mockDownloads.forgetRoot(args[0]);
       case "reorder_downloads":
       case "start_download_now":
       case "pause_download":

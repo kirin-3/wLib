@@ -26,8 +26,7 @@ def _manager(tmp_path, monkeypatch, probes):
         probes.append(url)
         return FileInfo("update.zip", 4, lambda: io.BytesIO(b"PK\x03\x04"))
 
-    monkeypatch.setattr("core.downloads.transfer.staging_dir", lambda: tmp_path)
-    monkeypatch.setattr(manager_module, "staging_dir", lambda: tmp_path)
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: tmp_path)
     monkeypatch.setattr(manager_module.pixeldrain, "probe", probe)
     return DownloadManager(limiter=SpeedLimiter())
 

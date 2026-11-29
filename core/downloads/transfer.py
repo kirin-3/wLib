@@ -26,7 +26,7 @@ from core.archive_formats import (
 )
 from core.downloads.network import cloudflare_refusal
 from core.downloads.pacing import SpeedLimiter
-from core.host_platform import get_data_subdir
+from core.downloads.roots import MSG_ROOT_MISSING, default_root, is_default_root
 
 
 class DownloadError(Exception):
@@ -153,7 +153,12 @@ class Host(Protocol):
 
 
 def staging_dir() -> Path:
-    path = Path(get_data_subdir("downloads"))
+    """Return and create the default in-app download folder (`<data dir>/downloads`).
+
+    Callers that mean "where new jobs go" should use
+    `core.downloads.roots.current_root()` instead.
+    """
+    path = default_root()
     path.mkdir(parents=True, exist_ok=True)
     return path
 
@@ -200,8 +205,14 @@ def transfer(
         if cancel.is_set():
             raise DownloadError("cancelled")
 
-    directory = directory or staging_dir()
-    directory.mkdir(parents=True, exist_ok=True)
+    if directory is None:
+        directory = staging_dir()
+    elif is_default_root(directory):
+        directory.mkdir(parents=True, exist_ok=True)
+    elif not directory.is_dir():
+        if info.close:
+            info.close()
+        raise DownloadError(MSG_ROOT_MISSING)
     if not re.fullmatch(r"[a-zA-Z0-9_-]+", job_id):
         if info.close:
             info.close()

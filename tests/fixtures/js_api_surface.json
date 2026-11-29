@@ -191,6 +191,9 @@
   "finish_onboarding": [
     "status"
   ],
+  "forget_download_root": [
+    "path"
+  ],
   "get_app_version": [],
   "get_archive_install_status": [],
   "get_auto_check_setting": [],
@@ -221,6 +224,7 @@
   "get_download_queue": [
     "include_history"
   ],
+  "get_download_roots_status": [],
   "get_executable_modified_time": [
     "exe_path"
   ],

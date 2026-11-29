@@ -79,8 +79,10 @@ class SettingsMixin(ApiBase):
             get_setting_fn(RPGMAKER_LINUX_RUNNER_SETTING) or ""
         )
         from core.database import get_library_folders
+        from core.downloads import roots as download_roots
 
         folders, default_folder = get_library_folders()
+        in_app_download_folder = download_roots.configured_folder()
         return {
             "proton_path": str(get_setting_fn("proton_path") or ""),
             "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
@@ -122,6 +124,14 @@ class SettingsMixin(ApiBase):
                     )
                 )
                 if str(get_setting_fn("downloads_folder") or "").strip()
+                else True
+            ),
+            "in_app_download_folder": in_app_download_folder,
+            "in_app_download_folder_exists": (
+                download_roots.is_available(
+                    download_roots.root_for_folder(in_app_download_folder)
+                )
+                if in_app_download_folder
                 else True
             ),
             "download_detection_enabled": (
@@ -508,6 +518,36 @@ class SettingsMixin(ApiBase):
             if custom and not locale_emulator.is_leproc_path(custom):
                 return {"success": False, "error": locale_emulator.WRONG_FILE_ERROR}
 
+        from pathlib import Path
+
+        from core.downloads import roots as download_roots
+
+        in_app_download_save: tuple[str, Path | None] | None = None
+        if download_roots.FOLDER_SETTING in settings_map:
+            effective_libraries = (
+                folder_pair[0] if folder_pair is not None else get_library_folders()[0]
+            )
+            clean_folder, target_root, folder_error = (
+                download_roots.validate_folder_for_save(
+                    settings_map[download_roots.FOLDER_SETTING], effective_libraries
+                )
+            )
+            if folder_error:
+                return {
+                    "success": False,
+                    "field": download_roots.FOLDER_SETTING,
+                    "error": folder_error,
+                }
+            if target_root is not None:
+                prep_error = download_roots.prepare_folder_for_save(target_root)
+                if prep_error:
+                    return {
+                        "success": False,
+                        "field": download_roots.FOLDER_SETTING,
+                        "error": prep_error,
+                    }
+            in_app_download_save = (clean_folder, target_root)
+
         get_setting_fn = cast(Callable[[str], object | None], get_setting)
         # Collect every write and commit them together, so a locked database
         # cannot leave only some of the settings saved. Only fields in the
@@ -583,6 +623,14 @@ class SettingsMixin(ApiBase):
                     "downloads_folder",
                     str(settings_map.get("downloads_folder") or "").strip(),
                 )
+            if in_app_download_save is not None:
+                clean_folder, target_root = in_app_download_save
+                update_setting_fn(download_roots.FOLDER_SETTING, clean_folder)
+                if target_root is not None:
+                    update_setting_fn(
+                        download_roots.ROOTS_SETTING,
+                        download_roots.remembered_list_with(target_root),
+                    )
             if "download_detection_enabled" in settings_map:
                 raw_detection = settings_map.get("download_detection_enabled")
                 update_setting_fn(

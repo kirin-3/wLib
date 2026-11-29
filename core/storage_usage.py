@@ -1038,30 +1038,33 @@ def _norm_real_key(path: str) -> str:
 
 
 def _discover_torrent_folders(data_dir: str) -> dict[str, int]:
-    """Map `<data_dir>/downloads/torrents/<hash>` real paths to game IDs via state.json."""
+    """Map `<root>/torrents/<hash>` paths across available download roots to game IDs."""
+    from core.downloads.roots import available_storage_roots
+
     result: dict[str, int] = {}
-    torrents_root = os.path.join(data_dir, "downloads", "torrents")
-    if not os.path.isdir(torrents_root):
-        return result
-    try:
-        entries = sorted(os.scandir(torrents_root), key=lambda e: e.name)
-    except OSError:
-        return result
-    for entry in entries:
-        if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+    for download_root in available_storage_roots(data_dir):
+        torrents_root = os.path.join(download_root, "torrents")
+        if not os.path.isdir(torrents_root):
             continue
-        gid = 0
-        state_path = os.path.join(entry.path, "state.json")
         try:
-            with open(state_path, encoding="utf-8") as handle:
-                raw = cast(object, json.load(handle))
-            if isinstance(raw, dict):
-                val = cast(dict[object, object], raw).get("game_id")
-                if isinstance(val, int) and not isinstance(val, bool) and val > 0:
-                    gid = val
-        except (OSError, ValueError):
-            pass
-        result[entry.path] = gid
+            entries = sorted(os.scandir(torrents_root), key=lambda e: e.name)
+        except OSError:
+            continue
+        for entry in entries:
+            if entry.is_symlink() or not entry.is_dir(follow_symlinks=False):
+                continue
+            gid = 0
+            state_path = os.path.join(entry.path, "state.json")
+            try:
+                with open(state_path, encoding="utf-8") as handle:
+                    raw = cast(object, json.load(handle))
+                if isinstance(raw, dict):
+                    val = cast(dict[object, object], raw).get("game_id")
+                    if isinstance(val, int) and not isinstance(val, bool) and val > 0:
+                        gid = val
+            except (OSError, ValueError):
+                pass
+            result[entry.path] = gid
     return result
 
 
@@ -1298,18 +1301,20 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         except OSError:
             pass
 
-    # 6. Download staging files (excluding `torrents/` subfolder).
-    downloads_root = os.path.join(data_dir, "downloads")
-    if os.path.isdir(downloads_root):
-        try:
-            for entry in sorted(os.scandir(downloads_root), key=lambda e: e.name):
-                if entry.name == "torrents":
-                    continue
-                if entry.is_symlink():
-                    continue
-                _ = add_unit("download_archives", entry.path, "Download archives")
-        except OSError:
-            pass
+    # 6. Download staging files across every available known root (excluding `torrents/`).
+    from core.downloads.roots import available_storage_roots
+
+    for downloads_root in available_storage_roots(data_dir):
+        if os.path.isdir(downloads_root):
+            try:
+                for entry in sorted(os.scandir(downloads_root), key=lambda e: e.name):
+                    if entry.name == "torrents":
+                        continue
+                    if entry.is_symlink():
+                        continue
+                    _ = add_unit("download_archives", entry.path, "Download archives")
+            except OSError:
+                pass
 
     # 7. Data of removed games.
     for sub in ("sandbox", "web-player"):

@@ -2,7 +2,7 @@
 
 wLib is a desktop app that runs on your computer. The wLib project does not collect, receive, or store any of your data. Its only server builds a public game catalog, described below, and receives nothing from the app.
 
-**What wLib stores on your computer.** Your game library, settings, and app data stay in wLib's data folder on your machine (`~/.local/share/wLib` on Linux, `%LOCALAPPDATA%\wLib` on Windows). That folder also holds local-only save backups, attached PDFs, local cover images, cached remote cover images, sandbox storage, the downloaded game catalog, the main window's last size and position, diagnostics logs, and the app log. These files stay on your computer and are never included in JSON exports or sync.
+**What wLib stores on your computer.** Your game library, settings, and app data stay in wLib's data folder on your machine (`~/.local/share/wLib` on Linux, `%LOCALAPPDATA%\wLib` on Windows). That folder also holds local-only save backups, attached PDFs, local cover images, cached remote cover images, sandbox storage, the downloaded game catalog, the main window's last size and position, diagnostics logs, and the app log. If you choose a custom **In-app download folder** in Settings, wLib also writes in-app download files and torrent data inside a `wLib downloads` subfolder there. All of these files stay on your computer and are never included in JSON exports or sync.
 
 **Library sync (optional).** If you turn on sync, wLib writes one library file, `wlib-library.json`, to the place you choose:
 

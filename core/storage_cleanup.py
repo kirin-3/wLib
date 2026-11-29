@@ -179,7 +179,9 @@ def _safe_delete(path: str) -> None:
 def _allowed_roots(action: CleanupActionId, ctx: CleanupContext) -> list[str]:
     base = ctx.data_dir()
     if action == "download_archives":
-        return [os.path.join(base, "downloads")]
+        from core.downloads.roots import available_storage_roots
+
+        return available_storage_roots(base)
     if action == "unpack_leftovers":
         return [os.path.join(base, "install-scratch")]
     if action == "removed_game_data":
@@ -303,8 +305,12 @@ def preview_items(
 def _list_download_archive_targets(
     ctx: CleanupContext, budget: MeasureBudget
 ) -> list[CleanupTarget]:
-    downloads_dir = os.path.join(ctx.data_dir(), "downloads")
-    if not os.path.isdir(downloads_dir):
+    from core.downloads.roots import available_storage_roots
+
+    download_roots = [
+        path for path in available_storage_roots(ctx.data_dir()) if os.path.isdir(path)
+    ]
+    if not download_roots:
         return []
     protected_real = {
         os.path.normcase(real_path(path)) for path in ctx.open_archives() if path
@@ -318,30 +324,33 @@ def _list_download_archive_targets(
     runner_busy = ctx.rpgm_runner_preparing()
 
     targets: list[CleanupTarget] = []
-    try:
-        entries = sorted(os.scandir(downloads_dir), key=lambda e: e.name)
-    except OSError:
-        return targets
-
-    for entry in entries:
-        budget.check_cancelled()
-        if entry.name == "torrents":
-            continue
-        if entry.name.endswith(".part"):
-            continue
-        if runner_busy and entry.name.startswith(RUNNER_DOWNLOAD_PREFIX):
-            continue
-        # Only files in the download staging folder; subdirectories (like torrents/) are untouched.
+    for downloads_dir in download_roots:
         try:
-            if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
-                continue
+            entries = sorted(os.scandir(downloads_dir), key=lambda e: e.name)
         except OSError:
             continue
-        entry_real = os.path.normcase(real_path(entry.path))
-        if entry_real in protected_real:
-            continue
-        m = measure(entry.path, budget)
-        targets.append(CleanupTarget(path=entry.path, bytes=m.bytes, label=entry.name))
+
+        for entry in entries:
+            budget.check_cancelled()
+            if entry.name == "torrents":
+                continue
+            if entry.name.endswith(".part"):
+                continue
+            if runner_busy and entry.name.startswith(RUNNER_DOWNLOAD_PREFIX):
+                continue
+            # Only files in the download staging folder; subdirectories (like torrents/) are untouched.
+            try:
+                if not entry.is_symlink() and entry.is_dir(follow_symlinks=False):
+                    continue
+            except OSError:
+                continue
+            entry_real = os.path.normcase(real_path(entry.path))
+            if entry_real in protected_real:
+                continue
+            m = measure(entry.path, budget)
+            targets.append(
+                CleanupTarget(path=entry.path, bytes=m.bytes, label=entry.name)
+            )
     return targets
 
 
@@ -794,15 +803,20 @@ class StorageCleanupService:
                 cat_map[cat_id]["files"] = total_files
 
         if action == "download_archives":
-            downloads_dir = os.path.join(data_dir, "downloads")
+            from core.downloads.roots import available_storage_roots
+
             b_sum = f_sum = 0
-            if os.path.isdir(downloads_dir):
-                for entry in os.scandir(downloads_dir):
-                    if entry.name == "torrents" or entry.is_symlink():
+            for downloads_dir in available_storage_roots(data_dir):
+                if os.path.isdir(downloads_dir):
+                    try:
+                        for entry in os.scandir(downloads_dir):
+                            if entry.name == "torrents" or entry.is_symlink():
+                                continue
+                            m = measure(entry.path)
+                            b_sum += m.bytes
+                            f_sum += m.files
+                    except OSError:
                         continue
-                    m = measure(entry.path)
-                    b_sum += m.bytes
-                    f_sum += m.files
             _set_cat("download_archives", b_sum, f_sum)
 
         elif action in ("unpack_leftovers", "bepinex_cache"):

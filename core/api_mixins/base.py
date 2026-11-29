@@ -2429,7 +2429,31 @@ class ApiBase:
             queue.load()
         except Exception as exc:
             print(f"[wLib] Download queue startup failed: {type(exc).__name__}")
+        try:
+            from core.downloads import roots as download_roots
+
+            in_use = queue.in_use_roots() | torrents.supervisor.in_use_roots()
+            _ = download_roots.forget_unused(in_use)
+        except Exception as exc:
+            print(f"[wLib] Download roots cleanup failed: {type(exc).__name__}")
         return queue
+
+    def _prune_unused_download_roots(self) -> None:
+        """Forget remembered non-current available roots that no longer hold jobs."""
+        if not hasattr(self, "_download_queue"):
+            return
+        from pathlib import Path
+
+        from core.downloads import roots as download_roots
+        from core.downloads.torrents import supervisor as torrent_supervisor
+
+        torrent_roots: set[Path] = (
+            torrent_supervisor.in_use_roots()
+            if hasattr(torrent_supervisor, "in_use_roots")
+            else set()
+        )
+        in_use = self._download_queue.in_use_roots() | torrent_roots
+        _ = download_roots.forget_unused(in_use)
 
     def get_running_games(self) -> list[int]:
         games = set(self.launcher.get_running_games())
@@ -2765,8 +2789,8 @@ class ApiBase:
             get_save_backup_keep,
             get_setting,
         )
+        from core.downloads import roots as download_roots
         from core.downloads.queue import READY
-        from core.downloads.transfer import staging_dir
         from core.host_platform import get_data_dir
         from core.storage_cleanup import CleanupContext
 
@@ -2783,7 +2807,9 @@ class ApiBase:
                     archives.append(detail_path)
                 source_name = str(job.source.get("archive") or "")
                 if source_name:
-                    archives.append(str(staging_dir() / source_name))
+                    archives.append(
+                        str(download_roots.job_root(job.source) / source_name)
+                    )
             return archives
 
         def archive_install_running() -> bool:

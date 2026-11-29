@@ -45,7 +45,7 @@ const job = (over: Partial<DownloadQueueJob> = {}): DownloadQueueJob => ({
 
 const STATES: DownloadQueueState[] = ["preparing", "queued", "retry_wait", "held", "running", "paused", "attention", "ready"];
 const CODES: DownloadFailureCode[] = [
-  "network", "removed", "quota", "challenge", "invalid", "disk", "write", "sign_in",
+  "network", "removed", "quota", "challenge", "invalid", "disk", "write", "download_root_missing", "sign_in",
   "extension", "check_timeout", "permission", "mirror_gone", "engine", "unknown",
 ];
 

@@ -307,3 +307,143 @@ def test_stdin_eof_saves_resume_data_and_exits(helper, tmp_path):
     (folder / "resume.dat").unlink(missing_ok=True)
     assert helper.close() == 0
     assert (folder / "resume.dat").is_file()
+
+
+def test_torrent_seeding_survives_folder_change_and_restart_and_cleanup_stays_inside(
+    tmp_path, monkeypatch
+):
+    from core.api import Api
+    from core.database import init_db
+    from core.downloads import roots, torrents
+    from core.downloads.bencode import parse_torrent
+    from core.downloads.torrents import LOW_DISK_BYTES, TorrentSupervisor
+
+    init_db()
+    api = Api.__new__(Api)
+    drive_a = tmp_path / "DriveA"
+    drive_b = tmp_path / "DriveB"
+    drive_a.mkdir()
+    drive_b.mkdir()
+    assert api.save_settings({roots.FOLDER_SETTING: str(drive_a)})["success"] is True
+
+    root_a = drive_a / roots.SUBFOLDER
+    root_b = drive_b / roots.SUBFOLDER
+    user_file = drive_a / "important.txt"
+    user_file.write_text("keep", encoding="utf-8")
+
+    fake = str(Path(__file__).with_name("fake_torrent_helper.py"))
+    monkeypatch.setattr(torrents.torrent_settings, "seed_mode", lambda: "always")
+
+    def build_sup(mode="complete", free_fn=None):
+        env = {
+            **os.environ,
+            "FAKE_MODE": mode,
+            "FAKE_LOG": str(tmp_path / "fake.log"),
+            "FAKE_STATE": str(tmp_path / "fake.count"),
+        }
+        return TorrentSupervisor(
+            command=lambda: ([sys.executable, fake], env),
+            backoff=(0.05, 0.05, 0.05),
+            free_space_fn=free_fn or (lambda _p: 100 * 1024**3),
+        )
+
+    def _bencode_torrent(name: str, size: int = 100) -> bytes:
+        announce = "http://tracker.example/announce/PASSKEY0123456789"
+        return (
+            f"d8:announce{len(announce)}:{announce}4:infod6:lengthi{size}e"
+            f"4:name{len(name)}:{name}12:piece lengthi16384e6:pieces20:".encode()
+            + b"x" * 20
+            + b"7:privatei1eee"
+        )
+
+    t1 = _bencode_torrent("game-a")
+    t2 = _bencode_torrent("game-b")
+    h1 = parse_torrent(t1).info_hash
+    h2 = parse_torrent(t2).info_hash
+
+    sup1 = build_sup()
+    try:
+        j1 = sup1.start(1, "Game A", "1.0", 101, lambda: t1)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            snap = sup1.status_for(j1)
+            if snap and snap["stage"] == "done" and snap["seed_state"] == "seeding":
+                break
+            time.sleep(0.02)
+        snap1 = sup1.status_for(j1)
+        assert snap1 is not None and snap1["seed_state"] == "seeding"
+        assert (root_a / "torrents" / h1 / "state.json").is_file()
+
+        # Switch in-app download folder while j1 is seeding.
+        assert (
+            api.save_settings({roots.FOLDER_SETTING: str(drive_b)})["success"] is True
+        )
+
+        # New torrent lands in DriveB's torrent area.
+        j2 = sup1.start(2, "Game B", "2.0", 102, lambda: t2)
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            snap = sup1.status_for(j2)
+            if snap and snap["stage"] == "done" and snap["seed_state"] == "seeding":
+                break
+            time.sleep(0.02)
+        assert (root_b / "torrents" / h2 / "state.json").is_file()
+    finally:
+        sup1.shutdown()
+
+    # Restart supervisor: both seeding torrents are restored from their own roots.
+    sup2 = build_sup()
+    try:
+        sup2.load()
+        orphan = root_a / "torrents" / ("9" * 40)
+        orphan.mkdir(parents=True)
+        outside_in_root = root_a / "not-a-torrent-folder"
+        outside_in_root.mkdir()
+        sup2.cleanup()
+
+        assert not orphan.exists()
+        assert outside_in_root.is_dir()
+        assert user_file.is_file()
+
+        restored_1 = sup2.status_for(j1)
+        restored_2 = sup2.status_for(j2)
+        assert restored_1 is not None and restored_1["seed_state"] == "seeding"
+        assert restored_2 is not None and restored_2["seed_state"] == "seeding"
+        assert restored_1["staging_root"] == str(root_a)
+        assert restored_2["staging_root"] == str(root_b)
+    finally:
+        sup2.shutdown()
+
+    # Task 4.2: low-disk old area pauses only its own downloading jobs.
+    area_a_id = roots.root_identity(root_a / "torrents")
+
+    def per_area_free(area: Path) -> int:
+        if roots.root_identity(area) == area_a_id:
+            return LOW_DISK_BYTES - 1
+        return 100 * 1024**3
+
+    sup3 = build_sup(mode="hang", free_fn=per_area_free)
+    try:
+        # Prepare two downloading jobs directly in different areas.
+        job_a = torrents._Job(10, "Old", "1.0", 201)  # pyright: ignore[reportPrivateUsage]
+        job_a.area = root_a / "torrents"
+        job_a.folder = job_a.area / h1
+        job_a.stage = "downloading"
+        job_a.total = 1000
+        job_a.bytes = 100
+
+        job_b = torrents._Job(11, "New", "1.0", 202)  # pyright: ignore[reportPrivateUsage]
+        job_b.area = root_b / "torrents"
+        job_b.folder = job_b.area / h2
+        job_b.stage = "downloading"
+        job_b.total = 1000
+        job_b.bytes = 100
+
+        sup3._jobs[job_a.id] = job_a  # pyright: ignore[reportPrivateUsage]
+        sup3._jobs[job_b.id] = job_b  # pyright: ignore[reportPrivateUsage]
+        sup3._check_disk(now=100.0)  # pyright: ignore[reportPrivateUsage]
+
+        assert job_a.paused is True and job_a.auto_paused is True
+        assert job_b.paused is False and job_b.auto_paused is False
+    finally:
+        sup3.shutdown()
