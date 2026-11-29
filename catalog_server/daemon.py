@@ -406,15 +406,21 @@ class Daemon:
         result = RunResult(run_id=self._run_id, started_at=started_at)
         rows = cast(list[dict[str, object]], record["sources"]) if record else []
         by_name = {str(row["source"]): row for row in rows}
-        order = [name for name in self._selected if name in by_name]
+        # Every served source, also one that had no work in this cycle, so
+        # the report always shows each source's total.
+        order = list(self._selected)
         order += sorted(set(by_name) - set(order))
         for name in order:
-            row = by_name[name]
-            outcome = SourceResult(
-                status=str(row["status"]),
-                rows=cast(int, row["rows"]),
-                requests=cast(int, row["requests"]),
-                detail=cast(str | None, row["detail"]),
+            row = by_name.get(name)
+            outcome = (
+                SourceResult(
+                    status=str(row["status"]),
+                    rows=cast(int, row["rows"]),
+                    requests=cast(int, row["requests"]),
+                    detail=cast(str | None, row["detail"]),
+                )
+                if row is not None
+                else SourceResult(status="ok")
             )
             completed = self._state.source_status(name)["sweep_completed_at"]
             outcome.sweep_completed = completed is not None and completed >= started_at

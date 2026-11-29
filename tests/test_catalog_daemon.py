@@ -160,6 +160,18 @@ def test_a_first_start_stores_its_publish_slot(tmp_path):
     assert slot_after(float(stored)) == daemon.next_publish() > clock.now
 
 
+def test_the_cycle_result_lists_every_served_source(tmp_path):
+    daemon, _clock, state = _daemon(tmp_path, [StepSource("f95"), StepSource("vndb")])
+    run_id = state.recent_runs()[0]["id"]
+    assert isinstance(run_id, int)
+    state.record_source(run_id, "f95", "ok", 3, 2, None, "2027-01-15T12:00:00Z")
+    result = daemon.cycle_result()
+    assert list(result.sources) == ["f95", "vndb"]
+    idle = result.sources["vndb"]
+    assert (idle.status, idle.rows, idle.requests) == ("ok", 0, 0)
+    assert result.sources["f95"].requests == 2
+
+
 def test_a_restart_keeps_the_hourly_schedule(tmp_path):
     daemon, clock, state = _daemon(tmp_path, [StepSource("f95", sweep=False)])
     daemon.run(until=START + 10)
