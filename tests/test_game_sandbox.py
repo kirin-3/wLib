@@ -256,11 +256,13 @@ def test_bwrap_blocks_the_session_bus_autolaunch():
     )
     triples = [argv[i : i + 3] for i in range(len(argv) - 2)]
     pairs = [argv[i : i + 2] for i in range(len(argv) - 1)]
-    assert [
-        "--setenv",
-        "DBUS_SESSION_BUS_ADDRESS",
-        "unix:path=/run/wlib-no-session-bus",
-    ] in triples
+    address_index = pairs.index(["--setenv", "DBUS_SESSION_BUS_ADDRESS"])
+    address = argv[address_index + 2]
+    assert address == "unix:path=/run/wlib-no-session-bus"
+    bus_path = address.removeprefix("unix:path=")
+    assert ["--ro-bind", "/dev/null", bus_path] in triples
+    bind_index = triples.index(["--ro-bind", "/dev/null", bus_path])
+    assert pairs.index(["--tmpfs", "/run"]) < bind_index < argv.index("--chdir")
     assert ["--setenv", "NO_AT_BRIDGE", "1"] in triples
     assert ["--unsetenv", "DBUS_SESSION_BUS_ADDRESS"] not in pairs
     assert ["--unsetenv", "DBUS_SYSTEM_BUS_ADDRESS"] in pairs
@@ -403,6 +405,21 @@ def integration_argv(tmp_path, command):
         cwd=str(game),
         bwrap=bwrap,
     )
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="bwrap runs only on Linux hosts")
+def test_nested_bwrap_can_bind_the_session_bus_placeholder(tmp_path):
+    argv = integration_argv(
+        tmp_path,
+        [
+            "sh",
+            "-c",
+            'bwrap --dev-bind / / --bind "${DBUS_SESSION_BUS_ADDRESS#unix:path=}" '
+            "/run/nested-bus -- sh -c '[ -e /run/nested-bus ] && [ ! -S /run/nested-bus ]'",
+        ],
+    )
+    result = subprocess.run(argv, capture_output=True, text=True, timeout=8)
+    assert result.returncode == 0, result.stderr
 
 
 def test_supervisor_keeps_setsid_child_alive(tmp_path):

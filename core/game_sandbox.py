@@ -33,6 +33,7 @@ BWRAP_NAMESPACE_OPTIONS = (
     "--unshare-uts",
     "--unshare-cgroup-try",
 )
+_SESSION_BUS_PLACEHOLDER = "/run/wlib-no-session-bus"
 
 # Host variables a sandboxed game may see. Everything else from wLib's own
 # environment (tokens, SSH/GPG agents, cloud credentials) stays outside.
@@ -820,11 +821,14 @@ def build_bwrap_argv(
         argv += ["--ro-bind-try", authority, authority]
     argv += [
         # libdbus starts its own bus when no address is set, and that bus never
-        # exits. An address that cannot connect gives an error instead. The
-        # sandbox's /run is a new tmpfs, so the path never exists.
+        # exits. Connections to /dev/null fail, but the path must exist because
+        # pressure-vessel bind-mounts it into the Proton container.
+        "--ro-bind",
+        "/dev/null",
+        _SESSION_BUS_PLACEHOLDER,
         "--setenv",
         "DBUS_SESSION_BUS_ADDRESS",
-        "unix:path=/run/wlib-no-session-bus",
+        f"unix:path={_SESSION_BUS_PLACEHOLDER}",
         "--setenv",
         "NO_AT_BRIDGE",
         "1",

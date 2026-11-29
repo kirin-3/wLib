@@ -535,14 +535,17 @@ writable inside the sandbox, so sharing it would let the game plant DLLs or
 registry entries that later run unsandboxed in other games. Save detection and
 the game's Winecfg, Winetricks and RTP actions resolve the same prefix. Removing a game moves its `sandbox/<id>/` folder to `sandbox/removed/<id>_<timestamp>/`, so a later game with the same ID starts clean; startup deletes removed sandboxes older than 30 days. On non-NixOS hosts, `/bin`, `/sbin` and `/lib*` entries that are symlinks
 on the host are recreated as symlinks, so 32-bit loaders resolve, and
-`/dev/ntsync` is passed through when present. It does not expose the session
-D-Bus: `DBUS_SESSION_BUS_ADDRESS` is set to an unusable path
-(`unix:path=/run/wlib-no-session-bus`) and `NO_AT_BRIDGE=1` is set, so libdbus
-and GTK's accessibility bridge get a connection error instead of starting a
-private bus that never exits. `/tmp/.X11-unix` is a new folder that the sandbox
-user owns, with only the host's X display sockets (`X<n>`, listed on the host
-by `host_platform.host_x11_sockets()`, also in Flatpak) bound in read-only, so
-nested X servers such as gamescope or Xvfb can create their own display. The game gets a filtered environment (`game_sandbox.sandbox_environment`):
+`/dev/ntsync` is passed through when present. `DBUS_SESSION_BUS_ADDRESS` points
+to `/run/wlib-no-session-bus`, where the sandbox mounts `/dev/null` read-only.
+Pressure-vessel can bind this placeholder into the Proton container when it
+starts. D-Bus connections still fail because the placeholder is a device file,
+and the explicit address prevents libdbus from starting a private session bus.
+`NO_AT_BRIDGE=1` disables GTK's accessibility bridge. `/tmp/.X11-unix` is a new
+folder that the sandbox user owns, with only the host's X display sockets
+(`X<n>`, listed on the host by `host_platform.host_x11_sockets()`, also in
+Flatpak) bound in read-only, so nested X servers such as gamescope or Xvfb can
+create their own display. The game gets a filtered environment
+(`game_sandbox.sandbox_environment`):
 display, audio, locale, graphics and Wine/Proton variables from the host plus
 everything wLib or the launch options set, but none of wLib's other variables
 (tokens, SSH/GPG agents, credentials). bwrap runs without `--die-with-parent`,
