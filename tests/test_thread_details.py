@@ -11,7 +11,10 @@ import pytest
 
 from core import database
 from core.api import Api
-from core.api_mixins.base import SOURCES_RESOLVED_ONCE_SETTING
+from core.api_mixins.base import (
+    SOURCE_TAGS_MERGED_ONCE_SETTING,
+    SOURCES_RESOLVED_ONCE_SETTING,
+)
 from core.library_backup import SECTION_METADATA
 from core.thread_details import BASELINE_COLUMN, merge_thread_details
 from test_api_catalog import rating_catalog, setup_test_db, started  # noqa: F401 - fixtures
@@ -329,6 +332,7 @@ def test_lc_catalog_rating_fill_clears_rating_count(
     # Without this, Api() queues the first-start pass in the background, and
     # that pass can apply the rating before resolve_now runs.
     database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
 

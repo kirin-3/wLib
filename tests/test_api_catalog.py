@@ -690,6 +690,15 @@ def test_fill_missing_f95_from_catalog_noop_when_off_or_missing(
     add_f95, catalog_path, _sha = f95_metadata_catalog
     add_f95(200)
     game_id = database.add_game("Game", "", "https://f95zone.to/threads/200/")
+    # Without these, Api() queues the first-start pass in the background, and
+    # that pass can fill the developer while this test expects no writes.
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
     api = Api()
     refreshes: list[int] = []
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: refreshes.append(1))
