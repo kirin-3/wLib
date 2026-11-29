@@ -128,6 +128,7 @@ flowchart TD
 | Torrent data, resume and seeding state | `~/.local/share/wLib/downloads/torrents/` | `%LOCALAPPDATA%\wLib\downloads\torrents\` |
 | Allowed extension token hashes | `~/.local/share/wLib/extension-pairing.json` | `%LOCALAPPDATA%\wLib\extension-pairing.json` |
 | Uninstall and move job records (device-local, never exported or synced) | `~/.local/share/wLib/game-file-jobs.json` | `%LOCALAPPDATA%\wLib\game-file-jobs.json` |
+| Main window size and maximized state (device-local, never exported or synced) | `~/.local/share/wLib/window-state.json` | `%LOCALAPPDATA%\wLib\window-state.json` |
 
 Attachment copies are limited to PDF, TXT and MD. PDF files must start with `%PDF-`; text files must contain no NUL in their first 8 KiB. The bridge exposes `browse_attachment_file` and reports rejected types as `unsupported_attachment`.
 

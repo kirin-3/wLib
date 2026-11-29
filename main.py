@@ -14,8 +14,8 @@ import sys
 import tempfile
 import threading
 import time
-from typing import IO, TYPE_CHECKING, Protocol, cast, final
-from collections.abc import Callable
+from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
+from collections.abc import Buffer, Callable
 
 # --smoke-test must never touch the user's real library. core.database resolves
 # the data directory at import time, so pick an isolated temporary one before
@@ -104,6 +104,7 @@ MIN_WINDOW_SIZE = (800, 600)
 renderer_log_lock = threading.Lock()
 
 if TYPE_CHECKING:
+    from PyQt6.QtCore import Qt
     from webview import Window
 
 
@@ -959,6 +960,140 @@ def track_minimized(window: object) -> None:
             hook += handler
 
 
+class _GeometryWidget(Protocol):
+    def saveGeometry(self) -> Buffer: ...  # noqa: N802
+
+    def restoreGeometry(self, geometry: bytes) -> bool: ...  # noqa: N802
+
+    def isMinimized(self) -> bool: ...  # noqa: N802
+
+    def isMaximized(self) -> bool: ...  # noqa: N802
+
+    def isFullScreen(self) -> bool: ...  # noqa: N802
+
+    def windowState(self) -> Qt.WindowState: ...  # noqa: N802
+
+    def setWindowState(self, state: Qt.WindowState) -> None: ...  # noqa: N802
+
+    def width(self) -> int: ...
+
+    def height(self) -> int: ...
+
+    def resize(self, width: int, height: int) -> None: ...
+
+
+# Keeps the main window's resize filter alive; Qt holds no Python reference.
+_window_resize_filter: object | None = None
+
+
+def _watch_resizes(widget: object, callback: Callable[[bool], None]) -> None:
+    """Call ``callback(state_changed)`` on the GUI thread after each resize
+    (False) or window state change (True) of ``widget``. Call this on the GUI
+    thread."""
+    global _window_resize_filter
+    from PyQt6.QtCore import QEvent, QObject
+
+    @final
+    class _ResizeFilter(QObject):
+        @override
+        def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:  # noqa: N802
+            if a1 is not None:
+                kind = a1.type()
+                if kind == QEvent.Type.Resize:
+                    callback(False)
+                elif kind == QEvent.Type.WindowStateChange:
+                    callback(True)
+            return False
+
+    resize_filter = _ResizeFilter()
+    cast(QObject, widget).installEventFilter(resize_filter)
+    _window_resize_filter = resize_filter
+
+
+def _set_normal_size(widget: _GeometryWidget, size: tuple[int, int]) -> None:
+    """Make ``size`` the normal size of a hidden maximized or fullscreen
+    widget, so "restore down" goes back to it."""
+    from PyQt6.QtCore import Qt
+
+    state = widget.windowState()
+    widget.setWindowState(Qt.WindowState.WindowNoState)
+    widget.resize(*size)
+    widget.setWindowState(state)
+
+
+def track_window_state(window: object) -> None:
+    """Restore the main window's last size and maximized state before it
+    first shows, and save them when it closes.
+
+    pywebview runs before_show and closing handlers on the GUI thread. Gaming
+    Mode (gamescope) sizes the window itself, so it neither restores nor saves.
+
+    With the Qt Wayland plugin, a maximize that the compositor starts makes Qt
+    keep the maximized size as the normal size. So wLib records the last
+    normal size itself and saves it next to Qt's geometry.
+    """
+    from core import steam_env, window_state
+
+    if steam_env.gaming_mode():
+        return
+    events = cast(object, getattr(window, "events", None))
+    # The last two sizes the window had while not maximized, fullscreen or
+    # minimized, newest last.
+    normal_sizes: list[tuple[int, int]] = []
+
+    def native() -> _GeometryWidget | None:
+        return cast(_GeometryWidget | None, getattr(window, "native", None))
+
+    def expanded(widget: _GeometryWidget) -> bool:
+        return widget.isMaximized() or widget.isFullScreen()
+
+    def remember_normal_size(state_changed: bool = False) -> None:
+        widget = native()
+        if widget is None or widget.isMinimized():
+            return
+        size = (widget.width(), widget.height())
+        if not expanded(widget):
+            if not normal_sizes or normal_sizes[-1] != size:
+                normal_sizes[:] = [*normal_sizes[-1:], size]
+        elif state_changed and len(normal_sizes) == 2 and normal_sizes[-1] == size:
+            # Qt Wayland resizes to the maximized size before it reports the
+            # maximized state, so that newest size was never a normal one.
+            _ = normal_sizes.pop()
+
+    def restore() -> None:
+        try:
+            widget = native()
+            if widget is None:
+                return
+            saved = window_state.load()
+            if saved is not None:
+                if not widget.restoreGeometry(saved.geometry):
+                    print("[wLib] Ignoring saved window state that Qt did not accept")
+                elif saved.normal_size is not None and expanded(widget):
+                    _set_normal_size(widget, saved.normal_size)
+                    normal_sizes[:] = [saved.normal_size]
+            remember_normal_size()
+            _watch_resizes(widget, remember_normal_size)
+        except Exception as e:
+            print(f"[wLib] Failed to restore window state: {e}")
+
+    def save() -> None:
+        try:
+            widget = native()
+            # A minimized state must never come back; keep the last saved one.
+            if widget is None or widget.isMinimized():
+                return
+            size = normal_sizes[-1] if normal_sizes and expanded(widget) else None
+            window_state.save(bytes(widget.saveGeometry()), size)
+        except Exception as e:
+            print(f"[wLib] Failed to save window state: {e}")
+
+    for name, handler in (("before_show", restore), ("closing", save)):
+        hook = cast(_EventHook | None, getattr(events, name, None))
+        if hook is not None:
+            hook += handler
+
+
 def focus_running_instance() -> bool:
     """Ask the process serving port 8183 to show its window."""
     import urllib.request
@@ -1383,6 +1518,7 @@ def start_desktop(ssl_summary: str | None) -> None:
             cast(_DestroyableWindow, cast(object, window)).destroy
         )
         track_minimized(window)
+        track_window_state(window)
         api.set_window(window)
         cleanup_legacy_browser_data_async()
 

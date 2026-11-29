@@ -1382,3 +1382,274 @@ def test_unusable_data_folder_reaches_the_startup_check(tmp_path):
     )
     assert result.returncode == 0, result.stderr
     assert "cannot write to its data folder" in result.stdout
+
+
+class _FakeEvent:
+    def __init__(self):
+        self.handlers = []
+
+    def __iadd__(self, handler):
+        self.handlers.append(handler)
+        return self
+
+    def fire(self):
+        return [handler() for handler in self.handlers]
+
+
+class _FakeNative:
+    """Records Qt calls; the state is "normal", "maximized" or "minimized"."""
+
+    def __init__(self, geometry=b"saved-geometry", state="normal", accept=True):
+        self.geometry = geometry
+        self.state = state
+        self.accept = accept
+        self.size = (1200, 800)
+        self.calls = []
+
+    def saveGeometry(self):  # noqa: N802
+        return bytearray(self.geometry)
+
+    def restoreGeometry(self, geometry):  # noqa: N802
+        self.calls.append(("restoreGeometry", geometry))
+        if self.accept and geometry.startswith(b"max"):
+            self.state = "maximized"
+        return self.accept
+
+    def isMinimized(self):  # noqa: N802
+        return self.state == "minimized"
+
+    def isMaximized(self):  # noqa: N802
+        return self.state == "maximized"
+
+    def isFullScreen(self):  # noqa: N802
+        return False
+
+    def windowState(self):  # noqa: N802
+        return self.state
+
+    def setWindowState(self, state):  # noqa: N802
+        self.calls.append(("setWindowState", state))
+
+    def width(self):
+        return self.size[0]
+
+    def height(self):
+        return self.size[1]
+
+    def resize(self, width, height):
+        self.calls.append(("resize", width, height))
+
+
+class _FakeStateWindow:
+    def __init__(self, native):
+        self.native = native
+        self.events = MagicMock()
+        self.events.before_show = _FakeEvent()
+        self.events.closing = _FakeEvent()
+
+
+@pytest.fixture
+def state_window(monkeypatch):
+    """Not in Gaming Mode; the resize filter callback is kept in ``watched``."""
+    from core import steam_env
+
+    monkeypatch.setattr(steam_env, "gaming_mode", lambda: False)
+    watched = []
+    monkeypatch.setattr(
+        main, "_watch_resizes", lambda widget, callback: watched.append(callback)
+    )
+
+    def make(native):
+        window = _FakeStateWindow(native)
+        main.track_window_state(window)
+        return window, watched
+
+    return make
+
+
+def test_track_window_state_restores_saved_geometry(state_window):
+    from core import window_state
+
+    window_state.save(b"from-last-close")
+    window, watched = state_window(_FakeNative())
+
+    window.events.before_show.fire()
+
+    assert window.native.calls == [("restoreGeometry", b"from-last-close")]
+    assert len(watched) == 1
+
+
+def test_track_window_state_keeps_default_without_saved_state(state_window):
+    window, watched = state_window(_FakeNative())
+
+    window.events.before_show.fire()
+
+    assert window.native.calls == []
+    assert len(watched) == 1
+
+
+def test_track_window_state_logs_geometry_qt_refused(state_window, capsys):
+    from core import window_state
+
+    window_state.save(b"old-qt-bytes", (1500, 900))
+    window, _ = state_window(_FakeNative(accept=False))
+
+    window.events.before_show.fire()
+
+    assert "did not accept" in capsys.readouterr().out
+    assert [call[0] for call in window.native.calls] == ["restoreGeometry"]
+
+
+def test_track_window_state_sets_normal_size_of_maximized_restore(state_window):
+    from PyQt6.QtCore import Qt
+
+    from core import window_state
+
+    window_state.save(b"maximized", (1500, 900))
+    window, _ = state_window(_FakeNative())
+
+    window.events.before_show.fire()
+
+    assert window.native.calls == [
+        ("restoreGeometry", b"maximized"),
+        ("setWindowState", Qt.WindowState.WindowNoState),
+        ("resize", 1500, 900),
+        ("setWindowState", "maximized"),
+    ]
+
+
+def test_track_window_state_skips_normal_size_when_not_maximized(state_window):
+    from core import window_state
+
+    window_state.save(b"normal", (1500, 900))
+    window, _ = state_window(_FakeNative())
+
+    window.events.before_show.fire()
+
+    assert window.native.calls == [("restoreGeometry", b"normal")]
+
+
+def test_track_window_state_saves_on_close(state_window):
+    from core import window_state
+
+    window, _ = state_window(_FakeNative(geometry=b"closing-geometry"))
+    window.events.before_show.fire()
+    results = window.events.closing.fire()
+
+    assert window_state.load() == window_state.SavedWindowState(b"closing-geometry")
+    # pywebview cancels the close when a closing handler returns False.
+    assert False not in results
+
+
+def test_track_window_state_saves_normal_size_when_closed_maximized(state_window):
+    from core import window_state
+
+    native = _FakeNative(geometry=b"max-bytes")
+    window, watched = state_window(native)
+    window.events.before_show.fire()
+    native.size = (1500, 900)
+    watched[0](False)
+    # Qt Wayland resizes to the maximized size before it reports the state.
+    native.size = (1920, 1010)
+    watched[0](False)
+    native.state = "maximized"
+    watched[0](True)
+
+    window.events.closing.fire()
+
+    assert window_state.load() == window_state.SavedWindowState(
+        b"max-bytes", (1500, 900)
+    )
+
+
+def test_track_window_state_keeps_restored_normal_size_while_maximized(state_window):
+    from core import window_state
+
+    window_state.save(b"maximized", (1500, 900))
+    native = _FakeNative(geometry=b"maximized-again")
+    window, watched = state_window(native)
+    window.events.before_show.fire()
+    native.size = (1920, 1010)
+    watched[0](False)
+
+    window.events.closing.fire()
+
+    assert window_state.load() == window_state.SavedWindowState(
+        b"maximized-again", (1500, 900)
+    )
+
+
+def test_track_window_state_records_latest_normal_size(state_window):
+    from core import window_state
+
+    native = _FakeNative(geometry=b"max-bytes")
+    window, watched = state_window(native)
+    window.events.before_show.fire()
+    for size in [(1300, 800), (1400, 850), (1400, 850)]:
+        native.size = size
+        watched[0](False)
+    # A state change while not maximized keeps the newest size.
+    watched[0](True)
+    native.state = "maximized"
+    native.size = (1920, 1010)
+    watched[0](True)
+
+    window.events.closing.fire()
+
+    assert window_state.load().normal_size == (1400, 850)
+
+
+def test_track_window_state_skips_save_when_minimized(state_window):
+    from core import window_state
+
+    window_state.save(b"maximized-before")
+    window, _ = state_window(_FakeNative(geometry=b"minimized", state="minimized"))
+
+    window.events.closing.fire()
+
+    assert window_state.load() == window_state.SavedWindowState(b"maximized-before")
+
+
+def test_track_window_state_does_nothing_in_gaming_mode(monkeypatch):
+    from core import steam_env
+
+    monkeypatch.setattr(steam_env, "gaming_mode", lambda: True)
+    window = _FakeStateWindow(_FakeNative())
+
+    main.track_window_state(window)
+
+    assert window.events.before_show.handlers == []
+    assert window.events.closing.handlers == []
+
+
+def test_track_window_state_errors_do_not_propagate(state_window, monkeypatch, capsys):
+    from core import window_state
+
+    def broken(*_args, **_kwargs):
+        raise OSError("disk gone")
+
+    monkeypatch.setattr(window_state, "load", broken)
+    monkeypatch.setattr(window_state, "save", broken)
+    window, _ = state_window(_FakeNative())
+
+    window.events.before_show.fire()
+    results = window.events.closing.fire()
+
+    assert False not in results
+    out = capsys.readouterr().out
+    assert "Failed to restore window state: disk gone" in out
+    assert "Failed to save window state: disk gone" in out
+
+
+def test_watch_resizes_reports_resize_and_state_change():
+    from PyQt6.QtCore import QEvent, QObject
+
+    calls = []
+    target = QObject()
+    main._watch_resizes(target, calls.append)
+    resize_filter = main._window_resize_filter
+
+    for kind in (QEvent.Type.Resize, QEvent.Type.WindowStateChange, QEvent.Type.Move):
+        assert resize_filter.eventFilter(target, QEvent(kind)) is False
+
+    assert calls == [False, True]
