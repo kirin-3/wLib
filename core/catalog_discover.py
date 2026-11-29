@@ -14,7 +14,6 @@ import re
 import sqlite3
 import threading
 import time
-import unicodedata
 from collections import defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from contextlib import closing
@@ -26,6 +25,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from core import f95zone, lewdcorner
 from core.store_links import MATCHABLE_SOURCES
+from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
@@ -92,28 +92,6 @@ _GAME_COLUMNS = 24
 _LEWDCORNER_HOSTS = ("lewdcorner.com",)
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 _PRODUCT_CODE_RE = re.compile(r"(?:RJ|VJ|BJ)\d+", re.I)
-_APOSTROPHES_RE = re.compile(r"['’`]")
-_NON_WORD_RE = re.compile(r"[^\w]+|_+")
-_COMBINING_RE = re.compile(r"[̀-ͯ]")
-
-
-def normalize_text(value: object) -> str:
-    """Search form of a text: no case, Latin accents, apostrophes or punctuation.
-
-    Kana voicing marks stay, so Japanese text keeps its meaning. Words are
-    separated by one space.
-    """
-    text = unicodedata.normalize("NFKC", str(value or "")).casefold()
-    text = unicodedata.normalize(
-        "NFC", _COMBINING_RE.sub("", unicodedata.normalize("NFD", text))
-    )
-    text = _APOSTROPHES_RE.sub("", text)
-    return " ".join(_NON_WORD_RE.sub(" ", text).split())
-
-
-def tag_key(name: object) -> str:
-    """One key for an F95 tag name and an LC tag slug ("big tits", "big-tits")."""
-    return f95zone.normalize_prefix_label(normalize_text(name))
 
 
 def weighted_rating(rating: object, count: object) -> float | None:

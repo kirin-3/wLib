@@ -25,11 +25,13 @@ LC_FILL_FIELDS = (
     "developer",
     "version",
     "cover_image_path",
-    "tags",
     "rating",
     "engine",
     "thread_completed",
 )
+# Read from old baselines only: LC tags were a fill field before they joined
+# the tag merge (core/source_tags.py); init_db() moves them to `source_tags`.
+LEGACY_BASELINE_FIELDS = ("tags",)
 LIST_FIELDS: frozenset[str] = frozenset({"aliases", "external_links"})
 # The installed version: the catalog may fill it while it is empty, but never
 # replaces it, because a newer thread version does not mean newer game files.
@@ -53,7 +55,7 @@ def normalize_detail(field: str, value: object) -> str | list[str]:
     if field not in LIST_FIELDS:
         text = (
             str(value)
-            if field in LC_FILL_FIELDS and value is not None
+            if field in (*LC_FILL_FIELDS, *LEGACY_BASELINE_FIELDS) and value is not None
             else (value if isinstance(value, str) else "")
         )
         return text.strip()[:_MAX_TEXT_CHARS]
@@ -91,7 +93,7 @@ def normalize_baseline(value: object) -> str | None:
     if not isinstance(decoded, dict):
         return None
     source = cast(dict[str, object], decoded)
-    known = (*THREAD_DETAIL_FIELDS, *LC_FILL_FIELDS)
+    known = (*THREAD_DETAIL_FIELDS, *LC_FILL_FIELDS, *LEGACY_BASELINE_FIELDS)
     cleaned = {
         field: normalize_detail(field, source.get(field))
         for field in known
@@ -121,8 +123,6 @@ def merge_thread_details(
         *(f for f in THREAD_DETAIL_FIELDS if f in catalog),
         *(f for f in LC_FILL_FIELDS if f in catalog),
     ):
-        if field == "tags" and current.get("tags_user_edited"):
-            continue
         new = normalize_detail(field, catalog.get(field))
         stored = normalize_detail(field, current.get(field))
         base_val = (

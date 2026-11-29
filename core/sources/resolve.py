@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from core import database, f95zone, lewdcorner
 from core.f95_rating import parse_f95_rating_text_count, parse_f95_review_count
+from core.source_tags import clean_tags
 from core.sources.base import (
     RESOLVED_FIELDS,
     SourceRef,
@@ -27,12 +28,22 @@ from core.thread_details import (
 )
 
 _RATING_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
+# The tag list a source offers (SourceValues["tags"]); not a chosen field.
+TAGS_VALUE = "tags"
 _ALL_BASELINE_KEYS = (*THREAD_DETAIL_FIELDS, *LC_FILL_FIELDS)
 # Fields the user cannot edit in wLib: they always take the chosen source value
 # and are never "set by the user", whatever an older wLib stored.
 SOURCE_ONLY_FIELDS: frozenset[str] = frozenset({"rating"})
 # Columns that a resolve pass can change and an Undo must put back.
-UNDO_FIELDS: tuple[str, ...] = (*RESOLVED_FIELDS, "rating_count", "rating_updated_at")
+UNDO_FIELDS: tuple[str, ...] = (
+    *RESOLVED_FIELDS,
+    "rating_count",
+    "rating_updated_at",
+    # The tag merge of LC, DLsite and VNDB (multi-source-tags).
+    "tags",
+    "source_tags",
+    "user_f95_tags",
+)
 
 
 def normalize_cover_url(value: object) -> str:
@@ -288,6 +299,9 @@ def undo_values(previous: Mapping[str, object]) -> dict[str, object]:
         value = previous[key]
         if key == "rating_count":
             restored[key] = database.coerce_rating_count(value)
+        elif key == "source_tags":
+            # NULL means "no list from any source yet".
+            restored[key] = value
         else:
             restored[key] = "" if value is None else value
     return restored
@@ -356,6 +370,8 @@ def merge_source_values(
                 merged["rating_count"] = incoming_count
             else:
                 merged[field] = clean_incoming.get(field, "")
+        if TAGS_VALUE in clean_incoming:
+            merged[TAGS_VALUE] = clean_incoming.get(TAGS_VALUE)
         return cast(
             SourceValues, cast(object, merged)
         ), clean_incoming_at or clean_stored_at
@@ -368,7 +384,16 @@ def merge_source_values(
                 merged["rating_count"] = database.coerce_rating_count(
                     clean_incoming.get("rating_count")
                 )
+    if TAGS_VALUE not in merged and TAGS_VALUE in clean_incoming:
+        merged[TAGS_VALUE] = clean_incoming.get(TAGS_VALUE)
     return cast(SourceValues, cast(object, merged)), clean_stored_at
+
+
+def _clean_tag_list(raw: object) -> list[str] | None:
+    """A source's tag list, or None when the value is not a list."""
+    if not isinstance(raw, list):
+        return None
+    return clean_tags(item for item in cast(list[object], raw) if isinstance(item, str))
 
 
 def _clean_source_values(raw: Mapping[str, object]) -> SourceValues:
@@ -383,6 +408,9 @@ def _clean_source_values(raw: Mapping[str, object]) -> SourceValues:
             cleaned["rating_count"] = database.coerce_rating_count(
                 raw.get("rating_count")
             )
+    tags = _clean_tag_list(raw.get(TAGS_VALUE))
+    if tags is not None:
+        cleaned[TAGS_VALUE] = tags
     return cast(SourceValues, cast(object, cleaned))
 
 
@@ -494,6 +522,15 @@ def extract_lc_page_values(metadata: Mapping[str, object]) -> SourceValues:
     language = str(metadata.get("language") or "").strip()
     if language:
         values["language"] = language
+    raw_tags = metadata.get("tags")
+    if isinstance(raw_tags, str):
+        raw_tags = raw_tags.split(",")
+    if isinstance(raw_tags, list):
+        from core.game_lookup import lc_tag_names
+
+        tags = lc_tag_names(cast(list[object], raw_tags))
+        if tags:
+            values["tags"] = tags
     return values
 
 

@@ -389,3 +389,43 @@ def test_backfill_over_an_empty_baseline_records_kept_tags():
         "3dcg, rpg",
         "rpg",
     )
+
+
+def test_tags_of_another_source_stay():
+    tags, baseline, kept = merge_f95_tags(
+        ["3dcg", "moe"], ["3dcg"], ["3dcg", "sandbox"], True, [], {"dlsite": ["moe"]}
+    )
+    assert (tags, baseline, kept) == (
+        ["3dcg", "sandbox", "moe"],
+        ["3dcg", "sandbox"],
+        [],
+    )
+
+
+def test_a_user_tag_that_dlsite_lists_is_kept():
+    from core.source_tags import merge_source_tags
+
+    # The user added "pure love"; then DLsite lists it: a kept user tag.
+    first = merge_source_tags(
+        ["3dcg", "pure love"], {"f95": ["3dcg"]}, {"dlsite": ["pure love"]}, True
+    )
+    assert (first.tags, first.kept) == (["3dcg", "pure love"], ["pure love"])
+    # An F95 refresh keeps it as a user tag.
+    tags, baseline, kept = merge_f95_tags(
+        first.tags, ["3dcg"], ["3dcg", "rpg"], True, first.kept, first.last
+    )
+    assert (tags, baseline, kept) == (
+        ["3dcg", "rpg", "pure love"],
+        ["3dcg", "rpg"],
+        ["pure love"],
+    )
+    # DLsite drops it: the tag stays, as the user added it.
+    last = {**first.last, "f95": baseline}
+    after = merge_source_tags(tags, last, {"dlsite": []}, True, kept)
+    assert (after.tags, after.kept) == (["3dcg", "rpg", "pure love"], [])
+
+
+def test_fill_empty_f95_tags_keeps_other_source_tags():
+    assert fill_empty_f95_tags(
+        ["moe", "Watched on F95"], [], ["3dcg"], [], {"dlsite": ["moe"]}
+    ) == (["3dcg", "moe", "Watched on F95"], ["3dcg"], [])

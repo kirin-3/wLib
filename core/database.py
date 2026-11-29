@@ -87,6 +87,8 @@ GENERAL_SETTINGS_KEYS = (
     "torrent_seed_mode",
     "torrent_seed_ratio",
     "torrent_seed_hours",
+    # "Add tags from LC, DLsite and VNDB" (core.source_tags), on by default.
+    "source_tags_enabled",
     # True once the F95 account import gave its two list tags default colors.
     "f95_list_tag_colors_seeded",
     "onboarding",
@@ -114,6 +116,7 @@ SYNC_GAME_COLUMNS = (
     "tags_user_edited",
     "f95_tags",
     "user_f95_tags",
+    "source_tags",
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -1319,6 +1322,37 @@ def _ensure_wal_mode(conn: sqlite3.Connection) -> None:
         )
 
 
+def _seed_lc_source_tags(cursor: sqlite3.Cursor) -> None:
+    """Give each LC-filled game its applied LC tags as its last LC tag list.
+
+    Before `source_tags`, the catalog filled LC tags into an empty tag list
+    and kept them in `thread_details_baseline`. As the LC list, they stay
+    source tags in the first merge instead of counting as user-added tags.
+    """
+    from core.source_tags import encode_source_tags, split_tags
+
+    rows = cast(
+        list[tuple[int, object]],
+        cursor.execute(
+            f"SELECT id, {BASELINE_COLUMN} FROM games WHERE {BASELINE_COLUMN} IS NOT NULL"
+        ).fetchall(),
+    )
+    for game_id, raw in rows:
+        try:
+            baseline = cast(object, json.loads(str(raw)))
+        except ValueError:
+            continue
+        if not isinstance(baseline, dict):
+            continue
+        tags = cast(dict[str, object], baseline).get("tags")
+        lc_tags = split_tags(tags) if isinstance(tags, str) else None
+        if lc_tags:
+            _ = cursor.execute(
+                "UPDATE games SET source_tags = ? WHERE id = ?",
+                (encode_source_tags({"lc": lc_tags}), game_id),
+            )
+
+
 def init_db() -> None:
     """Create or upgrade the schema, skipping the work when it is current.
 
@@ -1631,6 +1665,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("tags_user_edited", "BOOLEAN DEFAULT 0"),
         ("f95_tags", "TEXT"),
         ("user_f95_tags", "TEXT DEFAULT ''"),
+        # The last LC, DLsite and VNDB tag lists (JSON object, NULL = none yet).
+        ("source_tags", "TEXT"),
         ("rating", "TEXT DEFAULT ''"),
         ("rating_count", "INTEGER"),
         ("rating_updated_at", "TEXT DEFAULT ''"),
@@ -1711,6 +1747,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             WHERE TRIM(COALESCE(latest_version, '')) != ''
               AND TRIM(COALESCE(f95_url, '')) != ''"""
         )
+
+    if "source_tags" not in existing_columns:
+        _seed_lc_source_tags(cursor)
 
     if "rating_count" not in existing_columns:
         _ = cursor.execute(
@@ -1997,25 +2036,36 @@ def add_game_tags(cursor: sqlite3.Cursor, game_id: int, tags: Sequence[str]) -> 
     """Add ``tags`` to a game inside the caller's transaction; True when it changed.
 
     A game with no F95 tag baseline yet (``f95_tags`` NULL) whose tags the
-    user never edited first gets its current tags as the baseline. Else the
-    first "Refresh F95 info" would take the new tags as F95 tags and drop them."""
+    user never edited first gets its current tags as the baseline, except the
+    tags of its LC, DLsite and VNDB lists (``source_tags``). Else the first
+    "Refresh F95 info" would take the new tags as F95 tags and drop them."""
+    from core.source_tags import parse_source_tags, tag_key
+
     _ = cursor.execute(
-        "SELECT tags, f95_tags, tags_user_edited FROM games WHERE id = ?", (game_id,)
+        "SELECT tags, f95_tags, tags_user_edited, source_tags FROM games WHERE id = ?",
+        (game_id,),
     )
-    row = cast(tuple[object, object, object] | None, cursor.fetchone())
+    row = cast(tuple[object, object, object, object] | None, cursor.fetchone())
     if row is None:
         return False
-    stored_tags, baseline, user_edited = row
+    stored_tags, baseline, user_edited, source_lists = row
     current = _tag_list(stored_tags)
-    current_keys = {tag.lower() for tag in current}
+    current_keys = {tag_key(tag) for tag in current}
     missing = [
-        tag for tag in _tag_list(",".join(tags)) if tag.lower() not in current_keys
+        tag for tag in _tag_list(",".join(tags)) if tag_key(tag) not in current_keys
     ]
     if not missing:
         return False
     fields: dict[str, object] = {"tags": ", ".join([*current, *missing])}
     if baseline is None and not user_edited:
-        fields["f95_tags"] = ", ".join(current)
+        other_keys = {
+            tag_key(tag)
+            for items in parse_source_tags(source_lists).values()
+            for tag in items
+        }
+        fields["f95_tags"] = ", ".join(
+            tag for tag in current if tag_key(tag) not in other_keys
+        )
     set_clause = ", ".join(f"{key} = ?" for key in fields)
     _ = cursor.execute(
         f"UPDATE games SET {set_clause} WHERE id = ?", (*fields.values(), game_id)
@@ -2916,6 +2966,7 @@ def update_game(
         "tags_user_edited",
         "f95_tags",
         "user_f95_tags",
+        "source_tags",
         "rating",
         "rating_count",
         "rating_updated_at",
@@ -2969,6 +3020,7 @@ def update_game(
         and (
             v is not None
             or k == "f95_tags"
+            or k == "source_tags"
             or k == "rating_count"
             or k == BASELINE_COLUMN
             or k in THREAD_STATE_COLUMNS
@@ -2982,6 +3034,11 @@ def update_game(
         safe_fields["rating_count"] = coerce_rating_count(safe_fields["rating_count"])
     elif "rating" in safe_fields:
         safe_fields["rating_count"] = None
+
+    if "source_tags" in safe_fields:
+        from core.source_tags import normalize_source_tags
+
+        safe_fields["source_tags"] = normalize_source_tags(safe_fields["source_tags"])
 
     if "note_links" in safe_fields:
         safe_fields["note_links"] = json.dumps(

@@ -145,6 +145,17 @@ const saveNow = (status: ReturnType<typeof useSaveStatus>, payload: SettingsPayl
   const result = await api.saveSettings(payload);
   if (!result || result.success === false) throw new Error(result?.error || "Unknown error");
 });
+// "Add tags from LC, DLsite and VNDB": on by default; a change merges every game's tags again.
+const sourceTagsEnabled = ref(true);
+const sourceTagsSaving = ref(false);
+const sourceTagsStatus = useSaveStatus();
+const saveSourceTags = async (event: Event) => {
+  const previous = sourceTagsEnabled.value;
+  sourceTagsEnabled.value = (event.target as HTMLInputElement).checked;
+  sourceTagsSaving.value = true;
+  if (!(await saveNow(sourceTagsStatus, { source_tags_enabled: sourceTagsEnabled.value }))) sourceTagsEnabled.value = previous;
+  sourceTagsSaving.value = false;
+};
 const lcValues = reactive({ lc_enabled: false });
 const lcSaving = reactive({ lc_enabled: false });
 const lcStatus = { lc_enabled: useSaveStatus() };
@@ -553,6 +564,7 @@ const onKeepCustom = (event: Event) => {
 
 const applySettings = (data: SettingsResponse) => {
   for (const { key } of lcSettings) if (!lcSaving[key]) lcValues[key] = !!data[key];
+  if (!sourceTagsSaving.value) sourceTagsEnabled.value = data.source_tags_enabled !== false;
   if (!lcPlusSaving.value) applyLcPlus(data);
   customStatuses.value = [...(data.custom_play_statuses || [])];
   collectionList.value = [...(data.collections || [])];
@@ -2616,6 +2628,29 @@ const browseUrm = async () => {
                 <p v-if="lcPlusMessage" role="status" class="text-xs" style="color: var(--warning-text)">{{ lcPlusMessage }}</p>
               </div>
             </template>
+          </SettingRow>
+        </SettingsGroup>
+
+        <SettingsGroup id="source-tags" title="Tags">
+          <template #actions><SettingsHelpLink page="Getting-Started" anchor="tags" /></template>
+          <SettingRow data-settings-row="source_tags_enabled" data-settings-bound data-keywords="tags genres dlsite vndb lewdcorner lc merge sources"
+            v-show="settingsRowVisible('source_tags_enabled')" data-testid="settings-source-tags"
+            label="Add tags from LC, DLsite and VNDB" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
+            help="Games also get the tags of their LewdCorner thread, DLsite work and VNDB entry, with F95Zone names where they match. Tags you removed stay removed. Off removes the tags that only these sites gave."
+            :save-state="sourceTagsStatus.state.value" :save-error="sourceTagsStatus.error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                id="settings-source_tags_enabled"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="settings-source_tags_enabled-label"
+                :checked="sourceTagsEnabled"
+                :disabled="settingsLoading || !!settingsLoadError || sourceTagsSaving"
+                class="sr-only peer"
+                @change="saveSourceTags"
+              />
+              <div class="ui-toggle"></div>
+            </label>
           </SettingRow>
         </SettingsGroup>
 

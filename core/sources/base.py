@@ -97,6 +97,9 @@ class SourceValues(TypedDict, total=False):
     overview: str
     original_title: str
     language: str
+    # LC, DLsite and VNDB tags with F95-style names (multi-source-tags). Present
+    # only when the source has a tag list; it does not join the field choice.
+    tags: list[str]
     values_at: str
 
 

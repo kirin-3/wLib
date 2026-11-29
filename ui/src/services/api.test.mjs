@@ -213,6 +213,11 @@ test("browser mock payloads keep the desktop contract for every bridge method", 
     assert.equal((await api.saveSettings({ locale_emulator_path: "" })).success, true);
     assert.equal((await api.getLocaleEmulatorStatus()).status, "missing");
 
+    assert.equal((await api.getSettings()).source_tags_enabled, true);
+    assert.equal((await api.saveSettings({ source_tags_enabled: false })).success, true);
+    assert.equal((await api.getSettings()).source_tags_enabled, false);
+    assert.equal((await api.saveSettings({ source_tags_enabled: true })).success, true);
+    assert.equal((await api.getSettings()).source_tags_enabled, true);
     assert.equal((await api.getSettings()).lc_enabled, false);
     assert.equal((await api.getSettings()).lc_plus, false);
     assert.equal((await api.getSettings()).lc_plus_mode, "auto");

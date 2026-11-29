@@ -23,7 +23,7 @@ from core.bridge_exposure import hide_from_js, python_only
 from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
 from core.api_mixins.base import ApiBase
-from core import lewdcorner
+from core import lewdcorner, source_tags
 from core.api_mixins.types import (
     OpenPathResult,
     URLResponseContext,
@@ -132,6 +132,9 @@ class SettingsMixin(ApiBase):
                 get_setting_fn("storage_recount_after_changes") == "true"
             ),
             "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
+            "source_tags_enabled": source_tags.setting_enabled(
+                get_setting_fn(source_tags.SETTING)
+            ),
             **self._lc_plus_settings(get_setting_fn),
         }
 
@@ -604,6 +607,14 @@ class SettingsMixin(ApiBase):
                 update_setting_fn("catalog_enabled", "1" if catalog_enabled else "0")
                 if not catalog_enabled or not was_enabled:
                     catalog_change = catalog_enabled
+            source_tags_changed = False
+            if source_tags.SETTING in settings_map:
+                was_on = source_tags.setting_enabled(
+                    get_setting_fn(source_tags.SETTING)
+                )
+                now_on = settings_map[source_tags.SETTING] is not False
+                update_setting_fn(source_tags.SETTING, "true" if now_on else "false")
+                source_tags_changed = now_on != was_on
             if save_backup_keep is not None:
                 update_setting_fn("save_backup_keep", save_backup_keep)
             fill_lc = False
@@ -638,6 +649,9 @@ class SettingsMixin(ApiBase):
             )
             if "html_builtin_player" in pending:
                 self._schedule_steam_sync()
+            if source_tags_changed:
+                # LC, DLsite and VNDB tags join or leave every game's tags.
+                self.source_resolver.enqueue(None)
             if fill_lc or lc_changed:
                 threading.Thread(
                     target=self._apply_lc_setting_change,

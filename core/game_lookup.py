@@ -6,8 +6,10 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
-from collections.abc import Sequence
+import threading
+from collections.abc import Iterable, Sequence
 from contextlib import closing
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
@@ -19,6 +21,7 @@ from core import database, f95zone, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.catalog_format import META_BUILT_AT
 from core.store_links import StoreLink, link_from_id, parse_store_link
+from core.tag_keys import tag_key
 
 
 class PageResolution(TypedDict):
@@ -898,6 +901,180 @@ def _add_catalog_rating(
     values["rating_count"] = count
 
 
+# Tag map actions (catalog-tag-map): `tag` gives the F95 tag in the target,
+# `keep` the English name (or the target) in lower case; `drop` and `hint`
+# give no tag.
+_TAG_MAP_DEFAULT_ID = "*"
+_TAG_MAP_SITES = ("dlsite", "vndb")
+
+
+@dataclass(frozen=True)
+class TagMapRow:
+    name: str
+    action: str
+    target: str
+
+
+@dataclass
+class TagMapSite:
+    """The `tag_map` rows of one site, by ID and by lower-case name."""
+
+    default: TagMapRow
+    by_id: dict[str, list[TagMapRow]] = field(default_factory=dict)
+    by_name: dict[str, list[TagMapRow]] = field(default_factory=dict)
+
+
+@dataclass
+class CatalogTagNames:
+    """What the installed catalog gives to name source tags."""
+
+    sites: dict[str, TagMapSite] = field(default_factory=dict)
+    # F95 tag names by `tag_key`, so an LC slug gets the F95 spelling.
+    f95_names: dict[str, str] = field(default_factory=dict)
+
+
+_tag_names_lock = threading.Lock()
+_tag_names_cache: dict[tuple[str, int, int], CatalogTagNames] = {}
+
+
+def _read_catalog_tag_names(conn: sqlite3.Connection) -> CatalogTagNames:
+    tables = _catalog_tables(conn)
+    names = CatalogTagNames()
+    if "f95_tag_names" in tables:
+        for (raw,) in cast(
+            list[tuple[object]],
+            conn.execute("SELECT name FROM f95_tag_names ORDER BY id").fetchall(),
+        ):
+            name = _clean_text(raw)
+            if name and (key := tag_key(name)) and key not in names.f95_names:
+                names.f95_names[key] = name
+    if "tag_map" not in tables:
+        return names
+    rows = cast(
+        list[tuple[object, object, object, object, object]],
+        conn.execute(
+            "SELECT site, tag_id, name, action, target FROM tag_map"
+        ).fetchall(),
+    )
+    by_site: dict[str, list[tuple[str, TagMapRow]]] = {}
+    for site, tag_id, name, action, target in rows:
+        site_key = _clean_text(site).lower()
+        if site_key not in _TAG_MAP_SITES:
+            continue
+        row = TagMapRow(
+            _clean_text(name), _clean_text(action).lower(), _clean_text(target)
+        )
+        by_site.setdefault(site_key, []).append((_clean_text(tag_id).casefold(), row))
+    for site_key, site_rows in by_site.items():
+        default = next(
+            (row for tag_id, row in site_rows if tag_id == _TAG_MAP_DEFAULT_ID), None
+        )
+        if default is None:
+            continue
+        mapped = TagMapSite(default)
+        for tag_id, row in site_rows:
+            if tag_id == _TAG_MAP_DEFAULT_ID:
+                continue
+            mapped.by_id.setdefault(tag_id, []).append(row)
+            if row.name:
+                mapped.by_name.setdefault(row.name.casefold(), []).append(row)
+        names.sites[site_key] = mapped
+    return names
+
+
+def catalog_tag_names(path: Path | None = None) -> CatalogTagNames:
+    """The tag map and F95 tag names of the installed catalog, cached per file.
+
+    No catalog, a disabled or unreadable catalog, or a catalog without a
+    `tag_map` table or without a site's `*` row gives no map for that site.
+    """
+    if path is None:
+        if database.get_setting("catalog_enabled") == "0":
+            return CatalogTagNames()
+        path = Path(database.DB_PATH).parent / CATALOG_FILE
+    try:
+        stat = path.stat()
+    except OSError:
+        return CatalogTagNames()
+    key = (str(path), stat.st_mtime_ns, stat.st_size)
+    with _tag_names_lock:
+        cached = _tag_names_cache.get(key)
+    if cached is not None:
+        return cached
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            names = _read_catalog_tag_names(conn)
+    except (sqlite3.Error, OSError, ValueError):
+        return CatalogTagNames()
+    with _tag_names_lock:
+        _tag_names_cache.clear()
+        _tag_names_cache[key] = names
+    return names
+
+
+def _source_tag_name(value: str) -> str:
+    """A tag name as wLib stores it: tags are a comma list, so no commas."""
+    return " ".join(value.replace(",", " ").split())
+
+
+def _row_tags(row: TagMapRow, english_name: str) -> list[str]:
+    if row.action == "tag":
+        return [row.target] if row.target else []
+    if row.action == "keep":
+        name = row.target or row.name or english_name
+        return [_source_tag_name(name.lower())] if name else []
+    return []
+
+
+def mapped_source_tags(
+    site_map: TagMapSite, ids: Sequence[str], names: Sequence[str]
+) -> list[str]:
+    """The tags of one DLsite or VNDB entry from its IDs (or its names alone).
+
+    An ID uses its map rows, else the site's `*` row with the entry's name at
+    the same place. Without IDs, each name uses the map rows with that name,
+    else the `*` row.
+    """
+    tags: list[str] = []
+    if ids:
+        for index, raw_id in enumerate(ids):
+            name = names[index] if index < len(names) else ""
+            rows = site_map.by_id.get(raw_id.strip().casefold())
+            for row in rows or [site_map.default]:
+                tags.extend(_row_tags(row, name))
+    else:
+        for name in names:
+            rows = site_map.by_name.get(name.casefold())
+            for row in rows or [site_map.default]:
+                tags.extend(_row_tags(row, name))
+    from core.source_tags import clean_tags
+
+    return clean_tags(tags)
+
+
+def lc_tag_names(
+    tags: Iterable[object], names: CatalogTagNames | None = None
+) -> list[str]:
+    """LC tags as F95 tag names: "big-tits" becomes the F95 tag "big tits".
+
+    A tag without an F95 tag of the same key keeps its name in lower case,
+    with hyphens as spaces.
+    """
+    from core.source_tags import clean_tags
+
+    f95_names = (names or catalog_tag_names()).f95_names
+    result: list[str] = []
+    for raw in tags:
+        text = _clean_text(raw) if isinstance(raw, str) else ""
+        if not text:
+            continue
+        name = f95_names.get(tag_key(text)) or _source_tag_name(
+            text.lower().replace("-", " ")
+        )
+        result.append(name)
+    return clean_tags(result)
+
+
 def source_catalog_values(
     site: str, external_ids: Sequence[str]
 ) -> dict[str, SourceValues]:
@@ -915,6 +1092,7 @@ def source_catalog_values(
         return {}
 
     results: dict[str, SourceValues] = {}
+    tag_names = catalog_tag_names(path)
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
@@ -1028,6 +1206,12 @@ def source_catalog_values(
                         language = _clean_text(data.get("detail_language"))
                         if language:
                             values["language"] = language
+                        if site_key == "lc":
+                            lc_tags = lc_tag_names(
+                                _strings(data.get("tags")), tag_names
+                            )
+                            if lc_tags:
+                                values["tags"] = lc_tags
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["thread_id"])] = values
@@ -1039,8 +1223,9 @@ def source_catalog_values(
                     conn,
                     "dlsite_works",
                     "product_id, title, title_en, circle, circle_en, cover_url",
-                    ("rating", "rating_count", "description"),
+                    ("rating", "rating_count", "description", "genre_ids", "genres_en"),
                 )
+                dlsite_map = tag_names.sites.get("dlsite")
                 ids_str = sorted(
                     {str(v).strip().upper() for v in external_ids if str(v).strip()}
                 )
@@ -1077,6 +1262,12 @@ def source_catalog_values(
                         overview = _clean_text(data.get("description"))
                         if overview:
                             values["overview"] = overview
+                        genre_ids = _strings(data.get("genre_ids"))
+                        genre_names = _strings(data.get("genres_en"))
+                        if dlsite_map is not None and (genre_ids or genre_names):
+                            values["tags"] = mapped_source_tags(
+                                dlsite_map, genre_ids, genre_names
+                            )
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["product_id"])] = values
@@ -1088,8 +1279,9 @@ def source_catalog_values(
                     conn,
                     "vndb_vns",
                     "vn_id, title, alttitle, developers, cover_url",
-                    ("rating", "votecount", "description"),
+                    ("rating", "votecount", "description", "tag_ids"),
                 )
+                vndb_map = tag_names.sites.get("vndb")
                 ids_str = sorted(
                     {str(v).strip().lower() for v in external_ids if str(v).strip()}
                 )
@@ -1130,6 +1322,9 @@ def source_catalog_values(
                         overview = _clean_text(data.get("description"))
                         if overview:
                             values["overview"] = overview
+                        tag_ids = _strings(data.get("tag_ids"))
+                        if vndb_map is not None and tag_ids:
+                            values["tags"] = mapped_source_tags(vndb_map, tag_ids, [])
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["vn_id"])] = values

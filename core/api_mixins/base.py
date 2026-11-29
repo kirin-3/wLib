@@ -20,7 +20,12 @@ from core.database import (
     is_archived,
     normalize_launch_mode,
 )
-from core.f95_tags import fill_empty_f95_tags, split_tags
+from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
+from core.source_tags import (
+    MERGED_ONCE_SETTING,
+    only_other_source_tags,
+    parse_source_tags,
+)
 from core.f95zone import NON_ENGINE_PREFIXES, extract_thread_id, normalize_prefix_label
 from core.f95zone import normalize_thread_url as _normalize_thread_url
 from core.host_platform import (
@@ -75,6 +80,7 @@ CATALOG_RATING_FILL_SETTING = "catalog_rating_fill_sha"
 CATALOG_DETAILS_FILL_SETTING = "catalog_details_fill_sha"
 CATALOG_F95_FILL_DONE_SETTING = "catalog_f95_fill_done"
 SOURCES_RESOLVED_ONCE_SETTING = "sources_resolved_once"
+SOURCE_TAGS_MERGED_ONCE_SETTING = MERGED_ONCE_SETTING
 
 
 class ApiBase:
@@ -340,7 +346,7 @@ class ApiBase:
         )
         if self._catalog_enabled():
             _ = self._start_catalog()
-            if database.get_setting(SOURCES_RESOLVED_ONCE_SETTING) != "1":
+            if not self._sources_resolved_once():
                 from pathlib import Path
 
                 from core.catalog import CATALOG_FILE
@@ -1017,9 +1023,19 @@ class ApiBase:
         self.source_resolver.enqueue(None)
         self._refresh_synced_library()
 
+    @staticmethod
+    def _sources_resolved_once() -> bool:
+        """True once every game had its first resolve pass and tag merge."""
+        return (
+            database.get_setting(SOURCES_RESOLVED_ONCE_SETTING) == "1"
+            and database.get_setting(SOURCE_TAGS_MERGED_ONCE_SETTING) == "1"
+        )
+
     def _mark_sources_resolved_once(self) -> None:
         if self._catalog_enabled():
             database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+            # Device-local: the first merge of LC, DLsite and VNDB tags ran.
+            database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
 
     def _record_f95_page_values(
         self,
@@ -1211,18 +1227,19 @@ class ApiBase:
         with closing(database.get_connection()) as conn, conn:
             _ = conn.execute("BEGIN IMMEDIATE")
             rows = cast(
-                list[tuple[int, object, object, object]],
+                list[tuple[int, object, object, object, object]],
                 conn.execute(
-                    "SELECT id, tags, f95_tags, user_f95_tags FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
+                    "SELECT id, tags, f95_tags, user_f95_tags, source_tags FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
                     (normalized_url,),
                 ).fetchall(),
             )
-            for game_id, current, baseline, kept in rows:
+            for game_id, current, baseline, kept, source_lists in rows:
                 merged = fill_empty_f95_tags(
                     split_tags(current) or [],
                     split_tags(baseline),
                     thread_tags,
                     split_tags(kept) or [],
+                    parse_source_tags(source_lists),
                 )
                 if merged is not None:
                     _ = conn.execute(
@@ -1262,7 +1279,7 @@ class ApiBase:
             _ = conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, engine, tags, tags_user_edited FROM games WHERE f95_url = ?",
+                "SELECT id, engine, tags, tags_user_edited, user_f95_tags, source_tags FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             games = cast(list[sqlite3.Row], cursor.fetchall())
@@ -1287,14 +1304,26 @@ class ApiBase:
                 ):
                     fields["engine"] = engine_value
                 tags_user_edited = bool(cast(object, game["tags_user_edited"]))
+                others = parse_source_tags(cast(object, game["source_tags"]))
                 if (
                     tags_value
                     and not tags_user_edited
-                    and self._is_missing_text(tags_current)
+                    and only_other_source_tags(tags_current, others)
                 ):
-                    fields["tags"] = tags_value
+                    # The game has no tags of its own: the thread's tags come
+                    # first, then the tags of its other sources.
+                    tags, _, kept = merge_f95_tags(
+                        split_tags(tags_current) or [],
+                        None,
+                        split_tags(tags_value) or [],
+                        False,
+                        split_tags(cast(object, game["user_f95_tags"])) or [],
+                        others,
+                    )
+                    fields["tags"] = ", ".join(tags)
                     # The tags came from F95, so they are the F95 baseline too.
                     fields["f95_tags"] = tags_value
+                    fields["user_f95_tags"] = ", ".join(kept)
 
                 if fields:
                     set_clause = ", ".join(f"{key} = ?" for key in fields)
@@ -1395,8 +1424,7 @@ class ApiBase:
             built_at, _ = f95_thread_ratings(())
             on_done = (
                 self._mark_sources_resolved_once
-                if built_at
-                and database.get_setting(SOURCES_RESOLVED_ONCE_SETTING) != "1"
+                if built_at and not self._sources_resolved_once()
                 else None
             )
             self.source_resolver.enqueue(None, on_done=on_done)
@@ -1446,7 +1474,7 @@ class ApiBase:
             rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
-                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited "
+                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited, source_tags "
                     + f"FROM games WHERE {where}",
                     params,
                 ).fetchall(),
@@ -1473,15 +1501,25 @@ class ApiBase:
                 tags_val = self._normalize_tags_csv(entry.get("tags"))
                 baseline = cast(object, row["f95_tags"])
                 tags_user_edited = bool(cast(object, row["tags_user_edited"]))
+                current_tags = str(cast(object, row["tags"]) or "")
+                others = parse_source_tags(cast(object, row["source_tags"]))
                 if (
                     tags_val
                     and baseline is None
                     and not tags_user_edited
-                    and self._is_missing_text(cast(object, row["tags"]))
+                    and only_other_source_tags(current_tags, others)
                 ):
+                    tags, _, _ = merge_f95_tags(
+                        split_tags(current_tags) or [],
+                        None,
+                        split_tags(tags_val) or [],
+                        False,
+                        (),
+                        others,
+                    )
                     _ = conn.execute(
                         "UPDATE games SET tags = ?, f95_tags = ? WHERE id = ?",
-                        (tags_val, tags_val, game_id),
+                        (", ".join(tags), tags_val, game_id),
                     )
                     changed_ids.append(game_id)
 
@@ -1564,7 +1602,8 @@ class ApiBase:
         # engine, overview, original_title, language) are owned by
         # SourceResolveService; this pass handles non-resolver fields only.
         non_resolver_detail_fields = ("aliases", "external_links")
-        non_resolver_lc_fields = ("version", "tags", "thread_completed")
+        # LC tags join the tag merge of the resolve pass (multi-source-tags).
+        non_resolver_lc_fields = ("version", "thread_completed")
 
         if not self._catalog_enabled():
             return 0
@@ -1581,9 +1620,11 @@ class ApiBase:
                 "f95_url",
                 "lc_url",
                 "lc_mode",
+                "tags",
                 "tags_user_edited",
                 "f95_tags",
                 "user_f95_tags",
+                "source_tags",
                 BASELINE_COLUMN,
                 *THREAD_DETAIL_FIELDS,
                 *LC_FILL_FIELDS,
@@ -1693,6 +1734,7 @@ class ApiBase:
                         [],
                         split_tags(f95_entry.get("tags")) or [],
                         split_tags(game.get("user_f95_tags")) or [],
+                        parse_source_tags(game.get("source_tags")),
                     )
                     if merged is not None:
                         tags, f95_tags, kept = merged
@@ -1750,8 +1792,6 @@ class ApiBase:
         each game where a field changed, the previous values of only the
         changed fields. Only "Refresh F95 info" calls this.
         """
-        from core.f95_tags import merge_f95_tags, split_tags
-
         normalized_url = normalize_thread_url(url)
         if not normalized_url:
             return {}
@@ -1769,7 +1809,7 @@ class ApiBase:
             conn.row_factory = sqlite3.Row
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited FROM games WHERE f95_url = ?",
+                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             for game in cast(list[sqlite3.Row], cursor.fetchall()):
@@ -1788,6 +1828,7 @@ class ApiBase:
                     f95_tags,
                     bool(cast(object, game["tags_user_edited"])),
                     split_tags(stored_kept) or [],
+                    parse_source_tags(cast(object, game["source_tags"])),
                 )
                 new_tags = ", ".join(tags)
                 if new_tags != ", ".join(split_tags(stored_tags) or []):

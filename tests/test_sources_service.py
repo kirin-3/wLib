@@ -247,7 +247,7 @@ def test_triggers_enqueue_and_new_store_link_end_to_end(
     assert api.source_resolver.wait_idle()
 
 
-def test_lc_primary_source_wins_cover_while_keeping_f95_tags(
+def test_lc_primary_source_wins_cover_while_tags_stay_the_union(
     env_with_catalog, monkeypatch
 ):
     database.update_setting("lc_enabled", "1")
@@ -266,13 +266,13 @@ def test_lc_primary_source_wins_cover_while_keeping_f95_tags(
     _ = api._fill_thread_details_from_catalog([game_id])
     _ = api.source_resolver.resolve_now([game_id])
     assert database.get_game(game_id)["cover_image_path"] == "https://f95/cover.jpg"
-    assert database.get_game(game_id)["tags"] == "f95tag"
+    assert database.get_game(game_id)["tags"] == "f95tag, lctag"
 
-    # Make LC primary -> cover switches to LC, tags remain F95's.
+    # Make LC primary -> cover switches to LC, tags stay the F95 and LC union.
     database.update_game(game_id, {"primary_source": "lc"})
     _ = api.source_resolver.resolve_now([game_id])
     assert database.get_game(game_id)["cover_image_path"] == "https://lc/cover.jpg"
-    assert database.get_game(game_id)["tags"] == "f95tag"
+    assert database.get_game(game_id)["tags"] == "f95tag, lctag"
 
 
 def test_first_start_pass_records_equal_cover_keeps_user_title_and_stays_local(

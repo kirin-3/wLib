@@ -22,11 +22,25 @@ from core.sources.resolve import (
     choose,
     merge_source_values,
 )
+from core.source_tags import (
+    OTHER_SITES,
+    SETTING as SOURCE_TAGS_SETTING,
+    SOURCE_TAGS_COLUMN,
+    encode_source_tags,
+    join_tags,
+    last_lists,
+    merge_source_tags,
+    normalize_source_tags,
+    setting_enabled as source_tags_enabled,
+    split_tags,
+)
 from core.store_links import StoreLink
 from core.thread_details import BASELINE_COLUMN
 
 BATCH_SIZE = 200
 _PAGE_SITES = frozenset({"f95", "lc"})
+# Columns a tag merge writes that the library does not show.
+_HIDDEN_TAG_COLUMNS = frozenset({SOURCE_TAGS_COLUMN, "user_f95_tags"})
 
 
 @dataclass
@@ -94,6 +108,65 @@ def _load_games_with_links(
     return games
 
 
+def merge_game_tags(
+    row: Mapping[str, object],
+    active_refs: Sequence[SourceRef],
+    values: Mapping[str, SourceValues],
+    *,
+    catalog_on: bool,
+    lc_enabled: bool,
+    tags_enabled: bool,
+) -> dict[str, object]:
+    """Column updates that merge the LC, DLsite and VNDB tags of one game.
+
+    Each of these sources gives its tag list when it is an active source with
+    tags. A source with a last list that is no longer a source gives an empty
+    list: with the catalog on (it left the game or its group), or for LC when
+    LC is off for the game. With the setting off every last list becomes
+    empty. F95 tags keep their own triggers (`f95-tag-refresh`).
+    """
+    last = last_lists(row.get("f95_tags"), row.get(SOURCE_TAGS_COLUMN))
+    active_sites = {ref.site for ref in active_refs}
+    answers: dict[str, list[str]] = {}
+    for site in OTHER_SITES:
+        if not tags_enabled:
+            if last[site] is not None:
+                answers[site] = []
+        elif site in active_sites:
+            tags = values.get(site, {}).get("tags")
+            if isinstance(tags, list):
+                answers[site] = tags
+        elif last[site] is not None and (
+            catalog_on
+            or (
+                site == "lc"
+                and bool(row.get("lc_url"))
+                and not lewdcorner.lc_active(row, lc_enabled)
+            )
+        ):
+            answers[site] = []
+    if not answers:
+        return {}
+    stored_tags = split_tags(row.get("tags")) or []
+    stored_kept = split_tags(row.get("user_f95_tags")) or []
+    merged = merge_source_tags(
+        stored_tags,
+        last,
+        answers,
+        bool(row.get("tags_user_edited")),
+        stored_kept,
+    )
+    updates: dict[str, object] = {}
+    if join_tags(merged.tags) != join_tags(stored_tags):
+        updates["tags"] = join_tags(merged.tags)
+    lists = encode_source_tags({site: merged.last[site] for site in OTHER_SITES})
+    if lists != normalize_source_tags(row.get(SOURCE_TAGS_COLUMN)):
+        updates[SOURCE_TAGS_COLUMN] = lists
+    if join_tags(merged.kept) != join_tags(stored_kept):
+        updates["user_f95_tags"] = join_tags(merged.kept)
+    return updates
+
+
 def resolve_games(
     game_ids: Sequence[int] | None = None,
     *,
@@ -116,6 +189,7 @@ def resolve_games(
     catalog_on = _catalog_available()
     lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
     lc_plus = database.lc_plus_effective()
+    tags_enabled = source_tags_enabled(database.get_setting(SOURCE_TAGS_SETTING))
 
     for offset in range(0, len(target_ids), chunk_size):
         chunk_ids = target_ids[offset : offset + chunk_size]
@@ -237,12 +311,23 @@ def resolve_games(
                             gid, active_site_names, connection=conn
                         )
 
-                if not effective_values:
+                tag_updates = merge_game_tags(
+                    fresh_row,
+                    active_refs,
+                    effective_values,
+                    catalog_on=catalog_on,
+                    lc_enabled=lc_enabled,
+                    tags_enabled=tags_enabled,
+                )
+                if not effective_values and not tag_updates:
                     continue
 
-                chosen = choose(fresh_row, active_refs, effective_values)
-                forced = force_fields.get(gid) if force_fields else None
-                updates = apply_choice(fresh_row, chosen, force_fields=forced)
+                updates: dict[str, object] = {}
+                if effective_values:
+                    chosen = choose(fresh_row, active_refs, effective_values)
+                    forced = force_fields.get(gid) if force_fields else None
+                    updates = apply_choice(fresh_row, chosen, force_fields=forced)
+                updates.update(tag_updates)
                 if not updates:
                     continue
 
@@ -267,7 +352,7 @@ def resolve_games(
                     (*updates.values(), gid),
                 )
                 result.changed_ids.append(gid)
-                if set(updates) - {BASELINE_COLUMN}:
+                if set(updates) - {BASELINE_COLUMN} - _HIDDEN_TAG_COLUMNS:
                     result.visible_changed_ids.append(gid)
 
     return result
@@ -336,7 +421,11 @@ def snapshot_game_undo_fields(
         ),
         BASELINE_COLUMN: game.get(BASELINE_COLUMN),
     }
-    keys = set(fields) | set(RESOLVED_FIELDS) | {"rating_count", "rating_updated_at"}
+    keys = (
+        set(fields)
+        | set(RESOLVED_FIELDS)
+        | {"rating_count", "rating_updated_at", "tags", *_HIDDEN_TAG_COLUMNS}
+    )
     for key in keys:
         if key in game:
             value = game.get(key)

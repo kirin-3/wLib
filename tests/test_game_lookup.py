@@ -471,7 +471,9 @@ def test_lc_catalog_fill_keeps_f95_and_edits(lc_catalog, monkeypatch):
 
     assert api._fill_thread_details_from_catalog() == 2
     _ = api.source_resolver.resolve_now()
-    assert database.get_game(both)["tags"] == "F95 tag"
+    # LC tags join the tags in the resolve pass (multi-source-tags); the
+    # F95 tags come from the F95 paths, not from the LC fill.
+    assert database.get_game(both)["tags"] == "tag"
     assert database.get_game(both)["title"] == "My library title"
     assert database.get_game(lc_only)["overview"] == "Atlas overview"
     assert database.get_game(lc_only)["thread_completed"] == 1

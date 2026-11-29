@@ -44,6 +44,7 @@ from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_match
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
+from core.source_tags import normalize_source_tags
 from core.thread_details import (
     BASELINE_COLUMN,
     THREAD_DETAIL_FIELDS,
@@ -95,6 +96,8 @@ METADATA_FIELDS = (
     "tags_user_edited",
     "f95_tags",
     "user_f95_tags",
+    # The last LC, DLsite and VNDB tag lists, so imported tags merge right.
+    "source_tags",
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -185,6 +188,7 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
         "html_builtin_player",
         "web_player_devtools",
         "f95_list_tag_colors_seeded",
+        "source_tags_enabled",
     }
 )
 # Exported with the path settings but not filesystem paths, so never host-checked.
@@ -1625,6 +1629,9 @@ def _normalize_game_field(field: str, value: object) -> object:
     if field == "f95_tags":
         # NULL means "no F95 tag baseline yet", which is not an empty list.
         return None if value is None else _coerce_text(value)
+    if field == "source_tags":
+        # NULL means "no list from LC, DLsite or VNDB yet".
+        return normalize_source_tags(value)
     if field == "rating_count":
         return database.coerce_rating_count(value)
     if field == "play_status":

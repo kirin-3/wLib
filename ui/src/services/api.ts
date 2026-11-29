@@ -1523,6 +1523,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
   catalog_enabled?: boolean;
+  /** "Add tags from LC, DLsite and VNDB". In backups and sync. */
+  source_tags_enabled?: boolean;
   lc_enabled?: boolean;
   lc_plus_mode?: LcPlusMode;
 }
@@ -1741,6 +1743,8 @@ export interface SettingsResponse extends GamescopeSettings {
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
   catalog_enabled: boolean;
+  /** "Add tags from LC, DLsite and VNDB" (on by default). In backups and sync. */
+  source_tags_enabled: boolean;
   lc_enabled: boolean;
   /** The effective LC Plus state: Yes, or Auto with Plus detected on this device. */
   lc_plus: boolean;
