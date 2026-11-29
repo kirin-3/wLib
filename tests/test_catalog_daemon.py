@@ -388,7 +388,6 @@ def test_the_watchdog_stays_quiet_while_beats_come_or_the_builder_waits():
 
 
 def test_sigterm_asks_serve_to_stop_at_the_next_boundary(tmp_path, monkeypatch):
-    import os
     import signal
 
     from catalog_server import __main__ as cli
@@ -396,7 +395,11 @@ def test_sigterm_asks_serve_to_stop_at_the_next_boundary(tmp_path, monkeypatch):
     seen = {}
 
     def fake_run(self, until=None):
-        os.kill(os.getpid(), signal.SIGTERM)
+        # Call the installed handler: on Windows, os.kill(SIGTERM) ends the
+        # whole test process instead of running the handler.
+        handler = signal.getsignal(signal.SIGTERM)
+        assert callable(handler)
+        handler(signal.SIGTERM, None)
         seen["stop"] = self.stop_requested
         return 0
 
