@@ -51,7 +51,7 @@ from core.host_platform import (
     is_flatpak,
     no_console_window,
 )
-from core.versions import has_update, normalize_version
+from core.versions import compare_versions, has_update
 
 _WINDOWS_RESERVED_NAMES = {
     "CON",
@@ -4450,9 +4450,11 @@ def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]
         if not games:
             continue
         for game in games:
-            if guessed_version and normalize_version(
-                guessed_version
-            ) == normalize_version(game["version"]):
+            # Skip an archive of the installed version or an older one. When
+            # the versions cannot be ordered (None), offer it as before.
+            if guessed_version and compare_versions(
+                guessed_version, game["version"]
+            ) in (0, -1):
                 continue
             offers.append(
                 {

@@ -1157,6 +1157,71 @@ def test_find_download_offers_keeps_non_latin_titles_apart(tmp_path, monkeypatch
     assert [offer["game_title"] for offer in offers] == ["エターナム"]
 
 
+def test_find_download_offers_skips_older_and_same_versions(tmp_path, monkeypatch):
+    import time as _time
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    from core.archive_install import find_download_offers
+
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    db.update_setting("downloads_folder", str(downloads))
+    game_id = db.add_game("Eternum", "/games/Eternum/0.6/Eternum.exe", version="0.6")
+    assert game_id is not None
+    db.update_game(int(game_id), {"latest_version": "0.7"})
+
+    old = _time.time() - 60
+
+    def _touch(name):
+        file = downloads / name
+        file.write_bytes(b"x" * 16)
+        os.utime(file, (old, old))
+        return file
+
+    older = _touch("Eternum-0.5-pc.zip")
+    same = _touch("Eternum-0.6-pc.zip")
+    same_spelling = _touch("Eternum-v0.6-pc.zip")
+    latest = _touch("Eternum-0.7-pc.zip")
+    newer = _touch("Eternum-0.8-pc.zip")
+    no_version = _touch("Eternum-pc.zip")
+    # 0.06 and 0.6 cannot be ordered, so the old equality rule applies.
+    unordered = _touch("Eternum-0.06-pc.zip")
+
+    paths = {str(offer["archive_path"]) for offer in find_download_offers()}
+    assert str(older) not in paths
+    assert str(same) not in paths
+    assert str(same_spelling) not in paths
+    assert paths == {str(latest), str(newer), str(no_version), str(unordered)}
+
+
+def test_find_download_offers_offers_versions_that_cannot_be_ordered(
+    tmp_path, monkeypatch
+):
+    import time as _time
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    from core.archive_install import find_download_offers
+
+    downloads = tmp_path / "dl"
+    downloads.mkdir()
+    db.update_setting("downloads_folder", str(downloads))
+    game_id = db.add_game(
+        "Eternum", "/games/Eternum/ch3/Eternum.exe", version="Chapter 3"
+    )
+    assert game_id is not None
+    db.update_game(int(game_id), {"latest_version": "Chapter 4"})
+
+    archive = downloads / "Eternum-0.5-pc.zip"
+    archive.write_bytes(b"x" * 16)
+    old = _time.time() - 60
+    os.utime(archive, (old, old))
+
+    # "0.5" and "Chapter 3" have no order and are not equal: offered as before.
+    offers = find_download_offers()
+    assert [offer["archive_path"] for offer in offers] == [str(archive)]
+    assert [offer["archive_version"] for offer in offers] == ["0.5"]
+
+
 def test_7z_listing_skips_archive_self_entry(monkeypatch, tmp_path):
     import core.archive_install as ai
 
