@@ -7,6 +7,204 @@ const assert = require('node:assert/strict');
 const source = name => readFileSync(join(__dirname,'../extension',name),'utf8');
 const flush = () => new Promise(resolve=>setImmediate(resolve));
 
+// Fake clock: timers run in time order only when a test moves the clock.
+function fakeClock() {
+    let time = 0, seq = 0;
+    const timers = new Map();
+    const add = (fn, ms, every) => { const id = ++seq; timers.set(id, {fn, at:time + Math.max(0, Number(ms) || 0), every}); return id; };
+    const clear = id => { timers.delete(id); };
+    return {
+        now:() => time,
+        setTimeout:(fn, ms) => add(fn, ms, 0),
+        setInterval:(fn, ms) => add(fn, ms, ms),
+        clear,
+        async advance(to) {
+            for (;;) {
+                let next;
+                for (const [id, timer] of timers) if (timer.at <= to && (!next || timer.at < next[1].at)) next = [id, timer];
+                if (!next) break;
+                const [id, timer] = next;
+                time = timer.at;
+                if (timer.every) timer.at += timer.every; else timers.delete(id);
+                timer.fn();
+                await flush();
+            }
+            time = to;
+        },
+    };
+}
+
+// Runs dl-resolve.js against a small F95 download page on a fake clock.
+async function runResolve({owned = true, wait = null, code = 'cFAKE', codeValue = 'filled', readyState = 'complete',
+    form = true, shadowSubmit = false, presses = null, handoff = ''} = {}) {
+    const clock = fakeClock();
+    const state = {readyState, codeValue, captcha:false, handoff};
+    const sent = [], submits = [], store = new Map();
+    if (presses !== null) store.set('wlibDlPresses', String(presses));
+    const formElement = {isConnected:true};
+    // A form field named "submit" hides the form's own submit method.
+    if (shadowSubmit) formElement.submit = {name:'submit', value:''};
+    const button = {isConnected:true, form:form ? formElement : null, click() { throw new Error('the script must not press Continue'); }};
+    const page = {getAttribute:name => name === 'data-code' ? code : name === 'data-wait' ? wait : null};
+    const codeInput = {get value() { return state.codeValue; }};
+    const document = {
+        get readyState() { return state.readyState; },
+        querySelector(selector) {
+            if (selector === '[data-xf-init~="f95dl-go"][data-url]') return state.handoff ? {getAttribute:() => state.handoff} : null;
+            if (selector === '[data-xf-init~="f95dl-page"]') return page;
+            if (selector === '.js-f95dlCode') return codeInput;
+            if (selector === '.js-f95dlContinue') return button;
+            if (selector.startsWith('iframe[')) return state.captcha ? {} : null;
+            return null;
+        },
+    };
+    class HTMLFormElement {}
+    HTMLFormElement.prototype.submit = function () { submits.push({form:this, at:clock.now()}); };
+    class Observer {observe() {}}
+    vm.runInNewContext(source('dl-resolve.js'), {
+        document, URL, location:{href:'https://f95zone.to/dl/1/?x'}, MutationObserver:Observer, HTMLFormElement,
+        performance:{now:clock.now}, setTimeout:clock.setTimeout, clearTimeout:clock.clear,
+        setInterval:clock.setInterval, clearInterval:clock.clear,
+        sessionStorage:{getItem:key => store.get(key) ?? null, setItem:(key, value) => { store.set(key, value); }},
+        chrome:{runtime:{sendMessage:async message => {
+            sent.push({...message, at:clock.now()});
+            return message.type === 'dl-owned?' ? {owned, host:'mega'} : {};
+        }}},
+    });
+    await flush(); await flush();
+    const needsUserAt = () => sent.find(message => message.type === 'dl-progress' && message.stage === 'needs_user')?.at;
+    return {clock, state, sent, submits, store, formElement, needsUserAt};
+}
+
+test('content script acts only on owned tabs and reports valid handoff', async () => {
+    const unowned = await runResolve({owned:false});
+    await unowned.clock.advance(0);
+    assert.equal(unowned.submits.length, 0);
+    const owned = await runResolve();
+    await owned.clock.advance(0);
+    assert.equal(owned.submits.length, 1);
+    const result = await runResolve({handoff:'https://mega.nz/file/id#key'});
+    assert.equal(result.sent.find(m => m.type === 'dl-result').url, 'https://mega.nz/file/id#key');
+    assert.equal((await runResolve({handoff:'https://f95zone.to/threads/1/'})).sent.find(m => m.type === 'dl-result').ok, false);
+});
+
+test('captcha requests user intervention in an owned tab', async () => {
+    const run = await runResolve({codeValue:''});
+    run.state.captcha = true;
+    await run.clock.advance(250);
+    assert.equal(run.needsUserAt(), 250);
+});
+
+test('a third F95 form send in the same tab goes to the user instead', async () => {
+    const third = await runResolve({presses:2});
+    await third.clock.advance(20000);
+    assert.equal(third.submits.length, 0);
+    assert.equal(third.needsUserAt(), 0);
+    const second = await runResolve({presses:1});
+    await second.clock.advance(0);
+    assert.equal(second.submits.length, 1);
+    assert.equal(second.store.get('wlibDlPresses'), '2', 'each send counts once');
+});
+
+test('the F95 form is sent with the native submit even when a field named submit hides it', async () => {
+    const run = await runResolve({shadowSubmit:true});
+    await run.clock.advance(20000);
+    assert.equal(run.submits.length, 1);
+    assert.equal(run.submits[0].form, run.formElement);
+});
+
+test('a page without the form sends nothing and goes to the user', async () => {
+    const run = await runResolve({form:false});
+    await run.clock.advance(0);
+    assert.equal(run.submits.length, 0);
+    assert.equal(run.needsUserAt(), 0);
+});
+
+test('the F95 form waits for the page to load, for its check code and for its data-wait', async () => {
+    const loading = await runResolve({readyState:'interactive'});
+    await loading.clock.advance(20000);
+    assert.equal(loading.submits.length, 0, 'no send before the page has loaded');
+
+    const run = await runResolve({wait:'5', codeValue:''});
+    await run.clock.advance(1750);
+    assert.equal(run.submits.length, 0, 'no send while the check code is empty');
+    run.state.codeValue = 'filled';
+    await run.clock.advance(5599);
+    assert.equal(run.submits.length, 0, 'no send before data-wait + 300 ms + our 300 ms');
+    await run.clock.advance(20000);
+    assert.deepEqual(run.submits.map(submit => submit.at), [5600]);
+
+    // A late code moves the send later: the code comes 2.1 s after the page script starts.
+    const late = await runResolve({wait:'5', codeValue:''});
+    await late.clock.advance(3000);
+    late.state.codeValue = 'filled';
+    await late.clock.advance(20000);
+    assert.deepEqual(late.submits.map(submit => submit.at), [3250 - 2100 + 5600]);
+});
+
+test('a page without data-wait is sent as soon as it has loaded and has its code', async () => {
+    for (const wait of [null, '0', '-3', 'soon']) {
+        const run = await runResolve({wait});
+        await run.clock.advance(20000);
+        assert.deepEqual(run.submits.map(submit => submit.at), [0], `data-wait=${wait}`);
+    }
+    const run = await runResolve({codeValue:''});
+    await run.clock.advance(1000);
+    run.state.codeValue = 'filled';
+    await run.clock.advance(20000);
+    assert.deepEqual(run.submits.map(submit => submit.at), [1250]);
+});
+
+test('a captcha or a hand-off before the send time stops the send', async () => {
+    const captcha = await runResolve({wait:'5'});
+    await captcha.clock.advance(3000);
+    captcha.state.captcha = true;
+    await captcha.clock.advance(20000);
+    assert.equal(captcha.submits.length, 0);
+    assert.equal(captcha.needsUserAt(), 3250, 'the next poll sees the captcha');
+
+    const handoff = await runResolve({wait:'5'});
+    await handoff.clock.advance(3000);
+    handoff.state.handoff = 'https://mega.nz/file/id#key';
+    await handoff.clock.advance(20000);
+    assert.equal(handoff.submits.length, 0);
+    assert.equal(handoff.sent.find(m => m.type === 'dl-result').url, 'https://mega.nz/file/id#key');
+    assert.equal(handoff.needsUserAt(), undefined);
+});
+
+test('the needs-user deadline counts from the end of the page wait and a send does not stop it', async () => {
+    const noCode = await runResolve({wait:'5', codeValue:''});
+    await noCode.clock.advance(15299);
+    assert.equal(noCode.needsUserAt(), undefined, 'not at 10 s');
+    await noCode.clock.advance(30000);
+    assert.equal(noCode.needsUserAt(), 15300);
+    assert.equal(noCode.submits.length, 0);
+
+    const stays = await runResolve({wait:'5'});
+    await stays.clock.advance(30000);
+    assert.deepEqual(stays.submits.map(submit => submit.at), [5600]);
+    assert.equal(stays.needsUserAt(), 15300);
+
+    const long = await runResolve({wait:'8'});
+    await long.clock.advance(18299);
+    assert.deepEqual(long.submits.map(submit => submit.at), [8600]);
+    assert.equal(long.needsUserAt(), undefined);
+    await long.clock.advance(30000);
+    assert.equal(long.needsUserAt(), 18300);
+
+    const noWait = await runResolve();
+    await noWait.clock.advance(30000);
+    assert.equal(noWait.submits.length, 1);
+    assert.equal(noWait.needsUserAt(), 10000);
+
+    const handedOff = await runResolve({wait:'5'});
+    await handedOff.clock.advance(7000);
+    handedOff.state.handoff = 'https://mega.nz/file/id#key';
+    await handedOff.clock.advance(60000);
+    assert.equal(handedOff.submits.length, 1);
+    assert.equal(handedOff.needsUserAt(), undefined);
+});
+
 test('resolver rejects other URLs, owns only its tab, and closes once', async () => {
     const messages = [], removed = [], created = [], listeners = [];
     const chrome = {
@@ -33,29 +231,6 @@ test('resolver rejects other URLs, owns only its tab, and closes once', async ()
     assert.equal(messages.at(-1).url,'https://mega.nz/file/a#key');
 });
 
-test('content script acts only on owned tabs and reports valid handoff', async () => {
-    async function run(owned, handoff) {
-        const sent = []; let clicks = 0, observer;
-        const button = {disabled:false,click(){clicks++;}};
-        const document = {readyState:'complete',querySelector(selector){
-            if (selector.startsWith('[data-xf-init')) return handoff ? {getAttribute:()=>handoff} : null;
-            if (selector === '.js-f95dlContinue') return button;
-            return null;
-        }};
-        class Observer {constructor(cb){observer=cb;} observe(){}}
-        const context = {document,location:{href:'https://f95zone.to/dl/1/?x'},URL,MutationObserver:Observer,
-            setTimeout:()=>0,setInterval:()=>0,clearInterval(){},chrome:{runtime:{sendMessage:async message=>{sent.push(message);return message.type==='dl-owned?' ? {owned,host:'mega'} : {};}}}};
-        vm.runInNewContext(source('dl-resolve.js'),context);
-        await flush(); await flush();
-        if (observer) observer();
-        return {sent,clicks};
-    }
-    assert.equal((await run(false,'')).clicks,0);
-    assert.equal((await run(true,'')).clicks,1);
-    const result = await run(true,'https://mega.nz/file/id#key');
-    assert.equal(result.sent.find(m=>m.type==='dl-result').url,'https://mega.nz/file/id#key');
-    assert.equal((await run(true,'https://f95zone.to/threads/1/')).sent.find(m=>m.type==='dl-result').ok,false);
-});
 
 test('manifest keeps existing required permissions and registers resolver at document start', () => {
     const manifest = JSON.parse(source('manifest.json'));
@@ -64,15 +239,6 @@ test('manifest keeps existing required permissions and registers resolver at doc
     assert.ok(manifest.content_scripts.some(script=>script.matches.includes('https://f95zone.to/dl/*') && script.run_at==='document_start'));
 });
 
-test('captcha requests user intervention in an owned tab', async () => {
-    const sent = [];
-    const document = {readyState:'complete',querySelector(selector){return selector.startsWith('iframe[') ? {} : null;}};
-    class Observer {observe(){}}
-    vm.runInNewContext(source('dl-resolve.js'),{document,URL,location:{href:'https://f95zone.to/dl/1/?x'},MutationObserver:Observer,setTimeout:()=>0,setInterval:()=>0,clearInterval(){},
-        chrome:{runtime:{sendMessage:async message=>{sent.push(message);return {owned:true};}}}});
-    await flush(); await flush();
-    assert.ok(sent.some(message=>message.type==='dl-progress' && message.stage==='needs_user'));
-});
 
 test('Buzzheavier makes the page download request and reports its redirect', async () => {
     const sent = [], requests = [];
@@ -84,44 +250,6 @@ test('Buzzheavier makes the page download request and reports its redirect', asy
     await flush(); await flush();
     assert.equal(requests[0].options.headers['HX-Request'],'true');
     assert.equal(sent.find(m=>m.type==='dl-result').url,'https://files.buzzheavier.com/game.zip');
-});
-
-test('a third Continue press in the same tab goes to the user instead', async () => {
-    const sent = []; let clicks = 0;
-    const store = new Map([['wlibDlPresses','2']]);
-    const sessionStorage = {getItem:key=>store.get(key) ?? null,setItem:(key,value)=>store.set(key,value)};
-    const button = {disabled:false,click(){clicks++;}};
-    const document = {readyState:'complete',querySelector:selector=>selector === '.js-f95dlContinue' ? button : null};
-    class Observer {observe(){}}
-    vm.runInNewContext(source('dl-resolve.js'),{document,sessionStorage,URL,location:{href:'https://f95zone.to/dl/1/?x'},MutationObserver:Observer,setTimeout:()=>0,setInterval:()=>0,clearInterval(){},
-        chrome:{runtime:{sendMessage:async message=>{sent.push(message);return {owned:true};}}}});
-    await flush(); await flush();
-    assert.equal(clicks,0);
-    assert.ok(sent.some(message=>message.type==='dl-progress' && message.stage==='needs_user'));
-});
-
-
-test('Continue waits for the page to load and for F95 to fill its check code', async () => {
-    async function run(readyState, codeValue) {
-        let clicks = 0;
-        const button = {disabled:false,click(){clicks++;}};
-        const page = {getAttribute:name=>name === 'data-code' ? 'cFAKE' : null};
-        const code = {value:codeValue};
-        const document = {readyState,querySelector(selector){
-            if (selector === '.js-f95dlContinue') return button;
-            if (selector.startsWith('[data-xf-init~="f95dl-page"]')) return page;
-            if (selector === '.js-f95dlCode') return code;
-            return null;
-        }};
-        class Observer {observe(){}}
-        vm.runInNewContext(source('dl-resolve.js'),{document,URL,location:{href:'https://f95zone.to/dl/1/?x'},MutationObserver:Observer,
-            setTimeout:()=>0,setInterval:()=>0,clearInterval(){},chrome:{runtime:{sendMessage:async()=>({owned:true})}}});
-        await flush(); await flush();
-        return clicks;
-    }
-    assert.equal(await run('interactive','filled'),0);
-    assert.equal(await run('complete',''),0);
-    assert.equal(await run('complete','filled'),1);
 });
 
 test('a tab that loaded the requested URL is claimed even if the window reported another tab', async () => {

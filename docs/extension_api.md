@@ -278,6 +278,23 @@ closes such a copy, including for 10 seconds after a successful F95 resolve, but
 only when the browser created that tab while the resolve was opening or running.
 A tab the user opens or navigates after that stays open.
 
+On an F95 `/dl/` page, `dl-resolve.js` acts only in the tab the background
+claimed. The window stays minimized. The script does not compute the check code
+or change any form field. It waits until the page has loaded and, when the page
+carries `data-code`, until F95's own script has put the code in `.js-f95dlCode`.
+When `data-wait` is a positive number, it also waits until `data-wait` seconds
+plus 300 ms (the page's own margin) plus 300 ms (its own margin) have passed,
+counted from a time that is never before the page script started. Then it sends
+F95's form once with the native `HTMLFormElement.prototype.submit`, the same
+call as the page's automatic send. That call fires no `submit` event, so the
+page's visible-tab (`data-front`) and real-click (`data-real`) checks do not
+refuse it in the hidden tab. A page without the form, a third check page in the
+same tab, or a captcha, challenge or sign-in page goes to the user as
+`needs_user`. A send does not count as progress: if the page is still there
+with no hand-off 10 seconds after its wait ends (10 seconds after the page was
+ready when the page has no wait), the window comes up as `needs_user`, even
+after a send.
+
 The LewdCorner downloads switch requests the optional `webRequest` permission and
 is available while LewdCorner site access is enabled. The extension reports
 `can_resolve_lc` in `hello` and `status` when it holds both permissions. LC resolves
