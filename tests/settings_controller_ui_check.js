@@ -8,7 +8,7 @@ async page => {
     await page.goto(new URL('/#/settings',url).toString()); await page.reload();
     await page.locator('#settings-proton-path').waitFor();
     const dispatch = async action => page.evaluate(async action => {
-      const url = performance.getEntriesByType('resource').map(x => x.name).find(x => /\/src\/utils\/controllerActions\.ts/.test(x));
+      const url = '/src/utils/controllerActions.ts'; // by URL: the resource timing buffer can be full in Vite dev
       (await import(url)).dispatchController(action, () => {});
     },action);
     await page.locator('#library input[type="checkbox"]').first().focus();

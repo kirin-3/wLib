@@ -9,7 +9,7 @@ async page => {
     const cards = page.locator('[data-game-id]'); await cards.first().waitFor();
     await page.evaluate(() => { window.__controllerPlay = 0; window.pywebview = {api:{launch_game: async () => { window.__controllerPlay++; return {success:true}; }}}; });
     const dispatch = async action => page.evaluate(async action => {
-      const url = performance.getEntriesByType('resource').map(x => x.name).find(x => /\/src\/utils\/controllerActions\.ts/.test(x));
+      const url = '/src/utils/controllerActions.ts'; // by URL: the resource timing buffer can be full in Vite dev
       const module = await import(url);
       module.dispatchController({type: action}, () => { window.__backCalled = true; });
     },action);
@@ -30,9 +30,9 @@ async page => {
     await cards.first().focus(); await dispatch('back');
     if (await bar.count() || await page.evaluate(() => !!window.__backCalled)) throw Error('Back did not clear selection first');
     await page.evaluate(async () => {
-      const resources = performance.getEntriesByType('resource').map(x => x.name);
-      const modality = await import(resources.find(x => /\/src\/utils\/inputModality\.ts/.test(x)));
-      const toast = await import(resources.find(x => /\/src\/utils\/toast\.ts/.test(x)));
+      // Import by URL: the resource timing buffer can be full in Vite dev mode.
+      const modality = await import('/src/utils/inputModality.ts');
+      const toast = await import('/src/utils/toast.ts');
       modality.setInputModality('controller');
       toast.notifyUndo('Controller undo fixture', async () => {});
     });

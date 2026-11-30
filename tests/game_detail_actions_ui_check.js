@@ -21,7 +21,7 @@ async page => {
   check(await dialog.isVisible() && await more.getAttribute('aria-expanded') === 'false', 'Escape must close only the menu');
   await more.click();
   await page.evaluate(async () => {
-    const url = performance.getEntriesByType('resource').map(x => x.name).find(x => /\/src\/utils\/controllerActions\.ts/.test(x));
+    const url = '/src/utils/controllerActions.ts'; // by URL: the resource timing buffer can be full in Vite dev
     (await import(url)).dispatchController({type:'back'}, () => { window.__backCalled = true; });
   });
   check(await dialog.isVisible() && await more.getAttribute('aria-expanded') === 'false' && !await page.evaluate(() => window.__backCalled), 'Controller Back must close only the menu');
