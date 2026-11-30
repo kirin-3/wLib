@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
-  - name: 💬 Discussions
-    url: https://github.com/kirin-3/wLib/discussions
-    about: Ask questions or share ideas in GitHub Discussions
+  - name: 🛠️ Troubleshooting
+    url: https://github.com/kirin-3/wLib/wiki/Troubleshooting
+    about: Fixes for common problems with wLib, the browser extension and games
+  - name: 📖 Wiki
+    url: https://github.com/kirin-3/wLib/wiki
+    about: How to install and use wLib

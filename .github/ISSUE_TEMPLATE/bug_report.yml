@@ -1,94 +1,142 @@
-name: 🐛 Bug Report
-description: Report a bug or unexpected behavior
+name: 🐛 Bug report
+description: Report a bug or something that does not work as expected
 title: "[Bug]: "
 labels: ["bug"]
 body:
   - type: markdown
     attributes:
       value: |
-        Thanks for taking the time to report a bug! Please fill out the sections below to help us understand and fix the issue.
+        Thanks for the report. Before you start:
+        - Update to the [latest release](https://github.com/kirin-3/wLib/releases). The bug may be fixed already.
+        - Look at the [Troubleshooting](https://github.com/kirin-3/wLib/wiki/Troubleshooting) page.
+        - Search the [open issues](https://github.com/kirin-3/wLib/issues) for the same problem.
 
   - type: textarea
     id: description
     attributes:
-      label: Description
-      description: A clear description of the bug.
-      placeholder: What happened?
+      label: What happened?
+      description: Tell us what went wrong. Include the full text of any error message.
     validations:
       required: true
 
   - type: textarea
     id: steps
     attributes:
-      label: Steps to Reproduce
-      description: How can we reproduce the issue?
+      label: Steps to reproduce
+      description: The steps that cause the bug. Name the page, tab or button you used.
       placeholder: |
-        1. Open wLib
-        2. Go to '...'
-        3. Click on '...'
-        4. See error
+        1. Open the game's details page
+        2. Go to the Launch tab
+        3. Click Play
+        4. See the error
     validations:
       required: true
 
   - type: textarea
     id: expected
     attributes:
-      label: Expected Behavior
-      description: What did you expect to happen?
+      label: What did you expect?
     validations:
       required: true
 
-  - type: textarea
-    id: actual
+  - type: dropdown
+    id: area
     attributes:
-      label: Actual Behavior
-      description: What actually happened?
+      label: Area
+      description: Which part of wLib has the bug?
+      options:
+        - Library and game details
+        - Discover and catalog
+        - Update checks
+        - Downloads, torrents and archive installs
+        - Launching games (native, Wine, Proton, sandbox)
+        - Saves, mods and game tools
+        - Storage
+        - Controller, TV mode, Steam and Steam Deck
+        - Sync, backup and import
+        - Browser extension
+        - Settings and interface
+        - App start, window or crash
+        - Other
     validations:
       required: true
-
-  - type: input
-    id: distro
-    attributes:
-      label: Linux Distribution
-      description: Your distro and version
-      placeholder: "e.g., Ubuntu 24.04, Arch Linux, Fedora 40"
-    validations:
-      required: true
-
-  - type: input
-    id: wine-version
-    attributes:
-      label: Wine / Proton Version
-      description: If the issue is game-launch related
-      placeholder: "e.g., Wine 9.0, Proton-GE 9-7"
-
-  - type: input
-    id: python-version
-    attributes:
-      label: Python Version
-      description: Output of `python3 --version`
-      placeholder: "e.g., Python 3.12.3"
 
   - type: dropdown
     id: install-method
     attributes:
-      label: Installation Method
+      label: How did you install wLib?
       options:
+        - Windows .msi installer
+        - Windows portable .zip
         - AppImage
+        - Flatpak
+        - .deb package
+        - .rpm package
+        - AUR (wlib-bin)
+        - Nix flake
         - tar.gz archive
-        - Running from source (git clone)
+        - From source (git clone)
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: wLib version
+      description: Shown on the Diagnostics page.
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      description: The Windows version, or your Linux distro and X11 or Wayland.
+      placeholder: "e.g. Windows 11 24H2, Fedora 43 (Wayland), SteamOS Gaming Mode"
     validations:
       required: true
 
   - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics report
+      description: |
+        Go to **Settings**, click **Open diagnostics**, then click **Copy report** and paste it here.
+        The report has no game names, and wLib replaces your home folder path in it.
+      render: text
+    validations:
+      required: true
+
+  - type: textarea
+    id: game
+    attributes:
+      label: Game details (if the bug is about a game)
+      description: |
+        The game engine (Ren'Py, RPG Maker MV, Unity, ...) and the runner (native, Wine, Proton and its version).
+        A link to the F95Zone or LewdCorner thread helps.
+      placeholder: "e.g. RPG Maker MZ, Proton-GE 10-15, sandbox on"
+
+  - type: input
+    id: extension
+    attributes:
+      label: Browser and extension version (if the bug is about the extension)
+      description: Find the extension version on your browser's extensions page (`about:addons` or `chrome://extensions`).
+      placeholder: "e.g. Firefox 146, extension 1.2.17"
+
+  - type: textarea
     id: logs
     attributes:
-      label: Logs / Error Output
-      description: Any relevant terminal output or logs (enable Debug Logging in Settings if needed)
-      render: shell
+      label: Logs
+      description: |
+        Click **Open log folder** on the Diagnostics page and paste the lines around the error from `wlib.log`.
+        For a game that does not start, turn on **Enable Debug Logging** in Settings and paste the launch log that wLib saves next to the game's executable.
+        For a blank window or a crash at start on Linux, add `renderer-diagnostics.log` from the data folder.
+        Remove personal data before you paste.
+      render: text
 
   - type: textarea
     id: screenshots
     attributes:
-      label: Screenshots
-      description: If applicable, add screenshots to help explain the problem.
+      label: Screenshots or video
+      description: Drag files here if they help to show the bug.
