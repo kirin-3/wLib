@@ -2,26 +2,93 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dismissToast, errorReason, notify, toasts } from "./toast.ts";
+import { dismissToast, errorReason, notify, setToastHeld, toasts } from "./toast.ts";
 
-test("action toasts keep their action until dismissed", () => {
+test("action toasts close after 8 s while error action toasts stay", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
   const before = toasts.length;
   let ran = false;
-  notify("Eternum 0.8 is waiting in Downloads.", "info", "Update ready", {
+  const actionId = notify("Eternum 0.8 is waiting in Downloads.", "info", "Update ready", {
     label: "Install update",
     run: () => {
       ran = true;
     },
   });
-  const toast = toasts[toasts.length - 1];
-  assert.equal(toasts.length, before + 1);
-  assert.equal(toast?.action?.label, "Install update");
-  toast?.action?.run();
+  const successActionId = notify("Added to Downloads.", "success", "", {
+    label: "Open Downloads",
+    run: () => {},
+  });
+  const errorActionId = notify("Sync failed.", "error", "Library sync", {
+    label: "Open Sync",
+    run: () => {},
+  });
+  const actionToast = toasts.find((item) => item.id === actionId);
+  assert.equal(toasts.length, before + 3);
+  assert.equal(actionToast?.action?.label, "Install update");
+  actionToast?.action?.run();
   assert.equal(ran, true);
-  // Plain toasts carry no action.
-  notify("Plain message.", "info");
-  assert.equal(toasts[toasts.length - 1]?.action, undefined);
-  if (toast) dismissToast(toast.id);
+  // Plain toasts carry no action and close after 5 s.
+  const plainId = notify("Plain message.", "info");
+  assert.equal(toasts.find((item) => item.id === plainId)?.action, undefined);
+  context.mock.timers.tick(5000);
+  assert.ok(!toasts.some((item) => item.id === plainId));
+  assert.ok(toasts.some((item) => item.id === actionId));
+  assert.ok(toasts.some((item) => item.id === successActionId));
+  context.mock.timers.tick(2999);
+  assert.ok(toasts.some((item) => item.id === actionId));
+  assert.ok(toasts.some((item) => item.id === successActionId));
+  context.mock.timers.tick(1);
+  assert.ok(!toasts.some((item) => item.id === actionId));
+  assert.ok(!toasts.some((item) => item.id === successActionId));
+  // Error toast with an action stays until dismissed.
+  context.mock.timers.tick(30000);
+  assert.ok(toasts.some((item) => item.id === errorActionId));
+  dismissToast(errorActionId);
+  assert.equal(toasts.length, before);
+});
+
+test("a plain toast pauses while held and closes 5 s after release", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const id = notify("Saved.", "info");
+  context.mock.timers.tick(3000);
+  setToastHeld(id, true);
+  context.mock.timers.tick(10000);
+  assert.ok(toasts.some((item) => item.id === id));
+  setToastHeld(id, false);
+  context.mock.timers.tick(4999);
+  assert.ok(toasts.some((item) => item.id === id));
+  context.mock.timers.tick(1);
+  assert.ok(!toasts.some((item) => item.id === id));
+});
+
+test("an action toast held for 20 s closes 8 s after release", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const id = notify("Update ready.", "info", "Download ready", {
+    label: "Install update",
+    run: () => {},
+  });
+  setToastHeld(id, true);
+  context.mock.timers.tick(20000);
+  assert.ok(toasts.some((item) => item.id === id));
+  setToastHeld(id, false);
+  context.mock.timers.tick(7999);
+  assert.ok(toasts.some((item) => item.id === id));
+  context.mock.timers.tick(1);
+  assert.ok(!toasts.some((item) => item.id === id));
+});
+
+test("a held error toast still stays after release", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const id = notify("Sync failed.", "error", "Library sync", {
+    label: "Open Sync",
+    run: () => {},
+  });
+  setToastHeld(id, true);
+  context.mock.timers.tick(10000);
+  setToastHeld(id, false);
+  context.mock.timers.tick(30000);
+  assert.ok(toasts.some((item) => item.id === id));
+  dismissToast(id);
 });
 
 test("dismissToast removes only the matching toast", () => {
@@ -36,16 +103,16 @@ test("dismissToast removes only the matching toast", () => {
 });
 
 test("undo expiry pauses while held and restarts on release", async (context) => {
-  const { notifyUndo, setUndoHeld } = await import("./toast.ts");
+  const { notifyUndo } = await import("./toast.ts");
   context.mock.timers.enable({ apis: ["setTimeout"] });
   let expired = 0;
   notifyUndo("Changed", async () => {}, { onExpire: () => { expired++; } });
   const toast = toasts[toasts.length - 1]!;
   context.mock.timers.tick(7000);
-  setUndoHeld(toast.id, true);
+  setToastHeld(toast.id, true);
   context.mock.timers.tick(10000);
   assert.ok(toasts.some((item) => item.id === toast.id));
-  setUndoHeld(toast.id, false);
+  setToastHeld(toast.id, false);
   context.mock.timers.tick(7999);
   assert.equal(expired, 0);
   context.mock.timers.tick(1);

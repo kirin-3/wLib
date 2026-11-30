@@ -46,7 +46,7 @@ import { confirmAction } from "./utils/confirm";
 import { trackSyncProblem } from "./utils/syncProblem";
 import { gamesStore } from "./composables/useGamesStore";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
-import { dismissToast, notify, notifyUndo, runNewestUndo, runUndo, setUndoHeld, toasts } from "./utils/toast";
+import { dismissToast, notify, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
 import { isPendingRemoval } from "./utils/pendingRemovals";
 import { hasAvailableUpdate } from "./utils/libraryGames";
 import { changedInfoOfFinishedRefresh, shouldScanDownloadsAfterCheck } from "./utils/updateCheck";
@@ -262,6 +262,15 @@ let lastDownloadScan = 0;
 const shownOfferKeys = new Set<string>();
 const offerToastByKey = new Map<string, number>();
 
+// Drop tracked offer toast ids when a toast closes on its own (timeout); only
+// the explicit close button calls api.dismissDownloadOffer().
+watch(() => toasts.map((toast) => toast.id), (ids) => {
+  const active = new Set(ids);
+  for (const [key, id] of offerToastByKey) {
+    if (!active.has(id)) offerToastByKey.delete(key);
+  }
+});
+
 const dismissOfferToast = (toastId: number) => {
   for (const [key, id] of offerToastByKey) {
     if (id === toastId) {
@@ -400,7 +409,7 @@ const pollLibraryUpdates = async () => {
 
 const releaseToastPointer = (id: number, event: MouseEvent) => {
   const element = event.currentTarget as HTMLElement;
-  setUndoHeld(id, element.contains(document.activeElement));
+  setToastHeld(id, element.contains(document.activeElement));
 };
 
 // Ctrl+N opens Add Game from any view; LibraryView handles ?action=add.
@@ -938,10 +947,10 @@ onUnmounted(() => {
           :role="toast.type === 'error' ? 'alert' : 'status'"
           class="toast flex items-start gap-3 rounded-xl px-4 py-3 shadow-2xl backdrop-blur-sm"
           :class="`toast--${toast.type}`"
-          @mouseenter="setUndoHeld(toast.id, true)"
+          @mouseenter="setToastHeld(toast.id, true)"
           @mouseleave="releaseToastPointer(toast.id, $event)"
-          @focusin="setUndoHeld(toast.id, true)"
-          @focusout="setUndoHeld(toast.id, ($event.currentTarget as HTMLElement).matches(':hover') || ($event.currentTarget as HTMLElement).contains(($event as FocusEvent).relatedTarget as Node | null))"
+          @focusin="setToastHeld(toast.id, true)"
+          @focusout="setToastHeld(toast.id, ($event.currentTarget as HTMLElement).matches(':hover') || ($event.currentTarget as HTMLElement).contains(($event as FocusEvent).relatedTarget as Node | null))"
         >
           <div class="min-w-0 flex-1">
             <p v-if="toast.title" class="text-sm font-semibold">{{ toast.title }}</p>

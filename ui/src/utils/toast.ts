@@ -16,38 +16,42 @@ export interface Toast {
   action?: ToastAction | undefined;
   undo?: (() => Promise<void>) | undefined;
   onExpire?: (() => void | Promise<void>) | undefined;
+  timeoutMs?: number | undefined;
   held?: boolean | undefined;
 }
 
 export const toasts = reactive<Toast[]>([]);
 let nextToastId = 1;
 
-const undoTimers = new Map<number, ReturnType<typeof setTimeout>>();
-const clearUndoTimer = (id: number) => {
-  const timer = undoTimers.get(id);
+const PLAIN_TOAST_MS = 5000;
+const ACTION_TOAST_MS = 8000;
+
+const toastTimers = new Map<number, ReturnType<typeof setTimeout>>();
+const clearToastTimer = (id: number) => {
+  const timer = toastTimers.get(id);
   if (timer !== undefined) clearTimeout(timer);
-  undoTimers.delete(id);
+  toastTimers.delete(id);
 };
 
 export const dismissToast = (id: number): void => {
   const index = toasts.findIndex((toast) => toast.id === id);
   if (index === -1) return;
   const [toast] = toasts.splice(index, 1);
-  clearUndoTimer(id);
+  clearToastTimer(id);
   if (toast?.onExpire) void toast.onExpire();
 };
 
-const startUndoTimer = (id: number): void => {
-  clearUndoTimer(id);
-  undoTimers.set(id, setTimeout(() => dismissToast(id), 8000));
+const startToastTimer = (id: number, durationMs: number): void => {
+  clearToastTimer(id);
+  toastTimers.set(id, setTimeout(() => dismissToast(id), durationMs));
 };
 
-export const setUndoHeld = (id: number, held: boolean): void => {
-  const toast = toasts.find((item) => item.id === id && item.undo);
-  if (!toast || toast.held === held) return;
+export const setToastHeld = (id: number, held: boolean): void => {
+  const toast = toasts.find((item) => item.id === id);
+  if (!toast || toast.timeoutMs === undefined || Boolean(toast.held) === held) return;
   toast.held = held;
-  if (held) clearUndoTimer(id);
-  else startUndoTimer(id);
+  if (held) clearToastTimer(id);
+  else startToastTimer(id, toast.timeoutMs);
 };
 
 export const notifyUndo = (
@@ -56,15 +60,24 @@ export const notifyUndo = (
   options: { onExpire?: () => void | Promise<void> } = {},
 ): void => {
   const id = nextToastId++;
-  toasts.push({ id, type: "success", title: "", message, undo, onExpire: options.onExpire, held: false });
-  startUndoTimer(id);
+  toasts.push({
+    id,
+    type: "success",
+    title: "",
+    message,
+    undo,
+    onExpire: options.onExpire,
+    timeoutMs: ACTION_TOAST_MS,
+    held: false,
+  });
+  startToastTimer(id, ACTION_TOAST_MS);
 };
 
 export const runUndo = async (id: number): Promise<void> => {
   const index = toasts.findIndex((toast) => toast.id === id && toast.undo);
   if (index === -1) return;
   const [toast] = toasts.splice(index, 1);
-  clearUndoTimer(id);
+  clearToastTimer(id);
   try { await toast?.undo?.(); }
   catch (error) { notifyError(`Could not undo: ${String(error)}`); }
 };
@@ -74,11 +87,13 @@ export const runNewestUndo = async (): Promise<void> => {
   if (toast) await runUndo(toast.id);
 };
 
-// Errors and action toasts stay until dismissed so their text can be read
-// and their action can be taken. Plain info/success toasts auto-dismiss.
+// Error toasts stay until dismissed so their text can be read and any action
+// can be taken. Plain info/success toasts auto-dismiss after 5 s; info/success
+// toasts with an action auto-dismiss after 8 s. Any timed toast pauses while
+// held (hover or focus) and restarts its full countdown on release.
 // A toast with the same type, title and text as an open non-Undo toast
-// replaces it, so a repeated message shows once with a new timer. The old
-// toast's timer later finds nothing to dismiss.
+// replaces it, clearing the old timer so a repeated message shows once with
+// a fresh countdown.
 export const notify = (
   message: string,
   type: ToastType = "info",
@@ -87,10 +102,14 @@ export const notify = (
 ): number => {
   const duplicate = toasts.findIndex((toast) =>
     !toast.undo && toast.type === type && toast.title === title && toast.message === message);
-  if (duplicate !== -1) toasts.splice(duplicate, 1);
+  if (duplicate !== -1) {
+    const [replaced] = toasts.splice(duplicate, 1);
+    if (replaced) clearToastTimer(replaced.id);
+  }
   const id = nextToastId++;
-  toasts.push({ id, type, title, message, action });
-  if (type !== "error" && !action) setTimeout(() => dismissToast(id), 5000);
+  const timeoutMs = type === "error" ? undefined : action ? ACTION_TOAST_MS : PLAIN_TOAST_MS;
+  toasts.push({ id, type, title, message, action, timeoutMs, held: false });
+  if (timeoutMs !== undefined) startToastTimer(id, timeoutMs);
   return id;
 };
 
