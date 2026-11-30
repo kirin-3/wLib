@@ -24,7 +24,8 @@ import zipfile
 import zlib
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
-from typing import Self, cast, override
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Self, cast, override
 
 from core.archive_formats import ARCHIVE_SUFFIXES, TAR_COMPRESSION_MODULES
 from core.archive_formats import archive_family as _archive_family
@@ -52,6 +53,9 @@ from core.host_platform import (
     no_console_window,
 )
 from core.versions import compare_versions, has_update
+
+if TYPE_CHECKING:
+    from core.downloads.queue import QueueJob
 
 _WINDOWS_RESERVED_NAMES = {
     "CON",
@@ -4346,32 +4350,103 @@ def _same_set(candidate: str, part_name: str) -> bool:
     return False
 
 
-def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]:
-    """Scan the Downloads folder for archives matching pending updates."""
-    import time as _time
+@dataclass(frozen=True)
+class DownloadArchive:
+    name: str
+    path: str
+    size: int
+    mtime: float
+    incomplete_parts: bool = False
 
-    from core.database import get_all_games, get_setting
-    from core.game_scan import guess_title_and_version
+    @property
+    def key(self) -> str:
+        return _dismissal_key(self.path, self.size, self.mtime)
 
+
+@dataclass(frozen=True)
+class DownloadFolderReading:
+    enabled: bool
+    now: float
+    archives: tuple[DownloadArchive, ...] = ()
+    in_progress: frozenset[str] = frozenset()
+
+
+def read_download_archive(path: str) -> DownloadArchive | None:
+    """Read the identity of a regular file without following symlinks."""
+    try:
+        info = os.lstat(path)
+    except OSError:
+        return None
+    if not stat.S_ISREG(info.st_mode):
+        return None
+    return DownloadArchive(os.path.basename(path), path, info.st_size, info.st_mtime)
+
+
+def read_download_folder(*, now: float | None = None) -> DownloadFolderReading:
+    """Read the browser download folder once for both archive matchers."""
+    from core.database import get_setting
+
+    current = time.time() if now is None else now
     try:
         enabled = (get_setting("download_detection_enabled") or "true") == "true"
     except OSError:
         enabled = True
     if not enabled:
-        return []
+        return DownloadFolderReading(False, current)
     try:
         folder = (get_setting("downloads_folder") or "").strip()
+        names = sorted(os.listdir(folder)) if folder else []
     except OSError:
-        return []
-    if not folder or not os.path.isdir(folder):
-        return []
+        return DownloadFolderReading(True, current)
 
-    try:
-        names = os.listdir(folder)
-    except OSError:
+    temporary_suffix = re.compile(r"\.(?:crdownload|part|download|opdownload)$")
+    in_progress = {
+        temporary_suffix.sub("", name.lower())
+        for name in names
+        if temporary_suffix.search(name.lower())
+    }
+    archives: list[DownloadArchive] = []
+    for name in names:
+        lower = name.lower()
+        if not (archive_suffix(lower) or _SPLIT_RE.match(lower)):
+            continue
+        path = os.path.join(folder, name)
+        volumes = volume_set(path, siblings=names)
+        if volumes is not None and (
+            os.path.normcase(volumes.first) != os.path.normcase(os.path.abspath(path))
+            or not volumes.complete
+            or not _volume_set_finished(volumes, in_progress, current)
+        ):
+            continue
+        try:
+            info = os.lstat(path)
+        except OSError:
+            continue
+        if stat.S_ISREG(info.st_mode) and current - info.st_mtime >= 15:
+            archives.append(
+                DownloadArchive(
+                    name,
+                    path,
+                    info.st_size,
+                    info.st_mtime,
+                    incomplete_parts=volumes is None
+                    and bool(_SPLIT_RE.match(lower) or _RAR_PART_RE.match(lower)),
+                )
+            )
+    return DownloadFolderReading(True, current, tuple(archives), frozenset(in_progress))
+
+
+def match_download_offers(
+    reading: DownloadFolderReading, owned_paths: set[str] | None = None
+) -> list[dict[str, object]]:
+    """Match the scan to installed games with pending updates."""
+    from core.database import get_all_games
+    from core.game_scan import guess_title_and_version
+
+    if not reading.archives:
         return []
     dismissals = set(_load_dismissals())
-    current = now if now is not None else _time.time()
+    owned = {os.path.normcase(os.path.abspath(path)) for path in (owned_paths or ())}
 
     pending: list[dict[str, object]] = []
     try:
@@ -4409,39 +4484,17 @@ def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]
         by_key.setdefault(str(game["key"]), []).append(game)
 
     offers: list[dict[str, object]] = []
-    # Browser downloads in progress, by the name they will finish with.
-    in_progress = {
-        re.sub(r"\.(?:crdownload|part|download|opdownload)$", "", name.lower())
-        for name in names
-        if re.search(r"\.(?:crdownload|part|download|opdownload)$", name.lower())
-    }
-    for name in sorted(names):
-        lower = name.lower()
-        if not (archive_suffix(lower) or _SPLIT_RE.match(lower)):
+    for archive in reading.archives:
+        # Firefox keeps an empty file under the final name while the
+        # `.part` file next to it still downloads.
+        placeholder = archive.size == 0 and archive.name.lower() in reading.in_progress
+        if (
+            archive.key in dismissals
+            or placeholder
+            or os.path.normcase(os.path.abspath(archive.path)) in owned
+        ):
             continue
-        path = os.path.join(folder, name)
-        volumes = volume_set(path)
-        if volumes is not None:
-            # One offer per set, through its first part, once every part is
-            # here and none is still downloading.
-            if os.path.normcase(volumes.first) != os.path.normcase(path):
-                continue
-            if not volumes.complete or not _volume_set_finished(
-                volumes, in_progress, current
-            ):
-                continue
-        try:
-            if not os.path.isfile(path) or os.path.islink(path):
-                continue
-            stat_result = os.stat(path)
-        except OSError:
-            continue
-        if current - stat_result.st_mtime < 15:
-            continue
-        key = _dismissal_key(path, stat_result.st_size, stat_result.st_mtime)
-        if key in dismissals:
-            continue
-        stem = archive_stem(name)
+        stem = archive_stem(archive.name)
         guessed_title, guessed_version = guess_title_and_version(stem)
         squashed = _squash_key(guessed_title)
         if not squashed:
@@ -4462,13 +4515,152 @@ def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]
                     "game_title": game["title"],
                     "installed_version": game["version"],
                     "latest_version": game["latest_version"],
-                    "archive_path": path,
+                    "archive_path": archive.path,
                     "archive_version": guessed_version,
                     "guessed_title": guessed_title,
-                    "key": key,
+                    "key": archive.key,
                 }
             )
     return offers
+
+
+def find_download_offers(*, now: float | None = None) -> list[dict[str, object]]:
+    """Scan the Downloads folder for archives matching pending updates."""
+    return match_download_offers(read_download_folder(now=now))
+
+
+def browser_archive_source(
+    source: Mapping[str, object], archive: DownloadArchive, *, ask: bool = False
+) -> dict[str, object]:
+    """Save the identity of the archive the row found or is asking about."""
+    updated = clear_browser_archive(source)
+    prefix = "asked" if ask else "found"
+    updated.update(
+        {
+            f"{prefix}_path": archive.path,
+            f"{prefix}_size": archive.size,
+            f"{prefix}_mtime": archive.mtime,
+        }
+    )
+    return updated
+
+
+def clear_browser_archive(source: Mapping[str, object]) -> dict[str, object]:
+    return {
+        key: value
+        for key, value in source.items()
+        if not key.startswith(("asked_", "found_")) and key != "expired"
+    }
+
+
+def _browser_title_matches(title: str, name: str) -> bool:
+    from core.game_scan import guess_title_and_version
+
+    stem, _ = guess_title_and_version(archive_stem(name))
+    key = _squash_key(title)
+    if key and key in _squash_key(stem):
+        return True
+    words = set(re.findall(r"[^\W_]+", title.lower()))
+    stem_words = set(re.findall(r"[^\W_]+", stem.lower()))
+    return bool(words) and 4 * len(words & stem_words) >= 3 * len(words)
+
+
+def match_browser_downloads(
+    reading: DownloadFolderReading, rows: Sequence[QueueJob]
+) -> dict[str, dict[str, object]]:
+    """Choose archives from one scan, keeping each path with at most one row."""
+    candidates = [
+        archive
+        for archive in reading.archives
+        if archive.name.lower() not in reading.in_progress
+        and not archive.incomplete_parts
+    ]
+
+    def path_key(path: str) -> str:
+        return os.path.normcase(os.path.abspath(path))
+
+    # Ready rows keep their file. Asked files are chosen again on every check,
+    # so a clear title match of another row can take them.
+    owned = {
+        path_key(path): row.id
+        for row in rows
+        if isinstance(path := row.source.get("found_path"), str) and path
+    }
+    results: dict[str, dict[str, object]] = {}
+    # Rows that still look for a file: (row, updated source, opened_at, eligible).
+    looking: list[tuple[QueueJob, dict[str, object], float, list[DownloadArchive]]] = []
+    for row in rows:
+        source = row.source
+        if source.get("expired"):
+            continue
+        path = source.get("found_path")
+        if not reading.enabled:
+            if not path and not source.get("asked_path"):
+                results[row.id] = {**source, "detection_disabled": True}
+            continue
+        updated = clear_browser_archive(source)
+        _ = updated.pop("detection_disabled", None)
+        if isinstance(path, str) and path:
+            archive = read_download_archive(path)
+            if (
+                archive is None
+                or archive.size != source.get("found_size")
+                or archive.mtime != source.get("found_mtime")
+            ):
+                results[row.id] = {**updated, "opened_at": reading.now}
+            continue
+        raw_opened = source.get("opened_at")
+        opened_at = (
+            raw_opened if isinstance(raw_opened, (float, int)) else row.created_at
+        )
+        raw_rejected = source.get("rejected")
+        rejected: set[str] = (
+            {key for key in cast(list[object], raw_rejected) if isinstance(key, str)}
+            if isinstance(raw_rejected, list)
+            else set()
+        )
+        eligible = [
+            archive
+            for archive in candidates
+            if archive.mtime >= opened_at - 60
+            and archive.key not in rejected
+            and owned.get(path_key(archive.path), row.id) == row.id
+        ]
+        looking.append((row, updated, float(opened_at), eligible))
+
+    def free(archive: DownloadArchive, row: QueueJob) -> bool:
+        return owned.get(path_key(archive.path), row.id) == row.id
+
+    chosen: set[str] = set()
+    # Pass 1: clear title matches, for every row, before any row asks.
+    for row, updated, _opened_at, eligible in looking:
+        strong = [
+            archive
+            for archive in eligible
+            if free(archive, row) and _browser_title_matches(row.title, archive.name)
+        ]
+        if not strong:
+            continue
+        selected = max(strong, key=lambda archive: archive.mtime)
+        results[row.id] = browser_archive_source(
+            updated, selected, ask=len(strong) != 1
+        )
+        owned[path_key(selected.path)] = row.id
+        chosen.add(row.id)
+    # Pass 2: a row with no clear match asks about its only free new archive.
+    for row, updated, opened_at, eligible in looking:
+        if row.id in chosen:
+            continue
+        remaining = [archive for archive in eligible if free(archive, row)]
+        if len(remaining) == 1:
+            selected = remaining[0]
+            results[row.id] = browser_archive_source(updated, selected, ask=True)
+            owned[path_key(selected.path)] = row.id
+            continue
+        if reading.now - opened_at >= 7 * 86400:
+            updated["expired"] = True
+        results[row.id] = updated
+    return results
 
 
 # Old private names, kept for callers and tests that still use them.

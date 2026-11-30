@@ -27,6 +27,7 @@ from core.downloads.transfer import disk_error
         ("Not enough disk space: 100 bytes needed", failures.DISK),
         ("Could not save the download: Permission denied", failures.WRITE),
         ("Download folder not available", failures.DOWNLOAD_ROOT_MISSING),
+        ("No file found after 7 days", failures.NO_FILE),
         ("Invalid download job", failures.UNKNOWN),
         # hosts
         ("link expired or removed", failures.REMOVED),

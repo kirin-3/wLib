@@ -5,15 +5,19 @@ import {computed, ref} from 'vue';
 import {
   IconAlertTriangle, IconArrowBarToUp, IconArrowDown, IconArrowUp, IconGripVertical, IconPackage,
   IconPlayerPause, IconPlayerPlay, IconPuzzle, IconRefresh, IconSettings, IconSwitchHorizontal, IconTrash, IconBolt,
+  IconExternalLink, IconFolderOpen, IconCheck, IconX,
 } from '@tabler/icons-vue';
-import type {DownloadQueueJob} from '../../services/api';
+import type {DownloadQueueJob, GameRecord} from '../../services/api';
+import CoverImage from '../CoverImage.vue';
+import {gameCoverSrc} from '../../utils/gameCover';
 import {
   FAILURE_ACTION_LABELS, awaitsSeedAnswer, failureInfo, installLabel, percentOf, progressText, rowActions,
-  sourceLabel, stateText, type RowAction,
+  sectionOf, sourceLabel, stateText, type RowAction,
 } from '../../utils/downloadQueue';
 
 const props = defineProps<{
   job: DownloadQueueJob;
+  game?: GameRecord | undefined;
   /** Free bytes on the downloads drive, for the disk failure sentence. */
   freeBytes: number | null;
   /** A running game blocks installation. */
@@ -33,6 +37,7 @@ const emit = defineEmits<{
 const rememberSeed = ref(false);
 const percent = computed(() => percentOf(props.job));
 const failure = computed(() => props.job.state === 'attention' ? failureInfo(props.job, props.freeBytes) : null);
+const needsAttention = computed(() => sectionOf(props.job) === 'needs');
 const seedQuestion = computed(() => awaitsSeedAnswer(props.job));
 const actions = computed(() => rowActions(props.job).filter((action) => {
   if (action === 'up') return props.canMoveUp;
@@ -41,6 +46,8 @@ const actions = computed(() => rowActions(props.job).filter((action) => {
   return true;
 }));
 const progress = computed(() => progressText(props.job));
+const finished = computed(() => props.job.kind === 'browser' && props.job.finished_at
+  ? new Date(props.job.finished_at * 1000) : null);
 const sourceLine = computed(() => {
   const parts = [sourceLabel(props.job)];
   if (props.job.source.label) parts.push(props.job.source.label);
@@ -58,6 +65,7 @@ const ICONS = {
   pause: IconPlayerPause, resume: IconPlayerPlay, now: IconBolt, up: IconArrowUp, down: IconArrowDown,
   top: IconArrowBarToUp, remove: IconTrash, install: IconPackage, retry: IconRefresh,
   another: IconSwitchHorizontal, settings: IconSettings, extension: IconPuzzle,
+  reopen: IconExternalLink, choose_file: IconFolderOpen, use_file: IconCheck, reject_file: IconX,
 } satisfies Record<RowAction, unknown>;
 // The move buttons show only their icon; the label is for assistive technology.
 const iconOnly = (action: RowAction) => action === 'up' || action === 'down' || action === 'top';
@@ -65,14 +73,14 @@ const actionLabel = (action: RowAction) => action === 'install'
   ? installLabel(props.job)
   : LABELS[action];
 // One filled button per row: the step that moves the download forward.
-const isPrimary = (action: RowAction) => action === 'install' || action === 'resume' || (action === 'now' && props.job.state !== 'paused');
+const isPrimary = (action: RowAction) => action === 'install' || action === 'resume' || action === 'use_file' || (action === 'now' && props.job.state !== 'paused');
 const disabled = (action: RowAction) => action === 'install' && props.gameRunning;
 </script>
 
 <template>
   <li
     class="row"
-    :class="{ attention: job.state === 'attention' || seedQuestion }"
+    :class="{ attention: needsAttention }"
     :data-job-id="job.job_id"
     data-testid="download-row"
     :draggable="draggable"
@@ -81,22 +89,28 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
   >
     <div class="flex items-start gap-3">
       <IconGripVertical v-if="draggable" class="grip w-4 h-4 mt-1 shrink-0" aria-hidden="true" />
+      <div v-if="job.kind === 'browser'" class="w-10 h-14 rounded overflow-hidden shrink-0 bg-[var(--bg-overlay)]" aria-hidden="true">
+        <CoverImage v-if="game && gameCoverSrc(game)" :game="game" img-class="w-full h-full object-cover" />
+        <IconPackage v-else class="w-5 h-5 mx-auto mt-4" style="color: var(--text-muted)" />
+      </div>
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap min-w-0">
           <span class="font-semibold truncate" style="color: var(--text-primary)" :title="job.title">{{ job.title || 'Unknown game' }}</span>
           <span v-if="job.version" class="chip font-mono shrink-0">{{ job.version }}</span>
         </div>
         <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)">{{ sourceLine }}</p>
-        <p class="text-sm mt-1 flex items-center gap-1.5" :style="{ color: job.state === 'attention' ? 'var(--danger-text)' : 'var(--text-secondary)' }" data-testid="download-state">
-          <IconAlertTriangle v-if="job.state === 'attention'" class="w-4 h-4 shrink-0" aria-hidden="true" />
+        <p class="text-sm mt-1 flex items-center gap-1.5" :style="{ color: needsAttention ? 'var(--danger-text)' : 'var(--text-secondary)' }" data-testid="download-state">
+          <IconAlertTriangle v-if="needsAttention" class="w-4 h-4 shrink-0" aria-hidden="true" />
           {{ stateText(job) }}
         </p>
-        <p v-if="failure" class="text-sm mt-1" style="color: var(--text-secondary)" data-testid="download-failure">{{ failure.sentence }}</p>
+        <p v-if="failure?.sentence" class="text-sm mt-1" style="color: var(--text-secondary)" data-testid="download-failure">{{ failure.sentence }}</p>
         <p v-if="job.state === 'paused' && !job.can_continue && job.bytes_done === 0 && job.kind === 'host'" class="text-xs mt-1" style="color: var(--text-muted)">This host cannot continue a download. Resume starts it over.</p>
         <div v-if="barShown" class="bar mt-2" role="progressbar" :aria-label="`${job.title} progress`" :aria-valuenow="percent ?? undefined" aria-valuemin="0" aria-valuemax="100">
           <div class="bar-fill" :class="{ indeterminate, idle: job.state !== 'running' }" :style="!indeterminate && percent !== null ? { width: percent + '%' } : undefined"></div>
         </div>
-        <p v-if="progress" class="text-xs mt-1.5 font-mono" style="color: var(--text-muted)">{{ progress }}</p>
+        <p v-if="progress || finished" class="text-xs mt-1.5 font-mono" style="color: var(--text-muted)">
+          {{ progress }}<template v-if="progress && finished"> · </template><time v-if="finished" :datetime="finished.toISOString()">{{ finished.toLocaleString() }}</time>
+        </p>
         <p v-if="job.state === 'ready' && gameRunning && !seedQuestion" class="text-xs mt-1.5" style="color: var(--text-muted)">Close the game to install the update.</p>
 
         <div v-if="seedQuestion" class="mt-2 space-y-2" data-testid="seed-question">
@@ -119,6 +133,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
         class="row-btn"
         :class="{ 'icon-only': iconOnly(action), primary: isPrimary(action) }"
         :data-action="action"
+        :data-controller-primary="isPrimary(action) && !disabled(action) ? '' : undefined"
         :aria-label="iconOnly(action) ? `${actionLabel(action)}: ${job.title}` : actionLabel(action)"
         :title="disabled(action) ? 'Close the game to install the update' : actionLabel(action)"
         :disabled="disabled(action)"

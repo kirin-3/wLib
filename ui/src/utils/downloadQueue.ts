@@ -13,15 +13,16 @@ import type {
 } from "../services/api";
 import { formatEta, formatSize, formatSpeed } from "./torrentDownloads.ts";
 
-export type SectionId = "needs" | "downloading" | "upnext" | "paused" | "ready" | "seeding";
+export type SectionId = "needs" | "downloading" | "upnext" | "paused" | "browser" | "ready" | "seeding";
 
-export const SECTION_ORDER: SectionId[] = ["needs", "downloading", "upnext", "paused", "ready", "seeding"];
+export const SECTION_ORDER: SectionId[] = ["needs", "downloading", "upnext", "paused", "browser", "ready", "seeding"];
 
 export const SECTION_TITLES: Record<SectionId, string> = {
   needs: "Needs you",
   downloading: "Downloading",
   upnext: "Up next",
   paused: "Paused",
+  browser: "In your browser",
   ready: "Ready to install",
   seeding: "Seeding",
 };
@@ -32,13 +33,14 @@ export const awaitsSeedAnswer = (job: DownloadQueueJob): boolean =>
 
 export const isUnfinished = (job: DownloadQueueJob): boolean => job.state !== "ready";
 
-export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted">): string =>
-  job.game_wishlisted ? "Install game" : "Install update";
+export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted"> & Partial<Pick<DownloadQueueJob, "kind">>): string =>
+  job.game_wishlisted || job.kind === "browser" ? "Install game" : "Install update";
 
 export function sectionOf(job: DownloadQueueJob): Exclude<SectionId, "seeding"> {
   switch (job.state) {
     case "attention":
-      return "needs";
+      return job.reason === "browser_download" && job.details.stage === "waiting_file" && !job.error_code
+        ? "browser" : "needs";
     case "running":
       return "downloading";
     case "preparing":
@@ -84,13 +86,14 @@ export function sectionHeading(section: DownloadSection, queue?: Pick<DownloadQu
   return `${section.title} · ${section.count}`;
 }
 
-const HOST_NAMES: Record<string, string> = { pixeldrain: "Pixeldrain", mega: "MEGA", buzzheavier: "Buzzheavier" };
+const HOST_NAMES: Record<string, string> = { pixeldrain: "Pixeldrain", mega: "MEGA", buzzheavier: "Buzzheavier", gofile: "Gofile" };
 
 /** "RPDL torrent", or the file host's name. */
 export function sourceLabel(job: Pick<DownloadQueueJob, "kind" | "source">): string {
   if (job.kind === "torrent") return "RPDL torrent";
   const host = (job.source.host ?? "").toLowerCase();
-  return HOST_NAMES[host] ?? (job.source.host || "File host");
+  const label = HOST_NAMES[host] ?? (job.source.host || "File host");
+  return job.kind === "browser" ? `${label} in your browser` : label;
 }
 
 export function percentOf(job: Pick<DownloadQueueJob, "bytes_done" | "bytes_total">): number | null {
@@ -136,6 +139,12 @@ export function stateText(job: DownloadQueueJob): string {
       return percent === null || percent === 0 ? "Paused" : `Paused at ${percent}%`;
     }
     case "attention":
+      if (job.error_code === "no_file") return "No file found";
+      if (job.kind === "browser") {
+        return stage === "ask"
+          ? `Is ${job.details.candidate || "this file"} the download for ${job.title}?`
+          : "Waiting for your browser download";
+      }
       if (job.reason === "browser_check") return job.source.site === "lc"
         ? "Finish the LewdCorner check in your browser"
         : "Finish the check in the browser window that opened";
@@ -149,6 +158,7 @@ export function stateText(job: DownloadQueueJob): string {
 
 /** Bytes, percentage, speed, time left and peers, as shown on a row. */
 export function progressText(job: DownloadQueueJob): string {
+  if (job.kind === "browser") return job.bytes_total === null ? "" : formatSize(job.bytes_total);
   const parts: string[] = [];
   if (job.bytes_total) {
     parts.push(`${formatSize(job.bytes_done)} of ${formatSize(job.bytes_total)}`);
@@ -170,7 +180,9 @@ export function progressText(job: DownloadQueueJob): string {
   return parts.join(" · ");
 }
 
-export type FailureAction = "retry" | "another" | "settings" | "extension" | "remove";
+export type FailureAction = "retry" | "another" | "settings" | "extension" | "remove" | "reopen" | "choose_file" | "use_file" | "reject_file";
+
+const browserActions: FailureAction[] = ["reopen", "choose_file", "another", "remove"];
 
 export interface FailureInfo {
   sentence: string;
@@ -187,6 +199,18 @@ function stoppedAt(job: DownloadQueueJob): string {
 
 /** The cause in plain words and the actions that fit it. */
 export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = null): FailureInfo {
+  if (job.error_code === "no_file") {
+    return { sentence: "No archive was found after 7 days. Choose the file if you already downloaded it.", actions: browserActions };
+  }
+  if (job.kind === "browser") {
+    if (job.details.stage === "ask") {
+      return { sentence: "", actions: ["use_file", "reject_file", ...browserActions] };
+    }
+    return {
+      sentence: job.details.detection_disabled ? "Download detection is off. Use Choose file… to select the archive." : "",
+      actions: browserActions,
+    };
+  }
   const torrent = job.kind === "torrent";
   const another: FailureAction = "another";
   const code: DownloadFailureCode | "" = job.error_code;
@@ -261,6 +285,10 @@ export const FAILURE_ACTION_LABELS: Record<FailureAction, string> = {
   settings: "Open Settings",
   extension: "How to turn it on",
   remove: "Remove",
+  reopen: "Open in browser again",
+  choose_file: "Choose file…",
+  use_file: "Use this file",
+  reject_file: "Not this one",
 };
 
 export type RowAction = "pause" | "resume" | "now" | "up" | "down" | "top" | "remove" | "install" | FailureAction;
@@ -286,7 +314,8 @@ export function rowActions(job: DownloadQueueJob): RowAction[] {
 }
 
 /** A row that holds downloaded data asks before Remove deletes it. */
-export const removeNeedsConfirm = (job: DownloadQueueJob): boolean => job.bytes_done > 0 || job.state === "ready";
+export const removeNeedsConfirm = (job: DownloadQueueJob): boolean =>
+  job.kind !== "browser" && (job.bytes_done > 0 || job.state === "ready");
 
 /** Pausing a download that cannot continue throws its data away. */
 export const pauseNeedsConfirm = (job: DownloadQueueJob): boolean =>
@@ -297,6 +326,7 @@ export function totalTimeLeft(jobs: DownloadQueueJob[], speed: number): number |
   if (speed <= 0) return null;
   let remaining = 0;
   for (const job of jobs) {
+    if (job.kind === "browser") continue;
     if (!["running", "queued", "preparing", "retry_wait", "held"].includes(job.state)) continue;
     if (!job.bytes_total) return null;
     remaining += Math.max(0, job.bytes_total - job.bytes_done);
@@ -325,7 +355,7 @@ export function holdText(hold: DownloadQueueSummary["hold"]): string {
 export function sidebarBadge(jobs: DownloadQueueJob[]): { count: number; warning: boolean } {
   return {
     count: jobs.filter(isUnfinished).length,
-    warning: jobs.some((job) => job.state === "attention" || awaitsSeedAnswer(job)),
+    warning: jobs.some((job) => sectionOf(job) === "needs"),
   };
 }
 
@@ -345,7 +375,7 @@ export function gameDownloadStatus(job: DownloadQueueJob | undefined): string {
     case "paused":
       return "Paused";
     case "attention":
-      return "Download needs you";
+      return sectionOf(job) === "browser" ? "Waiting for your browser download" : "Download needs you";
     case "ready":
       return awaitsSeedAnswer(job) ? "Download needs you" : "Ready to install";
   }
@@ -367,7 +397,7 @@ export function shouldAutoOpen(
   runningGames: number[],
   installDialogOpen: boolean,
 ): boolean {
-  if (job.state !== "ready" || installDialogOpen || runningGames.includes(job.game_id)) return false;
+  if (job.kind === "browser" || job.state !== "ready" || installDialogOpen || runningGames.includes(job.game_id)) return false;
   return !jobs.some((other) => other.job_id !== job.job_id && isUnfinished(other));
 }
 
@@ -433,12 +463,12 @@ export function chartSummary(history: number[]): string {
 
 /** The message for an assistive-technology live region when a download changes state. */
 export function stateChangeAnnouncement(previous: DownloadQueueJob | undefined, job: DownloadQueueJob): string {
-  if (!previous || previous.state === job.state) return "";
+  if (!previous || (previous.state === job.state && sectionOf(previous) === sectionOf(job))) return "";
   const name = job.title || "A download";
   switch (job.state) {
     case "running": return `${name} is downloading.`;
     case "paused": return `${name} is paused.`;
-    case "attention": return `${name} needs you.`;
+    case "attention": return sectionOf(job) === "browser" ? `${name} is waiting for your browser download.` : `${name} needs you.`;
     case "ready": return `${name} is ready to install.`;
     case "held": return `${name} waits ${job.reason === "battery" ? HOLD_WORDS.battery : HOLD_WORDS.game}.`;
     case "retry_wait": return `${name} retries soon.`;

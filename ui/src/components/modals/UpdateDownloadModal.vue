@@ -257,14 +257,30 @@ async function start(inApp = false) {
 }
 async function openBrowser() {
   const current = game.value;
-  if (!current || (!chosenMirror.value && !onlySuitablePatches.value)) return;
+  const mirror = chosenMirror.value;
+  if (!current || busy.value || (!mirror && !onlySuitablePatches.value)) return;
+  const session = pickerSession;
+  busy.value = true;
   error.value='';
   try {
-    const response = chosenMirror.value
-      ? await api.openUpdateDownloadInBrowser(current.id,chosenMirror.value.link_id)
+    const response = mirror
+      ? await api.openUpdateDownloadInBrowser(current.id, mirror.link_id, downloads.replacing.value)
       : await api.openInBrowser((activeSite.value === 'lc' ? current.lc_url : current.f95_url) || '');
-    if (!response.success) error.value=response.error || 'Could not open browser';
-  } catch (e) { error.value=String(e instanceof Error ? e.message : e) || 'Could not open browser'; }
+    if (response.success && 'job_id' in response && response.job_id) {
+      downloads.refresh();
+      if (session === pickerSession) close();
+      notify(`wLib will look for the archive for ${current.title} when you return.`, 'success', '', {
+        label: 'Open Downloads',
+        run: () => { void router.push('/downloads'); },
+      });
+    } else if (!response.success && session === pickerSession) {
+      error.value = response.error || 'Could not open browser';
+    }
+  } catch (e) {
+    if (session === pickerSession) error.value = e instanceof Error ? e.message : 'Could not open browser';
+  } finally {
+    if (session === pickerSession) busy.value = false;
+  }
 }
 const canDownloadMirror = computed(()=>!!chosenMirror.value && !!chosenBuild.value && canSelect(chosenBuild.value) && suitable(chosenBuild.value,platform.value) && inAppMirror(chosenMirror.value));
 const canDownloadTorrent = computed(()=>!!chosenTorrent.value && !!rpdl.value?.signed_in);
@@ -535,7 +551,7 @@ async function copyArchivePassword() {
           @click="close"
         >Close</button>
         <template v-if="!loading">
-          <button v-if="chosenMirror || onlySuitablePatches" type="button" class="ui-card-btn modal-btn" @click="openBrowser"><IconExternalLink class="w-4 h-4 shrink-0" aria-hidden="true" />Open in browser</button>
+          <button v-if="chosenMirror || onlySuitablePatches" type="button" class="ui-card-btn modal-btn" :disabled="busy || exporting" @click="openBrowser"><IconExternalLink class="w-4 h-4 shrink-0" aria-hidden="true" />Open in browser</button>
           <button
             v-if="canDownloadTorrent && primaryAction === 'send'"
             type="button"

@@ -33,7 +33,7 @@ const MISSING_ROOTS_STORAGE_KEY = "wlib-mock-missing-download-roots";
 const now = (): number => Date.now() / 1000;
 const titleOf = (gameId: number): string => readMockGames().find((game) => game.id === gameId)?.title ?? `Game ${gameId}`;
 
-function makeJob(kind: "host" | "torrent", gameId: number, version: string, source: DownloadJobSource, size: number | null): MockJob {
+function makeJob(kind: DownloadQueueJob["kind"], gameId: number, version: string, source: DownloadJobSource, size: number | null): MockJob {
   const created = now();
   return {
     job_id: `mock-${Math.random().toString(36).slice(2, 10)}`,
@@ -149,9 +149,28 @@ export class MockDownloads {
   private demo(): void {
     if (this.demoLoaded) return;
     this.demoLoaded = true;
-    if (localStorage.getItem("wlib-mock-download-demo") !== "1") return;
     const ids = readMockGames().map((game) => game.id);
     const pick = (index: number): number => ids[index % Math.max(ids.length, 1)] ?? index + 1;
+    if (localStorage.getItem("wlib-mock-browser-download-rows") === "1") {
+      const source = { site: "f95", host: "gofile", archive_password: "fixture-password" } as const;
+      const waiting = makeJob("browser", pick(0), "1.0", source, null);
+      const asking = makeJob("browser", pick(1), "0.5", source, null);
+      const expired = makeJob("browser", pick(2), "2.0", source, null);
+      const ready = makeJob("browser", pick(3), "3.0", source, 120 * MIB);
+      for (const job of [waiting, asking, expired, ready]) this.browserWait(job);
+      asking.details = { stage: "ask", candidate: "TFoG-0.5.zip" };
+      expired.error_code = "no_file";
+      expired.error_text = "No file found after 7 days";
+      expired.details = {};
+      ready.state = "ready";
+      ready.reason = "";
+      ready.bytes_done = ready.bytes_total ?? 0;
+      ready.finished_at = now() - 60;
+      ready.details = { browser_file: true, archive_path: "/home/user/Downloads/Ready-3.0.zip" };
+      this.jobs.push(waiting, asking, expired, ready);
+      this.renumber();
+    }
+    if (localStorage.getItem("wlib-mock-download-demo") !== "1") return;
     const add = (index: number, kind: "host" | "torrent", host: string, size: number | null, patch: Partial<MockJob>): void => {
       const job = makeJob(kind, pick(index), `0.${index + 1}`, kind === "torrent" ? { rpdl_id: 100 + index } : { label: "Win/Linux", platform: "windows/linux", host, part: "" }, size);
       Object.assign(job, patch);
@@ -270,7 +289,7 @@ export class MockDownloads {
     this.ensureRoots();
     this.advance();
     const wishlistedIds = new Set(readMockGames().filter(isWishlisted).map((game) => game.id));
-    const unfinished = this.jobs.filter((job) => job.state !== "ready");
+    const unfinished = this.jobs.filter((job) => job.state !== "ready" && job.kind !== "browser");
     const needed = unfinished.reduce((sum, job) => sum + (job.bytes_total ? Math.max(0, job.bytes_total - job.bytes_done) : 0), 0);
     const free = 212 * 1024 ** 3;
     const hold = this.holdActive() ? this.hold() : "";
@@ -305,7 +324,7 @@ export class MockDownloads {
     };
   }
 
-  add(kind: "host" | "torrent", gameId: number, version: string, source: DownloadJobSource, replaces: string | null): { success: boolean; error?: string; job_id?: string } {
+  add(kind: DownloadQueueJob["kind"], gameId: number, version: string, source: DownloadJobSource, replaces: string | null): { success: boolean; error?: string; job_id?: string } {
     this.demo();
     const replaced = replaces ? this.jobs.find((job) => job.job_id === replaces) : undefined;
     if (replaces && !replaced) return { success: false, error: "The download to replace was not found" };
@@ -313,6 +332,7 @@ export class MockDownloads {
       return { success: false, error: "This game is already in the downloads" };
     }
     const job = makeJob(kind, gameId, version, source, kind === "torrent" ? 1.6 * 1024 * MIB : null);
+    if (kind === "browser") this.browserWait(job);
     if (replaced) this.jobs[this.jobs.indexOf(replaced)] = job;
     else this.jobs.push(job);
     this.renumber();
@@ -327,6 +347,43 @@ export class MockDownloads {
 
   private find(jobId: unknown): MockJob | undefined {
     return typeof jobId === "string" ? this.jobs.find((job) => job.job_id === jobId) : undefined;
+  }
+
+  private browserWait(job: MockJob): void {
+    job.state = "attention";
+    job.reason = "browser_download";
+    job.error_code = "";
+    job.error_text = "";
+    job.can_continue = false;
+    job.details = { stage: "waiting_file" };
+  }
+
+  browserCommand(name: string, jobId: unknown, choice?: unknown): Record<string, unknown> {
+    this.demo();
+    const job = this.find(jobId);
+    if (job?.kind !== "browser" || job.state === "ready") {
+      return { success: false, error: "This download is no longer waiting for a file" };
+    }
+    if (name === "reopen_browser_download") {
+      this.browserWait(job);
+      return { success: true };
+    }
+    if (name === "answer_browser_download" && job.details.stage !== "ask") {
+      return { success: false, error: "This download is no longer asking about a file" };
+    }
+    if (choice === "reject") {
+      this.browserWait(job);
+      return { success: true };
+    }
+    const file = job.details.candidate || `${job.title}-${job.version}.zip`;
+    job.state = "ready";
+    job.reason = "";
+    job.error_code = "";
+    job.error_text = "";
+    job.finished_at = now();
+    job.bytes_done = job.bytes_total = 120 * MIB;
+    job.details = { browser_file: true, archive_path: `/home/user/Downloads/${file}` };
+    return { success: true };
   }
 
   command(name: string, args: unknown[]): Record<string, unknown> {

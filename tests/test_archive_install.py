@@ -1088,6 +1088,49 @@ def test_find_download_offers_match_and_filters(tmp_path, monkeypatch):
     assert find_download_offers() == []
 
 
+def test_download_offers_skip_owned_archive_until_released(tmp_path, monkeypatch):
+    from core.archive_install import match_download_offers, read_download_folder
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    db.update_setting("downloads_folder", str(tmp_path))
+    game_id = db.add_game("Eternum", "/games/Eternum.exe", version="0.7")
+    assert game_id is not None
+    db.update_game(int(game_id), {"latest_version": "0.8"})
+    archive = tmp_path / "Eternum-0.8-pc.zip"
+    archive.write_bytes(b"archive")
+    reading = read_download_folder(now=archive.stat().st_mtime + 60)
+
+    assert match_download_offers(reading, {str(archive)}) == []
+    assert [offer["archive_path"] for offer in match_download_offers(reading)] == [
+        str(archive)
+    ]
+
+
+def test_download_offers_skip_placeholder_of_running_download(tmp_path, monkeypatch):
+    from core.archive_install import match_download_offers, read_download_folder
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    db.update_setting("downloads_folder", str(tmp_path))
+    game_id = db.add_game("Eternum", "/games/Eternum.exe", version="0.7")
+    assert game_id is not None
+    db.update_game(int(game_id), {"latest_version": "0.8"})
+    # Firefox keeps an empty file under the final name next to the `.part` file.
+    placeholder = tmp_path / "Eternum-0.8-pc.zip"
+    placeholder.write_bytes(b"")
+    partial = tmp_path / "Eternum-0.8-pc.zip.part"
+    partial.write_bytes(b"x" * 16)
+    reading = read_download_folder(now=placeholder.stat().st_mtime + 60)
+    assert match_download_offers(reading) == []
+
+    # Firefox writes the finished file under the final name and drops `.part`.
+    partial.unlink()
+    placeholder.write_bytes(b"x" * 16)
+    reading = read_download_folder(now=placeholder.stat().st_mtime + 60)
+    assert [offer["archive_path"] for offer in match_download_offers(reading)] == [
+        str(placeholder)
+    ]
+
+
 def test_find_download_offers_skips_skipped_update_and_wishlisted_game(
     tmp_path, monkeypatch
 ):

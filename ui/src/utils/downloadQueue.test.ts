@@ -46,7 +46,7 @@ const job = (over: Partial<DownloadQueueJob> = {}): DownloadQueueJob => ({
 const STATES: DownloadQueueState[] = ["preparing", "queued", "retry_wait", "held", "running", "paused", "attention", "ready"];
 const CODES: DownloadFailureCode[] = [
   "network", "removed", "quota", "challenge", "invalid", "disk", "write", "download_root_missing", "sign_in",
-  "extension", "check_timeout", "permission", "mirror_gone", "engine", "unknown",
+  "extension", "check_timeout", "permission", "mirror_gone", "no_file", "engine", "unknown",
 ];
 
 test("every state has a section, words and actions", () => {
@@ -100,6 +100,37 @@ test("a finished torrent with an open seeding question needs the user", () => {
   assert.equal(sectionOf(torrent), "needs");
   assert.deepEqual(rowActions(torrent), []);
   assert.deepEqual(sidebarBadge([torrent]), { count: 0, warning: true });
+});
+
+test("browser rows show waiting, confirmation, expiry and install actions", () => {
+  const waiting = job({
+    kind: "browser", state: "attention", reason: "browser_download",
+    source: { host: "gofile" }, details: { stage: "waiting_file" },
+  });
+  const ask = { ...waiting, details: { stage: "ask", candidate: "TFoG-0.5.zip" }, title: "The Fall of Grace" };
+  const expired = job({ ...waiting, error_code: "no_file", details: {} });
+  const ready = job({ ...waiting, state: "ready", bytes_done: 12, bytes_total: 12 });
+  const actions = ["reopen", "choose_file", "another", "remove"];
+
+  assert.equal(sourceLabel(waiting), "Gofile in your browser");
+  assert.equal(stateText(waiting), "Waiting for your browser download");
+  assert.equal(sectionOf(waiting), "browser");
+  assert.deepEqual(sidebarBadge([waiting]), {count: 1, warning: false});
+  assert.deepEqual(rowActions(waiting), actions);
+  assert.match(failureInfo({ ...waiting, details: { stage: "waiting_file", detection_disabled: true } }).sentence, /Choose file…/);
+
+  assert.equal(stateText(ask), "Is TFoG-0.5.zip the download for The Fall of Grace?");
+  assert.equal(sectionOf(ask), "needs");
+  assert.deepEqual(sidebarBadge([ask]), {count: 1, warning: true});
+  assert.deepEqual(rowActions(ask), ["use_file", "reject_file", ...actions]);
+  assert.equal(stateText(expired), "No file found");
+  assert.deepEqual(rowActions(expired), actions);
+  assert.equal(sectionOf(expired), "needs");
+
+  assert.deepEqual(groupDownloads([waiting, job({ state: "paused" }), ready]).map((section) => section.id), ["paused", "browser", "ready"]);
+  assert.equal(installLabel(ready), "Install game");
+  assert.equal(removeNeedsConfirm(ready), false);
+  assert.equal(shouldAutoOpen(ready, [ready], [], false), false);
 });
 
 test("every failure code has a sentence and fitting actions", () => {

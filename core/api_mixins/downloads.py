@@ -6,12 +6,13 @@ from __future__ import annotations
 import os
 import sys
 import threading
+import time
 from collections.abc import Callable, Mapping
 from typing import cast
 
 from core import database
 from core.api_mixins.base import ApiBase, normalize_thread_url
-from core.downloads.queue import QueueJob
+from core.downloads.queue import BROWSER_KIND, READY, QueueError, QueueJob
 
 
 _NOT_FOUND = "The download was not found"
@@ -93,7 +94,6 @@ class DownloadsMixin(ApiBase):
         self, game_id: int, link_id: str, replaces: object = None
     ) -> dict[str, object]:
         """Add the chosen mirror to the download queue (`replaces`: a failed job's id)."""
-        from core.downloads.queue import QueueError
         from core.downloads.transfer import DownloadError
 
         if game_id in self.get_running_games():
@@ -597,15 +597,180 @@ class DownloadsMixin(ApiBase):
         return {"success": True}
 
     def open_update_download_in_browser(
-        self, game_id: int, link_id: str
+        self, game_id: object, link_id: object, replaces: object = None
     ) -> dict[str, object]:
+        """Open the mirror in the browser; a wishlisted game also gets a browser row.
+
+        `replaces` is the id of the download that "Choose another" started from.
+        """
+        from core.downloads.queue import QueueError
         from core.downloads.transfer import DownloadError
 
+        wanted = self._coerce_db_id(game_id)
+        if wanted is None or not isinstance(link_id, str):
+            return {"success": False, "error": "Choose a game and a download link"}
+        replaced = replaces if isinstance(replaces, str) and replaces else None
         try:
-            url = self._update_downloads.browser_link(game_id, link_id)
-        except DownloadError as exc:
+            response, job = self._update_downloads.open_browser(
+                wanted, link_id, self.open_in_browser, replaced
+            )
+        except (DownloadError, QueueError) as exc:
             return {"success": False, "error": str(exc)}
-        return dict(self.open_in_browser(url))
+        if job is not None:
+            _save_wishlist_download_version(job)
+            response["job_id"] = job.id
+        return response
+
+    def _change_browser_row(
+        self,
+        job_id: str,
+        change: Callable[[QueueJob, list[QueueJob]], dict[str, object]],
+    ) -> dict[str, object]:
+        def update(rows: list[QueueJob]) -> dict[str, dict[str, object]]:
+            job = next((row for row in rows if row.id == job_id), None)
+            if job is None:
+                raise QueueError(_NOT_FOUND)
+            if job.state == READY:
+                raise QueueError("The archive is already ready to install")
+            return {job_id: change(job, rows)}
+
+        try:
+            _ = self._download_queue.refresh_browser_rows(update)
+        except QueueError as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True}
+
+    def answer_browser_download(
+        self, job_id: object = None, choice: object = None
+    ) -> dict[str, object]:
+        from core.archive_install import (
+            DownloadArchive,
+            browser_archive_source,
+            clear_browser_archive,
+            read_download_archive,
+        )
+
+        if (
+            not isinstance(job_id, str)
+            or not isinstance(choice, str)
+            or choice not in ("use", "reject")
+        ):
+            return {"success": False, "error": "Choose Use this file or Not this one"}
+
+        def answer(job: QueueJob, _rows: list[QueueJob]) -> dict[str, object]:
+            source = job.source
+            path, size, mtime = (
+                source.get("asked_path"),
+                source.get("asked_size"),
+                source.get("asked_mtime"),
+            )
+            if (
+                not isinstance(path, str)
+                or not isinstance(size, int)
+                or not isinstance(mtime, (int, float))
+            ):
+                raise QueueError("This download is no longer asking about a file")
+            asked = DownloadArchive(os.path.basename(path), path, size, mtime)
+            if choice == "use":
+                if read_download_archive(path) != asked:
+                    raise QueueError(
+                        "The file changed or was moved. Choose the archive again."
+                    )
+                return browser_archive_source(source, asked)
+            raw_rejected = source.get("rejected")
+            rejected = (
+                [
+                    key
+                    for key in cast(list[object], raw_rejected)
+                    if isinstance(key, str) and key != asked.key
+                ]
+                if isinstance(raw_rejected, list)
+                else []
+            )
+            return {
+                **clear_browser_archive(source),
+                "rejected": [asked.key, *rejected][:50],
+            }
+
+        return self._change_browser_row(job_id, answer)
+
+    def choose_browser_download_file(self, job_id: object = None) -> dict[str, object]:
+        from core.archive_install import (
+            archive_format,
+            browser_archive_source,
+            read_download_archive,
+        )
+        from core.downloads.roots import root_identity
+
+        if not isinstance(job_id, str):
+            return {"success": False, "error": _NOT_FOUND}
+        job = self._download_queue.get(job_id)
+        if job is None or job.kind != BROWSER_KIND or job.state == READY:
+            return {
+                "success": False,
+                "error": "This download is no longer waiting for a file",
+            }
+        path = self.browse_archive_file(
+            str(database.get_setting("downloads_folder") or "")
+        )
+        if not path:
+            return {"success": True, "cancelled": True}
+        archive = read_download_archive(path)
+        if archive is None or not archive_format(path):
+            return {"success": False, "error": "Choose a game archive"}
+
+        def choose(job: QueueJob, rows: list[QueueJob]) -> dict[str, object]:
+            identity = root_identity(path)
+            if any(
+                root_identity(other_path) == identity
+                for row in rows
+                if row.id != job.id
+                for key in ("found_path", "asked_path")
+                if isinstance(other_path := row.source.get(key), str) and other_path
+            ):
+                raise QueueError("Another browser download already uses this file")
+            return browser_archive_source(job.source, archive)
+
+        return self._change_browser_row(job_id, choose)
+
+    def reopen_browser_download(self, job_id: object = None) -> dict[str, object]:
+        from core.archive_install import clear_browser_archive
+        from core.downloads import failures
+        from core.downloads.transfer import DownloadError
+
+        if not isinstance(job_id, str):
+            return {"success": False, "error": _NOT_FOUND}
+        job = self._download_queue.get(job_id)
+        if job is None or job.kind != BROWSER_KIND or job.state == READY:
+            return {
+                "success": False,
+                "error": "This download is no longer waiting for a file",
+            }
+        try:
+            response, password = self._update_downloads.reopen_browser(
+                job, self.open_in_browser
+            )
+        except DownloadError as exc:
+            error = str(exc)
+            return {
+                "success": False,
+                "error": error,
+                "error_code": failures.classify(error),
+            }
+        if not response.get("success"):
+            return response
+        now = time.time()
+
+        def reopened(job: QueueJob, _rows: list[QueueJob]) -> dict[str, object]:
+            source = clear_browser_archive(job.source)
+            source["opened_at"] = now
+            if password:
+                source["archive_password"] = password
+            else:
+                _ = source.pop("archive_password", None)
+            return source
+
+        return self._change_browser_row(job_id, reopened)
 
     def inspect_archive(
         self,
@@ -809,8 +974,10 @@ class DownloadsMixin(ApiBase):
 
         from core.downloads import roots as download_roots
 
-        downloaded_by_wlib = download_roots.is_inside_known_area(
-            archive_path, "staging"
+        browser_file = self._is_browser_archive(archive_path)
+        downloaded_by_wlib = (
+            download_roots.is_inside_known_area(archive_path, "staging")
+            and not browser_file
         )
         from core.downloads.torrents import supervisor as torrent_supervisor
 
@@ -844,6 +1011,7 @@ class DownloadsMixin(ApiBase):
             "torrent_seeding": in_torrents
             and torrent_supervisor.is_seeding_path(archive_path),
             "downloaded_by_wlib": downloaded_by_wlib,
+            "browser_file": browser_file,
             "title": title,
             "version": version,
             "creator": creator,
@@ -864,6 +1032,11 @@ class DownloadsMixin(ApiBase):
         self._update_downloads.manager.release(path)
         torrent_supervisor.release(path)
         return {"success": True}
+
+    def _is_browser_archive(self, path: str) -> bool:
+        return hasattr(
+            self, "_download_queue"
+        ) and self._download_queue.owns_browser_archive(path)
 
     def get_archive_install_status(self) -> dict[str, object]:
         with self._status_lock:
@@ -1072,7 +1245,9 @@ class DownloadsMixin(ApiBase):
             remove_old_raw is True or str(remove_old_raw).strip().lower() == "true"
         )
         delete_raw = payload.get("delete_archive", payload.get("deleteArchive", False))
-        delete_archive = delete_raw is True or str(delete_raw).strip().lower() == "true"
+        delete_archive = (
+            delete_raw is True or str(delete_raw).strip().lower() == "true"
+        ) and not self._is_browser_archive(archive_path)
 
         # Fill title/version guesses when the dialog sent only the archive path.
         if (not title or not version) and archive_path:
@@ -1263,10 +1438,18 @@ class DownloadsMixin(ApiBase):
         return {"success": True, **result}
 
     def find_download_offers(self) -> dict[str, object]:
-        from core.archive_install import find_download_offers as scan_offers
+        from core.archive_install import (
+            match_browser_downloads,
+            match_download_offers,
+            read_download_folder,
+        )
 
         try:
-            offers = scan_offers()
+            reading = read_download_folder()
+            owned = self._download_queue.refresh_browser_rows(
+                lambda rows: match_browser_downloads(reading, rows)
+            )
+            offers = match_download_offers(reading, owned)
         except Exception as exc:
             return {"success": False, "error": str(exc)}
         return {"success": True, "offers": offers}

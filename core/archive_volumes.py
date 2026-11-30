@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 # Multi-part archive names, matched against the lowercase file name. The
@@ -43,7 +44,9 @@ class VolumeSet:
         return not self.missing and not self.ambiguous
 
 
-def volume_set(archive_path: str) -> VolumeSet | None:
+def volume_set(
+    archive_path: str, *, siblings: Sequence[str] | None = None
+) -> VolumeSet | None:
     """The multi-part set `archive_path` belongs to, or None for one file.
 
     Part names match without regard to letter case. When the folder holds
@@ -58,10 +61,11 @@ def volume_set(archive_path: str) -> VolumeSet | None:
     path = os.path.abspath(str(archive_path or ""))
     folder, name = os.path.split(path)
     lower = name.lower()
-    try:
-        siblings = os.listdir(folder)
-    except OSError:
-        siblings = [name]
+    if siblings is None:
+        try:
+            siblings = os.listdir(folder)
+        except OSError:
+            siblings = [name]
     by_lower: dict[str, list[str]] = {}
     for entry in sorted(siblings):
         by_lower.setdefault(entry.lower(), []).append(entry)

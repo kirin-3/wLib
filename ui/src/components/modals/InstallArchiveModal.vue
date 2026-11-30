@@ -65,6 +65,7 @@ const deleteArchive = ref(false);
 // Set by the preview: a folder from a finished torrent, and whether its torrent still shares the files.
 const sourceKind = ref<'archive' | 'folder'>('archive');
 const torrentSource = ref(false);
+const browserFile = ref(false);
 const torrentSeeding = ref(false);
 const libraryFolder = ref("");
 const libraryFolders = ref<LibraryFolder[]>([]);
@@ -214,6 +215,7 @@ const reset = () => {
   deleteArchive.value = false;
   sourceKind.value = 'archive';
   torrentSource.value = false;
+  browserFile.value = false;
   torrentSeeding.value = false;
   libraryFolder.value = "";
   libraryFolders.value = [];
@@ -351,6 +353,7 @@ const inspect = async () => {
     if (staged) heldArchive = path;
     sourceKind.value = info.source_kind === 'folder' ? 'folder' : 'archive';
     torrentSource.value = !!info.torrent_source;
+    browserFile.value = !!info.browser_file;
     torrentSeeding.value = !!info.torrent_seeding;
     // Defaults apply only to a new source; a re-inspection keeps the user's choices.
     // Torrent files are removed with the torrent, never by the install checkbox.
@@ -361,7 +364,7 @@ const inspect = async () => {
     );
     inspectedArchive = path;
     removeOld.value = choices.removeOld;
-    deleteArchive.value = choices.deleteArchive;
+    deleteArchive.value = !browserFile.value && choices.deleteArchive;
     // A guess from a previously picked archive is replaced; thread, seed and typed values are kept.
     const replaceable = (field: "title" | "version", value: string) =>
       !edited.has(field) && (!value.trim() || value === archiveGuess[field]);
@@ -559,7 +562,7 @@ const install = async (exeRelpath = "") => {
       library_folder: libraryFolder.value || undefined,
       target_id: targetId.value,
       remove_old: removeOldChecked.value,
-      delete_archive: torrentSource.value ? false : deleteArchive.value,
+      delete_archive: !torrentSource.value && !browserFile.value && deleteArchive.value,
       source_kind: sourceKind.value,
       exe_relpath: exeRelpath || undefined,
       archive_password: sourceKind.value === "archive" && archivePassword.value ? archivePassword.value : undefined,
@@ -848,9 +851,10 @@ watch(phase, (next, prev) => {
           <template v-else>The downloaded files are removed after a successful install.</template>
         </p>
         <label v-else class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
-          <input v-model="deleteArchive" type="checkbox" :disabled="phase === 'installing'" />
+          <input v-model="deleteArchive" type="checkbox" :disabled="phase === 'installing' || browserFile" />
           Delete archive after install
         </label>
+        <p v-if="browserFile" class="text-xs" style="color: var(--text-muted)">The browser archive stays in place.</p>
 
         <div v-if="phase === 'installing'" class="space-y-2 text-sm" style="color: var(--text-secondary)" role="status" aria-live="polite">
           <div class="flex items-center gap-2">

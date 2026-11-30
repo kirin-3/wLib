@@ -35,6 +35,10 @@
     "source_path"
   ],
   "add_wlib_to_steam": [],
+  "answer_browser_download": [
+    "job_id",
+    "choice"
+  ],
   "answer_seed_prompt": [
     "job_id",
     "seed",
@@ -94,6 +98,9 @@
   "check_path": [
     "path",
     "kind"
+  ],
+  "choose_browser_download_file": [
+    "job_id"
   ],
   "choose_game_cover": [
     "game_id"
@@ -439,7 +446,8 @@
   ],
   "open_update_download_in_browser": [
     "game_id",
-    "link_id"
+    "link_id",
+    "replaces"
   ],
   "open_web_player_exports_folder": [
     "game_id"
@@ -488,6 +496,9 @@
   "rename_collection": [
     "old_name",
     "new_name"
+  ],
+  "reopen_browser_download": [
+    "job_id"
   ],
   "reorder_collections": [
     "names"

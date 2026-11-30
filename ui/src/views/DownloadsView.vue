@@ -46,11 +46,11 @@ const visibleOffers = computed(() => {
 });
 const sections = computed(() => groupDownloads(ordered.value, seeding.value, visibleOffers.value));
 const waitingIds = computed(() => sections.value.find((section) => section.id === 'upnext')?.jobs.map((job) => job.job_id) ?? []);
-const hasUnfinished = computed(() => jobs.value.some((job) => job.state !== 'ready'));
+const hasUnfinished = computed(() => jobs.value.some((job) => job.kind !== 'browser' && job.state !== 'ready'));
 const anyPausable = computed(() => jobs.value.some((job) => ['running', 'queued', 'preparing', 'retry_wait', 'held'].includes(job.state)));
 const anyPaused = computed(() => jobs.value.some((job) => job.state === 'paused'));
 const forecast = computed(() => queue.value && hasUnfinished.value ? forecastText(queue.value.forecast) : null);
-const hold = computed(() => queue.value ? holdText(queue.value.hold) : '');
+const hold = computed(() => queue.value && hasUnfinished.value ? holdText(queue.value.hold) : '');
 const freeBytes = computed(() => queue.value?.forecast.free ?? null);
 const missingRoots = computed(() => downloadRoots.value.filter((root) => !root.available));
 const empty = computed(() => loaded.value && !sections.value.length && !missingRoots.value.length);
@@ -150,6 +150,10 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
     case 'down': await move(job, index + 1, 'down'); return;
     case 'top': await move(job, 0, 'top'); return;
     case 'install': await downloads.install(job); return;
+    case 'reopen': await downloads.reopenBrowser(job.job_id); return;
+    case 'choose_file': await downloads.chooseBrowserFile(job.job_id); return;
+    case 'use_file': await downloads.answerBrowser(job.job_id, 'use'); return;
+    case 'reject_file': await downloads.answerBrowser(job.job_id, 'reject'); return;
     case 'settings':
       void router.push(job.error_code === 'download_root_missing' ? '/settings#in-app-download-folder' : '/settings');
       return;
@@ -157,7 +161,7 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
     case 'another': {
       const game = gameFor(job.game_id);
       if (!game) { notify('The game is no longer in the library.', 'error'); return; }
-      downloads.open(game, job.job_id, job.kind === "host" ? job.source.site || "f95" : ""); return;
+      downloads.open(game, job.job_id, job.kind === "torrent" ? "" : job.source.site || "f95"); return;
     }
     case 'remove':
       if (removeNeedsConfirm(job) && !(await confirmAction({
@@ -242,7 +246,7 @@ onBeforeUnmount(() => {
           <span>Downloads</span>
         </h2>
         <p class="text-sm pl-3" style="color: var(--text-secondary); border-left: 2px solid var(--brand)">
-          Game updates that wLib downloads, in the order they run.
+          Game downloads and archives ready to install.
         </p>
       </div>
       <div class="flex flex-wrap gap-2">
@@ -339,6 +343,7 @@ onBeforeUnmount(() => {
             :key="job.job_id"
             :class="{ dragging: draggedId === job.job_id, 'drop-before': section.id === 'upnext' && dropIndex === index && draggedId !== job.job_id }"
             :job="job"
+            :game="job.kind === 'browser' ? gameFor(job.game_id) : undefined"
             :free-bytes="freeBytes"
             :game-running="runningGames.includes(job.game_id)"
             :can-move-up="section.id === 'upnext' && index > 0"

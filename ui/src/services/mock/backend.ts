@@ -2,7 +2,7 @@
 import { defaultDownloadSite, downloadSites, lcActive, normalizeLcThreadUrl, updateCheckUrl } from "../../utils/lewdcorner.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
-import { hasAvailableUpdate, isUpdateSkipped, normalizeVersion } from "../../utils/libraryGames";
+import { hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
 import { normalizePlayStatus, validateCustomPlayStatuses } from "../../utils/playStatus";
 import { HTML_PLAYER_FIRST_USE_NOTICE, resolveWebPlayer } from "../../utils/webPlayer";
@@ -1632,8 +1632,19 @@ export class MockBackend {
       case "remove_download":
       case "resume_downloads_now":
         return this._mockDownloads.command(method, args);
-      case "open_update_download_in_browser":
-        return {success:true,mock:true};
+      case "open_update_download_in_browser": {
+        const game = readMockGames().find((entry) => entry.id === Number(args[0]));
+        if (!game || !isWishlisted(game)) return {success:true,mock:true};
+        const link = String(args[1]);
+        const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
+        const host = link.split("-").at(-1) || "gofile";
+        const replaces = typeof args[2] === "string" && args[2] ? args[2] : null;
+        return this._mockDownloads.add("browser", game.id, game.latest_version || "v1.2", {site,host,archive_password:"f95zone"}, replaces);
+      }
+      case "answer_browser_download":
+      case "choose_browser_download_file":
+      case "reopen_browser_download":
+        return this._mockDownloads.browserCommand(method, args[0], args[1]);
       case "inspect_archive": {
         const fileName = String(args[0]).split(/[/\\]/).pop() || "";
         const stem = fileName.replace(/\.(zip|7z|rar|tar|tar\.gz|tgz|tar\.bz2|tbz2?|tar\.xz|txz)$/i, "");
@@ -1688,6 +1699,7 @@ export class MockBackend {
           creator,
           engine,
           downloaded_by_wlib: false,
+          browser_file: this._mockDownloads.jobs.some(job => job.kind === "browser" && job.details.archive_path === args[0]),
           engine_pending: pattern.includes("{engine}") && !engine.trim(),
           destination,
           tool_error: toolError,

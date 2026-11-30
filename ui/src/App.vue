@@ -258,7 +258,6 @@ const handleInstallArchiveRequest = async (event: Event) => {
 };
 
 // Downloads-folder scan (throttled, no background watcher).
-let lastDownloadScan = 0;
 const shownOfferKeys = new Set<string>();
 const offerToastByKey = new Map<string, number>();
 
@@ -283,9 +282,6 @@ const dismissOfferToast = (toastId: number) => {
 };
 
 const scanDownloadOffers = async () => {
-  const now = Date.now();
-  if (now - lastDownloadScan < 60_000) return;
-  lastDownloadScan = now;
   let offers: DownloadOffer[] = [];
   try {
     const result = await api.findDownloadOffers();
@@ -294,6 +290,13 @@ const scanDownloadOffers = async () => {
   } catch (error) {
     console.error("Failed to scan Downloads folder", error);
     return;
+  }
+  const availableKeys = new Set(offers.map(offer => offer.key));
+  for (const [key, id] of offerToastByKey) {
+    if (!availableKeys.has(key)) {
+      offerToastByKey.delete(key);
+      dismissToast(id);
+    }
   }
   for (const offer of offers) {
     if (shownOfferKeys.has(offer.key)) continue;

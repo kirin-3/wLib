@@ -27,6 +27,7 @@ from core.downloads.queue import (
     QueueJob,
     WorkerState,
 )
+from core.downloads.workers import BrowserWorker
 
 
 class FakeWorker:
@@ -170,6 +171,144 @@ def test_at_most_max_active_run(worker, clock):
     ids = [add(queue, game_id) for game_id in (1, 2, 3)]
     assert [queue.get(job_id).state for job_id in ids] == [RUNNING, RUNNING, QUEUED]
     assert worker.started == ids[:2]
+
+
+def test_browser_row_waits_outside_transfer_controls(worker, clock, monkeypatch):
+    from core.downloads import roots
+
+    browser = FakeWorker("browser")
+    browser.prepare_phase = PHASE_NEEDS_USER
+    queue = make_queue(worker, clock, browser, run_thread=True)
+    monkeypatch.setattr(roots, "is_available", lambda root: False)
+    row = queue.add("browser", 3, "Wanted", "1.0", {})
+    assert "staging_root" not in row.source
+    assert (row.state, row.reason) == (ATTENTION, "browser_download")
+    assert not queue.thread_alive()
+    status = queue.status(include_history=True)["queue"]
+    assert status["active"] == status["forecast"]["unknown"] == 0
+    assert status["history"] == []
+    assert queue.pause_all() == queue.resume_all() == 0
+    assert not queue.pause(row.id) and not queue.resume(row.id)
+    assert not queue.retry(row.id)
+    with pytest.raises(QueueError, match="cannot start now"):
+        queue.start_now(row.id)
+    assert browser.started == browser.shares == []
+    assert queue.in_use_roots() == set()
+    queue.close()
+
+    clock.now += 31 * 86400
+    restored = make_queue(worker, clock, FakeWorker("browser"))
+    restored.load()
+    restored_row = restored.get(row.id)
+    assert restored_row is not None
+    assert (restored_row.state, restored_row.reason) == (ATTENTION, "browser_download")
+    assert restored_row.source["opened_at"] == row.created_at
+
+
+def test_browser_row_keeps_its_position_and_uses_no_slot(worker, clock):
+    browser = FakeWorker("browser")
+    queue = make_queue(worker, clock, browser)
+    first = add(queue, 1)
+    waiting = add(queue, 2, kind="browser")
+    last = add(queue, 3)
+    queue.reorder([waiting, last, first])
+    assert order(queue) == [last, waiting, first]
+    assert queue.status()["queue"]["active"] == 2
+    assert queue.pause_all() == 2
+    assert queue.get(waiting).state == ATTENTION
+    assert browser.started == browser.stopped == []
+
+
+def test_refresh_browser_rows_saves_ready_and_ask_states(worker, clock):
+    import json
+
+    browser = FakeWorker("browser")
+    queue = make_queue(worker, clock, browser)
+    ready = queue.add("browser", 1, "Wanted", "1.0", {})
+    ask = queue.add("browser", 2, "Another", "1.0", {})
+    browser.states[ready.id] = WorkerState(
+        PHASE_DONE, details={"archive_path": "Wanted.zip", "browser_file": True}
+    )
+    browser.states[ask.id] = WorkerState(
+        PHASE_NEEDS_USER, details={"stage": "ask", "candidate": "Mystery.zip"}
+    )
+    paths = queue.refresh_browser_rows(
+        {
+            ready.id: {**ready.source, "found_path": "Wanted.zip"},
+            ask.id: {**ask.source, "asked_path": "Mystery.zip"},
+        }
+    )
+    assert paths == {"Mystery.zip", "Wanted.zip"}
+    assert ready.state == READY and ready.details["archive_path"] == "Wanted.zip"
+    assert ask.state == ATTENTION and ask.details["stage"] == "ask"
+    saved = {row["id"]: row for row in list_download_jobs()}
+    assert saved[ready.id]["state"] == READY
+    assert json.loads(saved[ready.id]["source"])["found_path"] == "Wanted.zip"
+    assert json.loads(saved[ask.id]["source"])["asked_path"] == "Mystery.zip"
+
+
+@pytest.mark.parametrize("action", ["remove", "forget_game", "installed"])
+def test_removing_browser_row_keeps_archive(worker, clock, tmp_path, action):
+    browser = BrowserWorker()
+    queue = make_queue(worker, clock, browser)
+    archive = tmp_path / "Wanted.zip"
+    archive.write_bytes(b"user archive")
+    row = queue.add("browser", 1, "Wanted", "1.0", {"archive_password": "example"})
+    queue.refresh_browser_rows({row.id: {**row.source, "found_path": str(archive)}})
+    assert row.state == READY
+
+    if action == "remove":
+        assert queue.remove(row.id)
+    elif action == "forget_game":
+        queue.forget_game(row.game_id)
+    else:
+        assert queue.installed(str(archive)) == [row.id]
+
+    assert archive.read_bytes() == b"user archive"
+    assert queue.get(row.id) is None
+    assert list_download_jobs() == []
+
+
+@pytest.mark.parametrize(
+    ("source", "phase", "details", "error"),
+    [
+        (
+            {},
+            PHASE_NEEDS_USER,
+            {"stage": "waiting_file", "detection_disabled": False},
+            "",
+        ),
+        (
+            {"asked_path": "TFoG.zip"},
+            PHASE_NEEDS_USER,
+            {"stage": "ask", "candidate": "TFoG.zip"},
+            "",
+        ),
+        (
+            {"found_path": "Wanted.zip", "found_size": 12},
+            PHASE_DONE,
+            {"archive_path": "Wanted.zip", "browser_file": True},
+            "",
+        ),
+        ({"expired": True}, PHASE_FAILED, {}, "No file found after 7 days"),
+    ],
+)
+def test_browser_worker_snapshot_restores_saved_source(
+    clock, source, phase, details, error
+):
+    queue = make_queue(BrowserWorker(), clock)
+    row = queue.add("browser", 1, "Wanted", "1.0", {})
+    queue.refresh_browser_rows({row.id: {**row.source, **source}})
+
+    worker = BrowserWorker()
+    restored = make_queue(worker, clock)
+    restored.load()
+    saved = restored.get(row.id)
+    assert saved is not None and saved.source == row.source
+    assert (saved.state, saved.reason) == (row.state, row.reason)
+    assert saved.details == details
+    snapshot = worker.snapshot(saved)
+    assert (snapshot.phase, snapshot.details, snapshot.error) == (phase, details, error)
 
 
 def test_preparing_job_waits_for_preparation(worker, clock):

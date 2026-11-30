@@ -77,6 +77,29 @@ def test_archive_inspection_identifies_staging(tmp_path, monkeypatch):
     manager.release(str(inside))
 
 
+def test_browser_archive_keeps_delete_off_in_staging(
+    tmp_path, monkeypatch, browser_download_api
+):
+    from core.archive_install import browser_archive_source, read_download_archive
+
+    api, game_id, _, _ = browser_download_api
+    stage = tmp_path / "downloads"
+    stage.mkdir()
+    path = stage / "Wanted.zip"
+    path.write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr("core.downloads.roots.default_root", lambda: stage)
+    job = api._download_queue.add("browser", game_id, "Wanted", "1.0", {})
+    archive = read_download_archive(str(path))
+    assert archive is not None
+    api._download_queue.refresh_browser_rows(
+        {job.id: browser_archive_source(job.source, archive)}
+    )
+
+    info = api.inspect_archive(str(path), game_id)
+    assert info["browser_file"] is True
+    assert info["downloaded_by_wlib"] is False
+
+
 def _saved_job(host="pixeldrain", label="Win"):
     from core.downloads.queue import QueueJob
 
@@ -109,6 +132,234 @@ def _thread(mirrors):
             }
         ],
     }
+
+
+@pytest.fixture
+def browser_download_api(monkeypatch):
+    from core.downloads.queue import DownloadQueue
+    from core.downloads.workers import BrowserWorker
+
+    database.init_db()
+    queue = DownloadQueue([BrowserWorker()], run_thread=False)
+    api = Api.__new__(Api)
+    api._download_queue = queue
+    api._update_downloads = UpdateDownloads(DownloadManager())
+    api._update_downloads.queue = queue
+    game_id = database.add_game(
+        "Wanted", "", version="", f95_url="https://f95zone.to/threads/1/"
+    )
+    assert game_id is not None
+    response = _thread(
+        [
+            {
+                "url": "https://gofile.io/d/demo",
+                "host": "gofile",
+                "label": "Gofile",
+                "part": "",
+                "split": False,
+            }
+        ]
+    )
+    response["archive_password"] = "test-password"
+    monkeypatch.setattr(
+        update_downloads.scraper, "fetch_thread_download_links", lambda _: response
+    )
+    links = api._update_downloads.get_links(game_id)
+    link_id = links["builds"][0]["mirrors"][0]["link_id"]
+    return api, game_id, link_id, response
+
+
+@pytest.mark.parametrize("case", ["wishlist", "installed", "duplicate", "failed_open"])
+def test_open_browser_tracks_wishlist_only_after_open(
+    monkeypatch, browser_download_api, case
+):
+    api, game_id, link_id, _ = browser_download_api
+    if case == "installed":
+        database.update_game(game_id, {"exe_path": "/games/Wanted/game.exe"})
+    if case == "duplicate":
+        api._download_queue.add("browser", game_id, "Wanted", "", {})
+    opened = []
+
+    def open_url(url):
+        opened.append(url)
+        return (
+            {"success": False, "error": "Browser unavailable"}
+            if case == "failed_open"
+            else {"success": True}
+        )
+
+    monkeypatch.setattr(api, "open_in_browser", open_url)
+    result = api.open_update_download_in_browser(game_id, link_id)
+    assert opened == ["https://gofile.io/d/demo"]
+    assert result["success"] is (case in ("wishlist", "installed"))
+    if case == "wishlist":
+        job = api._download_queue.get(result["job_id"])
+        assert job.kind == "browser" and job.version == "v2"
+        assert job.source["archive_password"] == "test-password"
+        assert job.source["host"] == "gofile"
+        assert "url" not in job.source
+        assert database.get_game(game_id)["latest_version"] == "v2"
+    else:
+        assert "job_id" not in result
+        assert database.get_game(game_id)["latest_version"] != "v2"
+        assert len(api._download_queue.jobs()) == (1 if case == "duplicate" else 0)
+        if case == "duplicate":
+            assert "already in the downloads" in result["error"]
+
+
+def test_open_browser_from_choose_another_replaces_the_row(
+    monkeypatch, browser_download_api
+):
+    api, game_id, link_id, _ = browser_download_api
+    old = api._download_queue.add("browser", game_id, "Wanted", "v1", {})
+    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+
+    result = api.open_update_download_in_browser(game_id, link_id, old.id)
+
+    assert result["success"] is True
+    assert [job.id for job in api._download_queue.jobs()] == [result["job_id"]]
+    assert api._download_queue.get(old.id) is None
+
+
+def test_find_download_offers_checks_three_browser_rows_in_one_folder_read(
+    monkeypatch, browser_download_api, tmp_path
+):
+    import os
+    import time
+
+    api, _, _, _ = browser_download_api
+    database.update_setting("downloads_folder", str(tmp_path))
+    titles = ["Wanted", "Another Game", "Third Game"]
+    rows = []
+    for index, title in enumerate(titles, start=1):
+        rows.append(api._download_queue.add("browser", index, title, "1.0", {}))
+        archive = tmp_path / f"{title}-1.0-pc.zip"
+        archive.write_bytes(b"archive")
+        old = time.time() - 25
+        os.utime(archive, (old, old))
+    # The same archive would also match another installed game's update.
+    installed_id = database.add_game("Wanted", "/games/old.exe", version="0.9")
+    database.update_game(installed_id, {"latest_version": "1.0"})
+    reads = []
+    listdir = os.listdir
+
+    def count_reads(path):
+        if path == str(tmp_path):
+            reads.append(path)
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", count_reads)
+    assert api.find_download_offers() == {"success": True, "offers": []}
+    assert reads == [str(tmp_path)]
+    assert [row.state for row in rows] == ["ready"] * 3
+
+
+def test_find_download_offers_leaves_browser_rows_waiting_when_disabled(
+    monkeypatch, browser_download_api, tmp_path
+):
+    import os
+
+    api, game_id, _, _ = browser_download_api
+    database.update_setting("downloads_folder", str(tmp_path))
+    database.update_setting("download_detection_enabled", "false")
+    row = api._download_queue.add("browser", game_id, "Wanted", "", {})
+
+    def unexpected_read(_):
+        pytest.fail("Detection is off")
+
+    monkeypatch.setattr(os, "listdir", unexpected_read)
+    assert api.find_download_offers() == {"success": True, "offers": []}
+    assert row.details == {"stage": "waiting_file", "detection_disabled": True}
+
+
+@pytest.mark.parametrize("choice", ["use", "reject"])
+def test_answer_browser_download(monkeypatch, browser_download_api, tmp_path, choice):
+    import os
+    import time
+
+    api, game_id, link_id, _ = browser_download_api
+    monkeypatch.setattr(api, "open_in_browser", lambda _: {"success": True})
+    database.update_setting("downloads_folder", str(tmp_path))
+    job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
+    path = tmp_path / "Mystery.zip"
+    path.write_bytes(b"archive")
+    old = time.time() - 20
+    os.utime(path, (old, old))
+    api.find_download_offers()
+    row = api._download_queue.get(job_id)
+    assert row.details["stage"] == "ask"
+
+    assert api.answer_browser_download(job_id, choice)["success"]
+    api.find_download_offers()
+    if choice == "use":
+        assert row.details["archive_path"] == str(path)
+        assert row.state == "ready"
+    else:
+        assert row.details["stage"] == "waiting_file"
+        assert len(row.source["rejected"]) == 1
+    assert path.read_bytes() == b"archive"
+
+
+@pytest.mark.parametrize("selected", ["", "readme.txt", "Wanted-1.0.zip"])
+def test_choose_browser_download_file(
+    monkeypatch, browser_download_api, tmp_path, selected
+):
+    api, game_id, link_id, _ = browser_download_api
+    monkeypatch.setattr(api, "open_in_browser", lambda _: {"success": True})
+    job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
+    path = tmp_path / selected
+    if selected:
+        path.write_bytes(b"PK\x03\x04")
+    monkeypatch.setattr(
+        api, "browse_archive_file", lambda _folder: str(path) if selected else ""
+    )
+    result = api.choose_browser_download_file(job_id)
+    row = api._download_queue.get(job_id)
+    if not selected:
+        assert result == {"success": True, "cancelled": True}
+        assert row.details["stage"] == "waiting_file"
+    elif selected.endswith(".txt"):
+        assert not result["success"]
+        assert row.details["stage"] == "waiting_file"
+    else:
+        assert result["success"]
+        assert row.details["archive_path"] == str(path)
+
+
+@pytest.mark.parametrize("available", [True, False])
+def test_reopen_browser_download_reads_current_mirror(
+    monkeypatch, browser_download_api, available
+):
+    api, game_id, link_id, response = browser_download_api
+    opened = []
+
+    def open_url(url):
+        opened.append(url)
+        return {"success": True}
+
+    monkeypatch.setattr(api, "open_in_browser", open_url)
+    job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
+    queue = api._download_queue
+    row = queue.get(job_id)
+    queue.refresh_browser_rows(
+        {job_id: {**row.source, "opened_at": 100, "expired": True}}
+    )
+    if available:
+        response["builds"][0]["mirrors"][0]["url"] = "https://gofile.io/d/updated"
+        response["archive_password"] = "updated-password"
+    else:
+        response["builds"][0]["mirrors"] = []
+    result = api.reopen_browser_download(job_id)
+    if available:
+        assert result["success"]
+        assert opened[-1] == "https://gofile.io/d/updated"
+        assert row.source["opened_at"] > 100
+        assert row.source["archive_password"] == "updated-password"
+        assert row.details["stage"] == "waiting_file"
+    else:
+        assert not result["success"] and result["error_code"] == "mirror_gone"
+        assert opened == ["https://gofile.io/d/demo"]
+        assert row.error_code == "no_file"
 
 
 def test_saved_job_reads_the_thread_and_matches_its_build(monkeypatch):

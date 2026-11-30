@@ -14,7 +14,7 @@ from core import database, extension_bridge, game_lookup, lewdcorner, scraper
 from core.download_links import IN_APP_HOSTS, Build, masked_download_site
 from core.downloads.hosts import mega, pixeldrain
 from core.downloads.manager import DownloadManager, Resolve
-from core.downloads.queue import DownloadQueue, QueueJob
+from core.downloads.queue import BROWSER_KIND, DownloadQueue, QueueJob
 from core.downloads.transfer import DownloadError
 
 
@@ -400,15 +400,12 @@ class UpdateDownloads:
         if not _in_app(host, url):
             raise DownloadError(_not_in_app_error(host))
         game = database.get_game(game_id) or {}
-        source: dict[str, object] = dict(zip(KEY_FIELDS, link.key, strict=True))
-        if link.password:
-            source["archive_password"] = link.password
         return self.queue.add(
             "host",
             game_id,
             str(game.get("title") or ""),
             link.version,
-            source,
+            _link_source(link),
             HostContext(self._resolver(url, host)),
             replaces=replaces,
         )
@@ -418,6 +415,14 @@ class UpdateDownloads:
 
         Raises DownloadError when the thread cannot be read or no longer offers the mirror.
         """
+        chosen = self._find_saved_mirror(job)
+        if chosen.password:
+            job.source["archive_password"] = chosen.password
+        else:
+            _ = job.source.pop("archive_password", None)
+        return self._resolver(chosen.url, chosen.key.host)
+
+    def _find_saved_mirror(self, job: QueueJob, *, refresh: bool = False) -> _Link:
         source = job.source
         site: lewdcorner.Site = "lc" if source.get("site") == "lc" else "f95"
         fields: dict[str, str] = {
@@ -458,7 +463,11 @@ class UpdateDownloads:
                 getattr(key, name) == value for name, value in fields.items()
             )
         with self.lock:
-            links = self._matches(job.game_id, same, job.version, fresh=True)
+            links = (
+                []
+                if refresh
+                else self._matches(job.game_id, same, job.version, fresh=True)
+            )
         if not links:
             result = self.get_links(job.game_id, site, picker=False)
             if not result.get("success"):
@@ -482,15 +491,52 @@ class UpdateDownloads:
             links = [link for link in links if link.key.copy == copy]
             if not links:
                 raise DownloadError(_gone(job.version))
-        chosen = links[0]
-        if chosen.password:
-            job.source["archive_password"] = chosen.password
-        else:
-            _ = job.source.pop("archive_password", None)
-        return self._resolver(chosen.url, chosen.key.host)
+        return links[0]
+
+    def reopen_browser(
+        self, job: QueueJob, open_url: Callable[[str], Mapping[str, object]]
+    ) -> tuple[dict[str, object], str]:
+        chosen = self._find_saved_mirror(job, refresh=True)
+        return dict(open_url(chosen.url)), chosen.password
 
     def browser_link(self, game_id: int, link_id: str) -> str:
         return self._find(game_id, link_id).url
+
+    def open_browser(
+        self,
+        game_id: int,
+        link_id: str,
+        open_url: Callable[[str], Mapping[str, object]],
+        replaces: str | None = None,
+    ) -> tuple[dict[str, object], QueueJob | None]:
+        link = self._find(game_id, link_id)
+        response = dict(open_url(link.url))
+        if not response.get("success"):
+            return response, None
+        game = database.get_game(game_id)
+        if game is None or str(game.get("exe_path") or "").strip():
+            return response, None
+        if self.queue is None:
+            raise DownloadError("Downloads are not ready yet")
+        source = _link_source(link)
+        if database.get_setting("download_detection_enabled") == "false":
+            source["detection_disabled"] = True
+        job = self.queue.add(
+            BROWSER_KIND,
+            game_id,
+            str(game.get("title") or ""),
+            link.version,
+            source,
+            replaces=replaces,
+        )
+        return response, job
+
+
+def _link_source(link: _Link) -> dict[str, object]:
+    source: dict[str, object] = dict(zip(KEY_FIELDS, link.key, strict=True))
+    if link.password:
+        source["archive_password"] = link.password
+    return source
 
 
 def _full_match(key: _LinkKey) -> Callable[[_LinkKey], bool]:

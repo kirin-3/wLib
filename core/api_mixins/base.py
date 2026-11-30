@@ -2407,11 +2407,11 @@ class ApiBase:
             self.steam_sync.schedule()
 
     def _build_download_queue(self, download_manager: DownloadManager) -> DownloadQueue:
-        """The one download queue over both workers; restores the saved queue."""
+        """Build the download queue and restore its saved rows."""
         from core import power
         from core.downloads import torrents
         from core.downloads.queue import DownloadQueue
-        from core.downloads.workers import HostWorker, TorrentWorker
+        from core.downloads.workers import BrowserWorker, HostWorker, TorrentWorker
 
         def fetch_for(rpdl_id: int) -> Callable[[], bytes]:
             return lambda: self._fetch_checked_rpdl_torrent(rpdl_id)
@@ -2420,6 +2420,7 @@ class ApiBase:
             [
                 HostWorker(download_manager, self._update_downloads.relink),
                 TorrentWorker(lambda: torrents.supervisor, fetch_for),
+                BrowserWorker(),
             ],
             running_games=self.get_running_games,
             on_battery=power.on_battery,

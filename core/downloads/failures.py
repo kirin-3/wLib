@@ -21,6 +21,7 @@ EXTENSION = "extension"
 CHECK_TIMEOUT = "check_timeout"
 PERMISSION = "permission"
 MIRROR_GONE = "mirror_gone"
+NO_FILE = "no_file"
 ENGINE = "engine"
 UNKNOWN = "unknown"
 
@@ -38,6 +39,7 @@ CODES = (
     CHECK_TIMEOUT,
     PERMISSION,
     MIRROR_GONE,
+    NO_FILE,
     ENGINE,
     UNKNOWN,
 )
@@ -86,6 +88,7 @@ _PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
     (DISK, ("not enough disk space", "free disk space")),
     (WRITE, ("could not save the download", "files could not be written")),
     (DOWNLOAD_ROOT_MISSING, ("download folder not available",)),
+    (NO_FILE, ("no file found",)),
     (
         SIGN_IN,
         (

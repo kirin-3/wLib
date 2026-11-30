@@ -548,6 +548,7 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   /** Folder to offer as a new library folder ("" when none is safe to suggest). */
   suggested_library_folder?: string;
   downloaded_by_wlib?: boolean;
+  browser_file?: boolean;
   /** "folder" when the source is a game folder downloaded by a torrent. */
   source_kind?: "archive" | "folder";
   /** The source lies in wLib's torrent staging area. */
@@ -603,7 +604,7 @@ export type DownloadQueueState = "preparing" | "queued" | "retry_wait" | "held" 
 /** Failure codes from core/downloads/failures.py; the UI owns the words. */
 export type DownloadFailureCode =
   | "network" | "removed" | "quota" | "challenge" | "invalid" | "disk" | "write" | "download_root_missing" | "sign_in"
-  | "extension" | "check_timeout" | "permission" | "mirror_gone" | "engine" | "unknown";
+  | "extension" | "check_timeout" | "permission" | "mirror_gone" | "no_file" | "engine" | "unknown";
 export interface DownloadJobDetails {
   /** Worker step: resolving, needs_user, downloading, verifying, fetching, paused, done, ... */
   stage?: string;
@@ -620,17 +621,20 @@ export interface DownloadJobDetails {
   payload_kind?: "archive" | "folder" | "";
   installed?: boolean;
   restarting?: boolean;
+  browser_file?: boolean;
+  candidate?: string;
+  detection_disabled?: boolean;
 }
 export interface DownloadJobSource { site?: DownloadSite; label?: string; section?: string; platform?: string; host?: string; part?: string; rpdl_id?: number; archive_password?: string }
 export interface DownloadQueueJob {
   job_id: string;
-  kind: "host" | "torrent";
+  kind: "host" | "torrent" | "browser";
   game_id: number;
   game_wishlisted?: boolean;
   title: string;
   version: string;
   state: DownloadQueueState;
-  /** "game" or "battery" for held; "browser_check" for a check in the browser; "preparing" for a pause while preparing. */
+  /** "game" or "battery" for held; "browser_check" for a host check; "browser_download" for pickup; "preparing" for a pause while preparing. */
   reason: string;
   position: number;
   error_code: DownloadFailureCode | "";
@@ -2163,6 +2167,7 @@ declare global {
 
 class ApiService {
   private gameSaves = new Map<number, Promise<void>>();
+  private downloadOfferScan: { desktop: boolean; expires: number; result: Promise<DownloadOffersResponse> } | null = null;
   constructor() {
     this.isWebview = window.pywebview !== undefined;
     this._mockWarnings = new Set();
@@ -3102,8 +3107,18 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("answer_seed_prompt", jobId, seed, remember);
   }
   async stopSeeding(jobId: string): Promise<ApiBasicResponse> { return this.invoke<ApiBasicResponse>("stop_seeding", jobId); }
-  async openUpdateDownloadInBrowser(gameId: number, linkId: string): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("open_update_download_in_browser", gameId, linkId);
+  /** `replaces`: the download that "Choose another" started from; a wishlisted game's browser row takes its place. */
+  async openUpdateDownloadInBrowser(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & { job_id?: string }> {
+    return this.invokeLibraryChange<ApiBasicResponse & { job_id?: string }>("open_update_download_in_browser", gameId, linkId, replaces);
+  }
+  async answerBrowserDownload(jobId: string, choice: "use" | "reject"): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("answer_browser_download", jobId, choice);
+  }
+  async chooseBrowserDownloadFile(jobId: string): Promise<ApiBasicResponse & { cancelled?: boolean }> {
+    return this.invoke<ApiBasicResponse & { cancelled?: boolean }>("choose_browser_download_file", jobId);
+  }
+  async reopenBrowserDownload(jobId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("reopen_browser_download", jobId);
   }
 
   async inspectArchive(archivePath: string, gameId: number | null = null, targetId: number | null = null, libraryFolder: string | null = null): Promise<ArchiveInspectResponse> {
@@ -3127,11 +3142,26 @@ class ApiService {
   }
 
   async findDownloadOffers(): Promise<DownloadOffersResponse> {
-    return this.invoke<DownloadOffersResponse>("find_download_offers");
+    const now = Date.now();
+    const desktop = typeof window.pywebview?.api?.find_download_offers === "function";
+    if (this.downloadOfferScan?.desktop === desktop && now < this.downloadOfferScan.expires) {
+      return this.downloadOfferScan.result;
+    }
+    const result = this.invoke<DownloadOffersResponse>("find_download_offers");
+    this.downloadOfferScan = { desktop, expires: now + 60_000, result };
+    return result;
   }
 
   async dismissDownloadOffer(key: string): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("dismiss_download_offer", key);
+    const response = await this.invoke<ApiBasicResponse>("dismiss_download_offer", key);
+    const scan = this.downloadOfferScan;
+    if (response.success && scan) {
+      scan.result = scan.result.then(result => ({
+        ...result,
+        ...(result.offers ? { offers: result.offers.filter(offer => offer.key !== key) } : {}),
+      }));
+    }
+    return response;
   }
 
   async installRpgmakerDependencies(

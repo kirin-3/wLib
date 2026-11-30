@@ -55,6 +55,8 @@ WAITING_STATES = (PREPARING, QUEUED, RETRY_WAIT, HELD)
 REASON_GAME = "game"
 REASON_BATTERY = "battery"
 REASON_BROWSER_CHECK = "browser_check"
+REASON_BROWSER_DOWNLOAD = "browser_download"
+BROWSER_KIND = "browser"
 # A job the user paused while it was still preparing.
 REASON_PREPARING = "preparing"
 
@@ -294,11 +296,21 @@ class DownloadQueue:
 
     def _move_to_top_of_waiting(self, jobs: list[QueueJob]) -> None:
         """Put `jobs` before every other job, keeping their own order."""
-        ids = {job.id for job in jobs}
-        rest = [job for job in self._ordered() if job.id not in ids]
-        for index, job in enumerate([*jobs, *rest]):
+        named = [job for job in jobs if job.kind != BROWSER_KIND]
+        if not named:
+            return
+        ids = {job.id for job in named}
+        ordered = self._ordered()
+        rest = [
+            job for job in ordered if job.kind != BROWSER_KIND and job.id not in ids
+        ]
+        transfers = iter([*named, *rest])
+        reordered = [
+            job if job.kind == BROWSER_KIND else next(transfers) for job in ordered
+        ]
+        for index, job in enumerate(reordered):
             job.position = index
-        self._store.reorder([job.id for job in [*jobs, *rest]])
+        self._store.reorder([job.id for job in reordered])
 
     def _running(self) -> list[QueueJob]:
         return [job for job in self._jobs.values() if job.state == RUNNING]
@@ -309,9 +321,12 @@ class DownloadQueue:
 
     def _needs_tick(self) -> bool:
         return any(
-            job.state in (PREPARING, QUEUED, RETRY_WAIT, HELD, RUNNING)
-            or self._transient_attention(job)
-            or (job.state == PAUSED and job.reason == REASON_PREPARING)
+            job.kind != BROWSER_KIND
+            and (
+                job.state in (PREPARING, QUEUED, RETRY_WAIT, HELD, RUNNING)
+                or self._transient_attention(job)
+                or (job.state == PAUSED and job.reason == REASON_PREPARING)
+            )
             for job in self._jobs.values()
         )
 
@@ -609,7 +624,7 @@ class DownloadQueue:
         for job in self._ordered():
             if running >= self._max_active:
                 break
-            if job.state != QUEUED:
+            if job.kind == BROWSER_KIND or job.state != QUEUED:
                 continue
             self._start(job, now)
             running += 1
@@ -640,6 +655,8 @@ class DownloadQueue:
             sides[job.kind] = sides.get(job.kind, 0.0) + job.speed
         self._history.append(total)
         for kind in self._workers:
+            if kind == BROWSER_KIND:
+                continue
             self._side_speed.setdefault(kind, deque(maxlen=2)).append(
                 sides.get(kind, 0.0)
             )
@@ -661,6 +678,8 @@ class DownloadQueue:
         shares = {"host": host_share, "torrent": torrent_share}
         limited = self._limit_kib > 0
         for kind, worker in self._workers.items():
+            if kind == BROWSER_KIND:
+                continue
             share = shares.get(kind, 0)
             if self._shares.get(kind) == share and kind in self._shares:
                 continue
@@ -676,6 +695,8 @@ class DownloadQueue:
         """Register `job` with its worker to begin preparation. Call with the lock held."""
         try:
             self._worker(job).prepare(job, context)
+            if job.kind == BROWSER_KIND:
+                job.details = dict(self._worker(job).snapshot(job).details)
         except Exception as exc:
             self._fail(job, str(exc) or type(exc).__name__, self._clock())
 
@@ -697,6 +718,8 @@ class DownloadQueue:
             replaced = self._jobs.get(replaces) if replaces else None
             if replaces and replaced is None:
                 raise QueueError("The download to replace was not found")
+            if replaced is not None and replaced.game_id != game_id:
+                raise QueueError("The download to replace is for a different game")
             if any(
                 job.game_id == game_id and job.state != READY and job is not replaced
                 for job in self._jobs.values()
@@ -705,7 +728,8 @@ class DownloadQueue:
             # The same build and mirror again resumes the old partial file.
             # Workers add their own keys (part_file, archive) to the old source.
             same = (
-                replaced is not None
+                kind != BROWSER_KIND
+                and replaced is not None
                 and replaced.kind == kind
                 and bool(source)
                 and all(
@@ -727,31 +751,38 @@ class DownloadQueue:
                     if roots.is_available(old_root):
                         carry_part = replaced_part
                         target_root = old_root
-            if target_root is None:
+            if target_root is None and kind != BROWSER_KIND:
                 raw_root = source.get("staging_root")
                 target_root = (
                     Path(raw_root.strip())
                     if isinstance(raw_root, str) and raw_root.strip()
                     else roots.current_root()
                 )
-            if not roots.is_available(target_root):
+            if target_root is not None and not roots.is_available(target_root):
                 raise QueueError(roots.MSG_ROOT_MISSING)
             now = self._clock()
+            job_source = dict(source)
+            if target_root is not None:
+                job_source["staging_root"] = str(target_root)
+                roots.remember(target_root)
+            else:
+                _ = job_source.pop("staging_root", None)
+                job_source["opened_at"] = now
             job = QueueJob(
                 id=uuid.uuid4().hex,
                 kind=kind,
                 game_id=game_id,
                 title=title,
                 version=version,
-                state=PREPARING,
-                source={**dict(source), "staging_root": str(target_root)},
+                state=ATTENTION if kind == BROWSER_KIND else PREPARING,
+                reason=REASON_BROWSER_DOWNLOAD if kind == BROWSER_KIND else "",
+                source=job_source,
                 created_at=now,
                 updated_at=now,
             )
             if carry_part:
                 # Startup cleanup keeps the partial files that jobs name.
                 job.source["part_file"] = carry_part
-            roots.remember(target_root)
             ordered = self._ordered()
             if replaced is not None:
                 index = ordered.index(replaced)
@@ -794,7 +825,7 @@ class DownloadQueue:
     def move_to_top(self, job_id: str) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None:
+            if job is None or job.kind == BROWSER_KIND:
                 return False
             self._move_to_top_of_waiting([job])
         self.poke()
@@ -818,7 +849,12 @@ class DownloadQueue:
         job = self._jobs.get(job_id)
         if job is None:
             raise QueueError("The download was not found")
-        if job.state not in (QUEUED, RETRY_WAIT, HELD, PAUSED):
+        if job.kind == BROWSER_KIND or job.state not in (
+            QUEUED,
+            RETRY_WAIT,
+            HELD,
+            PAUSED,
+        ):
             raise QueueError("The download cannot start now")
         if job.state == PAUSED and job.reason == REASON_PREPARING:
             self._set_state(job, PREPARING)
@@ -865,6 +901,8 @@ class DownloadQueue:
         return True
 
     def _pause(self, job: QueueJob) -> bool:
+        if job.kind == BROWSER_KIND:
+            return False
         if job.state == RUNNING:
             self._stop_running(job)
             self._set_state(job, PAUSED)
@@ -882,7 +920,7 @@ class DownloadQueue:
     def resume(self, job_id: str) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None or job.state != PAUSED:
+            if job is None or job.kind == BROWSER_KIND or job.state != PAUSED:
                 return False
             self._set_state(
                 job, PREPARING if job.reason == REASON_PREPARING else QUEUED
@@ -900,7 +938,11 @@ class DownloadQueue:
 
     def resume_all(self) -> int:
         with self._lock:
-            paused = [job for job in self._ordered() if job.state == PAUSED]
+            paused = [
+                job
+                for job in self._ordered()
+                if job.kind != BROWSER_KIND and job.state == PAUSED
+            ]
             for job in paused:
                 self._set_state(
                     job, PREPARING if job.reason == REASON_PREPARING else QUEUED
@@ -914,7 +956,11 @@ class DownloadQueue:
         """Retry a failed job, or one that waits for an automatic retry, at once."""
         with self._lock:
             job = self._jobs.get(job_id)
-            if job is None or job.state not in (ATTENTION, RETRY_WAIT):
+            if (
+                job is None
+                or job.kind == BROWSER_KIND
+                or job.state not in (ATTENTION, RETRY_WAIT)
+            ):
                 return False
             job.retries = 0
             job.retry_at = None
@@ -974,7 +1020,8 @@ class DownloadQueue:
             jobs = [
                 job
                 for job in self._jobs.values()
-                if roots.root_identity(roots.job_root(job.source)) == target
+                if job.kind != BROWSER_KIND
+                and roots.root_identity(roots.job_root(job.source)) == target
             ]
             for job in jobs:
                 _ = self._jobs.pop(job.id, None)
@@ -995,7 +1042,11 @@ class DownloadQueue:
     def in_use_roots(self) -> set[Path]:
         """Download roots referenced by any job still in the queue."""
         with self._lock:
-            return {roots.job_root(job.source) for job in self._jobs.values()}
+            return {
+                roots.job_root(job.source)
+                for job in self._jobs.values()
+                if job.kind != BROWSER_KIND
+            }
 
     def queued_job_count_for_root(self, root: Path) -> int:
         target = roots.root_identity(root)
@@ -1003,7 +1054,8 @@ class DownloadQueue:
             return sum(
                 1
                 for job in self._jobs.values()
-                if roots.root_identity(roots.job_root(job.source)) == target
+                if job.kind != BROWSER_KIND
+                and roots.root_identity(roots.job_root(job.source)) == target
             )
 
     def _remove_data(self, job: QueueJob, *, keep_partial: bool = False) -> None:
@@ -1062,6 +1114,18 @@ class DownloadQueue:
         with self._lock:
             return self._ordered()
 
+    def owns_browser_archive(self, path: str) -> bool:
+        target = _resolved(path)
+        if target is None:
+            return False
+        with self._lock:
+            return any(
+                job.kind == BROWSER_KIND
+                and job.state == READY
+                and _resolved(str(job.details.get("archive_path") or "")) == target
+                for job in self._jobs.values()
+            )
+
     def refresh(self) -> None:
         """Read the workers once (without starting anything), for a fresh status."""
         with self._lock:
@@ -1084,6 +1148,69 @@ class DownloadQueue:
                         self._take_progress(
                             job, state, now, source_changed=source_changed
                         )
+
+    def refresh_browser_rows(
+        self,
+        results: Mapping[str, dict[str, object]]
+        | Callable[[list[QueueJob]], Mapping[str, dict[str, object]]],
+    ) -> set[str]:
+        """Apply browser source updates and return the paths the rows own.
+
+        A callable can choose updates with the same lock held, so actions and
+        scans cannot claim the same archive or overwrite a newer answer.
+        """
+        with self._lock:
+            rows = [job for job in self._ordered() if job.kind == BROWSER_KIND]
+            updates = results(rows) if callable(results) else results
+            now = self._clock()
+            unfinished_games = {
+                job.game_id for job in self._jobs.values() if job.state != READY
+            }
+            removed = False
+            for job in rows:
+                source = updates.get(job.id)
+                if source is None or source == job.source:
+                    continue
+                if job.state == READY and not source.get("found_path"):
+                    if job.game_id in unfinished_games:
+                        del self._jobs[job.id]
+                        self._store.delete(job.id)
+                        removed = True
+                        continue
+                    unfinished_games.add(job.game_id)
+                job.source = dict(source)
+                state = self._worker(job).snapshot(job)
+                job.details = dict(state.details)
+                job.can_continue = state.can_continue
+                job.bytes_done, job.bytes_total = state.bytes_done, state.bytes_total
+                if state.phase == PHASE_DONE:
+                    job.finished_at = job.finished_at if job.state == READY else now
+                    job.state, job.reason = READY, ""
+                else:
+                    job.finished_at = None
+                    job.state, job.reason = ATTENTION, REASON_BROWSER_DOWNLOAD
+                job.error_text = state.error
+                job.error_code = failures.classify(state.error) if state.error else ""
+                self._save(
+                    job,
+                    "source",
+                    "state",
+                    "reason",
+                    "finished_at",
+                    "error_code",
+                    "error_text",
+                    "bytes_done",
+                    "bytes_total",
+                )
+            if removed:
+                self._renumber()
+            return {
+                path
+                for job in rows
+                if job.id in self._jobs
+                for key in ("found_path", "asked_path")
+                if isinstance(path := job.source.get(key), str) and path
+            }
 
     def status(self, include_history: bool = False) -> dict[str, object]:
         self.refresh()
@@ -1153,7 +1280,7 @@ class DownloadQueue:
         unknown = 0
         needed_by_root: dict[str, tuple[Path, int]] = {}
         for job in self._jobs.values():
-            if job.state == READY:
+            if job.state == READY or job.kind == BROWSER_KIND:
                 continue
             if job.bytes_total is None or job.bytes_total <= 0:
                 unknown += 1
@@ -1279,8 +1406,9 @@ class DownloadQueue:
             restarted: list[QueueJob] = []
             for job in saved:
                 worker = self._workers[job.kind]
-                job_root = roots.job_root(job.source)
-                if not roots.is_available(job_root):
+                if job.kind != BROWSER_KIND and not roots.is_available(
+                    roots.job_root(job.source)
+                ):
                     # Keep the DB row untouched so original state returns when the root does.
                     job.state = ATTENTION
                     job.reason = ""
@@ -1304,6 +1432,10 @@ class DownloadQueue:
                     alive = False
                 if not alive:
                     self._store.delete(job.id)
+                    continue
+                if job.kind == BROWSER_KIND:
+                    self._take_progress(job, worker.snapshot(job), now)
+                    self._jobs[job.id] = job
                     continue
                 if job.state != READY and self._restored_done(job, now):
                     # Finished after the last tick saved the row (the torrent

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Adapters that let the download queue drive the two transfer engines.
+"""Workers for downloads the queue tracks.
 
 `TorrentWorker` wraps `TorrentSupervisor`: a waiting torrent is a paused
 torrent (design D4). `HostWorker` wraps `DownloadManager` (design D5, D6).
@@ -16,6 +16,7 @@ from typing import final
 from core.downloads import failures, roots
 from core.downloads.queue import (
     ATTENTION,
+    BROWSER_KIND,
     PAUSED,
     PHASE_DONE,
     PHASE_FAILED,
@@ -64,6 +65,72 @@ def _float(value: object) -> float:
         if isinstance(value, (int, float)) and not isinstance(value, bool)
         else 0.0
     )
+
+
+@final
+class BrowserWorker:
+    """Track an archive downloaded outside wLib without taking ownership of it."""
+
+    kind = BROWSER_KIND
+
+    def prepare(self, job: QueueJob, context: object) -> None:
+        _ = job, context
+
+    def start(self, job: QueueJob) -> None:
+        _ = job
+
+    def stop(self, job: QueueJob) -> None:
+        _ = job
+
+    def remove(self, job: QueueJob, *, keep_partial: bool = False) -> None:
+        _ = job, keep_partial
+
+    def forget(self, job: QueueJob) -> None:
+        _ = job
+
+    def snapshot(self, job: QueueJob) -> WorkerState:
+        source = job.source
+        if path := str(source.get("found_path") or ""):
+            size = _int(source.get("found_size"))
+            return WorkerState(
+                PHASE_DONE,
+                bytes_done=size,
+                bytes_total=size,
+                can_continue=False,
+                details={"archive_path": path, "browser_file": True},
+            )
+        if path := str(source.get("asked_path") or ""):
+            return WorkerState(
+                PHASE_NEEDS_USER,
+                can_continue=False,
+                details={"stage": "ask", "candidate": Path(path).name},
+            )
+        if source.get("expired"):
+            return WorkerState(
+                PHASE_FAILED, error="No file found after 7 days", can_continue=False
+            )
+        return WorkerState(
+            PHASE_NEEDS_USER,
+            can_continue=False,
+            details={
+                "stage": "waiting_file",
+                "detection_disabled": source.get("detection_disabled") is True,
+            },
+        )
+
+    def restore(self, job: QueueJob) -> bool:
+        _ = job
+        return True
+
+    def unclaimed(self, claimed: set[str]) -> list[QueueJob]:
+        _ = claimed
+        return []
+
+    def set_speed_share(self, kib: int, limited: bool) -> None:
+        _ = kib, limited
+
+    def cleanup(self, jobs: list[QueueJob]) -> None:
+        _ = jobs
 
 
 @dataclass
