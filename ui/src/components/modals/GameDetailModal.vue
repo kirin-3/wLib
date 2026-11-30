@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { ENGINE_OPTIONS, type EngineOption } from "../../utils/engines";
+import { ENGINE_OPTIONS, engineSaveFields, type EngineOption } from "../../utils/engines";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
 import { useControllerActions } from "../../utils/controllerActions";
@@ -2165,6 +2165,12 @@ const save = async () => {
   // snapshot was submitted, so it is the only state that may become the saved baseline.
   const submittedSnapshot = formSnapshot();
   const submittedQuickFields = quickFields();
+  let savedEngine: unknown;
+  try {
+    savedEngine = (JSON.parse(savedSnapshot.value || "{}") as Record<string, unknown>).engine;
+  } catch {
+    savedEngine = undefined;
+  }
   saving.value = true;
   try {
     const res = await api.updateGame(gameId, {
@@ -2186,7 +2192,7 @@ const save = async () => {
       ...userEditedTagFields(),
       progress: notes.value,
       note_links: noteLinks.value.map(link => ({ ...link })),
-      engine: normalizeEngine(engine.value),
+      ...engineSaveFields(normalizeEngine(engine.value), savedEngine),
       gamemode: gamemode.value,
       mangohud: mangohud.value,
       gamescope: gamescope.value,
