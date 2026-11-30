@@ -60,9 +60,13 @@ def run(source, lib, **extra):
     )
 
 
-def test_folder_install_flattens_wrapper_and_points_to_new_exe(tmp_path, env):
+def test_folder_install_flattens_wrapper_and_points_to_new_exe(
+    tmp_path, env, monkeypatch
+):
     import core.database as database
 
+    installed_at = "2026-11-29T16:30:00+03:00"
+    monkeypatch.setattr(database, "local_now_iso", lambda: installed_at)
     folder, game = make_download(tmp_path, phase="ended")
     env.load()
     lib = tmp_path / "lib"
@@ -79,6 +83,7 @@ def test_folder_install_flattens_wrapper_and_points_to_new_exe(tmp_path, env):
     assert (
         game_row["exe_path"] == str(dest / "Game.exe") and game_row["version"] == "0.8"
     )
+    assert game_row["last_installed_at"] == installed_at
 
 
 def test_folder_outside_staging_is_refused(tmp_path):

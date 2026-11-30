@@ -102,6 +102,42 @@ def test_first_push_idle_and_local_change():
     assert json.loads(location.data)["games"][0]["user_state"]["rating"] == "9"
 
 
+def test_last_installed_at_advances_local_sync_timestamp():
+    game_id = database.add_game("Installed game", "")
+    previous = "2000-01-01T00:00:00.000Z"
+    database.update_setting("sync_local_modified_at", previous)
+
+    database.update_game(game_id, {"last_installed_at": "2026-11-29T16:30:00+03:00"})
+
+    assert database.get_setting("sync_local_modified_at") > previous
+
+
+def test_last_installed_at_sync_push_and_pull():
+    location = MemoryLocation()
+    sync = manager(location)
+    game_id = database.add_game("Installed game", "")
+    installed_at = "2026-11-29T16:30:00+03:00"
+    database.update_game(game_id, {"last_installed_at": installed_at})
+    assert sync.run()["state"] == "idle"
+
+    backup = json.loads(location.data)
+    state = backup["games"][0]["user_state"]
+    assert state["last_installed_at"] == installed_at
+
+    remote_time = "2026-11-30T18:30:00+03:00"
+    state["last_installed_at"] = remote_time
+    backup["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
+    location.change(backup)
+    assert sync.run()["state"] == "idle"
+    assert database.get_all_games()[0]["last_installed_at"] == remote_time
+
+    state["last_installed_at"] = ""
+    backup["sync"]["modified_at"] = "2099-01-02T00:00:00Z"
+    location.change(backup)
+    assert sync.run()["state"] == "idle"
+    assert database.get_all_games()[0]["last_installed_at"] == remote_time
+
+
 def test_finished_version_round_trips_between_libraries(tmp_path, monkeypatch):
     location = MemoryLocation()
     sync = manager(location)

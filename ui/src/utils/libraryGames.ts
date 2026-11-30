@@ -393,6 +393,17 @@ export const matchesMinRatingFilter = (
   return score !== null && score >= threshold;
 };
 
+export const recentActivityTime = (game: GameRecord): number => {
+  const threadTime = game.latest_site === "f95" ? game.f95_latest_at
+    : game.latest_site === "lc" ? game.lc_latest_at : undefined;
+  let latest = 0;
+  for (const value of [game.date_added, game.last_played, game.last_installed_at, threadTime]) {
+    const time = Date.parse(value || "");
+    if (time && (!latest || time > latest)) latest = time;
+  }
+  return latest;
+};
+
 export const compareLibraryGames = (
   a: GameRecord,
   b: GameRecord,
@@ -420,6 +431,8 @@ export const compareLibraryGames = (
       case "last_played":
       case "date_added":
         return Date.parse(game[field] || "") || 0;
+      case "recent_activity":
+        return recentActivityTime(game);
       case "play_status":
         return normalizePlayStatus(game.play_status, game.status).toLowerCase();
       case "version":

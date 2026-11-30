@@ -1235,6 +1235,8 @@ class LibraryMixin(ApiBase):
         updated_fields: dict[str, object] = dict(
             cast(Mapping[str, object], fields or {})
         )
+        # Only the installer records install activity.
+        _ = updated_fields.pop("last_installed_at", None)
         title = updated_fields.get("title")
         if title is not None:
             # None is ignored by the database helper, like every other field.

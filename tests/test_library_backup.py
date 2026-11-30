@@ -2838,6 +2838,30 @@ def test_export_carries_notes_but_not_attachments(tmp_path, monkeypatch):
     assert "%PDF" not in exported_text
 
 
+def test_last_installed_at_export_requires_user_state():
+    game_id = add_game("Installed game", "")
+    installed_at = "2026-11-29T16:30:00+03:00"
+    update_game(game_id, {"last_installed_at": installed_at})
+
+    backup = build_library_backup({"sections": [SECTION_USER_STATE]})
+    assert backup["games"][0]["user_state"]["last_installed_at"] == installed_at
+
+    backup = build_library_backup({"sections": [SECTION_METADATA]})
+    assert "last_installed_at" not in json.dumps(backup)
+
+
+@pytest.mark.parametrize("incoming", [{}, {"last_installed_at": " "}])
+def test_last_installed_at_import_preserves_local_without_a_value(incoming):
+    game_id = add_game("Installed game", "")
+    installed_at = "2026-11-29T16:30:00+03:00"
+    update_game(game_id, {"last_installed_at": installed_at})
+    backup = build_library_backup()
+    backup["games"][0]["user_state"] = incoming
+
+    assert apply_library_backup(backup)["updated"] == 1
+    assert get_all_games()[0]["last_installed_at"] == installed_at
+
+
 def test_journal_export_import_and_older_reader(tmp_path, monkeypatch):
     from core import database, library_backup
 

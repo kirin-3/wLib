@@ -338,6 +338,23 @@ def test_init_db_folds_itch_link_case_and_drops_duplicates():
     assert ids == ["creator/my-game", "creator/other"]
 
 
+def test_last_installed_at_migrates_old_schema():
+    game_id = add_game("Older game", "")
+    with closing(get_connection()) as conn:
+        conn.execute("DROP TRIGGER sync_games_update")
+        conn.execute("ALTER TABLE games DROP COLUMN last_installed_at")
+        conn.commit()
+
+    init_db()
+    init_db()
+
+    with closing(get_connection()) as conn:
+        columns = {row[1]: row[2] for row in conn.execute("PRAGMA table_info(games)")}
+    assert columns["last_installed_at"] == "TIMESTAMP"
+    assert get_all_games()[0]["id"] == game_id
+    assert get_all_games()[0]["last_installed_at"] is None
+
+
 def test_journal_migrates_old_schema_and_cascades():
     game_id = add_game("Older game", "/game")
     conn = get_connection()

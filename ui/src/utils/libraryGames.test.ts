@@ -11,6 +11,7 @@ import {
   getEffectiveLaunchTargets,
   hasAdditionalLaunchTargets,
   compareLibraryGames,
+  recentActivityTime,
   naturalCompare,
   gameFolder,
   gameSources,
@@ -70,6 +71,50 @@ test("updates ignore whitespace, include unknown installed versions, and disappe
     hasAvailableUpdate({ ...game, version: game.latest_version }),
     false,
   );
+});
+
+test("recent activity orders added, played, installed and thread release times", () => {
+  const game: GameRecord = { id: 1, title: "Game", exe_path: "/game", date_added: "2025-11-01" };
+  const played = { ...game, id: 2, last_installed_at: "2025-11-02", last_played: "2026-11-26" };
+  const installed = { ...game, id: 3, last_installed_at: "2026-11-27" };
+  const released = { ...game, id: 4, latest_site: "f95", f95_latest_at: "2026-11-28" };
+  const olderInstall = { ...game, id: 5, last_installed_at: "2026-11-19" };
+  const games = [game, played, installed, released, olderInstall];
+
+  assert.deepEqual(games.sort((a, b) => compareLibraryGames(a, b, "recent_activity", "desc"))
+    .map(({ id }) => id), [4, 3, 2, 5, 1]);
+  assert.deepEqual(games.sort((a, b) => compareLibraryGames(a, b, "recent_activity", "asc"))
+    .map(({ id }) => id), [1, 5, 2, 3, 4]);
+});
+
+test("recent activity reads only the winning site's version time", () => {
+  const game: GameRecord = {
+    id: 1, title: "Game", exe_path: "", date_added: "2025-11-01",
+    f95_latest_at: "2026-11-01", lc_latest_at: "2026-11-02",
+  };
+
+  assert.equal(recentActivityTime({ ...game, latest_site: "f95" }), Date.parse("2026-11-01"));
+  assert.equal(recentActivityTime({ ...game, latest_site: "lc" }), Date.parse("2026-11-02"));
+  assert.equal(recentActivityTime(game), Date.parse("2025-11-01"));
+  assert.equal(recentActivityTime({ ...game, latest_site: "f95", f95_latest_at: "" }), Date.parse("2025-11-01"));
+});
+
+test("recent activity ignores invalid times and puts games with none last in either direction", () => {
+  const unknown: GameRecord = {
+    id: 1, title: "Alpha", exe_path: "", date_added: "unreadable", last_played: "",
+    last_installed_at: null, latest_site: "lc", lc_latest_at: "1970-01-01T00:00:00Z",
+  };
+  const known = { ...unknown, id: 2, title: "Beta", last_played: "1969-12-31" };
+  const earlierTitle = { ...known, id: 3, title: "Alpha" };
+  const laterId = { ...earlierTitle, id: 4 };
+
+  assert.equal(recentActivityTime(unknown), 0);
+  assert.equal(recentActivityTime(known), Date.parse("1969-12-31"));
+  for (const direction of ["asc", "desc"] as const) {
+    const sorted = [known, laterId, unknown, earlierTitle]
+      .sort((a, b) => compareLibraryGames(a, b, "recent_activity", direction));
+    assert.deepEqual(sorted.map(({ id }) => id), [3, 4, 2, 1]);
+  }
 });
 
 test("available updates use version order when it can be determined", () => {

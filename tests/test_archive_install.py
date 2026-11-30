@@ -553,6 +553,8 @@ def test_install_new_game(tmp_path, monkeypatch):
     db = _isolated_db(tmp_path, monkeypatch)
     from core.archive_install import install_archive
 
+    installed_at = "2026-11-29T16:30:00+03:00"
+    monkeypatch.setattr(db, "local_now_iso", lambda: installed_at)
     lib = tmp_path / "lib"
     lib.mkdir()
     archive = tmp_path / "Eternum-0.8-pc.zip"
@@ -568,6 +570,7 @@ def test_install_new_game(tmp_path, monkeypatch):
     assert os.path.isfile(str(result["exe_path"]))
     games = db.get_all_games()
     assert len(games) == 1 and games[0]["version"] == "0.8"
+    assert games[0]["last_installed_at"] == installed_at
 
 
 def test_install_prefers_title_executable_over_alphabetically_earlier_tool(
@@ -605,7 +608,12 @@ def test_install_update_removes_old_and_keeps_when_unticked(tmp_path, monkeypatc
     game_id = db.add_game("Game", str(old_exe), version="1.0")
     assert game_id is not None
 
-    db.update_game(game_id, {"skipped_version": "2.0"})
+    db.update_game(
+        game_id,
+        {"skipped_version": "2.0", "last_installed_at": "2026-01-01T10:00:00+03:00"},
+    )
+    installed_at = "2026-11-29T16:30:00+03:00"
+    monkeypatch.setattr(db, "local_now_iso", lambda: installed_at)
 
     archive = tmp_path / "Game-2.0.zip"
     _write_game_zip(archive, {"Game.exe": b"new"})
@@ -622,6 +630,7 @@ def test_install_update_removes_old_and_keeps_when_unticked(tmp_path, monkeypatc
     assert not old_dir.exists()
     assert db.get_all_games()[0]["version"] == "2.0"
     assert db.get_all_games()[0]["skipped_version"] == ""
+    assert db.get_all_games()[0]["last_installed_at"] == installed_at
 
     # Keep-old path.
     old_dir2 = lib / "Game" / "2.0"
@@ -901,6 +910,8 @@ def test_install_same_folder_no_launcher_restores_previous_install(
     (dest / "user-notes.txt").write_text("mine")
     game_id = db.add_game("Game", str(dest / "Game.exe"), version="1.0")
     assert game_id is not None
+    installed_at = "2026-01-01T10:00:00+03:00"
+    db.update_game(game_id, {"last_installed_at": installed_at})
     archive = tmp_path / "Game-2.0.zip"
     _write_game_zip(archive, {"readme.txt": b"no launcher", "data/x.bin": b"x"})
 
@@ -918,6 +929,7 @@ def test_install_same_folder_no_launcher_restores_previous_install(
     assert (dest / "Game.exe").read_text() == "old"
     assert (dest / "user-notes.txt").read_text() == "mine"
     assert db.get_all_games()[0]["exe_path"] == str(dest / "Game.exe")
+    assert db.get_all_games()[0]["last_installed_at"] == installed_at
     assert sorted(path.name for path in lib.iterdir()) == ["Game"]
 
 

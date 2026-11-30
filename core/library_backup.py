@@ -140,6 +140,7 @@ USER_STATE_FIELDS = (
     "note_links",
     "playtime_seconds",
     "last_played",
+    "last_installed_at",
     "date_added",
     "collections",
 )
@@ -213,7 +214,7 @@ REAL_GAME_FIELDS = (
     "rating_fappability",
     "rating_gameplay",
 )
-TIMESTAMP_GAME_FIELDS = ("last_played", "date_added")
+TIMESTAMP_GAME_FIELDS = ("last_played", "last_installed_at", "date_added")
 IMPORTABLE_GAME_FIELDS = (
     *(field for field in METADATA_FIELDS if field != "links"),
     *USER_STATE_FIELDS,
@@ -466,6 +467,7 @@ def _get_settings_payload(keys: Sequence[str]) -> dict[str, str]:
 # device's offset so another time zone reads the same moment.
 _TIME_FIELDS = (
     "last_played",
+    "last_installed_at",
     "date_added",
     "created_at",
     "updated_at",
@@ -1712,6 +1714,8 @@ def _import_fields_for_game(
     if SECTION_USER_STATE in sections:
         user_state = _game_section(imported_game, SECTION_USER_STATE)
         fields.update(_normalized_fields(user_state, USER_STATE_FIELDS))
+        if not _coerce_text(fields.get("last_installed_at")).strip():
+            _ = fields.pop("last_installed_at", None)
         if "rating_count" not in user_state and "rating" in user_state:
             metadata = _game_section(imported_game, SECTION_METADATA)
             has_f95 = bool(normalize_thread_url(metadata.get("f95_url")))

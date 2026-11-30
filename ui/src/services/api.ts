@@ -1325,6 +1325,7 @@ export interface GameRecord {
   // Timestamps are nullable columns: a game that was never played reports
   // null for last_played, and older rows carry no date_added.
   last_played?: string | null;
+  last_installed_at?: string | null;
   date_added?: string | null;
   command_line_args?: string;
   run_japanese_locale?: boolean;

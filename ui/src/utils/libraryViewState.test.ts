@@ -82,6 +82,21 @@ test("banner layout survives persistence", () => {
   assert.equal(readLibraryViewState(storage).state.layoutMode, "banner");
 });
 
+test("recent activity starts with the newest time and survives in saved views and presets", () => {
+  const state = chooseSortField({ sortBy: "title", sortDir: "asc" }, "recent_activity");
+  assert.deepEqual(state, { sortBy: "recent_activity", sortDir: "desc" });
+  assert.equal(sortOrderLabel("recent_activity", "desc"), "Most recent first");
+  assert.equal(sortOrderLabel("recent_activity", "asc"), "Least recent first");
+
+  const storage = new MemoryStorage();
+  saveLibraryViewState(storage, normalizeLibraryViewState(state));
+  const { sortBy, sortDir } = readLibraryViewState(storage).state;
+  assert.deepEqual({ sortBy, sortDir }, state);
+  const preset = normalizeFilterPreset({ name: "My active games", ...state });
+  assert.equal(preset?.sortBy, state.sortBy);
+  assert.equal(preset?.sortDir, state.sortDir);
+});
+
 test("banner layout is accepted from the legacy layout key", () => {
   const storage = new MemoryStorage();
   storage.setItem(LEGACY_LAYOUT_MODE_STORAGE_KEY, "banner");

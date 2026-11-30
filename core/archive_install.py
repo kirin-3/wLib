@@ -4024,6 +4024,7 @@ def install_archive(
 
         from core import database as _db
 
+        last_installed_at = _db.local_now_iso()
         if game_id is None:
             new_id = _db.add_game(
                 title.strip(),
@@ -4037,11 +4038,15 @@ def install_archive(
                 lc_url=lc_url,
                 lc_dismissed=lc_dismissed,
                 screenshots=screenshots,
+                last_installed_at=last_installed_at,
             )
             game_id = int(str(new_id)) if new_id is not None else None
             library_updated = game_id is not None
         else:
-            fields: dict[str, object] = {"version": version.strip()}
+            fields: dict[str, object] = {
+                "version": version.strip(),
+                "last_installed_at": last_installed_at,
+            }
             if target_id is None:
                 fields["exe_path"] = exe_path
             else:

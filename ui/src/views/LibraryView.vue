@@ -515,7 +515,7 @@ const allStatuses = computed(() =>
 // It and the list view column headers change the same sort state.
 const SORT_MENU_FIELDS: SortField[] = [
   "title", "version", "play_status", "engine", "date_added", "last_played",
-  "playtime_seconds", "rating", "weighted_rating", "own_rating",
+  "recent_activity", "playtime_seconds", "rating", "weighted_rating", "own_rating",
 ];
 const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof IconClock }> = [
   { value: "grid", label: "Grid", icon: IconLayoutGridFilled },

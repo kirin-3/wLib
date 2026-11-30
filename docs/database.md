@@ -118,6 +118,7 @@ Stores the library records and their associated configuration flags.
 | `launch_mode` | `TEXT` | Per-game runtime selector: `auto`, `native`, `wine_proton`, `rpgmaker_linux`, or `custom`. Defaults and invalid values normalize to `auto`; Windows launches support only `auto`. |
 | `playtime_seconds` | `INTEGER` | Total accumulated seconds played. |
 | `last_played` | `TIMESTAMP` | ISO timestamp of last launch. |
+| `last_installed_at` | `TIMESTAMP` | ISO timestamp of the last successful archive or folder install, including updates. Exported and synced as user state, and changes advance the sync timestamp. A blank or missing imported value preserves the local time. |
 | `date_added` | `TIMESTAMP` | ISO timestamp when added to library. |
 | `status` | `TEXT` | Legacy status field (migrated to `play_status`, then cleared on startup). |
 | `play_status` | `TEXT` | Canonical or custom status, at most 40 characters. New games default to `Not Started`; legacy values are normalized during startup. |

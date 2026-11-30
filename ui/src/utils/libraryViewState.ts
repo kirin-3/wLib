@@ -12,6 +12,7 @@ export type SortField =
   | "engine"
   | "date_added"
   | "last_played"
+  | "recent_activity"
   | "playtime_seconds"
   | "rating"
   | "weighted_rating"
@@ -172,6 +173,7 @@ export const VALID_SORT_FIELDS = new Set<SortField>([
   "engine",
   "date_added",
   "last_played",
+  "recent_activity",
   "playtime_seconds",
   "rating",
   "weighted_rating",
@@ -206,6 +208,7 @@ export const SORT_FIELD_LABELS: Record<SortField, string> = {
   engine: "Engine",
   date_added: "Date added",
   last_played: "Last played",
+  recent_activity: "Recent activity",
   playtime_seconds: "Playtime",
   rating: "F95 rating",
   weighted_rating: "Weighted rating",
@@ -222,6 +225,7 @@ const SORT_ORDER_LABELS: Record<SortField, Record<SortDir, string>> = {
   version: { asc: "Lowest first", desc: "Highest first" },
   date_added: { asc: "Oldest first", desc: "Newest first" },
   last_played: { asc: "Least recent first", desc: "Most recent first" },
+  recent_activity: { asc: "Least recent first", desc: "Most recent first" },
   playtime_seconds: { asc: "Least played first", desc: "Most played first" },
   rating: { asc: "Lowest first", desc: "Highest first" },
   weighted_rating: { asc: "Lowest first", desc: "Highest first" },
