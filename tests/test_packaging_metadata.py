@@ -9,7 +9,7 @@ def test_nfpm_declares_xcb_cursor_dependencies():
     nfpm_config = (PROJECT_ROOT / "packaging/nfpm.yaml").read_text(encoding="utf-8")
 
     assert "      - libxcb-cursor0" in nfpm_config
-    assert "      - xcb-util-cursor" in nfpm_config
+    assert '      - "libxcb-cursor.so.0()(64bit)"' in nfpm_config
 
 
 def test_aur_metadata_declares_xcb_cursor_dependency():
