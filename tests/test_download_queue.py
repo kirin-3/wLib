@@ -182,6 +182,24 @@ def test_explicit_queue_action_marks_job(worker, clock, action):
     assert job.user_action
 
 
+def test_continue_in_browser_gets_the_link_at_once_when_slots_are_full(worker, clock):
+    queue = make_queue(worker, clock)
+    a, b, c = (add(queue, game_id) for game_id in (1, 2, 3))
+    worker.fail(a, "Continue in browser to get a new download link")
+    queue.tick()
+    job = queue.get(a)
+    assert job.state == ATTENTION and job.error_code == "needs_browser"
+    assert [queue.get(job_id).state for job_id in (b, c)] == [RUNNING, RUNNING]
+    worker.prepared.clear()
+
+    assert queue.retry(a)
+
+    # Both slots stay busy, but the link is fetched now, not at the next free slot.
+    assert [queue.get(job_id).state for job_id in (b, c)] == [RUNNING, RUNNING]
+    assert worker.prepared == [a]
+    assert job.state == PREPARING and job.previous_error == ""
+
+
 def test_one_unfinished_job_per_game(worker, clock):
     queue = make_queue(worker, clock)
     job_id = add(queue, 1)

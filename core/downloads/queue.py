@@ -974,10 +974,15 @@ class DownloadQueue:
             job.user_action = True
             job.retries = 0
             job.retry_at = None
-            job.previous_error = job.error_code
+            # "Continue in browser" gets the new link now, like a new download,
+            # so the F95 window opens at the click and not when a slot frees.
+            relink_now = job.error_code == failures.NEEDS_BROWSER
+            job.previous_error = "" if relink_now else job.error_code
             job.error_code = job.error_text = ""
-            self._set_state(job, QUEUED)
+            self._set_state(job, PREPARING if relink_now else QUEUED)
             self._save(job, "retries", "retry_at", "error_code", "error_text")
+            if relink_now:
+                self._prepare_job(job, None)
             self._evaluate_holds()
             self._fill_slots(self._clock())
         self.poke()

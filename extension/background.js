@@ -928,7 +928,7 @@ async function bridgeSendHello() {
             type: "hello",
             protocol: 2,
             can_resolve: true,
-        f95_user_handoff: true,
+            f95_user_handoff: true,
             can_fetch_lists: true,
             extension_version: bridgeGetVersion(),
             ...capabilities,

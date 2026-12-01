@@ -1341,6 +1341,43 @@ def test_removed_saved_f95_address_is_cleared_and_needs_browser(tmp_path, monkey
     assert attempts == [PIXELDRAIN_URL, PIXELDRAIN_URL]
 
 
+def test_continue_in_browser_relinks_with_the_user_action(tmp_path, monkeypatch):
+    from core.downloads import failures
+    from core.downloads.workers import HostContext
+
+    data = b"PK\x03\x04" + b"a" * 20
+    relinks: list[bool] = []
+
+    def probe(url, **_):
+        return FileInfo("game.zip", len(data), lambda: io.BytesIO(data))
+
+    def relink(_job, user_action):
+        relinks.append(user_action)
+        if not user_action:
+            raise DownloadError(failures.MSG_NEEDS_BROWSER)
+        return _resolve_to()
+
+    def unattended(_progress, _cancel):
+        # As a queue start that no user action asked for.
+        return relink(None, False)(_progress, _cancel)
+
+    _, queue = _host_queue(tmp_path, monkeypatch, probe, relink=relink)
+    job = queue.add(
+        "host",
+        1,
+        "Game",
+        "1.0",
+        {"host": "pixeldrain", "f95_handoff": True},
+        HostContext(unattended),
+    )
+    assert _until(queue, lambda: job.state == "attention")
+    assert job.error_code == failures.NEEDS_BROWSER
+
+    assert queue.retry(job.id)
+    assert _until(queue, lambda: job.state == "ready")
+    assert relinks == [False, True]
+
+
 def test_buzzheavier_never_saves_its_resolved_address(tmp_path, monkeypatch):
     from core.database import list_download_jobs
 
