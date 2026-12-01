@@ -12,6 +12,7 @@ import StorageView from "../views/StorageView.vue";
 import LibraryBackupView from "../views/LibraryBackupView.vue";
 import SyncView from "../views/SyncView.vue";
 import DiagnosticsView from "../views/DiagnosticsView.vue";
+import WhatsNewView from "../views/WhatsNewView.vue";
 
 const routes: RouteRecordRaw[] = [
   { path: "/diagnostics", name: "diagnostics", component: DiagnosticsView },
@@ -59,6 +60,11 @@ const routes: RouteRecordRaw[] = [
     path: "/settings",
     name: "settings",
     component: SettingsView,
+  },
+  {
+    path: "/whats-new",
+    name: "whats-new",
+    component: WhatsNewView,
   },
   {
     path: "/:pathMatch(.*)*",

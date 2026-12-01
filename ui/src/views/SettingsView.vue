@@ -2902,6 +2902,11 @@ const browseUrm = async () => {
           <RouterLink to="/diagnostics" class="ui-card-btn">Open diagnostics</RouterLink>
         </SettingRow>
 
+        <SettingRow data-settings-row="advanced-release-notes" data-settings-bound data-keywords="release notes changelog what's new whats new version update" v-show="settingsRowVisible('advanced-release-notes')"
+          label="Release notes" help="What changed in each wLib version.">
+          <RouterLink to="/whats-new" class="ui-card-btn" data-testid="settings-release-notes-open">Open</RouterLink>
+        </SettingRow>
+
         <SettingRow data-settings-row="onboarding-replay" data-settings-bound data-keywords="onboarding setup welcome tour guide" v-show="settingsRowVisible('onboarding-replay')"
           label="Setup guide" help="Walk through the catalog, LewdCorner, import, and browser extension choices again.">
           <button type="button" class="ui-card-btn" @click="onboarding.replay()">Show setup again</button>

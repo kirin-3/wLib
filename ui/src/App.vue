@@ -33,6 +33,9 @@ import {
 } from "@tabler/icons-vue";
 import { api, onWebviewReady, type DownloadOffer, type GameRecord } from "./services/api";
 import { isNewerVersion } from "./utils/appVersion";
+import { decideWhatsNew } from "./utils/whatsNew";
+import { bundledNoteVersions } from "./utils/bundledReleaseNotes";
+import type { OnboardingStateResponse } from "./services/api";
 import { motionEnabled } from "./utils/motionPreference";
 import {
   nextThemePreference,
@@ -509,6 +512,51 @@ const handleLaunchError = (event: Event) => {
   if (message) notify(message, "error", "Game launch failed");
 };
 
+// One toast after an update to a version with release notes. A fresh install
+// only records the version, and the toast waits until onboarding closes.
+const showWhatsNewNotice = async (
+  onboardingState: Promise<OnboardingStateResponse | null>,
+  onboardingStarted: Promise<boolean>,
+) => {
+  try {
+    const [state, versionInfo, settings] = await Promise.all([
+      onboardingState,
+      api.get_app_version(),
+      api.getSettings(),
+    ]);
+    if (!state || state.success === false) return;
+    const decision = decideWhatsNew({
+      running: versionInfo?.version || "",
+      notedVersions: bundledNoteVersions(),
+      seen: settings?.whats_new_seen_version || "",
+      onboardingFinishedAtStart: state.status === "done" || state.status === "skipped",
+    });
+    if (decision.show) {
+      await onboardingStarted;
+      if (onboarding.open.value) {
+        await new Promise<void>((resolve) => {
+          const stop = watch(onboarding.open, (isOpen) => {
+            if (isOpen) return;
+            stop();
+            resolve();
+          });
+        });
+      }
+    }
+    if (decision.record) {
+      await api.saveSettings({ whats_new_seen_version: decision.record });
+    }
+    if (decision.show) {
+      notify(`wLib updated to v${decision.version}`, "info", "", {
+        label: "See what's new",
+        run: () => void router.push("/whats-new"),
+      });
+    }
+  } catch (error) {
+    console.error("Could not check the update notice", error);
+  }
+};
+
 onMounted(() => {
   // Check for App Updates on Startup
   onWebviewReady(async () => {
@@ -519,7 +567,14 @@ onMounted(() => {
       }
     }).catch((error) => console.error("Controller presence check failed", error));
     void refreshUpdateCount();
-    void onboarding.start();
+    // Read the onboarding state once: the update notice needs to know whether
+    // onboarding was finished when this run started.
+    const onboardingState = api.getOnboardingState().catch((error: unknown) => {
+      console.error("Could not read onboarding state", error);
+      return null;
+    });
+    const onboardingStarted = onboardingState.then((state) => onboarding.start(state ?? undefined));
+    void showWhatsNewNotice(onboardingState, onboardingStarted);
     handleSteamCovers();
     // Requests that arrived before the window could show a question.
     handleExtensionPairing();
@@ -926,13 +981,15 @@ onUnmounted(() => {
           :aria-label="`${latestVersion} available. Open Updates`"
           data-testid="sidebar-app-version"
         >{{ latestVersion }}<span v-if="!navCollapsed"> available</span></router-link>
-        <span
-          v-else
-          class="app-version font-mono font-semibold"
-          :class="navCollapsed ? 'text-[0.625rem] text-center' : 'px-2 text-xs'"
-          :title="`wLib ${currentVersion}`"
+        <router-link
+          v-else-if="currentVersion"
+          to="/whats-new"
+          class="app-version app-version-link font-mono font-semibold rounded-md"
+          :class="navCollapsed ? 'px-0.5 text-[0.625rem] text-center' : 'self-start px-2 text-xs'"
+          :title="`wLib ${currentVersion}. See what's new`"
+          :aria-label="`wLib ${currentVersion}. See what's new`"
           data-testid="sidebar-app-version"
-        >{{ currentVersion }}</span>
+        >{{ currentVersion }}</router-link>
       </div>
     </aside>
 
@@ -1068,6 +1125,9 @@ onUnmounted(() => {
 }
 
 .app-version { color: var(--text-secondary); word-break: break-all; }
+.app-version-link { transition: color 0.15s ease; }
+.app-version-link:hover { color: var(--text-primary); text-decoration: underline; }
+.app-version-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .app-version-update {
   background: var(--brand-glow-strong);
   color: var(--brand);

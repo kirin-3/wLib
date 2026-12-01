@@ -30,6 +30,10 @@ function copyRuffle() {
   }
 }
 
+// Release notes live at the repo root (release-notes/<version>.md) because
+// the release workflow reads them too. The UI bundles them for "What's new".
+const releaseNotes = resolve(root, '../release-notes')
+
 // https://vite.dev/config/
 export default defineConfig({
   plugins: [
@@ -37,4 +41,14 @@ export default defineConfig({
     tailwindcss(),
     copyRuffle(),
   ],
+  resolve: {
+    alias: {
+      '@release-notes': releaseNotes,
+    },
+  },
+  server: {
+    fs: {
+      allow: [root, releaseNotes],
+    },
+  },
 })

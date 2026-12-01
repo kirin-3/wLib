@@ -28,6 +28,7 @@ import {
   mockSetGameSourceIgnored,
 } from "./sources";
 import { MockStorage } from "./storage";
+import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
 // Browser preview: gamescope reads as missing unless this key is "installed".
@@ -1320,7 +1321,6 @@ export class MockBackend {
       case "check_all_updates":
       case "cancel_update_check":
       case "set_auto_check_setting":
-      case "check_app_updates":
       case "download_proton_ge":
       case "install_rpgmaker_dependencies":
       case "install_rpgmaker_rtp":
@@ -1448,15 +1448,13 @@ export class MockBackend {
           return { success: true, mock: true };
         }
         const reason =
-          method === "check_app_updates"
-            ? "Release checks require the desktop app runtime."
-            : method === "download_proton_ge"
-              ? "GE-Proton downloads require the desktop app runtime."
-              : method === "install_rpgmaker_dependencies"
-                ? "Runtime dependency installs require the desktop app runtime."
-                : method === "install_rpgmaker_rtp"
-                  ? "RPG Maker RTP installs require the desktop app runtime."
-                  : "Cheat Engine downloads require the desktop app runtime.";
+          method === "download_proton_ge"
+            ? "GE-Proton downloads require the desktop app runtime."
+            : method === "install_rpgmaker_dependencies"
+              ? "Runtime dependency installs require the desktop app runtime."
+              : method === "install_rpgmaker_rtp"
+                ? "RPG Maker RTP installs require the desktop app runtime."
+                : "Cheat Engine downloads require the desktop app runtime.";
         return { success: false, mock: true, error: reason };
       }
       case "detect_external_library": {
@@ -2290,7 +2288,9 @@ export class MockBackend {
           reason: "mock",
         };
       case "get_app_version":
-        return { version: "" };
+        return mockAppVersion();
+      case "check_app_updates":
+        return mockCheckAppUpdates();
       case "is_cheat_engine_installed":
         return { installed: false, path: "" };
       case "get_executable_modified_time":

@@ -74,6 +74,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   lc_plus_detected: "",
   lc_plus_detected_at: "",
   lc_plus_check: "ready",
+  whats_new_seen_version: "",
 };
 
 const lcPlusTier = (value: unknown): LcPlusTier => value === "plus" || value === "standard" ? value : "";
@@ -242,6 +243,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     lc_plus_detected: lcPlusTier(source.lc_plus_detected),
     lc_plus_detected_at: typeof source.lc_plus_detected_at === "string" ? source.lc_plus_detected_at : "",
     lc_plus_check: source.lc_plus_check === "no_extension" || source.lc_plus_check === "no_catalog" ? source.lc_plus_check : "ready",
+    whats_new_seen_version: typeof source.whats_new_seen_version === "string" ? source.whats_new_seen_version.trim() : "",
   };
 };
 

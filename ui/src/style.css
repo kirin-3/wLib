@@ -882,3 +882,54 @@ html[data-input="controller"] label:has(> input.sr-only:focus) { outline: 3px so
 html.tv-mode[data-input="controller"] :focus { outline-width: 4px !important; box-shadow: 0 0 0 6px var(--bg-surface), 0 0 0 8px var(--text-primary) !important; }
 html.tv-mode[data-input="controller"] label:has(> input.sr-only:focus) { outline-width: 4px; box-shadow: 0 0 0 6px var(--bg-surface), 0 0 0 8px var(--text-primary); }
 html[data-input="controller"] .app-shell, html.tv-mode .app-shell { padding-bottom: 2.5rem; }
+
+/* Release notes Markdown (Updates card, What's new page). */
+.release-notes-md h1,
+.release-notes-md h2,
+.release-notes-md h3,
+.release-notes-md h4,
+.release-notes-md h5,
+.release-notes-md h6 {
+  color: var(--text-primary);
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+}
+.release-notes-md > :first-child { margin-top: 0; }
+.release-notes-md h4 {
+  font-size: 1.1rem;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 0.25rem;
+}
+.release-notes-md h5 { font-size: 1rem; }
+.release-notes-md p {
+  margin-bottom: 0.75rem;
+  line-height: 1.5;
+}
+.release-notes-md ul {
+  list-style-type: disc;
+  margin-left: 1.5rem;
+  margin-bottom: 1rem;
+}
+.release-notes-md ul ul { list-style-type: circle; margin-top: 0.25rem; margin-bottom: 0.25rem; }
+.release-notes-md li {
+  margin-bottom: 0.25rem;
+  line-height: 1.5;
+}
+.release-notes-md strong { color: var(--text-primary); }
+.release-notes-md a {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  overflow-wrap: anywhere;
+}
+.release-notes-md a:hover { filter: brightness(1.2); }
+.release-notes-md a:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; border-radius: 2px; }
+.release-notes-md code {
+  background: var(--bg-raised);
+  padding: 0.1rem 0.3rem;
+  border-radius: 4px;
+  font-family: monospace;
+  font-size: 0.85em;
+  overflow-wrap: anywhere;
+}

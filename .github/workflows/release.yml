@@ -40,6 +40,14 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/')
         run: python3 scripts/check-release-version.py "${GITHUB_REF#refs/tags/}"
 
+      # A major or minor release (vX.Y.0) needs release-notes/X.Y.0.md; other
+      # tags only need an existing notes file to be valid. Manual runs check
+      # the version they name.
+      - name: Check release notes
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.version || github.ref_name }}
+        run: python3 scripts/release_notes.py check "$RELEASE_TAG"
+
   extension:
     name: Validate and Sign Extension
     needs: [checks, version]
@@ -378,10 +386,18 @@ jobs:
           fi
           COMMITS="$(git log "$RANGE" --no-merges --pretty=format:'- %s ([`%h`](https://github.com/${{ github.repository }}/commit/%H))' || true)"
           [ -n "$COMMITS" ] || COMMITS='- No user-facing commits found in this range.'
+          # Hand-written notes go first, between markers the app reads. With
+          # notes, the commit list folds away; without, it stays open.
+          NOTES="$(python3 scripts/release_notes.py github "$VERSION")"
+          if [ -n "$NOTES" ]; then
+            CHANGES="$(printf '%s\n\n<details><summary>Commits</summary>\n\n%s\n\n</details>' "$NOTES" "$COMMITS")"
+          else
+            CHANGES="$(printf '## Changes\n\n%s' "$COMMITS")"
+          fi
           {
-            echo 'commits<<EOF'
-            echo "$COMMITS"
-            echo 'EOF'
+            echo 'changes<<WLIB_CHANGES_EOF'
+            echo "$CHANGES"
+            echo 'WLIB_CHANGES_EOF'
             echo "compare=$COMPARE"
           } >> "$GITHUB_OUTPUT"
 
@@ -411,9 +427,7 @@ jobs:
           generate_release_notes: false
           files: release-artifacts/**
           body: |
-            ## Changes
-
-            ${{ steps.changelog.outputs.commits }}
+            ${{ steps.changelog.outputs.changes }}
 
             ## Downloads
 

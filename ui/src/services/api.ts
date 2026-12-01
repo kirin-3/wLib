@@ -394,11 +394,24 @@ export interface AppReleaseAsset {
   url: string;
 }
 
+/** A stable release newer than the running app, with its hand-written notes. */
+export interface AppReleaseNotes {
+  version: string;
+  /** Publish day, YYYY-MM-DD. */
+  date: string;
+  url: string;
+  /** Markdown between the release notes markers; never the commit list. */
+  notes: string;
+}
+
 export interface AppUpdateResponse extends ApiBasicResponse {
   success: boolean;
   version?: string;
   current_version?: string;
-  changelog?: string;
+  /** Notes part of the newest release, "" when it has none. */
+  notes?: string;
+  /** Newer stable releases that have notes, newest first. */
+  newer_releases?: AppReleaseNotes[];
   url?: string;
   assets?: AppReleaseAsset[];
 }
@@ -1547,6 +1560,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   source_tags_enabled?: boolean;
   lc_enabled?: boolean;
   lc_plus_mode?: LcPlusMode;
+  /** Device-local: last version whose "wLib updated" notice showed. */
+  whats_new_seen_version?: string;
 }
 
 export interface UrmStatusResponse extends ApiBasicResponse {
@@ -1775,6 +1790,8 @@ export interface SettingsResponse extends GamescopeSettings {
   lc_plus_detected: LcPlusTier;
   lc_plus_detected_at: string;
   lc_plus_check: LcPlusCheck;
+  /** Device-local: last version whose "wLib updated" notice showed; never exported or synced. */
+  whats_new_seen_version: string;
 }
 
 export type StorageCleanupActionId =

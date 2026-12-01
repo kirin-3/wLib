@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import sys
 import threading
 from collections.abc import Callable, Mapping
@@ -33,6 +34,35 @@ if TYPE_CHECKING:
     from webview import Window
 
 _tag_color_lock = threading.Lock()
+# release.yml puts the hand-written release notes between these markers; the
+# commit list and download links after them never reach the UI.
+RELEASE_NOTES_START = "<!-- wlib-release-notes:start -->"
+RELEASE_NOTES_END = "<!-- wlib-release-notes:end -->"
+# Last app version whose "wLib updated" notice this device showed (or skipped
+# on a fresh install). Device-local: not in GENERAL_SETTINGS_KEYS or
+# PATH_SETTINGS_KEYS, so backup, import and sync never touch it.
+WHATS_NEW_SEEN_SETTING = "whats_new_seen_version"
+_APP_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(-.*)?$")
+
+
+def _app_version_key(tag: str, *, stable_only: bool) -> tuple[int, int, int] | None:
+    """(major, minor, patch) of a wLib tag; None for other tags."""
+    match = _APP_VERSION_RE.match(tag.strip())
+    if match is None or (stable_only and match.group(4)):
+        return None
+    return (int(match.group(1)), int(match.group(2)), int(match.group(3)))
+
+
+def release_notes_part(body: str) -> str:
+    """The text between the release notes markers, or "" when there is none."""
+    start = body.find(RELEASE_NOTES_START)
+    if start == -1:
+        return ""
+    start += len(RELEASE_NOTES_START)
+    end = body.find(RELEASE_NOTES_END, start)
+    return body[start:end].strip() if end != -1 else ""
+
+
 _ui_error_limiter = UiErrorLimiter()
 
 
@@ -146,6 +176,9 @@ class SettingsMixin(ApiBase):
                 get_setting_fn(source_tags.SETTING)
             ),
             **self._lc_plus_settings(get_setting_fn),
+            # Device-local: never exported or synced, so each device shows the
+            # "wLib updated" notice for its own updates.
+            WHATS_NEW_SEEN_SETTING: str(get_setting_fn(WHATS_NEW_SEEN_SETTING) or ""),
         }
 
     def _lc_plus_settings(
@@ -492,6 +525,7 @@ class SettingsMixin(ApiBase):
             RPGMAKER_LINUX_RUNNER_SETTING,
             "sandboxie_custom_path",
             "locale_emulator_path",
+            WHATS_NEW_SEEN_SETTING,
         ):
             if key in settings_map:
                 value = settings_map[key]
@@ -598,6 +632,10 @@ class SettingsMixin(ApiBase):
                 update_setting_fn(
                     "locale_emulator_path",
                     str(settings_map["locale_emulator_path"] or "").strip(),
+                )
+            if WHATS_NEW_SEEN_SETTING in settings_map:
+                update_setting_fn(
+                    WHATS_NEW_SEEN_SETTING, payload_text(WHATS_NEW_SEEN_SETTING).strip()
                 )
             if "update_notifications" in settings_map:
                 update_setting_fn(
@@ -868,58 +906,88 @@ class SettingsMixin(ApiBase):
             return dict(self._app_release)
 
     def _fetch_app_release(self) -> dict[str, object]:
-        """Fetches the latest release from the kirin-3/wLib GitHub repository."""
-        import json
-        import logging
+        """Newest stable wLib release plus the notes of every newer release.
+
+        One call to the releases list (not /releases/latest), so the page can
+        show the notes of all releases newer than the running version.
+        """
         import urllib.request
 
         try:
             req = urllib.request.Request(
-                "https://api.github.com/repos/kirin-3/wLib/releases/latest",
+                "https://api.github.com/repos/kirin-3/wLib/releases?per_page=30",
                 headers={"User-Agent": "wLib-AppUpdater"},
             )
             with cast(
                 URLResponseContext,
                 urllib.request.urlopen(req, timeout=10),
             ) as response:
-                if response.status == 200:
-                    data = self._coerce_string_key_dict(
-                        cast(object, json.loads(response.read().decode("utf-8")))
-                    )
-                    if data is None:
-                        data = {}
-
-                    latest_tag = str(data.get("tag_name") or "")
-                    latest_tag = (
-                        latest_tag if latest_tag.startswith("v") else f"v{latest_tag}"
-                    )
-                    assets = data.get("assets")
-                    parsed_assets: list[dict[str, str]] = []
-                    for asset_obj in (
-                        cast(list[object], assets) if isinstance(assets, list) else []
-                    ):
-                        asset = self._coerce_string_key_dict(asset_obj)
-                        if not asset:
-                            continue
-                        parsed_assets.append(
-                            {
-                                "name": str(asset.get("name") or ""),
-                                "url": str(asset.get("browser_download_url") or ""),
-                            }
-                        )
-
+                if response.status != 200:
                     return {
-                        "success": True,
-                        "version": latest_tag,
-                        "current_version": f"v{APP_VERSION}",
-                        "changelog": str(data.get("body") or ""),
-                        "url": str(data.get("html_url") or ""),
-                        "assets": parsed_assets,
+                        "success": False,
+                        "error": "Unexpected status from update API",
                     }
-            return {"success": False, "error": "Unexpected status from update API"}
+                payload = cast(object, json.loads(response.read().decode("utf-8")))
         except Exception as e:
             logging.error(f"Failed to check app updates: {e}")
             return {"success": False, "error": str(e)}
+
+        releases: list[tuple[tuple[int, int, int], str, dict[str, object]]] = []
+        for release_obj in (
+            cast(list[object], payload) if isinstance(payload, list) else []
+        ):
+            release = self._coerce_string_key_dict(release_obj)
+            if not release or release.get("draft") or release.get("prerelease"):
+                continue
+            tag = str(release.get("tag_name") or "")
+            key = _app_version_key(tag, stable_only=True)
+            if key is None:
+                continue
+            releases.append((key, tag if tag.startswith("v") else f"v{tag}", release))
+        if not releases:
+            return {"success": False, "error": "No wLib release was found"}
+        releases.sort(key=lambda entry: entry[0], reverse=True)
+
+        _, latest_tag, latest = releases[0]
+        assets = latest.get("assets")
+        parsed_assets: list[dict[str, str]] = []
+        for asset_obj in cast(list[object], assets) if isinstance(assets, list) else []:
+            asset = self._coerce_string_key_dict(asset_obj)
+            if not asset:
+                continue
+            parsed_assets.append(
+                {
+                    "name": str(asset.get("name") or ""),
+                    "url": str(asset.get("browser_download_url") or ""),
+                }
+            )
+
+        running = _app_version_key(APP_VERSION, stable_only=False)
+        newer_releases: list[dict[str, str]] = []
+        for key, tag, release in releases:
+            if running is not None and key <= running:
+                continue
+            notes = release_notes_part(str(release.get("body") or ""))
+            if not notes:
+                continue
+            newer_releases.append(
+                {
+                    "version": tag,
+                    "date": str(release.get("published_at") or "")[:10],
+                    "url": str(release.get("html_url") or ""),
+                    "notes": notes,
+                }
+            )
+
+        return {
+            "success": True,
+            "version": latest_tag,
+            "current_version": f"v{APP_VERSION}",
+            "notes": release_notes_part(str(latest.get("body") or "")),
+            "newer_releases": newer_releases,
+            "url": str(latest.get("html_url") or ""),
+            "assets": parsed_assets,
+        }
 
     def get_app_version(self) -> dict[str, str]:
         """Returns the current app version."""

@@ -22,6 +22,7 @@ import {
   IconPlayerSkipForward,
   IconReload,
   IconSettings,
+  IconSparkles,
   IconX,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
@@ -51,12 +52,12 @@ import {
   type UpdateCheckTone,
 } from "../utils/updateCheck";
 import type { BulkUpdateStartResponse, DownloadOffer, GameRecord, UpdateStatusResponse } from "../services/api";
-import { marked } from "marked";
-import DOMPurify from "dompurify";
+import { renderReleaseNotes } from "../utils/releaseNotesHtml";
 
 interface AppUpdateState {
   version: string;
-  changelogHtml: string;
+  /** Sanitized HTML of the release notes part; "" when the release has none. */
+  notesHtml: string;
   url: string;
 }
 
@@ -367,7 +368,7 @@ const openInBrowser = async (url?: string) => {
 // Release notes are rendered as HTML. A plain link would navigate the whole
 // WebView away from wLib, so http(s) links open in the system browser instead
 // and anything else is swallowed.
-const openChangelogLink = (event: MouseEvent) => {
+const openNotesLink = (event: MouseEvent) => {
   const href = renderedLinkHref(event.target);
   if (href === null) return;
   event.preventDefault();
@@ -750,14 +751,9 @@ const loadAppUpdate = async () => {
     const release = await api.check_app_updates();
     if (release && release.success && release.version) {
       if (isNewerVersion(release.version, currentVersion.value)) {
-        const rendered = marked.parse(
-          release.changelog || "No changelog provided.",
-        );
-        const changelogHtml =
-          typeof rendered === "string" ? rendered : await rendered;
         appUpdate.value = {
           version: release.version,
-          changelogHtml: DOMPurify.sanitize(changelogHtml),
+          notesHtml: release.notes ? renderReleaseNotes(release.notes, 2) : "",
           url: release.url || "",
         };
       }
@@ -1067,7 +1063,16 @@ onUnmounted(() => {
             </div>
           </div>
 
-          <div class="flex gap-2 shrink-0">
+          <div class="flex flex-wrap gap-2 shrink-0">
+            <button
+              type="button"
+              class="ui-card-btn shrink-0"
+              data-testid="app-update-whats-new"
+              @click="router.push('/whats-new')"
+            >
+              <IconSparkles class="ui-action-icon" aria-hidden="true" />
+              See what's new
+            </button>
             <button
               type="button"
               @click="openInBrowser(appUpdate.url)"
@@ -1080,10 +1085,12 @@ onUnmounted(() => {
         </div>
 
         <div
-          class="changelog-wrapper rounded-lg p-5 text-sm relative z-10 max-h-64 overflow-y-auto wlib-changelog"
+          v-if="appUpdate.notesHtml"
+          class="changelog-wrapper rounded-lg p-5 text-sm relative z-10 max-h-64 overflow-y-auto release-notes-md"
           style="color: var(--text-secondary)"
-          @click="openChangelogLink"
-          v-html="appUpdate.changelogHtml"
+          data-testid="app-update-notes"
+          @click="openNotesLink"
+          v-html="appUpdate.notesHtml"
         ></div>
       </section>
 
@@ -1441,59 +1448,5 @@ onUnmounted(() => {
 }
 .list-leave-active {
   position: absolute;
-}
-
-/* Markdown styling for the changelog */
-:deep(.wlib-changelog h1),
-:deep(.wlib-changelog h2),
-:deep(.wlib-changelog h3) {
-  color: var(--text-primary);
-  font-weight: 600;
-  margin-top: 1rem;
-  margin-bottom: 0.5rem;
-}
-:deep(.wlib-changelog h2) {
-  font-size: 1.1rem;
-  border-bottom: 1px solid var(--border);
-  padding-bottom: 0.25rem;
-}
-:deep(.wlib-changelog p) {
-  margin-bottom: 0.75rem;
-  line-height: 1.5;
-}
-:deep(.wlib-changelog ul) {
-  list-style-type: disc;
-  margin-left: 1.5rem;
-  margin-bottom: 1rem;
-}
-:deep(.wlib-changelog li) {
-  margin-bottom: 0.25rem;
-}
-:deep(.wlib-changelog a) {
-  color: var(--brand);
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-:deep(.wlib-changelog a:hover) {
-  filter: brightness(1.2);
-}
-:deep(.wlib-changelog code) {
-  background: var(--bg-raised);
-  padding: 0.1rem 0.3rem;
-  border-radius: 4px;
-  font-family: monospace;
-  font-size: 0.85em;
-}
-:deep(.wlib-changelog pre) {
-  background: var(--bg-inset);
-  padding: 1rem;
-  border-radius: 8px;
-  overflow-x: auto;
-  margin-bottom: 1rem;
-  border: 1px solid var(--border);
-}
-:deep(.wlib-changelog pre code) {
-  background: transparent;
-  padding: 0;
 }
 </style>

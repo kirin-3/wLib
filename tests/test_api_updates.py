@@ -3775,7 +3775,7 @@ def test_check_app_updates_fetches_github_once_per_session(monkeypatch):
         calls.append(request.full_url)
         if len(calls) == 1:
             raise URLError("offline")
-        return FakeResponse(json.dumps({"tag_name": "v9.9.9", "assets": []}).encode())
+        return FakeResponse(json.dumps([{"tag_name": "v9.9.9", "assets": []}]).encode())
 
     monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
 

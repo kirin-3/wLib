@@ -52,9 +52,31 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 
 `.github/workflows/release.yml` first runs `python-checks.yml` as a reusable workflow, then validates the browser extension, signing the Firefox XPI for tagged releases and producing an unsigned XPI for manual branch builds. Tagged signing uses the `JWT_USER` and `JWT_SECRET` repository secrets for the add-on developer account. Linux (`ubuntu-22.04`) and Windows (`windows-2022`) then build in parallel using the same extension artifact. The Windows job runs both the frozen smoke check and MSI lifecycle validation before uploading its ZIP, MSI, and checksums; the Linux job runs `--smoke-test` against the extracted tarball and the AppImage. Release jobs use Node from `.nvmrc` and read-only repository access; only the publish job can write.
 
-Publishing waits for both platform builds and attaches their artifacts to one GitHub Release with a commit-based changelog. The publish job also adds the signed Firefox XPI as `wlib-firefox-<extension version>.xpi` and an `updates.json` manifest pointing at it, so installed Firefox add-ons update themselves. Branch dispatches upload test artifacts without publishing a release. Windows versions use three numeric parts; CI removes the leading `v` from the tag or dispatch input. Use a three-part tag such as `v1.2.3` for a release (or the same form for a manual dispatch), because the Windows MSI and frozen build reject suffixes such as `-rc1` or `-test`. Optional Authenticode signing uses the `WLIB_SIGNING_CERT_BASE64` and `WLIB_SIGNING_CERT_PASSWORD` repository secrets and the `WLIB_SIGNING_TIMESTAMP_URL` repository variable.
+Publishing waits for both platform builds and attaches their artifacts to one GitHub Release. The release body starts with the hand-written notes from `release-notes/<version>.md` between `<!-- wlib-release-notes:start -->` and `<!-- wlib-release-notes:end -->` markers (`scripts/release_notes.py github`), followed by the commit list in a collapsed "Commits" block. A release with no notes file shows the commit list open under "Changes". The `version` job runs `scripts/release_notes.py check` first: a stable `vX.Y.0` tag (or manual dispatch version) fails without a valid `release-notes/X.Y.0.md`, and any existing notes file must be valid. See [Release notes](#release-notes) for the release steps. The publish job also adds the signed Firefox XPI as `wlib-firefox-<extension version>.xpi` and an `updates.json` manifest pointing at it, so installed Firefox add-ons update themselves. Branch dispatches upload test artifacts without publishing a release. Windows versions use three numeric parts; CI removes the leading `v` from the tag or dispatch input. Use a three-part tag such as `v1.2.3` for a release (or the same form for a manual dispatch), because the Windows MSI and frozen build reject suffixes such as `-rc1` or `-test`. Optional Authenticode signing uses the `WLIB_SIGNING_CERT_BASE64` and `WLIB_SIGNING_CERT_PASSWORD` repository secrets and the `WLIB_SIGNING_TIMESTAMP_URL` repository variable.
 
 A separate `aur` job pushes the generated `wlib-bin` `PKGBUILD` and `.SRCINFO` to the AUR for stable `vX.Y.Z` tags when the `AUR_SSH_PRIVATE_KEY` secret is configured. Tags with suffixes such as `v1.2.3-rc1` cannot complete the Windows build, so they do not reach the AUR. Set the `WLIB_MAINTAINER` repository variable before a release; native package metadata and the AUR commit use it.
+
+### Release notes
+
+Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.md`. The `version` job fails the release without it. Patch tags (`v1.2.1`) may have no notes; a notes file that exists must still be valid. The format (front matter `date`, sections `## New`, `## Performance`, `## Fixes`, `## Updating`) is described in `scripts/release_notes.py`.
+
+1. Write `release-notes/1.2.0.md` and commit it before you push the tag.
+2. Check it:
+
+   ```bash
+   python3 scripts/release_notes.py check v1.2.0
+   ```
+
+3. After the release is published, print the forum and Discord posts and post them by hand:
+
+   ```bash
+   python3 scripts/release_notes.py forum 1.2.0
+   python3 scripts/release_notes.py discord 1.2.0
+   ```
+
+   The forum post is BBCode for F95Zone and LewdCorner. The Discord command warns on stderr when the post is longer than 2000 characters.
+
+The app bundles every notes file for its "What's new" page and reads the notes part of newer releases from GitHub, so the notes are the text users see in the app.
 
 ### Google Drive client secret
 

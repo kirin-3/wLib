@@ -34,15 +34,21 @@ let
     pname = "wlib-ui";
     inherit version;
 
+    # The UI bundles ../release-notes (vite alias @release-notes), so the
+    # source holds both folders and the build runs in ui/.
     src = fs.toSource {
-      root = ../ui;
-      fileset = fs.difference ../ui (
-        fs.unions [
-          (fs.maybeMissing ../ui/node_modules)
-          (fs.maybeMissing ../ui/dist)
-        ]
-      );
+      root = ../.;
+      fileset = fs.unions [
+        (fs.difference ../ui (
+          fs.unions [
+            (fs.maybeMissing ../ui/node_modules)
+            (fs.maybeMissing ../ui/dist)
+          ]
+        ))
+        ../release-notes
+      ];
     };
+    sourceRoot = "source/ui";
 
     nodejs = nodejs_22;
     npmDeps = importNpmLock {
