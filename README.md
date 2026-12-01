@@ -45,10 +45,10 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 
 ### Library
 
-- Grid, list, compact and banner views, with a card-size slider.
+- Grid, list, compact and banner views, with five card sizes (Smallest to Largest) in the **View** menu.
 - Cover art (animated covers play always, on hover or never, and pause while a game runs), tags with colors, ratings, play status (including your own statuses), Markdown notes and PDF, TXT or MD attachments.
 - Collections as tabs and saved filters. Every filter is a pill: click to include a value, and use the **-** button, Alt+click or the - key to exclude it. Active filters show as removable chips.
-- A **Weighted rating** sort and filter (3.5+, 4.0+, 4.5+) that count the number of F95 reviews, so a game with a few high votes does not rank above a game with hundreds.
+- A **Weighted rating** sort and filter (3.5+, 4.0+, 4.5+) that count the number of F95 reviews, so a game with a few high votes does not rank above a game with hundreds. A **Recent activity** sort shows the games you added, played or installed last, or that got a new version.
 - Cards and the list show an **Update** tag with the new version. In a small window, the filters open as a drawer and one **View** menu holds layout, sort, order and card size.
 - LewdCorner threads next to F95 threads: wLib fills in the other site's thread for games on both sites, reads LC covers and screenshots, and detects LC Plus. Turn it on in Settings.
 - Select several games at once to change status, collections, favorites, tags, engine, launch mode, sandbox or Wine/Proton prefix, back up saves, refresh F95 covers, ratings and tags, check for updates, uninstall, move or remove them. Most actions can be undone for a few seconds, also with Ctrl+Z.
@@ -59,6 +59,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 - View and edit thread details such as the overview, original title, aliases, languages and developer links. Search aliases and filter by developer or language.
 - Import a whole folder of installed games at once. wLib guesses the title, version and engine, and you can fix them afterwards.
 - When wLib cannot read an F95 thread and the browser extension is not connected, it fills the empty developer, cover, engine, tags and rating from the game catalog. DLsite games use English titles, circles and tags when DLsite has them.
+- The **Sources** section of a game lists every site that has it (F95Zone, LewdCorner, DLsite, VNDB, Ryuugames). Pick the site that gives the game's data, or ignore a site. Tags come from all sites, and your own edits always stay.
 - More than one executable per game, with one as the default for Play.
 - Uninstall a game (it can stay in the library as Wishlist, with an optional save backup first) or move its folder to another drive. Moves run in the background and update every path for you.
 
@@ -71,10 +72,11 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 ### Updates and downloads
 
 - Check every game against F95Zone and LewdCorner at once, or on a schedule. For a game on both sites, the newest post wins. Games from Ryuugames without an F95 thread are checked against the catalog.
-- **Download update** reads the F95 or LewdCorner thread's links through the extension, picks a suitable build, and downloads it from MEGA, Pixeldrain, Gofile, Buzzheavier, Mediafire and other hosts. Sign in to your own Pixeldrain or MEGA account to use it for downloads.
+- **Download update** reads the F95 or LewdCorner thread's links through the extension, picks a suitable build, and downloads it from MEGA, Pixeldrain, Gofile, Buzzheavier, Mediafire and other hosts. F95 links open in a browser window where you press **Continue** once. Sign in to your own Pixeldrain or MEGA account to use it for downloads.
 - **RPDL torrents** show up next to the thread's links, matched to the game's title and version. Downloads resume after a restart, and you choose whether to keep seeding, up to a ratio or time limit. You can also save the `.torrent`, copy the magnet link, or send it to your own torrent client's watch folder.
 - **Downloads page** lists every download in one queue: reorder it, start one now, pause and resume, and see why one failed with the next step to take. Set how many run at once and a speed limit for file hosts and torrents together, and let downloads wait while you play or run on battery.
 - Install a new game or an update from a `.zip`, `.7z` or `.rar`, including multi-part archives, or from a tar archive (`.tar`, `.tar.gz`/`.tgz`, `.tar.bz2`/`.tbz2`/`.tbz`, `.tar.xz`/`.txz`), the format of many Ren'Py Linux builds. Password-protected archives work too: wLib reads the password from the thread's first post, shows it with a **Copy** button, and fills it in for the install. wLib moves your saves over and removes the old version, and it also spots matching archives in your Downloads folder. Installs use every CPU core and are fast on NFS and SMB network drives too.
+- Choose the drive for in-app downloads. A wishlisted game that you download in your browser is picked up from your Downloads folder, ready to install.
 - Skip a version you don't want, and undo the skip any time.
 - The **Updates** page lists the games that could not be checked, with a **Re-check** button, and shows when the last check ran.
 - Desktop notifications for new releases and completed wishlist games (Linux).
@@ -121,7 +123,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 
 ### Interface
 
-A short first-time setup helps you turn on the catalog and LewdCorner, import from another app and pair the browser extension. Light and dark themes, an accent color, text size, interface scale from 80% to 150%, and an animations toggle. Settings are grouped by task, save as you change them and have a search box. The **Diagnostics** page copies a report for bug reports.
+A short first-time setup helps you turn on the catalog and LewdCorner, import from another app and pair the browser extension. wLib updates itself from the app (AppImage, Windows, deb and rpm), and the **What's new** page shows the notes of each release. Light and dark themes, an accent color, text size, interface scale from 80% to 150%, and an animations toggle. Settings are grouped by task, save as you change them and have a search box. The **Diagnostics** page copies a report for bug reports.
 
 ## How it compares
 
