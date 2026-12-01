@@ -29,6 +29,15 @@ import {
 } from "./sources";
 import { MockStorage } from "./storage";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
+import {
+  mockCancelAppUpdate,
+  mockGetAppUpdateStatus,
+  mockOpenAppUpdateInstaller,
+  mockRecheckAppUpdateInstall,
+  mockRestartAppForUpdate,
+  mockRevealAppUpdateFile,
+  mockStartAppUpdate,
+} from "./appUpdate";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
 // Browser preview: gamescope reads as missing unless this key is "installed".
@@ -2291,6 +2300,20 @@ export class MockBackend {
         return mockAppVersion();
       case "check_app_updates":
         return mockCheckAppUpdates();
+      case "start_app_update":
+        return mockStartAppUpdate();
+      case "get_app_update_status":
+        return mockGetAppUpdateStatus();
+      case "cancel_app_update":
+        return mockCancelAppUpdate();
+      case "restart_app_for_update":
+        return mockRestartAppForUpdate(args[0]);
+      case "open_app_update_installer":
+        return mockOpenAppUpdateInstaller();
+      case "reveal_app_update_file":
+        return mockRevealAppUpdateFile();
+      case "recheck_app_update_install":
+        return mockRecheckAppUpdateInstall();
       case "is_cheat_engine_installed":
         return { installed: false, path: "" };
       case "get_executable_modified_time":

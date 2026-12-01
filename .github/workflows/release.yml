@@ -401,6 +401,26 @@ jobs:
             echo "compare=$COMPARE"
           } >> "$GITHUB_OUTPUT"
 
+      # One checksum file for every release file. The in-app update checks the
+      # file it downloads against it; removing it from a release turns the
+      # in-app update off for that release. Names are the published asset
+      # names: GitHub publishes a name that starts with a dot as "default.<name>".
+      - name: Write SHA256SUMS.txt
+        run: |
+          set -euo pipefail
+          cd release-artifacts
+          rm -f SHA256SUMS.txt
+          find . -type f ! -name SHA256SUMS.txt -print0 | LC_ALL=C sort -z |
+            while IFS= read -r -d '' f; do
+              name="$(basename "$f")"
+              case "$name" in .*) name="default$name" ;; esac
+              printf '%s  %s\n' "$(sha256sum < "$f" | cut -d' ' -f1)" "$name"
+            done > "$RUNNER_TEMP/SHA256SUMS.txt"
+          mv "$RUNNER_TEMP/SHA256SUMS.txt" SHA256SUMS.txt
+          dup="$(cut -c67- SHA256SUMS.txt | LC_ALL=C sort | uniq -d)"
+          if [ -n "$dup" ]; then echo "::error::Two release files have the same name: $dup" >&2; exit 1; fi
+          cat SHA256SUMS.txt
+
       - name: Build download links
         id: downloads
         run: |
@@ -413,9 +433,10 @@ jobs:
             printf '[%s](%s/%s)' "${2:-$f}" "$BASE" "$f"
           }
           {
-            echo "windows=$(link '*windows-x64.msi' MSI) · $(link '*windows-x64-portable.zip' 'Portable ZIP') · $(link '*SHA256SUMS.txt' 'SHA-256 checksums')"
+            echo "windows=$(link '*windows-x64.msi' MSI) · $(link '*windows-x64-portable.zip' 'Portable ZIP') · $(link '*windows-x64-SHA256SUMS.txt' 'SHA-256 checksums')"
             echo "linux=$(link '*.AppImage' AppImage) · $(link '*linux-x86_64.tar.gz' Tarball) · $(link '*.deb' DEB) · $(link '*.rpm' RPM) · $(link '*.flatpak' Flatpak)"
             echo "firefox=$(link 'wlib-firefox-*.xpi')"
+            echo "checksums=$(link 'SHA256SUMS.txt')"
           } >> "$GITHUB_OUTPUT"
 
       - name: Create Release
@@ -435,6 +456,7 @@ jobs:
             - Linux x86_64: ${{ steps.downloads.outputs.linux }}
             - Arch Linux (AUR): `paru -S wlib-bin` or `yay -S wlib-bin`
             - Firefox add-on (signed): ${{ steps.downloads.outputs.firefox }}. Install the XPI once through Add-ons and themes → Install Add-on From File and Firefox updates it automatically afterwards
+            - SHA-256 checksums of all files: ${{ steps.downloads.outputs.checksums }}
 
             Windows launches `.exe`, `.bat`, `.cmd`, and `.jar` games natively.
             Wine, Proton, Winetricks, Wayland, and Linux runtime installers are Linux-only.

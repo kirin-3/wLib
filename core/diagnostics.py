@@ -35,12 +35,32 @@ def get_renderer_stages() -> dict[str, dict[str, object]]:
         return deepcopy(_stages)
 
 
+_KIND_LABELS = {
+    "appimage": "AppImage",
+    "windows-msi": "Windows MSI",
+    "windows-portable": "Windows portable",
+    "deb": "deb package",
+    "rpm": "rpm package",
+}
+
+
 def packaging_label() -> str:
+    from core.app_update import detect_install_kind
+
     if is_flatpak():
         return "Flatpak"
+    frozen = bool(getattr(sys, "frozen", False))
+    kind = detect_install_kind(
+        frozen=frozen,
+        platform="win32" if is_windows() else "linux",
+        flatpak=False,
+    )
+    label = _KIND_LABELS.get(kind)
+    if label:
+        return label
     if os.environ.get("APPIMAGE"):
         return "AppImage"
-    if not getattr(sys, "frozen", False):
+    if not frozen:
         return "Source"
     if is_windows():
         return "Windows build"

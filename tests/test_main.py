@@ -521,6 +521,8 @@ def test_main_runs_webview_cache_cleanup_before_importing_webview(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}
@@ -592,6 +594,8 @@ def test_extension_server_starts_before_slow_webview_startup(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}
@@ -948,6 +952,8 @@ def test_main_terminates_vite_when_webview_fails(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}
@@ -995,6 +1001,8 @@ def test_main_flushes_playtime_before_the_final_sync(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}
@@ -1054,6 +1062,8 @@ def test_main_gives_the_extension_server_the_api_and_the_window(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}
@@ -1126,6 +1136,8 @@ def test_main_terminates_vite_when_window_creation_fails(monkeypatch):
         cover_cards = MagicMock()
         library_sync = MagicMock()
         launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
 
         def sync_extension_files(self):
             return {"success": True}

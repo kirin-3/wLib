@@ -15,6 +15,8 @@ export interface Toast {
   message: string;
   action?: ToastAction | undefined;
   undo?: (() => Promise<void>) | undefined;
+  /** The undo button's label; "Undo" when unset. */
+  undoLabel?: string | undefined;
   onExpire?: (() => void | Promise<void>) | undefined;
   timeoutMs?: number | undefined;
   held?: boolean | undefined;
@@ -57,20 +59,29 @@ export const setToastHeld = (id: number, held: boolean): void => {
 export const notifyUndo = (
   message: string,
   undo: () => Promise<void>,
-  options: { onExpire?: () => void | Promise<void> } = {},
-): void => {
+  options: {
+    onExpire?: () => void | Promise<void>;
+    /** Time before the toast closes and onExpire runs; 8 s when unset. */
+    timeoutMs?: number;
+    /** The undo button's label, for example "Cancel". */
+    undoLabel?: string;
+  } = {},
+): number => {
   const id = nextToastId++;
+  const timeoutMs = options.timeoutMs ?? ACTION_TOAST_MS;
   toasts.push({
     id,
     type: "success",
     title: "",
     message,
     undo,
+    undoLabel: options.undoLabel,
     onExpire: options.onExpire,
-    timeoutMs: ACTION_TOAST_MS,
+    timeoutMs,
     held: false,
   });
-  startToastTimer(id, ACTION_TOAST_MS);
+  startToastTimer(id, timeoutMs);
+  return id;
 };
 
 export const runUndo = async (id: number): Promise<void> => {

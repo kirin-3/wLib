@@ -105,7 +105,8 @@ def test_notes_present_newest_first_without_commits(api_with_releases) -> None:
     text = json.dumps(result)
     assert "Commits" not in text
     assert "Downloads" not in text
-    assert result["assets"] == [{"name": "wLib-v1.2.0.AppImage", "url": "u"}]
+    assert result["assets"] == [{"name": "wLib-v1.2.0.AppImage", "url": "u", "size": 0}]
+    assert result["update_method"] == "release-page"
 
 
 def test_release_without_markers_has_no_notes(api_with_releases) -> None:

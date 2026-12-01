@@ -27,6 +27,16 @@
       ExeCommand="&quot;[INSTALLFOLDER]wLib.exe&quot;"
       Impersonate="yes"
       Return="asyncNoWait" />
+    <!-- wLib's in-app update runs "msiexec /passive WLIB_RELAUNCH=1" after it
+         closes; the new version then starts again. Interactive installs and
+         uninstalls never start it here. -->
+    <Property Id="WLIB_RELAUNCH" Secure="yes" />
+    <InstallExecuteSequence>
+      <Custom
+        Action="LaunchWLib"
+        After="InstallFinalize"
+        Condition="WLIB_RELAUNCH=&quot;1&quot; AND NOT REMOVE" />
+    </InstallExecuteSequence>
     <SetProperty
       Id="ARPINSTALLLOCATION"
       Value="[INSTALLFOLDER]"

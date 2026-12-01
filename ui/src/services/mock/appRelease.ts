@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { AppReleaseNotes, AppUpdateResponse, AppVersionResponse } from "../api";
+import { mockReleaseUpdateFields } from "./appUpdate";
 
 /**
  * Mock cases for UI checks:
@@ -65,6 +66,7 @@ export const mockCheckAppUpdates = (): AppUpdateResponse => {
       newer_releases: MOCK_NEWER_RELEASES,
       url: newest?.url ?? "",
       assets: [],
+      ...mockReleaseUpdateFields(),
     };
   }
   if (mode === "patch") {
@@ -76,6 +78,7 @@ export const mockCheckAppUpdates = (): AppUpdateResponse => {
       newer_releases: [],
       url: `${RELEASE_URL}v1.0.1`,
       assets: [],
+      ...mockReleaseUpdateFields(),
     };
   }
   if (mode === "current") {

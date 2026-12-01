@@ -14,9 +14,11 @@ import {
   IconArrowUp,
   IconCheck,
   IconClock,
+  IconCopy,
   IconDownload,
   IconExternalLink,
   IconFileZip,
+  IconFolder,
   IconInfoCircle,
   IconLoader2,
   IconPlayerSkipForward,
@@ -53,12 +55,20 @@ import {
 } from "../utils/updateCheck";
 import type { BulkUpdateStartResponse, DownloadOffer, GameRecord, UpdateStatusResponse } from "../services/api";
 import { renderReleaseNotes } from "../utils/releaseNotesHtml";
+import { useAppUpdate } from "../composables/useAppUpdate";
+import { appUpdateCardView, type AppUpdateAction } from "../utils/appUpdateView";
+import { copyText } from "../utils/copyText";
+import type { AppUpdateMethod } from "../services/api";
 
 interface AppUpdateState {
   version: string;
   /** Sanitized HTML of the release notes part; "" when the release has none. */
   notesHtml: string;
   url: string;
+  /** "release-page" when wLib cannot update this install by itself. */
+  method: AppUpdateMethod;
+  /** Why an updatable install still uses the release page. */
+  blockedReason: string;
 }
 
 const router = useRouter();
@@ -755,13 +765,56 @@ const loadAppUpdate = async () => {
           version: release.version,
           notesHtml: release.notes ? renderReleaseNotes(release.notes, 2) : "",
           url: release.url || "",
+          method: release.update_method ?? "release-page",
+          blockedReason: release.update_blocked_reason ?? "",
         };
+        await appUpdater.refresh();
       }
     }
   } catch (e) {
     console.error("Failed to check app updates", e);
   } finally {
     appUpdateLoading.value = false;
+  }
+};
+
+// The in-app update of wLib itself (Update now, progress, restart).
+const appUpdater = useAppUpdate();
+const commandCopied = ref(false);
+let commandCopiedTimer: ReturnType<typeof setTimeout> | undefined;
+const appUpdateView = computed(() =>
+  appUpdateCardView({
+    method: appUpdate.value?.method ?? "release-page",
+    blockedReason: appUpdate.value?.blockedReason ?? "",
+    status: appUpdater.status.value,
+    later: appUpdater.later.value,
+    actionError: appUpdater.actionError.value,
+  }),
+);
+
+const copyUpdateCommand = async () => {
+  const command = appUpdateView.value.manualCommand;
+  if (!command) return;
+  if (await copyText(command)) {
+    commandCopied.value = true;
+    clearTimeout(commandCopiedTimer);
+    commandCopiedTimer = setTimeout(() => { commandCopied.value = false; }, 4000);
+  } else {
+    appUpdater.actionError.value = "The command could not be copied. Select it and copy it by hand.";
+  }
+};
+
+const runAppUpdateAction = (action: AppUpdateAction) => {
+  switch (action) {
+    case "update": return appUpdater.start();
+    case "release-page": return openInBrowser(appUpdate.value?.url);
+    case "cancel": return appUpdater.cancel();
+    case "restart": return appUpdater.restartNow();
+    case "later": return appUpdater.chooseLater();
+    case "check-again": return appUpdater.recheck();
+    case "open-installer": return appUpdater.openInstaller();
+    case "reveal": return appUpdater.reveal();
+    case "copy-command": return copyUpdateCommand();
   }
 };
 
@@ -830,6 +883,7 @@ useEventListener(window, "wlib-refresh-library", handleLibraryRefresh);
 
 onUnmounted(() => {
   disposed = true;
+  clearTimeout(commandCopiedTimer);
   offersRequest++;
   statusRequest++;
   stopPolling();
@@ -1074,14 +1128,88 @@ onUnmounted(() => {
               See what's new
             </button>
             <button
+              v-if="appUpdateView.primary"
               type="button"
-              @click="openInBrowser(appUpdate.url)"
               class="ui-card-btn ui-card-btn--primary shrink-0"
+              data-testid="app-update-primary"
+              :data-app-update-action="appUpdateView.primary.action"
+              data-controller-primary
+              :disabled="appUpdater.busy.value"
+              @click="runAppUpdateAction(appUpdateView.primary.action)"
             >
-              <IconExternalLink class="ui-action-icon" aria-hidden="true" />
-              Latest release
+              <IconExternalLink v-if="appUpdateView.primary.action === 'release-page'" class="ui-action-icon" aria-hidden="true" />
+              <IconDownload v-else-if="appUpdateView.primary.action === 'update'" class="ui-action-icon" aria-hidden="true" />
+              <IconReload v-else-if="appUpdateView.primary.action === 'restart' || appUpdateView.primary.action === 'check-again'" class="ui-action-icon" aria-hidden="true" />
+              <IconX v-else-if="appUpdateView.primary.action === 'cancel'" class="ui-action-icon" aria-hidden="true" />
+              <IconCopy v-else-if="appUpdateView.primary.action === 'copy-command'" class="ui-action-icon" aria-hidden="true" />
+              <IconFolder v-else-if="appUpdateView.primary.action === 'reveal'" class="ui-action-icon" aria-hidden="true" />
+              {{ appUpdateView.primary.label }}
             </button>
           </div>
+        </div>
+
+        <div
+          v-if="appUpdateView.progressText || appUpdateView.message || appUpdateView.manualPath || appUpdateView.error || appUpdateView.secondary.length"
+          class="app-update-status relative z-10 mb-4 flex flex-col gap-3"
+          data-testid="app-update-status"
+          aria-live="polite"
+        >
+          <div v-if="appUpdateView.progressText" class="flex flex-col gap-1.5">
+            <p class="text-sm" style="color: var(--text-secondary)" data-testid="app-update-progress">
+              <IconLoader2 class="inline w-4 h-4 animate-spin mr-1 align-[-2px]" aria-hidden="true" />{{ appUpdateView.progressText }}
+            </p>
+            <div
+              v-if="appUpdateView.progressPercent !== null"
+              class="app-update-bar h-2 rounded-full overflow-hidden"
+              role="progressbar"
+              aria-label="Update download"
+              :aria-valuenow="appUpdateView.progressPercent"
+              aria-valuemin="0"
+              aria-valuemax="100"
+            >
+              <div class="h-full rounded-full" :style="{ width: `${appUpdateView.progressPercent}%`, background: 'var(--brand)' }"></div>
+            </div>
+          </div>
+          <p v-if="appUpdateView.message" class="text-sm" style="color: var(--text-secondary)" data-testid="app-update-message">
+            {{ appUpdateView.message }}
+          </p>
+          <div v-if="appUpdateView.manualPath" class="flex flex-col gap-2 min-w-0">
+            <p class="text-xs min-w-0" style="color: var(--text-muted)">
+              Downloaded file:
+              <span class="font-mono break-all" style="color: var(--text-secondary)" data-testid="app-update-path">{{ appUpdateView.manualPath }}</span>
+            </p>
+            <div v-if="appUpdateView.manualCommand" class="flex flex-col gap-1 min-w-0">
+              <code
+                class="app-update-command block font-mono text-xs rounded-lg px-3 py-2 break-all select-all"
+                data-testid="app-update-command"
+              >{{ appUpdateView.manualCommand }}</code>
+              <p v-if="commandCopied" class="text-xs" style="color: var(--success-text)" role="status" data-testid="app-update-copied">
+                <IconCheck class="inline w-3.5 h-3.5 align-[-2px]" aria-hidden="true" /> Command copied.
+              </p>
+            </div>
+          </div>
+          <!-- Under the primary action (right), so controller moves reach them. -->
+          <div v-if="appUpdateView.secondary.length" class="flex flex-wrap justify-end gap-2">
+            <button
+              v-for="item in appUpdateView.secondary"
+              :key="item.action"
+              type="button"
+              class="ui-card-btn"
+              :data-app-update-action="item.action"
+              :disabled="appUpdater.busy.value"
+              @click="runAppUpdateAction(item.action)"
+            >
+              {{ item.label }}
+            </button>
+          </div>
+          <p
+            v-if="appUpdateView.error"
+            class="app-update-error text-sm rounded-lg px-3 py-2 break-words"
+            role="alert"
+            data-testid="app-update-error"
+          >
+            <IconAlertTriangle class="inline w-4 h-4 mr-1 align-[-3px]" aria-hidden="true" />{{ appUpdateView.error }}
+          </p>
         </div>
 
         <div
@@ -1359,6 +1487,9 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.app-update-bar { background: var(--bg-raised); border: 1px solid var(--border); }
+.app-update-command { background: var(--bg-inset); border: 1px solid var(--border); color: var(--text-primary); }
+.app-update-error { background: var(--danger-bg); border: 1px solid var(--danger-border); color: var(--danger-text); }
 .download-status { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; }
 .download-status:hover { background: var(--brand-glow); }
 .section-card {

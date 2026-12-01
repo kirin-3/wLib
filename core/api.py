@@ -7,6 +7,7 @@ more mixins use it."""
 
 from __future__ import annotations
 
+from core.api_mixins.app_update import AppUpdateMixin
 from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.downloads import DownloadsMixin
 from core.api_mixins.extension import ExtensionMixin
@@ -40,6 +41,8 @@ class Api(
     RpgmRuntimeMixin,
     DownloadsMixin,
     SavesMixin,
+    # Before SettingsMixin, which it extends.
+    AppUpdateMixin,
     SettingsMixin,
     SourcesMixin,
     OnboardingMixin,

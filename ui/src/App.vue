@@ -1017,7 +1017,7 @@ onUnmounted(() => {
             <p class="copyable-feedback max-h-60 overflow-y-auto pr-1 text-xs leading-5" :class="toast.title ? 'mt-1' : ''">
               {{ toast.message }}
             </p>
-            <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action mt-2 px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">Undo</button>
+            <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action mt-2 px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">{{ toast.undoLabel || "Undo" }}</button>
             <button
               v-if="toast.action"
               @click="dismissToast(toast.id); toast.action.run()"

@@ -913,10 +913,12 @@ class SettingsMixin(ApiBase):
         """
         import urllib.request
 
+        from core import app_update
+
         try:
             req = urllib.request.Request(
-                "https://api.github.com/repos/kirin-3/wLib/releases?per_page=30",
-                headers={"User-Agent": "wLib-AppUpdater"},
+                app_update.releases_api_url(),
+                headers={"User-Agent": app_update.USER_AGENT},
             )
             with cast(
                 URLResponseContext,
@@ -949,18 +951,12 @@ class SettingsMixin(ApiBase):
         releases.sort(key=lambda entry: entry[0], reverse=True)
 
         _, latest_tag, latest = releases[0]
-        assets = latest.get("assets")
-        parsed_assets: list[dict[str, str]] = []
-        for asset_obj in cast(list[object], assets) if isinstance(assets, list) else []:
-            asset = self._coerce_string_key_dict(asset_obj)
-            if not asset:
-                continue
-            parsed_assets.append(
-                {
-                    "name": str(asset.get("name") or ""),
-                    "url": str(asset.get("browser_download_url") or ""),
-                }
-            )
+        raw_tag = str(latest.get("tag_name") or "")
+        release_assets = app_update.parse_release_assets(latest.get("assets"))
+        parsed_assets = [
+            {"name": asset.name, "url": asset.url, "size": asset.size}
+            for asset in release_assets
+        ]
 
         running = _app_version_key(APP_VERSION, stable_only=False)
         newer_releases: list[dict[str, str]] = []
@@ -986,7 +982,14 @@ class SettingsMixin(ApiBase):
             "notes": release_notes_part(str(latest.get("body") or "")),
             "newer_releases": newer_releases,
             "url": str(latest.get("html_url") or ""),
+            "tag": raw_tag,
             "assets": parsed_assets,
+            **app_update.release_update_fields(
+                app_update.detect_install_kind(),
+                raw_tag,
+                release_assets,
+                app_update.default_paths(),
+            ),
         }
 
     def get_app_version(self) -> dict[str, str]:

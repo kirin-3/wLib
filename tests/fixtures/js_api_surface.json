@@ -72,6 +72,7 @@
   "browse_urm_file": [
     "start_path"
   ],
+  "cancel_app_update": [],
   "cancel_archive_install": [],
   "cancel_f95_account_read": [],
   "cancel_game_move": [
@@ -201,6 +202,7 @@
   "forget_download_root": [
     "path"
   ],
+  "get_app_update_status": [],
   "get_app_version": [],
   "get_archive_install_status": [],
   "get_auto_check_setting": [],
@@ -420,6 +422,7 @@
     "url"
   ],
   "maybe_auto_check": [],
+  "open_app_update_installer": [],
   "open_dev_tools": [],
   "open_extension_folder": [],
   "open_folder": [
@@ -480,6 +483,7 @@
     "action"
   ],
   "purge_cover_cache": [],
+  "recheck_app_update_install": [],
   "recheck_locale_emulator_status": [],
   "recheck_sandbox_status": [],
   "release_catalog_hold": [],
@@ -521,6 +525,9 @@
   "resolve_sync_choice": [
     "choice"
   ],
+  "restart_app_for_update": [
+    "force"
+  ],
   "restore_bepinex": [
     "game_id"
   ],
@@ -545,6 +552,7 @@
   "retry_download": [
     "job_id"
   ],
+  "reveal_app_update_file": [],
   "revoke_extension_pairing": [
     "pairing_id"
   ],
@@ -666,6 +674,7 @@
   "set_window_focused": [
     "focused"
   ],
+  "start_app_update": [],
   "start_download_now": [
     "job_id"
   ],

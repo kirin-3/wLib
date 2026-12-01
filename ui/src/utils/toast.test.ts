@@ -182,6 +182,43 @@ test("two Undo toasts with the same text both stay", async (context) => {
   for (const toast of toasts.slice(before)) dismissToast(toast.id);
 });
 
+test("an undo toast with a custom time expires after it and runs onExpire", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { notifyUndo } = await import("./toast.ts");
+  let expired = 0;
+  const id = notifyUndo("Restarting to finish the update…", async () => {}, {
+    timeoutMs: 5000,
+    undoLabel: "Cancel",
+    onExpire: () => { expired++; },
+  });
+  const toast = toasts.find((item) => item.id === id);
+  assert.equal(toast?.undoLabel, "Cancel");
+  assert.equal(toast?.timeoutMs, 5000);
+  context.mock.timers.tick(4999);
+  assert.equal(expired, 0);
+  assert.ok(toasts.some((item) => item.id === id));
+  context.mock.timers.tick(1);
+  assert.equal(expired, 1);
+  assert.ok(!toasts.some((item) => item.id === id));
+});
+
+test("Undo on a timed undo toast stops it before it expires", async (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const { notifyUndo, runUndo } = await import("./toast.ts");
+  let expired = 0;
+  let undone = 0;
+  const id = notifyUndo("Restarting to finish the update…", async () => { undone++; }, {
+    timeoutMs: 5000,
+    onExpire: () => { expired++; },
+  });
+  context.mock.timers.tick(2000);
+  await runUndo(id);
+  context.mock.timers.tick(10000);
+  assert.equal(undone, 1);
+  assert.equal(expired, 0);
+  assert.ok(!toasts.some((item) => item.id === id));
+});
+
 test("errorReason gives a readable sentence for any thrown value", () => {
   assert.equal(errorReason(new Error("Error: disk is full")), "Disk is full.");
   assert.equal(errorReason(new TypeError("network down")), "Network down.");

@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import sys
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import contextmanager
 from typing import cast
 
 from core.bridge_exposure import python_only
@@ -13,6 +14,18 @@ from core.api_mixins.base import ApiBase
 
 
 class SyncMixin(ApiBase):
+    @contextmanager
+    def _library_import_running(self) -> Generator[None]:
+        """Count a running import or restore; the update restart waits for it."""
+        token = object()
+        with self._status_lock:
+            self._library_imports_running.add(id(token))
+        try:
+            yield
+        finally:
+            with self._status_lock:
+                self._library_imports_running.discard(id(token))
+
     def get_sync_status(self) -> dict[str, object]:
         return self.library_sync.status()
 
@@ -63,7 +76,8 @@ class SyncMixin(ApiBase):
         return self.library_sync.list_snapshots()
 
     def restore_sync_snapshot(self, name: str) -> dict[str, object]:
-        result = self.library_sync.restore_snapshot(name)
+        with self._library_import_running():
+            result = self.library_sync.restore_snapshot(name)
         if result.get("success"):
             self.source_resolver.enqueue(None)
             # Upload the restored library so other devices get it too.
@@ -160,7 +174,8 @@ class SyncMixin(ApiBase):
         from core.library_backup import import_library_backup
 
         try:
-            payload = import_library_backup(path, dict(options or {}), passphrase)
+            with self._library_import_running():
+                payload = import_library_backup(path, dict(options or {}), passphrase)
         except sqlite3.IntegrityError as exc:
             return {
                 "success": False,
@@ -215,7 +230,8 @@ class SyncMixin(ApiBase):
         from core.library_backup import import_external_library
 
         try:
-            payload = import_external_library(source, path, dict(options or {}))
+            with self._library_import_running():
+                payload = import_external_library(source, path, dict(options or {}))
         except sqlite3.IntegrityError as exc:
             return {
                 "success": False,

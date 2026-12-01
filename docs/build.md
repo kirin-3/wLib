@@ -52,10 +52,25 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 
 `.github/workflows/release.yml` first runs `python-checks.yml` as a reusable workflow, then validates the browser extension, signing the Firefox XPI for tagged releases and producing an unsigned XPI for manual branch builds. Tagged signing uses the `JWT_USER` and `JWT_SECRET` repository secrets for the add-on developer account. Linux (`ubuntu-22.04`) and Windows (`windows-2022`) then build in parallel using the same extension artifact. The Windows job runs both the frozen smoke check and MSI lifecycle validation before uploading its ZIP, MSI, and checksums; the Linux job runs `--smoke-test` against the extracted tarball and the AppImage. Release jobs use Node from `.nvmrc` and read-only repository access; only the publish job can write.
 
-Publishing waits for both platform builds and attaches their artifacts to one GitHub Release. The release body starts with the hand-written notes from `release-notes/<version>.md` between `<!-- wlib-release-notes:start -->` and `<!-- wlib-release-notes:end -->` markers (`scripts/release_notes.py github`), followed by the commit list in a collapsed "Commits" block. A release with no notes file shows the commit list open under "Changes". The `version` job runs `scripts/release_notes.py check` first: a stable `vX.Y.0` tag (or manual dispatch version) fails without a valid `release-notes/X.Y.0.md`, and any existing notes file must be valid. See [Release notes](#release-notes) for the release steps. The publish job also adds the signed Firefox XPI as `wlib-firefox-<extension version>.xpi` and an `updates.json` manifest pointing at it, so installed Firefox add-ons update themselves. Branch dispatches upload test artifacts without publishing a release. Windows versions use three numeric parts; CI removes the leading `v` from the tag or dispatch input. Use a three-part tag such as `v1.2.3` for a release (or the same form for a manual dispatch), because the Windows MSI and frozen build reject suffixes such as `-rc1` or `-test`. Optional Authenticode signing uses the `WLIB_SIGNING_CERT_BASE64` and `WLIB_SIGNING_CERT_PASSWORD` repository secrets and the `WLIB_SIGNING_TIMESTAMP_URL` repository variable.
+Publishing waits for both platform builds and attaches their artifacts to one GitHub Release. The release body starts with the hand-written notes from `release-notes/<version>.md` between `<!-- wlib-release-notes:start -->` and `<!-- wlib-release-notes:end -->` markers (`scripts/release_notes.py github`), followed by the commit list in a collapsed "Commits" block. A release with no notes file shows the commit list open under "Changes". The `version` job runs `scripts/release_notes.py check` first: a stable `vX.Y.0` tag (or manual dispatch version) fails without a valid `release-notes/X.Y.0.md`, and any existing notes file must be valid. See [Release notes](#release-notes) for the release steps. The publish job also adds the signed Firefox XPI as `wlib-firefox-<extension version>.xpi` and an `updates.json` manifest pointing at it, so installed Firefox add-ons update themselves. Before "Create Release" it writes `SHA256SUMS.txt` with one `<sha256>  <asset name>` line for every other release file (a file whose name starts with a dot is listed as `default.<name>`, the name GitHub publishes), and links it under Downloads. See [In-app update inputs](#in-app-update-inputs). Branch dispatches upload test artifacts without publishing a release. Windows versions use three numeric parts; CI removes the leading `v` from the tag or dispatch input. Use a three-part tag such as `v1.2.3` for a release (or the same form for a manual dispatch), because the Windows MSI and frozen build reject suffixes such as `-rc1` or `-test`. Optional Authenticode signing uses the `WLIB_SIGNING_CERT_BASE64` and `WLIB_SIGNING_CERT_PASSWORD` repository secrets and the `WLIB_SIGNING_TIMESTAMP_URL` repository variable.
 
 A separate `aur` job pushes the generated `wlib-bin` `PKGBUILD` and `.SRCINFO` to the AUR for stable `vX.Y.Z` tags when the `AUR_SSH_PRIVATE_KEY` secret is configured. Tags with suffixes such as `v1.2.3-rc1` cannot complete the Windows build, so they do not reach the AUR. Set the `WLIB_MAINTAINER` repository variable before a release; native package metadata and the AUR commit use it.
 
+### In-app update inputs
+
+wLib updates itself from the newest stable release (`core/app_update.py`). The builds give it these inputs:
+
+| File | Where | Made by | Used for |
+|---|---|---|---|
+| `SHA256SUMS.txt` | Release asset | `release.yml` publish job | wLib downloads it and needs exactly one line for the file it updates from. A release without it makes every app show Latest release; removing it from a bad release turns in-app updates off for that release. |
+| `install-kind` (`deb` or `rpm`) | `/opt/wlib/install-kind` in the deb and the rpm only | `packaging/nfpm.yaml` entries with `packager: deb` / `packager: rpm` (`packaging/install-kind/`) | Tells a deb/rpm install from the tar.gz and the AUR package, which also live in `/opt/wlib`. |
+| `VERSION` | App folder of the tar.gz, AppImage, deb and rpm (`/opt/wlib/VERSION`) | `scripts/build.sh` (the version without `v`) | A running deb/rpm install reads it to see that the package manager installed a newer version. |
+| `install-kind` (`portable`) | Root of the Windows portable ZIP only | `scripts/build-windows.ps1`, added to the finished ZIP, so the MSI (built from the same payload folder) does not have it | Tells a portable copy from other Windows copies. The MSI is detected from `HKCU\Software\wLib\wLib\InstallPath`. |
+| `WLIB_RELAUNCH` | MSI property | `packaging/windows/wLib.wxs` | `msiexec /i <msi> /passive WLIB_RELAUNCH=1` starts wLib after the install (`LaunchWLib` after `InstallFinalize`, not on uninstall). Without the property an install behaves as before. |
+
+The release asset names are part of the contract: the app picks the asset by its suffix (`-x86_64.AppImage`, `-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x86_64.deb`, `-linux-x86_64.rpm`), so a release must have exactly one of each. For a local end-to-end check, `WLIB_UPDATE_TEST_SERVER=http://127.0.0.1:<port>` makes the app read `/repos/kirin-3/wLib/releases` and the assets from a local server; any other host is ignored.
+
+### Release notes
 ### Release notes
 
 Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.md`. The `version` job fails the release without it. Patch tags (`v1.2.1`) may have no notes; a notes file that exists must still be valid. The format (front matter `date`, sections `## New`, `## Performance`, `## Fixes`, `## Updating`) is described in `scripts/release_notes.py`.
@@ -104,7 +119,7 @@ The script validates the MSI-compatible version, installs `uv.lock` into the pro
 
 Intermediate files are recreated under `build/windows/`; the canonical payload is `build/windows/frozen/wLib/`. Artifacts are written to `dist/windows/` by default:
 
-- `wLib-<version>-windows-x64-portable.zip`
+- `wLib-<version>-windows-x64-portable.zip` (with an `install-kind` file that holds `portable`)
 - `wLib-<version>-windows-x64.msi`
 - `wLib-<version>-windows-x64-SHA256SUMS.txt`
 
@@ -271,6 +286,8 @@ nFPM reads `packaging/nfpm.yaml` and receives these environment variables from t
 - `WLIB_PACKAGE_VERSION`: package-manager version without a leading `v`.
 - `WLIB_PACKAGE_RELEASE`: package revision, default `1`.
 - `WLIB_MAINTAINER`: maintainer metadata for deb/rpm packages.
+
+Each package also gets `/opt/wlib/install-kind` (`deb` or `rpm`) through `packager:` entries, and the staged folder holds `VERSION`. See [In-app update inputs](#in-app-update-inputs).
 
 Package dependencies:
 

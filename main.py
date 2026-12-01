@@ -66,6 +66,32 @@ if __name__ == "__main__" and "--torrent-helper" in sys.argv:
     _ = setup_app_log(get_data_dir(), rotate=False)
     raise SystemExit(torrent_helper.run())
 
+# The Windows portable update helper (`--apply-update`) runs from the staged
+# new version, with no window. It swaps the install folder after the old wLib
+# exits. The options are a contract between versions (core/app_update.py).
+if __name__ == "__main__" and "--apply-update" in sys.argv:
+    from core import app_update
+    from core.app_log import setup_app_log
+    from core.host_platform import get_data_dir
+
+    _ = setup_app_log(get_data_dir(), rotate=False)
+    _apply_args = app_update.parse_apply_update_args(sys.argv)
+    if _apply_args is None:
+        print(
+            "Usage: wLib --apply-update <install folder> --wait-pid <pid> [--relaunch]",
+            file=sys.stderr,
+        )
+        raise SystemExit(2)
+    raise SystemExit(
+        app_update.run_apply_update_helper(
+            _apply_args,
+            staging=os.path.dirname(os.path.abspath(sys.executable)),
+            result_path=os.path.join(get_data_dir(), app_update.RESULT_FILE_NAME),
+            spawn=app_update.spawn_detached,
+            own_pid=os.getpid(),
+        )
+    )
+
 from core.api import APP_VERSION, Api  # noqa: E402
 from core.app_log import setup_app_log  # noqa: E402
 from core.diagnostics import record_renderer_stage  # noqa: E402
@@ -1395,9 +1421,22 @@ def acquire_instance_lock(path: str) -> IO[bytes] | None:
 _NO_LOCK_SUPPORT = frozenset({errno.ENOLCK, errno.EOPNOTSUPP, errno.ENOSYS})
 
 
+def wait_for_previous_instance(argv: list[str]) -> None:
+    """`--after-update <pid>`: let the old wLib finish its shutdown first (60 s limit)."""
+    from core.app_update import parse_after_update_pid, wait_for_pid_exit
+
+    pid = parse_after_update_pid(argv)
+    if pid is None or pid == os.getpid():
+        return
+    print(f"[wLib] Waiting for the previous wLib (pid {pid}) to close...")
+    if not wait_for_pid_exit(pid):
+        print("[wLib] The previous wLib is still running; starting anyway.")
+
+
 def main() -> None:
     restore_ctrl_c()
     ssl_summary = configure_ssl_certificates()
+    wait_for_previous_instance(sys.argv)
 
     try:
         instance_lock = acquire_instance_lock(APP_DATA_DIR)
@@ -1413,10 +1452,14 @@ def main() -> None:
         return
 
     with instance_lock:
-        start_desktop(ssl_summary)
+        finish_update = start_desktop(ssl_summary)
+    # A staged Windows update runs after the final sync and the lock release.
+    if finish_update is not None:
+        finish_update()
 
 
-def start_desktop(ssl_summary: str | None) -> None:
+def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
+    """Run the app; returns the step that finishes a staged update after exit."""
     global window_ref
 
     problem = data_dir_problem(APP_DATA_DIR)
@@ -1472,6 +1515,10 @@ def start_desktop(ssl_summary: str | None) -> None:
         show_fatal_startup_error(str(exc))
         raise SystemExit(1) from exc
     api._start_steam_sync(os.path.join(get_bundle_root(), "wlib.png"))  # pyright: ignore[reportPrivateUsage]
+    try:
+        api.prepare_app_update_on_start()
+    except Exception as exc:
+        print(f"[wLib] Failed to read the last app update: {exc}")
     extension_server_module.api_ref = api
     database_ready.set()
     sync_result = api.sync_extension_files()
@@ -1573,6 +1620,7 @@ def start_desktop(ssl_summary: str | None) -> None:
         # Cleanup Vite server when startup fails or the window closes,
         # otherwise the npm dev process leaks.
         stop_vite_dev_server(vite_process)
+    return api.finish_app_update_on_exit
 
 
 if __name__ == "__main__":

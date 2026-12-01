@@ -24,6 +24,15 @@ The sync file contains your game list (titles, developers, tags, F95Zone thread 
 
 **Other network requests.** wLib contacts F95Zone to check game versions and thread details and download game cover images, and checks GitHub for a newer version of itself when you ask. When you ask it to, it also downloads runtimes and tools such as Proton, RPG Maker RTP, Cheat Engine, or Sandboxie-Plus from their publishers or GitHub releases. These requests send no library data. The interface loads its fonts and other assets from the app bundle and makes no requests to font or CDN hosts.
 
+**wLib updates.** When you choose **Update now** on the Updates page, wLib downloads the new release file and the `SHA256SUMS.txt` checksum file from the wLib GitHub releases (`github.com/kirin-3/wLib`), the same files the release page offers. The request sends no library data. wLib checks the file against the checksum and deletes it when it does not match. The files stay on your computer and are never exported, synced or backed up:
+
+- **AppImage:** the download is a hidden `.wlib-update-<version>.part` file next to your AppImage, which then replaces the AppImage at the same path.
+- **Windows portable ZIP:** the ZIP is in `%LOCALAPPDATA%\wLib\cache\wLib\app-update`, and the new version is unpacked next to your wLib folder as `<wLib folder>.update`. The old version is kept as `<wLib folder>.old` until the next start, so a failed update can go back to it.
+- **Windows MSI:** the installer and its log are in `%LOCALAPPDATA%\wLib\cache\wLib\app-update`.
+- **deb and rpm:** the package goes to your Downloads folder, so your installer app can read it. wLib deletes it when the new version is installed.
+
+wLib also writes two small files in its data folder, `app-update-pending.json` (a Windows update that finishes after wLib closes) and `app-update-result.json` (the result of that step). At the next start, wLib reads them, shows a failed update once, and removes them and any update files it no longer needs.
+
 **Diagnostics.** wLib writes logs locally. The **Diagnostics** page can build a report on request and copy it for a bug report; it replaces your home folder and login name in paths and includes app/OS versions, paths, database size, and game count. Nothing is sent automatically.
 
 **Contact.** Questions or concerns: open an issue at https://github.com/kirin-3/wLib/issues.

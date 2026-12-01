@@ -35,6 +35,24 @@ def test_packaging(monkeypatch, flatpak, appimage, frozen, windows, root, expect
     assert diagnostics.packaging_label() == expected
 
 
+@pytest.mark.parametrize(
+    "kind,expected",
+    [
+        ("windows-msi", "Windows MSI"),
+        ("windows-portable", "Windows portable"),
+        ("deb", "deb package"),
+        ("rpm", "rpm package"),
+        ("appimage", "AppImage"),
+    ],
+)
+def test_packaging_uses_install_kind(monkeypatch, kind, expected):
+    from core import app_update
+
+    monkeypatch.setattr(diagnostics, "is_flatpak", lambda: False)
+    monkeypatch.setattr(app_update, "detect_install_kind", lambda **_kwargs: kind)
+    assert diagnostics.packaging_label() == expected
+
+
 def test_basic_counts_sizes_and_stage_copies(monkeypatch):
     database.add_game("Private title sentinel", "/secret.exe")
     details = {"gpu": {"vendor": "test"}}

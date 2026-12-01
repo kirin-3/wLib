@@ -26,6 +26,7 @@
   "strict": [
     "core/api.py",
     "core/api_mixins",
+    "core/app_update.py",
     "core/app_version.py",
     "core/bridge_exposure.py",
     "core/database.py",

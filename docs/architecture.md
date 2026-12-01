@@ -131,10 +131,13 @@ flowchart TD
 | Allowed extension token hashes | `~/.local/share/wLib/extension-pairing.json` | `%LOCALAPPDATA%\wLib\extension-pairing.json` |
 | Uninstall and move job records (device-local, never exported or synced) | `~/.local/share/wLib/game-file-jobs.json` | `%LOCALAPPDATA%\wLib\game-file-jobs.json` |
 | Main window size and maximized state (device-local, never exported or synced) | `~/.local/share/wLib/window-state.json` | `%LOCALAPPDATA%\wLib\window-state.json` |
+| In-app wLib update staging (device-local; portable ZIP, MSI and its log) | `~/.cache/wLib/app-update/` | `%LOCALAPPDATA%\wLib\cache\wLib\app-update\` |
+| In-app wLib update records (device-local) | `~/.local/share/wLib/app-update-pending.json` + `app-update-result.json` | `%LOCALAPPDATA%\wLib\app-update-pending.json` + `app-update-result.json` |
+| In-app wLib update download beside the install (device-local) | AppImage: `<AppImage folder>/.wlib-update-<version>.part`; deb/rpm: the Downloads folder (`XDG_DOWNLOAD_DIR`, else `~/Downloads`) | Portable: `<install folder>.update\` and, until the next start, `<install folder>.old\` |
 
 Attachment copies are limited to PDF, TXT and MD. PDF files must start with `%PDF-`; text files must contain no NUL in their first 8 KiB. The bridge exposes `browse_attachment_file` and reports rejected types as `unsupported_attachment`.
 
-The generated cover copies, player profiles and scan cache, in-app download staging and torrent data, the `in_app_download_folder` and `download_roots` settings, and the extension pairing file are device-local and are not exported or synced. Torrent files and resume data can contain tracker credentials. See [Backend Systems](backend.md) for their lifecycle and [the privacy policy](../PRIVACY.md) for the data included in backups and sync.
+The in-app wLib update files are device-local: backup, import and sync never read or write them, and wLib removes the ones no pending update names at start (see [Backend Systems](backend.md), "App updates"). The generated cover copies, player profiles and scan cache, in-app download staging and torrent data, the `in_app_download_folder` and `download_roots` settings, and the extension pairing file are device-local and are not exported or synced. Torrent files and resume data can contain tracker credentials. See [Backend Systems](backend.md) for their lifecycle and [the privacy policy](../PRIVACY.md) for the data included in backups and sync.
 
 `WLIB_DATA_DIR` overrides the app-data root and `WLIB_CACHE_DIR` overrides the cache root. Linux also respects `XDG_DATA_HOME` and `XDG_CACHE_HOME`; an existing legacy `~/.local/share/wLib` library is retained when the configured XDG data directory does not yet exist. On Windows, a missing `LOCALAPPDATA` falls back to `~/AppData/Local/wLib`.
 

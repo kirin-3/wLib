@@ -16,6 +16,17 @@ homepage: "https://github.com/kirin-3/wLib"
 license: GPL-3.0-or-later
 
 contents:
+  # The install-kind marker tells wLib it runs from the deb or the rpm, so it
+  # can update itself. Each file goes into one package type only; the tar.gz
+  # and the AUR package have no marker.
+  - src: ./packaging/install-kind/deb
+    dst: /opt/wlib/install-kind
+    packager: deb
+
+  - src: ./packaging/install-kind/rpm
+    dst: /opt/wlib/install-kind
+    packager: rpm
+
   - src: "${WLIB_PACKAGE_SOURCE}"
     dst: /opt/wlib
     type: tree

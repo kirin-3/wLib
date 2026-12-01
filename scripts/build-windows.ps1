@@ -235,6 +235,15 @@ Compress-ArchiveWithRetry `
     -SourcePath (Join-Path $CanonicalDirectory "*") `
     -DestinationPath $PortableZip
 
+# Only the portable ZIP carries the install-kind marker: it tells wLib that it
+# runs from a portable copy and can update itself. The MSI below is built from
+# the same payload folder, so the marker is added to the finished ZIP instead.
+$PortableMarkerDirectory = Join-Path $BuildRoot "portable-marker"
+Reset-WorkspaceDirectory $PortableMarkerDirectory
+$PortableMarker = Join-Path $PortableMarkerDirectory "install-kind"
+[IO.File]::WriteAllText($PortableMarker, "portable`n", [Text.Encoding]::ASCII)
+Compress-Archive -Path $PortableMarker -DestinationPath $PortableZip -Update -ErrorAction Stop
+
 $Artifacts = @($PortableZip)
 if (-not $SkipMsi) {
     $Wix = (Get-Command wix.exe -ErrorAction SilentlyContinue)

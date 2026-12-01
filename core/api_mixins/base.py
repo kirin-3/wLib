@@ -213,6 +213,16 @@ class ApiBase:
         self._umu_prepare: UmuRuntimePrepare = UmuRuntimePrepare()
         self._app_release: dict[str, object] | None = None
         self._app_release_lock: threading.Lock = threading.Lock()
+        # In-app update of wLib itself (core/api_mixins/app_update.py). The
+        # Updates page polls the status. Guarded by _app_update_lock.
+        self._app_update_lock: threading.Lock = threading.Lock()
+        self._app_update_status: dict[str, object] = {"state": "idle"}
+        self._app_update_cancel: threading.Event = threading.Event()
+        self._app_update_thread: threading.Thread | None = None
+        self._app_update_watch_stop: threading.Event = threading.Event()
+        # Library backup and external imports that run now; guarded by
+        # _status_lock. The automatic restart after an update waits for them.
+        self._library_imports_running: set[int] = set()
         # Polled by Settings while download_proton_ge runs; done/total are bytes.
         self._proton_download_status: dict[str, object] = {
             "running": False,

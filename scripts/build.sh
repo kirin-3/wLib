@@ -343,6 +343,9 @@ if [ -f "wlib.png" ]; then install -m 644 wlib.png "$BUILD_DIR/$PACKAGE_NAME/"; 
 if [ -f "icon.svg" ]; then install -m 644 icon.svg "$BUILD_DIR/$PACKAGE_NAME/"; fi
 install -m 644 LICENSE "$BUILD_DIR/$PACKAGE_NAME/"
 install -m 755 packaging/wlib-launcher "$BUILD_DIR/$PACKAGE_NAME/wlib"
+# The app version without "v". A running deb/rpm install reads it to see that
+# the package manager installed a newer version (in-app update).
+printf '%s\n' "$PACKAGE_VERSION" > "$BUILD_DIR/$PACKAGE_NAME/VERSION"
 
 # Every user must be able to read the package (system installs are owned by
 # root, and appimagetool rejects files others cannot read). Wheels and

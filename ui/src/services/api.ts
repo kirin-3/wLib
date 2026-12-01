@@ -392,6 +392,66 @@ export interface DownloadProtonResponse extends ApiBasicResponse {
 export interface AppReleaseAsset {
   name: string;
   url: string;
+  /** Bytes; 0 when GitHub did not say. */
+  size?: number;
+}
+
+/** How this wLib was installed (core/app_update.py detect_install_kind). */
+export type AppInstallKind = "appimage" | "windows-portable" | "windows-msi" | "deb" | "rpm" | "other";
+
+/** How the newest release can be installed: in the app, or from the release page. */
+export type AppUpdateMethod = Exclude<AppInstallKind, "other"> | "release-page";
+
+export type AppUpdateState =
+  | "idle"
+  | "downloading"
+  | "verifying"
+  | "staging"
+  | "waiting_installer"
+  | "manual_install"
+  | "ready"
+  | "waiting_idle"
+  | "restarting"
+  | "failed";
+
+/** A failed update found at start (portable swap or MSI install after exit). */
+export interface AppUpdateFailure {
+  error: string;
+  /** The msiexec log; "" for other kinds. */
+  log_path: string;
+  version: string;
+}
+
+export interface AppUpdateStatus {
+  success: boolean;
+  state: AppUpdateState;
+  kind: AppInstallKind | "";
+  method: AppUpdateMethod | "";
+  version: string;
+  bytes_done: number;
+  bytes_total: number;
+  error: string;
+  error_code: string;
+  /** The downloaded deb/rpm (waiting_installer, manual_install). */
+  manual_path: string;
+  /** The package manager command for manual_install; "" for an unknown system. */
+  manual_command: string;
+  /** The installer app's desktop file id, for waiting_installer. */
+  installer_app: string;
+  /** Why the restart waits (waiting_idle). */
+  busy_reason: string;
+  /** What the restart waits for; only "game" can be overridden with Restart now. */
+  busy_kind: "game" | "import" | "files" | "";
+  failure: AppUpdateFailure | null;
+}
+
+export interface AppUpdateStartResponse extends ApiBasicResponse {
+  success: boolean;
+}
+
+export interface AppUpdateRecheckResponse extends ApiBasicResponse {
+  success: boolean;
+  installed?: boolean;
 }
 
 /** A stable release newer than the running app, with its hand-written notes. */
@@ -413,7 +473,15 @@ export interface AppUpdateResponse extends ApiBasicResponse {
   /** Newer stable releases that have notes, newest first. */
   newer_releases?: AppReleaseNotes[];
   url?: string;
+  /** The raw tag name of the newest release. */
+  tag?: string;
   assets?: AppReleaseAsset[];
+  install_kind?: AppInstallKind;
+  /** "release-page" means the card opens the release page instead of updating. */
+  update_method?: AppUpdateMethod;
+  update_asset?: AppReleaseAsset | null;
+  /** Why an updatable install still uses the release page (no asset, not writable). */
+  update_blocked_reason?: string;
 }
 
 export interface AppVersionResponse {
@@ -3254,6 +3322,35 @@ class ApiService {
 
   async get_app_version(): Promise<AppVersionResponse> {
     return this.invoke<AppVersionResponse>("get_app_version");
+  }
+
+  async startAppUpdate(): Promise<AppUpdateStartResponse> {
+    return this.invoke<AppUpdateStartResponse>("start_app_update");
+  }
+
+  async getAppUpdateStatus(): Promise<AppUpdateStatus> {
+    return this.invoke<AppUpdateStatus>("get_app_update_status");
+  }
+
+  async cancelAppUpdate(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_app_update");
+  }
+
+  /** Restart into the installed update; `force` restarts while a game runs. */
+  async restartAppForUpdate(force = false): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("restart_app_for_update", force);
+  }
+
+  async openAppUpdateInstaller(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("open_app_update_installer");
+  }
+
+  async revealAppUpdateFile(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("reveal_app_update_file");
+  }
+
+  async recheckAppUpdateInstall(): Promise<AppUpdateRecheckResponse> {
+    return this.invoke<AppUpdateRecheckResponse>("recheck_app_update_install");
   }
 
   async isCheatEngineInstalled(): Promise<CheatEngineStatusResponse> {
