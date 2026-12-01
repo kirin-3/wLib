@@ -34,175 +34,74 @@ function fakeClock() {
     };
 }
 
-// Runs dl-resolve.js against a small F95 download page on a fake clock.
-async function runResolve({owned = true, wait = null, code = 'cFAKE', codeValue = 'filled', readyState = 'complete',
-    form = true, shadowSubmit = false, presses = null, handoff = ''} = {}) {
+async function runResolve({owned = true, handoff = '', buzzAllowed = []} = {}) {
     const clock = fakeClock();
-    const state = {readyState, codeValue, captcha:false, handoff};
-    const sent = [], submits = [], store = new Map();
-    if (presses !== null) store.set('wlibDlPresses', String(presses));
-    const formElement = {isConnected:true};
-    // A form field named "submit" hides the form's own submit method.
-    if (shadowSubmit) formElement.submit = {name:'submit', value:''};
-    const button = {isConnected:true, form:form ? formElement : null, click() { throw new Error('the script must not press Continue'); }};
-    const page = {getAttribute:name => name === 'data-code' ? code : name === 'data-wait' ? wait : null};
-    const codeInput = {get value() { return state.codeValue; }};
+    const sent = [], actions = [];
+    let notifyMutation;
+    const form = {
+        isConnected:true,
+        submit() { actions.push('submit'); },
+        requestSubmit() { actions.push('requestSubmit'); },
+    };
+    const button = {isConnected:true, form, click() { actions.push('click'); }};
+    const page = {getAttribute:name => ({'data-code':'cFAKE','data-wait':'5'})[name] ?? null};
     const document = {
-        get readyState() { return state.readyState; },
+        readyState:'complete',
         querySelector(selector) {
-            if (selector === '[data-xf-init~="f95dl-go"][data-url]') return state.handoff ? {getAttribute:() => state.handoff} : null;
+            if (selector === '[data-xf-init~="f95dl-go"][data-url]') return handoff ? {getAttribute:() => handoff} : null;
             if (selector === '[data-xf-init~="f95dl-page"]') return page;
-            if (selector === '.js-f95dlCode') return codeInput;
+            if (selector === '.js-f95dlCode') return {value:'filled'};
             if (selector === '.js-f95dlContinue') return button;
-            if (selector.startsWith('iframe[')) return state.captcha ? {} : null;
             return null;
         },
     };
     class HTMLFormElement {}
-    HTMLFormElement.prototype.submit = function () { submits.push({form:this, at:clock.now()}); };
-    class Observer {observe() {}}
+    HTMLFormElement.prototype.submit = form.submit;
+    class Observer {
+        constructor(check) { notifyMutation = check; }
+        observe() {}
+        disconnect() { notifyMutation = undefined; }
+    }
     vm.runInNewContext(source('dl-resolve.js'), {
         document, URL, location:{href:'https://f95zone.to/dl/1/?x'}, MutationObserver:Observer, HTMLFormElement,
         performance:{now:clock.now}, setTimeout:clock.setTimeout, clearTimeout:clock.clear,
         setInterval:clock.setInterval, clearInterval:clock.clear,
-        sessionStorage:{getItem:key => store.get(key) ?? null, setItem:(key, value) => { store.set(key, value); }},
         chrome:{runtime:{sendMessage:async message => {
-            sent.push({...message, at:clock.now()});
-            return message.type === 'dl-owned?' ? {owned, host:'mega'} : {};
+            sent.push({...message});
+            return message.type === 'dl-owned?' ? {owned, host:'mega', buzzAllowed} : {};
         }}},
     });
-    await flush(); await flush();
-    const needsUserAt = () => sent.find(message => message.type === 'dl-progress' && message.stage === 'needs_user')?.at;
-    return {clock, state, sent, submits, store, formElement, needsUserAt};
+    await flush();
+    return {clock, sent, actions, handOff(url) { handoff = url; notifyMutation?.(); }};
 }
 
-test('content script acts only on owned tabs and reports valid handoff', async () => {
-    const unowned = await runResolve({owned:false});
-    await unowned.clock.advance(0);
-    assert.equal(unowned.submits.length, 0);
-    const owned = await runResolve();
-    await owned.clock.advance(0);
-    assert.equal(owned.submits.length, 1);
-    const result = await runResolve({handoff:'https://mega.nz/file/id#key'});
-    assert.equal(result.sent.find(m => m.type === 'dl-result').url, 'https://mega.nz/file/id#key');
-    assert.equal((await runResolve({handoff:'https://f95zone.to/threads/1/'})).sent.find(m => m.type === 'dl-result').ok, false);
+test('owned F95 page waits for the user and reports the hand-off once, including its fragment', async () => {
+    const run = await runResolve();
+    await run.clock.advance(30000);
+    assert.deepEqual(run.actions, []);
+    assert.deepEqual(run.sent.map(m => m.type), ['dl-owned?']);
+    run.handOff('https://mega.nz/file/id#key');
+    run.handOff('https://mega.nz/file/duplicate#key');
+    assert.deepEqual(run.sent.filter(m => m.type === 'dl-result'), [
+        {type:'dl-result', ok:true, url:'https://mega.nz/file/id#key', host:'mega'},
+    ]);
+    assert.deepEqual(run.actions, []);
 });
 
-test('captcha requests user intervention in an owned tab', async () => {
-    const run = await runResolve({codeValue:''});
-    run.state.captcha = true;
-    await run.clock.advance(250);
-    assert.equal(run.needsUserAt(), 250);
+test('only owned tabs report hand-offs and an F95 URL is rejected', async () => {
+    const unowned = await runResolve({owned:false, handoff:'https://mega.nz/file/id#key'});
+    await unowned.clock.advance(30000);
+    assert.equal(unowned.sent.some(m => m.type === 'dl-result'), false);
+    const invalid = await runResolve({handoff:'https://f95zone.to/threads/1/'});
+    assert.equal(invalid.sent.find(m => m.type === 'dl-result').ok, false);
 });
 
-test('a third F95 form send in the same tab goes to the user instead', async () => {
-    const third = await runResolve({presses:2});
-    await third.clock.advance(20000);
-    assert.equal(third.submits.length, 0);
-    assert.equal(third.needsUserAt(), 0);
-    const second = await runResolve({presses:1});
-    await second.clock.advance(0);
-    assert.equal(second.submits.length, 1);
-    assert.equal(second.store.get('wlibDlPresses'), '2', 'each send counts once');
-});
-
-test('the F95 form is sent with the native submit even when a field named submit hides it', async () => {
-    const run = await runResolve({shadowSubmit:true});
-    await run.clock.advance(20000);
-    assert.equal(run.submits.length, 1);
-    assert.equal(run.submits[0].form, run.formElement);
-});
-
-test('a page without the form sends nothing and goes to the user', async () => {
-    const run = await runResolve({form:false});
-    await run.clock.advance(0);
-    assert.equal(run.submits.length, 0);
-    assert.equal(run.needsUserAt(), 0);
-});
-
-test('the F95 form waits for the page to load, for its check code and for its data-wait', async () => {
-    const loading = await runResolve({readyState:'interactive'});
-    await loading.clock.advance(20000);
-    assert.equal(loading.submits.length, 0, 'no send before the page has loaded');
-
-    const run = await runResolve({wait:'5', codeValue:''});
-    await run.clock.advance(1750);
-    assert.equal(run.submits.length, 0, 'no send while the check code is empty');
-    run.state.codeValue = 'filled';
-    await run.clock.advance(5599);
-    assert.equal(run.submits.length, 0, 'no send before data-wait + 300 ms + our 300 ms');
-    await run.clock.advance(20000);
-    assert.deepEqual(run.submits.map(submit => submit.at), [5600]);
-
-    // A late code moves the send later: the code comes 2.1 s after the page script starts.
-    const late = await runResolve({wait:'5', codeValue:''});
-    await late.clock.advance(3000);
-    late.state.codeValue = 'filled';
-    await late.clock.advance(20000);
-    assert.deepEqual(late.submits.map(submit => submit.at), [3250 - 2100 + 5600]);
-});
-
-test('a page without data-wait is sent as soon as it has loaded and has its code', async () => {
-    for (const wait of [null, '0', '-3', 'soon']) {
-        const run = await runResolve({wait});
-        await run.clock.advance(20000);
-        assert.deepEqual(run.submits.map(submit => submit.at), [0], `data-wait=${wait}`);
-    }
-    const run = await runResolve({codeValue:''});
-    await run.clock.advance(1000);
-    run.state.codeValue = 'filled';
-    await run.clock.advance(20000);
-    assert.deepEqual(run.submits.map(submit => submit.at), [1250]);
-});
-
-test('a captcha or a hand-off before the send time stops the send', async () => {
-    const captcha = await runResolve({wait:'5'});
-    await captcha.clock.advance(3000);
-    captcha.state.captcha = true;
-    await captcha.clock.advance(20000);
-    assert.equal(captcha.submits.length, 0);
-    assert.equal(captcha.needsUserAt(), 3250, 'the next poll sees the captcha');
-
-    const handoff = await runResolve({wait:'5'});
-    await handoff.clock.advance(3000);
-    handoff.state.handoff = 'https://mega.nz/file/id#key';
-    await handoff.clock.advance(20000);
-    assert.equal(handoff.submits.length, 0);
-    assert.equal(handoff.sent.find(m => m.type === 'dl-result').url, 'https://mega.nz/file/id#key');
-    assert.equal(handoff.needsUserAt(), undefined);
-});
-
-test('the needs-user deadline counts from the end of the page wait and a send does not stop it', async () => {
-    const noCode = await runResolve({wait:'5', codeValue:''});
-    await noCode.clock.advance(15299);
-    assert.equal(noCode.needsUserAt(), undefined, 'not at 10 s');
-    await noCode.clock.advance(30000);
-    assert.equal(noCode.needsUserAt(), 15300);
-    assert.equal(noCode.submits.length, 0);
-
-    const stays = await runResolve({wait:'5'});
-    await stays.clock.advance(30000);
-    assert.deepEqual(stays.submits.map(submit => submit.at), [5600]);
-    assert.equal(stays.needsUserAt(), 15300);
-
-    const long = await runResolve({wait:'8'});
-    await long.clock.advance(18299);
-    assert.deepEqual(long.submits.map(submit => submit.at), [8600]);
-    assert.equal(long.needsUserAt(), undefined);
-    await long.clock.advance(30000);
-    assert.equal(long.needsUserAt(), 18300);
-
-    const noWait = await runResolve();
-    await noWait.clock.advance(30000);
-    assert.equal(noWait.submits.length, 1);
-    assert.equal(noWait.needsUserAt(), 10000);
-
-    const handedOff = await runResolve({wait:'5'});
-    await handedOff.clock.advance(7000);
-    handedOff.state.handoff = 'https://mega.nz/file/id#key';
-    await handedOff.clock.advance(60000);
-    assert.equal(handedOff.submits.length, 1);
-    assert.equal(handedOff.needsUserAt(), undefined);
+test('a Buzzheavier hand-off reports missing permission and otherwise leaves the share page to its script', async () => {
+    const handoff = 'https://buzzheavier.com/file';
+    const missing = await runResolve({handoff});
+    assert.equal(missing.sent.find(m => m.type === 'dl-result').needs_permission, 'buzzheavier');
+    const allowed = await runResolve({handoff, buzzAllowed:['https://buzzheavier.com/*']});
+    assert.equal(allowed.sent.some(m => m.type === 'dl-result'), false);
 });
 
 test('resolver rejects other URLs, owns only its tab, and closes once', async () => {
@@ -229,6 +128,126 @@ test('resolver rejects other URLs, owns only its tab, and closes once', async ()
     assert.equal(messages.filter(m=>m.id==='one' && m.type==='resolve_result').length,1);
     assert.deepEqual(removed,[7]);
     assert.equal(messages.at(-1).url,'https://mega.nz/file/a#key');
+});
+
+test('F95 resolve tries focused window options and gives the user five minutes immediately', async () => {
+    const clock = fakeClock();
+    const messages = [], created = [], focused = [], removed = [];
+    const chrome = {
+        runtime:{onMessage:{addListener(){}}},
+        permissions:{contains:async()=>false},
+        windows:{
+            create:async options=>{
+                created.push({...options});
+                if (created.length < 3) throw new Error('unsupported options');
+                return {id:7,tabs:[{id:9}]};
+            },
+            update:async (id, options)=>focused.push([id,{...options}]),
+            remove:async id=>removed.push(id),
+        },
+    };
+    const url = 'https://f95zone.to/dl/1/?u=fake';
+    const context = vm.createContext({chrome,console,URL,AbortController,output:messages,url,
+        setTimeout:clock.setTimeout,clearTimeout:clock.clear});
+    vm.runInContext(source('background.js'), context);
+    await vm.runInContext(`
+        bridgeSocket = {readyState:1,send:value=>output.push(JSON.parse(value))};
+        bridgeHandleResolve({id:'f95',url,host:'mega'});
+    `, context);
+    assert.deepEqual(created, [{url,state:'normal',focused:true},{url,focused:true},{url}]);
+    assert.deepEqual(focused, [[7,{focused:true,drawAttention:true}]]);
+    assert.deepEqual(messages.map(m=>({...m})), [{type:'resolve_progress',id:'f95',stage:'needs_user'}]);
+    await clock.advance(299999);
+    assert.deepEqual(removed, []);
+    await clock.advance(300000);
+    assert.deepEqual(removed, [7]);
+    assert.equal(messages.at(-1).error, 'timed out');
+});
+
+function keptDownloadBackground(storage = new Map()) {
+    const messages = [], created = [], focused = [], removed = [], alarms = new Map();
+    let onAlarm, onRemoved;
+    const chrome = {
+        runtime:{onMessage:{addListener(){}}},
+        storage:{session:{
+            get:async keys=>Object.fromEntries(keys.map(key=>[key,storage.get(key)])),
+            set:async values=>{for (const [key,value] of Object.entries(values)) storage.set(key, structuredClone(value));},
+            remove:async key=>storage.delete(key),
+        }},
+        alarms:{
+            create:async (name, options)=>alarms.set(name, {...options}),
+            clear:async name=>alarms.delete(name),
+            onAlarm:{addListener(fn){onAlarm=fn;}},
+        },
+        windows:{
+            create:async options=>{created.push({...options});return {id:7,tabs:[{id:9}]};},
+            update:async (id, options)=>focused.push([id,{...options}]),
+            remove:async id=>removed.push(id),
+            onRemoved:{addListener(fn){onRemoved=fn;}},
+        },
+    };
+    const context = vm.createContext({chrome,console,URL,AbortController,setTimeout,clearTimeout,
+        output:raw=>messages.push(JSON.parse(raw))});
+    const run = code => vm.runInContext(code, context);
+    run(source('background.js'));
+    run('bridgeSocket = {readyState:1,send:output}');
+    return {run, messages, created, focused, removed, alarms, onAlarm, onRemoved,
+        open(url) { return run(`bridgeHandleOpenDownload({id:'kept',url:${JSON.stringify(url)}})`); },
+        close() { return run("queueKeptDownload(() => closeKeptDownload('kept'))"); }};
+}
+
+test('only F95 download pages open as kept windows and an alarm closes them after 30 minutes', async () => {
+    const browser = keptDownloadBackground();
+    await browser.open('https://f95zone.to/threads/1/');
+    await browser.open('https://lewdcorner.com/masked/out?t=fake');
+    assert.deepEqual(browser.created, []);
+    assert.ok(browser.messages.every(m=>m.type === 'open_download_result' && !m.ok));
+    const url = 'https://f95zone.to/dl/1/?u=fake';
+    const before = Date.now();
+    await browser.open(url);
+    assert.deepEqual(browser.created, [{url,state:'normal',focused:true}]);
+    assert.deepEqual(browser.focused, [[7,{focused:true,drawAttention:true}]]);
+    assert.deepEqual(browser.messages.at(-1), {type:'open_download_result',id:'kept',ok:true});
+    const alarm = 'wlib-dl-close:kept';
+    const {when} = browser.alarms.get(alarm);
+    assert.ok(when >= before + 1800000 && when <= Date.now() + 1800000);
+    assert.deepEqual(browser.removed, []);
+    browser.onAlarm({name:alarm});
+    await browser.run('keptDownloadWork');
+    assert.deepEqual(browser.removed, [7]);
+    assert.equal(browser.alarms.has(alarm), false);
+});
+
+test('close only removes a kept window that the user has not already closed', async () => {
+    const browser = keptDownloadBackground();
+    const url = 'https://f95zone.to/dl/1/?u=fake';
+    await browser.open(url);
+    await browser.close();
+    await browser.open(url);
+    browser.onRemoved(7);
+    await browser.close();
+    assert.deepEqual(browser.removed, [7]);
+    assert.equal(browser.alarms.has('wlib-dl-close:kept'), false);
+});
+
+test('kept windows and their original expiry survive a worker restart outside resolve ownership', async () => {
+    const storage = new Map();
+    const first = keptDownloadBackground(storage);
+    const url = 'https://f95zone.to/dl/1/?u=fake';
+    await first.open(url);
+    storage.set('wlibResolveWindows', [{windowId:7},{windowId:10}]);
+    const restarted = keptDownloadBackground(storage);
+    await restarted.run('resolveRecovery');
+    assert.deepEqual(restarted.removed, [10]);
+    assert.deepEqual(restarted.alarms.get('wlib-dl-close:kept'), first.alarms.get('wlib-dl-close:kept'));
+    assert.equal(restarted.run(`
+        resolveSpawnedTabs.add(9);
+        resolveWindows.set(11,{url:${JSON.stringify(url)},windowId:8,tabId:11});
+        resolveEntryFor({tab:{id:9,windowId:7}},${JSON.stringify(url)})
+    `), null);
+    restarted.onAlarm({name:'wlib-dl-close:kept'});
+    await restarted.run('keptDownloadWork');
+    assert.deepEqual(restarted.removed, [10,7]);
 });
 
 
@@ -302,7 +321,7 @@ test('LC resolve accepts only masked links with permission and captures a redire
             assert.equal(filter.types[0], 'main_frame');
             redirect = fn;
         }}},
-        windows:{create:async ({url})=>{created.push(url);return {id:7,state:'minimized',tabs:[{id:9}]};},
+        windows:{create:async options=>{created.push({...options});return {id:7,state:'minimized',tabs:[{id:9}]};},
             remove:async id=>{removed.push(id);}},
     };
     const context = vm.createContext({chrome,console,URL,AbortController,setTimeout,clearTimeout,output:messages});
@@ -317,7 +336,8 @@ test('LC resolve accepts only masked links with permission and captures a redire
     assert.match(messages.at(-1).error, /Turn on LewdCorner downloads/);
     permission = true;
     await run(masked);
-    assert.deepEqual(created, [masked]);
+    assert.deepEqual(created, [{url:masked,state:'minimized',focused:false}]);
+    assert.deepEqual({...messages.at(-1)}, {type:'resolve_progress',id:'lc',stage:'opened'});
     let ownership;
     ownedMessage({type:'dl-owned?',url:masked}, {tab:{id:12,windowId:5},frameId:0}, reply=>ownership=reply);
     assert.equal(ownership.owned, false);

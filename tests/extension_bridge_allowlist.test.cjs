@@ -116,7 +116,7 @@ test('bridge fetch refuses a list URL with a bad page without a network request'
   assert.deepEqual(fetchCalls, [`${BOOKMARKS}3`]);
 });
 
-test('bridge hello reports list-fetch support', async () => {
+test('bridge hello reports list-fetch and user-driven F95 hand-off support', async () => {
   const { context, sent, instances } = makeContext();
   vm.runInContext('ensureBridge()', context);
   instances[0].readyState = 1;
@@ -127,6 +127,7 @@ test('bridge hello reports list-fetch support', async () => {
   assert.ok(hello);
   assert.equal(hello.can_fetch_lists, true);
   assert.equal(hello.can_fetch, true);
+  assert.equal(hello.f95_user_handoff, true);
   assert.equal(hello.extension_version, '1.2.13');
 });
 

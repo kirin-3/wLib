@@ -928,6 +928,7 @@ async function bridgeSendHello() {
             type: "hello",
             protocol: 2,
             can_resolve: true,
+        f95_user_handoff: true,
             can_fetch_lists: true,
             extension_version: bridgeGetVersion(),
             ...capabilities,
@@ -1078,6 +1079,10 @@ function ensureBridge() {
             }
             if (message.type === "fetch_image") bridgeHandleFetchImage(message);
             if (message.type === "resolve") bridgeHandleResolve(message);
+            if (message.type === "open_download") bridgeHandleOpenDownload(message);
+            if (message.type === "close_download" && typeof message.id === "string") {
+                queueKeptDownload(() => closeKeptDownload(message.id));
+            }
             if (message.type === "resolve_cancel") {
                 resolveOpening.get(message.id)?.abort();
                 for (const entry of resolveWindows.values()) if (entry.id === message.id) finishResolve(entry,{ok:false,error:'cancelled'});
@@ -1126,6 +1131,9 @@ try {
         chrome.alarms.onAlarm.addListener((alarm) => {
             if (alarm && alarm.name === BRIDGE_ALARM_NAME) {
                 ensureBridge();
+            } else if (alarm?.name?.startsWith(DOWNLOAD_CLOSE_ALARM_PREFIX)) {
+                const id = alarm.name.slice(DOWNLOAD_CLOSE_ALARM_PREFIX.length);
+                queueKeptDownload(() => closeKeptDownload(id));
             }
         });
     }
@@ -1223,6 +1231,11 @@ chrome.action?.onClicked?.addListener(() => chrome.runtime.openOptionsPage());
 const resolveWindows = new Map();
 const resolveOpening = new Map();
 const RESOLVE_STORAGE_KEY = 'wlibResolveWindows';
+const KEPT_DOWNLOADS_STORAGE_KEY = 'wlibKeptDownloadWindows';
+const DOWNLOAD_CLOSE_ALARM_PREFIX = 'wlib-dl-close:';
+const keptDownloads = new Map();
+let keptDownloadWork = Promise.resolve();
+let keptWindowOpening = false;
 const buzzOrigins = ['https://bzzhr.to/*','https://www.bzzhr.to/*','https://buzzheavier.com/*','https://www.buzzheavier.com/*'];
 function safeBuzzOrigin(value) {
     try {
@@ -1260,7 +1273,8 @@ function resolveEntryFor(sender, url) {
         known.bound = true;
         return known;
     }
-    if (typeof url !== 'string') return null;
+    if (typeof url !== 'string' || keptWindowOpening ||
+        [...keptDownloads.values()].some(entry => entry.windowId === sender.tab.windowId)) return null;
     for (const [finishedUrl, finished] of resolveFinishedUrls) {
         if (finished.expires < Date.now()) resolveFinishedUrls.delete(finishedUrl);
         else if (finished.tabs.has(tabId) && sameUrl(finishedUrl, url)) { closeTab(tabId); return null; }
@@ -1377,6 +1391,78 @@ function syncLcRedirectListener(allowed = true) {
     } catch (_) { lcRedirectEvent = undefined; }
 }
 syncLcRedirectListener();
+async function createResolveWindow(optionsList) {
+    for (const options of optionsList) {
+        try {
+            const win = await chrome.windows.create(options);
+            if (win) return win;
+        } catch (_) {}
+    }
+    throw new Error('window unavailable');
+}
+function createF95Window(url) {
+    return createResolveWindow([{url,state:'normal',focused:true},{url,focused:true},{url}]);
+}
+async function focusF95Window(id) {
+    try { await chrome.windows.update(id,{focused:true,drawAttention:true}); } catch (_) {}
+}
+function queueKeptDownload(work) {
+    keptDownloadWork = keptDownloadWork.then(() => resolveRecovery).then(work).catch(() => {});
+    return keptDownloadWork;
+}
+function saveKeptDownloads() {
+    return chrome.storage.session.set({[KEPT_DOWNLOADS_STORAGE_KEY]: [...keptDownloads.values()]});
+}
+async function closeKeptDownload(id, windowAlreadyClosed = false) {
+    const entry = keptDownloads.get(id);
+    if (!entry) return;
+    keptDownloads.delete(id);
+    if (!windowAlreadyClosed) {
+        try { await chrome.windows.remove(entry.windowId); } catch (_) {}
+    }
+    try { await saveKeptDownloads(); }
+    finally { await chrome.alarms.clear(DOWNLOAD_CLOSE_ALARM_PREFIX + id); }
+}
+function bridgeHandleOpenDownload(message) {
+    const id = typeof message.id === 'string' ? message.id : '';
+    const url = typeof message.url === 'string' ? message.url : '';
+    if (!id) return;
+    const socket = bridgeSocket;
+    return queueKeptDownload(async () => {
+        if (!socket || bridgeSocket !== socket || socket.readyState !== 1) return;
+        if (resolveSite(url) !== 'f95' || keptDownloads.has(id)) {
+            sendResolveMessage({type:'open_download_result',id,ok:false,error:'invalid download request'});
+            return;
+        }
+        let win;
+        try {
+            keptWindowOpening = true;
+            win = await createF95Window(url);
+            const tabId = win.tabs?.[0]?.id;
+            if (!Number.isInteger(win.id) || !Number.isInteger(tabId)) throw new Error('window unavailable');
+            const expires = Date.now() + 30 * 60 * 1000;
+            keptDownloads.set(id, {id,windowId:win.id,tabId,expires});
+            resolveSpawnedTabs.delete(tabId);
+            keptWindowOpening = false;
+            await saveKeptDownloads();
+            await chrome.alarms.create(DOWNLOAD_CLOSE_ALARM_PREFIX + id, {when:expires});
+            if (bridgeSocket !== socket || socket.readyState !== 1) {
+                await closeKeptDownload(id);
+                return;
+            }
+            sendResolveMessage({type:'open_download_result',id,ok:true});
+            await focusF95Window(win.id);
+        } catch (_) {
+            try {
+                if (keptDownloads.has(id)) await closeKeptDownload(id);
+                else if (Number.isInteger(win?.id)) await chrome.windows.remove(win.id);
+            } catch (_) {}
+            if (bridgeSocket === socket) sendResolveMessage({type:'open_download_result',id,ok:false,error:'could not open download window'});
+        } finally {
+            keptWindowOpening = false;
+        }
+    });
+}
 async function bridgeHandleResolve(message) {
     const id = typeof message.id === 'string' ? message.id : '';
     const url = typeof message.url === 'string' ? message.url : '';
@@ -1402,23 +1488,26 @@ async function bridgeHandleResolve(message) {
         const buzzChecks = await Promise.all(buzzOrigins.map(origin => Promise.resolve(chrome.permissions.contains({origins:[origin]}))));
         const buzzAllowed = buzzOrigins.filter((_, index) => buzzChecks[index]);
         if (opening.signal.aborted || !socket || bridgeSocket !== socket || socket.readyState !== 1) return;
-        // Firefox-based browsers may refuse `focused` or `state` on create.
-        for (const options of [{url,state:'minimized',focused:false},{url,state:'minimized'},{url}]) {
-            try { win = await chrome.windows.create(options); break; } catch (_) {}
+        if (site === 'f95') {
+            win = await createF95Window(url);
+        } else {
+            // Firefox-based browsers may refuse `focused` or `state` on create.
+            win = await createResolveWindow([{url,state:'minimized',focused:false},{url,state:'minimized'},{url}]);
+            if (win.state !== 'minimized') { try { await chrome.windows.update(win.id,{state:'minimized'}); } catch (_) {} }
         }
-        if (!win) throw new Error('window unavailable');
-        if (win.state !== 'minimized') { try { await chrome.windows.update(win.id,{state:'minimized'}); } catch (_) {} }
         if (opening.signal.aborted || !socket || bridgeSocket !== socket || socket.readyState !== 1) {
             await chrome.windows.remove(win.id);
             return;
         }
         const tabId = win.tabs?.[0]?.id;
         if (!Number.isInteger(tabId) || !Number.isInteger(win.id)) throw new Error('window unavailable');
-        const entry = {id,url,site,host:message.host,buzzAllowed,tabId,windowId:win.id,tabWindowId:win.id,bound:false,duplicates:new Set(),finished:false,needsUser:false};
+        const needsUser = site === 'f95';
+        const entry = {id,url,site,host:message.host,buzzAllowed,tabId,windowId:win.id,tabWindowId:win.id,bound:false,duplicates:new Set(),finished:false,needsUser};
         resolveWindows.set(tabId,entry);
-        entry.timer = setTimeout(()=>finishResolve(entry,{ok:false,error:'timed out'}),30000);
+        entry.timer = setTimeout(()=>finishResolve(entry,{ok:false,error:'timed out'}),needsUser ? 300000 : 30000);
         saveResolveWindows();
-        sendResolveMessage({type:'resolve_progress',id,stage:'opened'});
+        sendResolveMessage({type:'resolve_progress',id,stage:needsUser ? 'needs_user' : 'opened'});
+        if (needsUser) await focusF95Window(win.id);
     } catch (_) {
         if (win?.id != null) { try { await chrome.windows.remove(win.id); } catch (_) {} }
         sendResolveMessage({type:'resolve_result',id,ok:false,error:'could not open resolve window'});
@@ -1429,6 +1518,11 @@ async function bridgeHandleResolve(message) {
 }
 chrome.windows?.onRemoved?.addListener(windowId => {
     for (const entry of [...resolveWindows.values()]) if ((entry.tabWindowId ?? entry.windowId) === windowId) finishResolve(entry,{ok:false,error:'cancelled'});
+    queueKeptDownload(async () => {
+        for (const [id, entry] of keptDownloads) {
+            if (entry.windowId === windowId) await closeKeptDownload(id, true);
+        }
+    });
 });
 chrome.tabs?.onCreated?.addListener(tab => {
     if (Number.isInteger(tab?.id) && (resolveOpening.size || resolveWindows.size)) resolveSpawnedTabs.add(tab.id);
@@ -1441,10 +1535,20 @@ chrome.tabs?.onRemoved?.addListener(tabId => {
 // A worker restart loses the bridge request; close any windows it left behind.
 const resolveRecovery = (async () => {
     try {
-        const stored = await chrome.storage?.session?.get(RESOLVE_STORAGE_KEY);
+        const stored = await chrome.storage?.session?.get([RESOLVE_STORAGE_KEY, KEPT_DOWNLOADS_STORAGE_KEY]);
+        for (const entry of stored?.[KEPT_DOWNLOADS_STORAGE_KEY] || []) keptDownloads.set(entry.id, entry);
+        const keptWindowIds = new Set([...keptDownloads.values()].map(entry => entry.windowId));
         for (const entry of stored?.[RESOLVE_STORAGE_KEY] || []) {
-            try { await chrome.windows.remove(entry.windowId); } catch (_) {}
+            if (!keptWindowIds.has(entry.windowId)) {
+                try { await chrome.windows.remove(entry.windowId); } catch (_) {}
+            }
         }
         await chrome.storage?.session?.remove(RESOLVE_STORAGE_KEY);
+        for (const [id, entry] of keptDownloads) {
+            try {
+                if (entry.expires <= Date.now()) await closeKeptDownload(id);
+                else await chrome.alarms.create(DOWNLOAD_CLOSE_ALARM_PREFIX + id, {when:entry.expires});
+            } catch (_) {}
+        }
     } catch (_) {}
 })();

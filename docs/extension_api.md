@@ -54,7 +54,7 @@ Allows the extension to decorate a supported page based on library ownership.
     "playStatus": "Playing",
     "wishlisted": false,
     "app_version": "1.0.0",
-    "extension_version": "1.2.15"
+    "extension_version": "1.2.18"
   }
   ```
 - **Contract Notes:**
@@ -132,7 +132,7 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
 - **Protocol (JSON text messages):** the current extension sends protocol 2; the app also accepts protocol 1 for older clients.
   ```json
   // ext -> app (on connect, and on permission change)
-  {"type": "hello", "protocol": 2, "extension_version": "1.2.15", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_resolve": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
+  {"type": "hello", "protocol": 2, "extension_version": "1.2.18", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_resolve": true, "f95_user_handoff": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
   {"type": "status", "can_fetch": false, "can_fetch_lc": true, "can_resolve_lc": false, "can_fetch_lc_images": true}
   {"type": "ping"}
   // app -> ext
@@ -150,7 +150,7 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
   {"type": "fetch_image_chunk", "id": "...", "index": 1, "data": "<base64>", "last": true}
   {"type": "fetch_image_chunk", "id": "...", "index": 0, "ok": false, "error": "refused|timeout|too_large|offsite_redirect|network", "last": true}
   ```
-  A connection is eligible for fetches only after `hello` with protocol 1 or 2 and `can_fetch == true` (from `permissions.contains({origins: ["https://f95zone.to/*"]})`). Download resolution also requires `can_resolve == true`. Unknown message types are ignored. A JSON `{"type":"ping"}` is answered with JSON `{"type":"pong"}`; WebSocket ping frames are answered with pong frames, and close frames are answered with a close frame.
+  A connection is eligible for fetches only after `hello` with protocol 1 or 2 and `can_fetch == true` (from `permissions.contains({origins: ["https://f95zone.to/*"]})`). F95 download resolution requires `can_resolve` and `f95_user_handoff`. LewdCorner download resolution requires `can_resolve`, `can_fetch_lc` and `can_resolve_lc`. Unknown message types are ignored. A JSON `{"type":"ping"}` is answered with JSON `{"type":"pong"}`; WebSocket ping frames are answered with pong frames, and close frames are answered with a close frame.
 - **F95 fetch allowlist:** the extension fetches only these F95 URLs and refuses any other without a network request (`refused`):
   - `https://f95zone.to/threads/<thread id>/`
   - `https://f95zone.to/sam/checker.php?threads=<1 to 100 comma-separated thread ids>`
@@ -264,51 +264,51 @@ Page data is sent only to the local app; page scripts fetch no other pages.
 
 ### Download resolution bridge messages
 
-Extensions implementing download resolution send `can_resolve: true` in their
-`hello` message (protocol 2). The app sends `{ "type": "resolve", "id":
-"...", "url": "https://f95zone.to/dl/…", "host": "mega" }`. Progress is
-`{ "type": "resolve_progress", "id": "...", "stage": "opened" }` or
-`stage: "needs_user"`. The final response is `{ "type": "resolve_result",
-"id": "...", "ok": true, "url": "...", "host": "...", "user_agent": "..." }` (the optional `user_agent` field carries `navigator.userAgent` on successful results only, so wLib can send the browser's User-Agent to file hosts; older extensions omit it); failures use
-`ok: false` and `error` (with no `user_agent`), and a missing optional site permission is indicated by
-`needs_permission`. Buzzheavier results also include `share_url` for the file request's Referer. The app sends `{ "type": "resolve_cancel", "id": "..." }` to cancel a pending resolve. Addresses retain their fragments. Resolve requests are
-serialized and time out after 30 seconds, extended to five minutes when user
-interaction is needed. Some browsers (Zen, Firefox) load the URL again in another tab: the extension
-closes such a copy, including for 10 seconds after a successful F95 resolve, but
-only when the browser created that tab while the resolve was opening or running.
-A tab the user opens or navigates after that stays open.
+Extensions supporting the user-driven F95 hand-off send
+`f95_user_handoff: true` in `hello` alongside `can_resolve: true`. Older
+extensions can still resolve LewdCorner links when they report LC support.
+The app sends `{ "type": "resolve", "id": "...", "url": "https://f95zone.to/dl/…", "host": "mega" }`.
+Progress uses `resolve_progress` with the same `id` and `stage: "opened"` or
+`"needs_user"`. The final reply is `resolve_result` with the same `id` and
+`ok: true`, `url` and `host`, or `ok: false` and `error`. A missing optional
+site permission is indicated by `needs_permission`. Successful results can
+include the browser's `user_agent`, and Buzzheavier results include `share_url`
+for the file request's Referer. Addresses retain their fragments. The app
+sends `resolve_cancel` with the request `id` to cancel a resolve.
 
-On an F95 `/dl/` page, `dl-resolve.js` acts only in the tab the background
-claimed. The window stays minimized. The script does not compute the check code
-or change any form field. It waits until the page has loaded and, when the page
-carries `data-code`, until F95's own script has put the code in `.js-f95dlCode`.
-When `data-wait` is a positive number, it also waits until `data-wait` seconds
-plus 300 ms (the page's own margin) plus 300 ms (its own margin) have passed,
-counted from a time that is never before the page script started. Then it sends
-F95's form once with the native `HTMLFormElement.prototype.submit`, the same
-call as the page's automatic send. That call fires no `submit` event, so the
-page's visible-tab (`data-front`) and real-click (`data-real`) checks do not
-refuse it in the hidden tab. A page without the form, a third check page in the
-same tab, or a captcha, challenge or sign-in page goes to the user as
-`needs_user`. A send does not count as progress: if the page is still there
-with no hand-off 10 seconds after its wait ends (10 seconds after the page was
-ready when the page has no wait), the window comes up as `needs_user`, even
-after a send.
+For F95, the extension opens a focused window and immediately sends
+`needs_user`. The user presses Continue and completes any check. The content
+script watches the claimed resolve tab for F95's hand-off. Resolves are
+serialized, and an F95 resolve ends after at most five minutes in the browser.
+The extension closes the resolve window when it finishes. Some browsers
+(Zen, Firefox) load the URL again in another tab. The extension closes that
+copy, including for 10 seconds after a successful F95 resolve, only when the
+browser created the tab while the resolve was opening or running.
+
+For browser-managed downloads, the app sends
+`{ "type": "open_download", "id": "...", "url": "https://f95zone.to/dl/…" }`
+to an extension reporting `f95_user_handoff`. The extension accepts F95
+`/dl/` URLs and replies with `open_download_result`, the request `id` and
+`ok` (plus `error` on failure). The window stays open through the hand-off
+and closes on `{ "type": "close_download", "id": "..." }` or after 30 minutes.
+The extension remembers the window in browser session storage and schedules
+the close with an alarm that survives an extension worker restart.
 
 The LewdCorner downloads switch requests the optional `webRequest` permission and
 is available while LewdCorner site access is enabled. The extension reports
 `can_resolve_lc` in `hello` and `status` when it holds both permissions. LC resolves
 share the two-second LC request gap when they start. The accepted URL is
-`https://lewdcorner.com/masked/out?…`. The resolve window comes forward for the
-user to pass the human check. After the user completes it, the extension can
+`https://lewdcorner.com/masked/out?…`. LC resolve windows open minimized and time out after 30 seconds. A window
+that comes forward for a human check gives the user five minutes. After the user completes it, the extension can
 press the page's own Continue button. It reads the redirect from
 `/masked/continue` in the resolve tab, or the page's continue link if verification
 is unnecessary. The Buzzheavier share page continues in that same resolve with
 its own optional site permission.
 
 For thread parsing, wLib reads the visible link's `href`. The parser never reads
-`data-proxy-href` or requests `/proxy.php`. Verification answers, cookies, and
-mirror addresses are excluded from persistent app data and logs.
+`data-proxy-href` or requests `/proxy.php`. Verification answers, cookies and F95 or LewdCorner download links stay out
+of persistent app data and logs. The device-local queue can keep a resolved
+Pixeldrain or MEGA address. The browser User-Agent stays in memory.
 
 ## LewdCorner
 
