@@ -147,7 +147,7 @@ export function stateText(job: DownloadQueueJob): string {
       }
       if (job.reason === "browser_check") return job.source.site === "lc"
         ? "Finish the LewdCorner check in your browser"
-        : "Finish the check in the browser window that opened";
+        : "Continue in the browser window that opened";
       if (job.error_code === "download_root_missing") return "Download folder not available";
       return "Needs you";
     case "ready":
@@ -180,7 +180,7 @@ export function progressText(job: DownloadQueueJob): string {
   return parts.join(" · ");
 }
 
-export type FailureAction = "retry" | "another" | "settings" | "extension" | "remove" | "reopen" | "choose_file" | "use_file" | "reject_file";
+export type FailureAction = "retry" | "continue_browser" | "another" | "settings" | "extension" | "remove" | "reopen" | "choose_file" | "use_file" | "reject_file";
 
 const browserActions: FailureAction[] = ["reopen", "choose_file", "another", "remove"];
 
@@ -267,7 +267,14 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
       if (text.includes("f95zone")) return { sentence: "Sign in to F95Zone in your browser, then retry.", actions: ["retry", another, "remove"] };
       return { sentence: "The file-host account needs a new sign-in. Update it in Settings, then retry.", actions: ["settings", "retry", another, "remove"] };
     case "extension":
-      return { sentence: "Open a browser with the wLib extension, then retry.", actions: ["retry", another, "remove"] };
+      return {
+        sentence: text.startsWith("update the wlib extension")
+          ? "Update the wLib extension to download in-app."
+          : "Open a browser with the wLib extension, then retry.",
+        actions: ["retry", another, "remove"],
+      };
+    case "needs_browser":
+      return { sentence: "Continue in browser to get a new download link.", actions: ["continue_browser", another, "remove"] };
     case "check_timeout":
       return { sentence: "The check in the browser was not finished. Finish it in the browser window, then retry, or choose another mirror.", actions: ["retry", another, "remove"] };
     case "mirror_gone":
@@ -281,6 +288,7 @@ export function failureInfo(job: DownloadQueueJob, freeBytes: number | null = nu
 
 export const FAILURE_ACTION_LABELS: Record<FailureAction, string> = {
   retry: "Retry",
+  continue_browser: "Continue in browser",
   another: "Choose another",
   settings: "Open Settings",
   extension: "How to turn it on",

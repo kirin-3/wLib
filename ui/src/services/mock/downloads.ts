@@ -183,6 +183,11 @@ export class MockDownloads {
     add(4, "host", "pixeldrain", 640 * MIB, { state: "retry_wait", error_code: "network", error_text: "network error", retries: 1, retry_at: now() + 30, bytes_done: 120 * MIB });
     add(5, "torrent", "", 3 * 1024 * MIB, { state: "paused", bytes_done: 1.1 * 1024 * MIB, details: { stage: "paused" } });
     add(6, "host", "pixeldrain", 450 * MIB, { state: "ready", bytes_done: 450 * MIB, finished_at: now() - 3600, details: { stage: "done", host: "pixeldrain", archive_path: "/home/user/.local/share/wLib/downloads/Demo-0.7.zip" } });
+    add(8, "host", "buzzheavier", null, {
+      state: "attention", error_code: "needs_browser",
+      error_text: "Continue in browser to get a new download link",
+      source: { site: "f95", host: "buzzheavier" },
+    });
     this.seeding = [{
       job_id: "mock-seed", game_id: pick(7), kind: "torrent", stage: "done", title: titleOf(pick(7)), version: "1.0",
       bytes: 2 * 1024 * MIB, total: 2 * 1024 * MIB, speed: 0, error: "", archive_path: "", seed_state: "seeding",

@@ -604,7 +604,7 @@ export type DownloadQueueState = "preparing" | "queued" | "retry_wait" | "held" 
 /** Failure codes from core/downloads/failures.py; the UI owns the words. */
 export type DownloadFailureCode =
   | "network" | "removed" | "quota" | "challenge" | "invalid" | "disk" | "write" | "download_root_missing" | "sign_in"
-  | "extension" | "check_timeout" | "permission" | "mirror_gone" | "no_file" | "engine" | "unknown";
+  | "extension" | "needs_browser" | "check_timeout" | "permission" | "mirror_gone" | "no_file" | "engine" | "unknown";
 export interface DownloadJobDetails {
   /** Worker step: resolving, needs_user, downloading, verifying, fetching, paused, done, ... */
   stage?: string;

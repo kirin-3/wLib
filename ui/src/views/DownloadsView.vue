@@ -145,7 +145,8 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
       await downloads.pause(job.job_id); return;
     case 'resume': await downloads.resume(job.job_id); return;
     case 'now': await downloads.startNow(job.job_id); return;
-    case 'retry': await downloads.retry(job.job_id); return;
+    case 'retry':
+    case 'continue_browser': await downloads.retry(job.job_id); return;
     case 'up': await move(job, index - 1, 'up'); return;
     case 'down': await move(job, index + 1, 'down'); return;
     case 'top': await move(job, 0, 'top'); return;

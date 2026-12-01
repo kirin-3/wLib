@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import type { DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateDownloadJob } from "../services/api";
 import {
+  FAILURE_ACTION_LABELS,
   installLabel,
   installRequestForJob,
   installSource,
@@ -46,7 +47,7 @@ const job = (over: Partial<DownloadQueueJob> = {}): DownloadQueueJob => ({
 const STATES: DownloadQueueState[] = ["preparing", "queued", "retry_wait", "held", "running", "paused", "attention", "ready"];
 const CODES: DownloadFailureCode[] = [
   "network", "removed", "quota", "challenge", "invalid", "disk", "write", "download_root_missing", "sign_in",
-  "extension", "check_timeout", "permission", "mirror_gone", "no_file", "engine", "unknown",
+  "extension", "needs_browser", "check_timeout", "permission", "mirror_gone", "no_file", "engine", "unknown",
 ];
 
 test("every state has a section, words and actions", () => {
@@ -71,8 +72,20 @@ test("state words", () => {
   assert.equal(stateText(job({ state: "held", reason: "game" })), "Waiting while a game runs");
   assert.equal(stateText(job({ state: "paused", bytes_done: 30, bytes_total: 100 })), "Paused at 30%");
   assert.equal(stateText(job({ state: "preparing", kind: "torrent" })), "Fetching the torrent");
-  assert.equal(stateText(job({ state: "attention", reason: "browser_check" })), "Finish the check in the browser window that opened");
+  assert.equal(stateText(job({ state: "attention", reason: "browser_check" })), "Continue in the browser window that opened");
   assert.equal(stateText(job({ state: "queued", bytes_total: 2 * MIB })), "Waiting · 2.0 MiB");
+});
+
+test("a saved F95 download that needs a fresh link offers Continue in browser", () => {
+  const waiting = job({ state: "attention", error_code: "needs_browser", source: { site: "f95" } });
+  assert.equal(failureInfo(waiting).sentence, "Continue in browser to get a new download link.");
+  assert.deepEqual(rowActions(waiting), ["continue_browser", "another", "remove"]);
+  assert.equal(FAILURE_ACTION_LABELS.continue_browser, "Continue in browser");
+});
+
+test("an older extension prompts for an update", () => {
+  const waiting = job({ state: "attention", error_code: "extension", error_text: "Update the wLib extension to download in-app" });
+  assert.equal(failureInfo(waiting).sentence, "Update the wLib extension to download in-app.");
 });
 
 test("sections appear only when they hold a download, in page order", () => {

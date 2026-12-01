@@ -65,7 +65,7 @@ const ICONS = {
   pause: IconPlayerPause, resume: IconPlayerPlay, now: IconBolt, up: IconArrowUp, down: IconArrowDown,
   top: IconArrowBarToUp, remove: IconTrash, install: IconPackage, retry: IconRefresh,
   another: IconSwitchHorizontal, settings: IconSettings, extension: IconPuzzle,
-  reopen: IconExternalLink, choose_file: IconFolderOpen, use_file: IconCheck, reject_file: IconX,
+  continue_browser: IconExternalLink, reopen: IconExternalLink, choose_file: IconFolderOpen, use_file: IconCheck, reject_file: IconX,
 } satisfies Record<RowAction, unknown>;
 // The move buttons show only their icon; the label is for assistive technology.
 const iconOnly = (action: RowAction) => action === 'up' || action === 'down' || action === 'top';
@@ -73,7 +73,7 @@ const actionLabel = (action: RowAction) => action === 'install'
   ? installLabel(props.job)
   : LABELS[action];
 // One filled button per row: the step that moves the download forward.
-const isPrimary = (action: RowAction) => action === 'install' || action === 'resume' || action === 'use_file' || (action === 'now' && props.job.state !== 'paused');
+const isPrimary = (action: RowAction) => action === 'install' || action === 'resume' || action === 'use_file' || action === 'continue_browser' || (action === 'now' && props.job.state !== 'paused');
 const disabled = (action: RowAction) => action === 'install' && props.gameRunning;
 </script>
 
