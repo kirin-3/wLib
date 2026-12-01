@@ -92,6 +92,49 @@ def test_update_method_for_other_is_release_page():
     assert au.update_method_for("deb") == "deb"
 
 
+def hint(**kwargs) -> str:
+    args: dict[str, object] = {
+        "frozen": True,
+        "executable": os.path.join(os.sep, "home", "u", "wLib", "wlib"),
+        "platform": "linux",
+        "flatpak": False,
+        "source_file": os.path.join(os.sep, "home", "u", "wLib", "core", "x.py"),
+        "pacman_db": os.path.join(os.sep, "missing-pacman-db"),
+    }
+    args.update(kwargs)
+    return au.other_install_hint(**args)  # pyright: ignore[reportArgumentType]
+
+
+def test_hint_flatpak_and_source():
+    assert ".flatpak" in hint(flatpak=True)
+    assert "git pull" in hint(frozen=False)
+
+
+def test_hint_generic_tar_gz_and_windows():
+    assert hint() == "Download the new version from the release page."
+    assert hint(platform="win32") == "Download the new version from the release page."
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX install paths")
+def test_hint_nix():
+    assert hint(frozen=False, source_file="/nix/store/abc-wlib/core/x.py") == (
+        "Update it with Nix."
+    )
+    assert hint(executable="/nix/store/abc-wlib/bin/wlib") == "Update it with Nix."
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX install paths")
+def test_hint_aur_only_with_pacman_package(tmp_path):
+    db = tmp_path / "local"
+    db.mkdir()
+    exe = "/opt/wlib/wlib"
+    assert "release page" in hint(executable=exe, pacman_db=str(db))
+    (db / "wlib-bin-1.2.0-1").mkdir()
+    assert "AUR helper" in hint(executable=exe, pacman_db=str(db))
+    # A pacman wLib package does not matter for a copy outside /opt/wlib.
+    assert "release page" in hint(pacman_db=str(db))
+
+
 # ── 2.2 asset choice and URL check ─────────────────────────────────────────
 
 

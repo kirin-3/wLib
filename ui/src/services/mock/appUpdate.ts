@@ -142,7 +142,8 @@ export const mockReleaseUpdateFields = (): {
   return {
     install_kind: kind,
     update_method: kind === "other" ? "release-page" : kind,
-    update_blocked_reason: "",
+    // The backend says how to update an install it cannot update (AUR here).
+    update_blocked_reason: kind === "other" ? "Update it with your AUR helper, for example paru -Syu." : "",
   };
 };
 

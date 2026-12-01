@@ -222,11 +222,12 @@ def test_release_check_without_sums_gives_release_page(server, make_api):
     assert "checksum" in str(result["update_blocked_reason"])
 
 
-def test_release_check_other_kind(server, make_api):
+def test_release_check_other_kind(server, make_api, monkeypatch):
+    monkeypatch.setattr(au, "other_install_hint", lambda: "Update it with Nix.")
     api, _ = make_api("other")
     result = api.check_app_updates()
     assert result["update_method"] == "release-page"
-    assert result["update_blocked_reason"] == ""
+    assert result["update_blocked_reason"] == "Update it with Nix."
 
 
 # ── 4.2 download, verify, stage ─────────────────────────────────────────────

@@ -180,6 +180,56 @@ def detect_install_kind(
     return "other"
 
 
+NIX_STORE_PREFIX = "/nix/store/"
+PACMAN_LOCAL_DB = "/var/lib/pacman/local"
+SYSTEM_APP_DIR = "/opt/wlib"
+_PACMAN_WLIB_ENTRY = re.compile(r"^wlib(?:-bin|-git)?-\d")
+
+
+def _pacman_has_wlib(db: str) -> bool:
+    """True when pacman lists a wLib package (the AUR `wlib-bin`, for example)."""
+    try:
+        names = os.listdir(db)
+    except OSError:
+        return False
+    return any(_PACMAN_WLIB_ENTRY.match(name) for name in names)
+
+
+def other_install_hint(
+    *,
+    frozen: bool | None = None,
+    executable: str | None = None,
+    platform: str | None = None,
+    flatpak: bool | None = None,
+    source_file: str | None = None,
+    pacman_db: str = PACMAN_LOCAL_DB,
+) -> str:
+    """How the user updates an install that wLib cannot update by itself.
+
+    The card shows it after "wLib cannot update itself here.".
+    """
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
+    exe = os.path.abspath(sys.executable if executable is None else executable)
+    host = sys.platform if platform is None else platform
+    in_flatpak = _default_flatpak() if flatpak is None else flatpak
+    source = os.path.abspath(__file__ if source_file is None else source_file)
+    if in_flatpak:
+        return "Install the new .flatpak file from the release page."
+    if host != "win32" and (
+        source.startswith(NIX_STORE_PREFIX) or exe.startswith(NIX_STORE_PREFIX)
+    ):
+        return "Update it with Nix."
+    if not is_frozen:
+        return "It runs from source. Update it with git pull."
+    if (
+        host != "win32"
+        and os.path.dirname(exe) == SYSTEM_APP_DIR
+        and _pacman_has_wlib(pacman_db)
+    ):
+        return "Update it with your AUR helper, for example paru -Syu."
+    return "Download the new version from the release page."
+
+
 def update_method_for(kind: str) -> UpdateMethod:
     if kind == "appimage":
         return "appimage"
@@ -1159,6 +1209,7 @@ def release_update_fields(
         "update_blocked_reason": "",
     }
     if kind not in UPDATABLE_KINDS:
+        fields["update_blocked_reason"] = other_install_hint()
         return fields
     plan = plan_update(kind, tag, assets)
     if isinstance(plan, str):
