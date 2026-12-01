@@ -44,6 +44,10 @@ contents:
   - src: ./LICENSE
     dst: /usr/share/doc/wlib/LICENSE
 
+# Wine and winetricks are optional (wLib reports a missing tool when a feature
+# needs it), so they are recommends: Debian has winetricks only in contrib,
+# which stock installs do not enable. apt, dnf and zypper install recommends
+# by default where the package is available.
 overrides:
   deb:
     depends:
@@ -59,18 +63,25 @@ overrides:
       - libxcb-render-util0
       - libxkbcommon-x11-0
       - mesa-utils
+    recommends:
       - wine
       - winetricks
   rpm:
+    # Library sonames and the glxinfo path, not package names: Fedora and
+    # openSUSE name these packages differently, but both resolve these.
     depends:
       - ca-certificates
-      - gtk3
-      - libxkbcommon-x11
-      - mesa-demos
+      - "libgtk-3.so.0()(64bit)"
+      - "libxcb-xkb.so.1()(64bit)"
+      - "libxcb-shape.so.0()(64bit)"
+      - "libxcb-icccm.so.4()(64bit)"
+      - "libxcb-cursor.so.0()(64bit)"
+      - "libxcb-image.so.0()(64bit)"
+      - "libxcb-keysyms.so.1()(64bit)"
+      - "libxcb-util.so.1()(64bit)"
+      - "libxcb-render-util.so.0()(64bit)"
+      - "libxkbcommon-x11.so.0()(64bit)"
+      - /usr/bin/glxinfo
+    recommends:
       - wine
       - winetricks
-      - xcb-util-cursor
-      - xcb-util-image
-      - xcb-util-keysyms
-      - xcb-util-renderutil
-      - xcb-util-wm

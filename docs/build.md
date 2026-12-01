@@ -272,6 +272,14 @@ nFPM reads `packaging/nfpm.yaml` and receives these environment variables from t
 - `WLIB_PACKAGE_RELEASE`: package revision, default `1`.
 - `WLIB_MAINTAINER`: maintainer metadata for deb/rpm packages.
 
+Package dependencies:
+
+- `depends` lists only what the app needs to start: GTK 3, the xcb and xkbcommon libraries Qt loads, CA certificates and `glxinfo` (the launcher's GPU probe).
+- Wine and winetricks are `recommends`. The app works without them and reports a missing tool when a feature needs it. Debian ships winetricks only in `contrib`, which stock installs do not enable, so a hard dependency made the `.deb` uninstallable there. apt, dnf and zypper install recommends by default when the package is available.
+- The `.rpm` requires library sonames (`libgtk-3.so.0()(64bit)`) and the `/usr/bin/glxinfo` path, not package names, because Fedora and openSUSE name the packages differently. Both resolve these.
+- The packages are not signed. Fedora's `dnf` installs a local unsigned rpm. openSUSE's `zypper` needs `--allow-unsigned-rpm`.
+- To check a dependency change, build stub packages with the `goreleaser/nfpm` image and install them on `debian:stable`, `ubuntu:latest`, `fedora:latest` (`dnf install ./…`) and `opensuse/tumbleweed` (`zypper install --allow-unsigned-rpm ./…`).
+
 ## Flatpak Bundle
 
 The Flatpak bundle repackages the same staged PyInstaller release folder used by the tar.gz, deb and rpm. It needs `flatpak` and either Flathub's `org.flatpak.Builder` or a `flatpak-builder` on `PATH`, plus the Flathub remote for the `org.freedesktop.Platform`/`Sdk` 26.08 runtime. The matching runtime is fetched on first install if needed.
