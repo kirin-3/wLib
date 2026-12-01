@@ -566,6 +566,7 @@ def fake_tool(calls, gio_output=GIO_GNOME, launch_code=0):
     return run
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="deb/rpm updates are Linux-only")
 def test_deb_opens_installer_and_version_watch_reaches_ready(
     server, make_api, paths, desktop_dirs, monkeypatch, tmp_path
 ):
@@ -619,6 +620,7 @@ def test_deb_archive_manager_only_shows_manual_card(
     assert api.recheck_app_update_install()["success"] is True
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="deb/rpm updates are Linux-only")
 def test_rpm_on_opensuse_skips_installer_app(
     server, make_api, desktop_dirs, monkeypatch, tmp_path
 ):

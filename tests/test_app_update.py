@@ -359,6 +359,7 @@ def test_gio_captured_outputs():
     assert au.parse_gio_mime(GIO_FEDORA_CAPTURED) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="deb/rpm updates are Linux-only")
 def test_find_desktop_file_order(tmp_path):
     home_apps = tmp_path / "home" / "applications"
     sys_apps = tmp_path / "sys" / "applications"
