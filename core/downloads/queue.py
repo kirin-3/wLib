@@ -117,6 +117,7 @@ class QueueJob:
     finished_at: float | None = None
     # In memory only.
     started_at: float = 0.0
+    user_action: bool = False
     # The failure code before the current start; a worker may read the link again for it.
     previous_error: str = ""
     speed: float = 0.0
@@ -240,6 +241,7 @@ class DownloadQueue:
         clock: Callable[[], float] = time.time,
         run_thread: bool = True,
         store: QueueStore | None = None,
+        close_browser_window: Callable[[str], None] = lambda _: None,
     ) -> None:
         self._workers: dict[str, Worker] = {worker.kind: worker for worker in workers}
         self._running_games = running_games
@@ -249,6 +251,7 @@ class DownloadQueue:
         self._clock = clock
         self._run_thread = run_thread
         self._store = store or QueueStore()
+        self._close_browser_window = close_browser_window
         self._lock = threading.RLock()
         self._jobs: dict[str, QueueJob] = {}
         self._thread: threading.Thread | None = None
@@ -635,12 +638,15 @@ class DownloadQueue:
         job.error_code = job.error_text = ""
         self._set_state(job, RUNNING)
         self._save(job, "error_code", "error_text")
+        previous_source = dict(job.source)
         try:
             self._worker(job).start(job)
         except Exception as exc:
             self._fail(job, str(exc) or type(exc).__name__, now)
         finally:
             job.previous_error = ""
+            if previous_source != job.source:
+                self._save(job, "source")
         # A side that had no running job holds the smallest share; give the
         # new job its share now, not on the next even tick.
         self._apply_shares()
@@ -737,7 +743,7 @@ class DownloadQueue:
                     if kind == "host" and key == "site"
                     else replaced.source.get(key) == value
                     for key, value in source.items()
-                    if key not in ("archive_password", "staging_root")
+                    if key not in ("archive_password", "staging_root", "f95_handoff")
                 )
             )
             carry_part = ""
@@ -779,6 +785,7 @@ class DownloadQueue:
                 source=job_source,
                 created_at=now,
                 updated_at=now,
+                user_action=True,
             )
             if carry_part:
                 # Startup cleanup keeps the partial files that jobs name.
@@ -856,6 +863,7 @@ class DownloadQueue:
             PAUSED,
         ):
             raise QueueError("The download cannot start now")
+        job.user_action = True
         if job.state == PAUSED and job.reason == REASON_PREPARING:
             self._set_state(job, PREPARING)
             self._move_to_top_of_waiting([job])
@@ -922,6 +930,7 @@ class DownloadQueue:
             job = self._jobs.get(job_id)
             if job is None or job.kind == BROWSER_KIND or job.state != PAUSED:
                 return False
+            job.user_action = True
             self._set_state(
                 job, PREPARING if job.reason == REASON_PREPARING else QUEUED
             )
@@ -962,6 +971,7 @@ class DownloadQueue:
                 or job.state not in (ATTENTION, RETRY_WAIT)
             ):
                 return False
+            job.user_action = True
             job.retries = 0
             job.retry_at = None
             job.previous_error = job.error_code
@@ -1059,6 +1069,8 @@ class DownloadQueue:
             )
 
     def _remove_data(self, job: QueueJob, *, keep_partial: bool = False) -> None:
+        if job.kind == BROWSER_KIND:
+            self._close_browser_window(job.id)
         try:
             self._worker(job).remove(job, keep_partial=keep_partial)
         except Exception as exc:
@@ -1159,6 +1171,7 @@ class DownloadQueue:
         A callable can choose updates with the same lock held, so actions and
         scans cannot claim the same archive or overwrite a newer answer.
         """
+        closed: list[str] = []
         with self._lock:
             rows = [job for job in self._ordered() if job.kind == BROWSER_KIND]
             updates = results(rows) if callable(results) else results
@@ -1176,6 +1189,7 @@ class DownloadQueue:
                         del self._jobs[job.id]
                         self._store.delete(job.id)
                         removed = True
+                        closed.append(job.id)
                         continue
                     unfinished_games.add(job.game_id)
                 job.source = dict(source)
@@ -1184,6 +1198,8 @@ class DownloadQueue:
                 job.can_continue = state.can_continue
                 job.bytes_done, job.bytes_total = state.bytes_done, state.bytes_total
                 if state.phase == PHASE_DONE:
+                    if job.state != READY:
+                        closed.append(job.id)
                     job.finished_at = job.finished_at if job.state == READY else now
                     job.state, job.reason = READY, ""
                 else:
@@ -1204,13 +1220,16 @@ class DownloadQueue:
                 )
             if removed:
                 self._renumber()
-            return {
+            owned = {
                 path
                 for job in rows
                 if job.id in self._jobs
                 for key in ("found_path", "asked_path")
                 if isinstance(path := job.source.get(key), str) and path
             }
+        for job_id in closed:
+            self._close_browser_window(job_id)
+        return owned
 
     def status(self, include_history: bool = False) -> dict[str, object]:
         self.refresh()

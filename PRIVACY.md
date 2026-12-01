@@ -4,6 +4,8 @@ wLib is a desktop app that runs on your computer. The wLib project does not coll
 
 **What wLib stores on your computer.** Your game library, settings, and app data stay in wLib's data folder on your machine (`~/.local/share/wLib` on Linux, `%LOCALAPPDATA%\wLib` on Windows). That folder also holds local-only save backups, attached PDFs, local cover images, cached remote cover images, sandbox storage, the downloaded game catalog, the main window's last size and position, diagnostics logs, and the app log. If you choose a custom **In-app download folder** in Settings, wLib also writes in-app download files and torrent data inside a `wLib downloads` subfolder there. All of these files stay on your computer and are never included in JSON exports or sync.
 
+**Download queue.** wLib can keep a resolved Pixeldrain or MEGA address with a queued download so it can start or resume after a restart. The queue and these addresses stay on this device and are excluded from logs, diagnostics, backups, exports and sync. F95Zone and LewdCorner download links and the browser's User-Agent stay in memory.
+
 **Library sync (optional).** If you turn on sync, wLib writes one library file, `wlib-library.json`, to the place you choose:
 
 - **A folder:** wLib writes the file to that folder and keeps a `wlib-library.json.bak` copy of the previous version. Whatever program syncs that folder (for example Syncthing, MEGA, Dropbox, or Google Drive) handles it under that program's own privacy policy.

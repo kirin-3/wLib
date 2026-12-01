@@ -140,10 +140,14 @@ def browser_download_api(monkeypatch):
     from core.downloads.workers import BrowserWorker
 
     database.init_db()
-    queue = DownloadQueue([BrowserWorker()], run_thread=False)
     api = Api.__new__(Api)
-    api._download_queue = queue
     api._update_downloads = UpdateDownloads(DownloadManager())
+    queue = DownloadQueue(
+        [BrowserWorker()],
+        run_thread=False,
+        close_browser_window=api._update_downloads.close_browser_window,
+    )
+    api._download_queue = queue
     api._update_downloads.queue = queue
     game_id = database.add_game(
         "Wanted", "", version="", f95_url="https://f95zone.to/threads/1/"
@@ -221,6 +225,64 @@ def test_open_browser_from_choose_another_replaces_the_row(
     assert api._download_queue.get(old.id) is None
 
 
+@pytest.mark.parametrize("mode", ["no_extension", "refused", "accepted"])
+def test_f95_browser_window_uses_extension_or_falls_back_once(
+    monkeypatch, browser_download_api, mode
+):
+    import json
+
+    bridge = update_downloads.extension_bridge
+    api, game_id, _, response = browser_download_api
+    url = "https://f95zone.to/dl/1/?u=gofile"
+    response["builds"][0]["mirrors"][0]["url"] = url
+    links = api._update_downloads.get_links(game_id)
+    link_id = links["builds"][0]["mirrors"][0]["link_id"]
+    sent, opened = [], []
+
+    def send(payload):
+        request = json.loads(payload)
+        sent.append(request)
+        if request["type"] == "open_download":
+            bridge._handle_message(
+                conn,
+                {
+                    "type": "open_download_result",
+                    "id": request["id"],
+                    "ok": mode == "accepted",
+                },
+            )
+
+    conn = bridge.BridgeConnection(send)
+    if mode != "no_extension":
+        bridge._register_connection(conn)
+        conn.note_hello(2, True, f95_user_handoff=True)
+    monkeypatch.setattr(
+        api,
+        "open_in_browser",
+        lambda link: opened.append(link) or {"success": True},
+    )
+    try:
+        result = api.open_update_download_in_browser(game_id, link_id)
+        assert result["success"]
+        assert opened == ([] if mode == "accepted" else [url])
+        assert [message["url"] for message in sent] == (
+            [] if mode == "no_extension" else [url]
+        )
+        if mode == "accepted":
+            assert (
+                api._update_downloads._browser_windows[result["job_id"]]
+                == sent[0]["id"]
+            )
+            response["builds"][0]["mirrors"][0]["url"] = url + "2"
+            assert api.reopen_browser_download(result["job_id"])["success"]
+            assert opened == []
+            assert sent[1]["url"] == url + "2"
+            assert sent[2] == {"type": "close_download", "id": sent[0]["id"]}
+    finally:
+        if mode != "no_extension":
+            bridge._remove_connection(conn)
+
+
 def test_find_download_offers_checks_three_browser_rows_in_one_folder_read(
     monkeypatch, browser_download_api, tmp_path
 ):
@@ -252,6 +314,62 @@ def test_find_download_offers_checks_three_browser_rows_in_one_folder_read(
     assert api.find_download_offers() == {"success": True, "offers": []}
     assert reads == [str(tmp_path)]
     assert [row.state for row in rows] == ["ready"] * 3
+
+
+@pytest.mark.parametrize("event", ["ready", "remove", "replace", "installed_offer"])
+def test_kept_f95_window_closes_at_end_of_pickup(
+    monkeypatch, browser_download_api, tmp_path, event
+):
+    import os
+    import time
+
+    api, game_id, _, response = browser_download_api
+    if event == "installed_offer":
+        database.update_game(
+            game_id,
+            {
+                "exe_path": "/games/Wanted/game.exe",
+                "version": "1.0",
+                "latest_version": "v2",
+            },
+        )
+    url = "https://f95zone.to/dl/1/?u=gofile"
+    response["builds"][0]["mirrors"][0]["url"] = url
+    links = api._update_downloads.get_links(game_id)
+    link_id = links["builds"][0]["mirrors"][0]["link_id"]
+    bridge = update_downloads.extension_bridge
+    closed = []
+    opens = iter(["old-window", "new-window"])
+    monkeypatch.setattr(bridge, "open_download", lambda _: next(opens))
+    monkeypatch.setattr(bridge, "close_download", closed.append)
+    api._update_downloads.close_browser_window("missing")
+    assert closed == []
+    result = api.open_update_download_in_browser(game_id, link_id)
+    assert result["success"]
+    if event == "remove":
+        assert api.remove_download(result["job_id"])["success"]
+    elif event == "replace":
+        replacement = api.open_update_download_in_browser(
+            game_id, link_id, result["job_id"]
+        )
+        assert replacement["success"] and replacement["job_id"] != result["job_id"]
+        assert api._update_downloads._browser_windows == {
+            replacement["job_id"]: "new-window"
+        }
+    else:
+        database.update_setting("downloads_folder", str(tmp_path))
+        archive = tmp_path / "Wanted-2.0-pc.zip"
+        archive.write_bytes(b"PK\x03\x04")
+        complete = time.time() - 20
+        os.utime(archive, (complete, complete))
+        offers = api.find_download_offers()
+        if event == "installed_offer":
+            assert "job_id" not in result
+            assert offers["offers"][0]["game_id"] == game_id
+        else:
+            assert offers == {"success": True, "offers": []}
+            assert api._download_queue.get(result["job_id"]).state == "ready"
+    assert closed == ["old-window"]
 
 
 def test_find_download_offers_leaves_browser_rows_waiting_when_disabled(
@@ -476,6 +594,67 @@ def test_saved_job_in_the_queue_needs_the_user_when_the_mirror_is_gone(
         queue.tick()
         time.sleep(0.01)
     assert queue.get("saved").error_code == "mirror_gone"
+
+
+def test_restored_buzzheavier_waits_for_action_before_asking_the_bridge(monkeypatch):
+    import time
+    from unittest.mock import Mock
+
+    from core.downloads import failures
+    from core.downloads.queue import ATTENTION, DownloadQueue
+    from core.downloads.workers import HostWorker
+
+    url = "https://f95zone.to/dl/1/?u=fake"
+    database.init_db()
+    database.insert_download_job(_saved_job(host="buzzheavier").row())
+    monkeypatch.setattr(
+        update_downloads.database,
+        "get_game",
+        lambda _: {"f95_url": "https://f95zone.to/threads/1/"},
+    )
+    fetch = Mock(
+        return_value=_thread(
+            [
+                {
+                    "url": url,
+                    "host": "buzzheavier",
+                    "label": "Buzzheavier",
+                    "part": "",
+                    "split": False,
+                },
+            ]
+        )
+    )
+    resolve = Mock(return_value={"ok": False, "error": "timed out"})
+    monkeypatch.setattr(update_downloads.scraper, "fetch_thread_download_links", fetch)
+    monkeypatch.setattr(update_downloads.extension_bridge, "resolve", resolve)
+    manager = DownloadManager()
+    service = UpdateDownloads(manager)
+    queue = DownloadQueue([HostWorker(manager, service.relink)], run_thread=False)
+    queue.load()
+
+    def failed_job():
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            queue.tick()
+            job = queue.get("saved")
+            if job.state == ATTENTION and job.error_code:
+                return job
+            time.sleep(0.01)
+        pytest.fail("restored download did not report a failure")
+
+    assert failed_job().error_code == failures.NEEDS_BROWSER
+    assert not queue.get("saved").user_action
+    assert queue.status()["queue"]["active"] == 0
+    fetch.assert_not_called()
+    resolve.assert_not_called()
+
+    assert queue.retry("saved")
+    assert failed_job().error_code == failures.CHECK_TIMEOUT
+    assert not queue.get("saved").user_action
+    fetch.assert_called_once()
+    resolve.assert_called_once()
+    assert resolve.call_args.args[:2] == (url, "buzzheavier")
 
 
 def _api_with_fake_queue(monkeypatch):

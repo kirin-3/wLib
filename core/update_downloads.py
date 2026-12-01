@@ -12,9 +12,10 @@ from collections.abc import Callable, Mapping
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
 from core.download_links import IN_APP_HOSTS, Build, masked_download_site
+from core.downloads import failures
 from core.downloads.hosts import mega, pixeldrain
 from core.downloads.manager import DownloadManager, Resolve
-from core.downloads.queue import BROWSER_KIND, DownloadQueue, QueueJob
+from core.downloads.queue import BROWSER_KIND, READY, DownloadQueue, QueueJob
 from core.downloads.transfer import DownloadError
 
 
@@ -140,6 +141,7 @@ class UpdateDownloads:
         self.queue = queue
         self.lock = threading.RLock()
         self.links: dict[str, _Link] = {}
+        self._browser_windows: dict[str | int, str] = {}
         # Bumped only when the picker closes (`clear`).
         self.generations: dict[int, int] = {}
         self.fetches: dict[int, int] = {}
@@ -400,22 +402,38 @@ class UpdateDownloads:
         if not _in_app(host, url):
             raise DownloadError(_not_in_app_error(host))
         game = database.get_game(game_id) or {}
+        source = _link_source(link)
+        if masked_download_site(url) == "f95":
+            source["f95_handoff"] = True
         return self.queue.add(
             "host",
             game_id,
             str(game.get("title") or ""),
             link.version,
-            _link_source(link),
+            source,
             HostContext(self._resolver(url, host)),
             replaces=replaces,
         )
 
-    def relink(self, job: QueueJob) -> Resolve:
+    def relink(self, job: QueueJob, user_action: bool = False) -> Resolve:
         """A resolve for a saved job: the held link when it is fresh, else the thread read again.
 
         Raises DownloadError when the thread cannot be read or no longer offers the mirror.
         """
+        if (
+            not user_action
+            and job.source.get("site") != "lc"
+            and (
+                job.source.get("f95_handoff") is True
+                or job.source.get("host") == "buzzheavier"
+            )
+        ):
+            raise DownloadError(failures.MSG_NEEDS_BROWSER)
         chosen = self._find_saved_mirror(job)
+        if masked_download_site(chosen.url) == "f95":
+            if not user_action:
+                raise DownloadError(failures.MSG_NEEDS_BROWSER)
+            job.source["f95_handoff"] = True
         if chosen.password:
             job.source["archive_password"] = chosen.password
         else:
@@ -497,10 +515,42 @@ class UpdateDownloads:
         self, job: QueueJob, open_url: Callable[[str], Mapping[str, object]]
     ) -> tuple[dict[str, object], str]:
         chosen = self._find_saved_mirror(job, refresh=True)
-        return dict(open_url(chosen.url)), chosen.password
+        response, open_id = self._open_browser_url(chosen.url, open_url)
+        if response.get("success"):
+            self._track_browser_row(job, open_id)
+        return response, chosen.password
 
     def browser_link(self, game_id: int, link_id: str) -> str:
         return self._find(game_id, link_id).url
+
+    @staticmethod
+    def _open_browser_url(
+        url: str, open_url: Callable[[str], Mapping[str, object]]
+    ) -> tuple[dict[str, object], str | None]:
+        if masked_download_site(url) == "f95":
+            open_id = extension_bridge.open_download(url)
+            if open_id:
+                return {"success": True}, open_id
+        return dict(open_url(url)), None
+
+    def _track_browser_window(self, key: str | int, open_id: str | None) -> None:
+        with self.lock:
+            previous = self._browser_windows.pop(key, None)
+            if open_id is not None:
+                self._browser_windows[key] = open_id
+        if previous is not None:
+            extension_bridge.close_download(previous)
+
+    def _track_browser_row(self, job: QueueJob, open_id: str | None) -> None:
+        self._track_browser_window(job.id, open_id)
+        if self.queue is not None:
+            # Detection or removal can finish while the browser is opening.
+            current = self.queue.get(job.id)
+            if current is None or current.state == READY:
+                self.close_browser_window(job.id)
+
+    def close_browser_window(self, key: str | int) -> None:
+        self._track_browser_window(key, None)
 
     def open_browser(
         self,
@@ -510,11 +560,13 @@ class UpdateDownloads:
         replaces: str | None = None,
     ) -> tuple[dict[str, object], QueueJob | None]:
         link = self._find(game_id, link_id)
-        response = dict(open_url(link.url))
+        response, open_id = self._open_browser_url(link.url, open_url)
         if not response.get("success"):
             return response, None
         game = database.get_game(game_id)
         if game is None or str(game.get("exe_path") or "").strip():
+            if game is not None:
+                self._track_browser_window(game_id, open_id)
             return response, None
         if self.queue is None:
             raise DownloadError("Downloads are not ready yet")
@@ -529,6 +581,7 @@ class UpdateDownloads:
             source,
             replaces=replaces,
         )
+        self._track_browser_row(job, open_id)
         return response, job
 
 

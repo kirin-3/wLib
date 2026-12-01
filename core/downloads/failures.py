@@ -18,12 +18,15 @@ WRITE = "write"
 DOWNLOAD_ROOT_MISSING = "download_root_missing"
 SIGN_IN = "sign_in"
 EXTENSION = "extension"
+NEEDS_BROWSER = "needs_browser"
 CHECK_TIMEOUT = "check_timeout"
 PERMISSION = "permission"
 MIRROR_GONE = "mirror_gone"
 NO_FILE = "no_file"
 ENGINE = "engine"
 UNKNOWN = "unknown"
+
+MSG_NEEDS_BROWSER = "Continue in browser to get a new download link"
 
 CODES = (
     NETWORK,
@@ -36,6 +39,7 @@ CODES = (
     DOWNLOAD_ROOT_MISSING,
     SIGN_IN,
     EXTENSION,
+    NEEDS_BROWSER,
     CHECK_TIMEOUT,
     PERMISSION,
     MIRROR_GONE,
@@ -103,9 +107,11 @@ _PREFIXES: tuple[tuple[str, tuple[str, ...]], ...] = (
         EXTENSION,
         (
             "open a browser with",
+            "update the wlib extension",
             "the browser extension disconnected",
         ),
     ),
+    (NEEDS_BROWSER, (MSG_NEEDS_BROWSER.lower(),)),
     (
         CHECK_TIMEOUT,
         (

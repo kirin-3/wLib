@@ -1450,6 +1450,10 @@ class DownloadsMixin(ApiBase):
                 lambda rows: match_browser_downloads(reading, rows)
             )
             offers = match_download_offers(reading, owned)
+            for offer in offers:
+                game_id = offer.get("game_id")
+                if isinstance(game_id, int):
+                    self._update_downloads.close_browser_window(game_id)
         except Exception as exc:
             return {"success": False, "error": str(exc)}
         return {"success": True, "offers": offers}

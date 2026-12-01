@@ -4,8 +4,8 @@
 A job has two steps (design D5): **resolve** turns the chosen mirror into a
 file-host address and runs when the download is added (serialized by one
 lock, because it may need the user in the browser); **transfer** moves the
-data and runs only when the download queue gives the job a slot. The
-resolved address stays in memory only. A job can pause (design D6): the
+data and runs only when the download queue gives the job a slot. The queue
+can keep resolved Pixeldrain and MEGA addresses. A job can pause: the
 transfer stops with `DownloadPaused` and keeps a partial file the host can
 continue from.
 """
@@ -76,6 +76,17 @@ def _valid_user_agent(value: object) -> str:
     return ""
 
 
+def _keep_address(host: str, address: str) -> bool:
+    if host == "mega":
+        return mega.matches(address)
+    if host == "pixeldrain":
+        try:
+            return pixeldrain.is_file_link(address)
+        except ValueError:
+            return False
+    return False
+
+
 def _failure_text(exc: BaseException) -> str:
     if isinstance(exc, DownloadError):
         return str(exc)
@@ -120,7 +131,7 @@ class _Job:
         self.archive_path = ""
         self.part_name = ""
         self.can_continue = host in RESUMABLE_HOSTS
-        # The resolved file-host address and browser User-Agent: memory only, never logged or saved.
+        # The queue may save the file-host address. The browser headers stay in memory.
         self.url = ""
         self.share_url = ""
         self.user_agent = ""
@@ -252,6 +263,24 @@ class DownloadManager:
             job = self._jobs.get(job_id)
             return job.snapshot() if job is not None else None
 
+    def snapshot_for_queue(self, job_id: str) -> tuple[dict[str, object] | None, str]:
+        """Return the status and, separately, an address the queue may save."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None:
+                return None, ""
+            address = job.url if _keep_address(job.host, job.url) else ""
+            return job.snapshot(), address
+
+    def restore_address(self, job_id: str, address: str) -> bool:
+        with self._lock:
+            job = self._jobs.get(job_id)
+            if job is None or not _keep_address(job.host, address):
+                return False
+            if not job.url:
+                job.url = address
+            return True
+
     def has_address(self, job_id: str) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
@@ -318,6 +347,10 @@ class DownloadManager:
             try:
                 result = resolve(update_stage, signals.cancel)
             except extension_bridge.BridgeUnavailable as exc:
+                if exc.reason == "extension_outdated":
+                    raise DownloadError(
+                        "Update the wLib extension to download in-app"
+                    ) from exc
                 raise DownloadError(
                     "Open a browser with an up-to-date wLib extension to download in-app"
                 ) from exc

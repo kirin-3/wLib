@@ -374,6 +374,7 @@ _LINK_FAILURES = frozenset(
         failures.REMOVED,
         failures.CHECK_TIMEOUT,
         failures.EXTENSION,
+        failures.NEEDS_BROWSER,
         failures.PERMISSION,
         failures.MIRROR_GONE,
         failures.CHALLENGE,
@@ -408,7 +409,7 @@ class HostWorker:
     def __init__(
         self,
         manager: DownloadManager,
-        relink: Callable[[QueueJob], Resolve] | None = None,
+        relink: Callable[[QueueJob, bool], Resolve] | None = None,
     ) -> None:
         self._manager = manager
         # Reads the thread again and returns a resolve for the saved build and mirror.
@@ -437,7 +438,7 @@ class HostWorker:
             job.id, job.game_id, self._host(job), directory=self._root(job)
         )
 
-    def _lazy_relink(self, job: QueueJob) -> Resolve | None:
+    def _lazy_relink(self, job: QueueJob, user_action: bool) -> Resolve | None:
         relink = self._relink
         if relink is None:
             return None
@@ -446,29 +447,45 @@ class HostWorker:
             progress: Callable[[str], None], cancel: threading.Event
         ) -> dict[str, object]:
             # Runs in the job's thread: reading the thread may wait for the browser.
-            return relink(job)(progress, cancel)
+            return relink(job, user_action)(progress, cancel)
 
         return resolve
 
     def prepare(self, job: QueueJob, context: object) -> None:
+        user_action = job.user_action
+        job.user_action = False
         if not roots.is_available(self._root(job)):
             raise DownloadError(roots.MSG_ROOT_MISSING)
         self._ensure(job)
         if isinstance(context, HostContext):
             self._manager.prepare(job.id, context.resolve)
             return
-        relink = self._lazy_relink(job)
+        relink = self._lazy_relink(job, user_action)
         if relink is None:
             raise DownloadError("Download link is unavailable; reload the picker")
         self._manager.prepare(job.id, relink)
 
     def start(self, job: QueueJob) -> None:
+        user_action = job.user_action
+        job.user_action = False
         if not roots.is_available(self._root(job)):
             raise DownloadError(roots.MSG_ROOT_MISSING)
         self._ensure(job)
         if job.previous_error in _LINK_FAILURES:
             self._manager.drop_address(job.id)
-        resolve = None if self._manager.has_address(job.id) else self._lazy_relink(job)
+            _ = job.source.pop("address", None)
+        elif not self._manager.has_address(job.id):
+            address = job.source.get("address")
+            if address is not None and (
+                not isinstance(address, str)
+                or not self._manager.restore_address(job.id, address)
+            ):
+                _ = job.source.pop("address", None)
+        resolve = (
+            None
+            if self._manager.has_address(job.id)
+            else self._lazy_relink(job, user_action)
+        )
         self._manager.run(job.id, resolve)
 
     def stop(self, job: QueueJob) -> None:
@@ -509,7 +526,7 @@ class HostWorker:
 
     def snapshot(self, job: QueueJob) -> WorkerState:
         root = self._root(job)
-        snapshot = self._manager.snapshot(job.id)
+        snapshot, address = self._manager.snapshot_for_queue(job.id)
         if snapshot is None:
             return WorkerState(
                 PHASE_IDLE,
@@ -525,6 +542,21 @@ class HostWorker:
             job.source["archive"] = Path(archive).name
         total = snapshot.get("total")
         phase = _HOST_PHASES.get(str(snapshot.get("outcome") or ""), PHASE_IDLE)
+        error = str(snapshot.get("error") or "")
+        if (
+            phase == PHASE_FAILED
+            and (code := failures.classify(error)) in _LINK_FAILURES
+        ):
+            had_address = bool(address or job.source.get("address"))
+            _ = job.source.pop("address", None)
+            if (
+                code == failures.REMOVED
+                and had_address
+                and job.source.get("f95_handoff") is True
+            ):
+                error = failures.MSG_NEEDS_BROWSER
+        elif address:
+            job.source["address"] = address
         # A finished job's partial file became its archive.
         self._note_part(
             job.id,
@@ -533,7 +565,7 @@ class HostWorker:
         )
         return WorkerState(
             phase=phase,
-            error=str(snapshot.get("error") or ""),
+            error=error,
             bytes_done=_int(snapshot.get("bytes")),
             bytes_total=_int(total) if isinstance(total, int) and total > 0 else None,
             speed=_float(snapshot.get("speed")),

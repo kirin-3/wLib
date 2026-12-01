@@ -1541,7 +1541,14 @@ def test_download_resolve_releases_pacing_while_waiting(monkeypatch):
     bridge.reset_for_tests()
     bridge._register_connection(conn)
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     monkeypatch.setattr(module, "get_request_interval_seconds", lambda: 0)
     errors = []

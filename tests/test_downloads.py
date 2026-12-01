@@ -1215,7 +1215,9 @@ def test_remove_deletes_the_partial_file_and_the_finished_archive(
     assert not archive.exists()
 
 
-def test_no_saved_row_or_log_line_holds_the_link(tmp_path, monkeypatch, capsys, caplog):
+def test_only_device_queue_holds_the_resolved_address(
+    tmp_path, monkeypatch, capsys, caplog
+):
     import logging
 
     from core.database import list_download_jobs
@@ -1241,11 +1243,13 @@ def test_no_saved_row_or_log_line_holds_the_link(tmp_path, monkeypatch, capsys, 
     job_id = _add_host(queue, 1, resolve)
     assert _until(queue, lambda: queue.get(job_id).state == "ready")
     snapshot = json.dumps(manager.snapshot(job_id))
-    source = json.dumps(queue.get(job_id).source)
-    rows = json.dumps(list_download_jobs())
-    status = json.dumps(queue.status())
+    source = queue.get(job_id).source
+    saved = json.loads(list_download_jobs()[0]["source"])
+    assert source["address"] == saved["address"] == PIXELDRAIN_URL
+    public = queue.status()["jobs"][0]["source"]
+    assert "address" not in public
     captured = capsys.readouterr()
-    text = snapshot + source + rows + status + captured.out + captured.err + caplog.text
+    text = snapshot + json.dumps(public) + captured.out + captured.err + caplog.text
     for secret in (
         "SECRETFILEID",
         "SECRETMASKED",
@@ -1254,6 +1258,136 @@ def test_no_saved_row_or_log_line_holds_the_link(tmp_path, monkeypatch, capsys, 
         "f95zone.to/dl",
     ):
         assert secret not in text
+    assert masked not in json.dumps(saved)
+    assert ua not in json.dumps(saved)
+
+
+def test_pixeldrain_restarts_from_saved_address_and_partial(tmp_path, monkeypatch):
+    from core import extension_bridge
+    from core.database import list_download_jobs
+
+    gate = threading.Event()
+    opened = []
+    data = b"PK\x03\x04" + bytes(range(256)) * 8
+    manager, queue = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda _url, **_: _resumable_info(data, gate, opened, hold=256),
+    )
+    job_id = _add_host(queue, 1)
+    try:
+        assert _until(queue, lambda: queue.get(job_id).bytes_done >= 256)
+        assert queue.pause(job_id)
+    finally:
+        gate.set()
+    assert _until(queue, lambda: manager.snapshot(job_id)["outcome"] == "stopped")
+    (part,) = tmp_path.glob("resume-*.part")
+    kept = part.stat().st_size
+    assert kept > 0
+    assert json.loads(list_download_jobs()[0]["source"])["address"] == PIXELDRAIN_URL
+
+    def unexpected_relink(*_args, **_kwargs):
+        pytest.fail("a saved address should not require a relink")
+
+    monkeypatch.setattr(extension_bridge, "resolve", unexpected_relink)
+    _, restored = _host_queue(
+        tmp_path,
+        monkeypatch,
+        lambda url, *, user_agent="": (
+            _resumable_info(data, gate, opened)
+            if url == PIXELDRAIN_URL and not user_agent
+            else pytest.fail("restart did not use the saved URL and default User-Agent")
+        ),
+        relink=unexpected_relink,
+    )
+    restored.load()
+    assert restored.resume(job_id)
+    assert _until(restored, lambda: restored.get(job_id).state == "ready")
+    assert opened == [0, kept]
+    assert (tmp_path / "game.zip").read_bytes() == data
+
+
+def test_removed_saved_f95_address_is_cleared_and_needs_browser(tmp_path, monkeypatch):
+    from core.database import list_download_jobs
+    from core.downloads import failures
+    from core.downloads.workers import HostContext
+
+    attempts = []
+
+    def probe(url, **_):
+        attempts.append(url)
+        if len(attempts) == 1:
+            raise DownloadError("network error")
+        raise DownloadError("link expired or removed")
+
+    now = [1_000_000.0]
+    _, queue = _host_queue(tmp_path, monkeypatch, probe, clock=lambda: now[0])
+    job = queue.add(
+        "host",
+        1,
+        "Game",
+        "1.0",
+        {"host": "pixeldrain", "f95_handoff": True},
+        HostContext(_resolve_to()),
+    )
+    assert _until(queue, lambda: job.state == "retry_wait")
+    assert "address" in job.source
+    now[0] = job.retry_at
+    assert _until(queue, lambda: job.state == "attention")
+    assert job.error_code == failures.NEEDS_BROWSER
+    assert job.retry_at is None
+    assert "address" not in job.source
+    assert "address" not in json.loads(list_download_jobs()[0]["source"])
+    assert attempts == [PIXELDRAIN_URL, PIXELDRAIN_URL]
+
+
+def test_buzzheavier_never_saves_its_resolved_address(tmp_path, monkeypatch):
+    from core.database import list_download_jobs
+
+    data = b"PK\x03\x04" + b"x" * 32
+    monkeypatch.setattr(
+        buzzheavier,
+        "probe",
+        lambda *_args, **_kwargs: FileInfo(
+            "game.zip", len(data), lambda: io.BytesIO(data)
+        ),
+    )
+    _, queue = _host_queue(tmp_path, monkeypatch, lambda *_: pytest.fail("wrong host"))
+    job_id = _add_host(
+        queue, 1, _resolve_to("https://buzzheavier.com/dl/file"), host="buzzheavier"
+    )
+    assert _until(queue, lambda: queue.get(job_id).state == "ready")
+    assert "address" not in json.loads(list_download_jobs()[0]["source"])
+
+
+def test_mega_resumes_with_its_saved_key(tmp_path, monkeypatch):
+    from core.database import insert_download_job, list_download_jobs
+    from core.downloads.hosts import mega
+    from core.downloads.queue import QueueJob
+
+    address = "https://mega.nz/file/demo#" + "A" * 43
+    data = b"PK\x03\x04" + b"x" * 32
+    probed = []
+
+    def probe(url, _cancel, **_kwargs):
+        probed.append(url)
+        return FileInfo("game.zip", len(data), lambda: io.BytesIO(data))
+
+    monkeypatch.setattr(mega, "probe", probe)
+    _, queue = _host_queue(tmp_path, monkeypatch, lambda *_: pytest.fail("wrong host"))
+    insert_download_job(
+        QueueJob(
+            id="mega",
+            kind="host",
+            game_id=1,
+            state="queued",
+            source={"host": "mega", "address": address},
+        ).row()
+    )
+    queue.load()
+    assert _until(queue, lambda: queue.get("mega").state == "ready")
+    assert probed == [address]
+    assert json.loads(list_download_jobs()[0]["source"])["address"] == address
 
 
 @pytest.mark.parametrize(
@@ -1306,7 +1440,7 @@ def test_manager_clears_and_replaces_user_agent_after_drop_address(
             raise DownloadError("blocked by a challenge")
         return FileInfo("game.zip", len(data), lambda: io.BytesIO(data))
 
-    def relink(_job):
+    def relink(_job, _user_action):
         return lambda _progress, _cancel: {
             "ok": True,
             "url": PIXELDRAIN_URL,

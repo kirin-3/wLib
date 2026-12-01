@@ -44,8 +44,8 @@ _XF_LOGGED_IN_RE = re.compile(
 class BridgeUnavailable(Exception):
     """Raised when no eligible extension is connected.
 
-    ``reason`` is ``"no_extension"`` or, for list fetches, ``"extension_outdated"``
-    when a connected extension does not report list-fetch support."""
+    ``reason`` is ``"no_extension"`` or ``"extension_outdated"`` when a connected
+    extension lacks the requested capability."""
 
     def __init__(self, message: str = "", reason: str = "no_extension") -> None:
         super().__init__(message)
@@ -72,6 +72,7 @@ MAX_IMAGE_BYTES = 20 * 1024 * 1024
 LC_BACKGROUND_GAP_SECONDS = 5.0
 LC_BACKGROUND_PER_HOUR = 120
 LC_GAP_SECONDS = 2.0
+OPEN_DOWNLOAD_TIMEOUT = 10.0
 
 
 @dataclass
@@ -129,6 +130,7 @@ class BridgeConnection:
         self.can_fetch = False
         self.can_fetch_lc = False
         self.can_resolve = False
+        self.can_f95_handoff = False
         self.can_resolve_lc = False
         self.can_fetch_lc_images = False
         self.can_fetch_lists = False
@@ -156,6 +158,7 @@ class BridgeConnection:
         extension_version: object = "",
         can_resolve: object = False,
         *,
+        f95_user_handoff: object = False,
         can_fetch_lc: object = False,
         can_resolve_lc: object = False,
         can_fetch_lc_images: object = False,
@@ -166,6 +169,7 @@ class BridgeConnection:
         self.can_fetch = bool(can_fetch) if isinstance(can_fetch, bool) else False
         self.can_fetch_lc = self._hello_ok and can_fetch_lc is True
         self.can_resolve = can_resolve is True
+        self.can_f95_handoff = self._hello_ok and f95_user_handoff is True
         self.can_resolve_lc = self._hello_ok and can_resolve_lc is True
         self.can_fetch_lc_images = self._hello_ok and can_fetch_lc_images is True
         self.eligible = self._hello_ok and self.can_fetch
@@ -306,8 +310,17 @@ class _PendingResolve:
         self.on_progress: Callable[[str], None] | None = None
 
 
+@final
+class _PendingDownloadWindow:
+    def __init__(self, connection: BridgeConnection) -> None:
+        self.connection = connection
+        self.event = threading.Event()
+        self.opened = False
+
+
 _resolve_lock = threading.Lock()
 _pending_resolves: dict[str, _PendingResolve] = {}
+_pending_download_windows: dict[str, _PendingDownloadWindow] = {}
 # Connection history for diagnostics. A browser that suspends the extension's
 # background page shows up as many short connections.
 _disconnects = 0
@@ -338,6 +351,7 @@ def reset_for_tests() -> None:
         _on_lc_images_available.clear()
         _on_lc_fetch_available.clear()
         _pending_resolves.clear()
+        _pending_download_windows.clear()
         _disconnects = 0
         _last_disconnect_at = None
         _last_connection_seconds = None
@@ -404,6 +418,12 @@ def _remove_connection(conn: BridgeConnection, reason: str = "") -> None:
             pending_resolve = _pending_resolves.pop(key)
             pending_resolve.error = "disconnected"
             pending_resolve.event.set()
+        for key in [
+            key
+            for key, item in _pending_download_windows.items()
+            if item.connection is conn
+        ]:
+            _pending_download_windows.pop(key).event.set()
     if was_open:
         logger.info(
             "Browser extension disconnected after %.0f s (pairing %s%s)",
@@ -606,18 +626,20 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             message.get("can_fetch"),
             message.get("extension_version"),
             message.get("can_resolve"),
+            f95_user_handoff=message.get("f95_user_handoff"),
             can_fetch_lc=message.get("can_fetch_lc"),
             can_resolve_lc=message.get("can_resolve_lc"),
             can_fetch_lc_images=message.get("can_fetch_lc_images"),
             can_fetch_lists=message.get("can_fetch_lists"),
         )
         logger.info(
-            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s)",
+            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, f95_user_handoff: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s)",
             conn.pairing_id or "none",
             conn.extension_version or "unknown",
             message.get("protocol"),
             conn.can_fetch,
             conn.can_fetch_lc,
+            conn.can_f95_handoff,
             conn.can_resolve_lc,
             conn.can_fetch_lc_images,
             conn.can_fetch_lists,
@@ -675,6 +697,16 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             callback = pending_resolve.on_progress
         if isinstance(stage, str) and callback:
             callback(stage)
+    elif raw_type == "open_download_result":
+        request_id = message.get("id")
+        if not isinstance(request_id, str):
+            return
+        with _lock:
+            pending_window = _pending_download_windows.get(request_id)
+            if pending_window is not None and pending_window.connection is conn:
+                _ = _pending_download_windows.pop(request_id)
+                pending_window.opened = message.get("ok") is True
+                pending_window.event.set()
     elif raw_type == "fetch_image_chunk":
         _handle_image_chunk(conn, message)
     elif raw_type == "fetch_result":
@@ -1000,7 +1032,9 @@ def _can_resolve(conn: BridgeConnection, site: Site) -> bool:
         not conn.closed
         and conn.can_resolve
         and (
-            conn.can_fetch_lc and conn.can_resolve_lc if site == "lc" else conn.eligible
+            conn.can_fetch_lc and conn.can_resolve_lc
+            if site == "lc"
+            else conn.eligible and conn.can_f95_handoff
         )
     )
 
@@ -1008,6 +1042,49 @@ def _can_resolve(conn: BridgeConnection, site: Site) -> bool:
 def _newest_resolver(site: Site) -> BridgeConnection | None:
     with _lock:
         return next((conn for conn in _connections if _can_resolve(conn, site)), None)
+
+
+def open_download(url: str) -> str | None:
+    """Ask the newest hand-off extension to keep a browser-download window."""
+    with _lock:
+        conn = next(
+            (conn for conn in _connections if not conn.closed and conn.can_f95_handoff),
+            None,
+        )
+        if conn is None:
+            return None
+        open_id = uuid.uuid4().hex
+        pending = _PendingDownloadWindow(conn)
+        _pending_download_windows[open_id] = pending
+    try:
+        conn.send_text(json.dumps({"type": "open_download", "id": open_id, "url": url}))
+        if pending.event.wait(OPEN_DOWNLOAD_TIMEOUT):
+            return open_id if pending.opened else None
+    except (BridgeFailed, OSError, ValueError):
+        return None
+    finally:
+        with _lock:
+            _ = _pending_download_windows.pop(open_id, None)
+    # The browser may finish opening after the app falls back to its default browser.
+    _send_close_download(conn, open_id)
+    return None
+
+
+def _send_close_download(conn: BridgeConnection, open_id: str) -> None:
+    try:
+        conn.send_text(json.dumps({"type": "close_download", "id": open_id}))
+    except (BridgeFailed, OSError, ValueError):
+        pass
+
+
+def close_download(open_id: str) -> None:
+    """Close a window by its opaque ID, including after its browser reconnects."""
+    with _lock:
+        connections = [
+            conn for conn in _connections if not conn.closed and conn.can_f95_handoff
+        ]
+    for conn in connections:
+        _send_close_download(conn, open_id)
 
 
 def resolve(
@@ -1029,7 +1106,14 @@ def resolve(
     with _resolve_lock:
         conn = _newest_resolver(site)
         if conn is None:
-            raise BridgeUnavailable("no extension with download resolution connected")
+            reason = (
+                "extension_outdated"
+                if site == "f95" and is_available()
+                else "no_extension"
+            )
+            raise BridgeUnavailable(
+                "no extension with download resolution connected", reason
+            )
         request_id = uuid.uuid4().hex
         item = _PendingResolve(conn)
         item.on_progress = on_progress

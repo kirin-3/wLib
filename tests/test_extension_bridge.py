@@ -346,7 +346,27 @@ def test_resolve_requires_capable_extension_and_preserves_fragment():
     with pytest.raises(BridgeUnavailable):
         bridge.resolve("https://f95zone.to/dl/1/?fake", "mega")
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "extension_version": "1.2.15",
+            "can_fetch": True,
+            "can_resolve": True,
+        },
+    )
+    with pytest.raises(BridgeUnavailable):
+        bridge.resolve("https://f95zone.to/dl/1/?fake", "mega")
+    assert not sent
+    bridge._handle_message(
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     results = []
     thread = threading.Thread(
@@ -377,7 +397,14 @@ def test_resolve_disconnect_wakes_waiter():
     conn = _fake_conn(sent)
     bridge._register_connection(conn)
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     errors = []
 
@@ -402,7 +429,14 @@ def test_resolves_serialize_and_needs_user_extends_deadline():
     conn = _fake_conn(sent)
     bridge._register_connection(conn)
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     results = []
     stages = []
@@ -450,7 +484,14 @@ def test_resolve_cancel_sends_cancellation():
     conn = _fake_conn(sent)
     bridge._register_connection(conn)
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     cancelled = threading.Event()
     errors = []
@@ -480,7 +521,14 @@ def test_resolve_timeout_asks_extension_to_close_its_window():
     conn = _fake_conn(sent)
     bridge._register_connection(conn)
     bridge._handle_message(
-        conn, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
     )
     with pytest.raises(BridgeFailed, match="in time"):
         bridge.resolve("https://f95zone.to/dl/1/?u=fake", "mega", timeout=0.05)
@@ -619,6 +667,75 @@ def test_lc_resolve_requires_its_capability_and_shares_lc_pacing(monkeypatch):
     assert not bridge._lc_request_lock.locked()
     bridge._handle_message(conn, {"type": "status", "can_resolve_lc": False})
     assert not bridge.status_snapshot()["can_resolve_lc"]
+
+
+F95_DOWNLOAD = "https://f95zone.to/dl/1/?u=fake"
+
+
+def _handoff_connection(send, **hello):
+    conn = BridgeConnection(send)
+    bridge._register_connection(conn)
+    bridge._handle_message(
+        conn, {"type": "hello", "protocol": 2, "f95_user_handoff": True, **hello}
+    )
+    return conn
+
+
+@pytest.mark.parametrize("accepted", [True, False])
+def test_open_download_uses_handoff_capability_and_matches_result(accepted):
+    sent = []
+    old = _fake_conn(sent)
+    bridge._register_connection(old)
+    bridge._handle_message(
+        old, {"type": "hello", "protocol": 2, "can_fetch": True, "can_resolve": True}
+    )
+    assert bridge.open_download(F95_DOWNLOAD) is None
+    assert not sent
+
+    def send(payload):
+        request = json.loads(payload)
+        sent.append(request)
+        if request["type"] == "open_download":
+            result = {"type": "open_download_result", "id": request["id"]}
+            bridge._handle_message(old, {**result, "ok": not accepted})
+            bridge._handle_message(conn, {**result, "ok": accepted})
+
+    conn = _handoff_connection(send)
+    open_id = bridge.open_download(F95_DOWNLOAD)
+    assert sent[0]["type"] == "open_download"
+    assert sent[0]["url"] == F95_DOWNLOAD
+    assert open_id == (sent[0]["id"] if accepted else None)
+    if open_id:
+        bridge._remove_connection(conn)
+        _handoff_connection(send)
+        bridge.close_download(open_id)
+        assert sent[1:] == [{"type": "close_download", "id": open_id}]
+    assert not bridge._pending_download_windows
+
+
+def test_open_download_timeout_cleans_up_pending_window(monkeypatch):
+    sent = []
+    _handoff_connection(lambda value: sent.append(json.loads(value)))
+    monkeypatch.setattr(bridge, "OPEN_DOWNLOAD_TIMEOUT", 0.01)
+    assert bridge.open_download(F95_DOWNLOAD) is None
+    assert [message["type"] for message in sent] == ["open_download", "close_download"]
+    assert sent[0]["id"] == sent[1]["id"]
+    assert not bridge._pending_download_windows
+
+
+def test_open_download_disconnect_wakes_waiter():
+    sent = threading.Event()
+    conn = _handoff_connection(lambda _: sent.set())
+    results = []
+    thread = threading.Thread(
+        target=lambda: results.append(bridge.open_download(F95_DOWNLOAD)), daemon=True
+    )
+    thread.start()
+    assert sent.wait(1)
+    bridge._remove_connection(conn)
+    thread.join(1)
+    assert results == [None]
+    assert not bridge._pending_download_windows
 
 
 LC_IMAGE = "https://lewdcorner.com/attachments/cover-webp.891912/"

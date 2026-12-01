@@ -154,6 +154,34 @@ def test_new_job_goes_to_the_end_and_is_prepared(worker, clock):
     assert [row["id"] for row in list_download_jobs()] == [first, second]
 
 
+def test_add_marks_user_action_only_until_queue_reload(worker, clock):
+    queue = make_queue(worker, clock)
+    job_id = add(queue, 1)
+    job = queue.get(job_id)
+    assert job.user_action
+    assert "user_action" not in job.row()
+    assert "user_action" not in list_download_jobs()[0]
+
+    restored = make_queue(FakeWorker(), clock)
+    restored.load()
+    assert not restored.get(job_id).user_action
+
+
+@pytest.mark.parametrize("action", ["start_now", "resume", "retry"])
+def test_explicit_queue_action_marks_job(worker, clock, action):
+    queue = make_queue(worker, clock)
+    job_id = add(queue, 1)
+    if action == "retry":
+        worker.fail(job_id, "link expired or removed")
+        queue.tick()
+    else:
+        assert queue.pause(job_id)
+    job = queue.get(job_id)
+    job.user_action = False
+    assert getattr(queue, action)(job_id)
+    assert job.user_action
+
+
 def test_one_unfinished_job_per_game(worker, clock):
     queue = make_queue(worker, clock)
     job_id = add(queue, 1)

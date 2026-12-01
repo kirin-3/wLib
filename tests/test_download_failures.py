@@ -52,6 +52,7 @@ from core.downloads.transfer import disk_error
             "Open a browser with an up-to-date wLib extension to download in-app",
             failures.EXTENSION,
         ),
+        ("Update the wLib extension to download in-app", failures.EXTENSION),
         (
             "Enable Buzzheavier downloads in the wLib extension settings",
             failures.PERMISSION,
@@ -60,6 +61,7 @@ from core.downloads.transfer import disk_error
         (_resolve_failure("disconnected"), failures.EXTENSION),
         (_resolve_failure("cancelled"), failures.CHECK_TIMEOUT),
         (_resolve_failure("weird"), failures.UNKNOWN),
+        ("Continue in browser to get a new download link", failures.NEEDS_BROWSER),
         # update_downloads.py and the scraper
         ("Download link is unavailable; reload the picker", failures.MIRROR_GONE),
         ("Mirror no longer available; choose another mirror", failures.MIRROR_GONE),

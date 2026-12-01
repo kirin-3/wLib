@@ -192,7 +192,7 @@ def test_pause_before_first_progress_sample_keeps_partial_across_restart(
     # Restart wLib with a fresh manager and queue.
     manager2 = DownloadManager(limiter=SpeedLimiter())
     restored = DownloadQueue(
-        [HostWorker(manager2, lambda _j: _resolve_ok())],
+        [HostWorker(manager2, lambda _job, _user_action: _resolve_ok())],
         run_thread=False,
         free_space=lambda: 10**12,
     )

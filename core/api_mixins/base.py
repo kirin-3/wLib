@@ -2424,6 +2424,7 @@ class ApiBase:
             ],
             running_games=self.get_running_games,
             on_battery=power.on_battery,
+            close_browser_window=self._update_downloads.close_browser_window,
         )
         self._update_downloads.queue = queue
         try:
