@@ -491,9 +491,6 @@ const checkSavedRunnerPath = async (path: string) => {
     // Unknown: the summary keeps saying "checking", and the field shows its own status.
   }
 };
-watch(() => [settingsLoaded.value, savedValues.value.protonPath] as const, ([loaded, path]) => {
-  if (loaded && supportsLinuxRuntimes.value) void checkSavedRunnerPath(path);
-});
 const windowsSetup = computed(() => windowsReadiness({
   runner: savedValues.value.protonPath,
   runners: runnersLoaded.value ? availableRunners.value : null,
@@ -617,6 +614,10 @@ const formValues = () => ({
   downloadPauseOnBattery: downloadPauseOnBattery.value,
 });
 const savedValues = ref(formValues());
+// Must come after `savedValues`: watch() reads its source once during setup.
+watch(() => [settingsLoaded.value, savedValues.value.protonPath] as const, ([loaded, path]) => {
+  if (loaded && supportsLinuxRuntimes.value) void checkSavedRunnerPath(path);
+});
 
 const applyFormValues = (values: ReturnType<typeof formValues>) => {
   protonPath.value = values.protonPath;
