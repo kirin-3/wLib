@@ -243,6 +243,18 @@ def mkxpz_dir(install_dir: str | None = None, *, home: str | None = None) -> str
 # load, so the variable must not reach it. The host command never sees it.
 _FLATPAK_SPAWN = ("env", "-u", "LD_LIBRARY_PATH", "flatpak-spawn", "--host")
 
+
+def _host_directory_arg(cwd: str | None = None) -> str:
+    """The `--directory` option every `flatpak-spawn --host` call must pass.
+
+    Without it the host gets the sandbox's working folder (`/app/lib/wlib`,
+    set by the launcher). That folder does not exist on the host, so the
+    portal refuses to start the command. The home folder has the same path
+    inside and outside the sandbox.
+    """
+    return f"--directory={cwd or os.path.expanduser('~')}"
+
+
 # `kill -0 $g` covers the window before the child has called setsid (no group
 # yet). The trap escalates to SIGKILL on the host because flatpak-spawn cannot
 # forward the sandbox-side SIGKILL from Launcher.stop().
@@ -450,6 +462,7 @@ def host_which(name: str) -> str | None:
         completed = subprocess.run(
             [
                 *_FLATPAK_SPAWN,
+                _host_directory_arg(),
                 "sh",
                 "-lc",
                 'PATH="$PATH:$HOME/.local/bin:$HOME/.nix-profile/bin:'
@@ -500,7 +513,15 @@ def host_system_layout() -> tuple[bool, dict[str, str]]:
     )
     try:
         completed = subprocess.run(
-            [*_FLATPAK_SPAWN, "sh", "-c", script, "sh", *_SYSTEM_LINK_PATHS],
+            [
+                *_FLATPAK_SPAWN,
+                _host_directory_arg(),
+                "sh",
+                "-c",
+                script,
+                "sh",
+                *_SYSTEM_LINK_PATHS,
+            ],
             capture_output=True,
             text=True,
             check=False,
@@ -549,7 +570,15 @@ def host_x11_sockets() -> tuple[str, ...]:
         script = 'for p in "$1"/*; do [ -S "$p" ] && printf "%s\\n" "${p##*/}"; done; :'
         try:
             completed = subprocess.run(
-                [*_FLATPAK_SPAWN, "sh", "-c", script, "sh", _X11_SOCKET_DIR],
+                [
+                    *_FLATPAK_SPAWN,
+                    _host_directory_arg(),
+                    "sh",
+                    "-c",
+                    script,
+                    "sh",
+                    _X11_SOCKET_DIR,
+                ],
                 capture_output=True,
                 text=True,
                 check=False,
@@ -573,7 +602,7 @@ def host_command(
     """Prefix `cmd` so it runs on the host when inside Flatpak (design D4/D5).
 
     Outside Flatpak the command is returned unchanged. Inside, the result is
-    `env -u LD_LIBRARY_PATH flatpak-spawn --host --watch-bus [--directory=cwd]
+    `env -u LD_LIBRARY_PATH flatpak-spawn --host --watch-bus --directory=<cwd or home>
     [--env=K=V ...] -- <cmd>`, where only env vars that differ from `os.environ` are passed and
     sandbox-only vars are never forwarded. With `supervise=True` the host-side
     command is wrapped in a small `sh`/`setsid` supervisor so process-group
@@ -585,9 +614,7 @@ def host_command(
     inner: list[str] = base
     if supervise:
         inner = ["sh", "-c", _HOST_SUPERVISOR_SCRIPT, "sh", *base]
-    argv: list[str] = [*_FLATPAK_SPAWN, "--watch-bus"]
-    if cwd is not None:
-        argv.append(f"--directory={cwd}")
+    argv: list[str] = [*_FLATPAK_SPAWN, "--watch-bus", _host_directory_arg(cwd)]
     if env:
         for key, value in env.items():
             if _is_sandbox_only_env_var(key):

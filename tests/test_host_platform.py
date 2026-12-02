@@ -190,6 +190,37 @@ def test_host_command_flatpak_argv_shape(monkeypatch):
     assert argv[argv.index("--") + 1] == "wine"
 
 
+def test_host_command_flatpak_defaults_to_home_directory(monkeypatch, tmp_path):
+    """Without --directory the host portal gets the sandbox cwd (/app/lib/wlib)
+    and refuses to start the command (issue 87)."""
+    from core.host_platform import host_command
+
+    _simulate_flatpak(monkeypatch, enabled=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    for argv in (host_command(["bwrap", "--version"]), host_command(["x"], cwd="")):
+        assert argv[5:7] == ["--watch-bus", f"--directory={tmp_path}"]
+
+
+@pytest.mark.parametrize("probe", ["which", "layout", "x11"])
+def test_host_probes_in_flatpak_pass_home_directory(monkeypatch, tmp_path, probe):
+    import core.host_platform as host_platform
+
+    _simulate_flatpak(monkeypatch, enabled=True)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    done = MagicMock(returncode=0, stdout="")
+    with patch("subprocess.run", return_value=done) as run:
+        if probe == "which":
+            _ = host_platform.host_which("bwrap")
+        elif probe == "layout":
+            _ = host_platform.host_system_layout()
+        else:
+            _ = host_platform.host_x11_sockets()
+    argv = run.call_args.args[0]
+    assert argv[3:6] == ["flatpak-spawn", "--host", f"--directory={tmp_path}"]
+
+
 def test_host_command_forwards_env_diff_only(monkeypatch):
     from core.host_platform import host_command
 
@@ -291,16 +322,17 @@ def test_host_which_inside_flatpak_hit_and_miss(monkeypatch):
     hit = MagicMock(returncode=0, stdout="/usr/bin/wine\n")
     with patch("subprocess.run", return_value=hit) as run:
         assert host_platform.host_which("wine") == "/usr/bin/wine"
-        assert run.call_args.args[0][:6] == [
+        argv = run.call_args.args[0]
+        assert argv[:8] == [
             "env",
             "-u",
             "LD_LIBRARY_PATH",
             "flatpak-spawn",
             "--host",
+            f"--directory={os.path.expanduser('~')}",
             "sh",
+            "-lc",
         ]
-        argv = run.call_args.args[0]
-        assert argv[6] == "-lc"
         for folder in (
             "$HOME/.local/bin",
             "$HOME/.nix-profile/bin",
@@ -308,7 +340,7 @@ def test_host_which_inside_flatpak_hit_and_miss(monkeypatch):
             "/home/linuxbrew/.linuxbrew/bin",
             "/run/current-system/sw/bin",
         ):
-            assert folder in argv[7]
+            assert folder in argv[8]
         assert argv[-2:] == ["sh", "wine"]
         assert run.call_args.kwargs["timeout"] == 10
 
