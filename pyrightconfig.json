@@ -33,6 +33,8 @@
     "core/extension_server.py",
     "core/launcher.py",
     "core/scraper.py",
+    "core/unity_decensor.py",
+    "core/unity_decensor_scan.py",
     "main.py"
   ],
   "reportMissingTypeStubs": false

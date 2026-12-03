@@ -1,0 +1,16 @@
+{
+  "html_url": "https://github.com/trimmerpop/SW_Decensor/releases/tag/v0.7.4.2",
+  "tag_name": "v0.7.4.2",
+  "name": "SW_Decensor v0.7.4.2",
+  "prerelease": false,
+  "published_at": "2026-02-17T14:19:36Z",
+  "assets": [
+    {
+      "name": "SW_Decensor_v0.7.4.2.zip",
+      "size": 47527,
+      "digest": "sha256:cc4f33fac9e66ae22d604520f59497e946630469c55a48538164f0277da46b0b",
+      "browser_download_url": "https://github.com/trimmerpop/SW_Decensor/releases/download/v0.7.4.2/SW_Decensor_v0.7.4.2.zip",
+      "content_type": "application/x-zip-compressed"
+    }
+  ]
+}

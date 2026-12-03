@@ -63,6 +63,7 @@ if TYPE_CHECKING:
     from core.game_files import GameHooks, MoveJob, MoveOutcome
     from core.sources.service import SourceResolveService
     from core.storage_cleanup import CleanupContext
+    from core.unity_decensor_scan import ScanResult
     from core.web_video import Converter
     from core.downloads.manager import DownloadManager
     from core.downloads.queue import DownloadQueue
@@ -239,6 +240,9 @@ class ApiBase:
         self._bepinex_cache: dict[
             tuple[str, str], tuple[float, list[dict[str, object]], list[str]]
         ] = {}
+        # Unity decensor pre-scan results, per game, until the app closes or
+        # the user scans again (core.unity_decensor_scan.ScanResult).
+        self._decensor_scans: dict[int, ScanResult] = {}
         # Games with a save backup/import/restore in flight (one at a time per game).
         self._saves_busy: set[int] = set()
         # Subset of _saves_busy that writes into the saves folder (import/restore).

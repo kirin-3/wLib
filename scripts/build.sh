@@ -285,6 +285,7 @@ pyinstaller --noconfirm --onedir \
     --hidden-import "certifi" \
     --collect-all "cryptography" \
     --collect-all "libtorrent" \
+    --collect-submodules "lz4" \
     --hidden-import "PyQt6" \
     --hidden-import "webview.platforms.qt" \
     --exclude-module "gi" \

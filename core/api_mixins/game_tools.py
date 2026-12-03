@@ -7,10 +7,15 @@ import os
 import sys
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 from core.game_tools import CancelFn, ProgressFn, game_tool_folder
 from core.api_mixins.base import ApiBase
+
+if TYPE_CHECKING:
+    from core import unity_decensor
+    from core.unity_decensor_scan import ScanResult
+    from core.unity_tools import UnityGame
 
 
 class GameToolsMixin(ApiBase):
@@ -356,19 +361,93 @@ class GameToolsMixin(ApiBase):
             "recommended": unity_tools.recommended_build(cached[1], unity.backend),
         }
 
-    def install_bepinex(
-        self, game_id: object = None, options: object = None
+    def _install_bepinex_build(
+        self,
+        game_id: object,
+        folder: str,
+        exe_path: str,
+        build_id: str | None,
+        progress: ProgressFn,
+        cancelled: CancelFn,
     ) -> dict[str, object]:
+        """Install a BepInEx build inside a tool run that the caller holds.
+
+        `build_id` None takes the build wLib preselects for this game.
+        """
         from core import unity_tools
         from core.game_tools import GameToolError
         from core.host_platform import get_data_dir
 
+        unity = unity_tools.detect_unity(folder, exe_path)
+        if unity is None or unity.platform != "windows":
+            raise GameToolError("BepInEx is not supported for Linux-native Unity games")
+        if not unity.arch or not unity.backend:
+            raise GameToolError("Unity backend and architecture must be known")
+        versions = self.list_bepinex_versions(game_id)
+        builds_value = versions.get("builds")
+        if not isinstance(builds_value, list):
+            raise GameToolError(str(versions.get("error") or "No builds available"))
+        builds = cast(list[dict[str, object]], builds_value)
+        if build_id is None:
+            build = unity_tools.recommended_build(builds, unity.backend)
+        else:
+            build = next((b for b in builds if b.get("id") == build_id), None)
+        if (
+            build is None
+            or build.get("backend") != unity.backend
+            or (unity.backend == "il2cpp" and build.get("major") != 6)
+        ):
+            raise GameToolError(
+                "The selected BepInEx build is unavailable or incompatible"
+            )
+        cache = os.path.join(get_data_dir(), "bepinex-cache")
+        archive = unity_tools.download_cached(
+            str(build["url"]),
+            str(build["file_name"]),
+            cache,
+            str(build["sha256"]),
+            progress,
+            cancelled,
+        )
+        if archive is None:
+            raise GameToolError("BepInEx download is unavailable")
+        libs = None
+        warning = ""
+        if unity.backend == "il2cpp":
+            if unity.version:
+                try:
+                    libs = unity_tools.download_cached(
+                        f"https://unity.bepinex.dev/libraries/{unity.version}.zip",
+                        f"unity-libs-{unity.version}.zip",
+                        cache,
+                        progress=progress,
+                        cancelled=cancelled,
+                        label="Downloading Unity base libraries ...",
+                    )
+                except (OSError, GameToolError):
+                    if cancelled():
+                        raise GameToolError("Download cancelled") from None
+                if libs is None:
+                    warning = (
+                        "Unity base libraries unavailable; first launch needs internet."
+                    )
+            else:
+                warning = "Unity version unknown; first launch needs internet."
+        result = unity_tools.install_build(
+            folder, str(archive), str(libs) if libs else None, progress, cancelled
+        )
+        result["warning"] = warning
+        return result
+
+    def install_bepinex(
+        self, game_id: object = None, options: object = None
+    ) -> dict[str, object]:
         if not isinstance(options, dict):
             return {"success": False, "error": "A build ID is required"}
         options_map = cast(dict[str, object], options)
-        if not isinstance(options_map.get("build_id"), str):
+        build_id = options_map.get("build_id")
+        if not isinstance(build_id, str):
             return {"success": False, "error": "A build ID is required"}
-        build_id = options_map["build_id"]
         game = self._tool_game(game_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
@@ -376,63 +455,9 @@ class GameToolsMixin(ApiBase):
         def body(
             folder: str, progress: ProgressFn, cancelled: CancelFn
         ) -> dict[str, object]:
-            unity = unity_tools.detect_unity(folder, game[2])
-            if unity is None or unity.platform != "windows":
-                raise GameToolError(
-                    "BepInEx is not supported for Linux-native Unity games"
-                )
-            if not unity.arch or not unity.backend:
-                raise GameToolError("Unity backend and architecture must be known")
-            versions = self.list_bepinex_versions(game_id)
-            builds_value = versions.get("builds")
-            if not isinstance(builds_value, list):
-                raise GameToolError(str(versions.get("error") or "No builds available"))
-            builds = cast(list[dict[str, object]], builds_value)
-            build = next((b for b in builds if b.get("id") == build_id), None)
-            if (
-                build is None
-                or build.get("backend") != unity.backend
-                or (unity.backend == "il2cpp" and build.get("major") != 6)
-            ):
-                raise GameToolError(
-                    "The selected BepInEx build is unavailable or incompatible"
-                )
-            cache = os.path.join(get_data_dir(), "bepinex-cache")
-            archive = unity_tools.download_cached(
-                str(build["url"]),
-                str(build["file_name"]),
-                cache,
-                str(build["sha256"]),
-                progress,
-                cancelled,
+            return self._install_bepinex_build(
+                game_id, folder, game[2], build_id, progress, cancelled
             )
-            if archive is None:
-                raise GameToolError("BepInEx download is unavailable")
-            libs = None
-            warning = ""
-            if unity.backend == "il2cpp":
-                if unity.version:
-                    try:
-                        libs = unity_tools.download_cached(
-                            f"https://unity.bepinex.dev/libraries/{unity.version}.zip",
-                            f"unity-libs-{unity.version}.zip",
-                            cache,
-                            progress=progress,
-                            cancelled=cancelled,
-                            label="Downloading Unity base libraries ...",
-                        )
-                    except (OSError, GameToolError):
-                        if cancelled():
-                            raise GameToolError("Download cancelled") from None
-                    if libs is None:
-                        warning = "Unity base libraries unavailable; first launch needs internet."
-                else:
-                    warning = "Unity version unknown; first launch needs internet."
-            result = unity_tools.install_build(
-                folder, str(archive), str(libs) if libs else None, progress, cancelled
-            )
-            result["warning"] = warning
-            return result
 
         return self._run_game_tool(game_id, "unity", "bepinex_install", body)
 
@@ -484,6 +509,337 @@ class GameToolsMixin(ApiBase):
             return unity_tools.restore(folder)
 
         return self._run_game_tool(game_id, "unity", "bepinex_restore", body)
+
+    # ── Unity decensor (best effort) ──
+
+    @staticmethod
+    def _decensor_unity(folder: str, exe_path: str) -> UnityGame:
+        from core import unity_tools
+        from core.game_tools import GameToolError
+
+        unity = unity_tools.detect_unity(folder, exe_path)
+        if unity is None or unity.platform != "windows":
+            raise GameToolError(
+                "Decensor packs are not supported for Linux-native Unity games"
+            )
+        if not unity.backend:
+            raise GameToolError("The Unity backend must be known")
+        return unity
+
+    def _decensor_scan(self, game_id: int) -> ScanResult | None:
+        with self._tool_lock:
+            return self._decensor_scans.get(game_id)
+
+    def _decensor_other(
+        self, game_id: int, pack: str, target: str
+    ) -> unity_decensor.OtherPack | None:
+        """The pack "Didn't work" moves to after the last option of `pack`."""
+        from core import unity_decensor
+
+        other = next(p for p in unity_decensor.PACK_ORDER if p != pack)
+        build = unity_decensor.CATALOG.get((other, target))
+        if build is None:
+            return None
+        start = (
+            unity_decensor.uud_start(self._decensor_scan(game_id), target)
+            if other == "uud"
+            else 0
+        )
+        return unity_decensor.OtherPack(other, start, len(build.options))
+
+    def _decensor_download(
+        self, pack: str, target: str, progress: ProgressFn, cancelled: CancelFn
+    ) -> tuple[str, str]:
+        """(zip path, version) of a pack's release file for `target`."""
+        from core import unity_decensor, unity_tools
+        from core.game_tools import GameToolError
+        from core.host_platform import get_data_dir
+
+        build = unity_decensor.CATALOG.get((pack, target))
+        name = unity_decensor.PACKS[pack].name
+        if build is None:
+            raise GameToolError(f"{name} is not available for this BepInEx build")
+        release, error = unity_decensor.get_release(pack)
+        if release is None:
+            raise GameToolError(error or f"The {name} release could not be loaded")
+        asset = unity_decensor.find_asset(release, build)
+        if asset is None:
+            raise GameToolError(
+                f"The {name} release has no file for this BepInEx build"
+            )
+        archive = unity_tools.download_cached(
+            asset.url,
+            asset.name,
+            os.path.join(get_data_dir(), "bepinex-cache"),
+            asset.sha256,
+            progress,
+            cancelled,
+            label=f"Downloading {name} …",
+        )
+        if archive is None:
+            raise GameToolError(f"The {name} download is unavailable")
+        return str(archive), release.version
+
+    def _decensor_install(
+        self,
+        game_id: int,
+        folder: str,
+        exe_path: str,
+        pack: str,
+        start: int | None,
+        tried: list[tuple[str, int]] | None,
+        progress: ProgressFn,
+        cancelled: CancelFn,
+    ) -> dict[str, object]:
+        """Download a pack, install BepInEx first when needed, then the pack."""
+        from core import unity_decensor, unity_tools
+        from core.game_tools import GameToolError
+
+        unity = self._decensor_unity(folder, exe_path)
+        target = unity_decensor.select_target(
+            unity.backend, unity_tools.detect_installed(folder)
+        )
+        if target is None:
+            raise GameToolError("The Unity backend must be known")
+        # The download comes first: a failed or mismatched download changes
+        # nothing in the game folder.
+        archive, version = self._decensor_download(pack, target.id, progress, cancelled)
+        warning = ""
+        if target.needs_bepinex:
+            result = self._install_bepinex_build(
+                game_id, folder, exe_path, None, progress, cancelled
+            )
+            warning = str(result.get("warning") or "")
+            installed = unity_tools.detect_installed(folder)
+            after = unity_decensor.select_target(unity.backend, installed)
+            if after is None or after.needs_bepinex:
+                raise GameToolError("BepInEx was not installed completely")
+            if after.id != target.id:
+                target = after
+                archive, version = self._decensor_download(
+                    pack, target.id, progress, cancelled
+                )
+        if start is None:
+            start = (
+                unity_decensor.uud_start(self._decensor_scan(game_id), target.id)
+                if pack == "uud"
+                else 0
+            )
+        result = unity_decensor.install_pack(
+            folder, pack, target.id, archive, version, start, tried, cancelled
+        )
+        return {**result, "warning": warning}
+
+    def scan_unity_decensor(self, game_id: object = None) -> dict[str, object]:
+        """Read-only pre-scan of the game files; the result is kept in memory."""
+        from core import unity_decensor_scan
+        from core.game_tools import GameToolError
+
+        game = self._tool_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+        coerced_id = game[0]
+
+        def body(
+            folder: str, progress: ProgressFn, cancelled: CancelFn
+        ) -> dict[str, object]:
+            unity = self._decensor_unity(folder, game[2])
+            if not unity.data_folder:
+                raise GameToolError("The game's data folder was not found")
+            result = unity_decensor_scan.scan(unity.data_folder, progress, cancelled)
+            with self._tool_lock:
+                if result.cancelled:
+                    _ = self._decensor_scans.pop(coerced_id, None)
+                else:
+                    self._decensor_scans[coerced_id] = result
+            return {"scan": result.to_dict(), "cancelled": result.cancelled}
+
+        return self._run_game_tool(game_id, "unity", "decensor_scan", body)
+
+    def get_unity_decensor_state(self, game_id: object = None) -> dict[str, object]:
+        """Scan result, packs, recommendation, installed pack and log summary."""
+        from core import unity_decensor, unity_tools
+        from core.game_tools import ENGINE_UNITY, detect_engine
+
+        game = self._tool_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+        coerced_id, folder, exe_path = game
+        if detect_engine(folder, exe_path) != ENGINE_UNITY:
+            return {"success": False, "error": "This game is not a Unity game"}
+        try:
+            unity = unity_tools.detect_unity(folder, exe_path)
+            if unity is None or unity.platform != "windows":
+                return {"success": True, "supported": False}
+            installed = unity_tools.detect_installed(folder)
+            target = unity_decensor.select_target(unity.backend, installed)
+            releases = (
+                {p: unity_decensor.get_release(p) for p in unity_decensor.PACK_ORDER}
+                if target is not None
+                else {}
+            )
+            packs = unity_decensor.pack_rows(target, releases)
+            scan = self._decensor_scan(coerced_id)
+            recommendation = (
+                unity_decensor.recommend(scan, unity.backend, installed)
+                if scan is not None
+                else None
+            )
+            available = [str(row["id"]) for row in packs if row["available"]]
+            most_likely = ""
+            if recommendation is not None and available:
+                wanted = str(recommendation["pack"])
+                most_likely = wanted if wanted in available else available[0]
+            for row in packs:
+                row["most_likely"] = row["id"] == most_likely
+            manifest = unity_decensor.read_manifest(folder)
+            installed_state: dict[str, object] | None = None
+            if manifest is not None:
+                other = (
+                    self._decensor_other(coerced_id, manifest.pack, target.id)
+                    if target is not None
+                    else None
+                )
+                try:
+                    _ = unity_decensor.plan_next(manifest, other)
+                    exhausted = False
+                except unity_decensor.DecensorExhausted:
+                    exhausted = True
+                installed_state = {
+                    "pack": manifest.pack,
+                    "name": unity_decensor.PACKS[manifest.pack].name,
+                    "version": manifest.version,
+                    "target": manifest.target,
+                    "target_matches": target is not None
+                    and manifest.target == target.id,
+                    "option": manifest.option,
+                    "options": len(manifest.options),
+                    "option_plugins": unity_decensor.option_labels(manifest),
+                    "tried": len(manifest.tried),
+                    "exhausted": exhausted,
+                    "log": unity_decensor.log_summary(folder, manifest),
+                }
+            return {
+                "success": True,
+                "supported": True,
+                "backend": unity.backend,
+                "target": target.id if target else "",
+                "target_label": unity_decensor.TARGET_LABELS.get(target.id, "")
+                if target
+                else "",
+                "needs_bepinex": bool(target and target.needs_bepinex),
+                "scan": scan.to_dict() if scan is not None else None,
+                "low_chance": scan is not None and unity_decensor.low_chance(scan),
+                "packs": packs,
+                "recommendation": recommendation,
+                "installed": installed_state,
+            }
+        except OSError as exc:
+            return {"success": False, "error": str(exc)}
+
+    def install_unity_decensor(
+        self, game_id: object = None, options: object = None
+    ) -> dict[str, object]:
+        from core import unity_decensor
+
+        if not isinstance(options, dict):
+            return {"success": False, "error": "A pack is required"}
+        pack = cast(dict[str, object], options).get("pack")
+        if not isinstance(pack, str) or pack not in unity_decensor.PACKS:
+            return {"success": False, "error": "Unknown decensor pack"}
+        game = self._tool_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+        coerced_id = game[0]
+
+        def body(
+            folder: str, progress: ProgressFn, cancelled: CancelFn
+        ) -> dict[str, object]:
+            result = self._decensor_install(
+                coerced_id, folder, game[2], pack, None, None, progress, cancelled
+            )
+            name = unity_decensor.PACKS[pack].name
+            return {
+                **result,
+                "message": f"{name} is installed. Start the game to try it.",
+            }
+
+        return self._run_game_tool(game_id, "unity", "decensor_install", body)
+
+    def next_unity_decensor_option(self, game_id: object = None) -> dict[str, object]:
+        """ "Didn't work": turn on the next option, or move to the other pack."""
+        from core import unity_decensor, unity_tools
+        from core.game_tools import GameToolError
+
+        game = self._tool_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+        coerced_id = game[0]
+        exhausted = False
+
+        def body(
+            folder: str, progress: ProgressFn, cancelled: CancelFn
+        ) -> dict[str, object]:
+            nonlocal exhausted
+            unity = self._decensor_unity(folder, game[2])
+            manifest = unity_decensor.read_manifest(folder)
+            if manifest is None:
+                raise GameToolError("No decensor pack is installed")
+            target = unity_decensor.select_target(
+                unity.backend, unity_tools.detect_installed(folder)
+            )
+            other = (
+                self._decensor_other(coerced_id, manifest.pack, target.id)
+                if target is not None
+                else None
+            )
+            try:
+                kind, pack, index = unity_decensor.plan_next(manifest, other)
+            except unity_decensor.DecensorExhausted:
+                exhausted = True
+                raise GameToolError(
+                    "No options are left. Every option of both packs was tried."
+                ) from None
+            if kind == "switch":
+                updated = unity_decensor.set_option(folder, index)
+                return {
+                    "pack": pack,
+                    "option": index,
+                    "message": f"Option {index + 1} of {len(updated.options)} is on.",
+                }
+            result = self._decensor_install(
+                coerced_id,
+                folder,
+                game[2],
+                pack,
+                index,
+                manifest.tried,
+                progress,
+                cancelled,
+            )
+            name = unity_decensor.PACKS[pack].name
+            return {**result, "message": f"Moved to {name}, option {index + 1}."}
+
+        result = self._run_game_tool(game_id, "unity", "decensor_next", body)
+        if exhausted:
+            result["error_code"] = "decensor_exhausted"
+        return result
+
+    def remove_unity_decensor(self, game_id: object = None) -> dict[str, object]:
+        from core import unity_decensor
+
+        game = self._tool_game(game_id)
+        if game is None:
+            return {"success": False, "error": "Game not found"}
+
+        def body(
+            folder: str, _progress: ProgressFn, _cancelled: CancelFn
+        ) -> dict[str, object]:
+            _ = self._decensor_unity(folder, game[2])
+            result = unity_decensor.remove(folder)
+            return {**result, "message": "The decensor pack is removed."}
+
+        return self._run_game_tool(game_id, "unity", "decensor_remove", body)
 
     def set_renpy_console(
         self, game_id: object = None, enabled: object = None, developer: object = False

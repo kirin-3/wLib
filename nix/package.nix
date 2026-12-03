@@ -72,6 +72,7 @@ let
     ps.certifi
     ps.cryptography
     ps.libtorrent-rasterbar # imported only by the --torrent-helper process
+    ps.lz4 # LZ4 packed Unity bundles in the decensor pre-scan
   ]);
 
   # Suffixed so tools the user installed (their own Wine flavour, say) win.

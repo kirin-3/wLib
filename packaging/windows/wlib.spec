@@ -29,6 +29,8 @@ hiddenimports += crypto_imports
 torrent_datas, torrent_binaries, torrent_imports = collect_all("libtorrent")
 datas += torrent_datas
 hiddenimports += torrent_imports
+# The Unity decensor pre-scan reads LZ4 packed bundles with lz4.block.
+hiddenimports += collect_submodules("lz4")
 hiddenimports += [
     "PyQt6.QtCore",
     "PyQt6.QtGui",

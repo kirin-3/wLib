@@ -1694,6 +1694,72 @@ export interface UnityToolsState { build: UnityBuild; platform: "windows" | "lin
 export interface BepInExBuild { id: string; major: number; backend: "mono" | "il2cpp"; channel: "stable" | "pre" | "be"; date: string }
 export interface BepInExVersions extends ApiBasicResponse { builds?: BepInExBuild[]; recommended?: BepInExBuild | null; warnings?: string[] }
 
+export type DecensorPackId = "sw" | "uud";
+export type DecensorTarget = "be5-mono" | "be6-mono" | "be6-il2cpp" | "be6-il2cpp-pre1";
+export interface DecensorScan {
+  asset_names: string[];
+  code_names: string[];
+  uud_keyword: boolean;
+  live2d: boolean;
+  unreadable_bundles: number;
+  files_read: number;
+  bytes_read: number;
+  cancelled: boolean;
+}
+export type DecensorReasonCode =
+  | "il2cpp"
+  | "bepinex6_mono"
+  | "live2d"
+  | "romaji"
+  | "uud_log"
+  | "wider_search"
+  | "name"
+  | "code_name";
+export interface DecensorReason { code: DecensorReasonCode; detail: string }
+export interface DecensorRecommendation { pack: DecensorPackId; reasons: DecensorReason[]; uud_start: number }
+export type DecensorPackReasonCode = "" | "unknown_build" | "needs_bepinex5" | "release_unavailable" | "asset_missing";
+export interface DecensorPack {
+  id: DecensorPackId;
+  name: string;
+  author: string;
+  license: string;
+  repo_url: string;
+  version: string;
+  release_url: string;
+  available: boolean;
+  reason_code: DecensorPackReasonCode;
+  reason: string;
+  options: number;
+  most_likely: boolean;
+}
+export interface DecensorLogSummary { state: "not_played" | "loaded" | "not_loaded"; changed: number | null; errors: string[] }
+export interface DecensorInstalled {
+  pack: DecensorPackId;
+  name: string;
+  version: string;
+  target: DecensorTarget;
+  target_matches: boolean;
+  option: number;
+  options: number;
+  option_plugins: string[];
+  tried: number;
+  exhausted: boolean;
+  log: DecensorLogSummary;
+}
+export interface UnityDecensorState extends ApiBasicResponse {
+  supported?: boolean;
+  backend?: "mono" | "il2cpp";
+  target?: DecensorTarget | "";
+  target_label?: string;
+  needs_bepinex?: boolean;
+  scan?: DecensorScan | null;
+  low_chance?: boolean;
+  packs?: DecensorPack[];
+  recommendation?: DecensorRecommendation | null;
+  installed?: DecensorInstalled | null;
+}
+export interface DecensorScanResult extends ApiBasicResponse { scan?: DecensorScan; cancelled?: boolean }
+
 export type RpgmPluginEngine = "mv" | "mz" | "unknown";
 export type RpgmPluginIssueCode =
   | "missing_file"
@@ -2657,6 +2723,21 @@ class ApiService {
   }
   async restoreBepinex(gameId: number): Promise<GameToolResult> {
     return this.invoke<GameToolResult>("restore_bepinex", gameId);
+  }
+  async getUnityDecensorState(gameId: number): Promise<UnityDecensorState> {
+    return this.invoke<UnityDecensorState>("get_unity_decensor_state", gameId);
+  }
+  async scanUnityDecensor(gameId: number): Promise<DecensorScanResult> {
+    return this.invoke<DecensorScanResult>("scan_unity_decensor", gameId);
+  }
+  async installUnityDecensor(gameId: number, pack: DecensorPackId): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("install_unity_decensor", gameId, { pack });
+  }
+  async nextUnityDecensorOption(gameId: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("next_unity_decensor_option", gameId);
+  }
+  async removeUnityDecensor(gameId: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("remove_unity_decensor", gameId);
   }
 
   async setRenpyConsole(gameId: number, enabled: boolean, developer: boolean): Promise<GameToolResult> {

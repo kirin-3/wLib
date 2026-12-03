@@ -2,15 +2,18 @@
 <script setup lang="ts">
 import { confirmAction } from "../utils/confirm";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { useEventListener } from "../composables/useEventListener";
 import { IconLoader2 } from "@tabler/icons-vue";
 import {
   api,
   type BepInExBuild,
+  type DecensorPackId,
   type GameToolEngine,
   type GameToolStatus,
   type GameToolsResponse,
   type RenpyExtractMode,
   type RpgmSaveSlot,
+  type UnityDecensorState,
 } from "../services/api";
 import {
   consoleHint,
@@ -28,6 +31,19 @@ import {
   toolProgressPercent,
 } from "../utils/gameTools";
 import { unityActions, unityWarnings, switchWarning } from "../utils/unityTools";
+import {
+  decensorButtons,
+  decensorProgress,
+  isDecensorAction,
+  logText,
+  optionLabel,
+  packRowState,
+  reasonLines,
+  scanNotes,
+  scanSummary,
+  takeAutoScan,
+  type DecensorAction,
+} from "../utils/unityDecensor";
 import { formatLabel } from "../utils/rpgmSaveEditor";
 import { notify, notifyError } from "../utils/toast";
 import RpgmSaveEditor from "./modals/RpgmSaveEditor.vue";
@@ -40,7 +56,7 @@ const props = defineProps<{
   active: boolean;
 }>();
 
-type BusyAction = "" | "console" | "extract" | "decrypt" | "switch" | "urm" | "bepinex_install" | "bepinex_uninstall" | "bepinex_restore" | "plugins";
+type BusyAction = "" | "console" | "extract" | "decrypt" | "switch" | "urm" | "bepinex_install" | "bepinex_uninstall" | "bepinex_restore" | "plugins" | DecensorAction;
 
 const POLL_MS = 500;
 
@@ -68,6 +84,14 @@ const saveSlotsError = ref("");
 const editorFile = ref("");
 const editorOpen = ref(false);
 let saveSlotsToken = 0;
+const decensor = ref<UnityDecensorState | null>(null);
+const decensorLoading = ref(false);
+// Failed decensor actions show in the card, next to the buttons.
+const decensorError = ref("");
+const decensorNotice = ref("");
+// Set when "Didn't work" answered that no option is left.
+const decensorNoneLeft = ref(false);
+let decensorRequest = 0;
 
 // True when polling belongs to a run that was already going before the tab loaded.
 const resumedRun = ref(false);
@@ -102,6 +126,7 @@ const startPolling = (gameId: number, watchCompletion = false) => {
       busy.value = "";
       lastResult.value = "The tool run finished.";
       await load(gameId, true);
+      if (decensor.value) await loadDecensor(gameId);
     } catch {
       // the run's own response reports failures
     }
@@ -187,6 +212,12 @@ watch(
       saveSlotsError.value = "";
       editorOpen.value = false;
       editorFile.value = "";
+      decensorRequest++;
+      decensor.value = null;
+      decensorLoading.value = false;
+      decensorError.value = "";
+      decensorNotice.value = "";
+      decensorNoneLeft.value = false;
       loadedFor = null;
     }
     if (active && loadedFor !== gameId) {
@@ -294,6 +325,135 @@ const restoreBepinex = async () => {
   const result = await run("bepinex_restore", (id) => api.restoreBepinex(id));
   if (result) await load(props.gameId, true);
 };
+
+const loadDecensor = async (gameId: number): Promise<UnityDecensorState | null> => {
+  const request = ++decensorRequest;
+  decensorLoading.value = true;
+  try {
+    const result = await api.getUnityDecensorState(gameId);
+    if (request !== decensorRequest || props.gameId !== gameId) return null;
+    if (result.success === false) {
+      decensorError.value = result.error || "Could not load the decensor state";
+      return null;
+    }
+    decensor.value = result;
+    return result;
+  } catch (error) {
+    if (request === decensorRequest && props.gameId === gameId) decensorError.value = String(error);
+    return null;
+  } finally {
+    if (request === decensorRequest) decensorLoading.value = false;
+  }
+};
+
+// Runs one decensor action. It locks the whole tab like the other tools, but
+// shows its progress and errors in the Decensor card.
+const runDecensor = async <T extends { success?: boolean; error?: string; error_code?: string; message?: string }>(
+  action: DecensorAction,
+  call: (gameId: number) => Promise<T>,
+): Promise<T | null> => {
+  if (busy.value) return null;
+  const gameId = props.gameId;
+  resumedRun.value = false;
+  busy.value = action;
+  decensorError.value = "";
+  decensorNotice.value = "";
+  decensorNoneLeft.value = false;
+  if (action !== "decensor_remove") startPolling(gameId);
+  let result: T | null = null;
+  try {
+    result = await call(gameId);
+    if (props.gameId !== gameId) return null;
+    if (result.success === false) decensorError.value = result.error || "The decensor action failed";
+    else if (result.message) decensorNotice.value = result.message;
+  } catch (error) {
+    if (props.gameId === gameId) decensorError.value = String(error);
+  } finally {
+    if (props.gameId === gameId) {
+      stopPolling();
+      progress.value = null;
+      cancelling.value = false;
+      busy.value = "";
+    }
+  }
+  if (props.gameId !== gameId) return null;
+  await loadDecensor(gameId);
+  return result;
+};
+
+const scanDecensor = async () => {
+  const result = await runDecensor("decensor_scan", (id) => api.scanUnityDecensor(id));
+  if (result?.success !== false && result?.cancelled) decensorNotice.value = "The scan was cancelled.";
+};
+
+const installDecensor = async (pack: DecensorPackId) => {
+  const result = await runDecensor("decensor_install", (id) => api.installUnityDecensor(id, pack));
+  // BepInEx may have been installed first.
+  if (result?.success) await load(props.gameId, true);
+};
+
+const nextDecensorOption = async () => {
+  const result = await runDecensor("decensor_next", (id) => api.nextUnityDecensorOption(id));
+  if (result?.error_code === "decensor_exhausted") {
+    decensorError.value = "";
+    decensorNoneLeft.value = true;
+  }
+  else if (result?.success) await load(props.gameId, true);
+};
+
+const removeDecensor = async () => {
+  const confirmed = await confirmAction({
+    title: "Remove decensor",
+    message: "Remove the decensor files that wLib installed? BepInEx, other plugins and their settings stay.",
+    confirmLabel: "Remove",
+  });
+  if (!confirmed) return;
+  await runDecensor("decensor_remove", (id) => api.removeUnityDecensor(id));
+};
+
+const openPackPage = async (url: string) => {
+  try {
+    const result = await api.openInBrowser(url);
+    if (result.success === false) window.open(url, "_blank", "noopener");
+  } catch {
+    window.open(url, "_blank", "noopener");
+  }
+};
+
+const decensorRunning = computed(() => isDecensorAction(busy.value));
+const decensorState = computed(() => decensorButtons(decensor.value, isBusy.value, decensorNoneLeft.value));
+const decensorInstalled = computed(() => decensor.value?.installed ?? null);
+const decensorLog = computed(() => (decensorInstalled.value ? logText(decensorInstalled.value) : null));
+const decensorProgressText = computed(() =>
+  decensorProgress(busy.value, progress.value?.done ?? 0, progress.value?.total ?? 0, progress.value?.current ?? ""),
+);
+const decensorPercent = computed(() =>
+  busy.value === "decensor_scan" || (progress.value?.current ?? "").startsWith("Downloading") ? toolProgressPercent(progressInput.value) : 0,
+);
+const repoLabel = (url: string): string => url.replace(/^https:\/\/github\.com\//, "");
+
+// The log summary changes after the game runs: read it again when the game
+// exits and when the tab shows again.
+useEventListener(window, "wlib-playtime-tick", (event: Event) => {
+  const detail = (event as CustomEvent<{ gameId?: number; isFinal?: boolean }>).detail;
+  if (detail?.isFinal && detail.gameId === props.gameId && decensor.value && !isBusy.value) void loadDecensor(props.gameId);
+});
+watch(
+  () => props.active,
+  (active, wasActive) => {
+    if (active && !wasActive && decensor.value && loadedFor === props.gameId && !isBusy.value) void loadDecensor(props.gameId);
+  },
+);
+
+// Load the card once a Windows Unity game is shown, and scan on its own the
+// first time in this app session.
+watch(unity, async (state) => {
+  if (!state || state.platform !== "windows") return;
+  const gameId = props.gameId;
+  const result = await loadDecensor(gameId);
+  if (!result?.supported || result.scan || busy.value || props.gameId !== gameId) return;
+  if (takeAutoScan(gameId)) await scanDecensor();
+});
 const consoleOn = computed(() => (renpy.value?.console ?? "off") !== "off");
 const longRun = computed(() => busy.value === "extract" || busy.value === "decrypt" || busy.value === "bepinex_install");
 
@@ -797,6 +957,117 @@ const useExtractedChecked = computed({
           <div class="flex gap-2"><button type="button" class="tools-btn disabled:opacity-50" :disabled="!unityState?.uninstall.enabled" @click="uninstallBepinex">Uninstall</button><button type="button" class="tools-btn disabled:opacity-50" :disabled="!unityState?.restore.enabled" @click="restoreBepinex">Restore</button></div>
         </template>
       </section>
+
+      <section v-if="unity.platform === 'windows'" class="tools-card space-y-3" aria-labelledby="tools-decensor-title" data-decensor-card>
+        <h3 id="tools-decensor-title" class="text-sm font-medium" style="color: var(--text-primary)">Decensor (best effort)</h3>
+        <p class="text-xs" style="color: var(--text-muted)">
+          Removes a mosaic that the game makes with shaders, materials or objects while it runs. A mosaic drawn into the images cannot be removed. The game files are not changed.
+        </p>
+
+        <div v-if="decensorRunning" class="space-y-2" role="status" data-decensor-progress>
+          <div class="flex items-center justify-between gap-3">
+            <p class="text-xs flex items-center gap-2 min-w-0" style="color: var(--text-secondary)">
+              <IconLoader2 class="ui-action-icon animate-spin shrink-0" />
+              <span class="truncate">{{ decensorProgressText }}</span>
+            </p>
+            <button v-if="busy !== 'decensor_remove'" type="button" class="tools-btn disabled:opacity-50" :disabled="cancelling" @click="cancel">
+              {{ cancelling ? "Cancelling…" : "Cancel" }}
+            </button>
+          </div>
+          <div class="tools-bar" role="progressbar" aria-label="Decensor progress" aria-valuemin="0" aria-valuemax="100" :aria-valuenow="decensorPercent">
+            <div class="tools-bar-fill" :style="{ width: decensorPercent + '%' }"></div>
+          </div>
+        </div>
+        <p v-else-if="decensorLoading && !decensor" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
+          <IconLoader2 class="ui-action-icon animate-spin" />
+          Loading the decensor packs…
+        </p>
+
+        <template v-if="decensor?.supported">
+          <div class="flex items-center gap-3 flex-wrap">
+            <p class="text-xs flex-1 min-w-0" style="color: var(--text-secondary)" data-decensor-scan>
+              {{ decensor.scan ? scanSummary(decensor.scan) : decensorRunning ? "" : "The game files are not scanned yet." }}
+            </p>
+            <button type="button" class="tools-btn disabled:opacity-50" :disabled="!decensorState.scan" @click="scanDecensor">
+              {{ decensor.scan ? "Scan again" : "Scan" }}
+            </button>
+          </div>
+          <p v-for="note in scanNotes(decensor.scan, decensor.low_chance ?? false)" :key="note" class="text-xs" style="color: var(--warning-text)" data-decensor-note>{{ note }}</p>
+
+          <ul class="space-y-2" aria-label="Decensor packs">
+            <li
+              v-for="pack in decensor.packs ?? []"
+              :key="pack.id"
+              class="decensor-pack space-y-1"
+              :data-decensor-pack="pack.id"
+            >
+              <div class="flex items-center gap-2 flex-wrap">
+                <span class="text-sm font-medium" style="color: var(--text-primary)">{{ pack.name }}</span>
+                <span v-if="pack.version" class="text-xs" style="color: var(--text-muted)">v{{ pack.version }}</span>
+                <span v-if="pack.most_likely" class="decensor-badge" data-decensor-badge>Most likely</span>
+                <span v-if="packRowState(pack, decensorInstalled, isBusy).installed" class="decensor-badge decensor-badge-installed">Installed</span>
+              </div>
+              <p class="text-xs" style="color: var(--text-muted)">
+                By {{ pack.author }}<template v-if="pack.license"> · {{ pack.license }}</template> ·
+                <button type="button" class="decensor-link" :aria-label="`${pack.name} on GitHub. Opens in your browser.`" @click="openPackPage(pack.repo_url)">{{ repoLabel(pack.repo_url) }}</button>
+              </p>
+              <ul v-if="reasonLines(decensor, pack.id).length" class="decensor-reasons text-xs" style="color: var(--text-secondary)" aria-label="Why this pack">
+                <li v-for="(line, index) in reasonLines(decensor, pack.id)" :key="index">
+                  {{ line.name ? `${line.text} ` : line.text }}<code v-if="line.name">{{ line.name }}</code>
+                </li>
+              </ul>
+              <button
+                v-if="pack.available"
+                type="button"
+                class="tools-btn disabled:opacity-50"
+                :disabled="!packRowState(pack, decensorInstalled, isBusy).canInstall"
+                :data-controller-primary="pack.most_likely && !decensorInstalled && !isBusy ? '' : undefined"
+                @click="installDecensor(pack.id)"
+              >
+                {{ packRowState(pack, decensorInstalled, isBusy).installLabel }}
+              </button>
+              <p v-else class="text-xs" style="color: var(--warning-text)" data-decensor-unavailable>{{ packRowState(pack, decensorInstalled, isBusy).unavailable }}</p>
+            </li>
+          </ul>
+
+          <div v-if="decensorInstalled" class="space-y-2" data-decensor-installed>
+            <p class="text-xs" style="color: var(--text-secondary)">
+              {{ decensorInstalled.name }} is installed. {{ optionLabel(decensorInstalled) }}.
+            </p>
+            <p v-if="!decensorInstalled.target_matches" class="text-xs" style="color: var(--warning-text)">
+              The pack was installed for another BepInEx build. Install it again.
+            </p>
+            <p
+              v-for="line in decensorLog?.lines ?? []"
+              :key="line"
+              class="text-xs"
+              :style="{ color: decensorLog?.tone === 'warning' ? 'var(--warning-text)' : decensorLog?.tone === 'success' ? 'var(--success-text)' : 'var(--text-muted)' }"
+              data-decensor-log
+            >{{ line }}</p>
+            <p v-if="decensorNoneLeft" class="text-xs" style="color: var(--warning-text)" data-decensor-exhausted>
+              No options are left. Every option of both packs was tried. You can remove the decensor.
+            </p>
+            <p v-else-if="decensorInstalled.exhausted" class="text-xs" style="color: var(--text-muted)" data-decensor-last>
+              This is the last option of both packs.
+            </p>
+            <div class="flex gap-2 flex-wrap">
+              <button
+                v-if="!decensorNoneLeft"
+                type="button"
+                class="tools-btn disabled:opacity-50"
+                :disabled="!decensorState.next"
+                :data-controller-primary="decensorState.next ? '' : undefined"
+                @click="nextDecensorOption"
+              >
+                Didn't work
+              </button>
+              <button type="button" class="tools-btn disabled:opacity-50" :disabled="!decensorState.remove" @click="removeDecensor">Remove decensor</button>
+            </div>
+          </div>
+        </template>
+        <p v-if="decensorNotice && !decensorRunning" role="status" class="text-xs" style="color: var(--text-secondary)">{{ decensorNotice }}</p>
+        <p v-if="decensorError" role="alert" class="text-xs" style="color: var(--danger-text)" data-decensor-error>{{ decensorError }}</p>
+      </section>
     </template>
 
     <p v-else-if="tools" class="text-xs" style="color: var(--text-muted)">No tools are available for this game.</p>
@@ -859,6 +1130,37 @@ const useExtractedChecked = computed({
   height: 100%;
   background: var(--brand);
   transition: width 0.2s ease;
+}
+
+.decensor-pack {
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+
+.decensor-badge {
+  font-size: 0.6875rem;
+  font-weight: 600;
+  padding: 0.0625rem 0.5rem;
+  border-radius: 9999px;
+  background: var(--brand);
+  color: var(--on-brand);
+}
+
+.decensor-badge-installed {
+  background: var(--bg-overlay);
+  color: var(--text-secondary);
+  border: 1px solid var(--border-hover);
+}
+
+.decensor-link {
+  color: var(--brand);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.decensor-reasons {
+  list-style: disc;
+  padding-left: 1.25rem;
 }
 
 code {

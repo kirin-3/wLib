@@ -1,0 +1,30 @@
+{
+  "html_url": "https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/tag/v1.7",
+  "tag_name": "v1.7",
+  "name": "UniversalUnityDemosaics v1.7",
+  "prerelease": false,
+  "published_at": "2025-06-23T18:58:37Z",
+  "assets": [
+    {
+      "name": "UniversalUnityDemosaics_BepInEx5_v1.7.zip",
+      "size": 47921,
+      "digest": "sha256:b1bf1c575659de330a75083dbd4297e54b362caf492abe38da53b43e86010d3d",
+      "browser_download_url": "https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/download/v1.7/UniversalUnityDemosaics_BepInEx5_v1.7.zip",
+      "content_type": "application/x-zip-compressed"
+    },
+    {
+      "name": "UniversalUnityDemosaics_BepInEx6_IL2CPP_net6_v1.7.zip",
+      "size": 18365,
+      "digest": "sha256:1b3d3ba2cdad12dbfc3a12b6cc041e1c0e0cd017e5675cb336558809d1a12b1e",
+      "browser_download_url": "https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/download/v1.7/UniversalUnityDemosaics_BepInEx6_IL2CPP_net6_v1.7.zip",
+      "content_type": "application/x-zip-compressed"
+    },
+    {
+      "name": "UniversalUnityDemosaics_BepInEx6_IL2CPP_pre1_v1.7.zip",
+      "size": 18289,
+      "digest": "sha256:c51abacae9090d78bdceff58f6c3b266f440dc6280d9c6a97fb732db4bbde677",
+      "browser_download_url": "https://github.com/ManlyMarco/UniversalUnityDemosaics/releases/download/v1.7/UniversalUnityDemosaics_BepInEx6_IL2CPP_pre1_v1.7.zip",
+      "content_type": "application/x-zip-compressed"
+    }
+  ]
+}

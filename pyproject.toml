@@ -22,6 +22,8 @@ dependencies = [
   "pyinstaller>=6.0.0",
   "certifi>=2024.0.0",
   "cryptography>=44.0.0",
+  # Reads LZ4 packed Unity bundles for the decensor pre-scan (lz4.block only).
+  "lz4>=4.0.0",
   "Pillow>=10.0.0; sys_platform == 'win32'",
 ]
 

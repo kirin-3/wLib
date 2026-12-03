@@ -308,6 +308,9 @@
   "get_umu_download_status": [],
   "get_umu_runtime_status": [],
   "get_umu_status": [],
+  "get_unity_decensor_state": [
+    "game_id"
+  ],
   "get_update_download_links": [
     "game_id",
     "site"
@@ -377,6 +380,10 @@
   "install_sandbox_tool": [
     "tool"
   ],
+  "install_unity_decensor": [
+    "game_id",
+    "options"
+  ],
   "is_cheat_engine_installed": [],
   "launch_companion_tool": [
     "game_id",
@@ -422,6 +429,9 @@
     "url"
   ],
   "maybe_auto_check": [],
+  "next_unity_decensor_option": [
+    "game_id"
+  ],
   "open_app_update_installer": [],
   "open_dev_tools": [],
   "open_extension_folder": [],
@@ -496,6 +506,9 @@
   "remove_game_attachment": [
     "game_id",
     "name"
+  ],
+  "remove_unity_decensor": [
+    "game_id"
   ],
   "rename_collection": [
     "old_name",
@@ -578,6 +591,9 @@
   ],
   "scan_games_folder": [
     "folder"
+  ],
+  "scan_unity_decensor": [
+    "game_id"
   ],
   "search_discover": [
     "params"

@@ -28,6 +28,7 @@ import {
   mockSetGameSourceIgnored,
 } from "./sources";
 import { MockStorage } from "./storage";
+import { MockUnityDecensor } from "./unityDecensor";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
 import {
   mockCancelAppUpdate,
@@ -123,6 +124,7 @@ export class MockBackend {
   _mockRgssUseExtracted = new Set<number>();
   _mockBepinex = new Map<number, BepInExInstalled>();
   _mockBepinexBackup = new Map<number, BepInExInstalled | null>();
+  _mockDecensor = new MockUnityDecensor();
   _mockArchiveStatus: ArchiveInstallStatus = { running: false, stage: "", done: 0, total: 0 };
   _mockGameFiles = new MockGameFiles((id) => this._mockRunningGames.has(id));
   _mockWebMedia = new MockWebMedia();
@@ -237,7 +239,7 @@ export class MockBackend {
       };
     }
     if (engine === "unity") return { success: true, mock: true, engine, unity: {
-      platform: "windows", build: { platform: "windows", data_folder: "Game_Data", backend: "il2cpp", arch: "x64", version: "2022.3.21" },
+      platform: "windows", build: { platform: "windows", data_folder: "Game_Data", backend: this._mockDecensor.backend(), arch: "x64", version: "2022.3.21" },
       installed: this._mockBepinex.get(gameId) ?? null, unity_libs: this._mockBepinex.has(gameId), has_backup: this._mockBepinexBackup.has(gameId),
     }};
     return { success: true, mock: true, engine: "" };
@@ -712,6 +714,40 @@ export class MockBackend {
           } else this._mockBepinex.delete(id);
         }
         return { success: true };
+      })();
+      case "get_unity_decensor_state": {
+        const id = Number(args[0]);
+        if (!readMockGames().some((game) => game.id === id)) return { success: false, mock: true, error: "Game not found" };
+        if (this._mockToolEngine(id) !== "unity") return { success: false, mock: true, error: "This game is not a Unity game" };
+        return this._mockDecensor.state(id);
+      }
+      case "scan_unity_decensor":
+      case "install_unity_decensor":
+      case "next_unity_decensor_option":
+      case "remove_unity_decensor": return (async () => {
+        const id = Number(args[0]);
+        const error = this._mockToolGuard(id, "unity");
+        if (error) return { success: false, mock: true, error };
+        if (method === "scan_unity_decensor") {
+          const run = await this._runMockTool(id, "decensor_scan", 6);
+          const scan = this._mockDecensor.finishScan(id, run.cancelled);
+          return { success: true, mock: true, scan, cancelled: run.cancelled };
+        }
+        if (method === "install_unity_decensor") {
+          const options = (args[1] ?? {}) as { pack?: unknown };
+          if (options.pack !== "sw" && options.pack !== "uud") return { success: false, mock: true, error: "Unknown decensor pack" };
+          const run = await this._runMockTool(id, "decensor_install", 3);
+          if (run.cancelled) return { success: false, mock: true, error: "Download cancelled" };
+          const failed = this._mockDecensor.install(id, options.pack);
+          if (failed) return { success: false, mock: true, error: failed };
+          return { success: true, mock: true, message: `${options.pack === "sw" ? "SW_Decensor" : "UniversalUnityDemosaics"} is installed. Start the game to try it.` };
+        }
+        if (method === "next_unity_decensor_option") {
+          const result = this._mockDecensor.next(id);
+          return result.error ? { success: false, mock: true, ...result } : { success: true, mock: true, ...result };
+        }
+        this._mockDecensor.remove(id);
+        return { success: true, mock: true, message: "The decensor pack is removed." };
       })();
       case "set_renpy_console":
       case "extract_renpy_archives":

@@ -23,9 +23,22 @@ export interface ToolActionState {
 }
 
 // A long run that started before this tab was shown can be re-attached to.
-export const getResumableToolAction = (status: GameToolStatus): "extract" | "decrypt" | "bepinex_install" | "" => {
+export type ResumableToolAction = "extract" | "decrypt" | "bepinex_install" | "decensor_scan" | "decensor_install" | "decensor_next";
+
+// Long runs whose progress and Cancel the tab shows again when it is reopened.
+export const getResumableToolAction = (status: GameToolStatus): ResumableToolAction | "" => {
   if (!status.running) return "";
-  return status.action === "extract" || status.action === "decrypt" || status.action === "bepinex_install" ? status.action : "";
+  switch (status.action) {
+    case "extract":
+    case "decrypt":
+    case "bepinex_install":
+    case "decensor_scan":
+    case "decensor_install":
+    case "decensor_next":
+      return status.action;
+    default:
+      return "";
+  }
 };
 
 // The developer checkbox is a pending choice while the console is off, so a

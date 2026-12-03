@@ -97,6 +97,8 @@ test("only long runs are re-attached after reopening the tab", () => {
   assert.equal(getResumableToolAction(status(true, "decrypt")), "decrypt");
   assert.equal(getResumableToolAction(status(true, "console")), "");
   assert.equal(getResumableToolAction(status(true, "urm")), "");
+  assert.equal(getResumableToolAction(status(true, "decensor_scan")), "decensor_scan");
+  assert.equal(getResumableToolAction(status(true, "decensor_remove")), "");
   assert.equal(getResumableToolAction(status(false, "extract")), "");
 });
 
