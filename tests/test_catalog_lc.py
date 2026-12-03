@@ -211,3 +211,117 @@ def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
     fresh_step(LcSource(), ctx)
     assert background_step(LcSource(), ctx) is False
     assert lanes(ctx.state, "lc") == ["fresh", "fresh", "fresh", "background"]
+
+
+COMPACT = fixture_json("lc_latest_page_compact.json")
+# Prefix names as the long feed stored them; "Other" and "AI" have two IDs.
+STORED_PREFIXES = {
+    2: "Flash",
+    3: "HTML",
+    8: "RPGM",
+    9: "Ren'Py",
+    10: "Unity",
+    11: "Unreal Engine",
+    14: "Completed",
+    17: "Abandoned",
+    18: "VN",
+    19: "KN",
+    22: "Other",
+    24: "DAZ",
+    25: "HS",
+    26: "HS2",
+    27: "Koikatsu",
+    28: "Hand Drawn",
+    29: "Other",
+    30: "VAM",
+    43: "AI",
+    58: "AI",
+    69: "Blender",
+    95: "Godot",
+}
+
+
+def _prefix_ids():
+    found = {}
+    for prefix_id, name in sorted(STORED_PREFIXES.items()):
+        found.setdefault(name.casefold(), []).append(prefix_id)
+    return found
+
+
+def test_compact_items_become_rows_with_stored_prefix_ids():
+    found, names, count, pages, has_more = parse_page(COMPACT, _prefix_ids())
+    assert (count, pages, has_more) == (90, 105, True)
+    assert len(found) == 90 and names == {}
+    row = next(row for row in found if row["thread_id"] == 2532)
+    assert (row["title"], row["creator"], row["version"], row["tier"]) == (
+        "Projekt: Passion",
+        "Classy Lemon",
+        "Season 3 - 0.19",
+        "Free",
+    )
+    assert row["prefixes"] == [9, 24, 69]
+    assert row["ts"] == 1796284058 and row["updated_at"] == "2026-12-03T07:47:38Z"
+    assert row["tags"][:2] == ["3d-game", "3dcg"]
+    assert row["platforms"] == ["Android", "Linux", "Mac", "Windows"]
+    assert (row["views"], row["likes"], row["rating"]) == (17939, 16, 5)
+    assert row["url"] == "https://lewdcorner.com/threads/2532/"
+    # No forum and only thumbnails: the stored values stay.
+    assert not {"node_id", "cover_url", "screens"} & set(row)
+    by_id = {row["thread_id"]: row["prefixes"] for row in found}
+    assert by_id[17966] == [18, 22, 29]  # VN, the "Other" engine and render style
+    assert by_id[26019] == [14, 18, 10, 58]  # Completed, VN, Unity, AI render
+
+
+def test_compact_badges_without_one_stored_id_are_dropped(caplog):
+    with caplog.at_level("INFO"):
+        found, *_ = parse_page(COMPACT, {})
+    row = next(row for row in found if row["thread_id"] == 17966)
+    assert row["prefixes"] == [22, 29]
+    assert "dropped prefixes without one stored ID" in caplog.text
+
+
+def test_a_page_of_unreadable_items_is_an_error_and_ends_no_sweep(tmp_path):
+    payload = copy.deepcopy(COMPACT)
+    for item in payload["result"]["items"]:
+        item["name"] = item.pop("t")
+    ctx, _ = make_context(tmp_path, lambda request: json_response(payload))
+    ctx.state.put("lc", "sweep_page", 105)
+    ctx.state.put("lc", "sweep_total_pages", 105)
+    result = run_source(LcSource(), ctx)
+    assert result.status == "error" and "unknown format" in (result.detail or "")
+    assert ctx.state.source_status("lc")["sweep_completed_at"] is None
+    assert rows(ctx.catalog, "SELECT COUNT(*) FROM lc_threads") == [(0,)]
+
+
+def test_a_compact_listing_keeps_the_stored_forum_cover_and_screens(tmp_path):
+    ctx, _ = make_context(tmp_path, lambda request: json_response(COMPACT))
+    ctx.catalog.upsert_lc_prefix_names(STORED_PREFIXES)
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": 2532,
+                "title": "Old",
+                "node_id": 6,
+                "cover_url": "https://lewdcorner.com/attachments/cover-png.1/",
+                "screens": ["https://lewdcorner.com/attachments/shot-png.2/"],
+                "url": "u",
+            }
+        ],
+        "2026-01-01T00:00:00Z",
+    )
+    ctx.catalog.conn.execute(
+        "UPDATE lc_threads SET removed_at = '2026-12-03T04:06:00Z' WHERE thread_id = 2532"
+    )
+    assert LcSource().sweep_step(ctx) is False
+    title, node_id, cover, screens, prefixes, removed = rows(
+        ctx.catalog,
+        "SELECT title, node_id, cover_url, screens, prefixes, removed_at "
+        + "FROM lc_threads WHERE thread_id = 2532",
+    )[0]
+    assert (title, node_id, removed) == ("Projekt: Passion", 6, None)
+    assert cover == "https://lewdcorner.com/attachments/cover-png.1/"
+    assert json.loads(screens) == ["https://lewdcorner.com/attachments/shot-png.2/"]
+    assert json.loads(prefixes) == [9, 24, 69]
+    assert ctx.catalog.count("lc") == 90
