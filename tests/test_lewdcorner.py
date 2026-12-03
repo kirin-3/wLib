@@ -623,3 +623,45 @@ def test_tier_signal_on_saved_standard_pages():
     # The forum check does not change what the thread page parser reads.
     assert parse_thread_page(free, 200) == parse_thread_page(plus, 200)
     assert parse_thread_page(free, 200).version == "Release 10"
+
+
+def test_feed_parser_reads_the_compact_format():
+    from pathlib import Path
+
+    samples = Path(__file__).parent / "fixtures" / "catalog"
+    page = lewdcorner.parse_feed_page(
+        (samples / "lc_latest_page_compact.json").read_text()
+    )
+    assert len(page.items) == 90 and page.has_more
+    item = page.items["2532"]
+    assert item.version == "Season 3 - 0.19"
+    assert item.at == lewdcorner.timestamp_iso(1796284058) == page.newest_at
+    assert not item.premium
+    assert item.prefixes == (
+        lewdcorner.LcPrefix("Ren'Py"),
+        lewdcorner.LcPrefix("DAZ"),
+        lewdcorner.LcPrefix("Blender"),
+    )
+    assert lewdcorner.prefix_details(item.prefixes)[0] == "Ren'Py"
+    # The "Other" render style never names the engine; the "Other" engine does.
+    render_other = page.items["22458"].prefixes
+    assert lewdcorner.LcPrefix("Other", 29) in render_other
+    assert lewdcorner.prefix_details(render_other)[0] == "Ren'Py"
+    assert lewdcorner.prefix_details(page.items["2287"].prefixes)[0] == "Others"
+    engine, flags = lewdcorner.prefix_details(page.items["26010"].prefixes)
+    assert engine == "Others" and flags.completed
+
+
+def test_a_feed_page_of_unreadable_items_fails():
+    import json
+
+    def body(items):
+        return json.dumps({"status": "ok", "result": {"items": items, "hasMore": True}})
+
+    with pytest.raises(lewdcorner.LcUpdateError) as error:
+        lewdcorner.parse_feed_page(body([{"id": 1, "name": "x", "ts2": 5}]))
+    assert error.value.code == "lc_extract_failed"
+    # An empty page and a page of other forums are not a format change.
+    assert lewdcorner.parse_feed_page(body([])).items == {}
+    other_forum = {"id": 1, "title": "x", "node_id": 215, "timestamp": 5}
+    assert lewdcorner.parse_feed_page(body([other_forum])).items == {}

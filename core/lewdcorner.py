@@ -334,6 +334,51 @@ class FeedPage:
     has_more: bool
 
 
+# Since 2026-12-02 the feed sends compact items: short keys, no `node_id`
+# (`cat=Games` lists only the game forums) and badges as
+# `[name, kind, slug, color]` without prefix IDs. Both formats are read.
+_COMPACT_FEED_KEYS = {
+    "t": "title",
+    "v": "version",
+    "ts": "timestamp",
+    "p": "is_premium",
+    "b": "badges",
+}
+# Compact badges whose name is on two prefix IDs, told apart by the badge kind.
+_COMPACT_PREFIX_IDS = {("other", "engine"): 22, ("other", "render"): 29}
+
+
+def _feed_item(item: Mapping[str, object]) -> tuple[dict[str, object], bool]:
+    """The feed item with long keys, and whether it came in the compact format."""
+    if "title" in item or "t" not in item:
+        return dict(item), False
+    entry = dict(item)
+    for short, long in _COMPACT_FEED_KEYS.items():
+        if short in item:
+            entry[long] = item[short]
+    return entry, True
+
+
+def _feed_prefix(badge: object) -> LcPrefix | None:
+    if isinstance(badge, dict):
+        entry = cast(dict[str, object], badge)
+        return lc_prefix(entry.get("name"), entry.get("id"))
+    if not isinstance(badge, list):
+        return None
+    parts = cast(list[object], badge)
+    name = parts[0] if parts and isinstance(parts[0], str) else ""
+    kind = parts[1] if len(parts) > 1 and isinstance(parts[1], str) else ""
+    prefix = lc_prefix(name)
+    if prefix is None:
+        return None
+    prefix_id = _COMPACT_PREFIX_IDS.get((name.strip().casefold(), kind.casefold()))
+    if prefix_id is None and kind.casefold() not in ("", "engine"):
+        # A render style or status never names the engine; 29 keeps it out.
+        if normalize_prefix_label(prefix.name) in _ENGINES:
+            prefix_id = 29
+    return prefix._replace(id=prefix_id)
+
+
 def parse_feed_page(body: str) -> FeedPage:
     body = body.lstrip("\ufeff \t\r\n")
     if body.startswith("<"):
@@ -358,26 +403,29 @@ def parse_feed_page(body: str) -> FeedPage:
         raise LcUpdateError("lc_extract_failed")
     versions: dict[str, LcVersion] = {}
     dates: list[str] = []
+    unreadable = 0
     for raw_item in cast(list[object], raw_items):
         if not isinstance(raw_item, dict):
+            unreadable += 1
             continue
-        item = cast(dict[str, object], raw_item)
+        item, compact = _feed_item(cast(dict[str, object], raw_item))
         at = timestamp_iso(item.get("timestamp"))
         if at:
             dates.append(at)
         thread_id = str(item.get("id") or "").lstrip("0")
-        if str(item.get("node_id")) not in GAME_NODES or not re.fullmatch(
-            r"[0-9]+", thread_id
+        if not re.fullmatch(r"[0-9]+", thread_id) or (
+            not compact and "node_id" not in item
         ):
+            unreadable += 1
+            continue
+        if not compact and str(item.get("node_id")) not in GAME_NODES:
             continue
         badges = item.get("badges")
         prefixes: list[LcPrefix] = []
         if isinstance(badges, list):
             for badge in cast(list[object], badges):
-                if isinstance(badge, dict):
-                    entry = cast(dict[str, object], badge)
-                    if prefix := lc_prefix(entry.get("name"), entry.get("id")):
-                        prefixes.append(prefix)
+                if prefix := _feed_prefix(badge):
+                    prefixes.append(prefix)
         _ = versions.setdefault(
             thread_id,
             LcVersion(
@@ -387,6 +435,9 @@ def parse_feed_page(body: str) -> FeedPage:
                 prefixes=tuple(prefixes),
             ),
         )
+    if raw_items and unreadable == len(cast(list[object], raw_items)):
+        # Every item failed: LC changed its format again. "No updates" would hide it.
+        raise LcUpdateError("lc_extract_failed")
     return FeedPage(
         versions,
         min(dates, default=""),
