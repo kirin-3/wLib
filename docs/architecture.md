@@ -110,6 +110,7 @@ flowchart TD
 | Browser extension copies | `~/.local/share/wLib/extension/` | `%LOCALAPPDATA%\wLib\extension` |
 | PyWebView storage | `~/.local/share/wLib/webview/` | `%LOCALAPPDATA%\wLib\webview` |
 | Cache root | `~/.cache` | `%LOCALAPPDATA%\wLib\cache` |
+| WebView page cache (packaged builds, device-local) and the `.webview-cache-version` marker beside it | `~/.cache/wlib-bin/QtWebEngine/pywebview/` + `../.webview-cache-version` | `%LOCALAPPDATA%\wLib\cache\QtWebEngine\pywebview\` + `..\.webview-cache-version` |
 | Renderer diagnostics | `~/.local/share/wLib/renderer-diagnostics.log` | `%LOCALAPPDATA%\wLib\renderer-diagnostics.log` |
 | App log | `~/.local/share/wLib/logs/wlib.log` | `%LOCALAPPDATA%\wLib\logs\wlib.log` |
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |

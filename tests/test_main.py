@@ -37,14 +37,13 @@ def _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path):
     monkeypatch.setattr(main.sys, "executable", "/tmp/wlib-bin")
     monkeypatch.setattr(main, "get_bundle_root", lambda: str(tmp_path / "bundle"))
     webview_storage = app_data_dir / main.PYWEBVIEW_STORAGE_DIR_NAME
+    qt_cache_dir = cache_home / "wlib-bin" / main.QTWEBENGINE_CACHE_DIR_NAME
     return {
         "app_data_dir": app_data_dir,
-        "cache_path": cache_home
-        / "wlib-bin"
-        / main.QTWEBENGINE_CACHE_DIR_NAME
-        / main.PYWEBVIEW_QT_PROFILE_NAME,
+        "cache_path": qt_cache_dir / main.PYWEBVIEW_QT_PROFILE_NAME,
         "legacy_cache_path": cache_home / main.PACKAGED_WEBVIEW_CACHE_DIR_NAME,
-        "marker_path": app_data_dir / main.PYWEBVIEW_CACHE_VERSION_MARKER,
+        "marker_path": qt_cache_dir / main.PYWEBVIEW_CACHE_VERSION_MARKER,
+        "legacy_marker_path": app_data_dir / main.PYWEBVIEW_CACHE_VERSION_MARKER,
         "webview_storage": webview_storage,
     }
 
@@ -279,7 +278,8 @@ def test_ensure_packaged_webview_cache_fresh_clears_legacy_cache(monkeypatch, tm
     main.ensure_packaged_webview_cache_fresh()
 
     assert not paths["cache_path"].exists()
-    assert not paths["legacy_cache_path"].exists()
+    # On Linux the legacy cache folder holds the marker, written after clearing.
+    assert not (paths["legacy_cache_path"] / "legacy-cache").exists()
     assert paths["marker_path"].read_text(encoding="utf-8").strip() == main.APP_VERSION
 
 
@@ -336,6 +336,78 @@ def test_ensure_packaged_webview_cache_fresh_clears_cache_for_rebuilt_ui(
     (paths["cache_path"] / "new-ui").write_text("new", encoding="utf-8")
     main.ensure_packaged_webview_cache_fresh()
     assert (paths["cache_path"] / "new-ui").exists()
+
+
+def test_ensure_packaged_webview_cache_fresh_sees_builds_with_other_data_folder(
+    monkeypatch, tmp_path
+):
+    paths = _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path)
+    index_html = tmp_path / "bundle" / "ui" / "dist" / "index.html"
+    index_html.parent.mkdir(parents=True)
+    index_html.write_text("<script src=installed.js>", encoding="utf-8")
+    main.ensure_packaged_webview_cache_fresh()
+    paths["cache_path"].mkdir(parents=True)
+    (paths["cache_path"] / "installed-ui").write_text("ok", encoding="utf-8")
+
+    # A test build with its own data folder shares the cache folder.
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path / "other-data"))
+    index_html.write_text("<script src=test-build.js>", encoding="utf-8")
+    main.ensure_packaged_webview_cache_fresh()
+    assert not paths["cache_path"].exists()
+    paths["cache_path"].mkdir(parents=True)
+    (paths["cache_path"] / "test-build-ui").write_text("ok", encoding="utf-8")
+
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(paths["app_data_dir"]))
+    index_html.write_text("<script src=installed.js>", encoding="utf-8")
+    main.ensure_packaged_webview_cache_fresh()
+
+    assert not paths["cache_path"].exists()
+    assert paths["marker_path"].read_text(encoding="utf-8").strip() == (
+        main.get_webview_cache_key()
+    )
+
+
+def test_ensure_packaged_webview_cache_fresh_clears_after_legacy_marker(
+    monkeypatch, tmp_path
+):
+    paths = _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path)
+    paths["cache_path"].mkdir(parents=True)
+    (paths["cache_path"] / "older-build-ui").write_text("old", encoding="utf-8")
+    paths["marker_path"].write_text(main.APP_VERSION + "\n", encoding="utf-8")
+    # An older build keeps its marker in the data folder and may have filled
+    # the cache since this build last ran.
+    paths["legacy_marker_path"].parent.mkdir(parents=True)
+    paths["legacy_marker_path"].write_text(main.APP_VERSION + "\n", encoding="utf-8")
+
+    main.ensure_packaged_webview_cache_fresh()
+
+    assert not paths["cache_path"].exists()
+    assert not paths["legacy_marker_path"].exists()
+    assert paths["marker_path"].read_text(encoding="utf-8").strip() == main.APP_VERSION
+
+    paths["cache_path"].mkdir(parents=True)
+    (paths["cache_path"] / "current-ui").write_text("keep", encoding="utf-8")
+    main.ensure_packaged_webview_cache_fresh()
+    assert (paths["cache_path"] / "current-ui").read_text(encoding="utf-8") == "keep"
+
+
+def test_ensure_packaged_webview_cache_fresh_keeps_legacy_marker_on_delete_failure(
+    monkeypatch, tmp_path
+):
+    paths = _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path)
+    paths["cache_path"].mkdir(parents=True)
+    paths["legacy_marker_path"].parent.mkdir(parents=True)
+    paths["legacy_marker_path"].write_text("0.0.1\n", encoding="utf-8")
+
+    def fail_rmtree(path: str) -> None:
+        raise OSError(f"locked: {path}")
+
+    monkeypatch.setattr(main.shutil, "rmtree", fail_rmtree)
+
+    main.ensure_packaged_webview_cache_fresh()
+
+    assert paths["legacy_marker_path"].exists()
+    assert not paths["marker_path"].exists()
 
 
 def test_ensure_packaged_webview_cache_fresh_skips_source_runtime(
@@ -1221,6 +1293,35 @@ def test_clear_webview_cache_path_removes_symlink_not_target(monkeypatch, tmp_pa
     main._clear_webview_cache_path(link_path)
 
     assert removed == [link_path]
+
+
+def test_build_keyed_start_url_gives_each_build_its_own_page_url():
+    url = main.build_keyed_start_url("/opt/wlib/ui/dist/index.html", "1.1.0+abc123")
+    assert url == "/opt/wlib/ui/dist/index.html?build=1.1.0%2Babc123"
+    assert main.gaming_mode_start_url(url, True) == url + "&gamingMode=1"
+    assert main.build_keyed_start_url("/a/index.html?x=1", "1.0") == (
+        "/a/index.html?x=1&build=1.0"
+    )
+
+
+def test_build_keyed_start_url_resolves_on_the_ui_server(tmp_path):
+    from urllib.parse import urljoin
+
+    from webview.util import is_local_url
+
+    index_html = tmp_path / "ui" / "dist" / "index.html"
+    index_html.parent.mkdir(parents=True)
+    index_html.write_text("<!doctype html>", encoding="utf-8")
+    url = main.build_keyed_start_url(str(index_html), "1.1.0+abc123")
+
+    # Same steps as PyWebView's BottleServer.start_server and Window._resolve_url.
+    assert is_local_url(url)
+    common_path = os.path.commonpath([url.split("#")[0]])
+    if not os.path.isdir(common_path):
+        common_path = os.path.dirname(common_path)
+    assert common_path == str(index_html.parent)
+    resolved = urljoin("http://127.0.0.1:42001/", os.path.relpath(url, common_path))
+    assert resolved == "http://127.0.0.1:42001/index.html?build=1.1.0%2Babc123"
 
 
 def test_gaming_mode_start_url_for_production_and_dev():

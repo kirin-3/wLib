@@ -16,6 +16,7 @@ import threading
 import time
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
 from collections.abc import Buffer, Callable
+from urllib.parse import quote
 
 # --smoke-test must never touch the user's real library. core.database resolves
 # the data directory at import time, so pick an isolated temporary one before
@@ -238,7 +239,18 @@ def get_packaged_webview_profile_cache_paths() -> list[str]:
     ]
 
 
-def get_webview_cache_version_marker_path() -> str:
+def get_webview_cache_version_marker_path(profile_cache_path: str) -> str:
+    # The marker sits next to the cache it describes, not in the data folder.
+    # Builds that share a cache folder but not a data folder (a local test
+    # build, Flatpak beside a native package) then still see each other's UI.
+    return os.path.join(
+        os.path.dirname(profile_cache_path), PYWEBVIEW_CACHE_VERSION_MARKER
+    )
+
+
+def get_legacy_webview_cache_version_marker_path() -> str:
+    # Builds before the marker moved keep it in the data folder. While it
+    # exists, an older build may have filled the cache since our last run.
     return os.path.join(APP_DATA_DIR, PYWEBVIEW_CACHE_VERSION_MARKER)
 
 
@@ -279,8 +291,14 @@ def ensure_packaged_webview_cache_fresh() -> None:
         return
 
     profile_cache_paths = get_packaged_webview_profile_cache_paths()
+    if not profile_cache_paths:
+        print("[wLib] Failed to identify packaged WebView profile cache paths")
+        return
+
     legacy_cache_path = get_packaged_webview_cache_path()
-    marker_path = get_webview_cache_version_marker_path()
+    marker_path = get_webview_cache_version_marker_path(profile_cache_paths[0])
+    legacy_marker_path = get_legacy_webview_cache_version_marker_path()
+    legacy_marker_present = os.path.lexists(legacy_marker_path)
     cache_key = get_webview_cache_key()
     recorded_version = ""
 
@@ -292,17 +310,14 @@ def ensure_packaged_webview_cache_fresh() -> None:
     except Exception as e:
         print(f"[wLib] Failed to read WebView cache version marker: {e}")
 
-    if recorded_version == cache_key:
+    if recorded_version == cache_key and not legacy_marker_present:
         print(f"[wLib] WebView cache already fresh for version {cache_key}")
-        return
-
-    if not profile_cache_paths:
-        print("[wLib] Failed to identify packaged WebView profile cache paths")
         return
 
     print(
         "[wLib] Clearing packaged WebView cache "
         + f"(previous_version={recorded_version or '<none>'}, "
+        + f"legacy_marker={'present' if legacy_marker_present else 'absent'}, "
         + f"current_version={cache_key}, "
         + f"profile_paths={profile_cache_paths}, legacy_path={legacy_cache_path})"
     )
@@ -335,6 +350,15 @@ def ensure_packaged_webview_cache_fresh() -> None:
     except Exception as e:
         print(f"[wLib] Failed to write WebView cache version marker: {e}")
         return
+
+    if legacy_marker_present:
+        # An older build that runs next finds no marker and clears the cache.
+        try:
+            os.remove(legacy_marker_path)
+        except FileNotFoundError:
+            pass
+        except Exception as e:
+            print(f"[wLib] Failed to remove legacy WebView cache marker: {e}")
 
     print(f"[wLib] Packaged WebView cache is fresh for version {cache_key}")
 
@@ -1140,6 +1164,17 @@ def focus_running_instance() -> bool:
         return False
 
 
+def build_keyed_start_url(url: str, cache_key: str) -> str:
+    """Give each UI build its own page URL.
+
+    PyWebView serves index.html without working cache headers, so the WebView
+    can keep an index.html from another build whose hashed assets this build
+    does not have, and show a blank page. A new URL has no cached copy.
+    """
+    separator = "&" if "?" in url else "?"
+    return f"{url}{separator}build={quote(cache_key, safe='')}"
+
+
 def gaming_mode_start_url(url: str, gaming_mode: bool) -> str:
     """Make the Gaming Mode flag available before the frontend mounts."""
     if not gaming_mode:
@@ -1535,7 +1570,9 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     # Resolve base path for bundled assets (PyInstaller vs dev source)
     script_dir = get_bundle_root()
 
-    url = os.path.join(script_dir, "ui", "dist", "index.html")
+    url = build_keyed_start_url(
+        os.path.join(script_dir, "ui", "dist", "index.html"), get_webview_cache_key()
+    )
     vite_process = None
 
     if DEV_MODE:
