@@ -918,6 +918,26 @@ def test_init_db_migrates_legacy_games_without_launch_mode():
     assert row[0] == DEFAULT_LAUNCH_MODE
 
 
+def test_display_server_migration_and_update():
+    first = add_game("First older game", "/first")
+    second = add_game("Second older game", "/second")
+    with closing(get_connection()) as conn, conn:
+        conn.execute("DROP TRIGGER sync_games_update")
+        conn.execute("ALTER TABLE games DROP COLUMN display_server")
+
+    init_db()
+    assert {game["id"]: game["display_server"] for game in get_all_games()} == {
+        first: "default",
+        second: "default",
+    }
+    update_game(first, {"display_server": "x11"})
+    init_db()
+    assert get_game(first)["display_server"] == "x11"
+    assert get_game(second)["display_server"] == "default"
+    update_game(first, {"display_server": "mir"})
+    assert get_game(first)["display_server"] == "default"
+
+
 def test_init_db_normalizes_invalid_stored_launch_modes():
     """Test migration startup cleans invalid launch_mode values in-place."""
     game_id = add_game(title="Invalid Mode", exe_path="/tmp/invalid.exe")

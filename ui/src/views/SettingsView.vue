@@ -4,7 +4,8 @@ import { useFieldAutosave } from "../composables/useFieldAutosave";
 import { useGamescopeSettings } from "../composables/useGamescopeSettings";
 import { useOnboarding } from "../composables/useOnboarding";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS } from "../utils/gamescope";
-import type { GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
+import { DISPLAY_SERVER_OPTIONS, normalizeDisplayServer } from "../utils/displayServer";
+import type { DisplayServer, GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
 import FieldSaveFeedback from "../components/FieldSaveFeedback.vue";
 import SettingRow from "../components/settings/SettingRow.vue";
 import SettingsGroup from "../components/settings/SettingsGroup.vue";
@@ -236,6 +237,13 @@ const performanceTools = ref({ gamemode: false, mangohud: false });
 const performanceToolsLoaded = ref(false);
 const gamescope = useGamescopeSettings();
 const gamescopeInstalled = computed(() => gamescope.status.value?.installed === true);
+const gameDisplayServer = ref<DisplayServer>("auto");
+const gameDisplayServerStatus = useSaveStatus();
+const saveGameDisplayServer = async (event: Event) => {
+  const previous = gameDisplayServer.value;
+  gameDisplayServer.value = normalizeDisplayServer((event.target as HTMLSelectElement).value);
+  if (!(await saveNow(gameDisplayServerStatus, { game_display_server: gameDisplayServer.value }))) gameDisplayServer.value = previous;
+};
 const htmlBuiltinPlayer = ref(true);
 const htmlPlayerStatus = useSaveStatus();
 const saveHtmlBuiltinPlayer = async (event: Event) => {
@@ -588,6 +596,7 @@ const applySettings = (data: SettingsResponse) => {
   gamemodeEnabled.value = !!data.gamemode_enabled;
   mangohudEnabled.value = !!data.mangohud_enabled;
   gamescope.apply(data);
+  if (gameDisplayServerStatus.state.value !== "saving") gameDisplayServer.value = normalizeDisplayServer(data.game_display_server);
   htmlBuiltinPlayer.value = data.html_builtin_player !== false;
   webPlayerDevtools.value = data.web_player_devtools !== false;
   applyKeepSetting(data.save_backup_keep);
@@ -2465,6 +2474,20 @@ const browseUrm = async () => {
               </button>
             </div>
             <PathStatus :path="urmPath" kind="file" />
+          </SettingRow>
+        </SettingsGroup>
+
+        <SettingsGroup v-if="platformCapabilities.wayland" id="display" title="Display">
+          <template #actions><SettingsHelpLink page="Launching-Games" anchor="display-server-linux" /></template>
+          <SettingRow data-settings-row="game-display-server" data-settings-bound data-keywords="x11 wayland xwayland display server upscaler"
+            v-show="settingsRowVisible('game-display-server')"
+            label="Display server" control-id="settings-game-display-server" help-id="settings-game-display-help"
+            help="Choose X11 for tools that require X11 windows. Wayland uses native Wayland where supported and falls back to X11. Each game can override this on its Launch tab."
+            :save-state="gameDisplayServerStatus.state.value" :save-error="gameDisplayServerStatus.error.value">
+            <select id="settings-game-display-server" class="settings-input w-full sm:w-auto" :value="gameDisplayServer"
+              aria-describedby="settings-game-display-help" :disabled="gameDisplayServerStatus.state.value === 'saving'" @change="saveGameDisplayServer">
+              <option v-for="option in DISPLAY_SERVER_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+            </select>
           </SettingRow>
         </SettingsGroup>
 

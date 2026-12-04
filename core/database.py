@@ -31,7 +31,7 @@ from core.store_links import (
     StoreLink,
     normalize_store_links,
 )
-from core import gamescope, lewdcorner
+from core import display_server, gamescope, lewdcorner
 from core.versions import normalize_version
 from core.thread_details import (
     BASELINE_COLUMN,
@@ -109,6 +109,7 @@ TAG_COLOR_SWATCHES = (
 SYNC_GAME_COLUMNS = (
     "block_network",
     "html_player",
+    "display_server",
     "title",
     "developer",
     "engine",
@@ -1686,6 +1687,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("latest_site", "TEXT DEFAULT ''"),
         ("run_japanese_locale", "BOOLEAN DEFAULT 0"),
         ("run_wayland", "BOOLEAN DEFAULT 0"),
+        ("display_server", "TEXT DEFAULT 'default'"),
         ("auto_inject_ce", "BOOLEAN DEFAULT 0"),
         ("gamemode", "TEXT DEFAULT 'default'"),
         ("mangohud", "TEXT DEFAULT 'default'"),
@@ -2988,6 +2990,7 @@ def update_game(
         "latest_site",
         "run_japanese_locale",
         "run_wayland",
+        "display_server",
         "auto_inject_ce",
         "sandbox_enabled",
         "block_network",
@@ -3117,6 +3120,10 @@ def update_game(
             )
     if "html_player" in safe_fields:
         safe_fields["html_player"] = normalize_html_player(safe_fields["html_player"])
+    if "display_server" in safe_fields:
+        safe_fields["display_server"] = display_server.normalize_game_value(
+            safe_fields["display_server"]
+        )
     if "launch_mode" in safe_fields:
         safe_fields["launch_mode"] = normalize_launch_mode(safe_fields["launch_mode"])
     if "latest_site" in safe_fields:

@@ -8,8 +8,9 @@ import threading
 from collections.abc import Callable, Mapping
 from typing import TypedDict
 
-from core import gamescope
+from core import display_server, gamescope, steam_env
 from core.database import normalize_launch_mode
+from core.display_server import DisplayMode
 from core.gamescope import GamescopeOptions
 from core.launcher import Launcher
 from core.web_launch import resolve_web_player as resolve_web_player
@@ -19,6 +20,8 @@ class _OptionalLaunchOptions(TypedDict, total=False):
     html_player: str
     gamescope: GamescopeOptions
     check_web_media: bool
+    display_mode: DisplayMode
+    display_mode_skip: str
 
 
 def _normalize_compare_path(value: object) -> str:
@@ -54,6 +57,9 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
         "command_line_args": str(game.get("command_line_args") or ""),
         "run_japanese_locale": bool(game.get("run_japanese_locale")),
         "run_wayland": bool(game.get("run_wayland")),
+        "display_server": display_server.normalize_game_value(
+            game.get("display_server")
+        ),
         "auto_inject_ce": bool(game.get("auto_inject_ce")),
         "custom_prefix": str(game.get("custom_prefix") or ""),
         "proton_version": str(game.get("proton_version") or ""),
@@ -122,7 +128,7 @@ def launch_tracked(
         )
 
     print(
-        f"Launching {target_path} (Args: {command_line_args}, JP Locale: {run_japanese_locale}, Wayland: {run_wayland}, Auto Inject CE: {auto_inject_ce}, Custom Prefix: {custom_prefix}, Proton Version: {proton_version}, Launch Mode: {launch_mode})"
+        f"Launching {target_path} (Args: {command_line_args}, JP Locale: {run_japanese_locale}, Xwayland fixes: {run_wayland}, Auto Inject CE: {auto_inject_ce}, Custom Prefix: {custom_prefix}, Proton Version: {proton_version}, Launch Mode: {launch_mode})"
     )
 
     from core.database import (
@@ -157,6 +163,21 @@ def launch_tracked(
             if (value := get_setting(key)) is not None
         }
         gamescope_options = gamescope.resolve_options(global_gamescope, stored_game)
+
+    mode = display_server.effective_mode(
+        request.get("display_server", stored_game.get("display_server")),
+        get_setting(display_server.GAME_DISPLAY_SERVER_SETTING),
+    )
+    from core.host_platform import is_windows
+
+    display_skip = ""
+    if mode != "auto" and not is_windows():
+        if gamescope_options is not None:
+            display_skip = "gamescope"
+        elif steam_env.gaming_mode():
+            display_skip = "Steam Gaming Mode"
+    if display_skip or is_windows():
+        mode = "auto"
 
     from core.database import html_builtin_player_enabled
 
@@ -266,6 +287,10 @@ def launch_tracked(
             optional_options["html_player"] = str(stored_game["html_player"])
         if gamescope_options is not None:
             optional_options["gamescope"] = gamescope_options
+        if mode != "auto" or display_skip:
+            optional_options["display_mode"] = mode
+        if display_skip:
+            optional_options["display_mode_skip"] = display_skip
         if (
             request.get("check_web_media")
             and target_path.lower().endswith((".html", ".htm"))

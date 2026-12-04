@@ -97,6 +97,29 @@ def test_runner_exit_codes_and_signal(monkeypatch):
     assert steam_runner.run(8) == 1
 
 
+def test_steam_runner_uses_stored_display_mode(monkeypatch, tmp_path):
+    from core import database, launcher
+
+    target = tmp_path / "game.sh"
+    target.touch()
+    game_id = database.add_game("Game", str(target))
+    database.update_game(game_id, {"display_server": "x11"})
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr("core.steam_env.gaming_mode", lambda: False)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+    received = []
+
+    class FakeLauncher:
+        def launch(self, *args, **kwargs):
+            received.append(kwargs["display_mode"])
+            kwargs["on_exit_callback"](0, True)
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    assert steam_runner.run(game_id) == 0
+    assert received == ["x11"]
+
+
 def test_error_reporting_window_and_child(monkeypatch, tmp_path):
     import subprocess
     from core import desktop_notify, steam_script

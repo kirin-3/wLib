@@ -31,7 +31,13 @@ from .database import (
 from . import display_info, game_sandbox, locale_emulator, rpgmaker_runner
 from . import gamescope as gamescope_mod
 from .gamescope import GamescopeOptions
-from .nwjs_compat import nwjs_gpu_arguments, nwjs_host_env
+from .display_server import (
+    DisplayMode,
+    DisplayPlan,
+    DisplayRuntime,
+    display_env_changes,
+)
+from .nwjs_compat import is_native_nwjs, nwjs_gpu_arguments, nwjs_host_env
 from .host_platform import (
     get_cheat_engine_dir,
     get_default_wine_prefix,
@@ -1688,6 +1694,8 @@ class Launcher:
         html_player: str = "",
         gamescope: GamescopeOptions | None = None,
         check_web_media: bool = False,
+        display_mode: DisplayMode = "auto",
+        display_mode_skip: str = "",
     ) -> dict[str, object]:
         """
         Launches the given executable natively if it's a Linux binary, .sh, or .jar.
@@ -1741,13 +1749,6 @@ class Launcher:
             env["LC_ALL"] = "ja_JP.UTF-8"
             env["LANG"] = "ja_JP.UTF-8"
 
-        # Apply Wayland compatibility environment variables if requested
-        if run_wayland and not is_windows():
-            print("Applying Wayland compatibility mode")
-            env["MESA_VK_WSI_PRESENT_MODE"] = "immediate"
-            env["vk_xwayland_wait_ready"] = "false"
-            env["SDL_VIDEODRIVER"] = ""
-
         if command_line_args is None:
             command_line_args = ""
         elif not isinstance(command_line_args, str):
@@ -1764,7 +1765,6 @@ class Launcher:
 
         # Explicit VAR=value prefixes; host-env cleanup must never strip these.
         user_env = pop_launch_env(args, launch_mode)
-        env.update(user_env)
 
         ext = path_module.splitext(exe_path)[1].lower()
         enable_logging = get_setting("enable_logging") == "true"
@@ -1788,9 +1788,34 @@ class Launcher:
         # Flatpak runs the player inside the app itself, not on the host, and
         # uses Flatpak's own sub-sandbox instead of bubblewrap.
         flatpak_player = web_kind == "builtin" and is_flatpak()
+        if is_windows() or web_kind:
+            display_mode = "auto"
+        if run_wayland and not is_windows():
+            print("Applying Xwayland fixes")
+            env["MESA_VK_WSI_PRESENT_MODE"] = "immediate"
+            env["vk_xwayland_wait_ready"] = "false"
+            if display_mode == "auto":
+                env["SDL_VIDEODRIVER"] = ""
+
+        # Refuse X11 before probing any launch tools or starting a process.
+        display_plan = (
+            display_env_changes("x11", env, "native")
+            if display_mode == "x11"
+            else DisplayPlan()
+        )
+        if display_plan.error:
+            return {
+                "success": False,
+                "error_code": display_plan.error,
+                "error": "No X display (Xwayland) was found. Install Xwayland or change the Display server setting.",
+            }
         sandboxed = bool(sandbox_enabled and not browser_launch)
         performance_tools: list[str] = []
         performance_notes: list[str] = []
+        if display_mode_skip:
+            note = f"Display mode skipped: {display_mode_skip}"
+            performance_notes.append(note)
+            print(note)
         for enabled, binary, name in (
             (gamemode, "gamemoderun", "GameMode"),
             (mangohud, "mangohud", "MangoHud"),
@@ -1828,7 +1853,7 @@ class Launcher:
         mangohud_active = (
             any(os.path.basename(tool) == "mangohud" for tool in performance_tools)
             or any(os.path.basename(arg) == "mangohud" for arg in user_wrappers)
-            or env.get("MANGOHUD") == "1"
+            or user_env.get("MANGOHUD", env.get("MANGOHUD")) == "1"
         )
         gamescope_cmd: list[str] = []
         if gamescope is not None:
@@ -1919,6 +1944,26 @@ class Launcher:
                         result.append(arg)
                 return result
             return base_cmd + user_args
+
+        def game_host_command(
+            command: list[str],
+            environment: dict[str, str],
+            *,
+            cwd: str | None = None,
+            supervise: bool = False,
+        ) -> list[str]:
+            # The Flatpak host command filters QT_* and does not express unsets.
+            if is_flatpak() and (display_plan.set or display_plan.unset):
+                options = [
+                    arg
+                    for name in display_plan.unset
+                    if name not in environment
+                    for arg in ("-u", name)
+                ]
+                if "QT_QPA_PLATFORM" in environment:
+                    options.append(f"QT_QPA_PLATFORM={environment['QT_QPA_PLATFORM']}")
+                command = ["env", *options, *command]
+            return host_command(command, env=environment, cwd=cwd, supervise=supervise)
 
         # Helper for common subprocess execution
         def execute_process(
@@ -2138,6 +2183,7 @@ class Launcher:
                         writable_paths=writable_paths,
                         x11_sockets=() if gamescope_cmd else host_x11_sockets(),
                         gamescope=bool(gamescope_cmd),
+                        wayland_socket=display_mode != "x11",
                         mangohud=mangohud_binds,
                     )
                     entry.kill_info = None
@@ -2180,7 +2226,7 @@ class Launcher:
                         )
                         log_file = _open_debug_log(log_path)
                     print(f"Debug logging enabled. Outputting to {log_path}")
-                    for note in performance_notes:
+                    for note in (*performance_notes, *display_plan.log):
                         _ = log_file.write(note + "\n")
                     log_file.flush()
 
@@ -2188,9 +2234,12 @@ class Launcher:
                 popen_env = (
                     game_sandbox.sandbox_environment(
                         env_vars,
-                        extra_names=game_sandbox.PLAYER_ENV_NAMES
-                        if web_kind == "builtin"
-                        else frozenset(),
+                        extra_names=(
+                            game_sandbox.PLAYER_ENV_NAMES
+                            if web_kind == "builtin"
+                            else frozenset(display_plan.set)
+                            | (frozenset(display_plan.unset) & user_env.keys())
+                        ),
                     )
                     # flatpak-spawn passes only its --env values to the sub-sandbox,
                     # and needs the session bus to reach the Flatpak portal.
@@ -2207,8 +2256,8 @@ class Launcher:
                             else _windows_command_line(cmd)
                             if is_windows()
                             and any(isinstance(part, _CmdExeCommand) for part in cmd)
-                            else host_command(
-                                cmd, env=popen_env, cwd=effective_cwd, supervise=True
+                            else game_host_command(
+                                cmd, popen_env, cwd=effective_cwd, supervise=True
                             ),
                             env=popen_env,
                             stdout=log_file
@@ -2322,7 +2371,7 @@ class Launcher:
                             )
                         if ce_cmd and game_still_running():
                             ce_proc = subprocess.Popen(
-                                host_command(ce_cmd, env=env_vars),
+                                game_host_command(ce_cmd, env_vars),
                                 env=env_vars,
                                 stdout=subprocess.DEVNULL,
                                 stderr=subprocess.DEVNULL,
@@ -2509,11 +2558,27 @@ class Launcher:
                 return {"success": False, "error": str(e)}
 
         def build_host_tool_env(
-            env_vars: dict[str, str], strip_wine_env: bool = True
+            runtime: DisplayRuntime = "native", *, wine_path: str = ""
         ) -> dict[str, str]:
-            clean_env = without_packaged_runtime_env(env_vars)
-            if strip_wine_env:
-                clean_env = without_wine_proton_env(clean_env)
+            nonlocal display_plan
+            if display_mode == "wayland":
+                display_plan = display_env_changes(
+                    display_mode,
+                    env,
+                    runtime,
+                    game_dir=game_dir,
+                    wine_path=wine_path,
+                    user_args=args,
+                )
+            launch_env = {**env, **display_plan.set}
+            for name in display_plan.unset:
+                _ = launch_env.pop(name, None)
+            launch_env.update(user_env)
+            clean_env = without_wine_proton_env(
+                without_packaged_runtime_env(launch_env)
+            )
+            # Cleanup strips wLib's Qt hint. Restore the hint for the game.
+            clean_env.update(display_plan.set)
             clean_env.update(user_env)
             return clean_env
 
@@ -2537,7 +2602,7 @@ class Launcher:
                 ]
                 mangohud_active = (
                     any(os.path.basename(arg) == "mangohud" for arg in user_wrappers)
-                    or env.get("MANGOHUD") == "1"
+                    or user_env.get("MANGOHUD", env.get("MANGOHUD")) == "1"
                 )
                 note = "MangoHud skipped: NW.js hangs with it"
                 performance_notes.append(note)
@@ -2585,7 +2650,7 @@ class Launcher:
             print(f"Executing via RPGMaker Linux runner: {' '.join(command)}")
             return execute_process(
                 command,
-                build_host_tool_env(env),
+                build_host_tool_env("runner"),
                 cwd_override=runner_game_dir,
                 runner_root=game_sandbox.runtime_folder(runner_path)
                 if sandboxed
@@ -2637,7 +2702,7 @@ class Launcher:
             player += ["--links", "ignore" if (sandboxed or block) else "open"]
             if web_player_devtools_enabled():
                 player.append("--devtools")
-            player_env = self_env(without_wine_proton_env(env.copy()))
+            player_env = self_env(without_wine_proton_env({**env, **user_env}))
             player_env.update(user_env)
             if sandboxed:
                 # The sandbox is the security boundary; Chromium's own cannot nest.
@@ -2701,8 +2766,8 @@ class Launcher:
             try:
                 # Use clean environment without Wine/Proton/AppImage variables
                 # that might interfere. Reuse the launch env so Japanese
-                # locale / Wayland / user VAR=value prefixes still apply.
-                clean_env = build_host_tool_env(env)
+                # locale, Xwayland fixes and user VAR=value prefixes still apply.
+                clean_env = build_host_tool_env()
 
                 proc = subprocess.Popen(
                     command,
@@ -2721,7 +2786,11 @@ class Launcher:
         def execute_host_native(strict_native: bool) -> dict[str, object] | None:
             if web_kind == "builtin":
                 return execute_web_player()
-            process_env = build_host_tool_env(env)
+            process_env = build_host_tool_env(
+                "nwjs"
+                if display_mode == "wayland" and is_native_nwjs(game_dir)
+                else "native"
+            )
             process_env.update(nwjs_host_env(game_dir, process_env, user_env))
 
             # Unzipping often drops the exec bit; Wine can't run these either.
@@ -2767,7 +2836,12 @@ class Launcher:
                 or is_script(exe_path)
             ):
                 command = build_command(
-                    [exe_path, *nwjs_gpu_arguments(game_dir, args)], args
+                    [
+                        exe_path,
+                        *nwjs_gpu_arguments(game_dir, args),
+                        *display_plan.argv_extra,
+                    ],
+                    args,
                 )
                 print(f"Executing Linux binary natively: {' '.join(command)}")
                 return execute_process(command, process_env)
@@ -2793,7 +2867,7 @@ class Launcher:
             return None
 
         if is_windows():
-            process_env = build_host_tool_env(env)
+            process_env = build_host_tool_env()
             if ext == ".exe":
                 if not run_japanese_locale:
                     return execute_process(build_command([exe_path], args), process_env)
@@ -2871,7 +2945,7 @@ class Launcher:
                     "error": "Custom Command mode needs a command",
                 }
             command = build_command([exe_path], args) if "%command%" in args else args
-            return execute_process(command, build_host_tool_env(env))
+            return execute_process(command, build_host_tool_env())
 
         if launch_mode in ("auto", "native"):
             native_result = execute_host_native(strict_native=launch_mode == "native")
@@ -2897,9 +2971,6 @@ class Launcher:
             return execute_rpgmaker_linux_runner()
 
         # 5. Fallback to Wine / Proton execution for Windows executables
-        env = without_packaged_runtime_env(env)
-        env = without_wine_proton_env(env)
-        env.update(user_env)
         # Expand "~" like the dependency/RTP installers so both use the same prefix.
         proton_path = path_module.expanduser(
             (proton_version or get_setting("proton_path") or "").strip()
@@ -2916,6 +2987,19 @@ class Launcher:
         )
 
         proton_path = resolve_runner(proton_path)
+        is_proton = bool(
+            proton_path and "proton" in path_module.basename(proton_path).lower()
+        )
+        wine_path = ""
+        if display_mode == "wayland" and not is_proton:
+            wine_path = (
+                proton_path
+                if path_module.sep in proton_path
+                else host_which(proton_path) or ""
+            )
+        env = build_host_tool_env(
+            "proton" if is_proton else "wine", wine_path=wine_path
+        )
 
         # A WINEPREFIX= in the launch arguments is the most specific choice.
         # A sandboxed game never shares the global prefix; see
@@ -2951,9 +3035,6 @@ class Launcher:
             wine_prefix = get_default_wine_prefix()
             os.makedirs(wine_prefix, exist_ok=True)
 
-        is_proton = (
-            proton_path and "proton" in path_module.basename(proton_path).lower()
-        )
         if (
             sandboxed
             and not is_proton

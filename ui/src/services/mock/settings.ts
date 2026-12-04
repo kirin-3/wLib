@@ -4,9 +4,11 @@ import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimi
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
 import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, type FilterMinRating } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
+import { normalizeDisplayServer } from "../../utils/displayServer";
 
 const MOCK_SETTINGS_STORAGE_KEY = "wlib-mock-settings";
 export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
+  game_display_server: "auto",
   gamemode_enabled: false,
   mangohud_enabled: false,
   gamescope_enabled: false,
@@ -166,6 +168,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     gamemode_enabled: source.gamemode_enabled === true,
     mangohud_enabled: source.mangohud_enabled === true,
     ...normalizeMockGamescope(source),
+    game_display_server: normalizeDisplayServer(source.game_display_server),
     html_builtin_player: source.html_builtin_player !== false,
     web_player_devtools: source.web_player_devtools !== false,
     sandbox_new_games: source.sandbox_new_games === true,

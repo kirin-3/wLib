@@ -40,6 +40,219 @@ class _ThreadScopedClock:
         return self.owner_calls()
 
 
+@pytest.fixture
+def display_launcher(monkeypatch):
+    # Exercise Linux display decisions with real fixture paths on either host.
+    monkeypatch.setattr("core.launcher._host_path_module", lambda: os.path)
+    return Launcher()
+
+
+@pytest.mark.parametrize(
+    ("mode", "runner", "extension"),
+    [
+        ("native", "", ".sh"),
+        ("custom", "", ".exe"),
+        ("wine_proton", "/usr/bin/wine", ".exe"),
+        ("wine_proton", "/tmp/GE-Proton/proton", ".exe"),
+        ("rpgmaker_linux", "", ".exe"),
+    ],
+)
+def test_launch_x11_across_runtimes(
+    display_launcher, tmp_path, monkeypatch, mode, runner, extension
+):
+    target = tmp_path / f"game{extension}"
+    target.touch(mode=0o755)
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.setenv("WAYLAND_SOCKET", "4")
+    monkeypatch.setenv("PROTON_ENABLE_WAYLAND", "1")
+    monkeypatch.setenv("PROTON_USE_WAYLAND", "1")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "wayland")
+    monkeypatch.setenv("APPIMAGE", "/wLib.AppImage")
+    monkeypatch.setattr(
+        display_launcher,
+        "get_rpgmaker_linux_runner_status",
+        lambda: {"available": True, "path": "/runner"},
+    )
+    with (
+        patch("subprocess.Popen") as popen,
+        patch("threading.Thread"),
+        patch("os.access", return_value=True),
+    ):
+        result = display_launcher.launch(
+            target.as_posix(),
+            "SDL_VIDEODRIVER=wayland %command%",
+            run_wayland=True,
+            launch_mode=mode,
+            proton_version=runner,
+            custom_prefix=str(tmp_path / "prefix"),
+            display_mode="x11",
+        )
+    assert result == {"success": True}
+    env = popen.call_args.kwargs["env"]
+    assert env["DISPLAY"] == ":1"
+    assert env["SDL_VIDEODRIVER"] == "wayland"
+    assert env["SDL_VIDEO_DRIVER"] == "x11"
+    assert env["QT_QPA_PLATFORM"] == "xcb"
+    assert env["MESA_VK_WSI_PRESENT_MODE"] == "immediate"
+    for name in (
+        "WAYLAND_DISPLAY",
+        "WAYLAND_SOCKET",
+        "PROTON_ENABLE_WAYLAND",
+        "PROTON_USE_WAYLAND",
+        "APPIMAGE",
+    ):
+        assert name not in env
+
+
+def test_auto_keeps_previous_environment(display_launcher, tmp_path):
+    target = tmp_path / "game.sh"
+    target.touch(mode=0o755)
+    with (
+        patch.dict(
+            os.environ,
+            {
+                "WAYLAND_DISPLAY": "wayland-1",
+                "QT_QPA_PLATFORM": "wayland",
+                "SDL_VIDEODRIVER": "wayland",
+            },
+            clear=True,
+        ),
+        patch("subprocess.Popen") as popen,
+        patch("threading.Thread"),
+        patch("os.access", return_value=True),
+    ):
+        assert display_launcher.launch(
+            target.as_posix(), run_wayland=True, display_mode="auto"
+        )["success"]
+    env = popen.call_args.kwargs["env"]
+    assert env["WAYLAND_DISPLAY"] == "wayland-1"
+    assert env["SDL_VIDEODRIVER"] == ""
+    assert env["MESA_VK_WSI_PRESENT_MODE"] == "immediate"
+    assert env["vk_xwayland_wait_ready"] == "false"
+    assert "QT_QPA_PLATFORM" not in env
+    assert "GDK_BACKEND" not in env
+
+
+def test_x11_fails_before_spawn_without_display(
+    display_launcher, tmp_path, monkeypatch
+):
+    target = tmp_path / "game.sh"
+    target.touch()
+    monkeypatch.delenv("DISPLAY", raising=False)
+    with patch("subprocess.Popen") as popen:
+        result = display_launcher.launch(
+            target.as_posix(), display_mode="x11", sandbox_enabled=True
+        )
+    popen.assert_not_called()
+    assert result["success"] is False
+    assert result["error_code"] == "display_x11_unavailable"
+    assert "Xwayland" in result["error"] and "Display server" in result["error"]
+
+
+@pytest.mark.parametrize("player", ["browser", "builtin"])
+def test_display_mode_skips_web_players(
+    display_launcher, tmp_path, monkeypatch, player
+):
+    target = tmp_path / "index.html"
+    target.touch()
+    monkeypatch.delenv("DISPLAY", raising=False)
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-1")
+    monkeypatch.setattr("core.launcher.web_player_devtools_enabled", lambda: False)
+    with patch("subprocess.Popen") as popen, patch("threading.Thread"):
+        result = display_launcher.launch(
+            target.as_posix(), html_player=player, display_mode="x11", game_id=3
+        )
+    assert result["success"] is True
+    assert popen.call_args.kwargs["env"]["WAYLAND_DISPLAY"] == "wayland-1"
+
+
+@pytest.mark.parametrize("runner", ["wine", "/tmp/GE-Proton/proton"])
+def test_wayland_launch_selects_wine_or_proton_driver(
+    display_launcher, tmp_path, monkeypatch, runner
+):
+    (tmp_path / "wayland-0").touch()
+    target = tmp_path / "game.exe"
+    target.touch()
+    monkeypatch.setenv("DISPLAY", ":1")
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    wine = tmp_path / "bin" / "wine"
+    wine.parent.mkdir()
+    wine.touch()
+    driver = tmp_path / "lib/wine/x86_64-unix/winewayland.so"
+    driver.parent.mkdir(parents=True)
+    driver.touch()
+    monkeypatch.setattr(
+        "core.launcher.host_which", lambda name: str(wine) if name == "wine" else None
+    )
+    with patch("subprocess.Popen") as popen, patch("threading.Thread"):
+        result = display_launcher.launch(
+            target.as_posix(),
+            launch_mode="wine_proton",
+            proton_version=runner,
+            display_mode="wayland",
+            custom_prefix=str(tmp_path / "prefix"),
+        )
+    assert result["success"] is True
+    env = popen.call_args.kwargs["env"]
+    assert env["QT_QPA_PLATFORM"] == "wayland;xcb"
+    if runner == "wine":
+        assert "DISPLAY" not in env
+    else:
+        assert env["PROTON_ENABLE_WAYLAND"] == "1"
+        assert env["DISPLAY"] == ":1"
+
+
+def test_display_mode_skip_is_in_debug_log(display_launcher, tmp_path, monkeypatch):
+    target = tmp_path / "game.sh"
+    target.touch(mode=0o755)
+    monkeypatch.setattr(
+        "core.launcher.get_setting",
+        lambda key: "true" if key == "enable_logging" else None,
+    )
+    with (
+        patch("subprocess.Popen"),
+        patch("threading.Thread"),
+        patch("os.access", return_value=True),
+    ):
+        assert display_launcher.launch(
+            target.as_posix(), display_mode_skip="Steam Gaming Mode"
+        )["success"]
+    assert (
+        "Display mode skipped: Steam Gaming Mode"
+        in target.with_name("game_wlib.log").read_text()
+    )
+
+
+@pytest.mark.parametrize("use_ozone_flag", [False, True])
+def test_native_nwjs_wayland_argument(
+    display_launcher, tmp_path, monkeypatch, use_ozone_flag
+):
+    target = tmp_path / "nw"
+    target.touch(mode=0o755)
+    (tmp_path / "libnw.so").touch()
+    (tmp_path / "wayland-0").touch()
+    monkeypatch.setenv("WAYLAND_DISPLAY", "wayland-0")
+    monkeypatch.setenv("XDG_RUNTIME_DIR", str(tmp_path))
+    args = "--ozone-platform=x11" if use_ozone_flag else "--profile game"
+    with (
+        patch("subprocess.Popen") as popen,
+        patch("threading.Thread"),
+        patch("os.access", return_value=True),
+    ):
+        assert display_launcher.launch(target.as_posix(), args, display_mode="wayland")[
+            "success"
+        ]
+    command = popen.call_args.args[0]
+    assert command[1] == "--use-gl=desktop"
+    assert command[2:] == (
+        ["--ozone-platform=x11"]
+        if use_ozone_flag
+        else ["--ozone-platform-hint=auto", "--profile", "game"]
+    )
+
+
 @pytest.fixture(autouse=True)
 def _linux_launcher_by_default(monkeypatch, tmp_path):
     # Mocked processes must never escape a test through atexit callbacks.

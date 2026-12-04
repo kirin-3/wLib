@@ -29,6 +29,10 @@ def _nwjs_library(game_dir: str) -> str | None:
     return None
 
 
+def is_native_nwjs(game_dir: str) -> bool:
+    return _nwjs_library(game_dir) is not None
+
+
 def _tunables_allowing_execstack(current: str) -> str:
     entries = [entry for entry in current.split(":") if entry]
     if any(entry.startswith(f"{EXECSTACK_TUNABLE_NAME}=") for entry in entries):

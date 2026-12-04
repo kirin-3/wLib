@@ -26,7 +26,7 @@ from core.backup_format import (
     SQLITE_INTEGER_MAX,
     BackupValidationError,
 )
-from core import database, gamescope, lewdcorner
+from core import database, display_server, gamescope, lewdcorner
 from core.database import (
     DEFAULT_PLAY_STATUS,
     GENERAL_SETTINGS_KEYS,
@@ -124,6 +124,7 @@ METADATA_FIELDS = (
 USER_STATE_FIELDS = (
     "block_network",
     "html_player",
+    "display_server",
     "play_status",
     "finished_version",
     "last_played_version",
@@ -154,6 +155,7 @@ LAUNCH_CONFIG_FIELDS = (
     "launch_mode",
     "run_japanese_locale",
     "run_wayland",
+    "display_server",
     "auto_inject_ce",
     "sandbox_enabled",
     "block_network",
@@ -1644,6 +1646,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return gamescope.normalize_game_field(field, value)
     if field == "html_player":
         return database.normalize_html_player(value)
+    if field == "display_server":
+        return display_server.normalize_game_value(value)
     if field == "launch_mode":
         return normalize_launch_mode(value)
     if field == "collections":
@@ -2384,6 +2388,8 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         return database.normalize_tool_override(local_value) == "default"
     if field == "html_player":
         return database.normalize_html_player(local_value) == ""
+    if field == "display_server":
+        return display_server.normalize_game_value(local_value) == "default"
     if (
         field in database.THREAD_STATE_COLUMNS
         or field == database.THREAD_STATES_AT_COLUMN
@@ -2631,6 +2637,9 @@ def apply_library_backup(
                     )
                     if sync and not fields.get("cover_image_path"):
                         _ = fields.pop("cover_image_path", None)
+                    if fields.get("display_server") == "default":
+                        # An inherited setting cannot erase an explicit local choice.
+                        _ = fields.pop("display_server")
                     metadata_fill_only = _is_thread_less_fallback(
                         cursor, item, imported_game, local_id
                     )

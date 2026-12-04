@@ -18,6 +18,7 @@ def test_request_from_game_maps_launch_settings():
         "command_line_args": "--test",
         "run_japanese_locale": 1,
         "run_wayland": 1,
+        "display_server": "x11",
         "auto_inject_ce": 1,
         "custom_prefix": "/prefix",
         "proton_version": "/proton",
@@ -72,7 +73,7 @@ def test_early_ticks_and_tool_overrides(monkeypatch):
     assert launcher.launch.call_args.kwargs["block_network"] is True
 
 
-def _launch_kwargs(monkeypatch, game):
+def _launch_kwargs(monkeypatch, game, **overrides):
     monkeypatch.setattr("core.database.get_all_games", lambda: [game])
     monkeypatch.setattr("core.database.list_game_launch_targets", lambda _: [])
     import os
@@ -83,7 +84,9 @@ def _launch_kwargs(monkeypatch, game):
     )
     launcher = MagicMock()
     launcher.launch.return_value = {"success": True, "tracks_playtime": False}
-    assert launch_tracked(launcher, game["id"], request_from_game(game))["success"]
+    assert launch_tracked(
+        launcher, game["id"], {**request_from_game(game), **overrides}
+    )["success"]
     return launcher.launch.call_args.kwargs
 
 
@@ -97,6 +100,38 @@ def test_gamescope_default_follows_global_on(monkeypatch):
     )
     assert kwargs["gamescope"]["filter"] == "fsr"
     assert kwargs["gamescope"]["window_mode"] == "fullscreen"
+
+
+@pytest.mark.parametrize(
+    ("gamescope", "gaming_mode", "request_mode", "mode", "skip"),
+    [
+        ("default", False, "x11", "auto", "gamescope"),
+        ("off", True, "x11", "auto", "Steam Gaming Mode"),
+        ("off", False, "x11", "x11", None),
+        ("off", False, "default", "wayland", None),
+    ],
+)
+def test_display_mode_with_request_and_gamescope(
+    monkeypatch, gamescope, gaming_mode, request_mode, mode, skip
+):
+    from core.database import update_setting
+
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr("core.steam_env.gaming_mode", lambda: gaming_mode)
+    update_setting("gamescope_enabled", "true")
+    update_setting("game_display_server", "wayland")
+    kwargs = _launch_kwargs(
+        monkeypatch,
+        {
+            "id": 8,
+            "exe_path": "/game",
+            "gamescope": gamescope,
+            "display_server": "wayland",
+        },
+        display_server=request_mode,
+    )
+    assert kwargs["display_mode"] == mode
+    assert kwargs.get("display_mode_skip") == skip
 
 
 def test_gamescope_off_passes_nothing(monkeypatch):

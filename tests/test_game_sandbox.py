@@ -945,6 +945,28 @@ def test_sandboxie_tools_run_without_a_console_window(monkeypatch):
     assert run.call_args.kwargs["creationflags"] == 0x08000000
 
 
+@pytest.mark.parametrize("mode", ["auto", "x11", "wayland"])
+def test_sandbox_display_binds(mode):
+    wayland_display = "wayland-1"
+    runtime = "/run/user/1000"
+    argv = sandbox.build_bwrap_argv(
+        ["game"],
+        game_dir="/games",
+        home="/home/u",
+        sandbox_home="/s",
+        cwd="/games",
+        environment={"XDG_RUNTIME_DIR": runtime, "WAYLAND_DISPLAY": wayland_display},
+        x11_sockets=("X0", "X1"),
+        wayland_socket=mode != "x11",
+    )
+    assert (os.path.join(runtime, wayland_display) in argv) == (mode != "x11")
+    assert os.path.join(runtime, "wayland-0") not in argv
+    assert "/tmp/.X11-unix/X0" in argv
+    assert "/tmp/.X11-unix/X1" in argv
+    assert os.path.join(runtime, "pipewire-0") in argv
+    assert os.path.join(runtime, "pulse") in argv
+
+
 def _run_gamescope_shim(argv, tmp_path, env):
     """Run the shim with a fake bwrap that prints its arguments, one per line."""
     assert argv[:3] == ["sh", "-c", sandbox.GAMESCOPE_BIND_SHIM]

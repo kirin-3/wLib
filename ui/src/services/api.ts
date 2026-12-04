@@ -1415,6 +1415,7 @@ export interface GameRecord {
   command_line_args?: string;
   run_japanese_locale?: boolean;
   run_wayland?: boolean;
+  display_server?: GameDisplayServer;
   auto_inject_ce?: boolean;
   custom_prefix?: string;
   proton_version?: string;
@@ -1560,6 +1561,8 @@ export interface PlatformCapabilities {
 }
 
 export type TorrentSeedMode = "ask" | "always" | "never";
+export type DisplayServer = "auto" | "x11" | "wayland";
+export type GameDisplayServer = "default" | DisplayServer;
 
 export type GamescopeWindowMode = "fullscreen" | "borderless" | "windowed";
 export type GamescopeScaler = "auto" | "integer" | "fit" | "fill" | "stretch";
@@ -1587,6 +1590,7 @@ export interface GamescopeSettings {
 }
 
 export interface SettingsPayload extends Partial<GamescopeSettings> {
+  game_display_server?: DisplayServer;
   gamemode_enabled?: boolean;
   mangohud_enabled?: boolean;
   html_builtin_player?: boolean;
@@ -1862,6 +1866,7 @@ export interface GameToolResult extends ApiBasicResponse {
 }
 
 export interface SettingsResponse extends GamescopeSettings {
+  game_display_server: DisplayServer;
   gamemode_enabled: boolean;
   mangohud_enabled: boolean;
   html_builtin_player: boolean;
@@ -2664,7 +2669,8 @@ class ApiService {
     auto_inject_ce = false,
     custom_prefix = "",
     proton_version = "",
-    launch_mode: LaunchMode = "auto"
+    launch_mode: LaunchMode = "auto",
+    display_server?: GameDisplayServer,
   ): Promise<LaunchGameResponse> {
     return this.invoke(
       "launch_game",
@@ -2677,6 +2683,7 @@ class ApiService {
       custom_prefix,
       proton_version,
       launch_mode,
+      ...(display_server === undefined ? [] : [display_server]),
     );
   }
 

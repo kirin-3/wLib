@@ -73,6 +73,8 @@ import type {
   GameSource,
   NoteLink,
   GameRecord,
+  DisplayServer,
+  GameDisplayServer,
   LaunchTarget,
   PlatformCapabilities,
   PlaySession,
@@ -95,6 +97,7 @@ import {
 import type { LaunchMode } from "../../utils/launchMode";
 import { performanceToolName, performanceToolState } from "../../utils/performanceTools";
 import { FILTER_OPTIONS, SCALER_OPTIONS, argsError, gamescopeEnabledForGame, normalizeResolution, resolutionError } from "../../utils/gamescope";
+import { displayServerChip, gameDisplayServerOptions, normalizeDisplayServer, normalizeGameDisplayServer } from "../../utils/displayServer";
 import { loadPlatformCapabilities } from "../../utils/platformCapabilities";
 import { showSteamGameControl, steamIneligibleNote, steamStateLabel } from "../../utils/steam";
 import {
@@ -515,6 +518,12 @@ const markScreenshotFailed = (image: ScreenshotUrls) => {
 };
 const runJapaneseLocale = ref(false);
 const runWayland = ref(false);
+const displayServer = ref<GameDisplayServer>("default");
+const globalDisplayServer = ref<DisplayServer>("auto");
+const displayOptions = computed(() => gameDisplayServerOptions(globalDisplayServer.value));
+const displayServerNote = computed(() => gamescopeOn.value
+  ? "Gamescope decides the display server for this game."
+  : platformCapabilities.value.gaming_mode ? "Steam Gaming Mode decides the display server for this game." : "");
 const autoInjectCe = ref(false);
 const customPrefix = ref("");
 const protonVersion = ref("");
@@ -664,7 +673,11 @@ const advancedActive = computed<string[]>(() => {
       items.push("Gamescope options");
   }
   if (caps.japanese_locale && runJapaneseLocale.value) items.push("Japanese locale");
-  if (caps.wayland && runWayland.value) items.push("Wayland mode");
+  if (caps.wayland) {
+    const displayChip = displayServerChip(displayServer.value, globalDisplayServer.value);
+    if (displayChip && !displayServerNote.value) items.push(displayChip);
+    if (runWayland.value) items.push("Xwayland fixes");
+  }
   if (showCheatEngineRow.value && autoInjectCe.value) items.push("Cheat Engine");
   return items;
 });
@@ -942,6 +955,7 @@ const formFields = (): Record<PendingField, unknown> => ({
     engine: engine.value,
     run_japanese_locale: runJapaneseLocale.value,
     run_wayland: runWayland.value,
+    display_server: displayServer.value,
     auto_inject_ce: autoInjectCe.value,
     use_custom_prefix: useCustomPrefix.value,
     custom_prefix: customPrefix.value,
@@ -1077,6 +1091,7 @@ const gameFormValues = (g: GameRecord): Record<string, unknown> => ({
   engine: normalizeEngine(g.engine),
   run_japanese_locale: !!g.run_japanese_locale,
   run_wayland: !!g.run_wayland,
+  display_server: normalizeGameDisplayServer(g.display_server),
   auto_inject_ce: !!g.auto_inject_ce,
   use_custom_prefix: !!g.custom_prefix,
   custom_prefix: g.custom_prefix || "",
@@ -1116,6 +1131,7 @@ const formSetters: Record<string, (value: unknown) => void> = {
   engine: (v) => { engine.value = v as EngineOption; },
   run_japanese_locale: (v) => { runJapaneseLocale.value = !!v; },
   run_wayland: (v) => { runWayland.value = !!v; },
+  display_server: (v) => { displayServer.value = normalizeGameDisplayServer(v); },
   auto_inject_ce: (v) => { autoInjectCe.value = !!v; },
   use_custom_prefix: (v) => { useCustomPrefix.value = !!v; },
   custom_prefix: (v) => { customPrefix.value = String(v); },
@@ -1210,6 +1226,7 @@ watch(
         engine.value = normalizeEngine(g.engine);
         runJapaneseLocale.value = g.run_japanese_locale ? true : false;
         runWayland.value = g.run_wayland ? true : false;
+        displayServer.value = normalizeGameDisplayServer(g.display_server);
         autoInjectCe.value = g.auto_inject_ce ? true : false;
         gamemode.value = g.gamemode || "default";
         mangohud.value = g.mangohud || "default";
@@ -1313,6 +1330,7 @@ watch(
       // The HTML player default applies on every platform; GameMode/MangoHud only on Linux.
       void api.getSettings().then(value => {
         htmlBuiltinDefault.value = value.html_builtin_player !== false;
+        globalDisplayServer.value = normalizeDisplayServer(value.game_display_server);
         lcEnabled.value = !!value.lc_enabled;
         lcPlus.value = !!value.lc_plus;
         performanceDefaults.value = { gamemode: !!value.gamemode_enabled, mangohud: !!value.mangohud_enabled, gamescope: !!value.gamescope_enabled };
@@ -2209,6 +2227,7 @@ const save = async () => {
       run_wayland: platformCapabilities.value.wayland
         ? runWayland.value
         : !!props.game.run_wayland,
+      ...(platformCapabilities.value.wayland ? { display_server: displayServer.value } : {}),
       auto_inject_ce: platformCapabilities.value.cheat_engine_injection
         ? autoInjectCe.value
         : !!props.game.auto_inject_ce,
@@ -2323,6 +2342,7 @@ const buildLaunchPayload = (targetPath: string): GameRecord | null => {
       run_wayland: platformCapabilities.value.wayland
         ? !!runWayland.value
         : !!props.game.run_wayland,
+      ...(platformCapabilities.value.wayland ? { display_server: displayServer.value } : {}),
       auto_inject_ce: platformCapabilities.value.cheat_engine_injection
         ? !isNativeLaunchMode.value && !!autoInjectCe.value
         : !!props.game.auto_inject_ce,
@@ -3601,22 +3621,36 @@ const removeAttachment = async (name: string) => {
               </div>
 
               <div v-if="platformCapabilities.wayland">
+                <label for="detail-display-server" class="modal-label">Display server</label>
+                <select id="detail-display-server" v-model="displayServer" class="modal-input w-full"
+                  :aria-describedby="displayServerNote ? 'detail-display-help detail-display-note' : 'detail-display-help'">
+                  <option v-for="option in displayOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <p id="detail-display-help" class="text-xs mt-1" style="color: var(--text-secondary)">
+                  Choose X11 for tools that require X11 windows. Wayland uses native Wayland where supported and falls back to X11.
+                </p>
+                <p v-if="displayServerNote" id="detail-display-note" class="text-xs mt-1" style="color: var(--text-secondary)">
+                  {{ displayServerNote }}
+                </p>
+              </div>
+
+              <div v-if="platformCapabilities.wayland">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium" style="color: var(--text-primary)">
-                    Run in Wayland compatibility mode
+                    Xwayland fixes
                   </span>
                   <label class="relative inline-flex items-center cursor-pointer ml-auto">
                     <input
                       type="checkbox"
                       v-model="runWayland"
-                      aria-label="Run in Wayland compatibility mode"
+                      aria-label="Xwayland fixes"
                       class="sr-only peer"
                     />
                     <div class="ui-toggle"></div>
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Enable this if your system uses Wayland and the game crashes or freezes on launch.
+                  Apply fixes for games that crash, freeze, or stutter on Xwayland.
                 </p>
               </div>
 

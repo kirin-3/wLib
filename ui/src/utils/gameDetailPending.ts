@@ -26,6 +26,7 @@ export const PENDING_FIELD_AREA = {
   command_line_args: "Launch",
   run_japanese_locale: "Launch",
   run_wayland: "Launch",
+  display_server: "Launch",
   auto_inject_ce: "Launch",
   use_custom_prefix: "Launch",
   custom_prefix: "Launch",

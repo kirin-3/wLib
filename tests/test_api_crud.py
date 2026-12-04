@@ -399,6 +399,35 @@ def test_launch_uses_stored_sandbox_flag_for_extra_target(monkeypatch):
     assert captured["game_title"] == "Sandbox game"
 
 
+def test_additional_target_uses_stored_display_server(monkeypatch):
+    from core.database import add_game_launch_target, update_game, update_setting
+    from core.api_mixins.base import (
+        SOURCES_RESOLVED_ONCE_SETTING,
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+    )
+
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr("core.steam_env.gaming_mode", lambda: False)
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    game_id = add_game("Game", "/game.exe")
+    add_game_launch_target(game_id, "Extra", "/extra.exe")
+    update_game(game_id, {"display_server": "x11"})
+    api = Api()
+    captured = []
+
+    def launch(path, *args, **kwargs):
+        captured.append((path, kwargs["display_mode"]))
+        return {"success": True, "tracks_playtime": False}
+
+    monkeypatch.setattr(api.launcher, "launch", launch)
+    assert api.launch_game(game_id, exe_path="/extra.exe")["success"]
+    assert api.launch_game(game_id, exe_path="/extra.exe", display_server="wayland")[
+        "success"
+    ]
+    assert captured == [("/extra.exe", "x11"), ("/extra.exe", "wayland")]
+
+
 def test_sandbox_bulk_api_and_custom_path_validation():
     api = Api()
     add_game("One", "/one")

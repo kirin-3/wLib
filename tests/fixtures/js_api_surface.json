@@ -398,7 +398,8 @@
     "auto_inject_ce",
     "custom_prefix",
     "proton_version",
-    "launch_mode"
+    "launch_mode",
+    "display_server"
   ],
   "list_bepinex_versions": [
     "game_id"

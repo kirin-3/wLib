@@ -10,10 +10,15 @@ from unittest.mock import MagicMock
 import pytest
 
 from core.api import Api
+from core.api_mixins.base import (
+    SOURCES_RESOLVED_ONCE_SETTING,
+    SOURCE_TAGS_MERGED_ONCE_SETTING,
+)
 from core.database import (
     add_game,
     add_game_launch_target,
     create_collection,
+    delete_game,
     get_all_games,
     get_collections,
     get_connection,
@@ -78,6 +83,75 @@ def test_sandbox_backup_exports_preferences_without_storage(tmp_path, monkeypatc
     assert sync["settings"]["general"]["sandbox_new_games"] == "true"
     assert "sandboxie_custom_path" not in json.dumps(sync)
     assert "sandbox_enabled" not in json.dumps(sync)
+
+
+def test_display_server_backup_and_sync_round_trip():
+    game_id = add_game(
+        "Display", "/game", f95_url="https://f95zone.to/threads/display.123/"
+    )
+    update_game(game_id, {"display_server": "x11"})
+    options = {"sections": [SECTION_LAUNCH_CONFIG]}
+    backup = build_library_backup(options)
+    assert backup["games"][0]["launch_config"]["display_server"] == "x11"
+    sync = build_sync_backup("2026-12-04T00:00:00Z", "peer")
+    assert sync["games"][0]["user_state"]["display_server"] == "x11"
+
+    delete_game(game_id)
+    apply_library_backup(backup, options)
+    game = get_all_games()[0]
+    assert game["display_server"] == "x11"
+    backup["games"][0]["launch_config"]["display_server"] = "default"
+    apply_library_backup(backup, options)
+    assert get_all_games()[0]["display_server"] == "x11"
+
+    update_game(game["id"], {"display_server": "default"})
+    apply_library_backup(
+        sync, {"sections": SYNC_SECTIONS}, sync=True, merge_mode="fill_missing"
+    )
+    assert get_all_games()[0]["display_server"] == "x11"
+    sync["games"][0]["user_state"]["display_server"] = "default"
+    apply_library_backup(sync, {"sections": SYNC_SECTIONS}, sync=True)
+    assert get_all_games()[0]["display_server"] == "x11"
+
+
+@pytest.mark.parametrize("launch_config", [{}, {"display_server": "mir"}])
+def test_display_server_backup_missing_or_unknown_value(launch_config):
+    game_id = add_game(
+        "Display", "/game", f95_url="https://f95zone.to/threads/display.123/"
+    )
+    update_game(game_id, {"display_server": "x11"})
+    options = {"sections": [SECTION_LAUNCH_CONFIG]}
+    backup = build_library_backup(options)
+    backup["games"][0]["launch_config"] = {"run_wayland": 1, **launch_config}
+    delete_game(game_id)
+    apply_library_backup(backup, options)
+    assert get_all_games()[0]["display_server"] == "default"
+    assert get_all_games()[0]["run_wayland"] == 1
+
+
+def test_global_display_server_is_device_local():
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    key = "game_display_server"
+    assert api.get_settings()[key] == "auto"
+    assert api.save_settings({key: "x11"})["success"]
+    invalid = api.save_settings({key: "mir"})
+    assert invalid == {
+        "success": False,
+        "field": key,
+        "error": "Display server must be Auto, X11, or Wayland",
+    }
+    assert api.get_settings()[key] == "x11"
+
+    backup = build_library_backup()
+    sync = build_sync_backup("2026-12-04T00:00:00Z", "peer")
+    for payload in (backup, sync):
+        assert key not in json.dumps(payload)
+        payload["settings"]["general"][key] = "wayland"
+    apply_library_backup(backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    apply_library_backup(sync, {"sections": SYNC_SECTIONS}, sync=True)
+    assert api.get_settings()[key] == "x11"
 
 
 def test_locale_emulator_path_is_a_path_setting():

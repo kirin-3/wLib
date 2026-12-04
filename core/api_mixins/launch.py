@@ -547,6 +547,7 @@ class LaunchMixin(ApiBase):
         custom_prefix: str = "",
         proton_version: str = "",
         launch_mode: str = "auto",
+        display_server: object = None,
     ) -> Mapping[str, object]:
         """
         Uses the Launcher class to execute the game via Proton/Wine.
@@ -587,6 +588,11 @@ class LaunchMixin(ApiBase):
                 "command_line_args": command_line_args,
                 "run_japanese_locale": run_japanese_locale,
                 "run_wayland": run_wayland,
+                **(
+                    {"display_server": display_server}
+                    if display_server is not None
+                    else {}
+                ),
                 "auto_inject_ce": auto_inject_ce,
                 "custom_prefix": custom_prefix,
                 "proton_version": proton_version,

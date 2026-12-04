@@ -11,7 +11,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, cast
 
-from core import database, game_lookup, lewdcorner
+from core import database, display_server, game_lookup, lewdcorner
 from core.f95zone import extract_thread_id, thread_urls_match
 from core.database import (
     normalize_launch_mode,
@@ -1276,6 +1276,10 @@ class LibraryMixin(ApiBase):
         if "launch_mode" in updated_fields:
             updated_fields["launch_mode"] = normalize_launch_mode(
                 updated_fields["launch_mode"]
+            )
+        if "display_server" in updated_fields:
+            updated_fields["display_server"] = display_server.normalize_game_value(
+                updated_fields["display_server"]
             )
         if updated_fields.get("save_path_override") is not None:
             # Same rules as set_game_save_folder, so this path can't bypass them.

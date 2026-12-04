@@ -139,9 +139,9 @@ async (page) => {
     check(await advanced.getByTestId("launch-advanced-state").textContent() === "All at default", "Collapsed Advanced must say that nothing in it is changed");
     await advanced.locator("summary").click();
     await dialog.getByText("Enable this if the game has unreadable text", { exact: false }).waitFor();
-    await dialog.getByLabel("Run in Wayland compatibility mode").evaluate(el => el.click());
-    check((await advanced.getByTestId("launch-advanced-state").textContent()).includes("Wayland mode"), "The Advanced summary must name a changed option");
-    await dialog.getByLabel("Run in Wayland compatibility mode").evaluate(el => el.click());
+    await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
+    check((await advanced.getByTestId("launch-advanced-state").textContent()).includes("Xwayland fixes"), "The Advanced summary must name a changed option");
+    await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
     check(await dialog.getByRole("button", { name: "Move Part 2 up" }).isDisabled(), "The first target cannot move up");
     await dialog.getByRole("button", { name: "Move Extras up" }).click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-launch-targets")).find(target => target.label === "Extras").sort_order === 0);

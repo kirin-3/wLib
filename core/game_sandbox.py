@@ -629,6 +629,7 @@ def build_bwrap_argv(
     writable_paths: tuple[str, ...] = (),
     x11_sockets: tuple[str, ...] = (),
     gamescope: bool = False,
+    wayland_socket: bool = True,
     mangohud: MangoHudMounts | None = None,
 ) -> list[str]:
     """Build bubblewrap argv; optional host paths are handled by try flags.
@@ -809,11 +810,10 @@ def build_bwrap_argv(
         argv += _x11_socket_binds(x11_sockets)
     runtime = env.get("XDG_RUNTIME_DIR", "")
     if runtime:
-        for name in (
-            *(() if gamescope else ((env.get("WAYLAND_DISPLAY") or "wayland-0"),)),
-            "pipewire-0",
-            "pulse",
-        ):
+        names = ["pipewire-0", "pulse"]
+        if wayland_socket and not gamescope:
+            names.insert(0, env.get("WAYLAND_DISPLAY") or "wayland-0")
+        for name in names:
             path = name if name.startswith("/") else os.path.join(runtime, name)
             argv += ["--ro-bind-try", path, path]
     if not gamescope:

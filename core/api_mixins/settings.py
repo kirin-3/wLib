@@ -24,7 +24,7 @@ from core.bridge_exposure import hide_from_js, python_only
 from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
 from core.api_mixins.base import ApiBase
-from core import lewdcorner, source_tags
+from core import display_server, lewdcorner, source_tags
 from core.api_mixins.types import (
     OpenPathResult,
     URLResponseContext,
@@ -127,6 +127,9 @@ class SettingsMixin(ApiBase):
             "gamemode_enabled": get_setting_fn("gamemode_enabled") == "true",
             "mangohud_enabled": get_setting_fn("mangohud_enabled") == "true",
             **self._gamescope_settings_payload(get_setting_fn),
+            display_server.GAME_DISPLAY_SERVER_SETTING: display_server.normalize_setting_value(
+                get_setting_fn(display_server.GAME_DISPLAY_SERVER_SETTING)
+            ),
             "html_builtin_player": get_setting_fn("html_builtin_player") != "false",
             "web_player_devtools": get_setting_fn("web_player_devtools") != "false",
             **self._torrent_settings_payload(),
@@ -345,6 +348,17 @@ class SettingsMixin(ApiBase):
             return {"success": False, "error": "Settings must be an object"}
 
         settings_map = cast(Mapping[str, object], settings)
+        display_key = display_server.GAME_DISPLAY_SERVER_SETTING
+        display_value = None
+        if display_key in settings_map:
+            raw_display = settings_map[display_key]
+            display_value = display_server.normalize_setting_value(raw_display)
+            if not isinstance(raw_display, str) or raw_display != display_value:
+                return {
+                    "success": False,
+                    "field": display_key,
+                    "error": "Display server must be Auto, X11, or Wayland",
+                }
         lc_plus_mode: str | None = None
         if lewdcorner.LC_PLUS_MODE in settings_map:
             raw_mode = settings_map[lewdcorner.LC_PLUS_MODE]
@@ -727,6 +741,8 @@ class SettingsMixin(ApiBase):
             pending.update(torrent_values)
             pending.update(queue_values)
             pending.update(gamescope_values)
+            if display_value is not None:
+                pending[display_key] = display_value
             update_settings(
                 pending,
                 custom_play_statuses=custom_statuses

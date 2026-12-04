@@ -1779,6 +1779,7 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       game.custom_prefix || "",
       game.proton_version || "",
       game.launch_mode || "auto",
+      game.display_server,
     );
     if (result && !result.success) {
       if (result.code === WEB_MEDIA_UNSUPPORTED || result.code === WEB_MEDIA_CONVERTING) {

@@ -30,6 +30,7 @@
     "core/app_version.py",
     "core/bridge_exposure.py",
     "core/database.py",
+    "core/display_server.py",
     "core/extension_server.py",
     "core/launcher.py",
     "core/scraper.py",

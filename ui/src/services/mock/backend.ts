@@ -535,6 +535,7 @@ export class MockBackend {
           rating: String(args[6] || ""), rating_count: null, developer: String(args[7] || ""),
           engine: String(args[8] || ""),
           run_japanese_locale: !!args[9], run_wayland: !!args[10], auto_inject_ce: !!args[11],
+          display_server: "default",
           custom_prefix: String(args[12] || ""), proton_version: String(args[13] || ""),
           launch_mode: args[14] as LaunchMode,
           command_line_args: String(args[15] || ""), date_added: new Date().toISOString(),
@@ -2206,6 +2207,7 @@ export class MockBackend {
           ...CONSERVATIVE_PLATFORM_CAPABILITIES, platform: "linux", sandbox: "bwrap", wine_proton: true,
           japanese_locale: true,
           runtime_installers: true, wayland: true, rpgmaker_linux: true, cheat_engine_injection: true, companion_tools: true,
+          gaming_mode: localStorage.getItem("wlib-mock-gaming-mode") === "true",
           launch_modes: LAUNCH_MODE_OPTIONS.map((option) => option.value),
         };
         if (mockPlatform === "windows") return {
