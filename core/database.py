@@ -3802,7 +3802,10 @@ def create_collection(name: object, game_id: int | None = None) -> list[str]:
         _ = conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
         collections = _read_collections(cursor)
-        normalized = _validate_new_collection_name(name, collections)
+        preset_names = [
+            str(preset["name"]) for preset in _read_library_filter_presets(cursor)
+        ]
+        normalized = _validate_new_collection_name(name, [*collections, *preset_names])
         collections.append(normalized)
         _write_collections_setting(cursor, collections)
         if game_id is not None:
@@ -3822,6 +3825,9 @@ def rename_collection(old_name: object, new_name: object) -> list[str]:
         _ = conn.execute("BEGIN IMMEDIATE")
         cursor = conn.cursor()
         collections = _read_collections(cursor)
+        preset_names = [
+            str(preset["name"]) for preset in _read_library_filter_presets(cursor)
+        ]
         old_key = str(old_name or "").strip().casefold()
         old_index = next(
             (
@@ -3843,7 +3849,7 @@ def rename_collection(old_name: object, new_name: object) -> list[str]:
             new_key == name.casefold()
             for index, name in enumerate(collections)
             if index != old_index
-        ):
+        ) or any(new_key == name.casefold() for name in preset_names):
             raise ValueError(f"A collection named '{new_normalized}' already exists")
         collections[old_index] = new_normalized
         _write_collections_setting(cursor, collections)
@@ -4016,16 +4022,16 @@ def get_tag_colors() -> dict[str, str]:
     }
 
 
-def get_library_filter_presets() -> list[dict[str, object]]:
+def _validated_filter_presets(raw: object) -> list[dict[str, object]]:
     try:
-        stored = cast(object, json.loads(get_setting("library_filter_presets") or "[]"))
+        stored = cast(object, json.loads(str(raw or "[]")))
     except (ValueError, TypeError):
         return []
     if not isinstance(stored, list):
         return []
     # Imports and sync store this list unvalidated: keep only readable
-    # presets with unique names.
-    seen: set[str] = set()
+    # presets with unique names. "All" belongs to the built-in tab.
+    seen = set(RESERVED_COLLECTION_KEYS)
     result: list[dict[str, object]] = []
     for entry in cast(list[object], stored):
         preset = normalize_filter_preset(entry)
@@ -4037,6 +4043,59 @@ def get_library_filter_presets() -> list[dict[str, object]]:
         seen.add(key)
         result.append(preset)
     return result
+
+
+def _read_library_filter_presets(cursor: sqlite3.Cursor) -> list[dict[str, object]]:
+    _ = cursor.execute(
+        "SELECT value FROM settings WHERE key = 'library_filter_presets'"
+    )
+    row = cast(tuple[object, ...] | None, cursor.fetchone())
+    if row is None:
+        return []
+    return _validated_filter_presets(row[0])
+
+
+def get_library_filter_presets() -> list[dict[str, object]]:
+    return _validated_filter_presets(get_setting("library_filter_presets"))
+
+
+def save_library_filter_presets(presets: object) -> list[dict[str, object]]:
+    if not isinstance(presets, list):
+        raise ValueError("Filter presets must be a list")
+    validated: list[dict[str, object]] = []
+    seen: set[str] = set()
+    for entry in cast(list[object], presets):
+        preset = normalize_filter_preset(entry)
+        if preset is None:
+            raise ValueError("Each filter preset needs a name of 1–40 characters")
+        name = str(preset["name"])
+        key = name.casefold()
+        if key in RESERVED_COLLECTION_KEYS:
+            raise ValueError("'All' is reserved for the library-wide tab")
+        if key in seen:
+            raise ValueError(f"A collection named '{name}' already exists")
+        seen.add(key)
+        validated.append(preset)
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        collection_keys = {name.casefold() for name in _read_collections(cursor)}
+        stored_preset_keys = {
+            str(preset["name"]).casefold()
+            for preset in _read_library_filter_presets(cursor)
+        }
+        for preset in validated:
+            name = str(preset["name"])
+            key = name.casefold()
+            if key in collection_keys and key not in stored_preset_keys:
+                raise ValueError(f"A collection named '{name}' already exists")
+        _ = cursor.execute(
+            "INSERT INTO settings (key, value) VALUES ('library_filter_presets', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (json.dumps(validated),),
+        )
+        conn.commit()
+    return validated
 
 
 class CompanionTool(TypedDict):

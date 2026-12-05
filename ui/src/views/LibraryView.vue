@@ -1,7 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { activeFilterChips as buildFilterChips, removeFilterValue, type FilterChip } from "../utils/libraryFilters";
-import { confirmAction } from "../utils/confirm";
+import {
+  activeFilterChips as buildFilterChips,
+  gameMatchesFilterSet,
+  removeFilterValue,
+  type FilterChip,
+  type LibraryFilterSet,
+} from "../utils/libraryFilters";
+import { confirmAction, confirmThreeWay } from "../utils/confirm";
+import { addLeaveGuard } from "../utils/leaveGuard";
+import {
+  buildPresetFromEditState,
+  smartCollectionEditCanSave,
+  smartCollectionEditHasChanges,
+  startSmartCollectionEditState,
+  type SmartCollectionEditState,
+} from "../utils/smartCollectionEdit";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
 import {
   describeLibraryNoResults,
@@ -31,7 +45,7 @@ import { toCssPx } from "../utils/interfaceScalePreference";
 import TagColorPicker from "../components/TagColorPicker.vue";
 import FilterPill from "../components/FilterPill.vue";
 import { colorForTag, loadTagColors } from "../utils/tagColors";
-import { useRoute, useRouter } from "vue-router";
+import { onBeforeRouteLeave, useRoute, useRouter } from "vue-router";
 import {
   IconArchive,
   IconBan,
@@ -85,9 +99,9 @@ import {
   DEFAULT_FILTER_SECTIONS,
   DEFAULT_LIBRARY_VIEW_STATE,
   hasStatusFilter,
+  loadSmartCollections,
   normalizeActiveCollection,
   normalizeFilterAndSort,
-  normalizeFilterPreset,
   normalizeLibraryViewState,
   readPresetsForSave,
   restoreSavedLibraryViewState,
@@ -99,6 +113,8 @@ import {
   SORT_FIELD_LABELS,
   sortOrderLabel,
   VALID_SORT_FIELDS,
+  type CollectionTabKind,
+  type SmartCollection,
   type SortState,
   type FilterCollection,
   type FilterInstallState,
@@ -149,16 +165,9 @@ import {
   formatLibrarySummary,
   gameTags,
   hasAvailableUpdate,
-  hasUnplayedUpdate,
   isUpdateSkipped,
-  hasNewSinceFinished,
-  matchesThreadStateFilter,
-  matchesMinRatingFilter,
   isWishlisted,
   matchesGameSearch,
-  matchesEngineFilter,
-  matchesSourceFilter,
-  matchesTagFilter,
   engineFilterKey,
   filterValueState,
   toggleExcludedFilterValue,
@@ -233,29 +242,51 @@ const displayState = computed(() => libraryDisplayState(gamesLoaded.value, loadE
 const customStatuses = ref<string[]>([]);
 // True once Settings has answered, so the custom status list is authoritative.
 const customStatusesLoaded = ref(false);
-// User-defined collections shown as tabs; activeCollection "" means "All".
+// User-defined manual collections and smart collections shown as tabs; activeCollection "" means "All".
 const userCollections = ref<string[]>([]);
+const collectionsLoaded = ref(false);
 const activeCollection = ref(DEFAULT_LIBRARY_VIEW_STATE.activeCollection);
+const activeCollectionKind = ref<CollectionTabKind>(DEFAULT_LIBRARY_VIEW_STATE.activeCollectionKind);
+const tabSort = ref<SortState | null>(null);
 const newCollectionName = ref("");
 const showNewCollectionInline = ref(false);
+const createCollectionKind = ref<CollectionTabKind>("manual");
 const collectionError = ref("");
-const renamingCollection = ref<string | null>(null);
+const renamingCollection = ref<{ name: string; kind: CollectionTabKind } | null>(null);
 const renameCollectionDraft = ref("");
 const newCollectionInput = useTemplateRef<HTMLInputElement>("newCollectionInput");
+const addCollectionButton = useTemplateRef<HTMLButtonElement>("addCollectionButton");
 const collectionTabsElement = useTemplateRef<HTMLElement>("collectionTabsElement");
-const collectionTabMenu = ref<{ name: string; x: number; y: number } | null>(null);
+const createCollectionMenu = ref<{ x: number; y: number } | null>(null);
+const createCollectionMenuElement = useTemplateRef<HTMLElement>("createCollectionMenuElement");
+const collectionTabMenu = ref<{ name: string; kind: CollectionTabKind; x: number; y: number } | null>(null);
 const collectionTabMenuElement = useTemplateRef<HTMLElement>("collectionTabMenuElement");
-// Saved filter presets listed after Quick filters in the filters pane.
+// Stored smart collections (`library_filter_presets` setting).
 const savedPresets = ref<LibraryFilterPreset[]>([]);
+const smartCollections = computed<SmartCollection[]>(() => loadSmartCollections(savedPresets.value));
+const activeSmartCollection = computed<SmartCollection | null>(() => {
+  if (activeCollectionKind.value !== "smart" || !activeCollection.value) return null;
+  const key = activeCollection.value.toLowerCase();
+  return smartCollections.value.find((entry) => entry.name.toLowerCase() === key) ?? null;
+});
 // True once Settings has answered, so a save can't treat "not loaded" as empty.
 const presetsLoaded = ref(false);
 const newPresetName = ref("");
 const presetError = ref("");
-// "Save as preset" in the active-filter chip row opens an inline name field.
+// "Save as smart collection" in the active-filter chip row opens an inline name field.
 const savePresetOpen = ref(false);
 const savePresetButton = useTemplateRef<HTMLButtonElement>("savePresetButton");
 const savePresetInput = useTemplateRef<HTMLInputElement>("savePresetInput");
-const quickFiltersList = useTemplateRef<HTMLElement>("quickFiltersList");
+// Smart collection edit mode: a draft that replaces the user's filters in the
+// pane and chip row without touching the persisted user filter refs.
+const smartEdit = ref<SmartCollectionEditState | null>(null);
+const smartEditDirty = computed(() => !!smartEdit.value && smartCollectionEditHasChanges(smartEdit.value));
+const smartEditCanSave = computed(() => !!smartEdit.value && smartCollectionEditCanSave(smartEdit.value));
+const smartEditError = ref("");
+const smartEditSaveAsNewOpen = ref(false);
+const smartEditNewName = ref("");
+const smartEditSaveAsNewInput = useTemplateRef<HTMLInputElement>("smartEditSaveAsNewInput");
+const smartEditSaveAsNewButton = useTemplateRef<HTMLButtonElement>("smartEditSaveAsNewButton");
 const showAddModal = ref(false);
 const showImportModal = ref(false);
 const showDetailModal = ref(false);
@@ -348,7 +379,17 @@ useControllerActions(libraryControllerScope, {
     const game = games.value.find(item => String(item.id) === card?.dataset.gameId);
     if (game) void toggleGame(game);
   },
-  back: () => { if (bulkBar.value?.closeMenu()) return true; if (savePresetOpen.value) { closeSavePreset(); return true; } if (!selectedIds.value.size && !selecting.value) return false; clearSelection(); return true; },
+  back: () => {
+    if (bulkBar.value?.closeMenu()) return true;
+    if (createCollectionMenu.value) { closeCreateCollectionMenu(); return true; }
+    if (collectionTabMenu.value) { closeCollectionTabMenu(); return true; }
+    if (savePresetOpen.value) { closeSavePreset(); return true; }
+    if (smartEditSaveAsNewOpen.value) { closeSmartEditSaveAsNew(); return true; }
+    if (smartEdit.value) { void cancelSmartCollectionEdit(); return true; }
+    if (!selectedIds.value.size && !selecting.value) return false;
+    clearSelection();
+    return true;
+  },
   menu: () => {
     if (selectedIds.value.size) bulkBar.value?.focusFirst();
     else (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true }));
@@ -356,14 +397,21 @@ useControllerActions(libraryControllerScope, {
   search: () => { if (searchInput.value) { controllerFocusText(searchInput.value); searchInput.value.select(); } },
   prevTab: () => cycleControllerCollection(-1),
   nextTab: () => cycleControllerCollection(1),
-  hints: () => [{ button: "A", label: selectedIds.value.size ? "Toggle selection" : "Open" }, { button: "B", label: selectedIds.value.size ? "Clear selection" : "Back" }, { button: "X", label: "Play" }, { button: "Y", label: "Search" }, { button: "Menu", label: selectedIds.value.size ? "Bulk actions" : "Actions" }, { button: "LB/RB", label: "Collections" }],
+  hints: () => [{ button: "A", label: selectedIds.value.size ? "Toggle selection" : "Open" }, { button: "B", label: smartEdit.value ? "Cancel" : selectedIds.value.size ? "Clear selection" : "Back" }, { button: "X", label: "Play" }, { button: "Y", label: "Search" }, { button: "Menu", label: selectedIds.value.size ? "Bulk actions" : "Actions" }, { button: "LB/RB", label: "Collections" }],
 });
 function cycleControllerCollection(step: number) {
   const tabs = [...(collectionTabsElement.value?.querySelectorAll<HTMLButtonElement>("[data-collection-tab]") ?? [])];
   if (!tabs.length) return;
-  const current = tabs.findIndex(tab => tab.dataset.collection === activeCollection.value);
+  const current = tabs.findIndex(
+    tab =>
+      (tab.dataset.collection ?? "") === activeCollection.value &&
+      (tab.dataset.collectionKind || "manual") === activeCollectionKind.value,
+  );
   const tab = tabs[(current + step + tabs.length) % tabs.length];
-  if (tab) { activeCollection.value = tab.dataset.collection ?? ""; void scrollSelectedCollectionTabIntoView(); }
+  if (tab) {
+    const kind: CollectionTabKind = tab.dataset.collectionKind === "smart" ? "smart" : "manual";
+    void selectCollectionTab(tab.dataset.collection ?? "", kind);
+  }
 }
 const filterStatuses = ref<string[]>([
   ...DEFAULT_LIBRARY_VIEW_STATE.filterStatuses,
@@ -399,11 +447,89 @@ const threadStateOptions = THREAD_STATE_FILTER_VALUES.map((value) => ({
   label: THREAD_STATE_FILTER_LABELS[value],
   icon: threadStateIcons[value],
 }));
+const paneFilterCollection = computed<FilterCollection>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterCollection : filterCollection.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterCollection = value;
+    else filterCollection.value = value;
+  },
+});
+const paneFilterStatuses = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterStatuses : filterStatuses.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterStatuses = value;
+    else filterStatuses.value = value;
+  },
+});
+const paneFilterInstallState = computed<FilterInstallState>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterInstallState : filterInstallState.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterInstallState = value;
+    else filterInstallState.value = value;
+  },
+});
+const paneFilterMinRating = computed<FilterMinRating>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterMinRating : filterMinRating.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterMinRating = value;
+    else filterMinRating.value = value;
+  },
+});
+const paneFilterThreadStates = computed<ThreadStateFilter[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterThreadStates : filterThreadStates.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterThreadStates = value;
+    else filterThreadStates.value = value;
+  },
+});
+const paneFilterSources = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterSources : filterSources.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterSources = value;
+    else filterSources.value = value;
+  },
+});
+const paneFilterEngines = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterEngines : filterEngines.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterEngines = value;
+    else filterEngines.value = value;
+  },
+});
+const paneFilterTags = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterTags : filterTags.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterTags = value;
+    else filterTags.value = value;
+  },
+});
+const paneFilterExcludedSources = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedSources : filterExcludedSources.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterExcludedSources = value;
+    else filterExcludedSources.value = value;
+  },
+});
+const paneFilterExcludedEngines = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedEngines : filterExcludedEngines.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterExcludedEngines = value;
+    else filterExcludedEngines.value = value;
+  },
+});
+const paneFilterExcludedTags = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedTags : filterExcludedTags.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterExcludedTags = value;
+    else filterExcludedTags.value = value;
+  },
+});
+
 const toggleThreadStateFilter = (value: ThreadStateFilter): void => {
-  const checked = !filterThreadStates.value.includes(value);
-  const others = filterThreadStates.value.filter((entry) => entry !== value);
-  // Keep the section's order so the chips and saved presets read the same way.
-  filterThreadStates.value = THREAD_STATE_FILTER_VALUES.filter(
+  const checked = !paneFilterThreadStates.value.includes(value);
+  const others = paneFilterThreadStates.value.filter((entry) => entry !== value);
+  // Keep the section's order so the chips and saved smart collections read the same way.
+  paneFilterThreadStates.value = THREAD_STATE_FILTER_VALUES.filter(
     (entry) => others.includes(entry) || (checked && entry === value),
   );
 };
@@ -459,22 +585,35 @@ const urlsMatchByThreadIdentity = (left: unknown, right: unknown): boolean => {
   return normalizeF95Url(left) === normalizeF95Url(right);
 };
 
+const effectiveSort = computed<SortState>(() =>
+  smartEdit.value
+    ? smartEdit.value.sort
+    : tabSort.value ?? { sortBy: sortBy.value, sortDir: sortDir.value },
+);
+
 const applySortState = (state: SortState) => {
+  if (smartEdit.value) {
+    smartEdit.value.sort = { sortBy: state.sortBy, sortDir: state.sortDir };
+    return;
+  }
+  if (activeCollectionKind.value === "smart" && activeCollection.value) {
+    tabSort.value = { sortBy: state.sortBy, sortDir: state.sortDir };
+    return;
+  }
   sortBy.value = state.sortBy;
   sortDir.value = state.sortDir;
 };
 // List view column headers.
-const toggleSort = (field: SortField) => applySortState(toggleSortState({ sortBy: sortBy.value, sortDir: sortDir.value }, field));
+const toggleSort = (field: SortField) => applySortState(toggleSortState(effectiveSort.value, field));
 // The View menu's sort fields.
 const setSortField = (field: string) => {
-  if (VALID_SORT_FIELDS.has(field as SortField)) applySortState(chooseSortField({ sortBy: sortBy.value, sortDir: sortDir.value }, field as SortField));
+  if (VALID_SORT_FIELDS.has(field as SortField)) applySortState(chooseSortField(effectiveSort.value, field as SortField));
 };
 
 const selectCollection = (collection: FilterCollection) => {
-  filterCollection.value = collection;
+  paneFilterCollection.value = collection;
   if (collection === "Recently played") {
-    sortBy.value = "last_played";
-    sortDir.value = "desc";
+    applySortState({ sortBy: "last_played", sortDir: "desc" });
   }
 };
 
@@ -528,18 +667,18 @@ const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof Icon
   { value: "banner", label: "Banner", icon: IconPanoramaHorizontalFilled },
 ];
 const currentLayout = computed(() => layoutOptions.find((option) => option.value === layoutMode.value) ?? layoutOptions[0]!);
-const sortOrderText = computed(() => sortOrderLabel(sortBy.value, sortDir.value));
-const sortSummary = computed(() => `${SORT_FIELD_LABELS[sortBy.value]}, ${sortOrderText.value}`);
+const sortOrderText = computed(() => sortOrderLabel(effectiveSort.value.sortBy, effectiveSort.value.sortDir));
+const sortSummary = computed(() => `${SORT_FIELD_LABELS[effectiveSort.value.sortBy]}, ${sortOrderText.value}`);
 const viewMenuItems = computed<MenuButtonItem[]>(() => [
   ...layoutOptions.map((option) => ({
     id: `layout:${option.value}`, label: option.label, icon: option.icon, group: "Layout", checked: layoutMode.value === option.value,
   })),
   // Version, status and engine are list columns; other layouts offer them only while they are the active sort.
-  ...SORT_MENU_FIELDS.filter((field) => layoutMode.value === "list" || !LIST_ONLY_SORT_FIELDS.has(field) || sortBy.value === field).map((field) => ({
-    id: `sort:${field}`, label: SORT_FIELD_LABELS[field], group: "Sort by", checked: sortBy.value === field,
+  ...SORT_MENU_FIELDS.filter((field) => layoutMode.value === "list" || !LIST_ONLY_SORT_FIELDS.has(field) || effectiveSort.value.sortBy === field).map((field) => ({
+    id: `sort:${field}`, label: SORT_FIELD_LABELS[field], group: "Sort by", checked: effectiveSort.value.sortBy === field,
   })),
   ...(["asc", "desc"] as const).map((dir) => ({
-    id: `dir:${dir}`, label: sortOrderLabel(sortBy.value, dir), icon: dir === "asc" ? IconSortAscending : IconSortDescending, group: "Order", checked: sortDir.value === dir,
+    id: `dir:${dir}`, label: sortOrderLabel(effectiveSort.value.sortBy, dir), icon: dir === "asc" ? IconSortAscending : IconSortDescending, group: "Order", checked: effectiveSort.value.sortDir === dir,
   })),
   ...(layoutMode.value === "list" ? [] : cardSizeNames.map((name, size) => ({
     id: `size:${size}`, label: name, group: "Card size", checked: cardSize.value === size,
@@ -549,7 +688,7 @@ const chooseViewMenuItem = (id: string) => {
   const [kind, value = ""] = id.split(":");
   if (kind === "layout" && layoutOptions.some((option) => option.value === value)) layoutMode.value = value as LayoutMode;
   else if (kind === "sort") setSortField(value);
-  else if (kind === "dir" && (value === "asc" || value === "desc")) sortDir.value = value;
+  else if (kind === "dir" && (value === "asc" || value === "desc")) applySortState({ sortBy: effectiveSort.value.sortBy, sortDir: value });
   else if (kind === "size") {
     const size = Number(value);
     if (size >= 0 && size < cardSizeNames.length) cardSize.value = size as CardSize;
@@ -569,35 +708,35 @@ const chooseAddMenuItem = (id: string) => {
 // case-insensitive, so every spelling of the tag leaves both lists.
 type FilterValueToggle = typeof toggleIncludedFilterValue;
 const sourceState = (source: string) =>
-  filterValueState(filterSources.value, filterExcludedSources.value, source);
+  filterValueState(paneFilterSources.value, paneFilterExcludedSources.value, source);
 const setSourceFilter = (toggle: FilterValueToggle, source: string) => {
-  const next = toggle(filterSources.value, filterExcludedSources.value, source);
-  filterSources.value = next.included;
-  filterExcludedSources.value = next.excluded;
+  const next = toggle(paneFilterSources.value, paneFilterExcludedSources.value, source);
+  paneFilterSources.value = next.included;
+  paneFilterExcludedSources.value = next.excluded;
 };
 const engineState = (engine: string) =>
-  filterValueState(filterEngines.value, filterExcludedEngines.value, engine, engineFilterKey);
+  filterValueState(paneFilterEngines.value, paneFilterExcludedEngines.value, engine, engineFilterKey);
 const setEngineFilter = (toggle: FilterValueToggle, engine: string) => {
-  const next = toggle(filterEngines.value, filterExcludedEngines.value, engine, engineFilterKey);
-  filterEngines.value = next.included;
-  filterExcludedEngines.value = next.excluded;
+  const next = toggle(paneFilterEngines.value, paneFilterExcludedEngines.value, engine, engineFilterKey);
+  paneFilterEngines.value = next.included;
+  paneFilterExcludedEngines.value = next.excluded;
 };
 const tagState = (tag: string) =>
-  filterValueState(filterTags.value, filterExcludedTags.value, tag, tagFilterKey);
+  filterValueState(paneFilterTags.value, paneFilterExcludedTags.value, tag, tagFilterKey);
 const setTagFilter = (toggle: FilterValueToggle, tag: string) => {
-  const next = toggle(filterTags.value, filterExcludedTags.value, tag, tagFilterKey);
-  filterTags.value = next.included;
-  filterExcludedTags.value = next.excluded;
+  const next = toggle(paneFilterTags.value, paneFilterExcludedTags.value, tag, tagFilterKey);
+  paneFilterTags.value = next.included;
+  paneFilterExcludedTags.value = next.excluded;
 };
 
 // Status filters keep the spelling they were restored with, so the checkbox
 // matches case-insensitively and toggling it clears every spelling of the name.
 const statusFilterActive = (status: string): boolean =>
-  hasStatusFilter(filterStatuses.value, status);
+  hasStatusFilter(paneFilterStatuses.value, status);
 
 const toggleStatusFilterValue = (status: string): void => {
-  filterStatuses.value = toggleStatusFilter(
-    filterStatuses.value,
+  paneFilterStatuses.value = toggleStatusFilter(
+    paneFilterStatuses.value,
     status,
     !statusFilterActive(status),
   );
@@ -610,7 +749,7 @@ const installStateOptions: Array<{ value: Exclude<FilterInstallState, "">; label
   { value: "wishlist", label: "Wishlist" },
 ];
 const toggleInstallState = (value: FilterInstallState): void => {
-  filterInstallState.value = filterInstallState.value === value ? "" : value;
+  paneFilterInstallState.value = paneFilterInstallState.value === value ? "" : value;
 };
 const ratingOptions: Array<{ value: Exclude<FilterMinRating, "">; label: string }> = [
   { value: "3.5", label: "3.5+" },
@@ -618,7 +757,7 @@ const ratingOptions: Array<{ value: Exclude<FilterMinRating, "">; label: string 
   { value: "4.5", label: "4.5+" },
 ];
 const toggleMinRating = (value: FilterMinRating): void => {
-  filterMinRating.value = filterMinRating.value === value ? "" : value;
+  paneFilterMinRating.value = paneFilterMinRating.value === value ? "" : value;
 };
 
 const normalizeEngineFilterValue = engineFilterKey;
@@ -654,7 +793,7 @@ const settlePinnedTags = () => {
     list && active instanceof HTMLElement && list.contains(active)
       ? (active.closest(".filter-pill")?.querySelector<HTMLElement>("[data-tag]") ?? active).dataset.tag
       : undefined;
-  pinnedTagKeys.value = pinnedTagKeysFor(filterTags.value, filterExcludedTags.value);
+  pinnedTagKeys.value = pinnedTagKeysFor(paneFilterTags.value, paneFilterExcludedTags.value);
   if (focusedTag === undefined) return;
   void nextTick(() => {
     const pill = [...(tagList.value?.querySelectorAll<HTMLElement>("[data-tag]") ?? [])].find(
@@ -692,7 +831,7 @@ const onTagListFocusOut = (event: FocusEvent) => {
   settlePinnedTags();
 };
 watch(
-  [filterTags, filterExcludedTags],
+  [paneFilterTags, paneFilterExcludedTags, () => smartEdit.value?.name ?? ""],
   () => {
     if (!tagListPointerInside && !tagListFocusInside) settlePinnedTags();
   },
@@ -703,11 +842,11 @@ watch(filtersPaneShown, (shown) => { if (shown) settlePinnedTags(); });
 watch(() => filterSections.value.tags, (open) => { if (open) settlePinnedTags(); });
 
 const activeFilterChips = computed(() => buildFilterChips({
-  statuses: filterStatuses.value, install: filterInstallState.value, minRating: filterMinRating.value, sources: filterSources.value,
-  threadStates: filterThreadStates.value,
-  engines: filterEngines.value, tags: filterTags.value, collection: filterCollection.value,
-  excludedSources: filterExcludedSources.value, excludedEngines: filterExcludedEngines.value,
-  excludedTags: filterExcludedTags.value,
+  statuses: paneFilterStatuses.value, install: paneFilterInstallState.value, minRating: paneFilterMinRating.value, sources: paneFilterSources.value,
+  threadStates: paneFilterThreadStates.value,
+  engines: paneFilterEngines.value, tags: paneFilterTags.value, collection: paneFilterCollection.value,
+  excludedSources: paneFilterExcludedSources.value, excludedEngines: paneFilterExcludedEngines.value,
+  excludedTags: paneFilterExcludedTags.value,
   statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
   sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
 }));
@@ -716,23 +855,23 @@ const activeFilterChips = computed(() => buildFilterChips({
 const activeFilterCount = computed(() => activeFilterChips.value.length);
 const removeFilterChip = (chip: FilterChip) => {
   switch (chip.kind) {
-    case "status": filterStatuses.value = removeFilterValue(filterStatuses.value, chip.value); break;
-    case "install": filterInstallState.value = ""; break;
-    case "rating": filterMinRating.value = ""; break;
-    case "thread": filterThreadStates.value = filterThreadStates.value.filter((value) => value !== chip.value); break;
+    case "status": paneFilterStatuses.value = removeFilterValue(paneFilterStatuses.value, chip.value); break;
+    case "install": paneFilterInstallState.value = ""; break;
+    case "rating": paneFilterMinRating.value = ""; break;
+    case "thread": paneFilterThreadStates.value = paneFilterThreadStates.value.filter((value) => value !== chip.value); break;
     case "source":
-      if (chip.excluded) filterExcludedSources.value = removeFilterValue(filterExcludedSources.value, chip.value);
-      else filterSources.value = removeFilterValue(filterSources.value, chip.value);
+      if (chip.excluded) paneFilterExcludedSources.value = removeFilterValue(paneFilterExcludedSources.value, chip.value);
+      else paneFilterSources.value = removeFilterValue(paneFilterSources.value, chip.value);
       break;
     case "engine":
-      if (chip.excluded) filterExcludedEngines.value = removeFilterValue(filterExcludedEngines.value, chip.value);
-      else filterEngines.value = removeFilterValue(filterEngines.value, chip.value);
+      if (chip.excluded) paneFilterExcludedEngines.value = removeFilterValue(paneFilterExcludedEngines.value, chip.value);
+      else paneFilterEngines.value = removeFilterValue(paneFilterEngines.value, chip.value);
       break;
     case "tag":
-      if (chip.excluded) filterExcludedTags.value = removeFilterValue(filterExcludedTags.value, chip.value);
-      else filterTags.value = removeFilterValue(filterTags.value, chip.value);
+      if (chip.excluded) paneFilterExcludedTags.value = removeFilterValue(paneFilterExcludedTags.value, chip.value);
+      else paneFilterTags.value = removeFilterValue(paneFilterTags.value, chip.value);
       break;
-    case "collection": filterCollection.value = "All"; break;
+    case "collection": paneFilterCollection.value = "All"; break;
   }
 };
 const clearFilters = () => {
@@ -741,26 +880,26 @@ const clearFilters = () => {
 };
 // Clears every filter but keeps the search.
 const clearFilterValues = () => {
-  filterStatuses.value = [];
-  filterInstallState.value = "";
-  filterMinRating.value = "";
-  filterThreadStates.value = [];
+  paneFilterStatuses.value = [];
+  paneFilterInstallState.value = "";
+  paneFilterMinRating.value = "";
+  paneFilterThreadStates.value = [];
   clearSourceFilters();
   clearEngineFilters();
   clearTagFilters();
-  filterCollection.value = "All";
+  paneFilterCollection.value = "All";
 };
 const clearSourceFilters = () => {
-  filterSources.value = [];
-  filterExcludedSources.value = [];
+  paneFilterSources.value = [];
+  paneFilterExcludedSources.value = [];
 };
 const clearEngineFilters = () => {
-  filterEngines.value = [];
-  filterExcludedEngines.value = [];
+  paneFilterEngines.value = [];
+  paneFilterExcludedEngines.value = [];
 };
 const clearTagFilters = () => {
-  filterTags.value = [];
-  filterExcludedTags.value = [];
+  paneFilterTags.value = [];
+  paneFilterExcludedTags.value = [];
 };
 
 const applyLibraryViewState = (state: LibraryViewState) => {
@@ -782,6 +921,7 @@ const applyLibraryViewState = (state: LibraryViewState) => {
   isFiltersCollapsed.value = state.isFiltersCollapsed;
   filterSections.value = { ...state.filterSections };
   activeCollection.value = state.activeCollection;
+  activeCollectionKind.value = state.activeCollectionKind;
 };
 
 const buildLibraryViewState = (): LibraryViewState =>
@@ -804,6 +944,7 @@ const buildLibraryViewState = (): LibraryViewState =>
     isFiltersCollapsed: isFiltersCollapsed.value,
     filterSections: filterSections.value,
     activeCollection: activeCollection.value,
+    activeCollectionKind: activeCollectionKind.value,
   });
 
 const sameStringArray = (
@@ -824,7 +965,9 @@ const restoreLibraryViewState = () => {
 // Sorting depends only on the games and the sort order, so typing in the
 // search box re-filters an already sorted list instead of sorting again.
 const sortedGames = computed(() =>
-  [...games.value].sort((a, b) => compareLibraryGames(a, b, sortBy.value, sortDir.value)),
+  [...games.value].sort((a, b) =>
+    compareLibraryGames(a, b, effectiveSort.value.sortBy, effectiveSort.value.sortDir),
+  ),
 );
 // The search filter follows typing after a short pause; clearing is instant.
 const appliedSearch = ref("");
@@ -836,65 +979,81 @@ watch(searchQuery, (value) => {
 }, { immediate: true });
 onUnmounted(() => { if (searchTimer) clearTimeout(searchTimer); });
 
+const userFilterSet = computed<LibraryFilterSet>(() => ({
+  filterCollection: filterCollection.value,
+  filterStatuses: filterStatuses.value,
+  filterInstallState: filterInstallState.value,
+  filterMinRating: filterMinRating.value,
+  filterThreadStates: filterThreadStates.value,
+  filterSources: filterSources.value,
+  filterEngines: filterEngines.value,
+  filterTags: filterTags.value,
+  filterExcludedSources: filterExcludedSources.value,
+  filterExcludedEngines: filterExcludedEngines.value,
+  filterExcludedTags: filterExcludedTags.value,
+}));
+
 const filteredGames = computed(() => {
   let result = sortedGames.value
     .filter((game) => !isPendingRemoval(game.id) && !isPendingUninstallRemoval(game.id))
     .map(withPendingUninstall);
+  // In smart collection edit mode the view is scoped by the edited draft alone,
+  // not the stored rules plus the draft or the user's own filters.
+  if (smartEdit.value) {
+    if (appliedSearch.value.trim())
+      result = result.filter((game) =>
+        matchesGameSearch(game, appliedSearch.value),
+      );
+    const draft = smartEdit.value.draft;
+    return result.filter((game) => gameMatchesFilterSet(game, draft));
+  }
   // The selected collection tab limits everything below it.
   if (activeCollection.value) {
-    const activeKey = activeCollection.value.toLowerCase();
-    result = result.filter((game) =>
-      (game.collections || []).some(
-        (name) => name.toLowerCase() === activeKey,
-      ),
-    );
+    if (activeCollectionKind.value === "smart") {
+      const smart = activeSmartCollection.value;
+      if (smart) {
+        result = result.filter((game) => gameMatchesFilterSet(game, smart.rules));
+      }
+    } else {
+      const activeKey = activeCollection.value.toLowerCase();
+      result = result.filter((game) =>
+        (game.collections || []).some(
+          (name) => name.toLowerCase() === activeKey,
+        ),
+      );
+    }
   }
   if (appliedSearch.value.trim())
     result = result.filter((game) =>
       matchesGameSearch(game, appliedSearch.value),
     );
-  if (filterCollection.value === "Favorites") {
-    result = result.filter((g) => g.is_favorite);
-  }
-  if (filterCollection.value === "Updates available")
-    result = result.filter((game) => hasAvailableUpdate(game));
-  if (filterCollection.value === "Unplayed update")
-    result = result.filter(hasUnplayedUpdate);
-  if (filterCollection.value === "New since finished")
-    result = result.filter(hasNewSinceFinished);
-  if (filterCollection.value === "Recently played") {
-    result = result.filter((game) => !!game.last_played);
-  }
-  if (filterThreadStates.value.length)
-    result = result.filter((game) => matchesThreadStateFilter(game, filterThreadStates.value));
-  if (filterStatuses.value.length) {
-    result = result.filter((g) => {
-      return filterStatuses.value.some(
-        (status) =>
-          status.toLowerCase() ===
-          normalizePlayStatus(g.play_status, g.status).toLowerCase(),
-      );
-    });
-  }
-  if (filterInstallState.value === "wishlist")
-    result = result.filter(isWishlisted);
-  if (filterInstallState.value === "installed")
-    result = result.filter((game) => !isWishlisted(game));
-  if (filterMinRating.value)
-    result = result.filter((game) => matchesMinRatingFilter(game, filterMinRating.value));
-  result = result.filter(
-    (game) =>
-      matchesSourceFilter(game, filterSources.value, filterExcludedSources.value) &&
-      matchesEngineFilter(game, filterEngines.value, filterExcludedEngines.value) &&
-      matchesTagFilter(game, filterTags.value, filterExcludedTags.value),
-  );
-  return result;
+  const filters = userFilterSet.value;
+  return result.filter((game) => gameMatchesFilterSet(game, filters));
 });
 
 watch(() => filteredGames.value.map((game) => game.id), (ids) => selection.prune(ids));
 
 // --- Empty and no-results states ----------------------------------------------
 const activeCollectionGameCount = computed(() => {
+  if (smartEdit.value) {
+    const draft = smartEdit.value.draft;
+    return games.value.filter(
+      (game) =>
+        !isPendingRemoval(game.id) &&
+        !isPendingUninstallRemoval(game.id) &&
+        gameMatchesFilterSet(game, draft),
+    ).length;
+  }
+  if (activeCollection.value && activeCollectionKind.value === "smart") {
+    const smart = activeSmartCollection.value;
+    if (!smart) return 0;
+    return games.value.filter(
+      (game) =>
+        !isPendingRemoval(game.id) &&
+        !isPendingUninstallRemoval(game.id) &&
+        gameMatchesFilterSet(game, smart.rules),
+    ).length;
+  }
   const key = activeCollection.value.toLowerCase();
   return games.value.filter(
     (game) =>
@@ -906,6 +1065,7 @@ const activeCollectionGameCount = computed(() => {
 const otherFilterCount = computed(() => activeFilterCount.value - (filterCollection.value !== "All" ? 1 : 0));
 const noResults = computed(() => describeLibraryNoResults({
   collection: activeCollection.value,
+  collectionKind: activeCollectionKind.value,
   collectionGameCount: activeCollectionGameCount.value,
   quickFilter: filterCollection.value,
   otherFilterCount: otherFilterCount.value,
@@ -913,6 +1073,7 @@ const noResults = computed(() => describeLibraryNoResults({
 }));
 const noResultsSearch = computed(() => appliedSearch.value.trim());
 const noResultsIcon = computed(() => {
+  if (noResults.value.kind === "smart-collection-empty") return IconSparkles;
   if (noResults.value.kind === "collection-empty") return IconListCheck;
   if (noResults.value.kind === "quick-filter-empty") {
     return collections.find((item) => item.value === filterCollection.value)?.icon ?? IconZoom;
@@ -1283,12 +1444,180 @@ const collectionCounts = computed(() => {
 const collectionCount = (name: string): number =>
   collectionCounts.value.get(name.toLowerCase()) || 0;
 
-const applyCollectionsFromPayload = (collections: string[] | undefined) => {
-  if (Array.isArray(collections)) userCollections.value = [...collections];
+// Smart tab counts depend only on games and the smart collection rules, never
+// on search or the user's own filters.
+const smartCounts = computed(() => {
+  const counts = new Map<string, number>();
+  const allGames = games.value;
+  for (const smart of smartCollections.value) {
+    let total = 0;
+    for (const game of allGames) {
+      if (gameMatchesFilterSet(game, smart.rules)) total += 1;
+    }
+    counts.set(smart.name.toLowerCase(), total);
+  }
+  return counts;
+});
+
+const smartCount = (name: string): number =>
+  smartCounts.value.get(name.toLowerCase()) || 0;
+
+const applyTabSortForSmart = (name: string) => {
+  const key = name.toLowerCase();
+  const smart = smartCollections.value.find((entry) => entry.name.toLowerCase() === key);
+  tabSort.value = smart?.sort ? { ...smart.sort } : null;
 };
 
-const startInlineCollectionCreate = async () => {
+const endSmartEdit = () => {
+  smartEdit.value = null;
+  smartEditError.value = "";
+  smartEditSaveAsNewOpen.value = false;
+  smartEditNewName.value = "";
+};
+
+const selectCollectionTab = async (name: string, kind: CollectionTabKind = "manual") => {
+  const nextKind: CollectionTabKind = name ? kind : "manual";
+  if (
+    smartEdit.value &&
+    (activeCollection.value !== name || activeCollectionKind.value !== nextKind)
+  ) {
+    if (!(await confirmLeaveSmartEdit())) return;
+  }
+  activeCollection.value = name;
+  activeCollectionKind.value = nextKind;
+  if (nextKind === "smart" && name) applyTabSortForSmart(name);
+  else tabSort.value = null;
+  void scrollSelectedCollectionTabIntoView();
+};
+
+const applyCollectionsFromPayload = (collections: string[] | undefined) => {
+  if (Array.isArray(collections)) {
+    userCollections.value = [...collections];
+    collectionsLoaded.value = true;
+  }
+};
+
+const validateNewSmartCollectionName = (
+  rawName: string,
+  options: { allowReplaceSmart?: boolean; ignoreSmartName?: string } = {},
+): string => {
+  const name = rawName.trim();
+  if (!name || name.length > 40) return "Collection names must contain 1–40 characters";
+  const key = name.toLowerCase();
+  if (key === "all") return "'All' is reserved for the library-wide tab";
+  if (userCollections.value.some((entry) => entry.toLowerCase() === key)) {
+    return `A collection named '${name}' already exists`;
+  }
+  if (!options.allowReplaceSmart) {
+    const ignored = options.ignoreSmartName?.toLowerCase();
+    if (
+      savedPresets.value.some(
+        (preset) => preset.name.toLowerCase() === key && preset.name.toLowerCase() !== ignored,
+      )
+    ) {
+      return `A collection named '${name}' already exists`;
+    }
+  }
+  return "";
+};
+
+const ensurePresetsLoadedForSave = async (): Promise<boolean> => {
+  if (presetsLoaded.value) return true;
+  const loaded = await readPresetsForSave(() => api.getSettings(), savedPresets.value, false);
+  if (!loaded.loaded) return false;
+  savedPresets.value = loaded.presets;
+  presetsLoaded.value = true;
+  return true;
+};
+
+const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<string> => {
+  const name = rawName.trim();
+  const nameError = validateNewSmartCollectionName(name, { allowReplaceSmart: true });
+  if (nameError) return nameError;
+  if (!(await ensurePresetsLoadedForSave())) {
+    return "Could not load your smart collections, so it was not saved. Try again.";
+  }
+  const existing = savedPresets.value.find(
+    (preset) => preset.name.toLowerCase() === name.toLowerCase(),
+  );
+  if (
+    existing &&
+    !(await confirmAction({
+      title: "Replace smart collection",
+      message: `Replace the smart collection "${name}"?`,
+      confirmLabel: "Replace",
+      danger: true,
+    }))
+  ) {
+    return "__cancelled__";
+  }
+  const preset: LibraryFilterPreset = {
+    name,
+    filterCollection: filterCollection.value,
+    filterStatuses: [...filterStatuses.value],
+    filterInstallState: filterInstallState.value,
+    filterMinRating: filterMinRating.value,
+    filterThreadStates: [...filterThreadStates.value],
+    filterSources: [...filterSources.value],
+    filterEngines: [...filterEngines.value],
+    filterTags: [...filterTags.value],
+    filterExcludedSources: [...filterExcludedSources.value],
+    filterExcludedEngines: [...filterExcludedEngines.value],
+    filterExcludedTags: [...filterExcludedTags.value],
+    sortBy: sortBy.value,
+    sortDir: sortDir.value,
+  };
+  const next = existing
+    ? savedPresets.value.map((entry) => (entry === existing ? preset : entry))
+    : [...savedPresets.value, preset];
+  const result = await api.saveLibraryFilterPresets(next);
+  if (!result.success) {
+    return result.error || "Could not save the smart collection.";
+  }
+  savedPresets.value = next;
+  return "";
+};
+
+const openCreateCollectionMenu = async (event: MouseEvent | KeyboardEvent) => {
+  closeCollectionTabMenu(false);
+  const trigger =
+    (event.currentTarget as HTMLElement | null) || addCollectionButton.value;
+  const rect = trigger?.getBoundingClientRect?.();
+  const rawX = rect ? rect.left : 8;
+  const rawY = rect ? rect.bottom + 4 : 8;
+  createCollectionMenu.value = { x: Math.max(8, rawX), y: Math.max(8, rawY) };
+  await nextTick();
+  const menu = createCollectionMenuElement.value;
+  if (createCollectionMenu.value && menu) {
+    createCollectionMenu.value = {
+      x: Math.max(
+        8,
+        Math.min(createCollectionMenu.value.x, window.innerWidth - menu.getBoundingClientRect().width - 8),
+      ),
+      y: Math.max(
+        8,
+        Math.min(createCollectionMenu.value.y, window.innerHeight - menu.getBoundingClientRect().height - 8),
+      ),
+    };
+  }
+  menu?.querySelector<HTMLButtonElement>("button")?.focus();
+};
+
+const closeCreateCollectionMenu = (restoreFocus = true) => {
+  if (!createCollectionMenu.value) return;
+  createCollectionMenu.value = null;
+  if (restoreFocus) addCollectionButton.value?.focus();
+};
+
+const toggleCreateCollectionMenu = (event: MouseEvent) => {
+  if (createCollectionMenu.value) closeCreateCollectionMenu();
+  else void openCreateCollectionMenu(event);
+};
+
+const startInlineCollectionCreate = async (kind: CollectionTabKind = "manual") => {
+  closeCreateCollectionMenu(false);
   collectionError.value = "";
+  createCollectionKind.value = kind;
   showNewCollectionInline.value = true;
   await nextTick();
   newCollectionInput.value?.focus();
@@ -1296,6 +1625,7 @@ const startInlineCollectionCreate = async () => {
 
 const cancelInlineCollectionCreate = () => {
   showNewCollectionInline.value = false;
+  createCollectionKind.value = "manual";
   newCollectionName.value = "";
   collectionError.value = "";
 };
@@ -1304,6 +1634,16 @@ const createCollectionFromTab = async () => {
   const name = newCollectionName.value.trim();
   if (!name) {
     collectionError.value = "Enter a collection name.";
+    return;
+  }
+  if (createCollectionKind.value === "smart") {
+    const error = await saveCurrentFiltersAsSmartCollection(name);
+    if (error === "__cancelled__") return;
+    if (error) {
+      collectionError.value = error;
+      return;
+    }
+    cancelInlineCollectionCreate();
     return;
   }
   const result = await api.createCollection(name);
@@ -1315,9 +1655,38 @@ const createCollectionFromTab = async () => {
   cancelInlineCollectionCreate();
 };
 
-let collectionTabMenuTrigger: HTMLElement | null = null;
-const openCollectionTabMenu = async (name: string, event: MouseEvent | KeyboardEvent) => {
+const handleFloatingMenuKeyboard = (
+  event: KeyboardEvent,
+  menuElement: HTMLElement | null,
+  close: (restoreFocus?: boolean) => void,
+) => {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    event.stopPropagation();
+    close(true);
+    return;
+  }
+  if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) return;
+  const items = [...(menuElement?.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]') ?? [])];
+  if (!items.length) return;
   event.preventDefault();
+  event.stopPropagation();
+  const current = items.indexOf(document.activeElement as HTMLButtonElement);
+  let next = 0;
+  if (event.key === "ArrowDown") next = current < 0 ? 0 : (current + 1) % items.length;
+  else if (event.key === "ArrowUp") next = current < 0 ? items.length - 1 : (current - 1 + items.length) % items.length;
+  else if (event.key === "End") next = items.length - 1;
+  items[next]?.focus();
+};
+
+let collectionTabMenuTrigger: HTMLElement | null = null;
+const openCollectionTabMenu = async (
+  name: string,
+  kind: CollectionTabKind,
+  event: MouseEvent | KeyboardEvent,
+) => {
+  event.preventDefault();
+  closeCreateCollectionMenu(false);
   collectionTabMenuTrigger =
     (event.target as HTMLElement)?.closest?.("button") ||
     (event.currentTarget as HTMLElement) ||
@@ -1325,10 +1694,10 @@ const openCollectionTabMenu = async (name: string, event: MouseEvent | KeyboardE
   const rect = collectionTabMenuTrigger?.getBoundingClientRect?.();
   const rawX = event instanceof MouseEvent && event.clientX ? event.clientX : rect ? rect.left : 8;
   const rawY = event instanceof MouseEvent && event.clientY ? event.clientY : rect ? rect.bottom : 8;
-  collectionTabMenu.value = { name, x: Math.max(8, rawX), y: Math.max(8, rawY) };
+  collectionTabMenu.value = { name, kind, x: Math.max(8, rawX), y: Math.max(8, rawY) };
   await nextTick();
-  // The menu is 15rem wide: clamp against its measured size so Rename and
-  // Delete stay inside the window next to a tab near the right edge.
+  // The menu is 15rem wide: clamp against its measured size so actions
+  // stay inside the window next to a tab near the right edge.
   const menu = collectionTabMenuElement.value;
   if (collectionTabMenu.value && menu) {
     collectionTabMenu.value = {
@@ -1352,9 +1721,10 @@ const closeCollectionTabMenu = (restoreFocus = true) => {
   if (restoreFocus) collectionTabMenuTrigger?.focus();
 };
 
-const startCollectionRename = async (name: string) => {
+const startCollectionRename = async (name: string, kind: CollectionTabKind = "manual") => {
   closeCollectionTabMenu(false);
-  renamingCollection.value = name;
+  collectionError.value = "";
+  renamingCollection.value = { name, kind };
   renameCollectionDraft.value = name;
   await nextTick();
   const input = collectionTabsElement.value?.querySelector<HTMLInputElement>(
@@ -1371,10 +1741,45 @@ const cancelCollectionRename = () => {
 };
 
 const commitCollectionRename = async () => {
-  const oldName = renamingCollection.value;
+  const target = renamingCollection.value;
   const newName = renameCollectionDraft.value.trim();
-  if (!oldName) return;
+  if (!target) return;
+  const { name: oldName, kind } = target;
   if (!newName || newName === oldName) {
+    cancelCollectionRename();
+    return;
+  }
+  if (kind === "smart") {
+    const nameError = validateNewSmartCollectionName(newName, { ignoreSmartName: oldName });
+    if (nameError) {
+      collectionError.value = nameError;
+      return;
+    }
+    if (!(await ensurePresetsLoadedForSave())) {
+      collectionError.value = "Could not load your smart collections. Try again.";
+      return;
+    }
+    const oldKey = oldName.toLowerCase();
+    const next = savedPresets.value.map((preset) =>
+      preset.name.toLowerCase() === oldKey ? { ...preset, name: newName } : preset,
+    );
+    const result = await api.saveLibraryFilterPresets(next);
+    if (!result.success) {
+      collectionError.value = result.error || "Could not rename the smart collection.";
+      return;
+    }
+    savedPresets.value = next;
+    if (
+      activeCollectionKind.value === "smart" &&
+      activeCollection.value.toLowerCase() === oldKey
+    ) {
+      activeCollection.value = newName;
+    }
+    // Edits in progress belong to the renamed collection; under the old name a
+    // later Save would add a second collection instead of updating this one.
+    if (smartEdit.value && smartEdit.value.name.toLowerCase() === oldKey) {
+      smartEdit.value.name = newName;
+    }
     cancelCollectionRename();
     return;
   }
@@ -1384,14 +1789,51 @@ const commitCollectionRename = async () => {
     return;
   }
   applyCollectionsFromPayload(result.collections);
-  if (activeCollection.value.toLowerCase() === oldName.toLowerCase()) {
+  if (
+    activeCollectionKind.value === "manual" &&
+    activeCollection.value.toLowerCase() === oldName.toLowerCase()
+  ) {
     activeCollection.value = newName;
   }
   cancelCollectionRename();
 };
 
-const deleteCollectionFromTab = async (name: string) => {
+const deleteCollectionFromTab = async (name: string, kind: CollectionTabKind = "manual") => {
   closeCollectionTabMenu(false);
+  if (kind === "smart") {
+    if (
+      !(await confirmAction({
+        title: "Delete smart collection",
+        message: `Delete the smart collection "${name}"? Games stay in your library.`,
+        confirmLabel: "Delete",
+        danger: true,
+      }))
+    ) {
+      return;
+    }
+    if (!(await ensurePresetsLoadedForSave())) {
+      notifyError("Could not load your smart collections. Try again.");
+      return;
+    }
+    const key = name.toLowerCase();
+    const next = savedPresets.value.filter((preset) => preset.name.toLowerCase() !== key);
+    const result = await api.saveLibraryFilterPresets(next);
+    if (!result.success) {
+      notifyError(result.error || "Could not delete the smart collection.");
+      return;
+    }
+    // The user confirmed the delete, so its unsaved edits go too. Asking to
+    // save them on the way to "All" would write the deleted collection back.
+    if (smartEdit.value?.name.toLowerCase() === key) endSmartEdit();
+    if (
+      activeCollectionKind.value === "smart" &&
+      activeCollection.value.toLowerCase() === key
+    ) {
+      await selectCollectionTab("", "manual");
+    }
+    savedPresets.value = next;
+    return;
+  }
   const count = collectionCount(name);
   const membershipNote = count
     ? ` Its ${count} game${count === 1 ? "" : "s"} stay in your library.`
@@ -1402,10 +1844,142 @@ const deleteCollectionFromTab = async (name: string) => {
     notifyError(result.error || "Could not delete the collection.");
     return;
   }
-  if (activeCollection.value.toLowerCase() === name.toLowerCase()) {
-    activeCollection.value = "";
+  if (
+    activeCollectionKind.value === "manual" &&
+    activeCollection.value.toLowerCase() === name.toLowerCase()
+  ) {
+    await selectCollectionTab("", "manual");
   }
   applyCollectionsFromPayload(result.collections);
+};
+
+const saveSmartCollectionEdit = async (): Promise<boolean> => {
+  if (!smartEdit.value || !smartEditCanSave.value) return false;
+  smartEditError.value = "";
+  if (!(await ensurePresetsLoadedForSave())) {
+    smartEditError.value = "Could not load your smart collections. Try again.";
+    return false;
+  }
+  const targetKey = smartEdit.value.name.toLowerCase();
+  const updated = buildPresetFromEditState(smartEdit.value);
+  const exists = savedPresets.value.some((preset) => preset.name.toLowerCase() === targetKey);
+  const next = exists
+    ? savedPresets.value.map((preset) => (preset.name.toLowerCase() === targetKey ? updated : preset))
+    : [...savedPresets.value, updated];
+  const result = await api.saveLibraryFilterPresets(next);
+  if (!result.success) {
+    smartEditError.value = result.error || "Could not save the smart collection.";
+    return false;
+  }
+  const savedSort = { ...smartEdit.value.sort };
+  savedPresets.value = next;
+  tabSort.value = savedSort;
+  endSmartEdit();
+  return true;
+};
+
+const openSmartEditSaveAsNew = async () => {
+  if (!smartEdit.value || !smartEditCanSave.value) return;
+  smartEditError.value = "";
+  smartEditNewName.value = "";
+  smartEditSaveAsNewOpen.value = true;
+  await nextTick();
+  if (smartEditSaveAsNewInput.value) controllerFocusText(smartEditSaveAsNewInput.value);
+};
+
+const closeSmartEditSaveAsNew = () => {
+  smartEditSaveAsNewOpen.value = false;
+  smartEditNewName.value = "";
+  smartEditError.value = "";
+  void nextTick(() => smartEditSaveAsNewButton.value?.focus());
+};
+
+const saveSmartCollectionEditAsNew = async () => {
+  if (!smartEdit.value || !smartEditCanSave.value) return;
+  smartEditError.value = "";
+  const nameError = validateNewSmartCollectionName(smartEditNewName.value);
+  if (nameError) {
+    smartEditError.value = nameError;
+    return;
+  }
+  if (!(await ensurePresetsLoadedForSave())) {
+    smartEditError.value = "Could not load your smart collections. Try again.";
+    return;
+  }
+  const created = buildPresetFromEditState(smartEdit.value, smartEditNewName.value);
+  const next = [...savedPresets.value, created];
+  const result = await api.saveLibraryFilterPresets(next);
+  if (!result.success) {
+    smartEditError.value = result.error || "Could not save the smart collection.";
+    return;
+  }
+  const createdSort = { ...smartEdit.value.sort };
+  savedPresets.value = next;
+  endSmartEdit();
+  activeCollection.value = created.name;
+  activeCollectionKind.value = "smart";
+  tabSort.value = createdSort;
+  void scrollSelectedCollectionTabIntoView();
+};
+
+const confirmLeaveSmartEdit = async (): Promise<boolean> => {
+  if (!smartEdit.value) return true;
+  if (!smartEditDirty.value) {
+    endSmartEdit();
+    return true;
+  }
+  const canSave = smartEditCanSave.value;
+  const choice = await confirmThreeWay({
+    title: "Unsaved rule changes",
+    message: canSave
+      ? `Save changes to "${smartEdit.value.name}" before leaving?`
+      : `"${smartEdit.value.name}" has unsaved changes, but needs at least one rule before it can be saved.`,
+    confirmLabel: "Save",
+    confirmDisabled: !canSave,
+    secondaryLabel: "Discard",
+    secondaryDanger: true,
+    cancelLabel: "Stay",
+  });
+  if (choice === "cancel") return false;
+  if (choice === "confirm") return await saveSmartCollectionEdit();
+  endSmartEdit();
+  return true;
+};
+
+const cancelSmartCollectionEdit = async () => {
+  await confirmLeaveSmartEdit();
+};
+
+// The Library unmounts on another page, so unsaved rule edits would be lost
+// without asking. Query-only changes on this route do not leave it.
+onBeforeRouteLeave(() => confirmLeaveSmartEdit());
+
+const startSmartCollectionEdit = async (name: string) => {
+  closeCollectionTabMenu(false);
+  if (smartEdit.value) {
+    if (smartEdit.value.name.toLowerCase() === name.toLowerCase()) return;
+    if (!(await confirmLeaveSmartEdit())) return;
+  }
+  const key = name.toLowerCase();
+  const smart = smartCollections.value.find((entry) => entry.name.toLowerCase() === key);
+  if (!smart) return;
+  if (
+    activeCollectionKind.value !== "smart" ||
+    activeCollection.value.toLowerCase() !== key
+  ) {
+    activeCollection.value = smart.name;
+    activeCollectionKind.value = "smart";
+    tabSort.value = smart.sort ? { ...smart.sort } : null;
+    void scrollSelectedCollectionTabIntoView();
+  }
+  const fallbackSort: SortState = tabSort.value ?? { sortBy: sortBy.value, sortDir: sortDir.value };
+  smartEdit.value = startSmartCollectionEditState(smart, fallbackSort);
+  smartEditError.value = "";
+  smartEditSaveAsNewOpen.value = false;
+  smartEditNewName.value = "";
+  savePresetOpen.value = false;
+  if (filtersAsDrawer.value) filtersDrawerOpen.value = true;
+  else isFiltersCollapsed.value = false;
 };
 
 // Arrow keys move focus and selection across the tab strip.
@@ -1431,7 +2005,10 @@ const handleCollectionTabsKeyboard = (event: KeyboardEvent) => {
   else next = tabs.length - 1;
   const tab = tabs[next];
   tab?.focus();
-  activeCollection.value = tab?.dataset.collection ?? "";
+  if (tab) {
+    const kind: CollectionTabKind = tab.dataset.collectionKind === "smart" ? "smart" : "manual";
+    void selectCollectionTab(tab.dataset.collection ?? "", kind);
+  }
 };
 
 const scrollSelectedCollectionTabIntoView = async () => {
@@ -1499,78 +2076,14 @@ const contextCreateForGame = async (game: GameRecord) => {
   contextNewCollectionError.value = "";
 };
 
-// Saved filter presets.
-const applyFilterPreset = (preset: LibraryFilterPreset) => {
-  const normalized = normalizeFilterPreset(preset, {
-    validEngines: uniqueEngines.value,
-    validTags: uniqueTags.value,
-    validStatuses: allStatuses.value.map((status) => status.value),
-  });
-  if (!normalized) return;
-  filterCollection.value = normalized.filterCollection;
-  filterStatuses.value = [...normalized.filterStatuses];
-  filterInstallState.value = normalized.filterInstallState;
-  filterMinRating.value = normalized.filterMinRating;
-  filterThreadStates.value = [...normalized.filterThreadStates];
-  filterSources.value = [...normalized.filterSources];
-  filterEngines.value = [...normalized.filterEngines];
-  filterTags.value = [...normalized.filterTags];
-  filterExcludedSources.value = [...normalized.filterExcludedSources];
-  filterExcludedEngines.value = [...normalized.filterExcludedEngines];
-  filterExcludedTags.value = [...normalized.filterExcludedTags];
-  sortBy.value = normalized.sortBy;
-  sortDir.value = normalized.sortDir;
-};
-
+// Saving current filters as a smart collection from the chip row.
 const saveFilterPreset = async () => {
-  const name = newPresetName.value.trim();
-  if (!name || name.length > 40) {
-    presetError.value = "Preset names must contain 1–40 characters.";
+  const error = await saveCurrentFiltersAsSmartCollection(newPresetName.value);
+  if (error === "__cancelled__") return;
+  if (error) {
+    presetError.value = error;
     return;
   }
-  if (!presetsLoaded.value) {
-    const loaded = await readPresetsForSave(
-      () => api.getSettings(),
-      savedPresets.value,
-      false,
-    );
-    if (!loaded.loaded) {
-      presetError.value =
-        "Could not load your saved filters, so the preset was not saved. Try again.";
-      return;
-    }
-    savedPresets.value = loaded.presets;
-    presetsLoaded.value = true;
-  }
-  const existing = savedPresets.value.find(
-    (preset) => preset.name.toLowerCase() === name.toLowerCase(),
-  );
-  if (existing && !(await confirmAction({ title: "Replace saved filter", message: `Replace the saved filter "${name}"?`, confirmLabel: "Replace", danger: true }))) return;
-  const preset: LibraryFilterPreset = {
-    name,
-    filterCollection: filterCollection.value,
-    filterStatuses: [...filterStatuses.value],
-    filterInstallState: filterInstallState.value,
-    filterMinRating: filterMinRating.value,
-    filterThreadStates: [...filterThreadStates.value],
-    filterSources: [...filterSources.value],
-    filterEngines: [...filterEngines.value],
-    filterTags: [...filterTags.value],
-    filterExcludedSources: [...filterExcludedSources.value],
-    filterExcludedEngines: [...filterExcludedEngines.value],
-    filterExcludedTags: [...filterExcludedTags.value],
-    sortBy: sortBy.value,
-    sortDir: sortDir.value,
-  };
-  const next = existing
-    ? savedPresets.value.map((entry) => (entry === existing ? preset : entry))
-    : [...savedPresets.value, preset];
-  const result = await api.saveLibraryFilterPresets(next);
-  if (!result.success) {
-    presetError.value = result.error || "Could not save the filter.";
-    return;
-  }
-  savedPresets.value = next;
   newPresetName.value = "";
   presetError.value = "";
   savePresetOpen.value = false;
@@ -1584,33 +2097,24 @@ const openSavePreset = async () => {
   if (savePresetInput.value) controllerFocusText(savePresetInput.value);
 };
 
-// The chip row (and its save field) disappears when the last filter is removed.
-watch(() => activeFilterChips.value.length, (count) => {
-  if (!count && savePresetOpen.value) { savePresetOpen.value = false; newPresetName.value = ""; presetError.value = ""; }
-});
+// The chip row (and its save field) disappears when the last filter is removed
+// or when the user switches to a smart tab.
+watch(
+  [() => activeFilterChips.value.length, activeCollectionKind],
+  ([count, kind]) => {
+    if ((!count || kind === "smart") && savePresetOpen.value) {
+      savePresetOpen.value = false;
+      newPresetName.value = "";
+      presetError.value = "";
+    }
+  },
+);
 
 const closeSavePreset = () => {
   savePresetOpen.value = false;
   newPresetName.value = "";
   presetError.value = "";
   void nextTick(() => savePresetButton.value?.focus());
-};
-
-const deleteFilterPreset = async (name: string) => {
-  if (!(await confirmAction({ title: "Delete saved filter", message: `Delete the saved filter "${name}"?`, confirmLabel: "Delete", danger: true }))) return;
-  const next = savedPresets.value.filter((preset) => preset.name !== name);
-  const result = await api.saveLibraryFilterPresets(next);
-  if (!result.success) {
-    presetError.value = result.error || "Could not delete the filter.";
-    return;
-  }
-  savedPresets.value = next;
-  presetError.value = "";
-  // The section hides with its last preset, so focus moves to Quick filters.
-  if (!next.length) {
-    await nextTick();
-    quickFiltersList.value?.querySelector<HTMLElement>("button")?.focus();
-  }
 };
 
 const updatingId = ref<number | null>(null);
@@ -1683,9 +2187,27 @@ const loadLibrarySettings = async () => {
     if (request !== settingsRequest) return;
     customStatuses.value = settings.custom_play_statuses || [];
     customStatusesLoaded.value = true;
+    const hadPresets = presetsLoaded.value;
     applyCollectionsFromPayload(settings.collections);
     savedPresets.value = settings.library_filter_presets || [];
     presetsLoaded.value = true;
+    // Apply the restored smart tab's stored sort once settings arrive.
+    if (!hadPresets && activeCollectionKind.value === "smart" && activeCollection.value) {
+      const normalized = normalizeActiveCollection(
+        activeCollection.value,
+        userCollections.value,
+        "smart",
+        smartCollections.value.map((entry) => entry.name),
+      );
+      if (normalized) {
+        activeCollection.value = normalized;
+        applyTabSortForSmart(normalized);
+      } else {
+        activeCollection.value = "";
+        activeCollectionKind.value = "manual";
+        tabSort.value = null;
+      }
+    }
   } catch (error) {
     console.error("Failed to load library settings", error);
   }
@@ -2170,6 +2692,7 @@ const runContextAction = async (
 
 const handleDocumentClick = () => {
   closeLaunchTargetMenus();
+  closeCreateCollectionMenu(false);
   closeCollectionTabMenu(false);
   closeContextMenu(false);
 };
@@ -2177,6 +2700,8 @@ const handleLibraryScroll = (event: Event) => {
   if (event.target === windowScroller()) measureWindow();
   if (!contextMenuElement.value?.contains(event.target as Node))
     closeContextMenu(false);
+  if (!createCollectionMenuElement.value?.contains(event.target as Node))
+    closeCreateCollectionMenu(false);
   if (!collectionTabMenuElement.value?.contains(event.target as Node))
     closeCollectionTabMenu(false);
 };
@@ -2187,12 +2712,17 @@ const handleLibraryKeyboard = (event: KeyboardEvent) => {
     closeContextMenu();
     return;
   }
+  if (createCollectionMenu.value && event.key === "Escape") {
+    event.preventDefault();
+    closeCreateCollectionMenu();
+    return;
+  }
   if (collectionTabMenu.value && event.key === "Escape") {
     event.preventDefault();
     closeCollectionTabMenu();
     return;
   }
-  if (showAddModal.value || showImportModal.value || showDetailModal.value || contextMenu.value || collectionTabMenu.value) return;
+  if (showAddModal.value || showImportModal.value || showDetailModal.value || contextMenu.value || createCollectionMenu.value || collectionTabMenu.value) return;
   if (event.key === "Escape" && openLaunchTargetMenuId.value !== null) {
     closeLaunchTargetMenus();
     event.preventDefault();
@@ -2282,6 +2812,7 @@ watch(
     isFiltersCollapsed,
     filterSections,
     activeCollection,
+    activeCollectionKind,
   ],
   () => {
     persistLibraryViewState();
@@ -2291,11 +2822,31 @@ watch(
 
 // A saved tab naming a deleted or renamed collection falls back to "All".
 watch(userCollections, (collections) => {
-  const normalized = normalizeActiveCollection(activeCollection.value, collections);
+  if (!collectionsLoaded.value || activeCollectionKind.value !== "manual") return;
+  const normalized = normalizeActiveCollection(activeCollection.value, collections, "manual");
   if (normalized !== activeCollection.value) activeCollection.value = normalized;
 });
 
-watch(activeCollection, () => {
+watch(smartCollections, (smarts) => {
+  if (!presetsLoaded.value || activeCollectionKind.value !== "smart") return;
+  const normalized = normalizeActiveCollection(
+    activeCollection.value,
+    userCollections.value,
+    "smart",
+    smarts.map((entry) => entry.name),
+  );
+  if (!normalized) {
+    // Gone through sync or import: its edit mode has nothing left to save into.
+    endSmartEdit();
+    activeCollection.value = "";
+    activeCollectionKind.value = "manual";
+    tabSort.value = null;
+  } else if (normalized !== activeCollection.value) {
+    activeCollection.value = normalized;
+  }
+});
+
+watch([activeCollection, activeCollectionKind], () => {
   void scrollSelectedCollectionTabIntoView();
 });
 
@@ -2359,7 +2910,9 @@ watch(showImportModal, (open) => {
   }
 });
 
+let removeSmartEditLeaveGuard: (() => void) | null = null;
 onMounted(() => {
+  removeSmartEditLeaveGuard = addLeaveGuard(() => confirmLeaveSmartEdit());
   restoreLibraryViewState();
   libraryFiltersPaneOpen.value = !filtersAsDrawer.value && !isFiltersCollapsed.value;
   onWebviewReady(() => {
@@ -2378,6 +2931,8 @@ useEventListener(document, "focusin", trackWindowFocus);
 useEventListener(window, "resize", handleDocumentClick);
 
 onUnmounted(() => {
+  removeSmartEditLeaveGuard?.();
+  removeSmartEditLeaveGuard = null;
   libraryFiltersPaneOpen.value = false;
   settingsRequest++;
   if (modalUpdateTimeout) {
@@ -2435,15 +2990,15 @@ onUnmounted(() => {
               <span>Quick filters</span>
             </button>
           </div>
-          <div v-show="filterSections.collections" id="library-filter-collections" ref="quickFiltersList" class="space-y-1 mt-3">
+          <div v-show="filterSections.collections" id="library-filter-collections" class="space-y-1 mt-3">
             <button
               v-for="collection in collections"
               :key="collection.value"
               @click="selectCollection(collection.value)"
-              :aria-pressed="filterCollection === collection.value"
+              :aria-pressed="paneFilterCollection === collection.value"
               class="w-full min-h-11 flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ui-hover-surface"
               :style="
-                filterCollection === collection.value
+                paneFilterCollection === collection.value
                   ? 'background: var(--bg-raised); color: var(--text-primary)'
                   : 'color: var(--text-secondary)'
               "
@@ -2456,55 +3011,6 @@ onUnmounted(() => {
                 >{{ updateCount }}</span
               >
             </button>
-          </div>
-        </div>
-
-        <div v-if="savedPresets.length" class="px-4 pb-2 pt-4">
-          <div class="filter-section-head">
-            <button
-              type="button"
-              class="filter-section-toggle ui-hover-surface"
-              :aria-expanded="filterSections.presets"
-              aria-controls="library-filter-presets"
-              @click="toggleFilterSection('presets')"
-            >
-              <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span>Saved filters</span>
-            </button>
-          </div>
-          <div v-show="filterSections.presets" id="library-filter-presets" class="space-y-1 mt-3">
-            <div
-              v-for="preset in savedPresets"
-              :key="preset.name"
-              class="flex items-center gap-1"
-            >
-              <button
-                @click="applyFilterPreset(preset)"
-                class="flex-1 min-w-0 flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ui-hover-surface text-left"
-                style="color: var(--text-secondary)"
-                :title="`Apply the saved filter '${preset.name}'`"
-              >
-                <IconSparkles class="w-4 h-4 shrink-0" />
-                <span class="truncate">{{ preset.name }}</span>
-              </button>
-              <button
-                @click="deleteFilterPreset(preset.name)"
-                class="ui-icon-btn p-1.5 rounded-lg shrink-0"
-                style="color: var(--text-muted)"
-                :aria-label="`Delete the saved filter ${preset.name}`"
-                title="Delete saved filter"
-              >
-                <IconX class="w-4 h-4" />
-              </button>
-            </div>
-            <p
-              v-if="presetError && !savePresetOpen"
-              role="alert"
-              class="px-3 text-xs"
-              style="color: var(--danger-text)"
-            >
-              {{ presetError }}
-            </p>
           </div>
         </div>
 
@@ -2525,12 +3031,12 @@ onUnmounted(() => {
             </button>
             <span class="filter-rule" title="Shows games with any of the picked play statuses">any of</span>
             <button
-              v-if="filterStatuses.length"
+              v-if="paneFilterStatuses.length"
               type="button"
               class="filter-clear filter-clear--icon"
               aria-label="Clear play status filters"
               title="Clear play status filters"
-              @click="filterStatuses = []"
+              @click="paneFilterStatuses = []"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2581,7 +3087,7 @@ onUnmounted(() => {
               v-for="option in installStateOptions"
               :key="option.value"
               :label="option.label"
-              :state="filterInstallState === option.value ? 'include' : 'neutral'"
+              :state="paneFilterInstallState === option.value ? 'include' : 'neutral'"
               @activate="toggleInstallState(option.value)"
             />
           </div>
@@ -2613,7 +3119,7 @@ onUnmounted(() => {
               :key="option.value"
               :label="option.label"
               :title="`Weighted F95 rating of ${option.value} or higher`"
-              :state="filterMinRating === option.value ? 'include' : 'neutral'"
+              :state="paneFilterMinRating === option.value ? 'include' : 'neutral'"
               @activate="toggleMinRating(option.value)"
             />
           </div>
@@ -2633,12 +3139,12 @@ onUnmounted(() => {
             </button>
             <span class="filter-rule" title="Shows games in any of the picked thread states">any of</span>
             <button
-              v-if="filterThreadStates.length"
+              v-if="paneFilterThreadStates.length"
               type="button"
               class="filter-clear filter-clear--icon"
               aria-label="Clear thread state filters"
               title="Clear thread state filters"
-              @click="filterThreadStates = []"
+              @click="paneFilterThreadStates = []"
             >
               <IconX class="w-3.5 h-3.5" aria-hidden="true" />
             </button>
@@ -2654,7 +3160,7 @@ onUnmounted(() => {
               v-for="option in threadStateOptions"
               :key="option.value"
               :label="option.label"
-              :state="filterThreadStates.includes(option.value) ? 'include' : 'neutral'"
+              :state="paneFilterThreadStates.includes(option.value) ? 'include' : 'neutral'"
               @activate="toggleThreadStateFilter(option.value)"
             >
               <template #icon>
@@ -2678,7 +3184,7 @@ onUnmounted(() => {
             </button>
             <span class="filter-rule" title="Shows games from any included source and from none of the excluded ones">any of</span>
             <button
-              v-if="filterSources.length || filterExcludedSources.length"
+              v-if="paneFilterSources.length || paneFilterExcludedSources.length"
               type="button"
               class="filter-clear filter-clear--icon"
               aria-label="Clear source filters"
@@ -2721,7 +3227,7 @@ onUnmounted(() => {
             </button>
             <span class="filter-rule" title="Shows games made with any included engine and with none of the excluded ones">any of</span>
             <button
-              v-if="filterEngines.length || filterExcludedEngines.length"
+              v-if="paneFilterEngines.length || paneFilterExcludedEngines.length"
               type="button"
               class="filter-clear filter-clear--icon"
               aria-label="Clear engine filters"
@@ -2771,7 +3277,7 @@ onUnmounted(() => {
             </button>
             <span class="filter-rule" title="Shows games that have every included tag and none of the excluded ones">all of</span>
             <button
-              v-if="filterTags.length || filterExcludedTags.length"
+              v-if="paneFilterTags.length || paneFilterExcludedTags.length"
               type="button"
               class="filter-clear filter-clear--icon"
               aria-label="Clear tag filters"
@@ -2898,17 +3404,19 @@ onUnmounted(() => {
         >
           <button
             data-collection-tab=""
+            data-collection=""
+            data-collection-kind="manual"
             role="tab"
             :aria-selected="activeCollection === ''"
             class="collection-tab shrink-0"
             title="Every game in your library"
-            @click="activeCollection = ''"
+            @click="selectCollectionTab('', 'manual')"
           >
             All
           </button>
-          <template v-for="name in userCollections" :key="name">
+          <template v-for="name in userCollections" :key="`manual:${name}`">
             <form
-              v-if="renamingCollection === name"
+              v-if="renamingCollection?.kind === 'manual' && renamingCollection.name === name"
               class="shrink-0 flex items-center gap-1"
               @submit.prevent="commitCollectionRename"
             >
@@ -2936,19 +3444,72 @@ onUnmounted(() => {
             <button
               v-else
               data-collection-tab=""
+              data-collection-kind="manual"
               :data-collection="name"
               role="tab"
-              :aria-selected="activeCollection === name"
+              :aria-selected="activeCollectionKind === 'manual' && activeCollection === name"
               class="collection-tab shrink-0"
               :title="`${name} — Shift+F10 to rename or delete`"
               aria-haspopup="menu"
-              @click="activeCollection = name"
-              @contextmenu.prevent.stop="openCollectionTabMenu(name, $event)"
-              @keydown.shift.f10.prevent.stop="openCollectionTabMenu(name, $event)"
-              @keydown.context-menu.prevent.stop="openCollectionTabMenu(name, $event)"
+              @click="selectCollectionTab(name, 'manual')"
+              @contextmenu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+              @keydown.shift.f10.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+              @keydown.context-menu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
             >
               <span class="truncate max-w-40">{{ name }}</span>
               <span class="collection-count">{{ collectionCount(name) }}</span>
+            </button>
+          </template>
+          <span
+            v-if="userCollections.length && smartCollections.length"
+            class="collection-tab-divider shrink-0"
+            aria-hidden="true"
+          ></span>
+          <template v-for="smart in smartCollections" :key="`smart:${smart.name}`">
+            <form
+              v-if="renamingCollection?.kind === 'smart' && renamingCollection.name === smart.name"
+              class="shrink-0 flex items-center gap-1"
+              @submit.prevent="commitCollectionRename"
+            >
+              <input
+                data-rename-input
+                v-model="renameCollectionDraft"
+                type="text"
+                aria-label="Smart collection name"
+                class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
+                @keydown.escape.prevent="cancelCollectionRename"
+              />
+              <button type="submit" class="ui-icon-btn p-1 rounded" title="Save name" aria-label="Save smart collection name">
+                <IconCheck class="w-4 h-4" aria-hidden="true" />
+              </button>
+              <button
+                type="button"
+                class="ui-icon-btn p-1 rounded"
+                title="Cancel rename"
+                aria-label="Cancel rename"
+                @click="cancelCollectionRename"
+              >
+                <IconX class="w-4 h-4" aria-hidden="true" />
+              </button>
+            </form>
+            <button
+              v-else
+              data-collection-tab=""
+              data-collection-kind="smart"
+              :data-collection="smart.name"
+              role="tab"
+              :aria-selected="activeCollectionKind === 'smart' && activeCollection === smart.name"
+              class="collection-tab collection-tab-smart shrink-0"
+              :title="`${smart.name} (smart collection) — Shift+F10 to edit, rename or delete`"
+              aria-haspopup="menu"
+              @click="selectCollectionTab(smart.name, 'smart')"
+              @contextmenu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+              @keydown.shift.f10.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+              @keydown.context-menu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+            >
+              <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
+              <span class="truncate max-w-40">{{ smart.name }}</span>
+              <span class="collection-count">{{ smartCount(smart.name) }}</span>
             </button>
           </template>
           <form
@@ -2960,12 +3521,18 @@ onUnmounted(() => {
               ref="newCollectionInput"
               v-model="newCollectionName"
               type="text"
-              aria-label="New collection name"
-              placeholder="Collection name"
-              class="library-search-input rounded-lg px-2 py-1 text-sm w-36"
+              :aria-label="createCollectionKind === 'smart' ? 'New smart collection name' : 'New collection name'"
+              :placeholder="createCollectionKind === 'smart' ? 'Smart collection name' : 'Collection name'"
+              maxlength="40"
+              class="library-search-input rounded-lg px-2 py-1 text-sm w-40"
               @keydown.escape.prevent="cancelInlineCollectionCreate"
             />
-            <button type="submit" class="ui-icon-btn p-1 rounded" title="Create collection" aria-label="Create collection">
+            <button
+              type="submit"
+              class="ui-icon-btn p-1 rounded"
+              :title="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
+              :aria-label="createCollectionKind === 'smart' ? 'Create smart collection' : 'Create collection'"
+            >
               <IconCheck class="w-4 h-4" aria-hidden="true" />
             </button>
             <button
@@ -2980,10 +3547,14 @@ onUnmounted(() => {
           </form>
           <button
             v-else
+            ref="addCollectionButton"
+            type="button"
             class="collection-tab collection-tab-add shrink-0"
             title="New collection"
             aria-label="New collection"
-            @click="startInlineCollectionCreate"
+            aria-haspopup="menu"
+            :aria-expanded="!!createCollectionMenu"
+            @click.stop="toggleCreateCollectionMenu($event)"
           >
             <IconPlus class="w-4 h-4" />
           </button>
@@ -3082,7 +3653,102 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-if="activeFilterChips.length" class="flex flex-wrap items-center gap-2 pb-3" role="group" aria-label="Active filters">
+      <!-- Smart collection edit mode bar -->
+      <div
+        v-if="smartEdit"
+        class="smart-edit-bar mb-3 shrink-0"
+        role="region"
+        :aria-label="`Editing smart collection ${smartEdit.name}`"
+        data-controller-group
+      >
+        <div class="smart-edit-bar-title">
+          <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
+          <span class="text-sm">Editing <strong>{{ smartEdit.name }}</strong></span>
+          <span
+            v-if="!smartEditCanSave"
+            role="status"
+            class="smart-edit-empty-note text-xs"
+          >
+            A smart collection needs at least one rule.
+          </span>
+          <span
+            v-if="smartEditError"
+            role="alert"
+            class="text-xs"
+            style="color: var(--danger-text)"
+          >
+            {{ smartEditError }}
+          </span>
+        </div>
+        <div class="smart-edit-bar-actions">
+          <form
+            v-if="smartEditSaveAsNewOpen"
+            class="flex flex-wrap items-center gap-1.5"
+            @submit.prevent="saveSmartCollectionEditAsNew"
+            @keydown.esc.stop.prevent="closeSmartEditSaveAsNew"
+          >
+            <input
+              ref="smartEditSaveAsNewInput"
+              v-model="smartEditNewName"
+              type="text"
+              aria-label="New smart collection name"
+              placeholder="New smart collection name"
+              maxlength="40"
+              class="library-search-input w-44 rounded-lg px-2 py-1 text-xs"
+              :aria-invalid="!!smartEditError"
+            />
+            <button
+              type="submit"
+              class="smart-edit-btn smart-edit-btn--primary"
+              data-controller-primary
+              :disabled="!smartEditCanSave"
+            >
+              Save
+            </button>
+            <button
+              type="button"
+              class="smart-edit-btn"
+              @click="closeSmartEditSaveAsNew"
+            >
+              Cancel
+            </button>
+          </form>
+          <template v-else>
+            <button
+              type="button"
+              class="smart-edit-btn smart-edit-btn--primary"
+              :data-controller-primary="smartEditCanSave ? '' : undefined"
+              :disabled="!smartEditCanSave"
+              @click="saveSmartCollectionEdit"
+            >
+              Save
+            </button>
+            <button
+              ref="smartEditSaveAsNewButton"
+              type="button"
+              class="smart-edit-btn"
+              :disabled="!smartEditCanSave"
+              @click="openSmartEditSaveAsNew"
+            >
+              Save as new
+            </button>
+            <button
+              type="button"
+              class="smart-edit-btn"
+              @click="cancelSmartCollectionEdit"
+            >
+              Cancel
+            </button>
+          </template>
+        </div>
+      </div>
+
+      <div
+        v-if="activeFilterChips.length"
+        class="flex flex-wrap items-center gap-2 pb-3"
+        role="group"
+        :aria-label="smartEdit ? 'Smart collection rules' : 'Active filters'"
+      >
         <button
           v-for="chip in activeFilterChips"
           :key="chip.key"
@@ -3095,40 +3761,42 @@ onUnmounted(() => {
           <span>{{ chip.label }}</span>
           <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
         </button>
-        <button
-          v-if="!savePresetOpen"
-          ref="savePresetButton"
-          class="ui-action-btn px-3 py-1 text-xs"
-          style="color: var(--text-secondary)"
-          title="Save the current filters and sort under a name"
-          @click="openSavePreset"
-        >Save as preset</button>
-        <form
-          v-else
-          class="flex items-center gap-1"
-          @submit.prevent="saveFilterPreset"
-          @keydown.esc.stop.prevent="closeSavePreset"
-        >
-          <input
-            ref="savePresetInput"
-            v-model="newPresetName"
-            type="text"
-            aria-label="Saved filter name"
-            placeholder="Preset name"
-            maxlength="40"
-            class="library-search-input w-40 rounded-lg px-2 py-1 text-xs"
-            :aria-invalid="!!presetError"
-            :aria-describedby="presetError ? 'save-preset-error' : undefined"
-          />
+        <template v-if="!smartEdit && activeCollectionKind !== 'smart'">
           <button
-            type="submit"
-            class="ui-action-btn px-2 py-1 rounded-lg text-xs font-semibold border active:scale-95 active:bg-[var(--bg-overlay)]"
-            style="color: var(--text-secondary); border-color: var(--border)"
-            title="Save the current filters and sort under this name"
-          >Save</button>
-          <span v-if="presetError" id="save-preset-error" role="alert" class="text-xs" style="color: var(--danger-text)">{{ presetError }}</span>
-        </form>
-        <button class="filter-clear filter-clear--all ui-action-btn" @click="clearFilters">Clear all</button>
+            v-if="!savePresetOpen"
+            ref="savePresetButton"
+            class="ui-action-btn px-3 py-1 text-xs"
+            style="color: var(--text-secondary)"
+            title="Save the current filters and sort as a smart collection"
+            @click="openSavePreset"
+          >Save as smart collection</button>
+          <form
+            v-else
+            class="flex items-center gap-1"
+            @submit.prevent="saveFilterPreset"
+            @keydown.esc.stop.prevent="closeSavePreset"
+          >
+            <input
+              ref="savePresetInput"
+              v-model="newPresetName"
+              type="text"
+              aria-label="Smart collection name"
+              placeholder="Smart collection name"
+              maxlength="40"
+              class="library-search-input w-44 rounded-lg px-2 py-1 text-xs"
+              :aria-invalid="!!presetError"
+              :aria-describedby="presetError ? 'save-preset-error' : undefined"
+            />
+            <button
+              type="submit"
+              class="ui-action-btn px-2 py-1 rounded-lg text-xs font-semibold border active:scale-95 active:bg-[var(--bg-overlay)]"
+              style="color: var(--text-secondary); border-color: var(--border)"
+              title="Save the current filters and sort as a smart collection"
+            >Save</button>
+            <span v-if="presetError" id="save-preset-error" role="alert" class="text-xs" style="color: var(--danger-text)">{{ presetError }}</span>
+          </form>
+        </template>
+        <button v-if="!smartEdit" class="filter-clear filter-clear--all ui-action-btn" @click="clearFilters">Clear all</button>
       </div>
 
       <!-- Keyboard help for the focused card or row (their aria-describedby). -->
@@ -3202,12 +3870,31 @@ onUnmounted(() => {
           <p v-if="noResults.detail" class="empty-state-subtext">{{ noResults.detail }}</p>
         </div>
         <div class="library-no-results-actions">
+          <template v-if="noResults.kind === 'smart-collection-empty'">
+            <button
+              v-if="!smartEdit"
+              type="button"
+              class="library-no-results-btn ui-action-btn"
+              data-controller-primary
+              @click="startSmartCollectionEdit(activeCollection)"
+            >
+              <IconSparkles class="ui-action-icon" aria-hidden="true" />
+              Edit rules
+            </button>
+            <button
+              type="button"
+              class="library-no-results-btn ui-action-btn"
+              @click="selectCollectionTab('', 'manual')"
+            >
+              Show all games
+            </button>
+          </template>
           <button
-            v-if="noResults.kind === 'collection-empty'"
+            v-else-if="noResults.kind === 'collection-empty'"
             type="button"
             class="library-no-results-btn ui-action-btn"
             data-controller-primary
-            @click="activeCollection = ''"
+            @click="selectCollectionTab('', 'manual')"
           >
             Show all games
           </button>
@@ -3236,7 +3923,7 @@ onUnmounted(() => {
               v-if="activeCollection && noResults.kind === 'no-match'"
               type="button"
               class="library-no-results-btn ui-action-btn"
-              @click="activeCollection = ''"
+              @click="selectCollectionTab('', 'manual')"
             >
               Look in all games
             </button>
@@ -3266,8 +3953,8 @@ onUnmounted(() => {
                 :class="column.class"
                 scope="col"
                 :aria-sort="
-                  sortBy === column.key
-                    ? sortDir === 'asc'
+                  effectiveSort.sortBy === column.key
+                    ? effectiveSort.sortDir === 'asc'
                       ? 'ascending'
                       : 'descending'
                     : 'none'
@@ -3278,8 +3965,8 @@ onUnmounted(() => {
                   class="w-full text-left py-3 whitespace-nowrap"
                 >
                   {{ column.label }}
-                  <span v-if="sortBy === column.key" aria-hidden="true">{{
-                    sortDir === "asc" ? "↑" : "↓"
+                  <span v-if="effectiveSort.sortBy === column.key" aria-hidden="true">{{
+                    effectiveSort.sortDir === "asc" ? "↑" : "↓"
                   }}</span>
                 </button>
               </th>
@@ -3524,12 +4211,43 @@ onUnmounted(() => {
           </template>
         </div>
 
+        <!-- Create collection menu -->
+        <div
+          v-if="createCollectionMenu"
+          ref="createCollectionMenuElement"
+          role="menu"
+          aria-label="Create collection"
+          class="game-context-menu"
+          :style="{
+            left: `${toCssPx(createCollectionMenu.x)}px`,
+            top: `${toCssPx(createCollectionMenu.y)}px`,
+          }"
+          @click.stop
+          @contextmenu.prevent
+          @keydown="handleFloatingMenuKeyboard($event, createCollectionMenuElement, closeCreateCollectionMenu)"
+        >
+          <button role="menuitem" @click="startInlineCollectionCreate('manual')">
+            New collection
+          </button>
+          <button
+            v-if="!smartEdit && activeFilterCount > 0 && activeCollectionKind !== 'smart'"
+            role="menuitem"
+            @click="startInlineCollectionCreate('smart')"
+          >
+            New smart collection from current filters
+          </button>
+        </div>
+
         <!-- Collection tab menu -->
         <div
           v-if="collectionTabMenu"
           ref="collectionTabMenuElement"
           role="menu"
-          :aria-label="`Actions for collection ${collectionTabMenu.name}`"
+          :aria-label="
+            collectionTabMenu.kind === 'smart'
+              ? `Actions for smart collection ${collectionTabMenu.name}`
+              : `Actions for collection ${collectionTabMenu.name}`
+          "
           class="game-context-menu"
           :style="{
             left: `${toCssPx(collectionTabMenu.x)}px`,
@@ -3537,17 +4255,28 @@ onUnmounted(() => {
           }"
           @click.stop
           @contextmenu.prevent
+          @keydown="handleFloatingMenuKeyboard($event, collectionTabMenuElement, closeCollectionTabMenu)"
         >
           <p class="truncate px-2 py-1 text-xs font-bold" :title="collectionTabMenu.name">
             {{ collectionTabMenu.name }}
           </p>
-          <button role="menuitem" @click="startCollectionRename(collectionTabMenu.name)">
+          <button
+            v-if="collectionTabMenu.kind === 'smart'"
+            role="menuitem"
+            @click="startSmartCollectionEdit(collectionTabMenu.name)"
+          >
+            Edit rules
+          </button>
+          <button
+            role="menuitem"
+            @click="startCollectionRename(collectionTabMenu.name, collectionTabMenu.kind)"
+          >
             Rename
           </button>
           <button
             role="menuitem"
             style="color: var(--danger-text)"
-            @click="deleteCollectionFromTab(collectionTabMenu.name)"
+            @click="deleteCollectionFromTab(collectionTabMenu.name, collectionTabMenu.kind)"
           >
             Delete
           </button>
@@ -3683,6 +4412,73 @@ onUnmounted(() => {
 }
 .collection-tab-add {
   color: var(--text-muted);
+}
+.collection-tab-divider {
+  width: 1px;
+  height: 1.25rem;
+  margin: 0 0.15rem;
+  background: var(--border);
+}
+.collection-smart-mark {
+  color: var(--brand);
+}
+.smart-edit-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1rem;
+  padding: 0.6rem 0.85rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--brand-deep);
+  background: var(--brand-glow-strong);
+  color: var(--text-primary);
+}
+.smart-edit-bar-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.smart-edit-empty-note {
+  color: var(--text-secondary);
+}
+.smart-edit-bar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+.smart-edit-btn {
+  padding: 0.35rem 0.75rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+  transition: background-color 0.15s ease, opacity 0.15s ease;
+}
+.smart-edit-btn:hover:not(:disabled) {
+  background: var(--bg-overlay);
+}
+.smart-edit-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.smart-edit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.smart-edit-btn--primary {
+  border-color: transparent;
+  background: var(--brand);
+  color: var(--on-brand);
+}
+.smart-edit-btn--primary:hover:not(:disabled) {
+  background: var(--brand);
+  filter: brightness(1.08);
 }
 .collection-tab .collection-count {
   background: var(--bg-overlay);

@@ -9,9 +9,9 @@ export const validateMockCollectionList = (names: readonly string[]): string => 
   const seen = new Set(["all"]);
   for (const raw of names) {
     const name = raw.trim();
-    if (!name || name.length > 40) return "Collection names must contain 1–40 characters.";
-    if (name.toLowerCase() === "all") return "'All' is reserved for the library-wide tab.";
-    if (seen.has(name.toLowerCase())) return `A collection named '${name}' already exists.`;
+    if (!name || name.length > 40) return "Collection names must contain 1–40 characters";
+    if (name.toLowerCase() === "all") return "'All' is reserved for the library-wide tab";
+    if (seen.has(name.toLowerCase())) return `A collection named '${name}' already exists`;
     seen.add(name.toLowerCase());
   }
   return "";

@@ -5,9 +5,9 @@
 //   playwright-cli -s=bench open "http://localhost:4173/?benchGames=1000#/"
 //   playwright-cli -s=bench run-code --filename tests/library_scale_bench.js
 //   playwright-cli -s=bench console info    (the results table)
-// Query options: benchGames (default 1000), benchSeed (default 1), benchCommit.
+// Query options: benchGames (default 1000), benchSeed (default 1), benchSmartTabs (default 20), benchCommit.
 async (page) => {
-  const STORAGE_KEYS = ["wlib-mock-games", "wlib-library-view-state"];
+  const STORAGE_KEYS = ["wlib-mock-games", "wlib-mock-settings", "wlib-library-view-state"];
   const COVER_ORIGIN = "http://wlib-bench.invalid";
   const COVER_SIZES = [[600, 338], [1280, 720], [1920, 1080]];
   const VARIANTS_PER_SIZE = 6;
@@ -23,6 +23,9 @@ async (page) => {
   };
   const gameCount = option("benchGames", 1000);
   const seed = option("benchSeed", 1);
+  const rawSmartTabs = startUrl.searchParams.get("benchSmartTabs");
+  const parsedSmartTabs = rawSmartTabs === null ? NaN : Number(rawSmartTabs);
+  const smartTabCount = Number.isInteger(parsedSmartTabs) && parsedSmartTabs >= 0 ? parsedSmartTabs : 20;
   const commit = startUrl.searchParams.get("benchCommit") || "";
   const libraryUrl = new URL(startUrl);
   libraryUrl.hash = "/";
@@ -77,6 +80,29 @@ async (page) => {
         cover_image_path: `${COVER_ORIGIN}/cover/${id}-${width}x${height}.jpg`,
       };
     });
+  };
+
+  const makeSmartTabs = (count) => {
+    const engines = ["Ren'Py", "Unity", "RPGM", "HTML", "Unreal Engine", "Wolf RPG", "QSP", "Others"];
+    const statuses = ["Playing", "Completed", "Plan to Play", "Waiting For Update", "On Hold", "Not Started"];
+    const tags = ["romance", "sandbox", "fantasy", "sci-fi", "animated", "harem", "3d romance", "2d fantasy"];
+    const excluded = ["incest", "graphic violence", "voyeurism", "corruption"];
+    return Array.from({ length: count }, (_, index) => ({
+      name: `Smart ${String(index + 1).padStart(2, "0")}`,
+      filterCollection: index % 5 === 0 ? "Favorites" : index % 7 === 0 ? "Updates available" : "All",
+      filterStatuses: [statuses[index % statuses.length]],
+      filterInstallState: index % 4 === 0 ? "installed" : "",
+      filterMinRating: "",
+      filterThreadStates: [],
+      filterSources: index % 3 === 0 ? ["f95"] : [],
+      filterEngines: [engines[index % engines.length]],
+      filterTags: [tags[index % tags.length]],
+      filterExcludedSources: [],
+      filterExcludedEngines: [],
+      filterExcludedTags: [excluded[index % excluded.length]],
+      sortBy: index % 2 === 0 ? "rating" : "title",
+      sortDir: index % 2 === 0 ? "desc" : "asc",
+    }));
   };
 
   const results = {};
@@ -179,12 +205,14 @@ async (page) => {
 
     // --- Load the generated library ---
     const games = makeGames(gameCount, seed);
+    const smartTabs = makeSmartTabs(smartTabCount);
     const firstTitle = [...games].sort((a, b) => a.title.localeCompare(b.title))[0].title;
-    await page.evaluate(({ games }) => {
+    await page.evaluate(({ games, smartTabs }) => {
       delete window.pywebview;
       localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+      localStorage.setItem("wlib-mock-settings", JSON.stringify({ collections: [], library_filter_presets: smartTabs }));
       localStorage.setItem("wlib-library-view-state", JSON.stringify({ layoutMode: "grid", sortBy: "title", sortDir: "asc", cardSize: 2, filterCollection: "All", isFiltersCollapsed: true }));
-    }, { games });
+    }, { games, smartTabs });
     // A goto to the same URL only changes the hash; the reload runs the init script.
     await page.goto(libraryUrl.toString());
     await page.reload();
@@ -341,6 +369,14 @@ async (page) => {
           localStorage.setItem("wlib-mock-games", JSON.stringify(stored));
           return bench.measure(() => window.dispatchEvent(new Event("wlib-refresh-library")), () => (cards()[0]?.textContent || "").includes(marker));
         },
+        smart_tab_switch: () => {
+          const target = document.querySelector(`[data-collection-tab][data-collection-kind="${args.kind}"][data-collection="${args.name}"]`);
+          const before = cards()[0]?.getAttribute("data-game-id") ?? "";
+          return bench.measure(
+            () => target.click(),
+            () => target.getAttribute("aria-selected") === "true" && (cards()[0]?.getAttribute("data-game-id") ?? "") !== before,
+          );
+        },
         // Only used to check that a wrong expected result is reported as failed.
         self_check: () => bench.measure(() => {}, () => false, 300),
       };
@@ -388,6 +424,20 @@ async (page) => {
       await scrollTo("end");
       record("list_to_grid", await measureOnce("list_to_grid"));
     }
+    if (smartTabCount > 0) {
+      const targetTab = await page.evaluate(() => {
+        const tabs = [...document.querySelectorAll('[data-collection-tab][data-collection-kind="smart"]')];
+        const nonEmpty = tabs.find(el => Number(el.querySelector(".collection-count")?.textContent || "0") > 0);
+        return nonEmpty ? nonEmpty.dataset.collection : "";
+      });
+      if (targetTab) {
+        for (let i = 0; i < REPEATS; i++) {
+          await scrollTo("top");
+          record("smart_tab_open", await measureOnce("smart_tab_switch", { kind: "smart", name: targetTab }));
+          record("smart_tab_all", await measureOnce("smart_tab_switch", { kind: "manual", name: "" }));
+        }
+      }
+    }
     for (const [name, list] of Object.entries(runs)) {
       const failed = list.find(run => run.failed);
       if (failed) {
@@ -418,6 +468,7 @@ async (page) => {
   const report = {
     tool: "frontend",
     games: gameCount,
+    smart_tabs: smartTabCount,
     seed,
     date: new Date().toISOString(),
     commit,
@@ -426,7 +477,7 @@ async (page) => {
     failures,
     results,
   };
-  const lines = [`wLib frontend benchmark: ${gameCount} games, seed ${seed}, commit ${commit || "?"}`, "-".repeat(72)];
+  const lines = [`wLib frontend benchmark: ${gameCount} games, ${smartTabCount} smart tabs, seed ${seed}, commit ${commit || "?"}`, "-".repeat(72)];
   for (const [name, value] of Object.entries(results)) {
     if (name === "scroll_to_end") {
       lines.push(`${name.padEnd(22)} ${value.steps} steps, median ${value.step_median_ms} ms, max ${value.step_max_ms} ms; at the end ${value.rendered_cards} cards, ${value.dom_nodes} nodes, heap ${value.js_heap_mb} MB; most ${value.max_rendered_cards} cards, ${value.max_dom_nodes} nodes; long tasks ${value.long_tasks_count} (max ${value.long_tasks_max_ms} ms)`);

@@ -1,7 +1,46 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { activeFilterChips, removeFilterValue } from './libraryFilters.ts';
+import {
+  activeFilterChips,
+  emptyFilterSet,
+  filterSetHasRules,
+  gameMatchesFilterSet,
+  removeFilterValue,
+  type FilterableGame,
+  type LibraryFilterSet,
+} from './libraryFilters.ts';
+
+const baseGame = (overrides: Partial<FilterableGame> = {}): FilterableGame => ({
+  exe_path: '/games/alpha/game.sh',
+  is_favorite: 0,
+  version: '1.0',
+  latest_version: '1.0',
+  skipped_version: '',
+  last_played_version: '1.0',
+  finished_version: '',
+  last_played: null,
+  play_status: 'Playing',
+  status: '',
+  f95_url: 'https://f95zone.to/threads/alpha.123/',
+  lc_url: '',
+  links: [],
+  thread_completed: 0,
+  thread_onhold: 0,
+  thread_abandoned: 0,
+  rating: '4.6 (200 reviews)',
+  rating_count: 200,
+  engine: "Ren'Py",
+  tags: 'sandbox, romance',
+  developer: 'DevA',
+  language: 'English',
+  ...overrides,
+});
+
+const withRules = (overrides: Partial<LibraryFilterSet>): LibraryFilterSet => ({
+  ...emptyFilterSet(),
+  ...overrides,
+});
 
 test('builds named chips for every filter and removes a single value', () => {
   const chips = activeFilterChips({ statuses: ['playing'], install: 'wishlist', sources: ['f95'], engines: ["Ren'Py"], tags: ['sandbox', 'romance'], collection: 'Favorites', statusLabels: { playing: 'Playing' }, sourceLabels: { f95: 'F95Zone' } });
@@ -37,4 +76,68 @@ test('rating chip shows weighted rating step after install state', () => {
   assert.equal(chips[1]?.kind, 'rating');
   assert.equal(chips[1]?.value, '4.0');
   assert.equal(chips[1]?.excluded, false);
+});
+
+test('empty filter set has no rules and matches every game', () => {
+  const empty = emptyFilterSet();
+  assert.equal(filterSetHasRules(empty), false);
+  assert.equal(gameMatchesFilterSet(baseGame(), empty), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', rating: '', rating_count: null, engine: '', tags: '', f95_url: '' }), empty), true);
+});
+
+test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
+  // Quick filters.
+  assert.equal(gameMatchesFilterSet(baseGame({ is_favorite: 1 }), withRules({ filterCollection: 'Favorites' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ is_favorite: 0 }), withRules({ filterCollection: 'Favorites' })), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ version: '1.0', latest_version: '2.0' }), withRules({ filterCollection: 'Updates available' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ version: '2.0', latest_version: '2.0' }), withRules({ filterCollection: 'Updates available' })), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ version: '2.0', last_played_version: '1.0' }), withRules({ filterCollection: 'Unplayed update' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ version: '2.0', finished_version: '1.0' }), withRules({ filterCollection: 'New since finished' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ last_played: '2026-01-01T00:00:00Z' }), withRules({ filterCollection: 'Recently played' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ last_played: null }), withRules({ filterCollection: 'Recently played' })), false);
+
+  // Thread state.
+  assert.equal(gameMatchesFilterSet(baseGame({ thread_completed: 1 }), withRules({ filterThreadStates: ['finished'] })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ thread_completed: 0 }), withRules({ filterThreadStates: ['finished'] })), false);
+  assert.equal(gameMatchesFilterSet(baseGame(), withRules({ filterThreadStates: ['ongoing'] })), true);
+
+  // Play status (case-insensitive).
+  assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Playing' }), withRules({ filterStatuses: ['playing'] })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Completed' }), withRules({ filterStatuses: ['Playing'] })), false);
+
+  // Install state.
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe' }), withRules({ filterInstallState: 'installed' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '' }), withRules({ filterInstallState: 'installed' })), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '' }), withRules({ filterInstallState: 'wishlist' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe' }), withRules({ filterInstallState: 'wishlist' })), false);
+
+  // Rating step.
+  assert.equal(gameMatchesFilterSet(baseGame({ rating: '4.6', rating_count: 200 }), withRules({ filterMinRating: '4.0' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ rating: '3.2', rating_count: 200 }), withRules({ filterMinRating: '4.0' })), false);
+
+  // Sources (included and excluded).
+  assert.equal(gameMatchesFilterSet(baseGame({ f95_url: 'https://f95zone.to/threads/a.1/' }), withRules({ filterSources: ['f95'] })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ f95_url: 'https://f95zone.to/threads/a.1/' }), withRules({ filterExcludedSources: ['f95'] })), false);
+
+  // Engines (included, excluded, unknown engine matches nothing).
+  assert.equal(gameMatchesFilterSet(baseGame({ engine: "Ren'Py" }), withRules({ filterEngines: ["Ren'Py"] })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ engine: "Ren'Py" }), withRules({ filterEngines: ['Wolf RPG'] })), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ engine: 'RPGM' }), withRules({ filterExcludedEngines: ['RPGM'] })), false);
+
+  // Tags (included and excluded).
+  assert.equal(gameMatchesFilterSet(baseGame({ tags: 'sandbox, romance' }), withRules({ filterTags: ['Sandbox'] })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ tags: 'sandbox, netorare' }), withRules({ filterExcludedTags: ['netorare'] })), false);
+
+  // filterSetHasRules detects any single active rule, including exclusions alone.
+  assert.equal(filterSetHasRules(withRules({ filterCollection: 'Favorites' })), true);
+  assert.equal(filterSetHasRules(withRules({ filterStatuses: ['Playing'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterInstallState: 'installed' })), true);
+  assert.equal(filterSetHasRules(withRules({ filterMinRating: '4.0' })), true);
+  assert.equal(filterSetHasRules(withRules({ filterThreadStates: ['finished'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterSources: ['f95'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterEngines: ["Ren'Py"] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterTags: ['sandbox'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterExcludedSources: ['dlsite'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterExcludedEngines: ['RPGM'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterExcludedTags: ['netorare'] })), true);
 });

@@ -50,9 +50,18 @@ watch(current, async (request) => {
         <div class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <button ref="cancelButton" class="confirm-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="cancel">{{ current.cancelLabel || "Cancel" }}</button>
           <button
-            class="px-6 py-2.5 rounded-lg text-sm font-bold"
+            v-if="current.secondaryLabel"
+            class="px-5 py-2.5 rounded-lg text-sm font-semibold"
+            :class="current.secondaryDanger ? 'confirm-danger' : 'confirm-cancel'"
+            @click="resolveConfirmation(false, checked, 'secondary')"
+          >
+            {{ current.secondaryLabel }}
+          </button>
+          <button
+            class="px-6 py-2.5 rounded-lg text-sm font-bold disabled:opacity-45 disabled:cursor-not-allowed"
             :class="current.danger ? 'confirm-danger' : 'confirm-primary'"
-            @click="resolveConfirmation(true, checked)"
+            :disabled="current.confirmDisabled"
+            @click="resolveConfirmation(true, checked, 'confirm')"
           >
             {{ current.confirmLabel }}
           </button>

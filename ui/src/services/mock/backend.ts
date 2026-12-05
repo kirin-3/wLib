@@ -983,8 +983,10 @@ export class MockBackend {
         const name = String(args[0] || "");
         const rawGameId = args[1];
         const gameId = rawGameId == null ? null : Number(rawGameId);
-        const collections = readMockSettings().collections;
-        const error = validateMockCollectionList([...collections, name]);
+        const settings = readMockSettings();
+        const collections = [...settings.collections];
+        const presetNames = settings.library_filter_presets.map((preset) => preset.name);
+        const error = validateMockCollectionList([...collections, ...presetNames, name]);
         if (error) return { success: false, mock: true, error };
         // The backend rejects ids that are not usable row ids before it touches
         // the collection, and refuses ids that match no game.
@@ -1009,16 +1011,26 @@ export class MockBackend {
       case "rename_collection": {
         const oldName = String(args[0] || "");
         const newName = String(args[1] || "");
-        const collections = readMockSettings().collections;
+        const settings = readMockSettings();
+        const collections = [...settings.collections];
+        const presetNames = settings.library_filter_presets.map((preset) => preset.name);
         const oldKey = oldName.trim().toLowerCase();
         const index = collections.findIndex((name) => name.toLowerCase() === oldKey);
         if (index === -1) return { success: false, mock: true, error: `Collection '${oldName}' does not exist` };
         const trimmed = newName.trim();
-        const error = validateMockCollectionList([
-          ...collections.filter((_name, i) => i !== index),
-          trimmed,
-        ]);
-        if (error) return { success: false, mock: true, error };
+        if (!trimmed || trimmed.length > 40) {
+          return { success: false, mock: true, error: "Collection names must contain 1–40 characters" };
+        }
+        if (trimmed.toLowerCase() === "all") {
+          return { success: false, mock: true, error: "'All' is reserved for the library-wide tab" };
+        }
+        const newKey = trimmed.toLowerCase();
+        if (
+          collections.some((name, i) => i !== index && name.toLowerCase() === newKey) ||
+          presetNames.some((name) => name.toLowerCase() === newKey)
+        ) {
+          return { success: false, mock: true, error: `A collection named '${trimmed}' already exists` };
+        }
         collections[index] = trimmed;
         writeMockCollections(collections);
         rewriteMockGameCollections((names) =>
@@ -1079,22 +1091,31 @@ export class MockBackend {
       case "save_library_filter_presets": {
         const presets = Array.isArray(args[0]) ? args[0] : null;
         if (!presets) return { success: false, mock: true, error: "Filter presets must be a list" };
-        const names = presets.map((preset) =>
-          typeof preset === "object" && preset !== null ? String((preset as Record<string, unknown>).name ?? "") : "",
-        );
-        if (names.some((name) => !name.trim() || name.trim().length > 40)) {
-          return { success: false, mock: true, error: "Filter preset names must contain 1–40 characters" };
-        }
+        const current = readMockSettings();
+        const collectionKeys = new Set(current.collections.map((name) => name.toLowerCase()));
+        const storedPresetKeys = new Set(current.library_filter_presets.map((preset) => preset.name.toLowerCase()));
         const seen = new Set<string>();
-        for (const name of names) {
-          if (seen.has(name.trim().toLowerCase())) {
-            return { success: false, mock: true, error: `Filter preset '${name.trim()}' already exists` };
+        for (const entry of presets) {
+          const rawName =
+            typeof entry === "object" && entry !== null ? (entry as Record<string, unknown>).name : "";
+          const trimmed = typeof rawName === "string" ? rawName.trim() : "";
+          if (!trimmed || trimmed.length > 40) {
+            return { success: false, mock: true, error: "Each filter preset needs a name of 1–40 characters" };
           }
-          seen.add(name.trim().toLowerCase());
+          const key = trimmed.toLowerCase();
+          if (key === "all") {
+            return { success: false, mock: true, error: "'All' is reserved for the library-wide tab" };
+          }
+          if (seen.has(key)) {
+            return { success: false, mock: true, error: `A collection named '${trimmed}' already exists` };
+          }
+          if (collectionKeys.has(key) && !storedPresetKeys.has(key)) {
+            return { success: false, mock: true, error: `A collection named '${trimmed}' already exists` };
+          }
+          seen.add(key);
         }
-        const next = readMockSettings();
-        next.library_filter_presets = normalizeMockFilterPresets(presets);
-        writeMockSettings(next);
+        current.library_filter_presets = normalizeMockFilterPresets(presets);
+        writeMockSettings(current);
         return { success: true, mock: true };
       }
       case "check_path": {

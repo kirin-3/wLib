@@ -1,5 +1,134 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { THREAD_STATE_FILTER_LABELS, type ThreadStateFilter } from './libraryViewState.ts';
+import type { GameRecord } from '../services/api.ts';
+import {
+  hasAvailableUpdate,
+  hasNewSinceFinished,
+  hasUnplayedUpdate,
+  isWishlisted,
+  matchesEngineFilter,
+  matchesMinRatingFilter,
+  matchesSourceFilter,
+  matchesTagFilter,
+  matchesThreadStateFilter,
+} from './libraryGames.ts';
+import {
+  THREAD_STATE_FILTER_LABELS,
+  type FilterCollection,
+  type FilterInstallState,
+  type FilterMinRating,
+  type ThreadStateFilter,
+} from './libraryViewState.ts';
+import { normalizePlayStatus } from './playStatus.ts';
+
+export interface LibraryFilterSet {
+  filterCollection: FilterCollection;
+  filterStatuses: string[];
+  filterInstallState: FilterInstallState;
+  filterMinRating: FilterMinRating;
+  filterThreadStates: ThreadStateFilter[];
+  filterSources: string[];
+  filterEngines: string[];
+  filterTags: string[];
+  filterExcludedSources: string[];
+  filterExcludedEngines: string[];
+  filterExcludedTags: string[];
+}
+
+export function emptyFilterSet(): LibraryFilterSet {
+  return {
+    filterCollection: 'All',
+    filterStatuses: [],
+    filterInstallState: '',
+    filterMinRating: '',
+    filterThreadStates: [],
+    filterSources: [],
+    filterEngines: [],
+    filterTags: [],
+    filterExcludedSources: [],
+    filterExcludedEngines: [],
+    filterExcludedTags: [],
+  };
+}
+
+export type FilterableGame = Pick<
+  GameRecord,
+  | 'exe_path'
+  | 'is_favorite'
+  | 'version'
+  | 'latest_version'
+  | 'skipped_version'
+  | 'last_played_version'
+  | 'finished_version'
+  | 'last_played'
+  | 'play_status'
+  | 'status'
+  | 'f95_url'
+  | 'lc_url'
+  | 'links'
+  | 'thread_completed'
+  | 'thread_onhold'
+  | 'thread_abandoned'
+  | 'rating'
+  | 'rating_count'
+  | 'engine'
+  | 'tags'
+  | 'developer'
+  | 'language'
+>;
+
+export function filterSetHasRules(set: LibraryFilterSet): boolean {
+  return (
+    set.filterCollection !== 'All' ||
+    set.filterStatuses.length > 0 ||
+    set.filterInstallState !== '' ||
+    set.filterMinRating !== '' ||
+    set.filterThreadStates.length > 0 ||
+    set.filterSources.length > 0 ||
+    set.filterEngines.length > 0 ||
+    set.filterTags.length > 0 ||
+    set.filterExcludedSources.length > 0 ||
+    set.filterExcludedEngines.length > 0 ||
+    set.filterExcludedTags.length > 0
+  );
+}
+
+export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet): boolean {
+  switch (set.filterCollection) {
+    case 'Favorites':
+      if (!game.is_favorite) return false;
+      break;
+    case 'Updates available':
+      if (!hasAvailableUpdate(game)) return false;
+      break;
+    case 'Unplayed update':
+      if (!hasUnplayedUpdate(game)) return false;
+      break;
+    case 'New since finished':
+      if (!hasNewSinceFinished(game)) return false;
+      break;
+    case 'Recently played':
+      if (!game.last_played) return false;
+      break;
+    case 'All':
+      break;
+  }
+  if (set.filterThreadStates.length && !matchesThreadStateFilter(game, set.filterThreadStates)) {
+    return false;
+  }
+  if (set.filterStatuses.length) {
+    const gameStatus = normalizePlayStatus(game.play_status, game.status).toLowerCase();
+    if (!set.filterStatuses.some(status => status.toLowerCase() === gameStatus)) {
+      return false;
+    }
+  }
+  if (set.filterInstallState === 'wishlist' && !isWishlisted(game)) return false;
+  if (set.filterInstallState === 'installed' && isWishlisted(game)) return false;
+  if (set.filterMinRating && !matchesMinRatingFilter(game, set.filterMinRating)) return false;
+  if (!matchesSourceFilter(game, set.filterSources, set.filterExcludedSources)) return false;
+  if (!matchesEngineFilter(game, set.filterEngines, set.filterExcludedEngines)) return false;
+  if (!matchesTagFilter(game, set.filterTags, set.filterExcludedTags)) return false;
+  return true;
+}
 
 export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'source' | 'engine' | 'tag' | 'collection';
 // `excluded` marks an "Excluded ..." chip, so removing it clears the excluded value.

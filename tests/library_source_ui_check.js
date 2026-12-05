@@ -37,15 +37,20 @@ async (page) => {
     await source('VNDB').click();
     // The Filters badge counts one per chip, the same as the chip row.
     check(await page.getByRole('button', {name:/^Filters/}).getAttribute('aria-label') === 'Filters, 2 active', 'each included source should count as one filter');
-    await page.getByRole('button', {name:'Save as preset', exact:true}).click();
-    await page.getByLabel('Saved filter name').fill('Sources test');
+    await page.getByRole('button', {name:'Save as smart collection', exact:true}).click();
+    await page.getByLabel('Smart collection name').fill('Sources test');
     await page.getByRole('button', {name:'Save', exact:true}).click();
     await page.reload();
+    await page.getByRole('button', {name: 'Clear all', exact: true}).click();
     await source('F95Zone').click();
-    await page.getByTitle("Apply the saved filter 'Sources test'").click();
-    check(await source('DLsite').getAttribute('aria-pressed') === 'true' && await source('VNDB').getAttribute('aria-pressed') === 'true' && await source('F95Zone').getAttribute('aria-pressed') === 'false', 'new preset restores sources');
-    await page.getByTitle("Apply the saved filter 'Old'").click();
-    check(await source('DLsite').getAttribute('aria-pressed') === 'false' && await source('VNDB').getAttribute('aria-pressed') === 'false', 'old preset clears sources');
+    // Smart tabs scope the view live without replacing the user's own filters.
+    await page.locator('[data-collection-tab][data-collection-kind="smart"][data-collection="Sources test"]').click();
+    check(await source('F95Zone').getAttribute('aria-pressed') === 'true', 'opening smart tab keeps user source filter');
+    check(await title('F95 DLsite').count() === 1 && await title('F95 only').count() === 0 && await title('Ryuugames linked').count() === 0, 'smart tab intersects with user filter');
+    await page.locator('[data-collection-tab][data-collection-kind="smart"][data-collection="Old"]').click();
+    check(await title('F95 only').count() === 1 && await title('F95 DLsite').count() === 1 && await title('Ryuugames linked').count() === 0, 'old preset without source rules leaves user filter active');
+    await page.getByRole('tab', {name: 'All', exact: true}).click();
+    await source('F95Zone').click();
     // The footer theme control cycles System, Light, Dark; its name states the current mode.
     const themeToggle = page.getByRole('button', {name: /^Theme: /});
     for (const theme of ['light', 'dark']) {

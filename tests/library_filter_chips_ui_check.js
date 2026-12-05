@@ -12,6 +12,9 @@ async page => {
     const status = page.getByRole('button',{name:'Remove filter Status: Playing'});
     const engine = page.getByRole('button',{name:"Remove filter Engine: Ren'Py"});
     await status.waitFor(); await engine.waitFor();
+    const saveBtn = page.getByRole('button',{name:'Save as smart collection',exact:true});
+    await saveBtn.waitFor();
+    check(await page.getByRole('button',{name:'Save as preset',exact:true}).count() === 0,'Old Save as preset label is gone');
     // Layout and sort share the View menu.
     await page.getByRole('button',{name:/^View: Grid, sorted by F95 rating/}).click();
     const sortMenu = page.getByRole('menu',{name:'View options'});

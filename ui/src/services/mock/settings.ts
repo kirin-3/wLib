@@ -91,7 +91,7 @@ const stringList = (value: unknown): string[] =>
 
 export const normalizeMockFilterPresets = (value: unknown): LibraryFilterPreset[] => {
   if (!Array.isArray(value)) return [];
-  const seen = new Set<string>();
+  const seen = new Set<string>(["all"]);
   const presets: LibraryFilterPreset[] = [];
   for (const entry of value) {
     if (typeof entry !== "object" || entry === null) continue;
@@ -133,10 +133,10 @@ export const normalizeMockFilterPresets = (value: unknown): LibraryFilterPreset[
       filterExcludedEngines: stringList(source.filterExcludedEngines),
       filterExcludedTags: stringList(source.filterExcludedTags),
       sortBy:
-        typeof source.sortBy === "string" && VALID_SORT_FIELDS.has(source.sortBy as LibraryFilterPreset["sortBy"])
+        typeof source.sortBy === "string" && VALID_SORT_FIELDS.has(source.sortBy as Exclude<LibraryFilterPreset["sortBy"], "">)
           ? (source.sortBy as LibraryFilterPreset["sortBy"])
-          : "title",
-      sortDir: source.sortDir === "desc" ? "desc" : "asc",
+          : "",
+      sortDir: source.sortDir === "asc" || source.sortDir === "desc" ? source.sortDir : "",
     });
   }
   return presets;
@@ -303,10 +303,59 @@ const normalizeMockRpgmakerLinuxStatus = (
   };
 };
 
+// Optional localStorage switch "wlib-mock-smart-collections" for UI checks:
+// - "demo": one manual tab ("Backlog") and two smart tabs ("Ren'Py now" with
+//   weighted rating sort, "Binge" with no stored sort).
+// - "clash": a manual tab and a smart tab both named "Backlog", plus "Ren'Py now".
+const smartCollectionsMockFixture = (mode: string | null): SettingsResponse | null => {
+  if (mode === "demo") {
+    return normalizeMockSettings({
+      collections: ["Backlog"],
+      library_filter_presets: [
+        {
+          name: "Ren'Py now",
+          filterEngines: ["Ren'Py"],
+          filterStatuses: ["Playing"],
+          sortBy: "weighted_rating",
+          sortDir: "desc",
+        },
+        {
+          name: "Binge",
+          filterThreadStates: ["finished"],
+          sortBy: "",
+          sortDir: "",
+        },
+      ],
+    });
+  }
+  if (mode === "clash") {
+    return normalizeMockSettings({
+      collections: ["Backlog"],
+      library_filter_presets: [
+        {
+          name: "Backlog",
+          filterEngines: ["Ren'Py"],
+          sortBy: "weighted_rating",
+          sortDir: "desc",
+        },
+        {
+          name: "Ren'Py now",
+          filterStatuses: ["Playing"],
+          sortBy: "title",
+          sortDir: "asc",
+        },
+      ],
+    });
+  }
+  return null;
+};
+
 export const readMockSettings = (): SettingsResponse => {
   try {
     const raw = localStorage.getItem(MOCK_SETTINGS_STORAGE_KEY);
-    return raw ? normalizeMockSettings(JSON.parse(raw) as unknown) : DEFAULT_MOCK_SETTINGS;
+    if (raw) return normalizeMockSettings(JSON.parse(raw) as unknown);
+    const fixture = smartCollectionsMockFixture(localStorage.getItem("wlib-mock-smart-collections"));
+    return fixture ?? DEFAULT_MOCK_SETTINGS;
   } catch (_error) {
     return DEFAULT_MOCK_SETTINGS;
   }

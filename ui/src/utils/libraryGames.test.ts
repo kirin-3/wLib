@@ -799,6 +799,11 @@ test("no-results state names its cause", async () => {
     title: "“RPG” has no games yet",
     detail: "Right-click a game, choose Collections…, then select this collection.",
   });
+  assert.deepEqual(describeLibraryNoResults({ ...base, collection: "Binge", collectionKind: "smart", collectionGameCount: 0 }), {
+    kind: "smart-collection-empty",
+    title: "No games match the rules of Binge",
+    detail: "Edit its rules to widen the match, or view all games.",
+  });
   const favorites = describeLibraryNoResults({ ...base, quickFilter: "Favorites" });
   assert.equal(favorites.kind, "quick-filter-empty");
   assert.equal(favorites.title, "No favorites yet");

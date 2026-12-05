@@ -813,32 +813,12 @@ class SettingsMixin(ApiBase):
         }
 
     def save_library_filter_presets(self, presets: object = None) -> dict[str, object]:
-        import json
         import sqlite3
 
-        from core.database import normalize_filter_preset, update_setting
+        from core.database import save_library_filter_presets
 
-        if not isinstance(presets, list):
-            return {"success": False, "error": "Filter presets must be a list"}
-        validated: list[dict[str, object]] = []
-        seen: set[str] = set()
-        for entry in cast(list[object], presets):
-            preset = normalize_filter_preset(entry)
-            if preset is None:
-                return {
-                    "success": False,
-                    "error": "Each filter preset needs a name of 1–40 characters",
-                }
-            name = str(preset["name"])
-            if name.casefold() in seen:
-                return {
-                    "success": False,
-                    "error": f"Filter preset '{name}' already exists",
-                }
-            seen.add(name.casefold())
-            validated.append(preset)
         try:
-            update_setting("library_filter_presets", json.dumps(validated))
+            _ = save_library_filter_presets(presets)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {
                 "success": False,

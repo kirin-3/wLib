@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord, LaunchTarget } from "../services/api.ts";
-import type { FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
+import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { automaticTags } from "./threadDetails.ts";
 import { hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
@@ -498,6 +498,8 @@ export function libraryDisplayState(
 export interface LibraryNoResultsInput {
   /** The selected collection tab, "" for All. */
   collection: string;
+  /** Whether the selected tab is a manual or smart collection. */
+  collectionKind?: CollectionTabKind;
   /** Games in that collection before search and filters. */
   collectionGameCount: number;
   quickFilter: FilterCollection;
@@ -506,7 +508,7 @@ export interface LibraryNoResultsInput {
   search: string;
 }
 export interface LibraryNoResults {
-  kind: "collection-empty" | "quick-filter-empty" | "no-match";
+  kind: "collection-empty" | "smart-collection-empty" | "quick-filter-empty" | "no-match";
   title: string;
   detail: string;
 }
@@ -548,6 +550,13 @@ export function describeLibraryNoResults(input: LibraryNoResultsInput): LibraryN
   const search = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
   const scope = input.collection ? ` in “${input.collection}”` : "";
   if (input.collection && input.collectionGameCount <= 0) {
+    if (input.collectionKind === "smart") {
+      return {
+        kind: "smart-collection-empty",
+        title: `No games match the rules of ${input.collection}`,
+        detail: "Edit its rules to widen the match, or view all games.",
+      };
+    }
     return {
       kind: "collection-empty",
       title: `“${input.collection}” has no games yet`,

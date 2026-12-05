@@ -120,7 +120,63 @@ def test_save_library_filter_presets_validates_entries():
         api.save_library_filter_presets([{"name": "A"}, {"name": "a"}])["success"]
         is False
     )
+    reserved = api.save_library_filter_presets([{"name": "All"}])
+    assert reserved["success"] is False
+    assert "reserved" in str(reserved["error"])
+    assert api.save_library_filter_presets([{"name": "all"}])["success"] is False
     assert get_library_filter_presets() == []
+
+
+def test_collection_and_preset_names_share_one_namespace():
+    api = Api()
+    assert api.create_collection("Backlog")["success"] is True
+    assert api.save_library_filter_presets([{"name": "Ren'Py now"}])["success"] is True
+
+    # Creating or renaming a manual collection to a smart collection's name fails.
+    create_clash = api.create_collection("ren'py now")
+    assert create_clash["success"] is False
+    assert create_clash["error"] == "A collection named 'ren'py now' already exists"
+
+    rename_clash = api.rename_collection("Backlog", "REN'PY NOW")
+    assert rename_clash["success"] is False
+    assert rename_clash["error"] == "A collection named 'REN'PY NOW' already exists"
+
+    # Creating a new smart collection with a manual collection's name fails.
+    preset_clash = api.save_library_filter_presets(
+        [{"name": "Ren'Py now"}, {"name": "backlog"}]
+    )
+    assert preset_clash["success"] is False
+    assert preset_clash["error"] == "A collection named 'backlog' already exists"
+
+    # Renaming an existing smart collection into a manual collection's name fails.
+    preset_rename_clash = api.save_library_filter_presets([{"name": "Backlog"}])
+    assert preset_rename_clash["success"] is False
+    assert preset_rename_clash["error"] == "A collection named 'Backlog' already exists"
+    assert [p["name"] for p in get_library_filter_presets()] == ["Ren'Py now"]
+
+    # A clash that arrived from sync or an older backup stays savable on reorder.
+    update_setting(
+        "library_filter_presets",
+        json.dumps([{"name": "Backlog"}, {"name": "Ren'Py now"}]),
+    )
+    reordered = api.save_library_filter_presets(
+        [{"name": "Ren'Py now"}, {"name": "Backlog"}]
+    )
+    assert reordered["success"] is True
+    assert [p["name"] for p in get_library_filter_presets()] == [
+        "Ren'Py now",
+        "Backlog",
+    ]
+
+    # Renaming the clashing smart collection away resolves the clash.
+    resolved = api.save_library_filter_presets(
+        [{"name": "Ren'Py now"}, {"name": "Backlog rules"}]
+    )
+    assert resolved["success"] is True
+    assert [p["name"] for p in get_library_filter_presets()] == [
+        "Ren'Py now",
+        "Backlog rules",
+    ]
 
 
 def test_check_path_kinds(tmp_path, monkeypatch):

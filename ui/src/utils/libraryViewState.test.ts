@@ -17,10 +17,13 @@ import {
   LIBRARY_VIEW_STATE_STORAGE_KEY,
   clearLegacyLibraryViewState,
   hasStatusFilter,
+  loadSmartCollections,
   normalizeFilterAndSort,
   normalizeFilterPreset,
   normalizeFilterTags,
   normalizeLibraryViewState,
+  normalizeSmartCollection,
+  presetSortState,
   readLibraryViewState,
   readPresetsForSave,
   restoreSavedLibraryViewState,
@@ -714,4 +717,114 @@ test("the sort order label matches the field and the direction", () => {
     assert.ok(SORT_FIELD_LABELS[field]);
     assert.notEqual(sortOrderLabel(field, "asc"), sortOrderLabel(field, "desc"));
   }
+});
+
+test("smart collection tab loader keeps unknown engines and tags while applying structural checks", () => {
+  const smart = normalizeSmartCollection({
+    name: "Wolf games",
+    filterEngines: ["Wolf RPG"],
+    filterTags: ["rare-tag"],
+    filterExcludedTags: ["RARE-TAG", "netorare"],
+    filterExcludedEngines: ["Wolf RPG", "RPGM"],
+    filterMinRating: "3.0",
+    filterSources: ["f95", "unknown-source"],
+    filterExcludedSources: ["f95", "dlsite"],
+    sortBy: "weighted_rating",
+    sortDir: "desc",
+  });
+  assert.ok(smart);
+  // Unknown engine and tag stay literal instead of being dropped.
+  assert.deepEqual(smart.rules.filterEngines, ["Wolf RPG"]);
+  assert.deepEqual(smart.rules.filterTags, ["rare-tag"]);
+  // Unknown rating step becomes Any (""); unknown source is dropped.
+  assert.equal(smart.rules.filterMinRating, "");
+  assert.deepEqual(smart.rules.filterSources, ["f95"]);
+  // Included wins over excluded for sources, engines and tags.
+  assert.deepEqual(smart.rules.filterExcludedSources, ["dlsite"]);
+  assert.deepEqual(smart.rules.filterExcludedEngines, ["RPGM"]);
+  assert.deepEqual(smart.rules.filterExcludedTags, ["netorare"]);
+  assert.deepEqual(smart.sort, { sortBy: "weighted_rating", sortDir: "desc" });
+
+  // Missing or invalid sort leaves sort null so the tab uses the user's normal sort.
+  assert.equal(presetSortState({ name: "Old" }), null);
+  assert.equal(presetSortState({ name: "Bad", sortBy: "bogus", sortDir: "asc" }), null);
+  assert.equal(presetSortState({ name: "Half", sortBy: "rating", sortDir: "" }), null);
+  assert.equal(normalizeSmartCollection({ name: "Old" })?.sort, null);
+
+  // Reserved "All", invalid names, and case-insensitive duplicates are dropped in order.
+  const tabs = loadSmartCollections([
+    { name: "All", filterCollection: "Favorites" },
+    { name: "  " },
+    { name: "Ren'Py now", filterEngines: ["Ren'Py"] },
+    { name: "ren'py now", filterEngines: ["Unity"] },
+    { name: "Binge", filterThreadStates: ["finished"] },
+  ]);
+  assert.deepEqual(
+    tabs.map((tab) => tab.name),
+    ["Ren'Py now", "Binge"],
+  );
+  assert.deepEqual(tabs[0]?.rules.filterEngines, ["Ren'Py"]);
+});
+
+test("activeCollectionKind persists and keeps manual and smart tabs apart", () => {
+  const storage = new MemoryStorage();
+
+  // Old state without kind defaults to manual and checks manual collections only.
+  storage.setItem(
+    LIBRARY_VIEW_STATE_STORAGE_KEY,
+    JSON.stringify({ version: 1, activeCollection: "Backlog" }),
+  );
+  const oldManual = readLibraryViewState(storage, {
+    validCollections: ["Backlog"],
+    validSmartCollections: ["Ren'Py now"],
+  }).state;
+  assert.equal(oldManual.activeCollection, "Backlog");
+  assert.equal(oldManual.activeCollectionKind, "manual");
+
+  // Old state naming a smart-only collection falls back to All (manual).
+  const oldMissingManual = readLibraryViewState(storage, {
+    validCollections: [],
+    validSmartCollections: ["Backlog"],
+  }).state;
+  assert.equal(oldMissingManual.activeCollection, "");
+  assert.equal(oldMissingManual.activeCollectionKind, "manual");
+
+  // Smart tab persists and restores with kind "smart".
+  const smartState = normalizeLibraryViewState({
+    activeCollection: "Ren'Py now",
+    activeCollectionKind: "smart",
+  });
+  saveLibraryViewState(storage, smartState);
+  const restoredSmart = readLibraryViewState(storage, {
+    validCollections: ["Backlog"],
+    validSmartCollections: ["Ren'Py now"],
+  }).state;
+  assert.equal(restoredSmart.activeCollection, "Ren'Py now");
+  assert.equal(restoredSmart.activeCollectionKind, "smart");
+
+  // Same-name clash: manual and smart selections stay distinct.
+  saveLibraryViewState(
+    storage,
+    normalizeLibraryViewState({ activeCollection: "Backlog", activeCollectionKind: "smart" }),
+  );
+  const clashSmart = readLibraryViewState(storage, {
+    validCollections: ["Backlog"],
+    validSmartCollections: ["Backlog"],
+  }).state;
+  assert.equal(clashSmart.activeCollection, "Backlog");
+  assert.equal(clashSmart.activeCollectionKind, "smart");
+
+  // Deleted smart tab falls back to All with kind "manual".
+  const deletedSmart = readLibraryViewState(storage, {
+    validCollections: ["Backlog"],
+    validSmartCollections: ["Ren'Py now"],
+  }).state;
+  assert.equal(deletedSmart.activeCollection, "");
+  assert.equal(deletedSmart.activeCollectionKind, "manual");
+
+  // Invalid kind defaults to manual.
+  assert.equal(
+    normalizeLibraryViewState({ activeCollection: "Backlog", activeCollectionKind: "bogus" }).activeCollectionKind,
+    "manual",
+  );
 });

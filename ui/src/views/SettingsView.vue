@@ -16,6 +16,7 @@ import { useSaveStatus } from "../composables/useSaveStatus";
 import type { LcPlusMode, LcPlusStatus, SettingsPayload } from "../services/api";
 import { lcPlusCheckedAt, lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
 import { mergeSettingsFields } from "../utils/settingsMerge";
+import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } from "../utils/libraryViewState";
 import { confirmAction } from "../utils/confirm";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { formatLibraryFreeSpace } from "../utils/installArchive";
@@ -42,6 +43,7 @@ import {
   IconPalette,
   IconPlayerPlay,
   IconSettings,
+  IconSparkles,
   IconTool,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
@@ -115,9 +117,11 @@ const newStatus = ref("");
 const statusError = ref("");
 // Collections apply immediately through their own API.
 const collectionList = ref<string[]>([]);
+const smartCollectionList = ref<LibraryFilterPreset[]>([]);
+const smartCollectionsLoaded = ref(false);
 const newCollectionName = ref("");
 const collectionError = ref("");
-const renamingCollection = ref<string | null>(null);
+const renamingCollection = ref<{ kind: CollectionTabKind; name: string } | null>(null);
 const renameCollectionDraft = ref("");
 const urmPath = ref("");
 const prefixPath = ref("");
@@ -574,6 +578,8 @@ const applySettings = (data: SettingsResponse) => {
   if (!lcPlusSaving.value) applyLcPlus(data);
   customStatuses.value = [...(data.custom_play_statuses || [])];
   collectionList.value = [...(data.collections || [])];
+  smartCollectionList.value = [...(data.library_filter_presets || [])];
+  smartCollectionsLoaded.value = true;
   urmPath.value = data.urm_rpa_path || "";
   protonPath.value = data.proton_path || "";
   prefixPath.value = data.wine_prefix_path || "";
@@ -1274,9 +1280,9 @@ const addCollection = async () => {
   collectionError.value = "";
 };
 
-const startCollectionRename = (name: string) => {
+const startCollectionRename = (name: string, kind: CollectionTabKind = "manual") => {
   collectionError.value = "";
-  renamingCollection.value = name;
+  renamingCollection.value = { kind, name };
   renameCollectionDraft.value = name;
 };
 
@@ -1285,11 +1291,64 @@ const cancelCollectionRename = () => {
   renameCollectionDraft.value = "";
 };
 
+const ensureSmartCollectionsLoaded = async (): Promise<boolean> => {
+  if (smartCollectionsLoaded.value) return true;
+  const loaded = await readPresetsForSave(() => api.getSettings(), smartCollectionList.value, false);
+  if (!loaded.loaded) return false;
+  smartCollectionList.value = loaded.presets;
+  smartCollectionsLoaded.value = true;
+  return true;
+};
+
+const validateSmartRename = (oldName: string, rawName: string): string => {
+  const name = rawName.trim();
+  if (!name || name.length > 40) return "Collection names must contain 1–40 characters";
+  const key = name.toLowerCase();
+  if (key === "all") return "'All' is reserved for the library-wide tab";
+  if (collectionList.value.some((entry) => entry.toLowerCase() === key)) {
+    return `A collection named '${name}' already exists`;
+  }
+  const oldKey = oldName.toLowerCase();
+  if (
+    smartCollectionList.value.some(
+      (preset) => preset.name.toLowerCase() === key && preset.name.toLowerCase() !== oldKey,
+    )
+  ) {
+    return `A collection named '${name}' already exists`;
+  }
+  return "";
+};
+
 const commitCollectionRename = async () => {
-  const oldName = renamingCollection.value;
+  const target = renamingCollection.value;
   const newName = renameCollectionDraft.value.trim();
-  if (!oldName) return;
+  if (!target) return;
+  const { kind, name: oldName } = target;
   if (!newName || newName === oldName) {
+    cancelCollectionRename();
+    return;
+  }
+  if (kind === "smart") {
+    const error = validateSmartRename(oldName, newName);
+    if (error) {
+      collectionError.value = error;
+      return;
+    }
+    if (!(await ensureSmartCollectionsLoaded())) {
+      collectionError.value = "Could not load smart collections. Try again.";
+      return;
+    }
+    const oldKey = oldName.toLowerCase();
+    const next = smartCollectionList.value.map((preset) =>
+      preset.name.toLowerCase() === oldKey ? { ...preset, name: newName } : preset,
+    );
+    const result = await api.saveLibraryFilterPresets(next);
+    if (!result.success) {
+      collectionError.value = result.error || "Could not rename the smart collection.";
+      return;
+    }
+    smartCollectionList.value = next;
+    collectionError.value = "";
     cancelCollectionRename();
     return;
   }
@@ -1299,6 +1358,7 @@ const commitCollectionRename = async () => {
     return;
   }
   applyCollectionsResult(result);
+  collectionError.value = "";
   cancelCollectionRename();
 };
 
@@ -1318,6 +1378,30 @@ const moveCollection = async (name: string, offset: -1 | 1) => {
     return;
   }
   applyCollectionsResult(result);
+  collectionError.value = "";
+};
+
+const moveSmartCollection = async (name: string, offset: -1 | 1) => {
+  if (!(await ensureSmartCollectionsLoaded())) {
+    collectionError.value = "Could not load smart collections. Try again.";
+    return;
+  }
+  const index = smartCollectionList.value.findIndex((preset) => preset.name === name);
+  const target = index + offset;
+  if (index === -1 || target < 0 || target >= smartCollectionList.value.length) return;
+  const next = [...smartCollectionList.value];
+  const moved = next[index];
+  const swapped = next[target];
+  if (!moved || !swapped) return;
+  next[index] = swapped;
+  next[target] = moved;
+  const result = await api.saveLibraryFilterPresets(next);
+  if (!result.success) {
+    collectionError.value = result.error || "Could not move the smart collection.";
+    return;
+  }
+  smartCollectionList.value = next;
+  collectionError.value = "";
 };
 
 const removeCollection = async (name: string) => {
@@ -1340,6 +1424,32 @@ const removeCollection = async (name: string) => {
     return;
   }
   applyCollectionsResult(result);
+  collectionError.value = "";
+};
+
+const removeSmartCollection = async (name: string) => {
+  if (
+    !(await confirmAction({
+      title: "Remove smart collection",
+      message: `Remove the smart collection '${name}'? Games stay in your library.`,
+      confirmLabel: "Remove",
+      danger: true,
+    }))
+  ) {
+    return;
+  }
+  if (!(await ensureSmartCollectionsLoaded())) {
+    collectionError.value = "Could not load smart collections. Try again.";
+    return;
+  }
+  const key = name.toLowerCase();
+  const next = smartCollectionList.value.filter((preset) => preset.name.toLowerCase() !== key);
+  const result = await api.saveLibraryFilterPresets(next);
+  if (!result.success) {
+    collectionError.value = result.error || "Could not remove the smart collection.";
+    return;
+  }
+  smartCollectionList.value = next;
   collectionError.value = "";
 };
 
@@ -1754,77 +1864,151 @@ const browseUrm = async () => {
           </div>
         </SettingRow>
 
-        <SettingRow data-settings-row="general-static-3" data-settings-bound v-show="settingsRowVisible('general-static-3')"
+        <SettingRow data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves" v-show="settingsRowVisible('general-static-3')"
           layout="stacked" label="Collections" control-id="settings-new-collection"
-          help="Your own groups of games, shown as tabs above the library. Changes apply right away.">
-          <div class="space-y-3">
-            <div class="flex gap-3">
-              <input
-                id="settings-new-collection"
-                v-model="newCollectionName"
-                @keydown.enter.prevent="addCollection"
-                type="text"
-                class="settings-input flex-1"
-                placeholder="Collection name"
-                aria-label="New collection name"
-              />
-              <button @click="addCollection" class="ui-card-btn">Add collection</button>
-            </div>
+          help="Manual and smart collections, shown as tabs above the library. Changes apply right away.">
+          <div class="space-y-4">
             <p v-if="collectionError" role="alert" class="save-status-error">{{ collectionError }}</p>
-            <p
-              v-if="!collectionList.length"
-              class="text-xs"
-              style="color: var(--text-muted)"
-            >
-              No collections yet.
-            </p>
-            <div
-              v-for="(name, index) in collectionList"
-              :key="name"
-              class="ui-card-row flex items-center justify-between gap-3"
-            >
-              <form
-                v-if="renamingCollection === name"
-                class="flex items-center gap-2 min-w-0 flex-1"
-                @submit.prevent="commitCollectionRename"
-              >
+
+            <div class="space-y-2.5" role="group" aria-labelledby="settings-manual-collections-heading">
+              <h4 id="settings-manual-collections-heading" class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-muted)">
+                Manual
+              </h4>
+              <div class="flex gap-3">
                 <input
-                  v-model="renameCollectionDraft"
+                  id="settings-new-collection"
+                  v-model="newCollectionName"
+                  @keydown.enter.prevent="addCollection"
                   type="text"
                   class="settings-input flex-1"
-                  :aria-label="`Rename ${name}`"
-                  @keydown.escape.prevent="cancelCollectionRename"
+                  placeholder="Collection name"
+                  aria-label="New collection name"
                 />
-                <button type="submit" class="ui-card-btn ui-card-btn--primary" title="Save the new name">Save</button>
-                <button type="button" class="ui-card-btn" @click="cancelCollectionRename">Cancel</button>
-              </form>
-              <template v-else>
-                <span class="text-sm truncate" style="color: var(--text-primary)">{{ name }}</span>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <button
-                    class="ui-card-btn"
-                    :disabled="index === 0"
-                    :aria-label="`Move ${name} up`"
-                    title="Move up"
-                    @click="moveCollection(name, -1)"
-                  >
-                    <IconArrowUp class="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  <button
-                    class="ui-card-btn"
-                    :disabled="index === collectionList.length - 1"
-                    :aria-label="`Move ${name} down`"
-                    title="Move down"
-                    @click="moveCollection(name, 1)"
-                  >
-                    <IconArrowDown class="w-3.5 h-3.5" aria-hidden="true" />
-                  </button>
-                  <button class="ui-card-btn" @click="startCollectionRename(name)">Rename</button>
-                  <button class="ui-card-btn ui-card-btn--danger" :aria-label="`Remove ${name}`" @click="removeCollection(name)">
-                    Remove
-                  </button>
-                </div>
-              </template>
+                <button @click="addCollection" class="ui-card-btn">Add collection</button>
+              </div>
+              <p
+                v-if="!collectionList.length"
+                class="text-xs"
+                style="color: var(--text-muted)"
+              >
+                No manual collections yet.
+              </p>
+              <div
+                v-for="(name, index) in collectionList"
+                :key="`manual:${name}`"
+                class="ui-card-row flex items-center justify-between gap-3"
+              >
+                <form
+                  v-if="renamingCollection?.kind === 'manual' && renamingCollection.name === name"
+                  class="flex items-center gap-2 min-w-0 flex-1"
+                  @submit.prevent="commitCollectionRename"
+                >
+                  <input
+                    v-model="renameCollectionDraft"
+                    type="text"
+                    class="settings-input flex-1"
+                    :aria-label="`Rename ${name}`"
+                    @keydown.escape.prevent="cancelCollectionRename"
+                  />
+                  <button type="submit" class="ui-card-btn ui-card-btn--primary" title="Save the new name">Save</button>
+                  <button type="button" class="ui-card-btn" @click="cancelCollectionRename">Cancel</button>
+                </form>
+                <template v-else>
+                  <span class="text-sm truncate" style="color: var(--text-primary)">{{ name }}</span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      class="ui-card-btn"
+                      :disabled="index === 0"
+                      :aria-label="`Move ${name} up`"
+                      title="Move up"
+                      @click="moveCollection(name, -1)"
+                    >
+                      <IconArrowUp class="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      class="ui-card-btn"
+                      :disabled="index === collectionList.length - 1"
+                      :aria-label="`Move ${name} down`"
+                      title="Move down"
+                      @click="moveCollection(name, 1)"
+                    >
+                      <IconArrowDown class="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button class="ui-card-btn" @click="startCollectionRename(name, 'manual')">Rename</button>
+                    <button class="ui-card-btn ui-card-btn--danger" :aria-label="`Remove ${name}`" @click="removeCollection(name)">
+                      Remove
+                    </button>
+                  </div>
+                </template>
+              </div>
+            </div>
+
+            <div class="space-y-2.5 pt-2" style="border-top: 1px solid var(--border)" role="group" aria-labelledby="settings-smart-collections-heading">
+              <h4 id="settings-smart-collections-heading" class="text-xs font-semibold uppercase tracking-wider" style="color: var(--text-muted)">
+                Smart
+              </h4>
+              <p
+                v-if="!smartCollectionList.length"
+                class="text-xs"
+                style="color: var(--text-muted)"
+              >
+                No smart collections yet. Save active filters in the library to create one.
+              </p>
+              <div
+                v-for="(preset, index) in smartCollectionList"
+                :key="`smart:${preset.name}`"
+                class="ui-card-row flex items-center justify-between gap-3"
+              >
+                <form
+                  v-if="renamingCollection?.kind === 'smart' && renamingCollection.name === preset.name"
+                  class="flex items-center gap-2 min-w-0 flex-1"
+                  @submit.prevent="commitCollectionRename"
+                >
+                  <input
+                    v-model="renameCollectionDraft"
+                    type="text"
+                    class="settings-input flex-1"
+                    :aria-label="`Rename smart collection ${preset.name}`"
+                    @keydown.escape.prevent="cancelCollectionRename"
+                  />
+                  <button type="submit" class="ui-card-btn ui-card-btn--primary" title="Save the new name">Save</button>
+                  <button type="button" class="ui-card-btn" @click="cancelCollectionRename">Cancel</button>
+                </form>
+                <template v-else>
+                  <span class="flex items-center gap-2 min-w-0 text-sm" style="color: var(--text-primary)">
+                    <IconSparkles class="w-3.5 h-3.5 shrink-0" style="color: var(--brand)" aria-hidden="true" />
+                    <span class="truncate">{{ preset.name }}</span>
+                  </span>
+                  <div class="flex items-center gap-1.5 shrink-0">
+                    <button
+                      class="ui-card-btn"
+                      :disabled="index === 0"
+                      :aria-label="`Move smart collection ${preset.name} up`"
+                      title="Move up"
+                      @click="moveSmartCollection(preset.name, -1)"
+                    >
+                      <IconArrowUp class="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button
+                      class="ui-card-btn"
+                      :disabled="index === smartCollectionList.length - 1"
+                      :aria-label="`Move smart collection ${preset.name} down`"
+                      title="Move down"
+                      @click="moveSmartCollection(preset.name, 1)"
+                    >
+                      <IconArrowDown class="w-3.5 h-3.5" aria-hidden="true" />
+                    </button>
+                    <button class="ui-card-btn" @click="startCollectionRename(preset.name, 'smart')">Rename</button>
+                    <button
+                      class="ui-card-btn ui-card-btn--danger"
+                      :aria-label="`Remove smart collection ${preset.name}`"
+                      @click="removeSmartCollection(preset.name)"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </template>
+              </div>
             </div>
           </div>
         </SettingRow>

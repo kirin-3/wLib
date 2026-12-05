@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { LibraryFilterSet } from "./libraryFilters.ts";
 import { LIBRARY_SOURCES, tagFilterKey } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
 
@@ -49,6 +50,8 @@ export interface FilterSections {
   tags: boolean;
 }
 
+export type CollectionTabKind = "manual" | "smart";
+
 export interface LibraryViewState {
   version: number;
   layoutMode: LayoutMode;
@@ -68,13 +71,14 @@ export interface LibraryViewState {
   filterExcludedTags: string[];
   isFiltersCollapsed: boolean;
   filterSections: FilterSections;
-  // Selected user collection tab; "" means "All". Validated against the
-  // loaded collection list, falling back to "" when the name is gone.
+  // Selected collection tab; "" means "All". Kind keeps manual and smart
+  // tabs apart when both share a name; missing/invalid kind means "manual".
   activeCollection: string;
+  activeCollectionKind: CollectionTabKind;
 }
 
-// A named snapshot of the filters and sort order, saved as a preset and
-// carried through backup and sync as the `library_filter_presets` setting.
+// A named snapshot of the filters and sort order, stored as a smart collection
+// and carried through backup and sync as the `library_filter_presets` setting.
 export interface LibraryFilterPreset {
   name: string;
   filterCollection: FilterCollection;
@@ -88,26 +92,14 @@ export interface LibraryFilterPreset {
   filterExcludedSources: string[];
   filterExcludedEngines: string[];
   filterExcludedTags: string[];
-  sortBy: SortField;
-  sortDir: SortDir;
+  sortBy: SortField | "";
+  sortDir: SortDir | "";
 }
 
-export type NormalizedFilterAndSort = Pick<
-  LibraryFilterPreset,
-  | "filterCollection"
-  | "filterStatuses"
-  | "filterInstallState"
-  | "filterMinRating"
-  | "filterThreadStates"
-  | "filterSources"
-  | "filterEngines"
-  | "filterTags"
-  | "filterExcludedSources"
-  | "filterExcludedEngines"
-  | "filterExcludedTags"
-  | "sortBy"
-  | "sortDir"
->;
+export type NormalizedFilterAndSort = Omit<LibraryFilterPreset, "name" | "sortBy" | "sortDir"> & {
+  sortBy: SortField;
+  sortDir: SortDir;
+};
 
 export type LibraryViewStateSource = "default" | "current" | "legacy";
 
@@ -120,6 +112,7 @@ interface NormalizeLibraryViewStateOptions {
   validEngines?: Iterable<string>;
   validTags?: Iterable<string>;
   validCollections?: Iterable<string>;
+  validSmartCollections?: Iterable<string>;
   validStatuses?: Iterable<string>;
 }
 
@@ -163,6 +156,7 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   isFiltersCollapsed: true,
   filterSections: { ...DEFAULT_FILTER_SECTIONS },
   activeCollection: "",
+  activeCollectionKind: "manual",
 };
 
 const VALID_LAYOUT_MODES = new Set<LayoutMode>(["grid", "list", "compact", "banner"]);
@@ -551,6 +545,69 @@ export const normalizeFilterPreset = (
   return { name, ...normalizeFilterAndSort(source, options) };
 };
 
+export interface SmartCollection {
+  name: string;
+  rules: LibraryFilterSet;
+  sort: SortState | null;
+}
+
+// Extracts the stored sort when both field and direction are valid; missing or
+// invalid sort falls back to null so the smart tab keeps the user's normal sort.
+export const presetSortState = (value: unknown): SortState | null => {
+  const source = isRecord(value) ? value : {};
+  if (
+    typeof source.sortBy === "string" &&
+    VALID_SORT_FIELDS.has(source.sortBy as SortField) &&
+    typeof source.sortDir === "string" &&
+    VALID_SORT_DIRECTIONS.has(source.sortDir as SortDir)
+  ) {
+    return { sortBy: source.sortBy as SortField, sortDir: source.sortDir as SortDir };
+  }
+  return null;
+};
+
+// Normalizes one preset for a live smart collection tab: keeps structural
+// checks (rating step, sources, included-beats-excluded) without dropping
+// engines or tags that no loaded game has.
+export const normalizeSmartCollection = (value: unknown): SmartCollection | null => {
+  const preset = normalizeFilterPreset(value);
+  if (!preset || preset.name.toLowerCase() === "all") return null;
+  return {
+    name: preset.name,
+    rules: {
+      filterCollection: preset.filterCollection,
+      filterStatuses: preset.filterStatuses,
+      filterInstallState: preset.filterInstallState,
+      filterMinRating: preset.filterMinRating,
+      filterThreadStates: preset.filterThreadStates,
+      filterSources: preset.filterSources,
+      filterEngines: preset.filterEngines,
+      filterTags: preset.filterTags,
+      filterExcludedSources: preset.filterExcludedSources,
+      filterExcludedEngines: preset.filterExcludedEngines,
+      filterExcludedTags: preset.filterExcludedTags,
+    },
+    sort: presetSortState(value),
+  };
+};
+
+// Loads stored presets as smart tabs in order, dropping unusable entries,
+// reserved "All", and case-insensitive duplicates.
+export const loadSmartCollections = (values: unknown): SmartCollection[] => {
+  if (!Array.isArray(values)) return [];
+  const seen = new Set<string>();
+  const result: SmartCollection[] = [];
+  for (const entry of values) {
+    const normalized = normalizeSmartCollection(entry);
+    if (!normalized) continue;
+    const key = normalized.name.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(normalized);
+  }
+  return result;
+};
+
 // Saving replaces the whole stored preset list, so a view that has not managed
 // to read settings yet must read them first: treating an unloaded (or failed)
 // read as "no presets" would delete the presets that are still stored.
@@ -572,6 +629,9 @@ export const readPresetsForSave = async (
   }
 };
 
+export const normalizeActiveCollectionKind = (value: unknown): CollectionTabKind =>
+  value === "smart" ? "smart" : "manual";
+
 export const normalizeLibraryViewState = (
   value: unknown,
   options: NormalizeLibraryViewStateOptions = {},
@@ -583,10 +643,14 @@ export const normalizeLibraryViewState = (
       ? (source.layoutMode as LayoutMode)
       : DEFAULT_LIBRARY_VIEW_STATE.layoutMode;
 
+  const requestedKind = normalizeActiveCollectionKind(source.activeCollectionKind);
   const activeCollection = normalizeActiveCollection(
     source.activeCollection,
     options.validCollections,
+    requestedKind,
+    options.validSmartCollections,
   );
+  const activeCollectionKind: CollectionTabKind = activeCollection ? requestedKind : "manual";
 
   return {
     version: LIBRARY_VIEW_STATE_VERSION,
@@ -600,20 +664,24 @@ export const normalizeLibraryViewState = (
         : DEFAULT_LIBRARY_VIEW_STATE.isFiltersCollapsed,
     filterSections: normalizeFilterSections(source.filterSections),
     activeCollection,
+    activeCollectionKind,
   };
 };
 
-// "" means the "All" tab. Without a collection list the stored value is kept;
-// the caller re-normalises once the real list has loaded.
+// "" means the "All" tab. Checks the name against the list for its kind;
+// without that list the stored value is kept until the real list has loaded.
 export const normalizeActiveCollection = (
   value: unknown,
   validCollections?: Iterable<string>,
+  kind: CollectionTabKind = "manual",
+  validSmartCollections?: Iterable<string>,
 ): string => {
   const name = typeof value === "string" ? value.trim() : "";
   if (!name) return "";
-  if (!validCollections) return name;
+  const validList = kind === "smart" ? validSmartCollections : validCollections;
+  if (!validList) return name;
   try {
-    for (const collection of validCollections) {
+    for (const collection of validList) {
       if (
         typeof collection === "string" &&
         collection.trim().toLowerCase() === name.toLowerCase()
