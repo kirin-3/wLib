@@ -109,6 +109,42 @@ class DownloadsMixin(ApiBase):
         _save_wishlist_download_version(job)
         return {"success": True, "job_id": job.id}
 
+    def start_mod_download(
+        self, game_id: object, link_id: object, replaces: object = None
+    ) -> dict[str, object]:
+        """Add a mirror of a mod build to the queue (Mods tab, "Get mod from thread")."""
+        from core.downloads.transfer import DownloadError
+
+        wanted = self._coerce_db_id(game_id)
+        if wanted is None or not isinstance(link_id, str):
+            return {"success": False, "error": "Choose a game and a download link"}
+        replaced = replaces if isinstance(replaces, str) and replaces else None
+        try:
+            job = self._update_downloads.start(wanted, link_id, replaced, mod=True)
+        except (DownloadError, QueueError) as exc:
+            return {"success": False, "error": str(exc)}
+        return {"success": True, "job_id": job.id}
+
+    def open_mod_download_in_browser(
+        self, game_id: object, link_id: object, replaces: object = None
+    ) -> dict[str, object]:
+        """Open a mod mirror in the browser and add a mod browser row for the game."""
+        from core.downloads.transfer import DownloadError
+
+        wanted = self._coerce_db_id(game_id)
+        if wanted is None or not isinstance(link_id, str):
+            return {"success": False, "error": "Choose a game and a download link"}
+        replaced = replaces if isinstance(replaces, str) and replaces else None
+        try:
+            response, job = self._update_downloads.open_browser(
+                wanted, link_id, self.open_in_browser, replaced, mod=True
+            )
+        except (DownloadError, QueueError) as exc:
+            return {"success": False, "error": str(exc)}
+        if job is not None:
+            response["job_id"] = job.id
+        return response
+
     # --- download queue -----------------------------------------------------
 
     def _queue_job_id(self, job_id: object) -> str | None:
@@ -1050,6 +1086,8 @@ class DownloadsMixin(ApiBase):
             "extracting",
             "copying",
             "fixing permissions",
+            # The mods go back on if the update stops here.
+            "turning mods off",
             "carrying saves",
         }
     )

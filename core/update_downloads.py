@@ -15,7 +15,13 @@ from core.download_links import IN_APP_HOSTS, Build, masked_download_site
 from core.downloads import failures
 from core.downloads.hosts import mega, pixeldrain
 from core.downloads.manager import DownloadManager, Resolve
-from core.downloads.queue import BROWSER_KIND, READY, DownloadQueue, QueueJob
+from core.downloads.queue import (
+    BROWSER_KIND,
+    MOD_PURPOSE,
+    READY,
+    DownloadQueue,
+    QueueJob,
+)
 from core.downloads.transfer import DownloadError
 
 
@@ -388,9 +394,18 @@ class UpdateDownloads:
         return resolve
 
     def start(
-        self, game_id: int, link_id: str, replaces: str | None = None
+        self,
+        game_id: int,
+        link_id: str,
+        replaces: str | None = None,
+        *,
+        mod: bool = False,
     ) -> QueueJob:
-        """Add the chosen mirror to the download queue; it resolves at once."""
+        """Add the chosen mirror to the download queue; it resolves at once.
+
+        `mod` makes a mod download (core/game_mods.py): it may run beside the
+        game's own download and is added as a mod when it is ready.
+        """
         from core.downloads.workers import HostContext
 
         if self.queue is None:
@@ -403,6 +418,8 @@ class UpdateDownloads:
             raise DownloadError(_not_in_app_error(host))
         game = database.get_game(game_id) or {}
         source = _link_source(link)
+        if mod:
+            source["purpose"] = MOD_PURPOSE
         if masked_download_site(url) == "f95":
             source["f95_handoff"] = True
         return self.queue.add(
@@ -558,19 +575,24 @@ class UpdateDownloads:
         link_id: str,
         open_url: Callable[[str], Mapping[str, object]],
         replaces: str | None = None,
+        *,
+        mod: bool = False,
     ) -> tuple[dict[str, object], QueueJob | None]:
+        """Open the mirror; a wishlisted game, or any game's mod, also gets a browser row."""
         link = self._find(game_id, link_id)
         response, open_id = self._open_browser_url(link.url, open_url)
         if not response.get("success"):
             return response, None
         game = database.get_game(game_id)
-        if game is None or str(game.get("exe_path") or "").strip():
+        if game is None or (not mod and str(game.get("exe_path") or "").strip()):
             if game is not None:
                 self._track_browser_window(game_id, open_id)
             return response, None
         if self.queue is None:
             raise DownloadError("Downloads are not ready yet")
         source = _link_source(link)
+        if mod:
+            source["purpose"] = MOD_PURPOSE
         if database.get_setting("download_detection_enabled") == "false":
             source["detection_disabled"] = True
         job = self.queue.add(

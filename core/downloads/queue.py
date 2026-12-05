@@ -60,6 +60,12 @@ BROWSER_KIND = "browser"
 # A job the user paused while it was still preparing.
 REASON_PREPARING = "preparing"
 
+# `source["purpose"]` of a mod download (core/game_mods.py). Other jobs are
+# game downloads, which have no purpose key.
+MOD_PURPOSE = "mod"
+# The source keys that name a build of the thread, without its mirror.
+BUILD_KEYS = ("site", "label", "section", "platform", "kind")
+
 # Worker phases (`WorkerState.phase`)
 PHASE_IDLE = "idle"
 PHASE_PREPARING = "preparing"
@@ -174,6 +180,42 @@ class QueueJob:
             updated_at=_opt_float(row.get("updated_at")) or 0.0,
             finished_at=_opt_float(row.get("finished_at")),
         )
+
+
+def is_mod_source(source: Mapping[str, object]) -> bool:
+    return source.get("purpose") == MOD_PURPOSE
+
+
+def is_mod_job(job: QueueJob) -> bool:
+    return is_mod_source(job.source)
+
+
+def build_key(source: Mapping[str, object]) -> tuple[str, ...]:
+    """The build a download is for; mirrors of one build share it."""
+    return tuple(
+        str(source.get(key) or ("f95" if key == "site" else "")).strip().casefold()
+        for key in BUILD_KEYS
+    )
+
+
+def _blocks(job: QueueJob, game_id: int, source: Mapping[str, object]) -> bool:
+    """Whether the unfinished `job` stops a new download with `source` for `game_id`.
+
+    A game has one unfinished game download, and one unfinished mod download
+    for each build. Mod downloads and game downloads do not block each other.
+    """
+    if job.game_id != game_id or job.state == READY:
+        return False
+    if is_mod_job(job) != is_mod_source(source):
+        return False
+    return not is_mod_source(source) or build_key(job.source) == build_key(source)
+
+
+def _unfinished_key(job: QueueJob) -> tuple[object, ...]:
+    """Unfinished downloads with the same key block each other (see `_blocks`)."""
+    if is_mod_job(job):
+        return ("mod", job.game_id, *build_key(job.source))
+    return ("game", job.game_id)
 
 
 class Worker(Protocol):
@@ -726,11 +768,17 @@ class DownloadQueue:
                 raise QueueError("The download to replace was not found")
             if replaced is not None and replaced.game_id != game_id:
                 raise QueueError("The download to replace is for a different game")
+            if replaced is not None and is_mod_job(replaced) != is_mod_source(source):
+                raise QueueError("The download to replace is not the same kind")
             if any(
-                job.game_id == game_id and job.state != READY and job is not replaced
+                job is not replaced and _blocks(job, game_id, source)
                 for job in self._jobs.values()
             ):
-                raise QueueError("This game is already in the downloads")
+                raise QueueError(
+                    "This mod is already in the downloads"
+                    if is_mod_source(source)
+                    else "This game is already in the downloads"
+                )
             # The same build and mirror again resumes the old partial file.
             # Workers add their own keys (part_file, archive) to the old source.
             same = (
@@ -1181,8 +1229,14 @@ class DownloadQueue:
             rows = [job for job in self._ordered() if job.kind == BROWSER_KIND]
             updates = results(rows) if callable(results) else results
             now = self._clock()
-            unfinished_games = {
-                job.game_id for job in self._jobs.values() if job.state != READY
+            # A ready row that loses its file becomes unfinished again, so it
+            # goes when another unfinished download takes its place: a game
+            # download for a game row, a mod download of the same build for a
+            # mod row (the rule `_blocks` keeps for new downloads).
+            unfinished = {
+                _unfinished_key(job)
+                for job in self._jobs.values()
+                if job.state != READY
             }
             removed = False
             for job in rows:
@@ -1190,13 +1244,14 @@ class DownloadQueue:
                 if source is None or source == job.source:
                     continue
                 if job.state == READY and not source.get("found_path"):
-                    if job.game_id in unfinished_games:
+                    key = _unfinished_key(job)
+                    if key in unfinished:
                         del self._jobs[job.id]
                         self._store.delete(job.id)
                         removed = True
                         closed.append(job.id)
                         continue
-                    unfinished_games.add(job.game_id)
+                    unfinished.add(key)
                 job.source = dict(source)
                 state = self._worker(job).snapshot(job)
                 job.details = dict(state.details)
@@ -1574,6 +1629,7 @@ _PUBLIC_SOURCE_KEYS = (
     "part",
     "rpdl_id",
     "archive_password",
+    "purpose",
 )
 
 

@@ -75,6 +75,7 @@ import type { CompanionTool, GameRecord, LaunchMode, StoreLink } from "../servic
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import ImportFolderModal from "../components/modals/ImportFolderModal.vue";
 import GameDetailModal from "../components/modals/GameDetailModal.vue";
+import type { ModSeed } from "../components/GameModsTab.vue";
 import MenuButton, { type MenuButtonItem } from "../components/MenuButton.vue";
 import {
   getPlayStatusOptions,
@@ -258,7 +259,10 @@ const quickFiltersList = useTemplateRef<HTMLElement>("quickFiltersList");
 const showAddModal = ref(false);
 const showImportModal = ref(false);
 const showDetailModal = ref(false);
-const detailModal = ref<{ requestClose: () => Promise<boolean> } | null>(null);
+const detailModal = ref<{
+  requestClose: () => Promise<boolean>;
+  showTab: (tab: "Mods", seed?: ModSeed | null) => void;
+} | null>(null);
 const selectedGame = ref<GameRecord | null>(null);
 const openLaunchTargetMenuId = ref<number | null>(null);
 const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
@@ -1947,6 +1951,15 @@ watch(
           }
         } else if (match) {
           openDetail(match);
+        }
+        // "Review mods" and "Add as mod" open the Mods tab.
+        if (match && readQueryValue(q.tab) === "mods" && showDetailModal.value && selectedGame.value?.id === match.id) {
+          await nextTick();
+          const archive = readQueryValue(q.modArchive);
+          detailModal.value?.showTab(
+            "Mods",
+            archive ? { path: archive, madeFor: readQueryValue(q.madeFor), jobId: readQueryValue(q.jobId) } : null,
+          );
         }
       } catch (e) {
         console.error("Failed to open game from URL", e);

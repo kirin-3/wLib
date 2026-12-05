@@ -8,6 +8,7 @@ Welcome to the wLib developer documentation! These guides cover the shared Linux
 3. [Frontend (Vue 3 + TypeScript)](frontend.md) - Information on the UI, typed API bridge, and Vite/vue-tsc workflow.
 4. [Database & Schema](database.md) - Explanation of the SQLite database schema and migrations.
 5. [Browser Extension API](extension_api.md) - Details on how the companion browser extension communicates with wLib.
-6. [Build & Packaging](build.md) - Linux release formats, Windows portable ZIP/MSI builds, signing, and platform CI verification.
+6. [Game Mods](game-mods.md) - Per-game mods: rename-only deploy, journal and recovery, adding mods, and mods across game updates.
+7. [Build & Packaging](build.md) - Linux release formats, Windows portable ZIP/MSI builds, signing, and platform CI verification.
 
 For source setup, platform-specific development commands, and running tests, see [CONTRIBUTING.md](../CONTRIBUTING.md). The [build guide](build.md#release-automation) also covers release automation across Linux and Windows. User-facing installs, the browser extension, and troubleshooting are in [README.md](../README.md); what wLib stores and syncs is in [PRIVACY.md](../PRIVACY.md).

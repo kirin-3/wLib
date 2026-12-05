@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import errno
 import importlib
 import io
@@ -38,6 +39,16 @@ from core.archive_volumes import ZIP_SPAN_RE as _ZIP_SPAN_RE
 from core.archive_volumes import VolumeSet as VolumeSet
 from core.archive_volumes import volume_set as volume_set
 from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN
+from core.game_mods import (
+    ModError,
+    UpdateCarry,
+    changed_mod_files,
+    finish_update,
+    has_mod_state,
+    move_mods_folder,
+    turn_off_for_update,
+    undo_update,
+)
 from core.game_saves import (
     INFOLDER_SAVE_DIRS as INFOLDER_SAVE_DIRS,
     LOOSE_SAVE_PATTERNS as LOOSE_SAVE_PATTERNS,
@@ -3393,6 +3404,96 @@ class _SaveCarryUndo:
         shutil.rmtree(os.path.join(root, self.name), ignore_errors=True)
 
 
+def extract_archive(
+    archive_path: str,
+    staging: str,
+    *,
+    library_folder: str,
+    password: str = "",
+    cancel: threading.Event | None = None,
+    bytes_cb: Callable[[int, int], None] | None = None,
+) -> None:
+    """Extract an archive into the empty folder `staging` with the install rules.
+
+    The same format checks, safety checks, free space check and password
+    handling as install_archive(), for archives that are not game installs
+    (mods). `library_folder` is the folder whose drive must hold the files.
+    Raises ArchiveInstallError (InstallCancelled on cancel); the caller
+    deletes `staging` on failure.
+    """
+    archive_path = os.path.expanduser(str(archive_path or "").strip())
+    if not archive_path or not os.path.isfile(archive_path):
+        raise ArchiveInstallError("Archive file was not found.")
+    volumes = volume_set(archive_path)
+    if volumes is not None:
+        check_volume_set(volumes)
+        archive_path = volumes.first
+    fmt = archive_format(archive_path)
+    if fmt not in ("zip", "7z", "rar", "tar"):
+        raise ArchiveInstallError(UNSUPPORTED_FORMAT_MESSAGE)
+    if fmt == "tar":
+        codec_error = _tar_codec_error(archive_path)
+        if codec_error:
+            raise ArchiveInstallError(codec_error)
+    tool, tool_error = detect_archive_tool(
+        archive_path, library_folder=library_folder, password=password
+    )
+    if tool_error:
+        raise ArchiveInstallError(tool_error)
+    required_bytes = uncompressed_size(
+        archive_path, library_folder=library_folder, password=password
+    )
+    min_free = required_bytes
+    if fmt == "tar" and not required_bytes:
+        try:
+            min_free = os.path.getsize(archive_path)
+        except OSError:
+            min_free = None
+    ensure_free_space(library_folder, min_free)
+    _check_cancel(cancel)
+    with _ExtractMeter(staging, required_bytes, None if fmt == "tar" else bytes_cb):
+        if fmt == "zip":
+            try:
+                _ = extract_zip(
+                    archive_path,
+                    staging,
+                    exec_bits=True,
+                    cancel=cancel,
+                    password=password,
+                )
+                tool = None
+            except ZipMethodUnsupportedError as exc:
+                tool = find_7zip_tool(archive_path, library_folder=library_folder)
+                if tool is None:
+                    raise ArchiveInstallError(
+                        f"{exc}. Install 7-Zip (7z) to extract this archive."
+                    ) from exc
+                _empty_dir(staging)
+        elif fmt == "tar":
+            _ = extract_tar(archive_path, staging, progress=bytes_cb, cancel=cancel)
+        if tool is not None:
+            _ = extract_with_tool(
+                tool, archive_path, staging, cancel, password=password
+            )
+        if fmt != "zip" or tool is not None:
+            try:
+                _ = apply_execute_bits(staging)
+            except OSError:
+                pass
+    _check_cancel(cancel)
+    check_symlinks_inside_staging(staging)
+
+
+def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> None:
+    """An update stopped: turn the same mods on again in the previous install."""
+    if carry is None or not root or not os.path.isdir(root):
+        return
+    try:
+        undo_update(carry, root)
+    except Exception as exc:
+        _log.error("Could not turn the mods on again in %s: %s", root, exc)
+
+
 def install_archive(
     archive_path: str,
     *,
@@ -3658,6 +3759,11 @@ def install_archive(
     wrapper_name = ""
     # Set when saves are carried into a moved download, to undo them.
     save_undo: _SaveCarryUndo | None = None
+    # The game's mods, turned off in the previous install (core/game_mods.py).
+    mod_carry: UpdateCarry | None = None
+    # Where old_root is inside old_install, to find the mods in an in-place
+    # update's .wlib-old-* backup.
+    mods_rel = ""
     try:
         if not folder_source:
             _progress("extracting")
@@ -3830,6 +3936,32 @@ def install_archive(
                 engine = detect_engine(os.path.dirname(picked_exe), picked_exe)
             destination, dest_real, guard = _resolve_destination(engine)
 
+        if (
+            game_id is not None
+            and old_root
+            and default_exe
+            and os.path.isdir(old_root)
+            and _real(os.path.dirname(os.path.abspath(default_exe))) == _real(old_root)
+            and has_mod_state(old_root)
+        ):
+            # The update replaces the mods' folder: turn them off first, so
+            # save carry-over and the file comparison read the game's own files.
+            _check_cancel(cancel)
+            _progress("turning mods off")
+            try:
+                mod_carry = turn_off_for_update(old_root, int(game_id))
+                mods_rel = _relative_inside(old_root, old_install or old_root) or ""
+                if mod_carry is not None:
+                    mod_carry.changed = changed_mod_files(
+                        mod_carry,
+                        staging_install_dir,
+                        check=lambda: _check_cancel(cancel),
+                    )
+            except ModError as exc:
+                raise ArchiveInstallError(
+                    f"Could not turn the game's mods off: {exc} Nothing was changed."
+                ) from exc
+
         override_rel: str | None = None
         # Whether override_rel is relative to the install folder (the archive
         # root) rather than the executable's folder.
@@ -3979,6 +4111,7 @@ def install_archive(
             else:
                 cleanup_staging_dir(staging)
                 remove_moved_record(staging)
+        _undo_mod_carry(mod_carry, old_root)
         long_path = _windows_long_path_error(exc)
         if long_path:
             raise ArchiveInstallError(long_path) from exc
@@ -3986,6 +4119,61 @@ def install_archive(
 
     # Destination is in place from here on; failures below keep the update.
     kept_reason = ""
+    mods_moved = 0
+    mods_turned_off = 0
+    mods_handled = mod_carry is None
+
+    def _carry_mods() -> str:
+        """Move the mods into the new version. Returns why the old folder stays, or ""."""
+        nonlocal mods_moved, mods_turned_off, mods_handled
+        if mod_carry is None or mods_handled:
+            return ""
+        mods_handled = True
+        from core.database import get_game
+
+        old_mods_root = (
+            os.path.join(old_backup, mods_rel) if old_backup else old_root
+        ).rstrip(os.sep)
+        try:
+            row = get_game(int(str(game_id))) or {}
+            new_default = _absolute_game_path(row.get("exe_path"))
+            new_mods_root = (
+                os.path.dirname(os.path.abspath(new_default)) if new_default else ""
+            )
+        except Exception as exc:
+            # Nothing moved yet: the mods go back on where they are.
+            _log.error("Could not find the new version's folder for the mods: %s", exc)
+            _undo_mod_carry(mod_carry, old_mods_root)
+            return (
+                f"Could not move the mods to the new version: {exc} "
+                + "The previous version was kept with its mods."
+            )
+        if not new_mods_root or _real(new_mods_root) == _real(old_mods_root):
+            # The game still runs from the previous folder.
+            _undo_mod_carry(mod_carry, old_mods_root)
+            return ""
+        _progress("moving mods")
+        try:
+            move_mods_folder(old_mods_root, new_mods_root)
+        except ModError as exc:
+            _undo_mod_carry(mod_carry, old_mods_root)
+            return (
+                f"Could not move the mods to the new version: {exc} "
+                + "The previous version was kept with its mods."
+            )
+        try:
+            _ = finish_update(
+                new_mods_root,
+                mod_carry,
+                from_version=str(old_game.get("version") or ""),
+                to_version=version.strip(),
+            )
+        except (ModError, OSError) as exc:
+            _log.error("Could not save the mod list after the update: %s", exc)
+        mods_moved = mod_carry.mod_count
+        mods_turned_off = len(mod_carry.enabled)
+        return ""
+
     unmoved: list[dict[str, object]] = []
     library_updated = False
     target_rewritten = False
@@ -4155,6 +4343,12 @@ def install_archive(
                         "reason": f'The folder still contains this game\'s "{inside["label"]}" target.',
                     }
 
+        mods_reason: str = _carry_mods()
+        if mods_reason:
+            guard = {"removable": False, "reason": mods_reason}
+            if not remove_old:
+                kept_reason = mods_reason
+
         _progress("cleaning up")
         removed_old = False
         if game_id is not None and old_root and remove_old:
@@ -4199,6 +4393,8 @@ def install_archive(
             # Same-folder update with remove unticked: the old contents were
             # already replaced, so report where the renamed backup was kept.
             kept_reason = f"Previous contents kept at {old_backup}."
+            if mods_reason:
+                kept_reason = f"{mods_reason} {kept_reason}"
 
         # Archive deletion is always last and only on success.
         # A torrent's files go with the torrent (see TorrentSupervisor), never here.
@@ -4224,6 +4420,8 @@ def install_archive(
             "removed_old": removed_old,
             "old_folder": old_install,
             "needs_executable": needs_executable,
+            "mods_moved": mods_moved,
+            "mods_turned_off": mods_turned_off,
         }
     except Exception as exc:
         # Step 5 failure after the move: the previous install was renamed aside
@@ -4259,12 +4457,18 @@ def install_archive(
                     pass
                 raise
             _restore_target()
+            _undo_mod_carry(mod_carry, old_root)
             raise ArchiveInstallError(
                 f"{str(exc) or 'The update could not be completed.'} The extracted folder was kept at {kept_new} and the previous version was restored."
             ) from exc
         if not library_updated:
             # The previous folder was left as it was, so the target goes back to it.
             _restore_target()
+            _undo_mod_carry(mod_carry, old_root)
+        else:
+            # The library points at the new version: the mods go with it.
+            with contextlib.suppress(Exception):
+                _ = _carry_mods()
         # Step 6 failures are reported in the result, not raised; nothing else
         # after the library update is allowed to abandon the new version.
         raise
@@ -4565,10 +4769,49 @@ def _browser_title_matches(title: str, name: str) -> bool:
     return bool(words) and 4 * len(words & stem_words) >= 3 * len(words)
 
 
+# Words that say nothing about which mod a file is.
+GENERIC_MOD_WORDS = frozenset(
+    ("mod", "patch", "download", "win", "windows", "linux", "pc", "mac", "all")
+)
+
+
+def _mod_label_matches(label: str, name: str) -> bool:
+    """A mod row's clear match: the build label without its generic words.
+
+    A label made of generic words only never matches clearly, and the game's
+    title is not used, so a file named after the game stays with game rows.
+    """
+    words = [
+        word
+        for word in cast(list[str], re.findall(r"[^\W_]+", label.lower()))
+        if word not in GENERIC_MOD_WORDS
+    ]
+    return bool(words) and _browser_title_matches(" ".join(words), name)
+
+
+def _names_game(title: str, name: str) -> bool:
+    """True when an archive is named as the game itself, as update offers read it."""
+    from core.game_scan import guess_title_and_version
+
+    key = _squash_key(title)
+    guessed, _ = guess_title_and_version(archive_stem(name))
+    return bool(key) and _squash_key(guessed) == key
+
+
+def _row_matches(row: QueueJob, name: str) -> bool:
+    from core.downloads.queue import is_mod_job
+
+    if is_mod_job(row):
+        return _mod_label_matches(str(row.source.get("label") or ""), name)
+    return _browser_title_matches(row.title, name)
+
+
 def match_browser_downloads(
     reading: DownloadFolderReading, rows: Sequence[QueueJob]
 ) -> dict[str, dict[str, object]]:
     """Choose archives from one scan, keeping each path with at most one row."""
+    from core.downloads.queue import is_mod_job
+
     candidates = [
         archive
         for archive in reading.archives
@@ -4637,7 +4880,7 @@ def match_browser_downloads(
         strong = [
             archive
             for archive in eligible
-            if free(archive, row) and _browser_title_matches(row.title, archive.name)
+            if free(archive, row) and _row_matches(row, archive.name)
         ]
         if not strong:
             continue
@@ -4652,6 +4895,14 @@ def match_browser_downloads(
         if row.id in chosen:
             continue
         remaining = [archive for archive in eligible if free(archive, row)]
+        if is_mod_job(row):
+            # A file named as the game is the game's own build (often its
+            # update), never a mod row's guess.
+            remaining = [
+                archive
+                for archive in remaining
+                if not _names_game(row.title, archive.name)
+            ]
         if len(remaining) == 1:
             selected = remaining[0]
             results[row.id] = browser_archive_source(updated, selected, ask=True)

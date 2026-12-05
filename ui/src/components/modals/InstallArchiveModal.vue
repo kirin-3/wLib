@@ -9,7 +9,9 @@ import {
   type LibraryFolder,
   type InstallDestinationOptions,
 } from "../../services/api";
-import { notifyError } from "../../utils/toast";
+import { notify, notifyError } from "../../utils/toast";
+import { turnedOffText, updateModLines } from "../../utils/gameMods";
+import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, type InstallArchiveSeed } from "../../utils/installArchive";
 import { defaultTargetLabel, isWishlisted } from "../../utils/libraryGames";
@@ -25,6 +27,7 @@ const props = defineProps<{
   seed?: InstallArchiveSeed | undefined;
 }>();
 const emit = defineEmits<{ installed: [archivePath: string] }>();
+const openGameMods = useOpenGameMods();
 
 type Phase = "pick" | "inspecting" | "ready" | "installing" | "done";
 
@@ -579,6 +582,14 @@ const install = async (exeRelpath = "") => {
     result.value = res;
     phase.value = "done";
     emit("installed", archive.value.trim());
+    const turnedOff = res.mods_turned_off ?? 0;
+    if (turnedOff && typeof res.game_id === "number") {
+      const modsGameId = res.game_id;
+      notify(`${turnedOffText(turnedOff)} after the update.`, "info", title.value.trim(), {
+        label: "Review mods",
+        run: () => void openGameMods(modsGameId),
+      });
+    }
   } catch (e) {
     installError.value = e instanceof Error ? e.message : String(e);
     phase.value = "ready";
@@ -928,6 +939,7 @@ watch(phase, (next, prev) => {
               <p v-if="chooseExeError" style="color: var(--error-text)">{{ chooseExeError }}</p>
             </template>
           </div>
+          <p v-for="line in updateModLines(result)" :key="line" class="text-xs" data-install-mods>{{ line }}</p>
           <p v-if="result.kept_old_folder_reason" class="text-xs">
             Old folder kept: {{ String(result.kept_old_folder_reason) }}
           </p>

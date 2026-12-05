@@ -110,6 +110,8 @@ import {
 import PathStatus from "../PathStatus.vue";
 import GameSavesSection from "../GameSavesSection.vue";
 import GameToolsTab from "../GameToolsTab.vue";
+import GameModsTab, { type ModSeed } from "../GameModsTab.vue";
+import { modsTabLabel } from "../../utils/gameMods";
 
 type UpdateCheckState = {
   running: boolean;
@@ -274,16 +276,25 @@ const skippedVersion = ref("");
 const savingSkip = ref(false);
 const engineMenuOpen = ref(false);
 const baseTabs = ["Overview", "Journal", "Launch", "Info", "Notes"] as const;
-type DetailTab = (typeof baseTabs)[number] | "Tools";
+type DetailTab = (typeof baseTabs)[number] | "Tools" | "Mods";
 // The "Tools" tab holds save backups for every library game, so it is shown
 // as "Saves". A game whose folder is a supported engine also gets the save
 // editor and the engine tools there, and the tab is "Saves & tools".
 const toolEngine = ref<GameToolEngine>("");
-const detailTabs = computed<DetailTab[]>(() =>
-  typeof props.game?.id === "number" ? [...baseTabs, "Tools"] : [...baseTabs],
-);
+// Mods are only for installed games (core/api_mixins/mods.py).
+const detailTabs = computed<DetailTab[]>(() => {
+  if (typeof props.game?.id !== "number") return [...baseTabs];
+  return isWishlisted(props.game) ? [...baseTabs, "Tools"] : [...baseTabs, "Tools", "Mods"];
+});
+const modsCount = ref(0);
+const modsBadge = ref(false);
+const modSeed = ref<ModSeed | null>(null);
+const onModsSummary = (count: number, badge: boolean) => {
+  modsCount.value = count;
+  modsBadge.value = badge;
+};
 const tabLabel = (tab: DetailTab): string =>
-  tab === "Tools" ? (toolEngine.value ? "Saves & tools" : "Saves") : tab;
+  tab === "Tools" ? (toolEngine.value ? "Saves & tools" : "Saves") : tab === "Mods" ? modsTabLabel(modsCount.value) : tab;
 const activeTab = ref<DetailTab>("Overview");
 const notes = ref("");
 const noteLinks = ref<NoteLink[]>([]);
@@ -1582,7 +1593,13 @@ const requestClose = async (): Promise<boolean> => {
 };
 
 // The library calls this before switching the open modal to another game.
-defineExpose({ requestClose });
+/** Show a tab from outside (the "Review mods" toast, "Add as mod"). */
+const showTab = (tab: DetailTab, seed: ModSeed | null = null) => {
+  if (!detailTabs.value.includes(tab)) return;
+  if (tab === "Mods") modSeed.value = seed;
+  selectTab(tab);
+};
+defineExpose({ requestClose, showTab });
 
 // Navigation away from the library (a toast button, an extension request)
 // would unmount this modal with its edits; ask first, as closing does.
@@ -1726,6 +1743,10 @@ const canDownloadUpdate = computed(() => !!props.game && downloadSites(props.gam
   lc_enabled: lcEnabled.value, lc_plus: lcPlus.value,
 }).length > 0);
 const hasUnfinishedDownload = computed(() => !!downloadJob.value && isUnfinished(downloadJob.value));
+// "Get mod from thread" on the Mods tab: the build picker lists only mods and extras.
+const getModFromThread = () => {
+  if (props.game && canDownloadUpdate.value) updateDownloads.open(props.game, null, "", "mod");
+};
 const downloadUpdateDisabled = computed(() => !!props.isRunning || hasUnfinishedDownload.value);
 const setupMenuItems: MenuButtonItem[] = [
   { id: "install", label: "Install from archive", icon: IconDownload },
@@ -2880,7 +2901,7 @@ const removeAttachment = async (name: string) => {
           class="detail-tab"
           @click="selectTab(tab)"
           @keydown="onTabKeydown($event, index)"
-        >{{ tabLabel(tab) }}<span v-if="tabHasUnsaved(tab)" class="detail-tab-dot" aria-hidden="true"></span></button>
+        >{{ tabLabel(tab) }}<span v-if="tabHasUnsaved(tab)" class="detail-tab-dot" aria-hidden="true"></span><span v-if="tab === 'Mods' && modsBadge" class="detail-tab-dot detail-tab-dot--mods" data-mods-badge aria-label="Mods were turned off by an update"></span></button>
         <span id="game-detail-tab-unsaved" class="sr-only">Unsaved changes</span>
       </div>
 
@@ -4130,6 +4151,27 @@ const removeAttachment = async (name: string) => {
           <GameSavesSection :game-id="game.id" :active="isOpen && activeTab === 'Tools'" />
           <GameToolsTab v-if="toolEngine" :game-id="game.id" :engine="toolEngine" :active="isOpen && activeTab === 'Tools'" />
         </section>
+        <section
+          v-if="game && detailTabs.includes('Mods')"
+          v-show="activeTab === 'Mods'"
+          id="game-detail-panel-Mods"
+          role="tabpanel"
+          aria-labelledby="game-detail-tab-Mods"
+          tabindex="0"
+        >
+          <GameModsTab
+            :game-id="game.id"
+            :game-version="game.version || ''"
+            :open="isOpen"
+            :active="isOpen && activeTab === 'Mods'"
+            :is-running="!!isRunning"
+            :seed="modSeed"
+            :thread-supported="canDownloadUpdate"
+            @summary="onModsSummary"
+            @seed-used="modSeed = null"
+            @get-from-thread="getModFromThread"
+          />
+        </section>
       </div>
 
       <div
@@ -4391,6 +4433,8 @@ const removeAttachment = async (name: string) => {
   background: var(--warning-text);
   vertical-align: 0.125rem;
 }
+/* Mods were turned off by a game update (not unsaved edits). */
+.detail-tab-dot--mods { background: var(--brand); }
 
 /* Launch tab: groups in one column, split by a thin rule. */
 .launch-panel {

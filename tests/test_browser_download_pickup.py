@@ -160,3 +160,32 @@ def test_ready_browser_row_reacts_to_vanished_file(tmp_path, change):
         assert row.state == ATTENTION
         assert row.details["stage"] == "waiting_file"
         assert row.source["opened_at"] == clock
+
+
+@pytest.mark.parametrize(
+    ("name", "asked"),
+    [
+        # The game's own build, often its update, is not a mod row's guess.
+        ("Wanted-1.1-pc.zip", False),
+        ("Wanted.zip", False),
+        # Any other single new file is still asked about.
+        ("Wanted-Uncensor.zip", True),
+        ("Something-1.0.zip", True),
+    ],
+)
+def test_mod_row_does_not_ask_about_the_game_build(tmp_path, name, asked):
+    path = tmp_path / name
+    path.write_bytes(b"archive")
+    os.utime(path, (NOW - 20, NOW - 20))
+    row = QueueJob(
+        "mod",
+        "browser",
+        1,
+        title="Wanted",
+        source={"opened_at": NOW, "purpose": "mod", "label": "Mod"},
+    )
+    result = match_browser_downloads(read_download_folder(now=NOW), [row])[row.id]
+    if asked:
+        assert result["asked_path"] == str(path)
+    else:
+        assert result == row.source

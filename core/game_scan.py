@@ -70,6 +70,8 @@ UNINSTALL_PREFIX = ".wlib-uninstall-"
 _INTERNAL_DIR_PREFIXES = (
     ".wlib-staging-",
     ".wlib-trash-",
+    # Game mods (core/game_mods.py): mod files and replaced game files.
+    ".wlib-mods",
     MOVE_PREFIX,
     UNINSTALL_PREFIX,
 )

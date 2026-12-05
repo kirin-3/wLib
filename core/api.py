@@ -14,6 +14,7 @@ from core.api_mixins.extension import ExtensionMixin
 from core.api_mixins.game_tools import GameToolsMixin
 from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
+from core.api_mixins.mods import ModsMixin
 from core.api_mixins.onboarding import OnboardingMixin
 from core.api_mixins.rpgm_runtime import RpgmRuntimeMixin
 from core.api_mixins.runtimes import RuntimesMixin
@@ -48,6 +49,7 @@ class Api(
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,
+    ModsMixin,
     ApiBase,
 ):
     """The object that PyWebView lists on ``window.pywebview.api``."""

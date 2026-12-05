@@ -48,6 +48,7 @@ import { useWindowCssWidth } from "./utils/windowWidth";
 import { confirmAction } from "./utils/confirm";
 import { trackSyncProblem } from "./utils/syncProblem";
 import { gamesStore } from "./composables/useGamesStore";
+import { useOpenGameMods } from "./composables/useOpenGameMods";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
 import { dismissToast, notify, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
 import { isPendingRemoval } from "./utils/pendingRemovals";
@@ -72,6 +73,21 @@ import { convertSteamCovers } from "./utils/steamCovers";
 
 const router = useRouter();
 const route = useRoute();
+const openGameMods = useOpenGameMods();
+
+// Mod changes that a crash stopped were undone at start (core/game_mods.py).
+const showModRepairNotices = async () => {
+  const notices = await api.takeModNotices().catch(() => []);
+  for (const notice of notices) {
+    const message = notice.complete
+      ? `An unfinished mod change was undone. The game is as it was before the change.`
+      : `An unfinished mod change could not be fully undone. Check the game's Mods tab.`;
+    notify(message, notice.complete ? "info" : "error", notice.title, {
+      label: "Review mods",
+      run: () => void openGameMods(notice.game_id),
+    });
+  }
+};
 let controllerInput: ReturnType<typeof startControllerInput> | undefined;
 let stopPointer: (() => void) | undefined;
 const openControllerKeyboard = () => { if (gamingMode.value) void api.openSteamKeyboard(); };
@@ -579,6 +595,7 @@ onMounted(() => {
     // Requests that arrived before the window could show a question.
     handleExtensionPairing();
     void api.getStartupLaunchError().then(({ error }) => { if (error) notify(error, "error", "Game launch failed"); });
+    void showModRepairNotices();
     updateDownloads.startPolling();
     void scanDownloadOffers();
     // Listen only once the backend is injected: a focus event at startup would

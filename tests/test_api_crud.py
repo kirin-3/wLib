@@ -921,6 +921,11 @@ def test_cancel_archive_install_only_before_the_move(monkeypatch):
     status = api.get_archive_install_status()
     assert status["cancellable"] is False and status["done"] == 5
     assert api.cancel_archive_install()["error_code"] == "not_cancellable"
+    # Mods are turned off before the move; a cancel turns them on again.
+    api._set_archive_install_status(running=True, stage="turning mods off")
+    assert api.get_archive_install_status()["cancellable"] is True
+    api._set_archive_install_status(running=True, stage="moving mods")
+    assert api.get_archive_install_status()["cancellable"] is False
 
 
 def test_web_player_exports_reject_unknown_game():

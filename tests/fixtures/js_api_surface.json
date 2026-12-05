@@ -34,6 +34,11 @@
     "game_id",
     "source_path"
   ],
+  "add_game_mod": [
+    "game_id",
+    "staged_id",
+    "options"
+  ],
   "add_wlib_to_steam": [],
   "answer_browser_download": [
     "job_id",
@@ -75,6 +80,9 @@
   "cancel_app_update": [],
   "cancel_archive_install": [],
   "cancel_f95_account_read": [],
+  "cancel_game_mod_job": [
+    "game_id"
+  ],
   "cancel_game_move": [
     "cancel_all"
   ],
@@ -160,6 +168,10 @@
   "discard_discover_game": [
     "game_id"
   ],
+  "discard_mod_source": [
+    "game_id",
+    "staged_id"
+  ],
   "disconnect_mega_account": [],
   "disconnect_pixeldrain_account": [],
   "disconnect_rpdl_account": [],
@@ -243,6 +255,12 @@
   "get_game_companion_tools": [
     "game_id"
   ],
+  "get_game_mod_status": [
+    "game_id"
+  ],
+  "get_game_mods": [
+    "game_id"
+  ],
   "get_game_play_sessions": [
     "game_id"
   ],
@@ -279,6 +297,11 @@
     "game_id"
   ],
   "get_locale_emulator_status": [],
+  "get_mod_preview": [
+    "game_id",
+    "staged_id",
+    "choice"
+  ],
   "get_move_status": [],
   "get_onboarding_state": [],
   "get_performance_tools": [
@@ -359,6 +382,10 @@
     "path",
     "passphrase"
   ],
+  "inspect_mod_source": [
+    "game_id",
+    "options"
+  ],
   "install_archive": [
     "options"
   ],
@@ -429,6 +456,9 @@
   "lookup_thread_details": [
     "url"
   ],
+  "mark_game_mods_seen": [
+    "game_id"
+  ],
   "maybe_auto_check": [],
   "next_unity_decensor_option": [
     "game_id"
@@ -454,6 +484,11 @@
     "url"
   ],
   "open_log_folder": [],
+  "open_mod_download_in_browser": [
+    "game_id",
+    "link_id",
+    "replaces"
+  ],
   "open_steam_keyboard": [],
   "open_storage_location": [
     "target"
@@ -508,6 +543,10 @@
     "game_id",
     "name"
   ],
+  "remove_game_mod": [
+    "game_id",
+    "mod_id"
+  ],
   "remove_unity_decensor": [
     "game_id"
   ],
@@ -548,6 +587,10 @@
   "restore_game_saves_backup": [
     "game_id",
     "backup_name"
+  ],
+  "restore_mods_after_update": [
+    "game_id",
+    "confirmed"
   ],
   "restore_rpgm_plugins": [
     "game_id",
@@ -617,6 +660,15 @@
   "set_game_cover_file": [
     "game_id",
     "path"
+  ],
+  "set_game_mod_enabled": [
+    "game_id",
+    "mod_id",
+    "enabled"
+  ],
+  "set_game_mod_order": [
+    "game_id",
+    "order"
   ],
   "set_game_primary_source": [
     "game_id",
@@ -701,6 +753,11 @@
     "dest_parent",
     "root_overrides"
   ],
+  "start_mod_download": [
+    "game_id",
+    "link_id",
+    "replaces"
+  ],
   "start_rpdl_download": [
     "game_id",
     "torrent_id",
@@ -726,6 +783,7 @@
   "sync_now": [],
   "sync_steam_shortcuts": [],
   "take_abandoned_notices": [],
+  "take_mod_notices": [],
   "uninstall_bepinex": [
     "game_id",
     "options"
@@ -739,6 +797,11 @@
   ],
   "update_game": [
     "game_id",
+    "fields"
+  ],
+  "update_game_mod": [
+    "game_id",
+    "mod_id",
     "fields"
   ],
   "update_launch_target": [

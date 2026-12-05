@@ -20,6 +20,7 @@ import { nextMockLaunchTargetId, readMockLaunchTargets, sortMockLaunchTargets, w
 import { mockRpgmSaves } from "./rpgm";
 import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
+import { MockGameMods } from "./gameMods";
 import { MockF95Account } from "./f95Account";
 import {
   mockGetGameSources,
@@ -128,6 +129,7 @@ export class MockBackend {
   _mockArchiveStatus: ArchiveInstallStatus = { running: false, stage: "", done: 0, total: 0 };
   _mockGameFiles = new MockGameFiles((id) => this._mockRunningGames.has(id));
   _mockWebMedia = new MockWebMedia();
+  _mockGameMods = new MockGameMods();
   _mockDiscover = new MockDiscover();
   _mockF95Account = new MockF95Account();
   _mockStorage = new MockStorage(() => this._mockRunningGames.size > 0);
@@ -388,6 +390,24 @@ export class MockBackend {
             void this.respond("delete_game", [id]);
           },
           catalogEnabled: readMockSettings().catalog_enabled,
+        });
+      case "get_game_mods":
+      case "mark_game_mods_seen":
+      case "get_game_mod_status":
+      case "cancel_game_mod_job":
+      case "inspect_mod_source":
+      case "get_mod_preview":
+      case "discard_mod_source":
+      case "add_game_mod":
+      case "set_game_mod_enabled":
+      case "set_game_mod_order":
+      case "update_game_mod":
+      case "remove_game_mod":
+      case "restore_mods_after_update":
+      case "take_mod_notices":
+        return this._mockGameMods.respond(method, args, {
+          game: (id) => readMockGames().find((game) => game.id === id),
+          isRunning: (id) => this._mockRunningGames.has(id),
         });
       case "start_web_media_conversion":
       case "cancel_web_media_conversion":
@@ -1648,7 +1668,16 @@ export class MockBackend {
             {link_id:`${prefix}-${site === "lc" ? "buzzheavier" : "gofile"}`,
              host:site === "lc" ? "buzzheavier" : "gofile",label:site === "lc" ? "Buzzheavier" : "Gofile",part:"",split:false},
           ],
-        }]};
+        },
+        // "wlib-mock-thread-mods" = "extras": an "Uncensor Patch" in the download
+        // area and a "Walkthrough Mod" under a Mods heading, for "Get mod from thread".
+        ...(localStorage.getItem("wlib-mock-thread-mods") === "extras" ? [{
+          label:"Uncensor Patch", section:"", platform:"unknown", kind:"patch",
+          mirrors:[{link_id:`${prefix}-mod-uncensor-pixeldrain`,host:"pixeldrain",label:"Pixeldrain",part:"",split:false}],
+        }, {
+          label:"Walkthrough Mod", section:"Mods", platform:"unknown", kind:"extra",
+          mirrors:[{link_id:`${prefix}-mod-walkthrough-attachment`,host:"f95",label:"F95 attachment",part:"",split:false}],
+        }] : [])]};
       }
       case "close_update_download_links":
         return {success:true};
@@ -1659,6 +1688,17 @@ export class MockBackend {
         const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
         const host = link.endsWith("-buzzheavier") ? "buzzheavier" : link.endsWith("-mega") ? "mega" : "pixeldrain";
         return this._mockDownloads.add("host", gameId, "v1.2", {site,label:"Windows/Linux",section:"",platform:"windows/linux",host,part:"",archive_password:"f95zone"}, typeof args[2] === "string" ? args[2] : null);
+      }
+      case "start_mod_download":
+      case "open_mod_download_in_browser": {
+        const gameId = Number(args[0]);
+        const link = String(args[1]);
+        const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
+        const label = link.includes("-mod-walkthrough-") ? "Walkthrough Mod" : "Uncensor Patch";
+        const host = link.split("-").at(-1) || "pixeldrain";
+        const game = readMockGames().find((entry) => entry.id === gameId);
+        return this._mockDownloads.add(method === "start_mod_download" ? "host" : "browser", gameId, game?.latest_version || game?.version || "v1.2",
+          {site,label,section:label === "Walkthrough Mod" ? "Mods" : "",platform:"unknown",host,part:"",purpose:"mod"}, typeof args[2] === "string" && args[2] ? args[2] : null);
       }
       case "get_download_queue":
         return this._mockDownloads.status(args[0] === true);
@@ -1776,6 +1816,7 @@ export class MockBackend {
           };
         }
         this._mockArchiveStatus = { running: true, stage: "extracting", done: 0, total, cancellable: true };
+        const installMods = localStorage.getItem("wlib-mock-install-mods") ?? "";
         return new Promise((resolve) => {
           let step = 0;
           const tick = () => {
@@ -1800,8 +1841,12 @@ export class MockBackend {
               destination: "",
               unmoved_targets: [],
               kept_old_folder_reason: "",
-              removed_old: false,
+              removed_old: typeof options.game_id === "number" && options.remove_old === true,
               old_folder: "",
+              // "wlib-mock-install-mods" = "N": the update moved 3 mods and turned N off.
+              ...(typeof options.game_id === "number" && installMods
+                ? { mods_moved: 3, mods_turned_off: Number(installMods) || 0 }
+                : {}),
             });
           };
           setTimeout(tick, 600);

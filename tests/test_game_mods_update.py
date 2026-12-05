@@ -1,0 +1,425 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Game updates with mods: mods are turned off, compared and moved, or put back."""
+
+import errno
+import json
+import os
+import sqlite3
+import zipfile
+
+import pytest
+
+import core.archive_install as ai
+import core.game_mods as gm
+import core.game_mods_staging as gms
+from core.database import (
+    add_game,
+    add_game_launch_target,
+    get_game,
+    init_db,
+    update_setting,
+)
+
+
+def _write(root, rel, text="x"):
+    path = os.path.join(root, *rel.split("/"))
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w", encoding="utf-8") as handle:
+        handle.write(text)
+    return path
+
+
+def _read(root, rel):
+    with open(os.path.join(root, *rel.split("/")), encoding="utf-8") as handle:
+        return handle.read()
+
+
+def _zip(path, files):
+    with zipfile.ZipFile(str(path), "w") as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return str(path)
+
+
+@pytest.fixture
+def library(tmp_path, monkeypatch):
+    for name in ("HOME", "USERPROFILE"):
+        monkeypatch.setenv(name, str(tmp_path / "home"))
+    init_db()
+    folder = tmp_path / "Library"
+    folder.mkdir()
+    update_setting("library_folders", json.dumps([str(folder)]))
+    update_setting("library_folder", str(folder))
+    return folder
+
+
+GAME_FILES = {
+    "Game.sh": "sh",
+    "renpy/x.py": "r",
+    "game/script.rpy": "script 0.5",
+    "game/gui.rpy": "gui",
+}
+
+
+def _installed(library, folder="Game/0.5", version="0.5"):
+    root = str(library / folder)
+    for rel, text in GAME_FILES.items():
+        _write(root, rel, text)
+    game_id = add_game("Game", os.path.join(root, "Game.sh"), version=version)
+    assert game_id is not None
+    return int(game_id), root
+
+
+def _add_mod(tmp_path, root, game_id, files, *, name="Mod", enable=True):
+    source = tmp_path / f"src-{name}"
+    for rel, text in files.items():
+        _write(str(source), rel, text)
+    staged = gms.stage_folder(root, str(source))
+    mod = gm.add_staged_mod(
+        root,
+        game_id,
+        staged,
+        mod_root="",
+        target="",
+        name=name,
+        made_for="0.5",
+        source=name,
+        added_at="2026-12-01T10:00:00",
+        enable=enable,
+    )
+    return mod.id
+
+
+def _update(library, archive, game_id, *, pattern="Game/{version}", **kwargs):
+    return ai.install_archive(
+        archive,
+        library_folder=str(library),
+        pattern=pattern,
+        title="Game",
+        version="0.6",
+        game_id=game_id,
+        **kwargs,
+    )
+
+
+NEW_FILES = {
+    "Game.sh": "sh",
+    "renpy/x.py": "r",
+    "game/script.rpy": "script 0.6",
+    "game/gui.rpy": "gui",
+}
+
+
+def test_update_into_new_folder_moves_mods_off_with_notes(tmp_path, library):
+    game_id, old = _installed(library)
+    changed_mod = _add_mod(
+        tmp_path, old, game_id, {"game/script.rpy": "modded", "game/extra.rpy": "e"}
+    )
+    same_mod = _add_mod(
+        tmp_path, old, game_id, {"game/gui.rpy": "modded gui"}, name="Gui"
+    )
+    idle_mod = _add_mod(
+        tmp_path, old, game_id, {"game/z.rpy": "z"}, name="Idle", enable=False
+    )
+    assert _read(old, "game/script.rpy") == "modded"
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, remove_old=False
+    )
+
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    assert new == str(library / "Game" / "0.6")
+    assert result["mods_moved"] == 3
+    assert result["mods_turned_off"] == 2
+    # The new version has its own files, not the mod's.
+    assert _read(new, "game/script.rpy") == "script 0.6"
+    assert not os.path.exists(os.path.join(new, "game", "extra.rpy"))
+    # The kept previous install holds the game's own files and no mods.
+    assert _read(old, "game/script.rpy") == "script 0.5"
+    assert _read(old, "game/gui.rpy") == "gui"
+    assert not os.path.exists(os.path.join(old, "game", "extra.rpy"))
+    assert not os.path.exists(os.path.join(old, gm.MODS_DIR))
+
+    state = gm.read_state(new)
+    assert [mod.enabled for mod in state.mods] == [False, False, False]
+    assert state.restore_set == [changed_mod, same_mod]
+    assert state.badge is True
+    assert not state.deployed and not state.originals
+    by_id = {mod.id: mod for mod in state.mods}
+    note = by_id[changed_mod].note
+    assert note is not None
+    assert (note.from_version, note.to_version) == ("0.5", "0.6")
+    assert note.changed == ["game/script.rpy"]
+    assert by_id[same_mod].note is not None and by_id[same_mod].note.changed == []
+    assert by_id[idle_mod].note is None
+
+    # "Turn the same mods on" works in the new folder.
+    state = gm.restore_after_update(new, game_id)
+    assert _read(new, "game/script.rpy") == "modded"
+    assert _read(new, "game/gui.rpy") == "modded gui"
+
+
+def test_update_removing_old_folder_keeps_mods(tmp_path, library):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, remove_old=True
+    )
+
+    assert result["removed_old"] is True
+    assert not os.path.exists(old)
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    state = gm.read_state(new)
+    assert [mod.id for mod in state.mods] == [mod_id]
+    assert os.path.isdir(os.path.join(new, gm.MODS_DIR, "mods", mod_id))
+
+
+@pytest.mark.parametrize("remove_old", [True, False])
+def test_in_place_update_keeps_mods(tmp_path, library, remove_old):
+    game_id, root = _installed(library, folder="Game")
+    mod_id = _add_mod(tmp_path, root, game_id, {"game/script.rpy": "modded"})
+
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        pattern="{title}",
+        remove_old=remove_old,
+    )
+
+    assert result["destination"] == root
+    assert result["mods_turned_off"] == 1
+    assert _read(root, "game/script.rpy") == "script 0.6"
+    state = gm.read_state(root)
+    assert [(mod.id, mod.enabled) for mod in state.mods] == [(mod_id, False)]
+    assert state.restore_set == [mod_id]
+    backups = [name for name in os.listdir(library) if ".wlib-old-" in name]
+    if remove_old:
+        assert backups == []
+    else:
+        assert len(backups) == 1
+        backup = str(library / backups[0])
+        assert _read(backup, "game/script.rpy") == "script 0.5"
+        assert not os.path.exists(os.path.join(backup, gm.MODS_DIR))
+
+
+def test_update_onto_another_drive_copies_mods(tmp_path, library, monkeypatch):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+    real_rename = gm._rename
+
+    def cross_drive(src, dst):
+        if os.path.basename(src) == gm.MODS_DIR:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real_rename(src, dst)
+
+    monkeypatch.setattr(gm, "_rename", cross_drive)
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, remove_old=False
+    )
+
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    assert result["mods_moved"] == 1
+    assert os.path.isdir(os.path.join(new, gm.MODS_DIR, "mods", mod_id))
+    assert not os.path.exists(os.path.join(new, gm.MODS_DIR + "-partial"))
+    assert not os.path.exists(os.path.join(old, gm.MODS_DIR))
+
+
+def test_update_of_another_target_leaves_mods(tmp_path, library):
+    game_id, root = _installed(library)
+    mod_id = _add_mod(tmp_path, root, game_id, {"game/script.rpy": "modded"})
+    season = str(library / "Season2" / "1.0")
+    _write(season, "S2.sh", "s2")
+    target = add_game_launch_target(game_id, "Season 2", os.path.join(season, "S2.sh"))
+
+    result = ai.install_archive(
+        _zip(tmp_path / "s2.zip", {"S2.sh": "s2 new"}),
+        library_folder=str(library),
+        pattern="Season2/{version}",
+        title="Game",
+        version="1.1",
+        game_id=game_id,
+        target_id=target["id"],
+        remove_old=False,
+    )
+
+    assert result["mods_moved"] == 0
+    state = gm.read_state(root)
+    assert [(mod.id, mod.enabled) for mod in state.mods] == [(mod_id, True)]
+    assert state.restore_set == [] and state.badge is False
+    assert _read(root, "game/script.rpy") == "modded"
+
+
+def test_failed_save_carry_over_turns_mods_on_again(tmp_path, library, monkeypatch):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+
+    def broken(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ai, "copy_infolder_saves", broken)
+
+    with pytest.raises(OSError):
+        _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id)
+
+    assert str(get_game(game_id)["exe_path"]).startswith(old)
+    assert _read(old, "game/script.rpy") == "modded"
+    state = gm.read_state(old)
+    assert [(mod.id, mod.enabled) for mod in state.mods] == [(mod_id, True)]
+    assert state.restore_set == []
+    assert gm.read_journal(old) is None
+    assert gm.list_pending_changes() == []
+
+
+def test_cancel_after_mods_were_turned_off_turns_them_on_again(
+    tmp_path, library, monkeypatch
+):
+    import threading
+
+    game_id, old = _installed(library)
+    _ = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+    cancel = threading.Event()
+    real_changed = ai.changed_mod_files
+
+    def then_cancel(*args, **kwargs):
+        result = real_changed(*args, **kwargs)
+        cancel.set()
+        return result
+
+    monkeypatch.setattr(ai, "changed_mod_files", then_cancel)
+
+    with pytest.raises(ai.InstallCancelled):
+        _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, cancel=cancel)
+
+    assert _read(old, "game/script.rpy") == "modded"
+    assert gm.read_state(old).mods[0].enabled is True
+
+
+def test_failed_mod_move_keeps_previous_version_with_mods(
+    tmp_path, library, monkeypatch
+):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+    real_rename = gm._rename
+
+    def cross_drive(src, dst):
+        if os.path.basename(src) == gm.MODS_DIR:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real_rename(src, dst)
+
+    def copy_fails(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(gm, "_rename", cross_drive)
+    monkeypatch.setattr(gm.shutil, "copytree", copy_fails)
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, remove_old=True
+    )
+
+    # The update is kept; the previous version stays with its mods on.
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    assert new == str(library / "Game" / "0.6")
+    assert result["removed_old"] is False
+    assert "Could not move the mods" in str(result["kept_old_folder_reason"])
+    assert result["mods_moved"] == 0
+    assert _read(old, "game/script.rpy") == "modded"
+    assert [(m.id, m.enabled) for m in gm.read_state(old).mods] == [(mod_id, True)]
+    assert not os.path.exists(os.path.join(new, gm.MODS_DIR))
+
+
+def test_damaged_update_archive_leaves_mods_on(tmp_path, library):
+    game_id, old = _installed(library)
+    _ = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+    damaged = tmp_path / "u.zip"
+    damaged.write_bytes(b"PK\x03\x04 not a zip")
+
+    with pytest.raises(ai.ArchiveInstallError):
+        _update(library, str(damaged), game_id)
+
+    assert _read(old, "game/script.rpy") == "modded"
+    assert gm.read_state(old).mods[0].enabled is True
+
+
+def test_changed_files_counts_a_removed_file(tmp_path, library):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/gui.rpy": "modded gui"})
+    files = {key: value for key, value in NEW_FILES.items() if key != "game/gui.rpy"}
+
+    _ = _update(library, _zip(tmp_path / "u.zip", files), game_id, remove_old=False)
+
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    note = gm.read_state(new).mod(mod_id).note
+    assert note is not None and note.changed == ["game/gui.rpy"]
+
+
+def test_in_place_update_reports_mods_left_in_the_backup(
+    tmp_path, library, monkeypatch
+):
+    game_id, root = _installed(library, folder="Game")
+    mod_id = _add_mod(tmp_path, root, game_id, {"game/script.rpy": "modded"})
+    real_rename = gm._rename
+
+    def cross_drive(src, dst):
+        if os.path.basename(src) == gm.MODS_DIR:
+            raise OSError(errno.EXDEV, "Invalid cross-device link")
+        real_rename(src, dst)
+
+    def copy_fails(*_args, **_kwargs):
+        raise OSError(errno.ENOSPC, "No space left on device")
+
+    monkeypatch.setattr(gm, "_rename", cross_drive)
+    monkeypatch.setattr(gm.shutil, "copytree", copy_fails)
+
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        pattern="{title}",
+        remove_old=False,
+    )
+
+    backups = [name for name in os.listdir(library) if ".wlib-old-" in name]
+    assert len(backups) == 1
+    backup = str(library / backups[0])
+    reason = str(result["kept_old_folder_reason"])
+    # Both facts reach the user: the mods stayed, and where the backup is.
+    assert "Could not move the mods" in reason
+    assert backup in reason
+    assert result["mods_moved"] == 0
+    assert [(m.id, m.enabled) for m in gm.read_state(backup).mods] == [(mod_id, True)]
+
+
+def test_mods_go_back_on_when_the_new_folder_cannot_be_read(
+    tmp_path, library, monkeypatch
+):
+    game_id, old = _installed(library)
+    mod_id = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
+    library_updated = False
+    real_absolute = ai._absolute_game_path
+
+    def on_stage(stage):
+        nonlocal library_updated
+        library_updated = library_updated or stage == "updating library"
+
+    def locked(path):
+        if library_updated:
+            raise sqlite3.OperationalError("database is locked")
+        return real_absolute(path)
+
+    monkeypatch.setattr(ai, "_absolute_game_path", locked)
+
+    result = _update(
+        library,
+        _zip(tmp_path / "u.zip", NEW_FILES),
+        game_id,
+        remove_old=True,
+        progress_cb=on_stage,
+    )
+
+    assert "Could not move the mods" in str(result["kept_old_folder_reason"])
+    assert result["removed_old"] is False
+    assert _read(old, "game/script.rpy") == "modded"
+    assert [(m.id, m.enabled) for m in gm.read_state(old).mods] == [(mod_id, True)]

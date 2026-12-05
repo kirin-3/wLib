@@ -158,3 +158,17 @@ export function mirrorSubtitle(mirror: UpdateMirror, build: UpdateBuild, host: H
   if (mirror.split) return `Part ${mirror.part} · browser only`;
   return suitable(build, host) && inAppMirror(mirror) ? "In-app download" : "Browser only";
 }
+
+/** "Get mod from thread": which builds the picker lists. */
+export type PickerMode = "game" | "mod";
+
+// A section heading of extras: "Extras", "Bonus", "Mods", "Translations".
+const EXTRAS_SECTION = /\b(?:extras?|bonus(?:es)?|mods?|translations?)\b/i;
+
+/** Whether the picker in mod mode lists a build: extras, patches, and builds under an extras heading. */
+export const isModBuild = (build: Pick<UpdateBuild, "kind" | "section">): boolean =>
+  build.kind !== "old" && (build.kind === "extra" || build.kind === "patch" || EXTRAS_SECTION.test(build.section));
+
+/** The builds the picker lists in `mode`. */
+export const pickerBuilds = (builds: UpdateBuild[], mode: PickerMode): UpdateBuild[] =>
+  mode === "mod" ? builds.filter(isModBuild) : builds;

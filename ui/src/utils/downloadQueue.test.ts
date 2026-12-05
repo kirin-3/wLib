@@ -5,6 +5,7 @@ import type { DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateD
 import {
   FAILURE_ACTION_LABELS,
   installLabel,
+  isModJob,
   installRequestForJob,
   installSource,
   addedNotice,
@@ -423,4 +424,31 @@ test("finished download installs under the version it downloaded, not a newer la
     const saved = job({ game_id: 7, state: "ready", version: placeholder, details: { archive_path: "/tmp/game.zip" } });
     assert.deepEqual(installRequestForJob(saved), { gameId: 7, archivePath: "/tmp/game.zip" });
   }
+});
+
+test("mod downloads offer Add as mod and never open the install dialog", () => {
+  const mod = job({ job_id: "mod", state: "ready", source: { purpose: "mod", label: "Uncensor Patch" } });
+  assert.equal(isModJob(mod), true);
+  assert.equal(installLabel(mod), "Add as mod");
+  assert.equal(stateText(mod), "Ready to add as a mod");
+  assert.equal(shouldAutoOpen(mod, [mod], [], false), false);
+  // An unfinished mod download does not stop the dialog for a game download.
+  const update = job({ job_id: "update", state: "ready" });
+  const running = job({ job_id: "running-mod", state: "running", source: { purpose: "mod", label: "Walkthrough" } });
+  assert.equal(shouldAutoOpen(update, [update, running], [], false), true);
+  // The game's status follows its own download, not its mods.
+  assert.equal(jobForGame([running, update], update.game_id)?.job_id, "update");
+  assert.equal(jobForGame([running], running.game_id), undefined);
+});
+
+test("a mod browser row asks with the mod's name", () => {
+  const row = job({
+    kind: "browser",
+    title: "Wanted",
+    state: "attention",
+    reason: "browser_download",
+    source: { purpose: "mod", label: "Uncensor Patch" },
+    details: { stage: "ask", candidate: "u.7z" },
+  });
+  assert.equal(stateText(row), "Is u.7z the mod Uncensor Patch for Wanted?");
 });

@@ -5,7 +5,7 @@ import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCop
 import {useRouter} from 'vue-router';
 import {api, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
-import {downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerTargetVersion, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
+import {downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import {isWishlisted} from '../../utils/libraryGames';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
@@ -21,6 +21,8 @@ import {onRadioGroupKeydown, radioTabStop} from '../../utils/radioGroup';
 const downloads = useUpdateDownloads();
 const router = useRouter();
 const game = downloads.selectedGame;
+// "Get mod from thread": only mods and extras, nothing preselected, no RPDL.
+const modMode = computed(() => downloads.pickerMode.value === 'mod');
 const builds = ref<UpdateBuild[]>([]);
 const chosenBuild = ref<UpdateBuild | null>(null);
 const chosenMirror = ref<UpdateMirror | null>(null);
@@ -58,11 +60,12 @@ const wishlisted = computed(() => !!game.value && isWishlisted(game.value));
 const updateVersion = computed(() => game.value ? pickerTargetVersion(game.value) : '');
 // "Installed 1.0 → 2.0" under the title; the loaded thread's version once known.
 const versionLine = computed(() => game.value ? pickerVersionLine(game.value, version.value) : null);
-const canSelect = (build: UpdateBuild) => selectableBuild(build, wishlisted.value);
+const canSelect = (build: UpdateBuild) => modMode.value || selectableBuild(build, wishlisted.value);
 const rpdlNoteText = computed(() => rpdlNote(rpdl.value));
 // Signed out, the torrents show as information only; the file-host choice stays.
 const torrentsChoosable = computed(() => rpdlCanChoose(rpdl.value));
-const ordered = computed(()=>orderBuilds(builds.value,platform.value));
+const ordered = computed(()=>orderBuilds(pickerBuilds(builds.value, downloads.pickerMode.value),platform.value));
+const listedCount = computed(()=>ordered.value.suitable.length + ordered.value.other.length + ordered.value.old.length);
 // The RPDL section starts closed and opens by itself only when RPDL is the best
 // source (utils/torrentDownloads.ts rpdlOpenByDefault). It never closes by
 // itself, so the layout does not jump under the user; after the user opens or
@@ -84,7 +87,7 @@ function onRpdlToggle(event: Event) {
   rpdlOpen.value = details.open;
 }
 const rpdlSummaryInfo = computed(() => rpdlSummary(rpdl.value, {loading: rpdlLoading.value, error: rpdlError.value, chosen: !!chosenTorrent.value}));
-const onlySuitablePatches = computed(() => wishlisted.value && ordered.value.suitable.length > 0
+const onlySuitablePatches = computed(() => !modMode.value && wishlisted.value && ordered.value.suitable.length > 0
   && ordered.value.suitable.every(build => !canSelect(build)));
 const close = () => { generation++; rpdlGeneration++; pickerSession++; if (passwordCopyTimer) { clearTimeout(passwordCopyTimer); passwordCopyTimer = null; } passwordCopied.value = false; if (game.value) void api.closeUpdateDownloadLinks(game.value.id); downloads.close(); };
 const openSiteSettings = () => {
@@ -118,13 +121,13 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
     platform.value = capabilities.platform === 'windows' ? 'windows' : 'linux';
     builds.value = response.builds || []; version.value = response.version || '';
     archivePassword.value = visibleArchivePassword(response.archive_password);
-    const choice = preselect(builds.value,platform.value);
+    const choice = modMode.value ? null : preselect(builds.value,platform.value);
     if (!userChose && !chosenTorrent.value) { chosenBuild.value = choice?.build || null; chosenMirror.value = choice?.mirror || null; }
   } catch (e) { if (current === generation) error.value = String(e instanceof Error ? e.message : e); }
   finally {
     if (current === generation) {
       loading.value = false;
-      if (wishlisted.value) preselectTorrent();
+      if (wishlisted.value && !modMode.value) preselectTorrent();
     }
   }
 }
@@ -138,6 +141,7 @@ function openPicker() {
   userChose = false;
   exportNotice.value = ''; exportError.value = ''; sentMessage.value = '';
   void loadLinks(downloads.initialSite.value);
+  if (modMode.value) { rpdl.value = null; return; }
   void loadRpdl(false);
   void loadExportSettings();
 }
@@ -241,7 +245,9 @@ async function start(inApp = false) {
   try {
     const request = chosenTorrent.value
       ? api.startRpdlDownload(current.id,chosenTorrent.value.id,updateVersion.value,replaces)
-      : api.startUpdateDownload(current.id,chosenMirror.value!.link_id,replaces);
+      : modMode.value
+        ? api.startModDownload(current.id,chosenMirror.value!.link_id,replaces)
+        : api.startUpdateDownload(current.id,chosenMirror.value!.link_id,replaces);
     await settlePickerStart(request, {
       stillOpen,
       refresh: () => { downloads.refresh(); },
@@ -260,16 +266,21 @@ async function openBrowser() {
   const mirror = chosenMirror.value;
   if (!current || busy.value || (!mirror && !onlySuitablePatches.value)) return;
   const session = pickerSession;
+  // Read before the answer: closing the picker resets the mode.
+  const forMod = modMode.value;
+  const what = forMod ? `the mod ${chosenBuild.value?.label || ''} for ${current.title}` : `the archive for ${current.title}`;
   busy.value = true;
   error.value='';
   try {
     const response = mirror
-      ? await api.openUpdateDownloadInBrowser(current.id, mirror.link_id, downloads.replacing.value)
+      ? forMod
+        ? await api.openModDownloadInBrowser(current.id, mirror.link_id, downloads.replacing.value)
+        : await api.openUpdateDownloadInBrowser(current.id, mirror.link_id, downloads.replacing.value)
       : await api.openInBrowser((activeSite.value === 'lc' ? current.lc_url : current.f95_url) || '');
     if (response.success && 'job_id' in response && response.job_id) {
       downloads.refresh();
       if (session === pickerSession) close();
-      notify(`wLib will look for the archive for ${current.title} when you return.`, 'success', '', {
+      notify(`wLib will look for ${what} when you return.`, 'success', '', {
         label: 'Open Downloads',
         run: () => { void router.push('/downloads'); },
       });
@@ -320,7 +331,7 @@ async function copyArchivePassword() {
     >
       <header class="px-6 py-5 flex items-start justify-between gap-4" style="border-bottom: 1px solid var(--border)">
         <div class="min-w-0">
-          <h3 id="download-title" class="text-xl font-bold" style="color: var(--text-primary)">{{ wishlisted ? 'Download game' : 'Download update' }}</h3>
+          <h3 id="download-title" class="text-xl font-bold" style="color: var(--text-primary)">{{ modMode ? 'Get mod from thread' : wishlisted ? 'Download game' : 'Download update' }}</h3>
           <p class="text-sm mt-1 truncate" style="color: var(--text-secondary)">{{ game.title }}</p>
           <p v-if="versionLine" class="text-xs mt-1 version-line" data-testid="picker-version">
             <span>{{ versionLine.label }}</span>
@@ -385,7 +396,8 @@ async function copyArchivePassword() {
               {{ passwordCopied ? 'Copied' : 'Copy' }}
             </button>
           </div>
-          <p v-if="!builds.length" class="text-sm py-6 text-center" style="color: var(--text-muted)">No download links found on the game's page.</p>
+          <p v-if="modMode && !listedCount" class="text-sm py-6 text-center" style="color: var(--text-muted)" data-testid="no-mod-builds">This thread lists no mods or extras.</p>
+          <p v-else-if="!builds.length" class="text-sm py-6 text-center" style="color: var(--text-muted)">No download links found on the game's page.</p>
 
           <UpdateBuildGroup
             v-for="(build, buildIndex) in ordered.suitable"
@@ -440,7 +452,11 @@ async function copyArchivePassword() {
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <p>This is an older version than the thread's current one ({{ version || 'Unknown' }}).</p>
           </div>
-          <div v-if="chosenBuild?.kind === 'patch'" class="callout callout-warn">
+          <div v-if="chosenBuild?.kind === 'patch' && modMode" class="callout callout-warn" data-testid="mod-patch-note">
+            <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <p>A patch can also be a game update patch. Check the thread before you add it as a mod.</p>
+          </div>
+          <div v-else-if="chosenBuild?.kind === 'patch'" class="callout callout-warn">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
             <p>This patch updates an existing install. Keep the old version when installing it.</p>
           </div>
@@ -467,7 +483,7 @@ async function copyArchivePassword() {
 
         <!-- Closed unless RPDL is the best source (see rpdlAutoOpen). The summary
              keeps the count and state visible while it is closed. -->
-        <details class="other" :open="rpdlOpen" data-testid="rpdl-section" @toggle="onRpdlToggle">
+        <details v-if="!modMode" class="other" :open="rpdlOpen" data-testid="rpdl-section" @toggle="onRpdlToggle">
           <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
             <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
             <span>RPDL torrents<template v-if="rpdlSummaryInfo.count"> ({{ rpdlSummaryInfo.count }})</template></span>

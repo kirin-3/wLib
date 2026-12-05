@@ -33,8 +33,12 @@ export const awaitsSeedAnswer = (job: DownloadQueueJob): boolean =>
 
 export const isUnfinished = (job: DownloadQueueJob): boolean => job.state !== "ready";
 
-export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted"> & Partial<Pick<DownloadQueueJob, "kind">>): string =>
-  job.game_wishlisted || job.kind === "browser" ? "Install game" : "Install update";
+/** A mod download (Mods tab, "Get mod from thread"), added as a mod when it is ready. */
+export const isModJob = (job: { source?: { purpose?: string | undefined } | undefined }): boolean =>
+  job.source?.purpose === "mod";
+
+export const installLabel = (job: Pick<DownloadQueueJob, "game_wishlisted"> & Partial<Pick<DownloadQueueJob, "kind" | "source">>): string =>
+  isModJob(job) ? "Add as mod" : job.game_wishlisted || job.kind === "browser" ? "Install game" : "Install update";
 
 export function sectionOf(job: DownloadQueueJob): Exclude<SectionId, "seeding"> {
   switch (job.state) {
@@ -141,9 +145,13 @@ export function stateText(job: DownloadQueueJob): string {
     case "attention":
       if (job.error_code === "no_file") return "No file found";
       if (job.kind === "browser") {
-        return stage === "ask"
-          ? `Is ${job.details.candidate || "this file"} the download for ${job.title}?`
-          : "Waiting for your browser download";
+        if (stage === "ask") {
+          const file = job.details.candidate || "this file";
+          return isModJob(job)
+            ? `Is ${file} the mod ${job.source.label || "download"} for ${job.title}?`
+            : `Is ${file} the download for ${job.title}?`;
+        }
+        return "Waiting for your browser download";
       }
       if (job.reason === "browser_check") return job.source.site === "lc"
         ? "Finish the LewdCorner check in your browser"
@@ -152,7 +160,7 @@ export function stateText(job: DownloadQueueJob): string {
       return "Needs you";
     case "ready":
       if (awaitsSeedAnswer(job)) return "Finished · Keep seeding?";
-      return "Ready to install";
+      return isModJob(job) ? "Ready to add as a mod" : "Ready to install";
   }
 }
 
@@ -391,7 +399,9 @@ export function gameDownloadStatus(job: DownloadQueueJob | undefined): string {
 
 /** The job a game's status follows: an unfinished one first, else a finished one. */
 export function jobForGame(jobs: DownloadQueueJob[], gameId: number): DownloadQueueJob | undefined {
-  return jobs.find((job) => job.game_id === gameId && isUnfinished(job)) ?? jobs.find((job) => job.game_id === gameId);
+  // The game's own download; mod downloads do not change the game's status.
+  const own = jobs.filter((job) => job.game_id === gameId && !isModJob(job));
+  return own.find(isUnfinished) ?? own[0];
 }
 
 /**
@@ -405,8 +415,9 @@ export function shouldAutoOpen(
   runningGames: number[],
   installDialogOpen: boolean,
 ): boolean {
-  if (job.kind === "browser" || job.state !== "ready" || installDialogOpen || runningGames.includes(job.game_id)) return false;
-  return !jobs.some((other) => other.job_id !== job.job_id && isUnfinished(other));
+  if (job.kind === "browser" || isModJob(job) || job.state !== "ready" || installDialogOpen || runningGames.includes(job.game_id)) return false;
+  // Unfinished mod downloads do not stop the dialog for a game download.
+  return !jobs.some((other) => other.job_id !== job.job_id && isUnfinished(other) && !isModJob(other));
 }
 
 /** The archive or folder a finished download installs from. */

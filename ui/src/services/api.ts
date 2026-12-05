@@ -274,6 +274,109 @@ export interface WebMediaStatus extends ApiBasicResponse {
   error: string;
 }
 
+/** Another mod that gives some of the same game files. */
+export interface GameModShare {
+  id: string;
+  name: string;
+  count: number;
+  /** The shared game paths, at most 100. */
+  paths: string[];
+}
+
+/** What the last game update did to a mod that was on before it. */
+export interface GameModNote {
+  from_version: string;
+  to_version: string;
+  /** Game files the mod replaces that the update changed. */
+  changed: string[];
+}
+
+export interface GameMod {
+  id: string;
+  name: string;
+  enabled: boolean;
+  made_for: string;
+  source: string;
+  /** Game folder the files go to ("" is the game folder). */
+  target: string;
+  file_count: number;
+  size: number;
+  added_at: string;
+  note: GameModNote | null;
+  shares: GameModShare[];
+}
+
+export type GameModAction = "" | "inspect" | "add" | "enable" | "disable" | "order" | "remove" | "restore";
+
+export interface GameModPreview {
+  root: string;
+  target: string;
+  files: number;
+  new: number;
+  replaced: number;
+  /** Files that enabled mods also give. */
+  shared: number;
+  shared_with: string[];
+  /** Files that differ from another file of the mod only in letter case. */
+  case_duplicates: string[];
+  /** Compiled Ren'Py files whose source file the game has. */
+  compiled_warnings: string[];
+  size: number;
+}
+
+export interface GameModInspectResult extends ApiBasicResponse {
+  staged_id?: string;
+  name?: string;
+  made_for?: string;
+  clear?: boolean;
+  not_drop_in?: boolean;
+  candidates?: { root: string; target: string; score: number }[];
+  preview?: GameModPreview | null;
+  mod_folders?: string[];
+  game_folders?: string[];
+}
+
+export interface GameModJobResult extends GameModInspectResult {
+  mod_id?: string;
+  /** The mod was added but could not be turned on. */
+  added?: boolean;
+  path?: string;
+  mods?: GameMod[];
+}
+
+export interface GameModStatus extends ApiBasicResponse {
+  running: boolean;
+  finished: boolean;
+  action: GameModAction;
+  done: number;
+  total: number;
+  result: GameModJobResult | null;
+}
+
+export interface GameModsResponse extends ApiBasicResponse {
+  game_id?: number;
+  mods?: GameMod[];
+  badge?: boolean;
+  /** Mods that were on before the last update, in their order. */
+  restore_set?: string[];
+  /** Names of those mods that replace files the update changed. */
+  restore_changed?: string[];
+  status?: GameModStatus;
+  path?: string;
+}
+
+export interface GameModRestoreResponse extends ApiBasicResponse {
+  /** With error_code "mods_changed_files": the mods to name in the question. */
+  mods?: string[];
+}
+
+export interface GameModNotice {
+  game_id: number;
+  title: string;
+  /** False when the change could not be fully undone. */
+  complete: boolean;
+}
+
 export interface UpdateCheckResponse extends ApiBasicResponse {
   latest_site?: GameRecord["latest_site"];
   note?: string;
@@ -706,7 +809,7 @@ export interface DownloadJobDetails {
   candidate?: string;
   detection_disabled?: boolean;
 }
-export interface DownloadJobSource { site?: DownloadSite; label?: string; section?: string; platform?: string; host?: string; part?: string; rpdl_id?: number; archive_password?: string }
+export interface DownloadJobSource { site?: DownloadSite; label?: string; section?: string; platform?: string; host?: string; part?: string; rpdl_id?: number; archive_password?: string; /** "mod": a mod download (Mods tab), added as a mod when it is ready. */ purpose?: "mod" }
 export interface DownloadQueueJob {
   job_id: string;
   kind: "host" | "torrent" | "browser";
@@ -827,6 +930,9 @@ export interface ArchiveInstallResponse extends ApiBasicResponse {
   removed_old?: boolean;
   old_folder?: string;
   needs_executable?: boolean;
+  /** Mods that moved into the new version (all off), and how many of them were on. */
+  mods_moved?: number;
+  mods_turned_off?: number;
 }
 
 export interface ArchiveInstallStatus {
@@ -2797,6 +2903,81 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("cancel_game_tool", gameId);
   }
 
+  /** The game's mods; repairs an unfinished mod change first. */
+  async getGameMods(gameId: number): Promise<GameModsResponse> {
+    return this.invoke<GameModsResponse>("get_game_mods", gameId);
+  }
+
+  async markGameModsSeen(gameId: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("mark_game_mods_seen", gameId);
+  }
+
+  async getGameModStatus(gameId: number): Promise<GameModStatus> {
+    return this.invoke<GameModStatus>("get_game_mod_status", gameId);
+  }
+
+  async cancelGameModJob(gameId: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_game_mod_job", gameId);
+  }
+
+  /** Extracts or copies a mod in the background; the preview comes in the job result. */
+  async inspectModSource(
+    gameId: number,
+    /** job_id: the download queue job the archive came from ("Add as mod"). */
+    options: { kind: "file" | "folder"; path: string; password?: string; job_id?: string },
+  ): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("inspect_mod_source", gameId, options);
+  }
+
+  async getModPreview(
+    gameId: number,
+    stagedId: string,
+    choice: { root: string; target: string },
+  ): Promise<ApiBasicResponse & { preview?: GameModPreview }> {
+    return this.invoke<ApiBasicResponse & { preview?: GameModPreview }>("get_mod_preview", gameId, stagedId, choice);
+  }
+
+  async discardModSource(gameId: number, stagedId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("discard_mod_source", gameId, stagedId);
+  }
+
+  async addGameMod(
+    gameId: number,
+    stagedId: string,
+    options: { root: string; target: string; name: string; made_for: string; enable: boolean },
+  ): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("add_game_mod", gameId, stagedId, options);
+  }
+
+  async setGameModEnabled(gameId: number, modId: string, enabled: boolean): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("set_game_mod_enabled", gameId, modId, enabled);
+  }
+
+  async setGameModOrder(gameId: number, order: string[]): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("set_game_mod_order", gameId, order);
+  }
+
+  async updateGameMod(
+    gameId: number,
+    modId: string,
+    fields: { name?: string; made_for?: string },
+  ): Promise<ApiBasicResponse & { name?: string; made_for?: string }> {
+    return this.invoke<ApiBasicResponse & { name?: string; made_for?: string }>("update_game_mod", gameId, modId, fields);
+  }
+
+  async removeGameMod(gameId: number, modId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("remove_game_mod", gameId, modId);
+  }
+
+  async restoreModsAfterUpdate(gameId: number, confirmed = false): Promise<GameModRestoreResponse> {
+    return this.invoke<GameModRestoreResponse>("restore_mods_after_update", gameId, confirmed);
+  }
+
+  /** Games whose unfinished mod change was undone at start; each is returned once. */
+  async takeModNotices(): Promise<GameModNotice[]> {
+    return this.invoke<GameModNotice[]>("take_mod_notices");
+  }
+
   /** Converts the game's videos in place in the background; poll getWebMediaConversionStatus. */
   async startWebMediaConversion(gameId: number): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("start_web_media_conversion", gameId);
@@ -3236,6 +3417,14 @@ class ApiService {
   /** Adds the mirror to the download queue; `replaces` is a failed download's id. */
   async startUpdateDownload(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & {job_id?: string}> {
     return this.invoke<ApiBasicResponse & {job_id?: string}>("start_update_download", gameId, linkId, replaces);
+  }
+  /** A mirror of a mod build ("Get mod from thread"); it may run beside the game's own download. */
+  async startModDownload(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & {job_id?: string}> {
+    return this.invoke<ApiBasicResponse & {job_id?: string}>("start_mod_download", gameId, linkId, replaces);
+  }
+  /** Opens a mod mirror in the browser and adds a mod browser row, also for an installed game. */
+  async openModDownloadInBrowser(gameId: number, linkId: string, replaces: string | null = null): Promise<ApiBasicResponse & { job_id?: string }> {
+    return this.invoke<ApiBasicResponse & { job_id?: string }>("open_mod_download_in_browser", gameId, linkId, replaces);
   }
   async getDownloadQueue(includeHistory = false): Promise<DownloadQueueStatus> {
     return this.invoke<DownloadQueueStatus>("get_download_queue", includeHistory);

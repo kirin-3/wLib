@@ -13,6 +13,8 @@ import {
   type UpdateDownloadJob,
 } from '../services/api';
 import {openInstallArchive} from '../utils/installArchive';
+import {gameModsLocation} from './useOpenGameMods';
+import type {PickerMode} from '../utils/updateDownloads';
 import {confirmChoice} from '../utils/confirm';
 import {
   awaitsSeedAnswer,
@@ -20,6 +22,7 @@ import {
   installLabel,
   installRequestForJob,
   installSource,
+  isModJob,
   jobForGame,
   runQueueCommand,
   shouldAutoOpen,
@@ -38,6 +41,8 @@ const loaded = ref(false);
 const selectedGame = ref<GameRecord | null>(null);
 const replacing = ref<string | null>(null);
 const initialSite = ref<DownloadSite | "">("");
+/** "mod" when the picker lists the thread's mods and extras ("Get mod from thread"). */
+const pickerMode = ref<PickerMode>("game");
 const handled = new Set<string>();
 let timer: ReturnType<typeof setTimeout> | undefined;
 let enabled = false;
@@ -48,6 +53,7 @@ let offered: DownloadQueueJob | null = null;
 // Pages that show the speed chart ask for the history while they are open.
 let historyWanted = 0;
 let openDownloadsPage: (() => void) | null = null;
+let openModsTab: ((job: DownloadQueueJob, path: string) => void) | null = null;
 
 const badge = computed(() => sidebarBadge(jobs.value));
 
@@ -57,11 +63,15 @@ function toastActions(job: DownloadQueueJob) {
   return {label: installLabel(job), run: () => { void install(job); }};
 }
 
-/** Opens the install dialog for a finished download, or says why it cannot. */
+/** Opens the install dialog for a finished download, or says why it cannot. A mod opens the Mods tab. */
 async function install(job: DownloadQueueJob): Promise<void> {
   const request = installRequestForJob(job);
   if (!request) {
     notify('The downloaded files are gone. Remove the download and start it again.', 'error');
+    return;
+  }
+  if (isModJob(job)) {
+    openModsTab?.(job, request.archivePath);
     return;
   }
   if ((await api.getRunningGames()).includes(job.game_id)) {
@@ -97,7 +107,9 @@ function offerFinished(job: DownloadQueueJob, running: number[]): void {
     return;
   }
   const open = {label: 'Open Downloads', run: () => { openDownloadsPage?.(); }};
-  if (awaitsSeedAnswer(job)) {
+  if (isModJob(job)) {
+    notify(`The mod ${job.source.label || 'download'} for ${job.title || 'the game'} is ready.`, 'info', '', toastActions(job));
+  } else if (awaitsSeedAnswer(job)) {
     notify(`${job.title || 'A torrent'} finished. Choose whether to keep seeding on the Downloads page.`, 'info', '', open);
   } else if (running.includes(job.game_id)) {
     notify('Download complete. Close the game to install the update.', 'info', '', toastActions(job));
@@ -141,8 +153,13 @@ const run = (command: () => Promise<{success?: boolean | undefined; error?: stri
 export function useUpdateDownloads() {
   const router = useRouter();
   openDownloadsPage = () => { void router.push('/downloads'); };
+  openModsTab = (job, path) => {
+    // installRequestForJob already dropped placeholder versions such as "Unknown".
+    const madeFor = installRequestForJob(job)?.version ?? '';
+    void router.push(gameModsLocation(job.game_id, {path, madeFor, jobId: job.job_id}));
+  };
   return {
-    jobs, queue, seeding, runningGames, selectedGame, replacing, initialSite, loaded, badge,
+    jobs, queue, seeding, runningGames, selectedGame, replacing, initialSite, pickerMode, loaded, badge,
     setInstallDialogOpen(value: boolean) {
       installDialogOpen = value;
       // Closed without installing: it stays under "Ready to install".
@@ -162,10 +179,10 @@ export function useUpdateDownloads() {
       refresh();
     },
     /** Opens the build picker; `replaces` puts the new download in a failed one's place. */
-    open(game: GameRecord, replaces: string | null = null, site: DownloadSite | "" = "") {
-      replacing.value = replaces; initialSite.value = site; selectedGame.value = game;
+    open(game: GameRecord, replaces: string | null = null, site: DownloadSite | "" = "", mode: PickerMode = "game") {
+      replacing.value = replaces; initialSite.value = site; pickerMode.value = mode; selectedGame.value = game;
     },
-    close() { selectedGame.value = null; replacing.value = null; initialSite.value = ""; },
+    close() { selectedGame.value = null; replacing.value = null; initialSite.value = ""; pickerMode.value = "game"; },
     jobFor(gameId: number) { return jobForGame(jobs.value, gameId); },
     install,
     startPolling() { if (!enabled) { enabled = true; void poll(); } },

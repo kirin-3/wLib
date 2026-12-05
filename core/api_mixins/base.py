@@ -293,6 +293,17 @@ class ApiBase:
         # Set by cancel_archive_install(); the install checks it until the new
         # version starts moving into place.
         self._archive_install_cancel: threading.Event = threading.Event()
+        # Per-game mod jobs (core/api_mixins/mods.py); guarded by _status_lock.
+        # _mod_jobs holds the running job, _mod_results the last finished one.
+        self._mod_jobs: dict[int, dict[str, object]] = {}
+        self._mod_results: dict[int, dict[str, object]] = {}
+        self._mod_cancels: dict[int, threading.Event] = {}
+        # Extracted mods waiting in a preview: staged id -> (game id, game
+        # folder, source details).
+        self._mod_staged: dict[str, tuple[int, str, dict[str, object]]] = {}
+        # Games whose unfinished mod change was undone at start, for a toast.
+        self._mod_notices: list[dict[str, object]] = []
+        self._recover_mod_changes()
         # Games whose uninstall runs now; guarded by _status_lock.
         self._uninstalling: set[int] = set()
         # Games that "Remove from library" deletes now; guarded by _status_lock.
@@ -2668,7 +2679,35 @@ class ApiBase:
             from core.web_video import WEB_MEDIA_BUSY
 
             return WEB_MEDIA_BUSY
+        if game_id in self._mod_jobs:
+            from core.game_mods import MODS_BUSY
+
+            return MODS_BUSY
         return None
+
+    def _recover_mod_changes(self) -> None:
+        """At start: undo each mod change that a crash or power loss stopped."""
+        from core.database import get_game
+        from core.game_mods import RecoveredChange, recover_pending_changes
+
+        def repaired(change: RecoveredChange) -> None:
+            row = None
+            with suppress(Exception):
+                row = get_game(change.game_id)
+            title = str((row or {}).get("title") or "A game")
+            with self._status_lock:
+                self._mod_notices.append(
+                    {
+                        "game_id": change.game_id,
+                        "title": title,
+                        "complete": change.complete,
+                    }
+                )
+
+        try:
+            _ = recover_pending_changes(repaired)
+        except Exception as exc:
+            print(f"[wLib] Mod recovery failed: {exc}")
 
     def _set_web_media_converter(self, converter: Converter | None) -> None:
         self._web_media_converter = converter

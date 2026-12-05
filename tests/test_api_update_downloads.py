@@ -1202,3 +1202,139 @@ def test_queue_persists_relinks_and_deletes_archive_password(monkeypatch):
     assert reloaded.remove(job2.id) is True
     assert database.list_download_jobs() == []
     _ = PHASE_DONE
+
+
+def test_mod_mirror_in_browser_adds_a_mod_row_for_an_installed_game(
+    monkeypatch, browser_download_api
+):
+    api, game_id, link_id, _ = browser_download_api
+    database.update_game(game_id, {"exe_path": "/games/Wanted/game.exe"})
+    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+
+    result = api.open_mod_download_in_browser(game_id, link_id)
+
+    assert result["success"] is True
+    job = api._download_queue.get(result["job_id"])
+    assert job.kind == "browser" and job.version == "v2"
+    assert job.source["purpose"] == "mod"
+    assert job.source["label"] == "Win"
+    assert job.source["archive_password"] == "test-password"
+    # A mod row does not change the game's version.
+    assert database.get_game(game_id)["latest_version"] != "v2"
+    # The same build again is refused; the game's own download is not.
+    second = api.open_mod_download_in_browser(game_id, link_id)
+    assert second["success"] is False
+    assert "This mod is already in the downloads" in second["error"]
+
+
+def test_start_mod_download_saves_the_purpose(monkeypatch, browser_download_api):
+    from core.downloads.queue import DownloadQueue
+
+    api, game_id, link_id, response = browser_download_api
+    response["builds"][0]["mirrors"][0].update(
+        {
+            "url": "https://pixeldrain.com/u/demo",
+            "host": "pixeldrain",
+            "label": "Pixeldrain",
+        }
+    )
+    link_id = api._update_downloads.get_links(game_id)["builds"][0]["mirrors"][0][
+        "link_id"
+    ]
+
+    class HostWorker:
+        kind = "host"
+
+        def __getattr__(self, _name):
+            return lambda *_args, **_kwargs: None
+
+    queue = DownloadQueue([HostWorker()], run_thread=False)
+    api._download_queue = queue
+    api._update_downloads.queue = queue
+
+    result = api.start_mod_download(game_id, link_id)
+
+    assert result["success"] is True, result
+    job = queue.get(result["job_id"])
+    assert job.source["purpose"] == "mod" and job.version == "v2"
+    assert api.start_mod_download(game_id, link_id)["success"] is False
+    assert api.start_mod_download("x", link_id)["success"] is False
+
+
+def _aged(path):
+    import os
+    import time
+
+    path.write_bytes(b"PK\x03\x04")
+    old = time.time() - 25
+    os.utime(path, (old, old))
+
+
+def _mod_row(api, game_id, label):
+    return api._download_queue.add(
+        "browser", game_id, "Wanted", "1.0", {"purpose": "mod", "label": label}
+    )
+
+
+def test_mod_row_matches_its_build_label(browser_download_api, tmp_path):
+    api, game_id, _, _ = browser_download_api
+    database.update_setting("downloads_folder", str(tmp_path))
+    row = _mod_row(api, game_id, "Walkthrough Mod")
+    _aged(tmp_path / "Wanted_Walkthrough_v1.2.zip")
+
+    _ = api.find_download_offers()
+
+    assert row.state == "ready"
+    assert row.source["found_path"] == str(tmp_path / "Wanted_Walkthrough_v1.2.zip")
+
+
+def test_file_named_after_the_game_goes_to_the_game_row(
+    browser_download_api, tmp_path, monkeypatch
+):
+    import os
+
+    api, game_id, _, _ = browser_download_api
+    database.update_setting("downloads_folder", str(tmp_path))
+    mod_row = _mod_row(api, game_id, "Uncensor Patch")
+    game_row = api._download_queue.add("browser", game_id, "Wanted", "1.1", {})
+    _aged(tmp_path / "Wanted-1.1-pc.zip")
+    reads = []
+    listdir = os.listdir
+
+    def count_reads(path):
+        if path == str(tmp_path):
+            reads.append(path)
+        return listdir(path)
+
+    monkeypatch.setattr(os, "listdir", count_reads)
+
+    _ = api.find_download_offers()
+
+    assert reads == [str(tmp_path)]
+    assert game_row.state == "ready"
+    assert mod_row.state != "ready"
+    assert "asked_path" not in mod_row.source and "found_path" not in mod_row.source
+
+
+def test_mod_label_of_generic_words_asks(browser_download_api, tmp_path):
+    api, game_id, _, _ = browser_download_api
+    database.update_setting("downloads_folder", str(tmp_path))
+    row = _mod_row(api, game_id, "Mod")
+    _aged(tmp_path / "WT_mod.zip")
+
+    _ = api.find_download_offers()
+
+    assert row.state != "ready"
+    assert row.source["asked_path"] == str(tmp_path / "WT_mod.zip")
+    assert row.details["stage"] == "ask"
+    assert row.details["candidate"] == "WT_mod.zip"
+
+
+def test_mod_label_match_rules():
+    from core.archive_install import _mod_label_matches
+
+    assert _mod_label_matches("Walkthrough Mod", "Wanted_Walkthrough_v1.2.zip")
+    assert _mod_label_matches("Uncensor Patch", "uncensor.7z")
+    assert not _mod_label_matches("Uncensor Patch", "Wanted-1.1-pc.zip")
+    assert not _mod_label_matches("Mod", "WT_mod.zip")
+    assert not _mod_label_matches("PC Patch (all)", "patch.zip")

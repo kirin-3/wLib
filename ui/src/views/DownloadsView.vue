@@ -14,7 +14,7 @@ import DownloadRow from '../components/downloads/DownloadRow.vue';
 import DownloadSpeedSummary from '../components/downloads/DownloadSpeedSummary.vue';
 import DownloadQuickSettings from '../components/downloads/DownloadQuickSettings.vue';
 import {
-  forecastText, groupDownloads, holdText, installLabel, moveOrder, pauseNeedsConfirm, removeNeedsConfirm, sectionHeading,
+  forecastText, groupDownloads, holdText, installLabel, isModJob, moveOrder, pauseNeedsConfirm, removeNeedsConfirm, sectionHeading,
   stateChangeAnnouncement, type RowAction,
 } from '../utils/downloadQueue';
 import {isWishlisted} from '../utils/libraryGames';
@@ -162,7 +162,7 @@ async function onAction(job: DownloadQueueJob, action: RowAction) {
     case 'another': {
       const game = gameFor(job.game_id);
       if (!game) { notify('The game is no longer in the library.', 'error'); return; }
-      downloads.open(game, job.job_id, job.kind === "torrent" ? "" : job.source.site || "f95"); return;
+      downloads.open(game, job.job_id, job.kind === "torrent" ? "" : job.source.site || "f95", isModJob(job) ? "mod" : "game"); return;
     }
     case 'remove':
       if (removeNeedsConfirm(job) && !(await confirmAction({

@@ -333,8 +333,12 @@ export class MockDownloads {
     this.demo();
     const replaced = replaces ? this.jobs.find((job) => job.job_id === replaces) : undefined;
     if (replaces && !replaced) return { success: false, error: "The download to replace was not found" };
-    if (this.jobs.some((job) => job.game_id === gameId && job.state !== "ready" && job !== replaced)) {
-      return { success: false, error: "This game is already in the downloads" };
+    // As core/downloads/queue.py: one game download per game, one mod download per build.
+    const isMod = source.purpose === "mod";
+    const label = (source.label ?? "").trim().toLowerCase();
+    if (this.jobs.some((job) => job.game_id === gameId && job.state !== "ready" && job !== replaced
+      && (job.source.purpose === "mod") === isMod && (!isMod || (job.source.label ?? "").trim().toLowerCase() === label))) {
+      return { success: false, error: isMod ? "This mod is already in the downloads" : "This game is already in the downloads" };
     }
     const job = makeJob(kind, gameId, version, source, kind === "torrent" ? 1.6 * 1024 * MIB : null);
     if (kind === "browser") this.browserWait(job);
@@ -343,7 +347,7 @@ export class MockDownloads {
     this.renumber();
     const games = readMockGames();
     const game = games.find((entry) => entry.id === gameId);
-    if (job.version.trim() && game && isWishlisted(game)) {
+    if (!isMod && job.version.trim() && game && isWishlisted(game)) {
       game.latest_version = job.version;
       localStorage.setItem("wlib-mock-games", JSON.stringify(games));
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mirrorSubtitle,pickerVersionLine,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
+import {isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
 import type {UpdateBuild} from '../services/api.ts';
 const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false}]});
 test('prefers native full builds and separates unsuitable platforms',()=>{
@@ -170,4 +170,16 @@ test('mirror subtitles say where the download runs',()=>{
   assert.equal(mirrorSubtitle(mirror({host:'gofile'}),linux,'linux'),'Browser only');
   assert.equal(mirrorSubtitle(mirror(),build('mac'),'linux'),'Browser only','another platform is browser only');
   assert.equal(mirrorSubtitle(mirror({split:true,part:'2'}),build('mac'),'linux'),'Part 2 · browser only');
+});
+test('mod mode lists extras, patches and builds under an extras heading',()=>{
+  const full = {...build('windows'), label: 'Win'};
+  const extra = {...build('all','extra'), label: 'Walkthrough'};
+  const patch = {...build('unknown','patch'), label: 'Uncensor Patch'};
+  const underMods = {...build('unknown'), label: 'Translation', section: 'Mods'};
+  const old = {...build('windows','old'), label: 'Old', section: 'Bonus'};
+  const builds = [full, extra, patch, underMods, old];
+  assert.deepEqual(pickerBuilds(builds,'mod').map(b=>b.label),['Walkthrough','Uncensor Patch','Translation']);
+  assert.equal(pickerBuilds(builds,'game').length,5);
+  assert.equal(isModBuild({kind:'full',section:'Translations'}),true);
+  assert.equal(isModBuild({kind:'full',section:'Downloads'}),false);
 });
