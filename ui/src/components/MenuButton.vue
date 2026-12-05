@@ -262,7 +262,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button { position: relative; display: inline-flex; align-items: stretch; flex-shrink: 0; }
 .menu-button-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
-  min-height: 2.375rem; padding: .5rem .75rem; white-space: nowrap;
+  min-width: 2.25rem; min-height: 2.375rem; padding: .5rem .75rem; white-space: nowrap;
   border: 1px solid var(--border); border-radius: .5rem;
   background: var(--bg-raised); color: var(--text-primary);
   font-size: .75rem; font-weight: 500;
@@ -293,7 +293,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 }
 .menu-button-item {
   display: flex; align-items: center; gap: .5rem; width: 100%;
-  padding: .5rem; border-radius: .3rem; text-align: left;
+  min-height: 2.25rem; padding: .5rem; border-radius: .3rem; text-align: left;
   color: var(--text-primary); font-size: .8125rem;
 }
 .menu-button-item:hover:not(:disabled), .menu-button-item:focus-visible { background: var(--bg-overlay); }
@@ -303,4 +303,8 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-item-text { display: flex; flex-direction: column; min-width: 0; flex: 1; }
 .menu-button-item-reason { font-size: .75rem; color: var(--text-muted); }
 .menu-button-item-check { width: 1rem; height: 1rem; flex-shrink: 0; color: var(--brand); }
+@media (pointer: coarse) {
+  .menu-button-trigger { min-width: 2.75rem; min-height: 2.75rem; }
+  .menu-button-item { min-height: 2.75rem; }
+}
 </style>

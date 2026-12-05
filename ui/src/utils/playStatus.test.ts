@@ -36,3 +36,20 @@ test("the former Abandoned status reads as Archived with the archive icon", asyn
   assert.equal(meta.toneClass, "ui-status-tone-archived");
   assert.equal(validateCustomPlayStatuses(["abandoned"]), "Play status 'abandoned' is reserved.");
 });
+
+test("built-in statuses keep Title Case values and show sentence-case labels", () => {
+  assert.deepEqual(
+    getPlayStatusOptions([]).map((option) => [option.value, option.label]),
+    [
+      ["Not Started", "Not started"],
+      ["Plan to Play", "Plan to play"],
+      ["Playing", "Playing"],
+      ["Waiting For Update", "Waiting for update"],
+      ["On Hold", "On hold"],
+      ["Completed", "Completed"],
+      ["Archived", "Archived"],
+    ],
+  );
+  assert.equal(getPlayStatusMeta("waiting_update").label, "Waiting for update");
+  assert.equal(getPlayStatusMeta("Backlog").label, "Backlog");
+});

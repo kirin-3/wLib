@@ -4,12 +4,13 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconFolderShare } from "@tabler/icons-vue";
 import { api, type GameFilePlanEntry, type GameRecord, type LibraryFolder } from "../services/api";
 import { actionableEntries, confirmReason, formatBytes, planProblem } from "../utils/gameFiles";
+import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
 import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { notifyError } from "../utils/toast";
 
 const isOpen = defineModel<boolean>({ required: true });
-const props = defineProps<{ games: GameRecord[] }>();
+const props = defineProps<{ games: GameRecord[]; hiddenIds?: ReadonlySet<number> | undefined }>();
 const emit = defineEmits<{
   (event: "started", queued: number): void;
 }>();
@@ -31,6 +32,14 @@ useModalKeyboard(dialog, () => isOpen.value, close);
 const destination = computed(() => (choice.value === OTHER ? otherFolder.value : choice.value));
 const single = computed(() => props.games.length === 1);
 const goingCount = computed(() => actionableEntries(entries.value).length);
+const isHidden = (gameId: number) => !!props.hiddenIds?.has(gameId);
+const hiddenNote = computed(() => {
+  const total = entries.value.length || props.games.length;
+  const hiddenCount = entries.value.length
+    ? entries.value.filter((entry) => isHidden(entry.game_id)).length
+    : props.games.filter((game) => isHidden(game.id)).length;
+  return hiddenSelectionNote(hiddenCount, total);
+});
 // Before a folder is chosen there is no plan yet, so the button counts the selected games.
 const buttonCount = computed(() => (entries.value.length ? goingCount.value : props.games.length));
 const reason = computed(() => {
@@ -120,6 +129,7 @@ const start = async () => {
             <div class="min-w-0 pt-1">
               <h3 id="move-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ single ? `Move ${games[0]?.title ?? ""}` : `Move ${games.length} games` }}</h3>
               <p class="mt-1 text-sm" style="color: var(--text-secondary)">Each game folder keeps its name under the new folder. Moves run in the background, one game at a time.</p>
+              <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
           </div>
 
@@ -140,6 +150,7 @@ const start = async () => {
                 <div class="min-w-0 flex-1">
                   <div class="flex items-baseline gap-2">
                     <span class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
+                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">Hidden by filters</span>
                     <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
                     <span v-if="entry.size_bytes !== null && entry.size_bytes !== undefined" class="text-xs shrink-0" style="color: var(--text-muted)">{{ formatBytes(entry.size_bytes) }}</span>
                   </div>
@@ -173,7 +184,7 @@ const start = async () => {
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }

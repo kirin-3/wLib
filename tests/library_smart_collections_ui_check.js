@@ -67,7 +67,7 @@ async (page) => {
 
     // 3. Smart tab scopes view, tab sort applies, and user filter does not change smart count.
     await tab("smart", "Ren'Py now").click();
-    check(await page.getByRole("button", { name: /^View: List, sorted by Weighted rating, Highest first/ }).count() === 1, "Smart tab applies weighted rating sort");
+    check(await page.getByRole("button", { name: /^View: List, sorted by F95 rating \(adjusted\), Highest first/ }).count() === 1, "Smart tab applies weighted rating sort");
     const firstRowTitle = await page.locator("tbody tr button").first().textContent();
     check(firstRowTitle?.trim() === "Beta", `Highest weighted rating should come first, got: ${firstRowTitle}`);
     check(await page.getByRole("button", { name: "Gamma", exact: true }).count() === 0, "Smart tab excludes non-matching Unity game");
@@ -112,7 +112,8 @@ async (page) => {
     await page.getByLabel("New smart collection name").fill("Unity picks");
     await page.getByRole("button", { name: "Create smart collection", exact: true }).click();
     await tab("smart", "Unity picks").waitFor();
-    await page.getByRole("button", { name: "Clear all", exact: true }).click();
+    check(await tab("smart", "Unity picks").getAttribute("aria-selected") === "true", "Creating smart collection selects its tab");
+    check(await page.getByRole("button", { name: "Clear all", exact: true }).count() === 0, "Creating smart collection clears user filter chips");
 
     // 7. Smart tab right-click menu: Rename (refuses manual clash, succeeds otherwise) and Delete (deleting selected selects All).
     await tab("smart", "Unity picks").click();

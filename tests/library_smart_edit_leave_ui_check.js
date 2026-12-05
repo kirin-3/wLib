@@ -41,6 +41,9 @@ async (page) => {
     // Clean edit mode: leaving does not ask.
     await page.goto("http://localhost:5173/#/");
     const tab = page.locator(`[data-collection-tab][data-collection-kind="smart"][data-collection="${name}"]`);
+    // The route fade can still show the old Library page, which is about to be removed.
+    await page.waitForFunction(() => !document.querySelector(".fade-leave-active, .fade-enter-active")
+      && [...document.querySelectorAll("button")].some((button) => button.textContent.trim() === "Alpha"));
     await page.getByRole("button", { name: "Alpha", exact: true }).waitFor();
     await tab.click({ button: "right" });
     await page.getByRole("menu", { name: "Actions for smart collection Ren'Py now" }).getByRole("menuitem", { name: "Edit rules", exact: true }).click();

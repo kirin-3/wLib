@@ -125,7 +125,10 @@ async (page) => {
         check(await panel().evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Journal must fit narrow windows");
         await dialog.screenshot({ path: `/tmp/wlib-journal-${theme}-${width}.png` });
       }
+      // Stop ignores presses in the first 1.5 s after a launch, then asks to confirm.
+      await page.waitForTimeout(1600);
       await dialog.getByRole("button", { name: "Stop", exact: true }).click();
+      await page.getByRole("dialog", { name: "Stop game?" }).getByRole("button", { name: "Stop game", exact: true }).click();
       await panel().getByText("In progress", { exact: true }).waitFor({ state: "hidden" });
       await close();
       await page.getByRole("row", { name: "Never played fixture", exact: true }).press("Enter");

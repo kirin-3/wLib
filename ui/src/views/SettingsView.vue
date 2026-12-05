@@ -1249,7 +1249,7 @@ const removeStatus = async (name: string) => {
   try {
     await gamesStore.refresh();
     const count = gamesStore.games.value.filter((game) => game.play_status?.toLowerCase() === name.toLowerCase()).length;
-    if (!(await confirmAction({ title: 'Remove status', message: `Remove '${name}'? This resets ${count} game${count === 1 ? '' : 's'} to Not Started.`, confirmLabel: 'Remove', danger: true }))) return;
+    if (!(await confirmAction({ title: 'Remove status', message: `Remove '${name}'? This resets ${count} game${count === 1 ? '' : 's'} to Not started.`, confirmLabel: 'Remove', danger: true }))) return;
     customStatuses.value = customStatuses.value.filter((status) => status !== name);
     statusError.value = "";
     void statusesSave.commit();
@@ -1864,7 +1864,7 @@ const browseUrm = async () => {
           </div>
         </SettingRow>
 
-        <SettingRow data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves" v-show="settingsRowVisible('general-static-3')"
+        <SettingRow id="collections" data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves" v-show="settingsRowVisible('general-static-3')"
           layout="stacked" label="Collections" control-id="settings-new-collection"
           help="Manual and smart collections, shown as tabs above the library. Changes apply right away.">
           <div class="space-y-4">

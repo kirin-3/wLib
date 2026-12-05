@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef } from "vue";
+import { computed, nextTick, ref, useId, useTemplateRef } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from "@tabler/icons-vue";
@@ -8,6 +8,7 @@ import type { GameRecord } from "../services/api";
 import { addTagCsv, launchModeApplicable, removeTagCsv } from "../utils/bulkActions";
 import { ENGINE_OPTIONS, isEngine } from "../utils/engines";
 import { gameTags, isWishlisted } from "../utils/libraryGames";
+import { formatSelectionSummary } from "../utils/librarySelectionSummary";
 import { normalizePlayStatus } from "../utils/playStatus";
 import BulkMenuItem from "./BulkMenuItem.vue";
 
@@ -16,6 +17,8 @@ type SubView = "" | "launch-mode" | "add-tag" | "remove-tag" | "engine" | "colle
 
 const props = defineProps<{
   games: GameRecord[];
+  hiddenCount?: number | undefined;
+  visibleCount?: number | undefined;
   statuses: { value: string; label: string }[];
   collections: string[];
   tagSuggestions: string[];
@@ -37,6 +40,7 @@ const emit = defineEmits<{
 }>();
 
 const root = useTemplateRef<HTMLElement>("root");
+const removeHintId = useId();
 const openMenu = ref<MenuId | null>(null);
 const panelStyle = ref<Record<string, string>>({});
 const subView = ref<SubView>("");
@@ -56,6 +60,9 @@ const menus = computed<{ id: MenuId; label: string }[]>(() => [
 ]);
 
 const installedCount = computed(() => props.games.filter((game) => !isWishlisted(game)).length);
+const hiddenCountValue = computed(() => props.hiddenCount ?? 0);
+const selectionSummaryText = computed(() => formatSelectionSummary(props.games.length, hiddenCountValue.value));
+const canSelectAll = computed(() => props.visibleCount === undefined || props.visibleCount > 0);
 
 const setTrigger = (id: MenuId, el: unknown) => {
   if (el instanceof HTMLElement) triggers.set(id, el);
@@ -198,8 +205,16 @@ const infoReason = computed(() => {
 
 <template>
   <div ref="root" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" aria-label="Bulk actions" @keydown="onMenuKeydown">
-    <strong class="bulk-count">{{ games.length }} selected</strong>
-    <button class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="emit('select-all')">Select all</button>
+    <strong class="bulk-count" :aria-label="selectionSummaryText">
+      <span>{{ games.length }} selected</span>
+      <span v-if="hiddenCountValue > 0" class="bulk-hidden-note"> ({{ hiddenCountValue }} hidden by filters)</span>
+    </strong>
+    <button
+      class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface"
+      :disabled="!canSelectAll"
+      :title="canSelectAll ? undefined : 'No visible games to select'"
+      @click="emit('select-all')"
+    >Select all</button>
     <button class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="emit('done')">Done</button>
 
     <div v-for="menu in menus" :key="menu.id" class="bulk-menu">
@@ -294,23 +309,37 @@ const infoReason = computed(() => {
         <template v-else-if="menu.id === 'maintenance'">
           <BulkMenuItem :reason="unavailable(savesDisabledReason)" :title="savesDisabledReason || busy ? undefined : 'Back up the saves of each selected game that has a saves folder'" @select="run('backup-saves')">Back up saves</BulkMenuItem>
           <BulkMenuItem :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : 'Reads each selected game’s F95 thread, one paced request per game, and refreshes its cover, rating and F95 tags. Your own tag changes stay.'" @select="run('refresh-info')">Refresh F95 info</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Delete the files of each selected installed game'" @select="closeMenu(false); emit('action', 'uninstall')">Uninstall...</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Move the folder of each selected installed game'" @select="closeMenu(false); emit('action', 'move')">Move...</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Move the folder of each selected installed game'" @select="closeMenu(false); emit('action', 'move')">Move…</BulkMenuItem>
+          <hr />
+          <BulkMenuItem danger :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Delete the files of each selected installed game'" @select="closeMenu(false); emit('action', 'uninstall')">Uninstall…</BulkMenuItem>
         </template>
       </div>
     </div>
 
-    <button class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface bulk-danger" :disabled="busy" @click="emit('action', 'remove')">Remove</button>
+    <div class="bulk-remove-group">
+      <button
+        class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface bulk-danger"
+        :disabled="busy"
+        :aria-describedby="removeHintId"
+        @click="emit('action', 'remove')"
+      >Remove from library</button>
+      <span :id="removeHintId" class="bulk-remove-note">Files stay on disk</span>
+    </div>
   </div>
 </template>
 
 <style scoped>
 .bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-card); }
-.bulk-count { margin-right: 0.25rem; color: var(--text-primary); }
-.bulk-btn { color: var(--text-primary); border: 1px solid var(--border); }
-.bulk-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.bulk-count { margin-right: 0.25rem; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.bulk-hidden-note { font-weight: 500; color: var(--text-secondary); }
+.bulk-btn { min-width: 2.25rem; min-height: 2.25rem; color: var(--text-primary); border: 1px solid var(--border); }
+/* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
+.bulk-btn:disabled { background: var(--bg-raised); color: var(--text-muted); border-color: transparent; outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
 .bulk-btn[aria-expanded="true"] { background: var(--bg-raised); border-color: var(--border-hover); }
 .bulk-danger { color: var(--danger-text); border-color: var(--danger-border); }
+.bulk-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-text); }
+.bulk-remove-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.bulk-remove-note { color: var(--text-muted); font-size: 0.75rem; line-height: 1.3; }
 .bulk-menu { position: relative; }
 .bulk-menu-panel {
   position: fixed; z-index: 100;
@@ -321,21 +350,29 @@ const infoReason = computed(() => {
 }
 .bulk-menu-panel [role="menuitem"] {
   display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
-  width: 100%; padding: 0.45rem 0.5rem; border-radius: 0.3rem; text-align: left; font-size: 0.8rem;
+  width: 100%; min-height: 2.25rem; padding: 0.45rem 0.5rem; border-radius: 0.3rem; text-align: left; font-size: 0.8rem;
   background: transparent; color: inherit;
 }
 .bulk-menu-panel [role="menuitem"]:hover:not([aria-disabled="true"]) { background: var(--bg-raised); }
+.bulk-menu-panel [role="menuitem"].bulk-item--danger { color: var(--danger-text); }
+.bulk-menu-panel [role="menuitem"].bulk-item--danger:hover:not([aria-disabled="true"]) { background: var(--danger-bg); }
 .bulk-menu-panel [role="menuitem"]:focus-visible, .bulk-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .bulk-menu-panel .bulk-back { justify-content: flex-start; color: var(--text-secondary); }
 .bulk-menu-panel .bulk-submit { justify-content: center; text-align: center; margin-top: 0.25rem; background: var(--brand); color: var(--on-brand); font-weight: 700; }
 .bulk-menu-panel .bulk-submit:hover:not([aria-disabled="true"]) { background: var(--brand); filter: brightness(1.08); }
 /* Unavailable: a quiet surface, so it does not read as the main action. */
-.bulk-menu-panel .bulk-submit[aria-disabled="true"] { background: var(--bg-raised); color: var(--text-primary); }
+.bulk-menu-panel .bulk-submit[aria-disabled="true"] { background: var(--bg-raised); color: var(--text-muted); }
 .bulk-menu-panel hr { border: 0; border-top: 1px solid var(--border); margin: 4px 0; }
 .bulk-field { display: flex; flex-direction: column; gap: 4px; font-size: 0.75rem; color: var(--text-muted); padding: 0.25rem 0.5rem; }
 .bulk-field input, .bulk-field select {
-  width: 100%; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 0.3rem;
+  width: 100%; min-height: 2.25rem; background: var(--bg-inset); border: 1px solid var(--border); border-radius: 0.3rem;
   padding: 0.4rem 0.5rem; color: var(--text-primary); font-size: 0.8rem;
 }
 .bulk-field input:focus-visible, .bulk-field select:focus-visible { outline: 2px solid var(--brand); outline-offset: 1px; }
+@media (pointer: coarse) {
+  .bulk-btn { min-width: 2.75rem; min-height: 2.75rem; }
+  .bulk-menu-panel [role="menuitem"],
+  .bulk-field input,
+  .bulk-field select { min-height: 2.75rem; }
+}
 </style>

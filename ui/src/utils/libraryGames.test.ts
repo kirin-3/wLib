@@ -443,15 +443,32 @@ test("playtime and last-played formatting", () => {
   assert.notEqual(formatLastPlayed("2026-01-02T00:00:00Z"), "Never");
 });
 
-test("cover ratings use one format with the review count only in the label", () => {
+test("cover ratings include raw value, adjusted score when known, and accessible label", () => {
+  assert.deepEqual(formatCardRating({ rating: "4.5/5 (138 reviews)", rating_count: 138 }), {
+    value: "4.5",
+    weighted: "4.30",
+    label: "F95 rating 4.5 out of 5 from 138 reviews (adjusted 4.30)",
+  });
+  // No rating_count: the review count comes from the rating text, for the badge and the filter alike.
   assert.deepEqual(formatCardRating({ rating: "4.5/5 (138 reviews)" }), {
     value: "4.5",
-    label: "F95 rating 4.5 out of 5 from 138 reviews",
+    weighted: "4.30",
+    label: "F95 rating 4.5 out of 5 from 138 reviews (adjusted 4.30)",
   });
-  assert.deepEqual(formatCardRating({ rating: "3.69" }), { value: "3.7", label: "F95 rating 3.7 out of 5" });
+  assert.deepEqual(formatCardRating({ rating: "3.69" }), {
+    value: "3.7",
+    weighted: null,
+    label: "F95 rating 3.7 out of 5 (no review count for rating filter)",
+  });
   assert.equal(formatCardRating({ rating: "3.0" })?.value, "3.0");
-  assert.equal(formatCardRating({ rating: "5/5", rating_count: 1 })?.label, "F95 rating 5.0 out of 5 from 1 review");
-  assert.equal(formatCardRating({ rating: "4.0/5 (1,204 reviews)" })?.label, "F95 rating 4.0 out of 5 from 1204 reviews");
+  assert.equal(
+    formatCardRating({ rating: "5/5", rating_count: 1 })?.label,
+    "F95 rating 5.0 out of 5 from 1 review (adjusted 3.27)",
+  );
+  assert.equal(
+    formatCardRating({ rating: "4.0/5 (1,204 reviews)", rating_count: 1204 })?.label,
+    "F95 rating 4.0 out of 5 from 1204 reviews (adjusted 3.98)",
+  );
   assert.equal(formatCardRating({ rating: "" }), null);
   assert.equal(formatCardRating({ rating: "0" }), null);
   assert.equal(formatCardRating({ rating: "7.5" }), null);
@@ -770,6 +787,8 @@ test("matchesMinRatingFilter checks weighted rating threshold, exact value, miss
   assert.equal(matchesMinRatingFilter(below, "3.5"), true);
   assert.equal(matchesMinRatingFilter(noCount, "3.5"), false);
   assert.equal(matchesMinRatingFilter(noCount, ""), true);
+  // Review count only in the rating text still counts.
+  assert.equal(matchesMinRatingFilter({ rating: "4.6/5 (1,200 reviews)", rating_count: null }, "4.0"), true);
 
   const combined = [above, exact, below, noCount, otherTag].filter(
     (game) => matchesMinRatingFilter(game, "4.0") && matchesTagFilter(game, ["sandbox"]),
@@ -821,6 +840,10 @@ test("no-results state names its cause", async () => {
   const filtered = describeLibraryNoResults({ ...base, otherFilterCount: 1 });
   assert.equal(filtered.title, "No games match your filters");
   assert.equal(filtered.detail, "1 filter is on. Remove one above, or clear them all.");
+  const unrated = describeLibraryNoResults({ ...base, otherFilterCount: 2, unratedExcludedCount: 7 });
+  assert.equal(unrated.detail, "2 filters are on. Remove one above, or clear them all. 7 games have no F95 rating data and are not included.");
+  const unratedSmart = describeLibraryNoResults({ ...base, collection: "Top Rated", collectionKind: "smart", collectionGameCount: 0, unratedExcludedCount: 1 });
+  assert.equal(unratedSmart.detail, "Edit its rules to widen the match, or view all games. 1 game has no F95 rating data and is not included.");
   assert.equal(describeLibraryNoResults(base).title, "No games to show");
   assert.equal(describeLibraryNoResults({ ...base, search: "a".repeat(80) }).title, `No games match “${"a".repeat(47)}…”`);
 });

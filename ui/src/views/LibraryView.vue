@@ -2,6 +2,7 @@
 <script setup lang="ts">
 import {
   activeFilterChips as buildFilterChips,
+  emptyFilterSet,
   gameMatchesFilterSet,
   removeFilterValue,
   type FilterChip,
@@ -11,12 +12,25 @@ import { confirmAction, confirmThreeWay } from "../utils/confirm";
 import { addLeaveGuard } from "../utils/leaveGuard";
 import {
   buildPresetFromEditState,
+  cloneFilterSet,
   smartCollectionEditCanSave,
   smartCollectionEditHasChanges,
   startSmartCollectionEditState,
   type SmartCollectionEditState,
 } from "../utils/smartCollectionEdit";
-import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
+import { countGamesWithoutRatingData, formatUnratedExcludedNote } from "../utils/libraryRating";
+import {
+  installPillDisplay,
+  isQuickFilterLocked,
+  pinnedTagKeysWithLocked,
+  ratingPillDisplay,
+  statusPillDisplay,
+  threadStatePillDisplay,
+  triStatePillDisplay,
+} from "../utils/smartCollectionDisplay";
+import { controllerFocusText, refreshControllerHints, useControllerActions } from "../utils/controllerActions";
+import { createLaunchGuard, focusedGameActionHint, stopGameConfirmOptions } from "../utils/libraryLaunchGuard";
+import { bulkRemoveWithHiddenConfirmOptions, summarizeLibrarySelection } from "../utils/librarySelectionSummary";
 import {
   describeLibraryNoResults,
   getEffectiveLaunchTargets,
@@ -26,6 +40,7 @@ import {
 import { discoverSession } from "../utils/discoverView";
 import GameCard from "../components/library/GameCard.vue";
 import GameRow from "../components/library/GameRow.vue";
+import LibraryViewMenu from "../components/library/LibraryViewMenu.vue";
 import { runningGameIds, refreshRunningGames } from "../composables/useRunningGames";
 import { ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
@@ -41,6 +56,12 @@ import {
   type WindowMetrics,
   type WindowView,
 } from "../utils/libraryWindow";
+import {
+  formatStickyContextSummary,
+  shouldShowStickyContext,
+  stickyScrollPaddingTop,
+} from "../utils/libraryStickyContext";
+import { tvModeActive } from "../utils/tvMode";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import TagColorPicker from "../components/TagColorPicker.vue";
 import FilterPill from "../components/FilterPill.vue";
@@ -62,6 +83,7 @@ import {
   IconColumns2Filled,
   IconDeviceGamepad2,
   IconDeviceGamepad2Filled,
+  IconDots,
   IconFilterFilled,
   IconLibraryPlus,
   IconLayoutGridFilled,
@@ -73,8 +95,7 @@ import {
   IconZoom,
   IconHeartFilled,
   IconListCheck,
-  IconSortAscending,
-  IconSortDescending,
+  IconLock,
   IconX,
   IconAlertTriangle,
   IconRefresh,
@@ -169,11 +190,9 @@ import {
   isWishlisted,
   matchesGameSearch,
   engineFilterKey,
-  filterValueState,
   toggleExcludedFilterValue,
   toggleIncludedFilterValue,
   orderTagOptions,
-  pinnedTagKeysFor,
   tagFilterKey,
 } from "../utils/libraryGames";
 
@@ -186,10 +205,13 @@ interface ModalUpdateState extends UpdateNotice {
   running: boolean;
 }
 
-import { normalizeLcThreadUrl, updateCheckUrl } from "../utils/lewdcorner";
+import { downloadSites, normalizeLcThreadUrl, updateCheckUrl } from "../utils/lewdcorner";
 import { extensionGameId, readStoreLinks, gamePageUrl } from "../utils/storeLinks";
 import { launchNoticeMessage } from "../utils/webPlayer";
 import { updateCheckRunning } from "../composables/useUpdateCheckState";
+import { useUpdateDownloads } from "../composables/useUpdateDownloads";
+import { awaitsSeedAnswer, gameDownloadStatus } from "../utils/downloadQueue";
+import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
 
 interface AddGamePayload {
   links?: StoreLink[];
@@ -242,6 +264,9 @@ const displayState = computed(() => libraryDisplayState(gamesLoaded.value, loadE
 const customStatuses = ref<string[]>([]);
 // True once Settings has answered, so the custom status list is authoritative.
 const customStatusesLoaded = ref(false);
+const lcEnabled = ref(false);
+const lcPlus = ref(false);
+const updateDownloads = useUpdateDownloads();
 // User-defined manual collections and smart collections shown as tabs; activeCollection "" means "All".
 const userCollections = ref<string[]>([]);
 const collectionsLoaded = ref(false);
@@ -340,13 +365,14 @@ const contextNewCollectionName = ref("");
 const contextNewCollectionError = ref("");
 let contextMenuTrigger: HTMLElement | null = null;
 
-const tableColumns: Array<{ key: SortField; label: string; class?: string }> = [
-  { key: "title", label: "Title" },
-  { key: "version", label: "Version" },
-  { key: "play_status", label: "Status" },
-  { key: "engine", label: "Engine", class: "col-engine" },
-  { key: "playtime_seconds", label: "Playtime" },
-  { key: "last_played", label: "Last played", class: "col-last-played" },
+const tableColumns: Array<{ id: string; sortKey?: SortField; label: string; class?: string }> = [
+  { id: "title", sortKey: "title", label: "Title", class: "col-title" },
+  { id: "version", sortKey: "version", label: "Version", class: "col-version" },
+  { id: "play_status", sortKey: "play_status", label: "Status" },
+  { id: "state", label: "State", class: "col-state" },
+  { id: "engine", sortKey: "engine", label: "Engine", class: "col-engine" },
+  { id: "playtime_seconds", sortKey: "playtime_seconds", label: "Playtime" },
+  { id: "last_played", sortKey: "last_played", label: "Last played", class: "col-last-played" },
 ];
 
 const updateCount = computed(
@@ -373,10 +399,13 @@ const selectedIds = selection.selectedIds;
 const selecting = ref(false);
 const bulkBar = ref<InstanceType<typeof BulkActionBar> | null>(null);
 const libraryControllerScope = useTemplateRef<HTMLElement>("libraryControllerScope");
+const focusedGame = (): GameRecord | undefined => {
+  const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-game-id]");
+  return games.value.find((item) => String(item.id) === card?.dataset.gameId);
+};
 useControllerActions(libraryControllerScope, {
   play: () => {
-    const card = (document.activeElement as HTMLElement | null)?.closest<HTMLElement>("[data-game-id]");
-    const game = games.value.find(item => String(item.id) === card?.dataset.gameId);
+    const game = focusedGame();
     if (game) void toggleGame(game);
   },
   back: () => {
@@ -397,7 +426,14 @@ useControllerActions(libraryControllerScope, {
   search: () => { if (searchInput.value) { controllerFocusText(searchInput.value); searchInput.value.select(); } },
   prevTab: () => cycleControllerCollection(-1),
   nextTab: () => cycleControllerCollection(1),
-  hints: () => [{ button: "A", label: selectedIds.value.size ? "Toggle selection" : "Open" }, { button: "B", label: smartEdit.value ? "Cancel" : selectedIds.value.size ? "Clear selection" : "Back" }, { button: "X", label: "Play" }, { button: "Y", label: "Search" }, { button: "Menu", label: selectedIds.value.size ? "Bulk actions" : "Actions" }, { button: "LB/RB", label: "Collections" }],
+  hints: () => [
+    { button: "A", label: selectedIds.value.size ? "Toggle selection" : "Open" },
+    { button: "B", label: smartEdit.value ? "Cancel" : selectedIds.value.size ? "Clear selection" : "Back" },
+    { button: "X", label: focusedGameActionHint(focusedGame(), runningGameIds.value) },
+    { button: "Y", label: "Search" },
+    { button: "Menu", label: selectedIds.value.size ? "Bulk actions" : "Actions" },
+    { button: "LB/RB", label: "Collections" },
+  ],
 });
 function cycleControllerCollection(step: number) {
   const tabs = [...(collectionTabsElement.value?.querySelectorAll<HTMLButtonElement>("[data-collection-tab]") ?? [])];
@@ -535,7 +571,6 @@ const toggleThreadStateFilter = (value: ThreadStateFilter): void => {
 };
 const cardSize = ref<CardSize>(DEFAULT_LIBRARY_VIEW_STATE.cardSize);
 const cardScales = [0.75, 0.875, 1, 1.25, 1.5] as const;
-const cardSizeNames = ["Smallest", "Small", "Medium", "Large", "Largest"] as const;
 const layoutMode = ref<LayoutMode>(DEFAULT_LIBRARY_VIEW_STATE.layoutMode);
 const sortBy = ref<SortField>(DEFAULT_LIBRARY_VIEW_STATE.sortBy);
 const sortDir = ref<SortDir>(DEFAULT_LIBRARY_VIEW_STATE.sortDir);
@@ -611,6 +646,7 @@ const setSortField = (field: string) => {
 };
 
 const selectCollection = (collection: FilterCollection) => {
+  if (quickFilterLocked(collection)) return;
   paneFilterCollection.value = collection;
   if (collection === "Recently played") {
     applySortState({ sortBy: "last_played", sortDir: "desc" });
@@ -666,34 +702,19 @@ const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof Icon
   { value: "compact", label: "Compact", icon: IconColumns2Filled },
   { value: "banner", label: "Banner", icon: IconPanoramaHorizontalFilled },
 ];
-const currentLayout = computed(() => layoutOptions.find((option) => option.value === layoutMode.value) ?? layoutOptions[0]!);
 const sortOrderText = computed(() => sortOrderLabel(effectiveSort.value.sortBy, effectiveSort.value.sortDir));
 const sortSummary = computed(() => `${SORT_FIELD_LABELS[effectiveSort.value.sortBy]}, ${sortOrderText.value}`);
-const viewMenuItems = computed<MenuButtonItem[]>(() => [
-  ...layoutOptions.map((option) => ({
-    id: `layout:${option.value}`, label: option.label, icon: option.icon, group: "Layout", checked: layoutMode.value === option.value,
-  })),
-  // Version, status and engine are list columns; other layouts offer them only while they are the active sort.
-  ...SORT_MENU_FIELDS.filter((field) => layoutMode.value === "list" || !LIST_ONLY_SORT_FIELDS.has(field) || effectiveSort.value.sortBy === field).map((field) => ({
-    id: `sort:${field}`, label: SORT_FIELD_LABELS[field], group: "Sort by", checked: effectiveSort.value.sortBy === field,
-  })),
-  ...(["asc", "desc"] as const).map((dir) => ({
-    id: `dir:${dir}`, label: sortOrderLabel(effectiveSort.value.sortBy, dir), icon: dir === "asc" ? IconSortAscending : IconSortDescending, group: "Order", checked: effectiveSort.value.sortDir === dir,
-  })),
-  ...(layoutMode.value === "list" ? [] : cardSizeNames.map((name, size) => ({
-    id: `size:${size}`, label: name, group: "Card size", checked: cardSize.value === size,
-  }))),
-]);
-const chooseViewMenuItem = (id: string) => {
-  const [kind, value = ""] = id.split(":");
-  if (kind === "layout" && layoutOptions.some((option) => option.value === value)) layoutMode.value = value as LayoutMode;
-  else if (kind === "sort") setSortField(value);
-  else if (kind === "dir" && (value === "asc" || value === "desc")) applySortState({ sortBy: effectiveSort.value.sortBy, sortDir: value });
-  else if (kind === "size") {
-    const size = Number(value);
-    if (size >= 0 && size < cardSizeNames.length) cardSize.value = size as CardSize;
-  }
-};
+const ascSortOrderLabel = computed(() => sortOrderLabel(effectiveSort.value.sortBy, "asc"));
+const descSortOrderLabel = computed(() => sortOrderLabel(effectiveSort.value.sortBy, "desc"));
+// Version, status and engine are list columns; other layouts offer them only while they are the active sort.
+const viewSortOptions = computed(() =>
+  SORT_MENU_FIELDS.filter(
+    (field) =>
+      layoutMode.value === "list" ||
+      !LIST_ONLY_SORT_FIELDS.has(field) ||
+      effectiveSort.value.sortBy === field,
+  ).map((field) => ({ value: field, label: SORT_FIELD_LABELS[field] })),
+);
 const addMenuItems: MenuButtonItem[] = [
   { id: "import", label: "Import folder", icon: IconFolderPlus },
   { id: "archive", label: "Install from archive", icon: IconArchive },
@@ -703,26 +724,61 @@ const chooseAddMenuItem = (id: string) => {
   else if (id === "archive") openInstallArchive();
 };
 
+// Rules locked by the active smart collection tab (cleared while editing its rules).
+const lockedSmartRules = computed<LibraryFilterSet | null>(() =>
+  !smartEdit.value ? (activeSmartCollection.value?.rules ?? null) : null,
+);
+const quickFilterLocked = (value: FilterCollection): boolean =>
+  isQuickFilterLocked(lockedSmartRules.value, value);
+const statusPill = (status: string) =>
+  statusPillDisplay(lockedSmartRules.value, paneFilterStatuses.value, status);
+const installPill = (value: Exclude<FilterInstallState, "">) =>
+  installPillDisplay(lockedSmartRules.value, paneFilterInstallState.value, value);
+const ratingPill = (value: Exclude<FilterMinRating, "">) =>
+  ratingPillDisplay(lockedSmartRules.value, paneFilterMinRating.value, value);
+const threadStatePill = (value: ThreadStateFilter) =>
+  threadStatePillDisplay(lockedSmartRules.value, paneFilterThreadStates.value, value);
+const sourcePill = (source: string) =>
+  triStatePillDisplay(
+    lockedSmartRules.value?.filterSources ?? [],
+    lockedSmartRules.value?.filterExcludedSources ?? [],
+    paneFilterSources.value,
+    paneFilterExcludedSources.value,
+    source,
+  );
+const enginePill = (engine: string) =>
+  triStatePillDisplay(
+    lockedSmartRules.value?.filterEngines ?? [],
+    lockedSmartRules.value?.filterExcludedEngines ?? [],
+    paneFilterEngines.value,
+    paneFilterExcludedEngines.value,
+    engine,
+    engineFilterKey,
+  );
+const tagPill = (tag: string) =>
+  triStatePillDisplay(
+    lockedSmartRules.value?.filterTags ?? [],
+    lockedSmartRules.value?.filterExcludedTags ?? [],
+    paneFilterTags.value,
+    paneFilterExcludedTags.value,
+    tag,
+    tagFilterKey,
+  );
+
 // Source, engine and tag pills: a click toggles include, and the pill's
 // exclude button, Alt+click or the minus key toggles exclude. Tags are
 // case-insensitive, so every spelling of the tag leaves both lists.
 type FilterValueToggle = typeof toggleIncludedFilterValue;
-const sourceState = (source: string) =>
-  filterValueState(paneFilterSources.value, paneFilterExcludedSources.value, source);
 const setSourceFilter = (toggle: FilterValueToggle, source: string) => {
   const next = toggle(paneFilterSources.value, paneFilterExcludedSources.value, source);
   paneFilterSources.value = next.included;
   paneFilterExcludedSources.value = next.excluded;
 };
-const engineState = (engine: string) =>
-  filterValueState(paneFilterEngines.value, paneFilterExcludedEngines.value, engine, engineFilterKey);
 const setEngineFilter = (toggle: FilterValueToggle, engine: string) => {
   const next = toggle(paneFilterEngines.value, paneFilterExcludedEngines.value, engine, engineFilterKey);
   paneFilterEngines.value = next.included;
   paneFilterExcludedEngines.value = next.excluded;
 };
-const tagState = (tag: string) =>
-  filterValueState(paneFilterTags.value, paneFilterExcludedTags.value, tag, tagFilterKey);
 const setTagFilter = (toggle: FilterValueToggle, tag: string) => {
   const next = toggle(paneFilterTags.value, paneFilterExcludedTags.value, tag, tagFilterKey);
   paneFilterTags.value = next.included;
@@ -793,7 +849,11 @@ const settlePinnedTags = () => {
     list && active instanceof HTMLElement && list.contains(active)
       ? (active.closest(".filter-pill")?.querySelector<HTMLElement>("[data-tag]") ?? active).dataset.tag
       : undefined;
-  pinnedTagKeys.value = pinnedTagKeysFor(paneFilterTags.value, paneFilterExcludedTags.value);
+  pinnedTagKeys.value = pinnedTagKeysWithLocked(
+    lockedSmartRules.value,
+    paneFilterTags.value,
+    paneFilterExcludedTags.value,
+  );
   if (focusedTag === undefined) return;
   void nextTick(() => {
     const pill = [...(tagList.value?.querySelectorAll<HTMLElement>("[data-tag]") ?? [])].find(
@@ -831,7 +891,12 @@ const onTagListFocusOut = (event: FocusEvent) => {
   settlePinnedTags();
 };
 watch(
-  [paneFilterTags, paneFilterExcludedTags, () => smartEdit.value?.name ?? ""],
+  [
+    paneFilterTags,
+    paneFilterExcludedTags,
+    () => smartEdit.value?.name ?? "",
+    () => activeSmartCollection.value?.name ?? "",
+  ],
   () => {
     if (!tagListPointerInside && !tagListFocusInside) settlePinnedTags();
   },
@@ -840,6 +905,26 @@ watch(
 watch(tagSearchQuery, settlePinnedTags);
 watch(filtersPaneShown, (shown) => { if (shown) settlePinnedTags(); });
 watch(() => filterSections.value.tags, (open) => { if (open) settlePinnedTags(); });
+
+const smartRuleChips = computed<FilterChip[]>(() => {
+  const rules = lockedSmartRules.value;
+  if (!rules) return [];
+  return buildFilterChips({
+    statuses: rules.filterStatuses,
+    install: rules.filterInstallState,
+    minRating: rules.filterMinRating,
+    threadStates: rules.filterThreadStates,
+    sources: rules.filterSources,
+    engines: rules.filterEngines,
+    tags: rules.filterTags,
+    collection: rules.filterCollection,
+    excludedSources: rules.filterExcludedSources,
+    excludedEngines: rules.filterExcludedEngines,
+    excludedTags: rules.filterExcludedTags,
+    statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
+    sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
+  });
+});
 
 const activeFilterChips = computed(() => buildFilterChips({
   statuses: paneFilterStatuses.value, install: paneFilterInstallState.value, minRating: paneFilterMinRating.value, sources: paneFilterSources.value,
@@ -993,10 +1078,14 @@ const userFilterSet = computed<LibraryFilterSet>(() => ({
   filterExcludedTags: filterExcludedTags.value,
 }));
 
-const filteredGames = computed(() => {
-  let result = sortedGames.value
+const libraryGames = computed(() =>
+  sortedGames.value
     .filter((game) => !isPendingRemoval(game.id) && !isPendingUninstallRemoval(game.id))
-    .map(withPendingUninstall);
+    .map(withPendingUninstall),
+);
+
+const filteredGames = computed(() => {
+  let result = libraryGames.value;
   // In smart collection edit mode the view is scoped by the edited draft alone,
   // not the stored rules plus the draft or the user's own filters.
   if (smartEdit.value) {
@@ -1031,7 +1120,8 @@ const filteredGames = computed(() => {
   return result.filter((game) => gameMatchesFilterSet(game, filters));
 });
 
-watch(() => filteredGames.value.map((game) => game.id), (ids) => selection.prune(ids));
+// Keep selected games across search and filters; drop only games that leave the library.
+watch(() => libraryGames.value.map((game) => game.id), (ids) => selection.prune(ids));
 
 // --- Empty and no-results states ----------------------------------------------
 const activeCollectionGameCount = computed(() => {
@@ -1062,6 +1152,33 @@ const activeCollectionGameCount = computed(() => {
       (!key || (game.collections || []).some((name) => name.toLowerCase() === key)),
   ).length;
 });
+const effectiveMinRating = computed<FilterMinRating>(() =>
+  smartEdit.value
+    ? smartEdit.value.draft.filterMinRating
+    : (filterMinRating.value || lockedSmartRules.value?.filterMinRating || ""),
+);
+const showAdjustedRating = computed(
+  () => Boolean(effectiveMinRating.value) || effectiveSort.value.sortBy === "weighted_rating",
+);
+const unratedExcludedCount = computed(() => {
+  if (!effectiveMinRating.value) return 0;
+  let scoped = libraryGames.value;
+  if (!smartEdit.value && activeCollection.value && activeCollectionKind.value === "manual") {
+    const activeKey = activeCollection.value.toLowerCase();
+    scoped = scoped.filter((game) =>
+      (game.collections || []).some((name) => name.toLowerCase() === activeKey),
+    );
+  }
+  if (appliedSearch.value.trim()) {
+    scoped = scoped.filter((game) => matchesGameSearch(game, appliedSearch.value));
+  }
+  if (smartEdit.value) {
+    return countGamesWithoutRatingData(scoped, smartEdit.value.draft, null);
+  }
+  return countGamesWithoutRatingData(scoped, userFilterSet.value, lockedSmartRules.value);
+});
+const unratedExcludedNote = computed(() => formatUnratedExcludedNote(unratedExcludedCount.value));
+
 const otherFilterCount = computed(() => activeFilterCount.value - (filterCollection.value !== "All" ? 1 : 0));
 const noResults = computed(() => describeLibraryNoResults({
   collection: activeCollection.value,
@@ -1070,6 +1187,7 @@ const noResults = computed(() => describeLibraryNoResults({
   quickFilter: filterCollection.value,
   otherFilterCount: otherFilterCount.value,
   search: appliedSearch.value,
+  unratedExcludedCount: unratedExcludedCount.value,
 }));
 const noResultsSearch = computed(() => appliedSearch.value.trim());
 const noResultsIcon = computed(() => {
@@ -1143,6 +1261,51 @@ const firstRunActions: Array<{ id: string; label: string; detail: string; icon: 
   },
 ];
 
+// Sticky context bar (F13): shown once the header, tabs and toolbar scroll out of view.
+const libraryHeaderContext = useTemplateRef<HTMLElement>("libraryHeaderContext");
+const stickyBarElement = useTemplateRef<HTMLElement>("stickyBarElement");
+const stickyContextVisible = ref(false);
+const stickyBarHeight = ref(40);
+const stickyContext = computed(() =>
+  formatStickyContextSummary({
+    activeCollection: activeCollection.value,
+    activeCollectionKind: activeCollectionKind.value,
+    filteredCount: filteredGames.value.length,
+    totalCount: libraryGames.value.length,
+    activeFilterCount: activeFilterCount.value,
+  }),
+);
+const libraryScrollerStyle = computed(() => {
+  const pad = stickyScrollPaddingTop(stickyBarHeight.value, stickyContextVisible.value);
+  return pad > 0 ? { scrollPaddingTop: `${pad}px` } : undefined;
+});
+const measureStickyBarHeight = () => {
+  if (!stickyContextVisible.value || !stickyBarElement.value) return;
+  const measured = toCssPx(stickyBarElement.value.getBoundingClientRect().height);
+  if (measured > 0 && Math.abs(measured - stickyBarHeight.value) > 0.5) {
+    stickyBarHeight.value = measured;
+  }
+};
+const updateStickyContext = () => {
+  const scroller = libraryScroller.value;
+  const header = libraryHeaderContext.value;
+  if (!scroller || !header || !scroller.isConnected) {
+    stickyContextVisible.value = false;
+    return;
+  }
+  const nextVisible = shouldShowStickyContext({
+    headerBottomCssPx: toCssPx(header.getBoundingClientRect().bottom),
+    scrollerTopCssPx: toCssPx(scroller.getBoundingClientRect().top),
+    scrollTopCssPx: scroller.scrollTop,
+    hasGames: displayState.value === "list",
+    currentlyVisible: stickyContextVisible.value,
+  });
+  if (nextVisible !== stickyContextVisible.value) {
+    stickyContextVisible.value = nextVisible;
+  }
+  measureStickyBarHeight();
+};
+
 // Only the cards near the visible area are in the page (see utils/libraryWindow.ts).
 // Empty space above and below them keeps the full scroll height.
 const libraryScroller = useTemplateRef<HTMLElement>("libraryScroller");
@@ -1194,8 +1357,9 @@ const measureWindow = () => {
       pitchStale = false;
     }
   }
+  const stickyInset = layoutMode.value !== "list" && stickyContextVisible.value ? stickyBarHeight.value : 0;
   const origin = toCssPx(container.getBoundingClientRect().top - scroller.getBoundingClientRect().top) - scroller.clientTop + scroller.scrollTop;
-  windowView = { top: scroller.scrollTop - origin, height: scroller.clientHeight };
+  windowView = { top: scroller.scrollTop + stickyInset - origin, height: Math.max(0, scroller.clientHeight - stickyInset) };
   updateWindow();
 };
 const renderedGames = computed(() => {
@@ -1208,13 +1372,24 @@ const renderedGames = computed(() => {
 watch([filteredGames, layoutMode, cardSize], () => {
   pitchStale = true;
   measureWindow();
+  updateStickyContext();
 }, { flush: "post" });
 watch(shownWindow, measureWindow, { flush: "post" });
+watch([displayState, tvModeActive], () => {
+  updateStickyContext();
+}, { flush: "post" });
+watch(stickyContextVisible, () => {
+  measureStickyBarHeight();
+  measureWindow();
+}, { flush: "post" });
 let windowResize: ResizeObserver | null = null;
-watch([libraryScroller, listScroller, windowContainer], (elements) => {
+watch([libraryScroller, listScroller, windowContainer, libraryHeaderContext], (elements) => {
   windowResize?.disconnect();
   if (typeof ResizeObserver === "undefined") return;
-  windowResize ??= new ResizeObserver(() => measureWindow());
+  windowResize ??= new ResizeObserver(() => {
+    measureWindow();
+    updateStickyContext();
+  });
   for (const element of elements) if (element) windowResize.observe(element);
 }, { flush: "post" });
 onUnmounted(() => {
@@ -1257,7 +1432,12 @@ const libraryItemHint = computed(() =>
     : "Enter opens details. Ctrl+Enter selects. Shift+F10 opens actions.",
 );
 
-const selectedGames = computed(() => filteredGames.value.filter((game) => selectedIds.value.has(game.id)));
+const visibleGameIds = computed(() => new Set(filteredGames.value.map((game) => game.id)));
+const selectionSummary = computed(() =>
+  summarizeLibrarySelection(libraryGames.value, visibleGameIds.value, selectedIds.value),
+);
+const selectedGames = computed(() => selectionSummary.value.selected);
+const hiddenSelectedIds = computed(() => new Set(selectionSummary.value.hidden.map((game) => game.id)));
 const bulkBusy = ref(false);
 // Kept current by the app-wide update-status poll.
 const bulkChecking = updateCheckRunning;
@@ -1265,8 +1445,10 @@ const bulkSavesBusy = ref(false);
 const bulkWineOpen = ref(false);
 const uninstallOpen = ref(false);
 const uninstallTargets = ref<GameRecord[]>([]);
+const uninstallHiddenIds = ref<ReadonlySet<number>>(new Set());
 const moveOpen = ref(false);
 const moveTargets = ref<GameRecord[]>([]);
+const moveHiddenIds = ref<ReadonlySet<number>>(new Set());
 const gameMoves = useGameMoves();
 // The built-in player's video dialog, opened from a launch result.
 const webMediaOpen = ref(false);
@@ -1276,16 +1458,18 @@ const webMediaInfo = ref<WebMediaInfo | null>(null);
 const webMediaCode = ref("");
 const webMediaDialog = ref<InstanceType<typeof WebMediaDialog> | null>(null);
 const webMediaJobs = useWebMediaConversion();
-const openUninstall = (targets: GameRecord[]) => {
+const openUninstall = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
   const installed = targets.filter((game) => !isWishlisted(game));
   if (!installed.length) { notifyError("No selected game is installed."); return; }
   uninstallTargets.value = installed;
+  uninstallHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   uninstallOpen.value = true;
 };
-const openMove = (targets: GameRecord[]) => {
+const openMove = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
   const installed = targets.filter((game) => !isWishlisted(game));
   if (!installed.length) { notifyError("No selected game is installed."); return; }
   moveTargets.value = installed;
+  moveHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   moveOpen.value = true;
 };
 const confirmUninstall = (targets: GameRecord[], options: UninstallOptions) => scheduleUninstall(targets, options);
@@ -1346,10 +1530,18 @@ const bulkBackupSaves = async (targets: GameRecord[]) => {
 };
 const bulkAction = async (action: string, value = "") => {
   if (bulkBusy.value) return;
-  const games = [...selectedGames.value];
-  if (action === "remove") { scheduleRemoval(games); return; }
-  if (action === "uninstall") { openUninstall(games); return; }
-  if (action === "move") { openMove(games); return; }
+  const summary = selectionSummary.value;
+  const games = [...summary.selected];
+  if (action === "remove") {
+    if (summary.hiddenCount > 0) {
+      const confirmed = await confirmAction(bulkRemoveWithHiddenConfirmOptions(summary));
+      if (!confirmed) return;
+    }
+    scheduleRemoval(games);
+    return;
+  }
+  if (action === "uninstall") { openUninstall(games, hiddenSelectedIds.value); return; }
+  if (action === "move") { openMove(games, hiddenSelectedIds.value); return; }
   if (action === "backup-saves") { await bulkBackupSaves(games); return; }
   if (action === "launch-mode") {
     const running = runningGameIds.value;
@@ -1530,6 +1722,20 @@ const ensurePresetsLoadedForSave = async (): Promise<boolean> => {
   return true;
 };
 
+const applyUserFilterSet = (set: LibraryFilterSet) => {
+  filterCollection.value = set.filterCollection;
+  filterStatuses.value = [...set.filterStatuses];
+  filterInstallState.value = set.filterInstallState;
+  filterMinRating.value = set.filterMinRating;
+  filterThreadStates.value = [...set.filterThreadStates];
+  filterSources.value = [...set.filterSources];
+  filterEngines.value = [...set.filterEngines];
+  filterTags.value = [...set.filterTags];
+  filterExcludedSources.value = [...set.filterExcludedSources];
+  filterExcludedEngines.value = [...set.filterExcludedEngines];
+  filterExcludedTags.value = [...set.filterExcludedTags];
+};
+
 const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<string> => {
   const name = rawName.trim();
   const nameError = validateNewSmartCollectionName(name, { allowReplaceSmart: true });
@@ -1551,6 +1757,13 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
   ) {
     return "__cancelled__";
   }
+  const previousFilters = cloneFilterSet(userFilterSet.value);
+  const previousSort: SortState = { sortBy: sortBy.value, sortDir: sortDir.value };
+  const previousCollection = activeCollection.value;
+  const previousCollectionKind = activeCollectionKind.value;
+  const previousTabSort = tabSort.value ? { ...tabSort.value } : null;
+  const replacedPreset = existing ? { ...existing } : null;
+
   const preset: LibraryFilterPreset = {
     name,
     filterCollection: filterCollection.value,
@@ -1575,6 +1788,35 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
     return result.error || "Could not save the smart collection.";
   }
   savedPresets.value = next;
+  applyUserFilterSet(emptyFilterSet());
+  activeCollection.value = preset.name;
+  activeCollectionKind.value = "smart";
+  applyTabSortForSmart(preset.name);
+  void scrollSelectedCollectionTabIntoView();
+  notifyUndo(`Saved “${preset.name}”`, async () => {
+    const targetKey = preset.name.toLowerCase();
+    const restored = replacedPreset
+      ? savedPresets.value.map((entry) =>
+          entry.name.toLowerCase() === targetKey ? replacedPreset : entry,
+        )
+      : savedPresets.value.filter(
+          (entry) => entry.name.toLowerCase() !== targetKey,
+        );
+    const undoResult = await api.saveLibraryFilterPresets(restored);
+    if (!undoResult.success) {
+      notifyError(undoResult.error || "Could not undo saving the smart collection.");
+      return;
+    }
+    savedPresets.value = restored;
+    if (smartEdit.value?.name.toLowerCase() === targetKey) endSmartEdit();
+    activeCollection.value = previousCollection;
+    activeCollectionKind.value = previousCollectionKind;
+    tabSort.value = previousTabSort ? { ...previousTabSort } : null;
+    applyUserFilterSet(previousFilters);
+    sortBy.value = previousSort.sortBy;
+    sortDir.value = previousSort.sortDir;
+    void scrollSelectedCollectionTabIntoView();
+  });
   return "";
 };
 
@@ -1612,6 +1854,11 @@ const closeCreateCollectionMenu = (restoreFocus = true) => {
 const toggleCreateCollectionMenu = (event: MouseEvent) => {
   if (createCollectionMenu.value) closeCreateCollectionMenu();
   else void openCreateCollectionMenu(event);
+};
+
+const openManageCollections = () => {
+  closeCreateCollectionMenu(false);
+  void router.push("/settings#collections");
 };
 
 const startInlineCollectionCreate = async (kind: CollectionTabKind = "manual") => {
@@ -1692,8 +1939,10 @@ const openCollectionTabMenu = async (
     (event.currentTarget as HTMLElement) ||
     null;
   const rect = collectionTabMenuTrigger?.getBoundingClientRect?.();
-  const rawX = event instanceof MouseEvent && event.clientX ? event.clientX : rect ? rect.left : 8;
-  const rawY = event instanceof MouseEvent && event.clientY ? event.clientY : rect ? rect.bottom : 8;
+  const isContextClick =
+    event instanceof MouseEvent && event.type === "contextmenu" && (event.clientX !== 0 || event.clientY !== 0);
+  const rawX = isContextClick ? event.clientX : rect ? rect.left : 8;
+  const rawY = isContextClick ? event.clientY : rect ? rect.bottom + 4 : 8;
   collectionTabMenu.value = { name, kind, x: Math.max(8, rawX), y: Math.max(8, rawY) };
   await nextTick();
   // The menu is 15rem wide: clamp against its measured size so actions
@@ -1719,6 +1968,18 @@ const closeCollectionTabMenu = (restoreFocus = true) => {
   if (!collectionTabMenu.value) return;
   collectionTabMenu.value = null;
   if (restoreFocus) collectionTabMenuTrigger?.focus();
+};
+
+const toggleCollectionTabMenu = (
+  name: string,
+  kind: CollectionTabKind,
+  event: MouseEvent,
+) => {
+  if (collectionTabMenu.value?.name === name && collectionTabMenu.value.kind === kind) {
+    closeCollectionTabMenu(true);
+    return;
+  }
+  void openCollectionTabMenu(name, kind, event);
 };
 
 const startCollectionRename = async (name: string, kind: CollectionTabKind = "manual") => {
@@ -1875,6 +2136,7 @@ const saveSmartCollectionEdit = async (): Promise<boolean> => {
   savedPresets.value = next;
   tabSort.value = savedSort;
   endSmartEdit();
+  notify(`Saved “${updated.name}”`, "success");
   return true;
 };
 
@@ -1913,6 +2175,9 @@ const saveSmartCollectionEditAsNew = async () => {
     smartEditError.value = result.error || "Could not save the smart collection.";
     return;
   }
+  const previousCollection = activeCollection.value;
+  const previousCollectionKind = activeCollectionKind.value;
+  const previousTabSort = tabSort.value ? { ...tabSort.value } : null;
   const createdSort = { ...smartEdit.value.sort };
   savedPresets.value = next;
   endSmartEdit();
@@ -1920,6 +2185,23 @@ const saveSmartCollectionEditAsNew = async () => {
   activeCollectionKind.value = "smart";
   tabSort.value = createdSort;
   void scrollSelectedCollectionTabIntoView();
+  notifyUndo(`Saved “${created.name}”`, async () => {
+    const targetKey = created.name.toLowerCase();
+    const restored = savedPresets.value.filter(
+      (entry) => entry.name.toLowerCase() !== targetKey,
+    );
+    const undoResult = await api.saveLibraryFilterPresets(restored);
+    if (!undoResult.success) {
+      notifyError(undoResult.error || "Could not undo saving the smart collection.");
+      return;
+    }
+    savedPresets.value = restored;
+    if (smartEdit.value?.name.toLowerCase() === targetKey) endSmartEdit();
+    activeCollection.value = previousCollection;
+    activeCollectionKind.value = previousCollectionKind;
+    tabSort.value = previousTabSort ? { ...previousTabSort } : null;
+    void scrollSelectedCollectionTabIntoView();
+  });
 };
 
 const confirmLeaveSmartEdit = async (): Promise<boolean> => {
@@ -1997,7 +2279,28 @@ const handleCollectionTabsKeyboard = (event: KeyboardEvent) => {
   ];
   if (!tabs.length) return;
   event.preventDefault();
-  const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
+  const activeEl = document.activeElement as HTMLButtonElement | null;
+  if (activeEl?.hasAttribute("data-collection-tab-more")) {
+    const activeIdx = Math.max(0, tabs.findIndex((t) => t.getAttribute("aria-selected") === "true"));
+    if (event.key === "ArrowLeft") {
+      tabs[activeIdx]?.focus();
+      return;
+    }
+    const targetIdx =
+      event.key === "Home"
+        ? 0
+        : event.key === "End"
+          ? tabs.length - 1
+          : (activeIdx + 1) % tabs.length;
+    const tab = tabs[targetIdx];
+    tab?.focus();
+    if (tab) {
+      const kind: CollectionTabKind = tab.dataset.collectionKind === "smart" ? "smart" : "manual";
+      void selectCollectionTab(tab.dataset.collection ?? "", kind);
+    }
+    return;
+  }
+  const index = tabs.indexOf(activeEl as HTMLButtonElement);
   let next: number;
   if (event.key === "ArrowLeft") next = index === -1 ? 0 : (index - 1 + tabs.length) % tabs.length;
   else if (event.key === "ArrowRight") next = index === -1 ? 0 : (index + 1) % tabs.length;
@@ -2087,7 +2390,11 @@ const saveFilterPreset = async () => {
   newPresetName.value = "";
   presetError.value = "";
   savePresetOpen.value = false;
-  void nextTick(() => savePresetButton.value?.focus());
+  void nextTick(() => {
+    if (document.activeElement === document.body) {
+      collectionTabsElement.value?.querySelector<HTMLElement>('[aria-selected="true"]')?.focus();
+    }
+  });
 };
 
 const openSavePreset = async () => {
@@ -2185,6 +2492,8 @@ const loadLibrarySettings = async () => {
     // A slow older read must not overwrite collections or presets that a
     // newer sync/import refresh already applied.
     if (request !== settingsRequest) return;
+    lcEnabled.value = !!settings.lc_enabled;
+    lcPlus.value = !!settings.lc_plus;
     customStatuses.value = settings.custom_play_statuses || [];
     customStatusesLoaded.value = true;
     const hadPresets = presetsLoaded.value;
@@ -2288,11 +2597,32 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
   }
 };
 
+const launchGuard = createLaunchGuard();
+const stoppingGameIds = new Set<number>();
+let previousRunningIds = new Set<number>();
+watch(
+  () => [...runningGameIds.value],
+  (nextIds) => {
+    const nextSet = new Set(nextIds);
+    for (const id of previousRunningIds) {
+      if (!nextSet.has(id)) launchGuard.clear(id);
+    }
+    previousRunningIds = nextSet;
+    refreshControllerHints();
+  },
+);
+watch(
+  () => [selectedIds.value.size, Boolean(smartEdit.value)],
+  () => refreshControllerHints(),
+);
+
 const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
   if (isWishlisted(game)) {
     openDetail(game);
     return;
   }
+  if (launchGuard.isGuarded(game.id)) return;
+  launchGuard.recordLaunch(game.id);
   closeLaunchTargetMenus();
   try {
     const result = await api.launchGame(
@@ -2308,6 +2638,7 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       game.display_server,
     );
     if (result && !result.success) {
+      launchGuard.clear(game.id);
       if (result.code === WEB_MEDIA_UNSUPPORTED || result.code === WEB_MEDIA_CONVERTING) {
         openWebMediaDialog(game, exePath, result);
         return;
@@ -2328,8 +2659,12 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       if (result.notice) notify(launchNoticeMessage(result.notice), "info", "Game launched");
       // Reconcile with the registry: HTML is untracked and short commands may already have exited.
       await loadRunningGames();
+      if (!runningGameIds.value.has(game.id)) launchGuard.clear(game.id);
+    } else {
+      launchGuard.clear(game.id);
     }
   } catch (e) {
+    launchGuard.clear(game.id);
     console.error("Launch failed", e);
   }
 };
@@ -2395,17 +2730,33 @@ const webMediaPlayAnyway = async () => {
 };
 
 const stopGame = async (gameId: number) => {
+  if (launchGuard.isGuarded(gameId) || stoppingGameIds.has(gameId)) return;
+  const game =
+    games.value.find((entry) => entry.id === gameId) ||
+    (selectedGame.value?.id === gameId ? selectedGame.value : null);
+  stoppingGameIds.add(gameId);
   try {
+    const confirmed = await confirmAction(stopGameConfirmOptions(game?.title));
+    if (!confirmed || !runningGameIds.value.has(gameId)) return;
     const result = await api.stopGame(gameId);
     if (result.success === false) notifyError(result.error || "Could not stop game");
+    else launchGuard.clear(gameId);
   } catch (error) {
     notifyError(String(error));
+  } finally {
+    stoppingGameIds.delete(gameId);
   }
 };
 
-const toggleGame = (game: GameRecord) => isWishlisted(game)
-  ? openDetail(game)
-  : runningGameIds.value.has(game.id) ? stopGame(game.id) : launchGameFast(game);
+const toggleGame = async (game: GameRecord): Promise<void> => {
+  if (isWishlisted(game)) {
+    openDetail(game);
+    return;
+  }
+  if (launchGuard.isGuarded(game.id)) return;
+  if (runningGameIds.value.has(game.id)) await stopGame(game.id);
+  else await launchGameFast(game);
+};
 
 const launchSelectedTarget = async (
   game: GameRecord,
@@ -2545,6 +2896,52 @@ const handleAddGame = async (gameData: AddGamePayload) => {
   }
 };
 
+const canDownloadGameUpdate = (game: GameRecord): boolean =>
+  downloadSites(game, { lc_enabled: lcEnabled.value, lc_plus: lcPlus.value }).length > 0;
+
+const downloadStatusForGame = (gameId: number): string =>
+  gameDownloadStatus(updateDownloads.jobFor(gameId));
+
+const isDownloadRunningForGame = (gameId: number): boolean =>
+  updateDownloads.jobFor(gameId)?.state === "running";
+
+const isDownloadReadyForGame = (gameId: number): boolean => {
+  const job = updateDownloads.jobFor(gameId);
+  return !!job && job.state === "ready" && !awaitsSeedAnswer(job);
+};
+
+const contextUpdateAction = computed(() => {
+  const game = contextMenu.value?.game;
+  if (!game || !hasAvailableUpdate(game)) return null;
+  return resolveLibraryUpdateAction({
+    version: game.latest_version,
+    canDownload: canDownloadGameUpdate(game),
+    running: runningGameIds.value.has(game.id),
+    downloadJob: updateDownloads.jobFor(game.id),
+  });
+});
+
+const startGameUpdate = (game: GameRecord) => {
+  const job = updateDownloads.jobFor(game.id);
+  const action = resolveLibraryUpdateAction({
+    version: game.latest_version,
+    canDownload: canDownloadGameUpdate(game),
+    running: runningGameIds.value.has(game.id),
+    downloadJob: job,
+  });
+  if (action.intent === "download") {
+    updateDownloads.open(game);
+  } else if (action.intent === "install-file") {
+    openInstallArchive({ gameId: game.id });
+  } else if (action.intent === "install-ready" && job) {
+    void updateDownloads.install(job);
+  } else if (action.intent === "open-downloads") {
+    void router.push("/downloads");
+  } else if (action.intent === "blocked-running") {
+    notifyError(action.blockedMessage);
+  }
+};
+
 const checkUpdate = async (game: GameRecord) => {
   if (updatingId.value !== null) return;
   const feedback = await runSingleGameUpdateCheck(game);
@@ -2656,6 +3053,7 @@ const runContextAction = async (
     | "play"
     | "folder"
     | "thread"
+    | "download-update"
     | "check"
     | "mark-updated"
     | "skip-version"
@@ -2669,6 +3067,7 @@ const runContextAction = async (
   closeContextMenu();
   try {
     if (action === "play") return await toggleGame(game);
+    if (action === "download-update") { startGameUpdate(game); return; }
     if (action === "check") return await checkUpdate(game);
     if (action === "mark-updated") return await markAsUpdated(game);
     if (action === "skip-version") return await toggleSkippedVersion(game);
@@ -2697,6 +3096,7 @@ const handleDocumentClick = () => {
   closeContextMenu(false);
 };
 const handleLibraryScroll = (event: Event) => {
+  if (event.target === libraryScroller.value) updateStickyContext();
   if (event.target === windowScroller()) measureWindow();
   if (!contextMenuElement.value?.contains(event.target as Node))
     closeContextMenu(false);
@@ -2977,6 +3377,17 @@ onUnmounted(() => {
             <IconX class="w-5 h-5" aria-hidden="true" />
           </button>
         </div>
+        <div
+          v-if="activeSmartCollection && !smartEdit"
+          class="filters-smart-banner mx-4 mt-4"
+          role="region"
+          :aria-label="`Locked rules for ${activeSmartCollection.name}`"
+        >
+          <div class="filters-smart-banner-text">
+            <IconLock class="w-3.5 h-3.5 shrink-0 mt-0.5" aria-hidden="true" />
+            <span>Rules from <strong>{{ activeSmartCollection.name }}</strong> are locked. Use Edit rules above the games to change them.</span>
+          </div>
+        </div>
         <div class="px-4 pb-2 pt-4">
           <div class="filter-section-head">
             <button
@@ -2995,21 +3406,32 @@ onUnmounted(() => {
               v-for="collection in collections"
               :key="collection.value"
               @click="selectCollection(collection.value)"
-              :aria-pressed="paneFilterCollection === collection.value"
+              :aria-pressed="paneFilterCollection === collection.value || quickFilterLocked(collection.value)"
+              :aria-disabled="quickFilterLocked(collection.value) ? 'true' : undefined"
+              :title="quickFilterLocked(collection.value) ? 'Locked by this smart collection. Choose Edit rules to change it.' : undefined"
               class="w-full min-h-11 flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ui-hover-surface"
+              :class="{ 'quick-filter-locked': quickFilterLocked(collection.value) }"
               :style="
-                paneFilterCollection === collection.value
+                paneFilterCollection === collection.value || quickFilterLocked(collection.value)
                   ? 'background: var(--bg-raised); color: var(--text-primary)'
                   : 'color: var(--text-secondary)'
               "
             >
-              <component :is="collection.icon" class="w-4 h-4 shrink-0" />
+              <component :is="collection.icon" class="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>{{ collection.label }}</span>
+              <span v-if="quickFilterLocked(collection.value)" class="sr-only">, locked by smart collection</span>
               <span
                 v-if="collection.value === 'Updates available'"
                 class="collection-count ml-auto"
                 >{{ updateCount }}</span
               >
+              <IconLock
+                v-if="quickFilterLocked(collection.value)"
+                class="w-3.5 h-3.5 shrink-0"
+                :class="collection.value === 'Updates available' ? '' : 'ml-auto'"
+                style="color: var(--text-secondary)"
+                aria-hidden="true"
+              />
             </button>
           </div>
         </div>
@@ -3052,7 +3474,8 @@ onUnmounted(() => {
               v-for="s in allStatuses"
               :key="s.value"
               :label="s.label"
-              :state="statusFilterActive(s.value) ? 'include' : 'neutral'"
+              :state="statusPill(s.value).state"
+              :locked="statusPill(s.value).locked"
               @activate="toggleStatusFilterValue(s.value)"
             >
               <template #icon>
@@ -3087,7 +3510,8 @@ onUnmounted(() => {
               v-for="option in installStateOptions"
               :key="option.value"
               :label="option.label"
-              :state="paneFilterInstallState === option.value ? 'include' : 'neutral'"
+              :state="installPill(option.value).state"
+              :locked="installPill(option.value).locked"
               @activate="toggleInstallState(option.value)"
             />
           </div>
@@ -3103,25 +3527,30 @@ onUnmounted(() => {
               @click="toggleFilterSection('rating')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-rating-label">Weighted rating</span>
+              <span id="library-filter-rating-label">F95 rating</span>
             </button>
-            <span class="filter-rule" title="Shows games with at least this weighted F95 rating. Click the picked value again to show all games">one of</span>
+            <span class="filter-rule" title="Shows games with an adjusted F95 rating of at least this value. Click the picked value again to show all games">one of</span>
           </div>
-          <div
-            v-show="filterSections.rating"
-            id="library-filter-rating"
-            role="group"
-            aria-labelledby="library-filter-rating-label"
-            class="filter-pill-list mt-3"
-          >
-            <FilterPill
-              v-for="option in ratingOptions"
-              :key="option.value"
-              :label="option.label"
-              :title="`Weighted F95 rating of ${option.value} or higher`"
-              :state="paneFilterMinRating === option.value ? 'include' : 'neutral'"
-              @activate="toggleMinRating(option.value)"
-            />
+          <div v-show="filterSections.rating" id="library-filter-rating" class="mt-2">
+            <p id="library-filter-rating-note" class="filter-section-note mb-2.5">
+              Adjusted for review count
+            </p>
+            <div
+              role="group"
+              aria-labelledby="library-filter-rating-label"
+              aria-describedby="library-filter-rating-note"
+              class="filter-pill-list"
+            >
+              <FilterPill
+                v-for="option in ratingOptions"
+                :key="option.value"
+                :label="option.label"
+                :title="`Adjusted F95 rating of ${option.value} or higher`"
+                :state="ratingPill(option.value).state"
+                :locked="ratingPill(option.value).locked"
+                @activate="toggleMinRating(option.value)"
+              />
+            </div>
           </div>
         </div>
 
@@ -3160,7 +3589,8 @@ onUnmounted(() => {
               v-for="option in threadStateOptions"
               :key="option.value"
               :label="option.label"
-              :state="paneFilterThreadStates.includes(option.value) ? 'include' : 'neutral'"
+              :state="threadStatePill(option.value).state"
+              :locked="threadStatePill(option.value).locked"
               @activate="toggleThreadStateFilter(option.value)"
             >
               <template #icon>
@@ -3205,7 +3635,8 @@ onUnmounted(() => {
               v-for="source in LIBRARY_SOURCES"
               :key="source.key"
               :label="source.label"
-              :state="sourceState(source.key)"
+              :state="sourcePill(source.key).state"
+              :locked="sourcePill(source.key).locked"
               excludable
               @activate="setSourceFilter(toggleIncludedFilterValue, source.key)"
               @exclude="setSourceFilter(toggleExcludedFilterValue, source.key)"
@@ -3248,7 +3679,8 @@ onUnmounted(() => {
               v-for="engine in uniqueEngines"
               :key="engine"
               :label="engine"
-              :state="engineState(engine)"
+              :state="enginePill(engine).state"
+              :locked="enginePill(engine).locked"
               excludable
               @activate="setEngineFilter(toggleIncludedFilterValue, engine)"
               @exclude="setEngineFilter(toggleExcludedFilterValue, engine)"
@@ -3292,7 +3724,7 @@ onUnmounted(() => {
               v-model="tagSearchQuery"
               type="search"
               aria-label="Search tags"
-              placeholder="Search tags..."
+              placeholder="Search tags…"
               class="library-search-input w-full rounded-lg px-3 py-2 text-xs mb-3"
             />
             <div
@@ -3319,7 +3751,8 @@ onUnmounted(() => {
                   :label="option.label"
                   :count="option.count"
                   :color="colorForTag(option.label)"
-                  :state="tagState(option.label)"
+                  :state="tagPill(option.label).state"
+                  :locked="tagPill(option.label).locked"
                   excludable
                   class="tag-pill"
                   @activate="setTagFilter(toggleIncludedFilterValue, option.label)"
@@ -3336,7 +3769,8 @@ onUnmounted(() => {
                   :label="option.label"
                   :count="option.count"
                   :color="colorForTag(option.label)"
-                  :state="tagState(option.label)"
+                  :state="tagPill(option.label).state"
+                  :locked="tagPill(option.label).locked"
                   excludable
                   class="tag-pill"
                   @activate="setTagFilter(toggleIncludedFilterValue, option.label)"
@@ -3359,8 +3793,43 @@ onUnmounted(() => {
     </aside>
 
     <!-- Main Content Area -->
-    <div ref="libraryScroller" class="library-scroller flex-1 min-w-0 p-5 overflow-y-auto flex flex-col relative">
-      <header class="library-header mb-4 shrink-0">
+    <div
+      ref="libraryScroller"
+      class="library-scroller flex-1 min-w-0 overflow-y-auto flex flex-col relative"
+      :class="{ 'is-tv-mode': tvModeActive }"
+      :style="libraryScrollerStyle"
+    >
+      <!-- Compact sticky context bar: appears once the header, tabs and toolbar scroll out of view.
+           Zero flow height prevents scroll jump; aria-hidden keeps it out of focus and screen readers. -->
+      <div class="library-sticky-anchor shrink-0" aria-hidden="true">
+        <div
+          v-if="stickyContextVisible"
+          ref="stickyBarElement"
+          class="library-sticky-bar"
+          data-testid="library-sticky-context"
+        >
+          <div class="library-sticky-left">
+            <IconSparkles
+              v-if="stickyContext.isSmart"
+              class="w-3.5 h-3.5 shrink-0 collection-smart-mark"
+              aria-hidden="true"
+            />
+            <span class="library-sticky-tab">{{ stickyContext.tabLabel }}</span>
+            <span
+              v-if="stickyContext.filterBadgeText"
+              class="library-sticky-filter-badge"
+              data-testid="library-sticky-filter-badge"
+            >
+              <IconFilterFilled class="w-3.5 h-3.5 shrink-0 library-sticky-filter-icon" aria-hidden="true" />
+              <span>{{ stickyContext.filterBadgeText }}</span>
+            </span>
+          </div>
+          <span class="library-sticky-count" data-testid="library-sticky-count">{{ stickyContext.countText }}</span>
+        </div>
+      </div>
+
+      <div ref="libraryHeaderContext" class="library-header-context shrink-0">
+      <header class="library-header mb-4">
         <div class="library-header-row">
           <h2
             class="ui-page-heading text-3xl font-bold tracking-tight shrink-0"
@@ -3394,7 +3863,7 @@ onUnmounted(() => {
       </header>
 
       <!-- Collection tabs -->
-      <div class="mb-3 shrink-0">
+      <div class="library-tabs-row mb-3">
         <div
           ref="collectionTabsElement"
           class="flex items-center gap-1.5 overflow-x-auto collections-tab-strip"
@@ -3441,24 +3910,43 @@ onUnmounted(() => {
                 <IconX class="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
-            <button
+            <div
               v-else
-              data-collection-tab=""
-              data-collection-kind="manual"
-              :data-collection="name"
-              role="tab"
-              :aria-selected="activeCollectionKind === 'manual' && activeCollection === name"
-              class="collection-tab shrink-0"
-              :title="`${name} — Shift+F10 to rename or delete`"
-              aria-haspopup="menu"
-              @click="selectCollectionTab(name, 'manual')"
-              @contextmenu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
-              @keydown.shift.f10.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
-              @keydown.context-menu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+              class="collection-tab-group"
+              :class="{ 'collection-tab-group--active': activeCollectionKind === 'manual' && activeCollection === name }"
+              role="presentation"
             >
-              <span class="truncate max-w-40">{{ name }}</span>
-              <span class="collection-count">{{ collectionCount(name) }}</span>
-            </button>
+              <button
+                data-collection-tab=""
+                data-collection-kind="manual"
+                :data-collection="name"
+                role="tab"
+                :aria-selected="activeCollectionKind === 'manual' && activeCollection === name"
+                class="collection-tab shrink-0"
+                :title="`${name} — Shift+F10 to rename or delete`"
+                aria-haspopup="menu"
+                @click="selectCollectionTab(name, 'manual')"
+                @contextmenu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+                @keydown.shift.f10.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+                @keydown.context-menu.prevent.stop="openCollectionTabMenu(name, 'manual', $event)"
+              >
+                <span class="truncate max-w-40">{{ name }}</span>
+                <span class="collection-count">{{ collectionCount(name) }}</span>
+              </button>
+              <button
+                v-if="activeCollectionKind === 'manual' && activeCollection === name"
+                type="button"
+                data-collection-tab-more=""
+                class="collection-tab-more shrink-0"
+                :aria-label="`Collection actions for ${name}`"
+                :title="`Collection actions for ${name}`"
+                aria-haspopup="menu"
+                :aria-expanded="collectionTabMenu?.kind === 'manual' && collectionTabMenu.name === name"
+                @click.stop="toggleCollectionTabMenu(name, 'manual', $event)"
+              >
+                <IconDots class="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </template>
           <span
             v-if="userCollections.length && smartCollections.length"
@@ -3492,25 +3980,44 @@ onUnmounted(() => {
                 <IconX class="w-4 h-4" aria-hidden="true" />
               </button>
             </form>
-            <button
+            <div
               v-else
-              data-collection-tab=""
-              data-collection-kind="smart"
-              :data-collection="smart.name"
-              role="tab"
-              :aria-selected="activeCollectionKind === 'smart' && activeCollection === smart.name"
-              class="collection-tab collection-tab-smart shrink-0"
-              :title="`${smart.name} (smart collection) — Shift+F10 to edit, rename or delete`"
-              aria-haspopup="menu"
-              @click="selectCollectionTab(smart.name, 'smart')"
-              @contextmenu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
-              @keydown.shift.f10.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
-              @keydown.context-menu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+              class="collection-tab-group"
+              :class="{ 'collection-tab-group--active': activeCollectionKind === 'smart' && activeCollection === smart.name }"
+              role="presentation"
             >
-              <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
-              <span class="truncate max-w-40">{{ smart.name }}</span>
-              <span class="collection-count">{{ smartCount(smart.name) }}</span>
-            </button>
+              <button
+                data-collection-tab=""
+                data-collection-kind="smart"
+                :data-collection="smart.name"
+                role="tab"
+                :aria-selected="activeCollectionKind === 'smart' && activeCollection === smart.name"
+                class="collection-tab collection-tab-smart shrink-0"
+                :title="`${smart.name} (smart collection) — Shift+F10 to edit, rename or delete`"
+                aria-haspopup="menu"
+                @click="selectCollectionTab(smart.name, 'smart')"
+                @contextmenu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+                @keydown.shift.f10.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+                @keydown.context-menu.prevent.stop="openCollectionTabMenu(smart.name, 'smart', $event)"
+              >
+                <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
+                <span class="truncate max-w-40">{{ smart.name }}</span>
+                <span class="collection-count">{{ smartCount(smart.name) }}</span>
+              </button>
+              <button
+                v-if="activeCollectionKind === 'smart' && activeCollection === smart.name"
+                type="button"
+                data-collection-tab-more=""
+                class="collection-tab-more shrink-0"
+                :aria-label="`Collection actions for ${smart.name}`"
+                :title="`Collection actions for ${smart.name}`"
+                aria-haspopup="menu"
+                :aria-expanded="collectionTabMenu?.kind === 'smart' && collectionTabMenu.name === smart.name"
+                @click.stop="toggleCollectionTabMenu(smart.name, 'smart', $event)"
+              >
+                <IconDots class="w-4 h-4" aria-hidden="true" />
+              </button>
+            </div>
           </template>
           <form
             v-if="showNewCollectionInline"
@@ -3570,7 +4077,7 @@ onUnmounted(() => {
       </div>
 
       <!-- Search, Filters, Select and the View menu share one row; narrow columns put search on its own row. -->
-      <div class="library-toolbar mb-4 shrink-0">
+      <div class="library-toolbar mb-4">
         <div class="library-toolbar-search relative">
           <IconZoom
             class="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4"
@@ -3581,7 +4088,7 @@ onUnmounted(() => {
             v-model="searchQuery"
             type="text"
             aria-label="Search games"
-            placeholder="Search titles, aliases, developer, tags or engine..."
+            placeholder="Search titles, aliases, developer, tags or engine…"
             class="library-search-input w-full rounded-lg pl-10 pr-10 py-2 text-sm focus:outline-none"
           />
           <!-- Named after the field, so it differs from the no-results "Clear search" button. -->
@@ -3629,21 +4136,22 @@ onUnmounted(() => {
           </button>
 
           <!-- Layout, sort, order and card size. The list column headers change the same sort. -->
-          <MenuButton
-            radio
-            :columns="2"
+          <LibraryViewMenu
             class="library-view-menu"
-            align="end"
-            :items="viewMenuItems"
-            menu-label="View options"
-            :button-label="`View: ${currentLayout.label}, sorted by ${sortSummary}`"
-            :button-title="`View options. ${currentLayout.label} layout, sorted by ${sortSummary}`"
-            @select="chooseViewMenuItem"
-          >
-            <component :is="currentLayout.icon" class="ui-action-icon" aria-hidden="true" />
-            <span class="library-toolbar-label">View</span>
-            <span class="library-view-sort">{{ sortSummary }}</span>
-          </MenuButton>
+            :layout-mode="layoutMode"
+            :layout-options="layoutOptions"
+            :card-size="cardSize"
+            :sort-by="effectiveSort.sortBy"
+            :sort-dir="effectiveSort.sortDir"
+            :sort-options="viewSortOptions"
+            :asc-label="ascSortOrderLabel"
+            :desc-label="descSortOrderLabel"
+            :sort-summary="sortSummary"
+            @select-layout="layoutMode = $event"
+            @select-card-size="cardSize = $event"
+            @select-sort="setSortField($event)"
+            @select-dir="applySortState({ sortBy: effectiveSort.sortBy, sortDir: $event })"
+          />
 
           <span
             v-if="filteredGames.length !== games.length"
@@ -3651,6 +4159,7 @@ onUnmounted(() => {
             >{{ filteredGames.length }} of {{ games.length }}</span
           >
         </div>
+      </div>
       </div>
 
       <!-- Smart collection edit mode bar -->
@@ -3744,6 +4253,36 @@ onUnmounted(() => {
       </div>
 
       <div
+        v-if="activeSmartCollection && !smartEdit"
+        class="smart-rules-row flex flex-wrap items-center gap-2 pb-3 shrink-0"
+        role="region"
+        :aria-label="`Rules for ${activeSmartCollection.name}`"
+      >
+        <span class="smart-rules-lead">
+          <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
+          <span>Rules</span>
+        </span>
+        <span
+          v-for="chip in smartRuleChips"
+          :key="`smart:${chip.key}`"
+          class="filter-chip filter-chip--locked px-3 py-1 rounded-full text-xs"
+          :class="{ 'filter-chip--excluded': chip.excluded }"
+          title="Rule from this smart collection. Choose Edit rules to change it."
+        >
+          <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <IconLock v-else class="w-3 h-3 shrink-0" aria-hidden="true" />
+          <span>{{ chip.label }}</span>
+        </span>
+        <button
+          type="button"
+          class="smart-rules-edit-btn ui-action-btn"
+          @click="startSmartCollectionEdit(activeSmartCollection.name)"
+        >
+          Edit rules
+        </button>
+      </div>
+
+      <div
         v-if="activeFilterChips.length"
         class="flex flex-wrap items-center gap-2 pb-3"
         role="group"
@@ -3765,7 +4304,7 @@ onUnmounted(() => {
           <button
             v-if="!savePresetOpen"
             ref="savePresetButton"
-            class="ui-action-btn px-3 py-1 text-xs"
+            class="filter-preset-btn ui-action-btn px-3 py-1 text-xs"
             style="color: var(--text-secondary)"
             title="Save the current filters and sort as a smart collection"
             @click="openSavePreset"
@@ -3789,7 +4328,7 @@ onUnmounted(() => {
             />
             <button
               type="submit"
-              class="ui-action-btn px-2 py-1 rounded-lg text-xs font-semibold border active:scale-95 active:bg-[var(--bg-overlay)]"
+              class="filter-preset-btn ui-action-btn px-2 py-1 rounded-lg text-xs font-semibold border active:scale-95 active:bg-[var(--bg-overlay)]"
               style="color: var(--text-secondary); border-color: var(--border)"
               title="Save the current filters and sort as a smart collection"
             >Save</button>
@@ -3798,6 +4337,14 @@ onUnmounted(() => {
         </template>
         <button v-if="!smartEdit" class="filter-clear filter-clear--all ui-action-btn" @click="clearFilters">Clear all</button>
       </div>
+
+      <p
+        v-if="displayState === 'list' && unratedExcludedNote"
+        class="rating-excluded-note pb-3 shrink-0"
+        role="status"
+      >
+        {{ unratedExcludedNote }}
+      </p>
 
       <!-- Keyboard help for the focused card or row (their aria-describedby). -->
       <p id="library-item-hint" class="sr-only">{{ libraryItemHint }}</p>
@@ -3872,18 +4419,9 @@ onUnmounted(() => {
         <div class="library-no-results-actions">
           <template v-if="noResults.kind === 'smart-collection-empty'">
             <button
-              v-if="!smartEdit"
               type="button"
               class="library-no-results-btn ui-action-btn"
               data-controller-primary
-              @click="startSmartCollectionEdit(activeCollection)"
-            >
-              <IconSparkles class="ui-action-icon" aria-hidden="true" />
-              Edit rules
-            </button>
-            <button
-              type="button"
-              class="library-no-results-btn ui-action-btn"
               @click="selectCollectionTab('', 'manual')"
             >
               Show all games
@@ -3949,26 +4487,30 @@ onUnmounted(() => {
             <tr aria-rowindex="1">
               <th
                 v-for="column in tableColumns"
-                :key="column.key"
+                :key="column.id"
                 :class="column.class"
                 scope="col"
                 :aria-sort="
-                  effectiveSort.sortBy === column.key
-                    ? effectiveSort.sortDir === 'asc'
-                      ? 'ascending'
-                      : 'descending'
-                    : 'none'
+                  column.sortKey
+                    ? effectiveSort.sortBy === column.sortKey
+                      ? effectiveSort.sortDir === 'asc'
+                        ? 'ascending'
+                        : 'descending'
+                      : 'none'
+                    : undefined
                 "
               >
                 <button
-                  @click="toggleSort(column.key)"
+                  v-if="column.sortKey"
+                  @click="toggleSort(column.sortKey)"
                   class="w-full text-left py-3 whitespace-nowrap"
                 >
                   {{ column.label }}
-                  <span v-if="effectiveSort.sortBy === column.key" aria-hidden="true">{{
+                  <span v-if="effectiveSort.sortBy === column.sortKey" aria-hidden="true">{{
                     effectiveSort.sortDir === "asc" ? "↑" : "↓"
                   }}</span>
                 </button>
+                <span v-else class="inline-block py-3 whitespace-nowrap font-bold">{{ column.label }}</span>
               </th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
@@ -3987,11 +4529,16 @@ onUnmounted(() => {
               :selected="selectedIds.has(game.id)"
               :selection-mode="selectionMode"
               :running="runningGameIds.has(game.id)"
+              :can-download-update="canDownloadGameUpdate(game)"
+              :download-status="downloadStatusForGame(game.id)"
+              :download-running="isDownloadRunningForGame(game.id)"
+              :download-ready="isDownloadReadyForGame(game.id)"
               :primary="shownWindow.start + index === shownWindow.primary"
               @activate="handleCardClick"
               @contextmenu="openContextMenu"
               @toggle-game="toggleGame"
               @target-select="launchTargetFromSelect"
+              @download-update="startGameUpdate"
             />
             <tr v-if="shownWindow.padBottom > 0" class="library-table-spacer" aria-hidden="true">
               <td :colspan="tableColumns.length + 1" :style="{ height: `${shownWindow.padBottom}px` }"></td>
@@ -4029,7 +4576,12 @@ onUnmounted(() => {
           :menu-open="openLaunchTargetMenuId === game.id"
           :updating="updatingId === game.id"
           :update-busy="updatingId !== null"
+          :can-download-update="canDownloadGameUpdate(game)"
+          :download-status="downloadStatusForGame(game.id)"
+          :download-running="isDownloadRunningForGame(game.id)"
+          :download-ready="isDownloadReadyForGame(game.id)"
           :selection-mode="selectionMode"
+          :show-adjusted-rating="showAdjustedRating"
           :row-index="shownWindow.start + index + 1"
           :primary="shownWindow.start + index === shownWindow.primary"
           @activate="handleCardClick"
@@ -4038,6 +4590,7 @@ onUnmounted(() => {
           @toggle-menu="toggleLaunchTargetMenu"
           @launch-target="launchSelectedTarget"
           @check-update="checkUpdate"
+          @download-update="startGameUpdate"
         />
       </div>
 
@@ -4063,7 +4616,10 @@ onUnmounted(() => {
           <template v-if="contextMenuView === 'actions'">
             <div role="separator" class="context-sep" />
             <button @click="selection.toggle(contextMenu.game.id); selecting = true; closeContextMenu()">Select</button>
-            <button @click="runContextAction('play')">
+            <button
+              @click="runContextAction('play')"
+              :style="!isWishlisted(contextMenu.game) && runningGameIds.has(contextMenu.game.id) ? 'color: var(--danger-text)' : undefined"
+            >
               {{ isWishlisted(contextMenu.game) ? "Set up" : runningGameIds.has(contextMenu.game.id) ? "Stop" : "Play" }}
             </button>
             <div v-if="!(runningGameIds.has(contextMenu.game.id) && contextTools.length)" role="separator" class="context-sep" />
@@ -4084,6 +4640,16 @@ onUnmounted(() => {
             >
               {{ contextMenu.game.f95_url ? "Open F95 thread" : contextMenu.game.lc_url ? "Open LC thread" : "Open store page" }}
             </button>
+            <div role="separator" class="context-sep" />
+            <button
+              v-if="contextUpdateAction"
+              type="button"
+              @click="runContextAction('download-update')"
+              :disabled="!!contextUpdateAction.menuDisabledReason"
+              :title="contextUpdateAction.menuDisabledReason || contextUpdateAction.tagTitle"
+            >
+              {{ contextUpdateAction.menuLabel }}
+            </button>
             <button
               @click="runContextAction('check')"
               :disabled="!updateCheckUrl(contextMenu.game) || updatingId !== null"
@@ -4091,17 +4657,16 @@ onUnmounted(() => {
               Check update
             </button>
             <button
+              v-if="isUpdateSkipped(contextMenu.game) || hasAvailableUpdate(contextMenu.game)"
+              @click="runContextAction('skip-version')"
+            >{{ isUpdateSkipped(contextMenu.game) ? `Stop skipping ${contextMenu.game.skipped_version}` : `Skip version ${contextMenu.game.latest_version}` }}</button>
+            <button
               v-if="hasAvailableUpdate(contextMenu.game)"
               @click="runContextAction('mark-updated')"
               :disabled="markingUpdatedIds.has(contextMenu.game.id)"
             >
               Mark as updated to {{ contextMenu.game.latest_version }}
             </button>
-            <button
-              v-if="isUpdateSkipped(contextMenu.game) || hasAvailableUpdate(contextMenu.game)"
-              class="min-h-11"
-              @click="runContextAction('skip-version')"
-            >{{ isUpdateSkipped(contextMenu.game) ? `Stop skipping ${contextMenu.game.skipped_version}` : `Skip version ${contextMenu.game.latest_version}` }}</button>
             <div role="separator" class="context-sep" />
             <label
               class="context-status flex items-center justify-between gap-2"
@@ -4138,10 +4703,13 @@ onUnmounted(() => {
             </button>
             <div role="separator" class="context-sep" />
             <button
+              type="button"
+              class="context-item-danger"
+              aria-describedby="context-remove-hint"
               @click="runContextAction('remove')"
-              style="color: var(--danger-text)"
             >
-              Remove
+              <span class="context-item-label">Remove from library</span>
+              <span id="context-remove-hint" class="context-item-note" aria-hidden="true">Files stay on disk</span>
             </button>
           </template>
           <template v-else>
@@ -4163,7 +4731,7 @@ onUnmounted(() => {
               <label
                 v-for="name in userCollections"
                 :key="name"
-                class="flex items-center gap-2 px-2 py-1.5 text-xs cursor-pointer rounded ui-hover-surface"
+                class="context-collection-item flex items-center gap-2 px-2 py-1.5 text-xs cursor-pointer rounded ui-hover-surface"
                 :style="
                   gameInCollection(contextMenu.game, name)
                     ? 'color: var(--text-primary)'
@@ -4194,7 +4762,7 @@ onUnmounted(() => {
               />
               <button
                 type="submit"
-                class="rounded px-2 py-1 text-xs font-semibold border"
+                class="context-collection-add rounded px-2 py-1 text-xs font-semibold border"
                 style="color: var(--text-secondary); border-color: var(--border)"
               >
                 Add
@@ -4235,6 +4803,10 @@ onUnmounted(() => {
             @click="startInlineCollectionCreate('smart')"
           >
             New smart collection from current filters
+          </button>
+          <div class="context-sep" role="separator"></div>
+          <button role="menuitem" @click="openManageCollections">
+            Manage collections…
           </button>
         </div>
 
@@ -4289,6 +4861,8 @@ onUnmounted(() => {
         v-if="selectedIds.size"
         ref="bulkBar"
         :games="selectedGames"
+        :hidden-count="selectionSummary.hiddenCount"
+        :visible-count="filteredGames.length"
         :statuses="allStatuses"
         :collections="userCollections"
         :tag-suggestions="bulkTagSuggestions"
@@ -4300,15 +4874,15 @@ onUnmounted(() => {
         :eligible-checks="eligibleChecks.length"
         :eligible-f95-refreshes="eligibleF95Refreshes.length"
         :eligible-updates="eligibleUpdates.length"
-        @select-all="selection.selectAll(filteredGames.map(game => game.id))"
+        @select-all="selection.selectAll([...selectedIds, ...filteredGames.map(game => game.id)])"
         @done="clearSelection"
         @action="bulkAction"
         @wine="bulkWineOpen = true"
       />
       </div>
       <BulkWineDialog v-model="bulkWineOpen" :games="selectedGames" :running-ids="runningGameIds" @apply="applyBulkWine" />
-      <UninstallDialog v-model="uninstallOpen" :games="uninstallTargets" @confirm="confirmUninstall" />
-      <MoveGameDialog v-model="moveOpen" :games="moveTargets" @started="moveStarted" />
+      <UninstallDialog v-model="uninstallOpen" :games="uninstallTargets" :hidden-ids="uninstallHiddenIds" @confirm="confirmUninstall" />
+      <MoveGameDialog v-model="moveOpen" :games="moveTargets" :hidden-ids="moveHiddenIds" @started="moveStarted" />
       <WebMediaDialog
         ref="webMediaDialog"
         v-model="webMediaOpen"
@@ -4347,6 +4921,100 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+.library-scroller {
+  --scroller-pad-top: 1.25rem;
+  --scroller-pad-x: 1.25rem;
+  padding: 0 var(--scroller-pad-x) 1.25rem;
+}
+.library-header-context {
+  padding-top: var(--scroller-pad-top);
+}
+.library-scroller.is-tv-mode {
+  --scroller-pad-top: 0.75rem;
+  --scroller-pad-x: 1rem;
+}
+.library-scroller.is-tv-mode .library-header {
+  margin-bottom: 0.5rem;
+}
+.library-scroller.is-tv-mode .library-header-row h2 {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+}
+.library-scroller.is-tv-mode .library-header-row .ui-page-heading-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.library-scroller.is-tv-mode .library-tabs-row {
+  margin-bottom: 0.5rem;
+}
+.library-scroller.is-tv-mode .library-toolbar {
+  margin-bottom: 0.625rem;
+}
+.library-sticky-anchor {
+  position: sticky;
+  top: 0;
+  z-index: 35;
+  height: 0;
+  overflow: visible;
+  pointer-events: none;
+  margin-inline: calc(-1 * var(--scroller-pad-x));
+}
+.library-sticky-bar {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 2.375rem;
+  padding: 0.4375rem var(--scroller-pad-x);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+}
+.library-sticky-left {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.library-sticky-tab {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--text-primary);
+}
+.library-sticky-filter-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  flex-shrink: 0;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.library-sticky-filter-icon {
+  color: var(--text-secondary);
+}
+.library-sticky-count {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1rem;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
 /* The move panel sits above the bulk bar; both stay after the last row, so neither covers it. */
 .library-bottom-stack { position: sticky; bottom: 0; z-index: 40; display: flex; flex-direction: column; gap: 0.5rem; }
 .library-skeletons--list { grid-template-columns: 1fr; gap: 8px; }
@@ -4383,7 +5051,10 @@ onUnmounted(() => {
 .collection-tab {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.4rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   padding: 0.35rem 0.75rem;
   border: 1px solid transparent;
   border-radius: 0.5rem;
@@ -4410,7 +5081,41 @@ onUnmounted(() => {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+.collection-tab-group {
+  display: inline-flex;
+  align-items: stretch;
+  flex-shrink: 0;
+}
+.collection-tab-group--active .collection-tab {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.collection-tab-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  margin-left: -1px;
+  padding: 0.35rem;
+  border: 1px solid var(--brand-deep);
+  border-radius: 0 0.5rem 0.5rem 0;
+  background: var(--brand-glow-strong);
+  color: var(--text-primary);
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+.collection-tab-more:hover {
+  background: var(--bg-overlay);
+}
+.collection-tab-more:focus-visible {
+  position: relative;
+  z-index: 1;
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
 .collection-tab-add {
+  min-width: 2.25rem;
+  padding: 0.35rem;
   color: var(--text-muted);
 }
 .collection-tab-divider {
@@ -4451,6 +5156,10 @@ onUnmounted(() => {
   gap: 0.4rem;
 }
 .smart-edit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.25rem;
   padding: 0.35rem 0.75rem;
   border-radius: 0.5rem;
   border: 1px solid var(--border);
@@ -4458,7 +5167,7 @@ onUnmounted(() => {
   color: var(--text-primary);
   font-size: 0.8125rem;
   font-weight: 600;
-  transition: background-color 0.15s ease, opacity 0.15s ease;
+  transition: background-color 0.15s ease, color 0.15s ease;
 }
 .smart-edit-btn:hover:not(:disabled) {
   background: var(--bg-overlay);
@@ -4467,8 +5176,15 @@ onUnmounted(() => {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-.smart-edit-btn:disabled {
-  opacity: 0.45;
+/* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
+.smart-edit-btn:disabled,
+.smart-edit-btn--primary:disabled {
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  border-color: transparent;
+  outline: 1px dashed var(--border-hover);
+  outline-offset: -1px;
+  filter: none;
   cursor: not-allowed;
 }
 .smart-edit-btn--primary {
@@ -4503,14 +5219,20 @@ onUnmounted(() => {
   overflow-x: auto;
   container-type: inline-size;
 }
-/* Thresholds tuned to the list width at 1200x800 with filters open. */
-@container (max-width: 780px) {
+/* Hide the least useful column first so titles keep about 12rem before the list
+   scrolls sideways. In rem so the text size setting moves the thresholds too. */
+@container (max-width: 58.75rem) {
   .col-engine {
     display: none;
   }
 }
-@container (max-width: 690px) {
+@container (max-width: 55rem) {
   .col-last-played {
+    display: none;
+  }
+}
+@container (max-width: 50rem) {
+  .col-state {
     display: none;
   }
 }
@@ -4522,9 +5244,15 @@ onUnmounted(() => {
   font-size: 0.8rem;
 }
 .library-table th {
+  width: 1%;
   padding: 0.4rem 0.5rem;
   border-bottom: 1px solid var(--border);
+  text-align: left;
   white-space: nowrap;
+}
+.library-table th.col-title {
+  width: 100%;
+  min-width: 12rem;
 }
 .library-table button:focus-visible,
 .game-context-menu :is(button, select):focus-visible {
@@ -4534,6 +5262,9 @@ onUnmounted(() => {
 .library-table th {
   color: var(--text-muted);
   font-size: 0.75rem;
+}
+.library-table th button {
+  min-height: 2.25rem;
 }
 .game-context-menu {
   position: fixed;
@@ -4550,8 +5281,10 @@ onUnmounted(() => {
   box-shadow: var(--shadow-card);
 }
 .game-context-menu > button {
-  display: block;
+  display: flex;
+  align-items: center;
   width: 100%;
+  min-height: 2.25rem;
   padding: 0.45rem 0.5rem;
   border-radius: 0.3rem;
   text-align: left;
@@ -4560,25 +5293,53 @@ onUnmounted(() => {
 .game-context-menu > button:hover {
   background: var(--bg-raised);
 }
+.game-context-menu > button.context-item-danger {
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 0.1rem;
+  color: var(--danger-text);
+}
+.game-context-menu > button.context-item-danger:hover {
+  background: var(--danger-bg);
+}
+.context-item-label {
+  font-weight: 500;
+}
+.context-item-note {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  line-height: 1.3;
+}
 .game-context-menu .context-sep {
   margin: 0.25rem 0.25rem;
   border-top: 1px solid var(--border);
 }
 .game-context-menu .context-status {
-  padding: 0.3rem 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.2rem 0.5rem;
   font-size: 0.8rem;
 }
 .game-context-menu .context-status-select {
-  padding: 0.2rem 0.4rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.4rem;
   border: 1px solid var(--border);
   border-radius: 0.3rem;
   background: var(--bg-inset);
   color: var(--text-primary);
   font-size: 0.75rem;
 }
+.context-collection-item,
+.context-collection-add {
+  min-height: 2.25rem;
+}
+/* Disabled: muted text and a dashed edge (DESIGN.md), never faded. */
 .game-context-menu button:disabled {
-  opacity: 0.5;
-  cursor: wait;
+  color: var(--text-muted);
+  outline: 1px dashed var(--border-hover);
+  outline-offset: -1px;
+  cursor: not-allowed;
 }
 
 .filters-pane {
@@ -4753,6 +5514,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  min-height: 2.25rem;
   margin-top: 0.5rem;
   padding: 0.25rem 0.5rem;
   border-radius: 0.375rem;
@@ -4791,6 +5553,7 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  min-height: 2.25rem;
   padding: 0.375rem 0.75rem;
   border: 1px solid var(--border-hover);
   border-radius: 0.5rem;
@@ -4813,9 +5576,13 @@ onUnmounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 0.375rem;
+  min-height: 2.25rem;
   border: 1px solid var(--border);
   background: var(--bg-raised);
   color: var(--text-primary);
+}
+.filter-preset-btn {
+  min-height: 2.25rem;
 }
 .filter-chip:hover {
   border-color: var(--border-hover);
@@ -4831,13 +5598,88 @@ onUnmounted(() => {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
+.filter-chip--locked {
+  border-style: dashed;
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  cursor: default;
+}
+.filter-chip--locked:hover {
+  border-color: var(--border);
+  background: var(--bg-surface);
+}
+.filter-chip--locked.filter-chip--excluded,
+.filter-chip--locked.filter-chip--excluded:hover {
+  border-color: var(--danger-text);
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+.smart-rules-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.smart-rules-edit-btn {
+  min-height: 2.25rem;
+  padding: 0.375rem 0.75rem;
+  border: 1px solid var(--border-hover);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.smart-rules-edit-btn:hover {
+  background: var(--bg-overlay);
+}
+.smart-rules-edit-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.filters-smart-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px dashed var(--border-hover);
+  border-radius: 0.5rem;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.filters-smart-banner strong {
+  color: var(--text-primary);
+}
+.filters-smart-banner-text {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+}
+.quick-filter-locked {
+  border: 1px dashed var(--border-hover);
+  cursor: default;
+}
+.filter-section-note {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
+.rating-excluded-note {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.35;
+}
 
 /* Filter section heading: the toggle, the match rule and a Clear button. */
 .filter-section-head {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  min-height: 1.75rem;
+  min-height: 2.25rem;
 }
 .filter-section-toggle {
   display: flex;
@@ -4845,6 +5687,7 @@ onUnmounted(() => {
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
+  min-height: 2.25rem;
   padding: 0.25rem 0.25rem;
   border-radius: 0.375rem;
   color: var(--text-muted);
@@ -4883,7 +5726,11 @@ onUnmounted(() => {
   cursor: help;
 }
 .filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
+  min-height: 2.25rem;
   padding: 0.125rem 0.25rem;
   border-radius: 0.3rem;
   color: var(--text-secondary);
@@ -4897,8 +5744,11 @@ onUnmounted(() => {
 .filter-clear--icon {
   display: grid;
   place-items: center;
-  width: 1.5rem;
-  height: 1.5rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  width: 2.25rem;
+  height: 2.25rem;
+  margin-right: -0.375rem;
   padding: 0;
 }
 .filter-clear--all {
@@ -5011,23 +5861,6 @@ onUnmounted(() => {
   border-color: var(--brand-deep);
   color: var(--brand);
 }
-.library-view-menu :deep(.menu-button-toggle) {
-  background: transparent;
-  font-size: 0.875rem;
-}
-.library-view-menu :deep(.menu-button-trigger:hover:not(:disabled)) {
-  background: var(--bg-overlay);
-}
-/* The current sort, beside "View", so the order is readable without opening the menu. */
-.library-view-sort {
-  max-width: 14rem;
-  overflow: hidden;
-  padding-left: 0.5rem;
-  border-left: 1px solid var(--border);
-  color: var(--text-secondary);
-  font-weight: 400;
-  text-overflow: ellipsis;
-}
 .library-result-count {
   color: var(--text-muted);
   font-variant-numeric: tabular-nums;
@@ -5044,11 +5877,6 @@ onUnmounted(() => {
     margin-left: auto;
   }
 }
-@container (max-width: 30rem) {
-  .library-view-sort {
-    display: none;
-  }
-}
 @container (max-width: 20rem) {
   .library-toolbar-label {
     position: absolute;
@@ -5063,5 +5891,40 @@ onUnmounted(() => {
 .pinned-tags {
   background: var(--bg-raised);
   border: 1px solid var(--brand-deep);
+}
+
+@media (pointer: coarse) {
+  .collection-tab,
+  .collection-tab-more,
+  .smart-rules-edit-btn,
+  .smart-edit-btn,
+  .filter-section-head,
+  .filter-section-toggle,
+  .filter-clear,
+  .filter-chip,
+  .filter-preset-btn,
+  .library-toolbar-btn,
+  .library-search-input,
+  .library-no-results-btn,
+  .library-first-run-help,
+  .library-table th button,
+  .game-context-menu > button,
+  .game-context-menu .context-status,
+  .game-context-menu .context-status-select,
+  .context-collection-item,
+  .context-collection-add {
+    min-height: 2.75rem;
+  }
+  .collection-tab,
+  .collection-tab-more,
+  .collection-tab-add,
+  .filter-clear--icon,
+  .library-toolbar-btn {
+    min-width: 2.75rem;
+  }
+  .filter-clear--icon {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
 }
 </style>

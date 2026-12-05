@@ -365,12 +365,24 @@ export const matchesGameSearch = (game: GameRecord, query: string): boolean => {
 export const F95_RATING_PRIOR_MEAN = 3.2;
 export const F95_RATING_PRIOR_REVIEWS = 25;
 
+/** F95 review count: `rating_count`, else the "(N reviews)" part of the rating text; 0 when unknown. */
+export const ratingReviewCount = (
+  game: Pick<GameRecord, "rating" | "rating_count">,
+): number => {
+  const count = game.rating_count;
+  if (typeof count === "number" && Number.isFinite(count) && count > 0) return count;
+  const fromText = Number(
+    String(game.rating || "").match(/\((\d[\d,]*)\s+reviews?\)/i)?.[1]?.replace(/,/g, "") || 0,
+  );
+  return Number.isFinite(fromText) && fromText > 0 ? fromText : 0;
+};
+
 /** Bayesian weighted F95 rating: (v * R + m * C) / (v + m), or null without a valid rating and positive count. */
 export const weightedRating = (
   game: Pick<GameRecord, "rating" | "rating_count">,
 ): number | null => {
-  const count = game.rating_count;
-  if (typeof count !== "number" || !Number.isFinite(count) || count <= 0) return null;
+  const count = ratingReviewCount(game);
+  if (count <= 0) return null;
   const match = String(game.rating || "").match(/-?\d+(?:\.\d+)?/);
   if (!match) return null;
   const rating = parseFloat(match[0]);
@@ -506,11 +518,20 @@ export interface LibraryNoResultsInput {
   /** Active filters other than the quick filter. */
   otherFilterCount: number;
   search: string;
+  /** Games excluded by an active minimum rating filter because they lack rating data. */
+  unratedExcludedCount?: number | undefined;
 }
 export interface LibraryNoResults {
   kind: "collection-empty" | "smart-collection-empty" | "quick-filter-empty" | "no-match";
   title: string;
   detail: string;
+}
+
+export function formatUnratedExcludedNote(count: number): string {
+  if (count <= 0) return "";
+  return count === 1
+    ? "1 game has no F95 rating data and is not included."
+    : `${count} games have no F95 rating data and are not included.`;
 }
 
 const QUICK_FILTER_EMPTY: Record<Exclude<FilterCollection, "All">, { title: string; scoped: string; detail: string }> = {
@@ -549,12 +570,15 @@ export function describeLibraryNoResults(input: LibraryNoResultsInput): LibraryN
   // A long query would push the title over several lines.
   const search = typed.length > 48 ? `${typed.slice(0, 47).trimEnd()}…` : typed;
   const scope = input.collection ? ` in “${input.collection}”` : "";
+  const unratedNote = formatUnratedExcludedNote(input.unratedExcludedCount ?? 0);
+  const withUnrated = (detail: string): string =>
+    !unratedNote ? detail : detail ? `${detail} ${unratedNote}` : unratedNote;
   if (input.collection && input.collectionGameCount <= 0) {
     if (input.collectionKind === "smart") {
       return {
         kind: "smart-collection-empty",
         title: `No games match the rules of ${input.collection}`,
-        detail: "Edit its rules to widen the match, or view all games.",
+        detail: withUnrated("Edit its rules to widen the match, or view all games."),
       };
     }
     return {
@@ -576,15 +600,17 @@ export function describeLibraryNoResults(input: LibraryNoResultsInput): LibraryN
     return {
       kind: "no-match",
       title: `No games match “${search}”${scope}`,
-      detail: filterCount
-        ? `${filterCountText(filterCount)} The search only looks in games that pass ${filterCount === 1 ? "it" : "them"}.`
-        : "Check the spelling, or search by developer or tag.",
+      detail: withUnrated(
+        filterCount
+          ? `${filterCountText(filterCount)} The search only looks in games that pass ${filterCount === 1 ? "it" : "them"}.`
+          : "Check the spelling, or search by developer or tag.",
+      ),
     };
   }
   return {
     kind: "no-match",
     title: filterCount ? `No games match your filters${scope}` : `No games to show${scope}`,
-    detail: filterCount ? `${filterCountText(filterCount)} Remove one above, or clear them all.` : "",
+    detail: withUnrated(filterCount ? `${filterCountText(filterCount)} Remove one above, or clear them all.` : ""),
   };
 }
 
@@ -600,9 +626,10 @@ export const formatPlaytime = (seconds: number | null | undefined): string => {
   return (seconds / 3600).toFixed(1) + " hrs";
 };
 
-/** One cover rating format: the F95 score with one decimal, and the review count for the label only. */
+/** One cover rating format: the raw F95 score, its adjusted score when known, and an accessible label. */
 export interface CardRating {
   value: string;
+  weighted: string | null;
   label: string;
 }
 
@@ -614,12 +641,15 @@ export const formatCardRating = (
   if (!match) return null;
   const score = parseFloat(match[0]);
   if (!Number.isFinite(score) || score <= 0 || score > 5) return null;
-  const counted = typeof game.rating_count === "number" && Number.isFinite(game.rating_count) && game.rating_count > 0
-    ? game.rating_count
-    : Number(text.match(/\((\d[\d,]*)\s+reviews?\)/i)?.[1]?.replace(/,/g, "") || 0);
+  const counted = ratingReviewCount(game);
   const value = score.toFixed(1);
+  const weightedScore = weightedRating(game);
+  const weighted = weightedScore !== null ? weightedScore.toFixed(2) : null;
   const reviews = counted > 0 ? ` from ${counted} ${counted === 1 ? "review" : "reviews"}` : "";
-  return { value, label: `F95 rating ${value} out of 5${reviews}` };
+  const adjustedNote = weighted !== null
+    ? ` (adjusted ${weighted})`
+    : " (no review count for rating filter)";
+  return { value, weighted, label: `F95 rating ${value} out of 5${reviews}${adjustedNote}` };
 };
 
 /** The Library heading line, for example "25 games · 4 updates". */

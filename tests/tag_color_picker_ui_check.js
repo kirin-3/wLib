@@ -4,7 +4,7 @@ async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const previousUrl = page.url();
   const previousViewport = page.viewportSize();
-  const keys = ["wlib-mock-games", "wlib-mock-settings", "wlib-mock-platform", "wlib-theme"];
+  const keys = ["wlib-mock-games", "wlib-mock-settings", "wlib-mock-platform", "wlib-theme", "wlib-library-view-state"];
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   try {
     await page.setViewportSize({ width: 1200, height: 800 });
@@ -23,6 +23,8 @@ async (page) => {
       localStorage.setItem("wlib-mock-platform", "linux");
       localStorage.setItem("wlib-theme", "dark");
       localStorage.removeItem("wlib-mock-settings");
+      // The checks use grid cards; a saved list layout from another check must not leak in.
+      localStorage.removeItem("wlib-library-view-state");
     });
     await page.goto(new URL("/#/", previousUrl).toString());
     await page.reload();

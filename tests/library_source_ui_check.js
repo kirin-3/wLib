@@ -41,7 +41,9 @@ async (page) => {
     await page.getByLabel('Smart collection name').fill('Sources test');
     await page.getByRole('button', {name:'Save', exact:true}).click();
     await page.reload();
-    await page.getByRole('button', {name: 'Clear all', exact: true}).click();
+    // Saving opens the new smart tab and clears the user's own filters.
+    check(await page.locator('[data-collection-tab][data-collection-kind="smart"][data-collection="Sources test"]').getAttribute('aria-selected') === 'true', 'saving opens the new smart tab');
+    check(await page.getByRole('button', {name: 'Clear all', exact: true}).count() === 0, 'saving clears the user filters');
     await source('F95Zone').click();
     // Smart tabs scope the view live without replacing the user's own filters.
     await page.locator('[data-collection-tab][data-collection-kind="smart"][data-collection="Sources test"]').click();

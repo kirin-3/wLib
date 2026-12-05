@@ -24,7 +24,7 @@
   outline-offset: 3px;
 }
 @media (pointer: coarse) {
-  button.tag-pill, .tag-pill > button { min-height: 44px; min-width: 44px; }
+  button.tag-pill, .tag-pill > button { min-height: 2.75rem; min-width: 2.75rem; }
 }
 
 /* ========== DARK THEME (Default) ========== */
@@ -369,6 +369,18 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
 
 .ui-play-btn:hover:not(:disabled) {
   filter: brightness(1.15);
+}
+
+/* Stop actions use the danger tint so they never look like Play or the accent. */
+.ui-stop-btn {
+  background: var(--danger-bg);
+  box-shadow: inset 0 0 0 1px var(--danger-border);
+  color: var(--danger-text);
+}
+
+.ui-stop-btn:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--danger-border) 55%, var(--danger-bg));
+  box-shadow: inset 0 0 0 1px var(--danger-text);
 }
 
 .ui-setup-btn {
@@ -730,6 +742,12 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
   min-height: 2.25rem;
   line-height: 1;
   transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease, color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, opacity var(--motion-fast) ease, transform var(--motion-fast) ease;
+}
+@media (pointer: coarse) {
+  .ui-icon-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
 }
 
 .ui-status-chip,

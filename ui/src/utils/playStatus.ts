@@ -69,6 +69,18 @@ const PLAY_STATUS_ICON_MAP: Record<PlayStatus, Component> = {
   Archived: IconArchive,
 };
 
+// Stored values stay Title Case (database, backup, sync and smart-collection
+// rules use them). The UI shows these sentence-case labels.
+export const PLAY_STATUS_LABELS: Record<PlayStatus, string> = {
+  "Not Started": "Not started",
+  "Plan to Play": "Plan to play",
+  Playing: "Playing",
+  "Waiting For Update": "Waiting for update",
+  "On Hold": "On hold",
+  Completed: "Completed",
+  Archived: "Archived",
+};
+
 const PLAY_STATUS_TONE_CLASS_MAP: Record<PlayStatus, string> = {
   "Not Started": "ui-status-tone-not-started",
   "Plan to Play": "ui-status-tone-plan-to-play",
@@ -83,7 +95,7 @@ export const PLAY_STATUS_META: Record<PlayStatus, PlayStatusOption> = PLAY_STATU
   (acc, status) => {
     acc[status] = {
       value: status,
-      label: status,
+      label: PLAY_STATUS_LABELS[status]!,
       icon: PLAY_STATUS_ICON_MAP[status]!,
       toneClass: PLAY_STATUS_TONE_CLASS_MAP[status]!,
     };

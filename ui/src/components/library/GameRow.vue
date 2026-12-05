@@ -28,6 +28,7 @@ import {
   hasUnplayedUpdate,
   isWishlisted,
 } from "../../utils/libraryGames";
+import { updateTagPresentation } from "../../utils/libraryUpdateAction";
 
 const props = defineProps<{
   game: GameRecord;
@@ -36,6 +37,10 @@ const props = defineProps<{
   /** "moving" or "waiting" while the game is in the move queue. */
   moveState?: "" | "moving" | "waiting";
   movePercent?: number;
+  canDownloadUpdate: boolean;
+  downloadStatus: string;
+  downloadRunning: boolean;
+  downloadReady: boolean;
   primary: boolean;
   /** True while the library is in selection mode; only then the row exposes its selected state. */
   selectionMode: boolean;
@@ -47,9 +52,17 @@ const emit = defineEmits<{
   contextmenu: [game: GameRecord, event: MouseEvent | KeyboardEvent];
   "toggle-game": [game: GameRecord];
   "target-select": [game: GameRecord, event: Event];
+  "download-update": [game: GameRecord];
 }>();
 
 const wishlisted = computed(() => isWishlisted(props.game));
+const hasStatePills = computed(
+  () =>
+    wishlisted.value ||
+    !!props.game.thread_completed ||
+    props.game.thread_onhold === 1 ||
+    props.game.thread_abandoned === 1,
+);
 const updateAvailable = computed(() => hasAvailableUpdate(props.game));
 const unplayed = computed(() => hasUnplayedUpdate(props.game));
 const playStatus = computed(() => getGamePlayStatusMeta(props.game));
@@ -60,6 +73,24 @@ const quietPlay = computed(() => !props.running && !wishlisted.value);
 const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running));
 const effectiveTargets = computed(() => (additionalTargets.value ? getEffectiveLaunchTargets(props.game) : []));
 const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`);
+const updateTag = computed(() => updateTagPresentation({
+  version: props.game.latest_version,
+  gameTitle: props.game.title,
+  canDownload: props.canDownloadUpdate,
+  running: props.running,
+  downloadStatus: props.downloadStatus,
+  downloadRunning: props.downloadRunning,
+  downloadReady: props.downloadReady,
+  selectionMode: props.selectionMode,
+  selected: props.selected,
+}));
+const onUpdateClick = (event: MouseEvent) => {
+  if (props.selectionMode) {
+    emit("activate", props.game, event);
+    return;
+  }
+  emit("download-update", props.game);
+};
 </script>
 
 <template>
@@ -81,24 +112,26 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
       @contextmenu="emit('contextmenu', game, $event)"
       @keydown="emit('contextmenu', game, $event)"
     >
-      <td class="library-table-title">
+      <td class="col-title library-table-title">
         <div class="flex items-center gap-2 min-w-0">
-          <span v-if="selected" class="row-selection-mark" aria-hidden="true"><IconCheck class="w-3 h-3" stroke-width="3" /></span>
+          <!-- In selection mode every row shows its mark: an empty circle, or the accent check when selected. -->
+          <span
+            v-if="selectionMode || selected"
+            class="row-selection-mark"
+            :class="{ 'is-empty': !selected }"
+            aria-hidden="true"
+          ><IconCheck v-if="selected" class="w-3 h-3" stroke-width="3" /></span>
           <span v-if="gameCoverSrc(game)" class="cover-thumb w-8 h-8 shrink-0">
             <CoverImage :game="game" img-class="w-8 h-8 rounded object-cover" />
           </span>
           <CoverPlaceholder v-else :title="game.title" class="w-8 h-8 rounded shrink-0" />
           <button
             @click.stop="emit('activate', game, $event)"
-            class="truncate text-left font-semibold"
+            class="row-title-btn truncate text-left font-semibold"
             :title="game.title"
           >
             {{ game.title }}
           </button>
-          <span v-if="wishlisted" class="wishlist-pill shrink-0">Wishlist</span>
-          <span v-if="game.thread_completed" class="finished-pill shrink-0">Finished</span>
-          <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0">On hold</span>
-          <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0">Abandoned</span>
           <IconHeartFilled
             v-if="game.is_favorite"
             class="w-3.5 h-3.5 shrink-0"
@@ -120,19 +153,32 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
           />
         </div>
       </td>
-      <td>
+      <td class="col-version">
         <div class="flex items-center gap-1">
-          <span class="font-mono text-xs">{{
+          <span class="row-version-text font-mono text-xs" :title="game.version || 'Unknown'">{{
             game.version || "Unknown"
           }}</span>
-          <span
+          <button
             v-if="updateAvailable"
+            type="button"
             class="update-marker"
-            :title="`Update available: ${game.latest_version}`"
-            ><IconArrowBigUpFilled class="update-marker-icon" aria-hidden="true" /><span
-              >Update<span class="sr-only"> available:</span></span
-            ><span class="update-marker-version">{{ game.latest_version }}</span></span
-          >
+            :aria-label="updateTag.ariaLabel"
+            :title="updateTag.title"
+            @click.stop="onUpdateClick"
+          ><span class="update-marker-body"><IconLoader2
+              v-if="updateTag.showStatus && updateTag.downloading"
+              class="update-marker-icon animate-spin"
+              aria-hidden="true"
+            /><IconDownload
+              v-else-if="updateTag.showStatus"
+              class="update-marker-icon"
+              aria-hidden="true"
+            /><IconArrowBigUpFilled
+              v-else
+              class="update-marker-icon"
+              aria-hidden="true"
+            /><span v-if="updateTag.showStatus" class="update-marker-status">{{ updateTag.statusText }}</span
+            ><template v-else><span>Update</span><span class="update-marker-version">{{ game.latest_version }}</span></template></span></button>
           <span v-if="unplayed" class="unplayed-label">Unplayed</span>
         </div>
         <div v-if="moveState" class="row-move mt-1" role="status">
@@ -150,6 +196,15 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
             aria-hidden="true"
           />{{ playStatus.label }}</span
         >
+      </td>
+      <td class="col-state">
+        <div v-if="hasStatePills" class="flex items-center gap-1">
+          <span v-if="wishlisted" class="wishlist-pill shrink-0">Wishlist</span>
+          <span v-if="game.thread_completed" class="finished-pill shrink-0">Finished</span>
+          <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0">On hold</span>
+          <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0">Abandoned</span>
+        </div>
+        <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">None</span></span>
       </td>
       <td
         class="col-engine library-table-clip text-xs"
@@ -174,8 +229,11 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState"
             :title="moveState ? 'This game is being moved. Wait for the move to finish.' : playLabel"
-            class="play-btn rounded-md p-1.5"
-            :class="[wishlisted ? 'ui-setup-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
+            class="play-btn rounded-md"
+            :class="[
+              wishlisted ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',
+              { 'play-quiet': quietPlay },
+            ]"
             :aria-label="playLabel"
           >
             <IconPlayerStopFilled
@@ -183,7 +241,10 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
               class="w-4 h-4"
               aria-hidden="true"
             />
-            <IconDownload v-else-if="wishlisted" class="w-4 h-4" aria-hidden="true" />
+            <template v-else-if="wishlisted">
+              <IconDownload class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <span>Set up</span>
+            </template>
             <IconPlayerPlayFilled v-else class="w-4 h-4" aria-hidden="true" />
           </button>
           <select
@@ -223,11 +284,19 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
 }
 .row-selection-mark {
   display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  padding: 0.2rem;
+  width: 1.25rem;
+  height: 1.25rem;
+  border: 2px solid var(--brand);
   border-radius: 999px;
   background: var(--brand);
   color: var(--on-brand);
+}
+.row-selection-mark.is-empty {
+  border-color: var(--text-secondary);
+  background: transparent;
 }
 .row-empty {
   color: var(--text-muted);
@@ -257,6 +326,7 @@ const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running 
   color: var(--danger-text);
 }
 td {
+  width: 1%;
   padding: 0.4rem 0.5rem;
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
@@ -265,25 +335,38 @@ button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
 }
-/* Fits the longest built-in status ("Waiting For Update"); longer custom names truncate. */
+/* Fits the longest built-in status ("Waiting for update"); longer custom names truncate. */
 .library-table-clip {
   max-width: 10.5rem;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .library-table-title {
-  max-width: 16rem;
-  min-width: 10rem;
+  width: 100%;
+  max-width: 0;
+  overflow: hidden;
   color: var(--text-primary);
 }
+.row-version-text {
+  display: inline-block;
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: bottom;
+}
 /* Same thresholds as the header cells in LibraryView (the container is .library-table-wrap). */
-@container (max-width: 780px) {
+@container (max-width: 58.75rem) {
   .col-engine {
     display: none;
   }
 }
-@container (max-width: 690px) {
+@container (max-width: 55rem) {
   .col-last-played {
+    display: none;
+  }
+}
+@container (max-width: 50rem) {
+  .col-state {
     display: none;
   }
 }
@@ -307,7 +390,42 @@ button:focus-visible {
   background: var(--brand-glow);
 }
 .play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   transition: background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+.row-title-btn {
+  display: inline-block;
+  min-width: 0;
+  min-height: 2.25rem;
+  line-height: 2.25rem;
+}
+.row-play-icon-btn {
+  min-width: 2.25rem;
+  padding: 0.375rem;
+}
+.row-setup-btn {
+  gap: 0.35rem;
+  padding: 0.375rem 0.625rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+@media (pointer: coarse) {
+  .play-btn {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .row-play-icon-btn {
+    min-width: 2.75rem;
+  }
+  .row-title-btn {
+    min-height: 2.75rem;
+    line-height: 2.75rem;
+  }
 }
 /* Same rule as the cards: Play is quiet until the row is hovered or focused. */
 @media (hover: hover) and (pointer: fine) {
@@ -318,13 +436,57 @@ button:focus-visible {
   }
 }
 .table-target-select {
-  width: 1.5rem;
+  appearance: none;
+  -webkit-appearance: none;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  width: 2.25rem;
+  padding: 0 0.25rem;
+  border: 1px solid var(--border-hover);
   background: var(--bg-raised);
   color: var(--text-primary);
-  border-radius: 0.25rem;
+  border-radius: 0.375rem;
+  font-size: 0.875rem;
+  line-height: 1;
+  text-align: center;
+  cursor: pointer;
 }
-/* Same marker as the card covers: solid tag, icon and the word "Update". */
+.table-target-select:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+@media (pointer: coarse) {
+  .table-target-select {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    width: 2.75rem;
+  }
+}
+/* Same marker as the card covers: solid green button, icon and the word "Update",
+   with a 2.25rem+ clickable hit target. */
 .update-marker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  padding: 0.45rem 0;
+  margin: -0.45rem 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+@media (pointer: coarse) {
+  .update-marker {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.7rem 0;
+    margin: -0.7rem 0;
+  }
+}
+.update-marker-body {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -336,7 +498,31 @@ button:focus-visible {
   font-weight: 800;
   line-height: 1.2;
   white-space: nowrap;
+  transition: filter var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
+.update-marker:hover .update-marker-body {
+  filter: brightness(1.08);
+}
+.update-marker:active .update-marker-body {
+  transform: scale(0.97);
+}
+.update-marker:focus-visible {
+  outline: none;
+  z-index: 2;
+}
+.update-marker:focus-visible .update-marker-body {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+:global(html[data-input="controller"]) .update-marker:focus-visible .update-marker-body {
+  outline: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-marker-body { transition: none; }
+  .update-marker:active .update-marker-body { transform: none; }
+}
+:global(.motion-off) .update-marker-body { transition: none; }
+:global(.motion-off) .update-marker:active .update-marker-body { transform: none; }
 .update-marker-icon {
   width: 0.85rem;
   height: 0.85rem;
@@ -348,6 +534,12 @@ button:focus-visible {
   text-overflow: ellipsis;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
+}
+.update-marker-status {
+  max-width: 11rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums;
 }
 .unplayed-label {
   display: inline-block;

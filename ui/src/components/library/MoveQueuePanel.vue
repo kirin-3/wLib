@@ -42,7 +42,8 @@ const waitingCount = computed(() => props.status?.waiting.length ?? 0);
 .move-track { height: 0.375rem; border-radius: 9999px; background: var(--bg-inset); overflow: hidden; }
 .move-fill { height: 100%; background: var(--brand); transition: width 0.4s ease; }
 .move-btn { color: var(--text-primary); border: 1px solid var(--border); }
-.move-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+/* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
+.move-btn:disabled { background: var(--bg-raised); color: var(--text-muted); border-color: transparent; outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
 .move-danger { color: var(--danger-text); border-color: var(--danger-border); }
 .move-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 </style>

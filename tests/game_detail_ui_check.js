@@ -176,7 +176,10 @@ async (page) => {
     await dialog.locator(".footer-launch-btn", { hasText: "Stop" }).waitFor();
     await tab("Launch").click();
     check(await dialog.locator(".launch-target-panel").getByRole("button", { name: "Play", exact: true }).count() === 0, "Target Play actions must hide while running");
+    // Stop ignores presses in the first 1.5 s after a launch, then asks to confirm.
+    await page.waitForTimeout(1600);
     await dialog.locator(".footer-launch-btn", { hasText: "Stop" }).click();
+    await page.getByRole("dialog", { name: "Stop game?" }).getByRole("button", { name: "Stop game", exact: true }).click();
     await dialog.locator(".footer-launch-btn", { hasText: "Play" }).waitFor();
     await tab("Info").click();
     await dialog.getByLabel("Version", { exact: true }).fill("2.0");

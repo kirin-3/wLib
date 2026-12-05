@@ -6,7 +6,10 @@
 // depends on a hover-only title, and a screen reader reads it on focus.
 import { useId } from "vue";
 
-const props = defineProps<{ reason?: string | undefined }>();
+const props = defineProps<{
+  reason?: string | undefined;
+  danger?: boolean | undefined;
+}>();
 const emit = defineEmits<{ select: [] }>();
 const reasonId = useId();
 
@@ -20,6 +23,7 @@ function onClick(): void {
     type="button"
     role="menuitem"
     class="bulk-item"
+    :class="{ 'bulk-item--danger': props.danger && !props.reason }"
     :aria-disabled="props.reason ? 'true' : undefined"
     :aria-describedby="props.reason ? reasonId : undefined"
     @click="onClick"
@@ -43,11 +47,23 @@ function onClick(): void {
   gap: inherit;
   min-width: 0;
 }
-.bulk-item[aria-disabled="true"] {
+/* Unavailable: muted text and a dashed edge (DESIGN.md), never faded. It stays
+   focusable so the reason is read; the focus ring replaces the dashed edge. */
+.bulk-item[role="menuitem"][aria-disabled="true"] {
+  color: var(--text-muted);
+  outline: 1px dashed var(--border-hover);
+  outline-offset: -1px;
   cursor: not-allowed;
 }
-.bulk-item[aria-disabled="true"] .bulk-item-label {
-  opacity: 0.55;
+.bulk-item[role="menuitem"][aria-disabled="true"]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.bulk-item--danger {
+  color: var(--danger-text);
+}
+.bulk-item--danger:hover {
+  background: var(--danger-bg);
 }
 .bulk-item-reason {
   flex: 1 1 100%;

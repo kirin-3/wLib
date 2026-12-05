@@ -68,6 +68,13 @@ async (page) => {
     await card.getByRole("button", { name: "Stop Alpha", exact: true }).waitFor();
     check(await card.getByRole("button", { name: "Alternate", exact: true }).count() === 0, "Starting a game must close its launch targets");
     await card.getByRole("button", { name: "Stop Alpha", exact: true }).click();
+    check(await page.getByRole("dialog", { name: "Stop game?" }).count() === 0, "Immediate Stop after launch must be ignored");
+    await page.waitForTimeout(1600);
+    await card.getByRole("button", { name: "Stop Alpha", exact: true }).click();
+    const stopDialog = page.getByRole("dialog", { name: "Stop game?" });
+    await stopDialog.waitFor();
+    await stopDialog.getByRole("button", { name: "Stop game", exact: true }).click();
+    await card.getByRole("button", { name: "Play Alpha", exact: true }).waitFor();
 
     // Hold an older response, complete a mutation, then deliver the older data.
     const deferRefresh = async () => page.evaluate(() => {
@@ -127,7 +134,11 @@ async (page) => {
     const bar = page.getByRole('region', {name: 'Bulk actions'});
     await bar.getByText('3 selected').waitFor();
     await page.getByLabel('Search games').fill('Bulk 1');
-    await bar.getByText('1 selected').waitFor();
+    await bar.getByText('(2 hidden by filters)').waitFor();
+    await bar.getByRole('button', {name: 'Select all'}).click();
+    // Select all adds the visible results and keeps games hidden by filters selected.
+    await bar.getByText('3 selected').waitFor();
+    check(await bar.getByText('(2 hidden by filters)').count() === 1, 'Select all must keep hidden selected games');
     await page.getByLabel('Search games').fill('');
     await bar.getByRole('button', {name: 'Select all'}).click();
     await bar.getByText('3 selected').waitFor();
@@ -136,7 +147,7 @@ async (page) => {
     await page.getByText('2 changed, 1 skipped.').waitFor();
     await page.getByRole('button', {name: 'Undo', exact: true}).last().click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-games')).every(game => game.play_status === (game.id === 1 ? 'Completed' : 'Playing')));
-    await bar.getByRole('button', {name: 'Remove', exact: true}).click();
+    await bar.getByRole('button', {name: 'Remove from library', exact: true}).click();
     await page.getByRole('button', {name: 'Undo', exact: true}).last().waitFor();
     await page.evaluate(() => window.dispatchEvent(new Event('wlib-refresh-library')));
     await page.waitForTimeout(200);
@@ -153,7 +164,7 @@ async (page) => {
     await cards.first().waitFor();
     check(JSON.parse(await page.evaluate(() => localStorage.getItem('wlib-mock-games'))).length === 3, 'Reload must keep pending removal');
     await cards.first().click({button: 'right'});
-    await page.getByRole('dialog', {name: /Actions for/}).getByRole('button', {name: 'Remove', exact: true}).click();
+    await page.getByRole('dialog', {name: /Actions for/}).getByRole('button', {name: 'Remove from library', exact: true}).click();
     await page.mouse.move(0, 0);
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-games')).length === 2, undefined, {timeout: 12000});
     check(nativeDialogs.length === 0, `Unexpected native dialogs: ${nativeDialogs.join(", ")}`);

@@ -147,7 +147,7 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
     chips.push({ kind, value, label: `Excluded ${title.toLowerCase()}: ${display}`, key: `${kind}:not:${value}`, excluded: true });
   for (const value of input.statuses) add('status', 'Status', value, input.statusLabels[value.toLowerCase()] || value);
   if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Wishlist');
-  if (input.minRating) add('rating', 'Weighted rating', input.minRating, `${input.minRating}+`);
+  if (input.minRating) add('rating', 'F95 rating (adj.)', input.minRating, `${input.minRating}+`);
   for (const value of input.threadStates ?? []) add('thread', 'Thread state', value, THREAD_STATE_FILTER_LABELS[value]);
   for (const value of input.sources) add('source', 'Source', value, input.sourceLabels[value] || value);
   for (const value of input.excludedSources ?? []) addNot('source', 'Source', value, input.sourceLabels[value] || value);

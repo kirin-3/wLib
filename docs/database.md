@@ -51,7 +51,7 @@ For example, the `0.3.3` to `0.3.4` upgrade adds `games.launch_mode`, the `game_
 
 ### Play Status Normalization
 
-The `play_status` field supports canonical values `Not Started`, `Plan to Play`, `Playing`, `Waiting For Update`, `On Hold`, `Completed`, `Archived`, plus custom values. `Archived` replaced the former `Abandoned` status: `normalize_play_status` maps `abandoned` (any case) to `Archived`, and a custom status cannot use either name. Unknown non-empty names are trimmed and capped at 40 characters before legacy fallback, preserving custom statuses during saves, startup migration, and backup import. During startup, `init_db()` normalizes legacy values:
+The `play_status` field supports canonical values `Not Started`, `Plan to Play`, `Playing`, `Waiting For Update`, `On Hold`, `Completed`, `Archived`, plus custom values. The UI shows the built-in values as sentence-case labels (`PLAY_STATUS_LABELS` in `ui/src/utils/playStatus.ts`, for example "Not started"); the stored values do not change. `Archived` replaced the former `Abandoned` status: `normalize_play_status` maps `abandoned` (any case) to `Archived`, and a custom status cannot use either name. Unknown non-empty names are trimmed and capped at 40 characters before legacy fallback, preserving custom statuses during saves, startup migration, and backup import. During startup, `init_db()` normalizes legacy values:
 
 - Empty or NULL values → `Not Started`
 - Legacy `status` field values are migrated to `play_status`, then cleared so the migration runs once and later user choices are kept

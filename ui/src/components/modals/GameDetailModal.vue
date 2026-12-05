@@ -897,7 +897,7 @@ const weightedRatingNote = computed(() => {
   if (score === null || pageRatingCount.value === null) return "";
   const count = pageRatingCount.value;
   const noun = count === 1 ? "review" : "reviews";
-  return `Weighted ${score.toFixed(2)} from ${count.toLocaleString("en-US")} ${noun}`;
+  return `Adjusted ${score.toFixed(2)} for ${count.toLocaleString("en-US")} ${noun}`;
 });
 
 const summaryItems = computed(() => [
@@ -4206,7 +4206,7 @@ const removeAttachment = async (name: string) => {
               @click="game && isCurrentlyWishlisted ? selectTab('Launch') : isRunning && game ? emit('stop', game.id) : launchGame()"
               :title="game && isCurrentlyWishlisted ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
               class="launch-btn footer-launch-btn ui-action-btn"
-              :class="isCurrentlyWishlisted ? 'ui-setup-btn' : 'ui-play-btn'"
+              :class="isCurrentlyWishlisted ? 'ui-setup-btn' : isRunning ? 'ui-stop-btn' : 'ui-play-btn'"
             >
               <IconDownload v-if="isCurrentlyWishlisted" class="ui-action-icon" aria-hidden="true" />
               <IconPlayerStopFilled v-else-if="isRunning" class="ui-action-icon" />

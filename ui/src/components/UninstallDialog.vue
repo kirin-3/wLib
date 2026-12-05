@@ -4,11 +4,12 @@ import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle } from "@tabler/icons-vue";
 import { api, type GameFilePlanEntry, type GameRecord, type UninstallOptions } from "../services/api";
 import { actionableEntries, backupDefault, confirmReason, planProblem, showBackupOption } from "../utils/gameFiles";
+import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
 import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 
 const isOpen = defineModel<boolean>({ required: true });
-const props = defineProps<{ games: GameRecord[] }>();
+const props = defineProps<{ games: GameRecord[]; hiddenIds?: ReadonlySet<number> | undefined }>();
 const emit = defineEmits<{
   (event: "confirm", games: GameRecord[], options: UninstallOptions): void;
 }>();
@@ -29,6 +30,14 @@ const backupVisible = computed(() => showBackupOption(entries.value));
 const reason = computed(() => loadError.value || confirmReason(entries.value, loading.value, "uninstall"));
 const goingCount = computed(() => actionableEntries(entries.value).length);
 const single = computed(() => entries.value.length === 1);
+const isHidden = (gameId: number) => !!props.hiddenIds?.has(gameId);
+const hiddenNote = computed(() => {
+  const total = entries.value.length || props.games.length;
+  const hiddenCount = entries.value.length
+    ? entries.value.filter((entry) => isHidden(entry.game_id)).length
+    : props.games.filter((game) => isHidden(game.id)).length;
+  return hiddenSelectionNote(hiddenCount, total);
+});
 
 watch(() => isOpen.value, async (open) => {
   if (!open) return;
@@ -89,6 +98,7 @@ const confirm = () => {
             <div class="min-w-0 pt-1">
               <h3 id="uninstall-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ single ? `Uninstall ${entries[0]?.title || games[0]?.title || ""}?` : !loading && goingCount && goingCount < entries.length ? `Uninstall ${goingCount} of ${entries.length} games?` : `Uninstall ${games.length} games?` }}</h3>
               <p class="mt-1 text-sm" style="color: var(--text-secondary)">wLib deletes the folder shown for each game. You can undo for a few seconds after you confirm.</p>
+              <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
           </div>
 
@@ -97,8 +107,9 @@ const confirm = () => {
             <li v-for="entry in entries" :key="entry.game_id" class="files-row rounded-lg p-3" :class="{ 'files-row--skipped': planProblem(entry) }">
               <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1">
-                  <div v-if="!single" class="flex items-center gap-2 min-w-0">
+                  <div v-if="!single || isHidden(entry.game_id)" class="flex items-center gap-2 min-w-0">
                     <span class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
+                    <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">Hidden by filters</span>
                     <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
@@ -145,7 +156,7 @@ const confirm = () => {
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }

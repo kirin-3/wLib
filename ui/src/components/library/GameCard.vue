@@ -35,6 +35,7 @@ import {
   hasUnplayedUpdate,
   isWishlisted,
 } from "../../utils/libraryGames";
+import { updateTagPresentation } from "../../utils/libraryUpdateAction";
 
 
 const props = defineProps<{
@@ -48,7 +49,13 @@ const props = defineProps<{
   menuOpen: boolean;
   updating: boolean;
   updateBusy: boolean;
+  canDownloadUpdate: boolean;
+  downloadStatus: string;
+  downloadRunning: boolean;
+  downloadReady: boolean;
   selectionMode: boolean;
+  /** Shows the adjusted F95 rating beside the raw score when a rating filter or weighted sort is active. */
+  showAdjustedRating?: boolean | undefined;
   primary: boolean;
   /** Position in the games grid for assistive technology (the first card is 1). */
   rowIndex: number;
@@ -60,6 +67,7 @@ const emit = defineEmits<{
   "toggle-menu": [game: GameRecord];
   "launch-target": [game: GameRecord, target: EffectiveLaunchTarget];
   "check-update": [game: GameRecord];
+  "download-update": [game: GameRecord];
 }>();
 
 // Compact and banner both draw image-only tiles (cover, overlay, bottom row).
@@ -78,6 +86,24 @@ const playVerb = computed(() => (wishlisted.value ? "Set up" : props.running ? "
 const playLabel = computed(() => `${playVerb.value} ${props.game.title}`);
 const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : playLabel.value));
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
+const updateTag = computed(() => updateTagPresentation({
+  version: props.game.latest_version,
+  gameTitle: props.game.title,
+  canDownload: props.canDownloadUpdate,
+  running: props.running,
+  downloadStatus: props.downloadStatus,
+  downloadRunning: props.downloadRunning,
+  downloadReady: props.downloadReady,
+  selectionMode: props.selectionMode,
+  selected: props.selected,
+}));
+const onUpdateClick = (event: MouseEvent) => {
+  if (props.selectionMode) {
+    emit("activate", props.game, event);
+    return;
+  }
+  emit("download-update", props.game);
+};
 </script>
 
 <template>
@@ -110,7 +136,13 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
       },
     ]"
   >
-    <span v-if="selected" class="selection-mark" aria-hidden="true"><IconCheck class="w-3.5 h-3.5" stroke-width="3" /></span>
+    <!-- In selection mode every card shows its mark: an empty circle, or the accent check when selected. -->
+    <span
+      v-if="selectionMode || selected"
+      class="selection-mark"
+      :class="{ 'is-empty': !selected }"
+      aria-hidden="true"
+    ><IconCheck v-if="selected" class="selection-mark-icon" stroke-width="3" /></span>
     <!-- The card is a grid row; the cover and the details are its cells, so the
          buttons inside are valid (a row may hold interactive cells). -->
     <div
@@ -166,14 +198,27 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
           title="Game is running"
           ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />Running</span
         >
-        <span
+        <button
           v-if="updateAvailable"
+          type="button"
           class="update-marker"
-          :title="`Update available: ${game.latest_version}`"
-          ><IconArrowBigUpFilled class="update-marker-icon" aria-hidden="true" /><span
-            >Update<span class="sr-only"> available:</span></span
-          ><span class="update-marker-version">{{ game.latest_version }}</span></span
-        >
+          :aria-label="updateTag.ariaLabel"
+          :title="updateTag.title"
+          @click.stop="onUpdateClick"
+        ><span class="update-marker-body"><IconLoader2
+            v-if="updateTag.showStatus && updateTag.downloading"
+            class="update-marker-icon animate-spin"
+            aria-hidden="true"
+          /><IconDownload
+            v-else-if="updateTag.showStatus"
+            class="update-marker-icon"
+            aria-hidden="true"
+          /><IconArrowBigUpFilled
+            v-else
+            class="update-marker-icon"
+            aria-hidden="true"
+          /><span v-if="updateTag.showStatus" class="update-marker-status">{{ updateTag.statusText }}</span
+          ><template v-else><span>Update</span><span class="update-marker-version">{{ game.latest_version }}</span></template></span></button>
         <span
           v-if="game.is_favorite"
           class="card-indicator"
@@ -185,7 +230,7 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
         <span v-if="isImageTileLayout && unplayed" class="unplayed-label unplayed-on-art">Unplayed</span>
       </div>
       <button
-        v-if="!isImageTileLayout && !selected && updateCheckUrl(game)"
+        v-if="!isImageTileLayout && !selectionMode && !selected && updateCheckUrl(game)"
         @click.stop="emit('check-update', game)"
         :disabled="updateBusy"
         :title="`Check updates for ${game.title}`"
@@ -205,16 +250,26 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
         role="img"
         :aria-label="rating.label"
         :title="rating.label"
-        ><IconStarFilled class="w-3 h-3" aria-hidden="true" /><span aria-hidden="true">{{ rating.value }}</span></span
+        ><IconStarFilled class="w-3 h-3 shrink-0" aria-hidden="true" /><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
+          v-if="showAdjustedRating && rating.weighted"
+          class="rating-badge-adj"
+          aria-hidden="true"
+          >· adj. {{ rating.weighted }}</span
+        ></span
       >
       <div
         v-if="isImageTileLayout"
         class="compact-image-overlay banner-reveal absolute inset-0 rounded-xl"
       ></div>
+      <!-- Banner: the title always shows in a thin strip; only Play and the target chooser reveal on hover or focus. -->
       <div
         v-if="isImageTileLayout"
-        class="banner-reveal absolute inset-x-0 bottom-0 z-10 p-2 flex items-end gap-2"
-        :class="layoutMode === 'banner' ? 'justify-start' : 'justify-between'"
+        class="absolute inset-x-0 bottom-0 z-10 flex gap-2"
+        :class="
+          layoutMode === 'banner'
+            ? ['banner-strip items-center', { 'has-targets': additionalTargets }]
+            : 'p-2 items-end justify-between'
+        "
       >
         <h3
           class="compact-title text-sm font-bold leading-tight"
@@ -229,13 +284,13 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
         </h3>
         <div
           class="relative flex shrink-0"
-          :class="{ 'order-first': layoutMode === 'banner' }"
+          :class="{ 'banner-reveal banner-controls': layoutMode === 'banner' }"
         >
           <button
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState"
             class="compact-play-btn rounded-md p-2"
-            :class="[wishlisted ? 'ui-setup-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
+            :class="[wishlisted ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
             :aria-label="playLabel"
             :title="playTitle"
           >
@@ -333,7 +388,7 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
             :title="playTitle"
             :aria-label="playLabel"
             class="play-btn ui-action-btn px-2.5 py-1.5 rounded-lg text-xs font-bold"
-            :class="[wishlisted ? 'ui-setup-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
+            :class="[wishlisted ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
           >
             <IconPlayerStopFilled
               v-if="!wishlisted && running"
@@ -378,15 +433,61 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 </template>
 
 <style scoped>
-.is-selected { box-shadow: inset 0 0 0 3px var(--brand); }
-.selection-mark { position: absolute; z-index: 15; top: .5rem; right: .5rem; display: inline-flex; padding: .3rem; border-radius: 999px; background: var(--brand); color: var(--on-brand); box-shadow: 0 1px 4px rgba(0, 0, 0, .35); }
+/* The selected ring is drawn on a layer above the cover, so it shows on all
+   four edges. It covers the card border and lets clicks through. */
+.game-card.is-selected::after {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  z-index: 14;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 3px var(--brand);
+  pointer-events: none;
+}
+/* Top-right, where the update check sits outside selection mode (it hides then). */
+.selection-mark {
+  position: absolute;
+  z-index: 15;
+  top: 0.5rem;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 2px solid var(--brand);
+  border-radius: 999px;
+  background: var(--brand);
+  color: var(--on-brand);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+}
+/* Not selected yet: an empty ring on a dark scrim, readable on any cover in both themes. */
+.selection-mark.is-empty {
+  border-color: var(--overlay-control-text);
+  background: var(--overlay-scrim);
+}
+.selection-mark-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+}
+/* A thin solid scrim (no gradient) keeps the title readable on any cover, so a
+   game with a placeholder cover is still named at rest. */
+.banner-strip {
+  padding: 0.375rem 0.5rem;
+  border-radius: 0 0 0.75rem 0.75rem;
+  background: var(--overlay-scrim-strong);
+}
 .banner-title {
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  line-clamp: 2;
-  -webkit-box-orient: vertical;
+  max-height: none;
+  white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
+}
+/* Play and the target chooser sit at the right end, above the strip, so they add no height to it. */
+.banner-controls {
+  position: absolute;
+  right: 0.375rem;
+  bottom: 0.25rem;
 }
 /* Hidden only visually: opacity keeps Play clickable and focusable, so a click
    that arrives before :hover applies still hits the button, not the card. */
@@ -405,10 +506,26 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
     opacity: 1;
   }
 }
-/* Play sits bottom-left here, so the chooser opens rightward from it. */
-.library-cards--banner .launch-target-menu {
-  right: auto;
-  left: 0;
+/* While the controls show, the title stops short of them. */
+.library-cards--banner .game-card:hover .banner-strip,
+.library-cards--banner .game-card:focus-within .banner-strip,
+.library-cards--banner .game-card.is-running .banner-strip,
+.library-cards--banner .game-card.is-menu-open .banner-strip {
+  padding-right: 3rem;
+}
+.library-cards--banner .game-card:hover .banner-strip.has-targets,
+.library-cards--banner .game-card:focus-within .banner-strip.has-targets,
+.library-cards--banner .game-card.is-running .banner-strip.has-targets,
+.library-cards--banner .game-card.is-menu-open .banner-strip.has-targets {
+  padding-right: 5.25rem;
+}
+@media (hover: none) {
+  .library-cards--banner .banner-strip {
+    padding-right: 3.5rem;
+  }
+  .library-cards--banner .banner-strip.has-targets {
+    padding-right: 6.5rem;
+  }
 }
 .game-card:focus-visible {
   outline: 2px solid var(--brand);
@@ -452,9 +569,33 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
   font-weight: 700;
   line-height: 1.2;
 }
-/* The update marker: a solid tag with an icon and the word "Update", so it reads
-   without colour. It sits on cover art, so it keeps a solid fill in both themes. */
+/* The update marker: a solid green button with an icon and the word "Update",
+   so it reads without colour. The outer button keeps a 2.25rem+ clickable area
+   while the visual tag stays compact on cover art. */
 .update-marker {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  max-width: 100%;
+  padding: 0.45rem 0;
+  margin: -0.45rem 0;
+  border: 0;
+  border-radius: 0.45rem;
+  background: transparent;
+  cursor: pointer;
+  text-align: left;
+}
+@media (pointer: coarse) {
+  .update-marker {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+    padding: 0.7rem 0;
+    margin: -0.7rem 0;
+  }
+}
+.update-marker-body {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -468,7 +609,33 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
   font-weight: 800;
   line-height: 1.2;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+  transition: filter var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
+.update-marker:hover .update-marker-body {
+  filter: brightness(1.08);
+}
+.update-marker:active .update-marker-body {
+  transform: scale(0.97);
+}
+.update-marker:focus-visible {
+  outline: none;
+  z-index: 2;
+}
+.update-marker:focus-visible .update-marker-body {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--bg-surface), 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+:global(html[data-input="controller"]) .update-marker:focus-visible .update-marker-body {
+  outline: none;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+@media (prefers-reduced-motion: reduce) {
+  .update-marker-body { transition: none; }
+  .update-marker:active .update-marker-body { transform: none; }
+}
+:global(.motion-off) .update-marker-body { transition: none; }
+:global(.motion-off) .update-marker:active .update-marker-body { transform: none; }
 .update-marker-icon {
   width: 0.9rem;
   height: 0.9rem;
@@ -481,6 +648,13 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
   white-space: nowrap;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
+}
+.update-marker-status {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 /* Plain text facts with a dot between them: no boxes, so they stay behind the cover marker.
    Each dot sits in the gap before its fact. The dot of a fact that starts a line
@@ -557,8 +731,15 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
   transform: none;
 }
 
+.play-btn {
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+}
+
 .target-menu-toggle {
-  margin-left: 0.35rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  margin-left: 0.25rem;
   background: var(--bg-raised);
   border: 1px solid var(--border-hover);
   color: var(--text-secondary);
@@ -589,6 +770,7 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
   justify-content: space-between;
   gap: 0.75rem;
   width: 100%;
+  min-height: 2.25rem;
   padding: 0.45rem 0.55rem;
   border-radius: 0.4rem;
   color: var(--text-primary);
@@ -621,12 +803,35 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 }
 
 .compact-target-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   margin-left: 0.25rem;
   border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
 .compact-play-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
   transition: background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, color var(--motion-fast) ease;
+}
+
+@media (pointer: coarse) {
+  .play-btn,
+  .target-menu-toggle,
+  .compact-play-btn,
+  .compact-target-toggle {
+    min-width: 2.75rem;
+    min-height: 2.75rem;
+  }
+  .launch-target-menu-item {
+    min-height: 2.75rem;
+  }
 }
 
 .compact-play-btn.ui-setup-btn {
@@ -651,6 +856,19 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 
 .compact-play-btn.ui-setup-btn:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
+}
+
+/* Over cover art, Stop uses a dark crimson scrim so it stays distinct and readable on any artwork. */
+.compact-play-btn.ui-stop-btn {
+  background: rgba(127, 29, 29, 0.86);
+  box-shadow: inset 0 0 0 1px rgba(252, 165, 165, 0.55);
+  color: #fef2f2;
+}
+
+.compact-play-btn.ui-stop-btn:hover:not(:disabled) {
+  background: rgba(153, 27, 27, 0.94);
+  box-shadow: inset 0 0 0 1px rgba(252, 165, 165, 0.8);
+  color: #ffffff;
 }
 
 /* Play is quiet at rest, so a full grid is not a wall of green buttons. It turns
@@ -680,6 +898,14 @@ const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 }
 .rating-badge svg {
   color: #facc15;
+}
+.rating-badge-value,
+.rating-badge-adj {
+  font-variant-numeric: tabular-nums;
+}
+.rating-badge-adj {
+  font-weight: 500;
+  color: color-mix(in srgb, var(--overlay-control-text) 85%, transparent);
 }
 
 .update-overlay-btn {

@@ -6,28 +6,40 @@
 // Alt+click or the minus key on the pill emit `exclude` too.
 // Other listeners and attributes, such as `data-tag` and the tag pill's
 // contextmenu and Shift+F10 handlers, go to the main button, not the wrapper.
-import { IconBan, IconCheck, IconMinus } from "@tabler/icons-vue";
+import { computed, useAttrs } from "vue";
+import { IconBan, IconCheck, IconLock, IconMinus } from "@tabler/icons-vue";
 import type { FilterValueState } from "../utils/libraryGames";
 
 defineOptions({ inheritAttrs: false });
 
+const attrs = useAttrs();
 const props = defineProps<{
   label: string;
   state: FilterValueState;
   count?: number | undefined;
   color?: string | undefined;
   excludable?: boolean | undefined;
+  locked?: boolean | undefined;
 }>();
 
 const emit = defineEmits<{ activate: []; exclude: [] }>();
 
+const mainTitle = computed(() =>
+  props.locked
+    ? "Locked by this smart collection. Choose Edit rules to change it."
+    : typeof attrs.title === "string"
+      ? attrs.title
+      : undefined,
+);
+
 function onClick(event: MouseEvent): void {
+  if (props.locked) return;
   if (props.excludable && event.altKey) emit("exclude");
   else emit("activate");
 }
 
 function onKeydown(event: KeyboardEvent): void {
-  if (!props.excludable || event.key !== "-" || event.ctrlKey || event.metaKey) return;
+  if (props.locked || !props.excludable || event.key !== "-" || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
   emit("exclude");
 }
@@ -36,15 +48,24 @@ function onKeydown(event: KeyboardEvent): void {
 <template>
   <span
     class="filter-pill"
-    :class="[`filter-pill--${props.state}`, { 'filter-pill--excludable': props.excludable }]"
+    :class="[
+      `filter-pill--${props.state}`,
+      {
+        'filter-pill--excludable': props.excludable && !props.locked,
+        'filter-pill--locked': props.locked,
+      },
+    ]"
     :data-tag-color="props.color || undefined"
     :data-filter-state="props.state"
+    :data-filter-locked="props.locked ? 'true' : undefined"
   >
     <button
       type="button"
       v-bind="$attrs"
       class="filter-pill-main"
       :aria-pressed="props.state === 'include'"
+      :aria-disabled="props.locked ? 'true' : undefined"
+      :title="mainTitle"
       @click="onClick"
       @keydown="onKeydown"
     >
@@ -54,12 +75,14 @@ function onKeydown(event: KeyboardEvent): void {
       <slot v-else name="icon" />
       <span class="filter-pill-label">{{ props.label }}</span>
       <span v-if="props.count !== undefined" class="filter-pill-count">{{ props.count }}</span>
+      <IconLock v-if="props.locked" class="filter-pill-lock" aria-hidden="true" />
       <!-- The pill is relative so this absolute span stays inside the filter
            pane's scroll area; otherwise it can stretch <main> past the window. -->
       <span v-if="props.state === 'exclude'" class="sr-only">, excluded</span>
+      <span v-if="props.locked" class="sr-only">, locked by smart collection</span>
     </button>
     <button
-      v-if="props.excludable"
+      v-if="props.excludable && !props.locked"
       type="button"
       class="filter-pill-exclude"
       :aria-label="`Exclude ${props.label}`"
@@ -124,9 +147,12 @@ function onKeydown(event: KeyboardEvent): void {
 .filter-pill-main {
   display: inline-flex;
   align-items: center;
+  justify-content: center;
   gap: 0.3rem;
-  min-width: 0;
-  padding: 0.25rem 0.625rem;
+  min-width: 2.25rem;
+  min-height: 2.25rem;
+  max-width: 100%;
+  padding: 0.375rem 0.6875rem;
   border-radius: inherit;
   color: inherit;
   text-align: left;
@@ -144,6 +170,22 @@ function onKeydown(event: KeyboardEvent): void {
   width: 0.8125rem;
   height: 0.8125rem;
   flex-shrink: 0;
+}
+.filter-pill-lock {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+}
+.filter-pill--include[data-tag-color] .filter-pill-lock,
+.filter-pill--exclude .filter-pill-lock {
+  color: inherit;
+}
+.filter-pill--locked {
+  border-style: dashed;
+}
+.filter-pill--locked .filter-pill-main {
+  cursor: default;
 }
 .filter-pill-dot {
   width: 0.5rem;
@@ -209,7 +251,7 @@ function onKeydown(event: KeyboardEvent): void {
   outline-offset: 1px;
 }
 @media (pointer: coarse) {
-  .filter-pill-main { min-height: 44px; }
+  .filter-pill-main { min-width: 2.75rem; min-height: 2.75rem; }
   .filter-pill-exclude { width: 1.75rem; height: 1.75rem; top: -0.75rem; right: -0.75rem; }
 }
 @media (prefers-reduced-motion: reduce) {
