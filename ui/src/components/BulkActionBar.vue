@@ -205,22 +205,24 @@ const infoReason = computed(() => {
 
 <template>
   <div ref="root" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" aria-label="Bulk actions" @keydown="onMenuKeydown">
-    <strong class="bulk-count" :aria-label="selectionSummaryText">
+    <strong class="bulk-count text-sm" :aria-label="selectionSummaryText">
       <span>{{ games.length }} selected</span>
       <span v-if="hiddenCountValue > 0" class="bulk-hidden-note"> ({{ hiddenCountValue }} hidden by filters)</span>
     </strong>
     <button
-      class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface"
+      class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface"
       :disabled="!canSelectAll"
       :title="canSelectAll ? undefined : 'No visible games to select'"
       @click="emit('select-all')"
     >Select all</button>
-    <button class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="emit('done')">Done</button>
+    <button class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface" @click="emit('done')">Done</button>
+
+    <span class="bulk-divider" aria-hidden="true"></span>
 
     <div v-for="menu in menus" :key="menu.id" class="bulk-menu">
       <button
         :ref="(el) => setTrigger(menu.id, el)"
-        class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface"
+        class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface"
         aria-haspopup="menu"
         :aria-expanded="openMenu === menu.id"
         :data-bulk-menu="menu.id"
@@ -318,7 +320,7 @@ const infoReason = computed(() => {
 
     <div class="bulk-remove-group">
       <button
-        class="ui-action-btn bulk-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface bulk-danger"
+        class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface bulk-danger"
         :disabled="busy"
         :aria-describedby="removeHintId"
         @click="emit('action', 'remove')"
@@ -329,24 +331,25 @@ const infoReason = computed(() => {
 </template>
 
 <style scoped>
-.bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-card); }
+.bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-modal); }
 .bulk-count { margin-right: 0.25rem; color: var(--text-primary); font-variant-numeric: tabular-nums; }
+.bulk-divider { width: 1px; height: 1.375rem; margin-inline: 0.125rem; background: var(--border); flex-shrink: 0; }
 .bulk-hidden-note { font-weight: 500; color: var(--text-secondary); }
-.bulk-btn { min-width: 2.25rem; min-height: 2.25rem; color: var(--text-primary); border: 1px solid var(--border); }
+.bulk-btn { min-width: 2.25rem; min-height: 2.25rem; background: var(--bg-raised); color: var(--text-primary); border: 1px solid var(--border); }
 /* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
 .bulk-btn:disabled { background: var(--bg-raised); color: var(--text-muted); border-color: transparent; outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
-.bulk-btn[aria-expanded="true"] { background: var(--bg-raised); border-color: var(--border-hover); }
-.bulk-danger { color: var(--danger-text); border-color: var(--danger-border); }
+.bulk-btn[aria-expanded="true"] { background: var(--bg-overlay); border-color: var(--border-hover); }
+.bulk-danger { background: transparent; color: var(--danger-text); border-color: var(--danger-border); }
 .bulk-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-text); }
-.bulk-remove-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.bulk-remove-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
 .bulk-remove-note { color: var(--text-muted); font-size: 0.75rem; line-height: 1.3; }
 .bulk-menu { position: relative; }
 .bulk-menu-panel {
   position: fixed; z-index: 100;
-  width: 15rem; max-width: calc(var(--app-vw) - 16px); max-height: min(60vh, calc(var(--app-vh) - 16px)); overflow-y: auto;
+  width: 15rem; max-width: calc(var(--app-vw) - 16px); max-height: min(calc(var(--app-vh) * 0.6), calc(var(--app-vh) - 16px)); overflow-y: auto;
   display: flex; flex-direction: column; gap: 2px; padding: 0.4rem;
   background: var(--bg-surface); color: var(--text-primary);
-  border: 1px solid var(--border-hover); border-radius: 0.5rem; box-shadow: var(--shadow-card);
+  border: 1px solid var(--border-hover); border-radius: 0.625rem; box-shadow: var(--shadow-modal);
 }
 .bulk-menu-panel [role="menuitem"] {
   display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;

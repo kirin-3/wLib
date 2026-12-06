@@ -272,10 +272,10 @@ const onUpdateClick = (event: MouseEvent) => {
         "
       >
         <h3
-          class="compact-title text-sm font-bold leading-tight"
+          class="compact-title text-sm font-bold leading-tight min-w-0 flex-1"
           :class="
             layoutMode === 'banner'
-              ? 'banner-title min-w-0 flex-1'
+              ? 'banner-title'
               : ''
           "
           :title="game.title"
@@ -473,21 +473,25 @@ const onUpdateClick = (event: MouseEvent) => {
 /* A thin solid scrim (no gradient) keeps the title readable on any cover, so a
    game with a placeholder cover is still named at rest. */
 .banner-strip {
-  padding: 0.375rem 0.5rem;
+  min-height: 2.75rem;
+  padding: 0.5rem 0.75rem;
   border-radius: 0 0 0.75rem 0.75rem;
   background: var(--overlay-scrim-strong);
 }
 .banner-title {
+  display: block;
   max-height: none;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
+  -webkit-line-clamp: unset;
 }
-/* Play and the target chooser sit at the right end, above the strip, so they add no height to it. */
+/* Play and the target chooser sit vertically centered at the right end of the strip. */
 .banner-controls {
   position: absolute;
-  right: 0.375rem;
-  bottom: 0.25rem;
+  right: 0.5rem;
+  top: 50%;
+  transform: translateY(-50%);
 }
 /* Hidden only visually: opacity keeps Play clickable and focusable, so a click
    that arrives before :hover applies still hits the button, not the card. */
@@ -511,13 +515,13 @@ const onUpdateClick = (event: MouseEvent) => {
 .library-cards--banner .game-card:focus-within .banner-strip,
 .library-cards--banner .game-card.is-running .banner-strip,
 .library-cards--banner .game-card.is-menu-open .banner-strip {
-  padding-right: 3rem;
+  padding-right: 3.25rem;
 }
 .library-cards--banner .game-card:hover .banner-strip.has-targets,
 .library-cards--banner .game-card:focus-within .banner-strip.has-targets,
 .library-cards--banner .game-card.is-running .banner-strip.has-targets,
 .library-cards--banner .game-card.is-menu-open .banner-strip.has-targets {
-  padding-right: 5.25rem;
+  padding-right: 5.5rem;
 }
 @media (hover: none) {
   .library-cards--banner .banner-strip {
@@ -541,6 +545,12 @@ const onUpdateClick = (event: MouseEvent) => {
   box-shadow:
     0 0 0 2px var(--brand),
     var(--shadow-card);
+}
+.game-card.is-running:hover {
+  border-color: var(--brand);
+  box-shadow:
+    0 0 0 2px var(--brand),
+    0 4px 20px var(--brand-glow);
 }
 .cover-badges {
   position: absolute;
@@ -704,9 +714,14 @@ const onUpdateClick = (event: MouseEvent) => {
   color: var(--danger-text);
 }
 .card-indicator {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: var(--overlay-scrim-strong);
+  border: 1px solid var(--overlay-border);
   border-radius: 0.3rem;
   padding: 0.25rem;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
 /* The marker sits on the dark scrim in both themes, so it keeps the bright yellow
    (the light theme darkens the yellow-400 utility for white surfaces). */
@@ -725,10 +740,19 @@ const onUpdateClick = (event: MouseEvent) => {
   transform: translateY(-2px);
 }
 
-.motion-off .game-card:not(.is-running):hover {
-  border-color: var(--border);
-  box-shadow: var(--shadow-card);
+:global(.motion-off) .game-card {
+  transition: none;
+}
+:global(.motion-off) .game-card:hover {
   transform: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .game-card {
+    transition: none;
+  }
+  .game-card:hover {
+    transform: none;
+  }
 }
 
 .play-btn {
@@ -759,9 +783,9 @@ const onUpdateClick = (event: MouseEvent) => {
   max-width: 16rem;
   padding: 0.35rem;
   border: 1px solid var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background: var(--bg-surface);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-modal);
 }
 
 .launch-target-menu-item {
@@ -793,12 +817,14 @@ const onUpdateClick = (event: MouseEvent) => {
 }
 
 .compact-title {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
   color: #f8fafc;
   text-shadow:
     0 1px 2px rgba(0, 0, 0, 0.95),
     0 0 8px rgba(0, 0, 0, 0.85);
   -webkit-text-stroke: 0.4px rgba(0, 0, 0, 0.65);
-  max-height: 2.6em;
   overflow: hidden;
 }
 

@@ -212,12 +212,12 @@ const onUpdateClick = (event: MouseEvent) => {
       >
         {{ game.engine || "Unknown" }}
       </td>
-      <td class="text-xs">
+      <td class="col-playtime row-tabular text-xs">
         <template v-if="playtimeText">{{ playtimeText }}</template>
         <span v-else class="row-empty" title="Not played yet"><span aria-hidden="true">—</span><span class="sr-only">Not played yet</span></span>
       </td>
       <td
-        class="col-last-played text-xs"
+        class="col-last-played row-tabular text-xs"
         :title="game.last_played || 'Not played yet'"
       >
         <template v-if="lastPlayedText">{{ lastPlayedText }}</template>
@@ -331,6 +331,18 @@ td {
   border-bottom: 1px solid var(--border);
   white-space: nowrap;
 }
+td:first-child {
+  padding-left: 0.75rem;
+}
+td:last-child {
+  padding-right: 0.75rem;
+}
+.game-row:last-child td {
+  border-bottom: 0;
+}
+.row-tabular {
+  font-variant-numeric: tabular-nums;
+}
 button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
@@ -367,6 +379,11 @@ button:focus-visible {
 }
 @container (max-width: 50rem) {
   .col-state {
+    display: none;
+  }
+}
+@container (max-width: 36rem) {
+  .col-playtime {
     display: none;
   }
 }
@@ -450,6 +467,10 @@ button:focus-visible {
   line-height: 1;
   text-align: center;
   cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.table-target-select:hover {
+  background: var(--bg-overlay);
 }
 .table-target-select:focus-visible {
   outline: 2px solid var(--brand);
@@ -552,7 +573,7 @@ button:focus-visible {
   white-space: nowrap;
 }
 .row-move { display: flex; align-items: center; gap: 0.5rem; }
-.row-move-label { font-size: 0.75rem; font-weight: 600; color: var(--brand); white-space: nowrap; }
+.row-move-label { font-size: 0.75rem; font-weight: 600; color: var(--brand); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .row-move-track { flex: 1; max-width: 8rem; height: 0.25rem; border-radius: 9999px; background: var(--bg-inset); overflow: hidden; }
 .row-move-fill { display: block; height: 100%; background: var(--brand); transition: width 0.4s ease; }
 </style>

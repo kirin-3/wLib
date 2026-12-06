@@ -364,18 +364,23 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   gap: 0.4rem;
   min-width: 2.25rem;
   min-height: 2.375rem;
-  padding: 0.5rem 0.75rem;
+  padding: 0.375rem 0.75rem;
   white-space: nowrap;
   border: 1px solid var(--border);
   border-radius: 0.5rem;
-  background: transparent;
+  background: var(--bg-surface);
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 500;
+  line-height: 1.25rem;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 .view-menu-trigger:hover {
-  background: var(--bg-overlay);
+  background: var(--bg-raised);
+  border-color: var(--border-hover);
+}
+.view-menu--open .view-menu-trigger {
+  background: var(--bg-raised);
   border-color: var(--border-hover);
 }
 .view-menu-trigger:focus-visible {
@@ -486,7 +491,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   outline-offset: -1px;
 }
 .view-menu-seg-btn.is-selected {
-  border-color: var(--brand-deep);
+  border-color: var(--brand);
   background: var(--brand-glow-strong);
   color: var(--text-primary);
   font-weight: 600;
@@ -594,5 +599,19 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
     clip: rect(0, 0, 0, 0);
     white-space: nowrap;
   }
+}
+@media (prefers-reduced-motion: reduce) {
+  .view-menu-trigger,
+  .view-menu-chevron,
+  .view-menu-seg-btn,
+  .view-menu-sort-item {
+    transition: none;
+  }
+}
+:global(.motion-off) .view-menu-trigger,
+:global(.motion-off) .view-menu-chevron,
+:global(.motion-off) .view-menu-seg-btn,
+:global(.motion-off) .view-menu-sort-item {
+  transition: none;
 }
 </style>

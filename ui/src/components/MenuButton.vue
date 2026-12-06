@@ -269,7 +269,16 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
 .menu-button-trigger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bg-overlay); border-color: var(--border-hover); }
-.menu-button-trigger:disabled, .menu-button-trigger[aria-disabled="true"] { opacity: .6; cursor: not-allowed; }
+.menu-button--open .menu-button-toggle { background: var(--bg-overlay); border-color: var(--border-hover); }
+/* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
+.menu-button-trigger:disabled, .menu-button-trigger[aria-disabled="true"] {
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  border-color: transparent;
+  outline: 1px dashed var(--border-hover);
+  outline-offset: -1px;
+  cursor: not-allowed;
+}
 .menu-button--split .menu-button-main { border-top-right-radius: 0; border-bottom-right-radius: 0; }
 .menu-button--split .menu-button-toggle { border-top-left-radius: 0; border-bottom-left-radius: 0; margin-left: -1px; padding-inline: .5rem; }
 .menu-button-chevron { width: 1rem; height: 1rem; flex-shrink: 0; transition: transform .15s ease; }
@@ -277,8 +286,8 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-panel {
   position: absolute; z-index: 40; top: calc(100% + .3rem);
   min-width: 100%; width: max-content; max-width: min(22rem, calc(var(--app-vw) - 16px)); max-height: 20rem; overflow-y: auto;
-  padding: .375rem; border: 1px solid var(--border); border-radius: .5rem;
-  background: var(--bg-surface); box-shadow: 0 6px 20px #0003;
+  padding: .375rem; border: 1px solid var(--border); border-radius: .625rem;
+  background: var(--bg-surface); box-shadow: var(--shadow-modal);
 }
 .menu-button-panel--start { left: 0; }
 .menu-button-panel--end { right: 0; }
@@ -307,4 +316,9 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   .menu-button-trigger { min-width: 2.75rem; min-height: 2.75rem; }
   .menu-button-item { min-height: 2.75rem; }
 }
+@media (prefers-reduced-motion: reduce) {
+  .menu-button-trigger, .menu-button-chevron { transition: none; }
+}
+:global(.motion-off) .menu-button-trigger,
+:global(.motion-off) .menu-button-chevron { transition: none; }
 </style>

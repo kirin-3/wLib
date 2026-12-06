@@ -75,6 +75,7 @@ import {
   IconCircleCheck,
   IconPlayerPause,
   IconProgress,
+  IconArrowDown,
   IconArrowLeft,
   IconArrowUp,
   IconCircleDot,
@@ -371,7 +372,7 @@ const tableColumns: Array<{ id: string; sortKey?: SortField; label: string; clas
   { id: "play_status", sortKey: "play_status", label: "Status" },
   { id: "state", label: "State", class: "col-state" },
   { id: "engine", sortKey: "engine", label: "Engine", class: "col-engine" },
-  { id: "playtime_seconds", sortKey: "playtime_seconds", label: "Playtime" },
+  { id: "playtime_seconds", sortKey: "playtime_seconds", label: "Playtime", class: "col-playtime" },
   { id: "last_played", sortKey: "last_played", label: "Last played", class: "col-last-played" },
 ];
 
@@ -657,6 +658,10 @@ const selectCollection = (collection: FilterCollection) => {
 // saved. Narrower windows show it as a drawer over the games; the drawer always
 // starts closed and its state is not saved (see utils/navLayout.ts).
 const windowCssWidth = useWindowCssWidth();
+// Full hint fits ~24rem; narrow windows get a short prompt so it never clips mid-word.
+const searchPlaceholder = computed(() =>
+  windowCssWidth.value < 480 ? "Search games…" : "Search titles, aliases, developer, tags or engine…",
+);
 const filtersAsDrawer = computed(() => filtersPaneMode(windowCssWidth.value) === "drawer");
 const filtersDrawerOpen = ref(false);
 const filtersPaneShown = computed(() => (filtersAsDrawer.value ? filtersDrawerOpen.value : !isFiltersCollapsed.value));
@@ -3409,7 +3414,7 @@ onUnmounted(() => {
               :aria-pressed="paneFilterCollection === collection.value || quickFilterLocked(collection.value)"
               :aria-disabled="quickFilterLocked(collection.value) ? 'true' : undefined"
               :title="quickFilterLocked(collection.value) ? 'Locked by this smart collection. Choose Edit rules to change it.' : undefined"
-              class="w-full min-h-11 flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-medium transition-colors ui-hover-surface"
+              class="quick-filter-btn w-full min-h-9 flex items-center gap-2 px-3 py-1.5 rounded-lg text-sm font-medium transition-colors ui-hover-surface"
               :class="{ 'quick-filter-locked': quickFilterLocked(collection.value) }"
               :style="
                 paneFilterCollection === collection.value || quickFilterLocked(collection.value)
@@ -4088,7 +4093,7 @@ onUnmounted(() => {
             v-model="searchQuery"
             type="text"
             aria-label="Search games"
-            placeholder="Search titles, aliases, developer, tags or engine…"
+            :placeholder="searchPlaceholder"
             class="library-search-input w-full rounded-lg pl-10 pr-10 py-2 text-sm focus:outline-none"
           />
           <!-- Named after the field, so it differs from the no-results "Clear search" button. -->
@@ -4107,7 +4112,7 @@ onUnmounted(() => {
         <div class="library-toolbar-controls">
           <button
             @click="toggleFiltersPane"
-            class="library-toolbar-btn ui-action-btn relative ui-hover-surface active:scale-95"
+            class="library-toolbar-btn ui-action-btn relative"
             :aria-expanded="filtersPaneShown"
             :aria-label="activeFilterCount > 0 ? `Filters, ${activeFilterCount} active` : 'Filters'"
             :title="filtersPaneShown ? 'Hide filters' : 'Show filters'"
@@ -4116,7 +4121,7 @@ onUnmounted(() => {
             <span class="library-toolbar-label">Filters</span>
             <span
               v-if="activeFilterCount > 0"
-              class="absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-full px-1 text-xs font-bold flex items-center justify-center"
+              class="library-toolbar-badge absolute -top-1.5 -right-1.5 min-w-5 h-5 rounded-full px-1 text-xs font-bold flex items-center justify-center"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
             >
@@ -4125,7 +4130,7 @@ onUnmounted(() => {
           </button>
           <button
             type="button"
-            class="library-toolbar-btn ui-action-btn ui-hover-surface active:scale-95"
+            class="library-toolbar-btn ui-action-btn"
             :aria-pressed="selectionMode"
             aria-label="Select"
             title="Select games for bulk actions"
@@ -4304,14 +4309,13 @@ onUnmounted(() => {
           <button
             v-if="!savePresetOpen"
             ref="savePresetButton"
-            class="filter-preset-btn ui-action-btn px-3 py-1 text-xs"
-            style="color: var(--text-secondary)"
+            class="filter-preset-btn ui-action-btn px-2.5 py-1 text-xs font-medium"
             title="Save the current filters and sort as a smart collection"
             @click="openSavePreset"
           >Save as smart collection</button>
           <form
             v-else
-            class="flex items-center gap-1"
+            class="flex items-center gap-1.5"
             @submit.prevent="saveFilterPreset"
             @keydown.esc.stop.prevent="closeSavePreset"
           >
@@ -4328,8 +4332,7 @@ onUnmounted(() => {
             />
             <button
               type="submit"
-              class="filter-preset-btn ui-action-btn px-2 py-1 rounded-lg text-xs font-semibold border active:scale-95 active:bg-[var(--bg-overlay)]"
-              style="color: var(--text-secondary); border-color: var(--border)"
+              class="smart-edit-btn smart-edit-btn--primary"
               title="Save the current filters and sort as a smart collection"
             >Save</button>
             <span v-if="presetError" id="save-preset-error" role="alert" class="text-xs" style="color: var(--danger-text)">{{ presetError }}</span>
@@ -4354,15 +4357,14 @@ onUnmounted(() => {
         <p v-if="loadErrorCause" class="library-load-cause">Cause: {{ loadErrorCause }}</p>
         <p class="empty-state-subtext">Retry, or restart wLib if this keeps happening.</p>
         <button
-          class="ui-action-btn px-3 py-1.5 rounded-lg text-sm font-medium border active:scale-95 active:bg-[var(--bg-overlay)]"
-          style="color: var(--text-primary); border-color: var(--border-hover)"
+          class="library-no-results-btn ui-action-btn"
           @click="loadGames"
         >
           <IconRefresh class="ui-action-icon" aria-hidden="true" />
           Retry
         </button>
       </div>
-      <div v-else-if="displayState === 'loading'" class="library-skeletons grid gap-5 pb-12"
+      <div v-else-if="displayState === 'loading'" class="library-skeletons grid gap-4 pb-12"
         :class="layoutMode === 'list' ? 'library-skeletons--list' : `library-cards--${layoutMode}`"
         role="status" aria-label="Loading library" aria-busy="true">
         <div v-for="n in 12" :key="n" class="library-skeleton rounded-xl"
@@ -4478,7 +4480,7 @@ onUnmounted(() => {
         </div>
       </div>
 
-      <div v-else-if="layoutMode === 'list'" ref="listScroller" class="library-table-wrap pb-12">
+      <div v-else-if="layoutMode === 'list'" ref="listScroller" class="library-table-wrap mb-12">
         <table class="library-table library-window" role="grid" aria-label="Games" aria-multiselectable="true" :aria-rowcount="filteredGames.length + 1">
           <caption class="sr-only">
             Games in your library. Select a column header to sort.
@@ -4503,14 +4505,22 @@ onUnmounted(() => {
                 <button
                   v-if="column.sortKey"
                   @click="toggleSort(column.sortKey)"
-                  class="w-full text-left py-3 whitespace-nowrap"
+                  class="library-th-btn w-full text-left py-2.5 whitespace-nowrap"
+                  :class="{ 'is-sorted': effectiveSort.sortBy === column.sortKey }"
                 >
-                  {{ column.label }}
-                  <span v-if="effectiveSort.sortBy === column.sortKey" aria-hidden="true">{{
-                    effectiveSort.sortDir === "asc" ? "↑" : "↓"
-                  }}</span>
+                  <span>{{ column.label }}</span>
+                  <IconArrowUp
+                    v-if="effectiveSort.sortBy === column.sortKey && effectiveSort.sortDir === 'asc'"
+                    class="library-th-sort-icon"
+                    aria-hidden="true"
+                  />
+                  <IconArrowDown
+                    v-else-if="effectiveSort.sortBy === column.sortKey"
+                    class="library-th-sort-icon"
+                    aria-hidden="true"
+                  />
                 </button>
-                <span v-else class="inline-block py-3 whitespace-nowrap font-bold">{{ column.label }}</span>
+                <span v-else class="inline-block py-2.5 whitespace-nowrap font-bold">{{ column.label }}</span>
               </th>
               <th scope="col"><span class="sr-only">Actions</span></th>
             </tr>
@@ -4847,7 +4857,7 @@ onUnmounted(() => {
           </button>
           <button
             role="menuitem"
-            style="color: var(--danger-text)"
+            class="context-item-danger-row"
             @click="deleteCollectionFromTab(collectionTabMenu.name, collectionTabMenu.kind)"
           >
             Delete
@@ -5017,12 +5027,12 @@ onUnmounted(() => {
 }
 /* The move panel sits above the bulk bar; both stay after the last row, so neither covers it. */
 .library-bottom-stack { position: sticky; bottom: 0; z-index: 40; display: flex; flex-direction: column; gap: 0.5rem; }
-.library-skeletons--list { grid-template-columns: 1fr; gap: 8px; }
+.library-skeletons--list { grid-template-columns: 1fr; gap: 0.5rem; }
 .library-skeleton { background: var(--bg-surface); border: 1px solid var(--border); animation: skeleton-pulse 1.5s ease-in-out infinite alternate; }
-.library-skeleton--grid { height: 340px; }
-.library-skeleton--compact { aspect-ratio: 3/4; }
-.library-skeleton--banner { aspect-ratio: 16/7; }
-.library-skeleton--list { height: 64px; }
+.library-skeleton--grid { height: 20rem; }
+.library-skeleton--compact { aspect-ratio: 16/9; }
+.library-skeleton--banner { aspect-ratio: 2/1; }
+.library-skeleton--list { height: 48px; }
 @keyframes skeleton-pulse { to { opacity: 0.5; } }
 :global(.motion-off .library-skeleton) { animation: none; }
 @media (prefers-reduced-motion: reduce) { .library-skeleton { animation: none; } }
@@ -5044,9 +5054,13 @@ onUnmounted(() => {
   padding: 0.15rem 0.35rem;
   font-size: 0.75rem;
   font-weight: 700;
+  font-variant-numeric: tabular-nums;
 }
 .collections-tab-strip {
   scrollbar-width: thin;
+  /* Keeps 2px focus rings + 2px offset unclipped by the horizontal scroll box. */
+  padding: 4px 2px;
+  margin: -4px -2px;
 }
 .collection-tab {
   display: inline-flex;
@@ -5135,8 +5149,9 @@ onUnmounted(() => {
   gap: 0.5rem 1rem;
   padding: 0.6rem 0.85rem;
   border-radius: 0.75rem;
-  border: 1px solid var(--brand-deep);
-  background: var(--brand-glow-strong);
+  border: 1px solid color-mix(in srgb, var(--brand) 42%, var(--border));
+  background: color-mix(in srgb, var(--brand) 8%, var(--bg-surface));
+  box-shadow: var(--shadow-card);
   color: var(--text-primary);
 }
 .smart-edit-bar-title {
@@ -5218,8 +5233,12 @@ onUnmounted(() => {
   position: relative;
   overflow-x: auto;
   container-type: inline-size;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-card);
 }
-/* Hide the least useful column first so titles keep about 12rem before the list
+/* Hide the least useful column first so titles keep enough room before the list
    scrolls sideways. In rem so the text size setting moves the thresholds too. */
 @container (max-width: 58.75rem) {
   .col-engine {
@@ -5236,6 +5255,16 @@ onUnmounted(() => {
     display: none;
   }
 }
+@container (max-width: 36rem) {
+  .col-playtime {
+    display: none;
+  }
+}
+@container (max-width: 32rem) {
+  .library-table th.col-title {
+    min-width: 9rem;
+  }
+}
 .library-table {
   width: 100%;
   border-collapse: collapse;
@@ -5245,10 +5274,19 @@ onUnmounted(() => {
 }
 .library-table th {
   width: 1%;
-  padding: 0.4rem 0.5rem;
+  padding: 0.25rem 0.5rem;
   border-bottom: 1px solid var(--border);
   text-align: left;
   white-space: nowrap;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.library-table th:first-child {
+  padding-left: 0.75rem;
+}
+.library-table th:last-child {
+  padding-right: 0.75rem;
 }
 .library-table th.col-title {
   width: 100%;
@@ -5259,12 +5297,25 @@ onUnmounted(() => {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
 }
-.library-table th {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
 .library-table th button {
   min-height: 2.25rem;
+}
+.library-th-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: inherit;
+  transition: color var(--motion-fast) ease;
+}
+.library-th-btn:hover,
+.library-th-btn.is-sorted {
+  color: var(--text-primary);
+}
+.library-th-sort-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: var(--brand);
 }
 .game-context-menu {
   position: fixed;
@@ -5275,10 +5326,10 @@ onUnmounted(() => {
   overflow-y: auto;
   padding: 0.4rem;
   border: 1px solid var(--border-hover);
-  border-radius: 0.5rem;
+  border-radius: 0.625rem;
   background: var(--bg-surface);
   color: var(--text-primary);
-  box-shadow: var(--shadow-card);
+  box-shadow: var(--shadow-modal);
 }
 .game-context-menu > button {
   display: flex;
@@ -5300,8 +5351,12 @@ onUnmounted(() => {
   gap: 0.1rem;
   color: var(--danger-text);
 }
-.game-context-menu > button.context-item-danger:hover {
+.game-context-menu > button.context-item-danger:hover,
+.game-context-menu > button.context-item-danger-row:hover {
   background: var(--danger-bg);
+}
+.game-context-menu > button.context-item-danger-row {
+  color: var(--danger-text);
 }
 .context-item-label {
   font-weight: 500;
@@ -5325,10 +5380,15 @@ onUnmounted(() => {
   min-height: 2.25rem;
   padding: 0.25rem 0.4rem;
   border: 1px solid var(--border);
-  border-radius: 0.3rem;
+  border-radius: 0.375rem;
   background: var(--bg-inset);
   color: var(--text-primary);
   font-size: 0.75rem;
+  cursor: pointer;
+  transition: border-color var(--motion-fast) ease;
+}
+.game-context-menu .context-status-select:hover {
+  border-color: var(--border-hover);
 }
 .context-collection-item,
 .context-collection-add {
@@ -5555,6 +5615,7 @@ onUnmounted(() => {
   gap: 0.375rem;
   min-height: 2.25rem;
   padding: 0.375rem 0.75rem;
+  background: var(--bg-surface);
   border: 1px solid var(--border-hover);
   border-radius: 0.5rem;
   color: var(--text-primary);
@@ -5568,6 +5629,16 @@ onUnmounted(() => {
 .library-no-results-btn:active {
   background: var(--bg-overlay);
   transform: scale(0.97);
+}
+@media (prefers-reduced-motion: reduce) {
+  .library-first-run-primary:active,
+  .library-no-results-btn:active {
+    transform: none;
+  }
+}
+:global(.motion-off) .library-first-run-primary:active,
+:global(.motion-off) .library-no-results-btn:active {
+  transform: none;
 }
 
 /* Active-filter chips. An excluded value keeps the pill's ban icon and red
@@ -5583,6 +5654,18 @@ onUnmounted(() => {
 }
 .filter-preset-btn {
   min-height: 2.25rem;
+  border: 1px solid transparent;
+  border-radius: 0.5rem;
+  color: var(--text-secondary);
+}
+.filter-preset-btn:hover {
+  background: var(--bg-raised);
+  border-color: var(--border);
+  color: var(--text-primary);
+}
+.filter-preset-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 .filter-chip:hover {
   border-color: var(--border-hover);
@@ -5599,6 +5682,8 @@ onUnmounted(() => {
   outline-offset: 2px;
 }
 .filter-chip--locked {
+  min-height: 1.75rem;
+  padding: 0.2rem 0.625rem;
   border-style: dashed;
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -5752,7 +5837,12 @@ onUnmounted(() => {
   padding: 0;
 }
 .filter-clear--all {
-  padding: 0.25rem 0.75rem;
+  padding: 0.25rem 0.625rem;
+  border-radius: 0.5rem;
+}
+.filter-clear--all:hover {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 /* The row gap leaves room for a pill's exclude button on its top corner. */
 .filter-pill-list {
@@ -5789,6 +5879,7 @@ onUnmounted(() => {
   text-overflow: ellipsis;
   color: var(--text-secondary);
   border-left: 2px solid var(--brand);
+  font-variant-numeric: tabular-nums;
 }
 .library-add-menu {
   margin-left: auto;
@@ -5849,6 +5940,7 @@ onUnmounted(() => {
   position: relative;
   min-height: 2.375rem;
   padding: 0.375rem 0.75rem;
+  background: var(--bg-surface);
   border: 1px solid var(--border);
   border-radius: 0.5rem;
   color: var(--text-primary);
@@ -5856,10 +5948,21 @@ onUnmounted(() => {
   font-weight: 500;
   white-space: nowrap;
 }
+.library-toolbar-btn:hover {
+  background: var(--bg-raised);
+  border-color: var(--border-hover);
+}
+.library-toolbar-btn[aria-expanded="true"] {
+  background: var(--bg-raised);
+  border-color: var(--border-hover);
+}
 .library-toolbar-btn[aria-pressed="true"] {
   background: var(--brand-glow);
   border-color: var(--brand-deep);
-  color: var(--brand);
+  color: var(--brand-text);
+}
+.library-toolbar-badge {
+  font-variant-numeric: tabular-nums;
 }
 .library-result-count {
   color: var(--text-muted);
@@ -5894,6 +5997,7 @@ onUnmounted(() => {
 }
 
 @media (pointer: coarse) {
+  .quick-filter-btn,
   .collection-tab,
   .collection-tab-more,
   .smart-rules-edit-btn,
@@ -5901,7 +6005,7 @@ onUnmounted(() => {
   .filter-section-head,
   .filter-section-toggle,
   .filter-clear,
-  .filter-chip,
+  .filter-chip:not(.filter-chip--locked),
   .filter-preset-btn,
   .library-toolbar-btn,
   .library-search-input,
