@@ -167,6 +167,48 @@ def test_listing_parses_ids_circles_and_genres():
     assert maniax_items[0]["genre_ids"] == ["269", "008"]
 
 
+def _component_first(payload: dict[str, object]) -> dict[str, object]:
+    """A listing in DLsite's markup since 2026-12-04: the row tag spans lines
+    and `data-component` comes before the product ID."""
+    html = re.sub(
+        r"<(tr|li)(\s+)data-list_item_product_id=",
+        r'<\1\n  data-component="search-result-item"\2data-list_item_product_id=',
+        str(payload["search_result"]),
+    )
+    assert "data-component" in html
+    return {**payload, "search_result": html}
+
+
+def test_listing_rows_with_other_attributes_first():
+    old = fixture_json("dlsite_listing.json")
+    assert parse_listing(_component_first(old)) == parse_listing(old)
+    old_en = fixture_json("dlsite_listing_en.json")
+    assert parse_english_listing(_component_first(old_en)) == parse_english_listing(
+        old_en
+    )
+    # A product ID elsewhere in the row (the analytics <div>) is not a row.
+    payload = _component_first(
+        _jp_listing_for([("RJ01792337", "RG1", "パラレル", [("509", "3D作品")])])
+    )
+    payload["search_result"] = str(payload["search_result"]).replace(
+        "<dd ", '<div hidden data-product_id="RJ01792337"></div><dd ', 1
+    )
+    items, _ = parse_listing(payload)
+    assert [item["product_id"] for item in items] == ["RJ01792337"]
+    assert items[0]["genre_ids"] == ["509"]
+
+
+def test_a_sweep_page_in_the_new_markup_is_stored(tmp_path):
+    transport = _transport(
+        listing=_component_first(fixture_json("dlsite_listing.json")),
+        en_listing=_component_first(fixture_json("dlsite_listing_en.json")),
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    _ = DlsiteSource().sweep_step(ctx)
+    stored = rows(ctx.catalog, "SELECT product_id FROM dlsite_works ORDER BY 1")
+    assert stored and all(pid.startswith(("RJ", "VJ")) for (pid,) in stored)
+
+
 def test_english_listing_parses_li_markup():
     circles = parse_english_listing(fixture_json("dlsite_listing_en.json"))
     assert circles["RJ01609862"] == "oginomesoft"

@@ -46,9 +46,11 @@ WORK_URL = "https://www.dlsite.com/{site}/work/=/product_id/{product_id}.html"
 # Incremental runs stop at the first page with nothing new; this caps a runaway.
 MAX_INCREMENTAL_PAGES = 30
 
-_ITEM_SPLIT_RE = re.compile(r'<tr\s+data-list_item_product_id="(\w+)"')
-# The English /maniax/ listing uses <li> rows; the English /pro/ listing keeps <tr> rows.
-_EN_ITEM_SPLIT_RE = re.compile(r'<(?:li|tr)\s+data-list_item_product_id="(\w+)"')
+# A row's opening tag. The product ID attribute may come after others: since
+# 2026-12-04 DLsite puts `data-component="search-result-item"` first.
+_ITEM_SPLIT_RE = re.compile(r'<tr\b[^>]*?\sdata-list_item_product_id="(\w+)"')
+# The English listings use <li> rows; older English /pro/ pages used <tr> rows.
+_EN_ITEM_SPLIT_RE = re.compile(r'<(?:li|tr)\b[^>]*?\sdata-list_item_product_id="(\w+)"')
 _MAKER_RE = re.compile(
     r'<dd class="maker_name">.*?maker_id/(\w+)\.html">([^<]*)</a>', re.S
 )
