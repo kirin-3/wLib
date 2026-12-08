@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import logging
+import ntpath
 import os
 import shutil
 import sqlite3
@@ -582,7 +583,15 @@ def plan_uninstall(
 
 def _same_device(a: str, b: str) -> bool:
     try:
-        return os.stat(a).st_dev == os.stat(b).st_dev
+        if os.stat(a).st_dev != os.stat(b).st_dev:
+            return False
+        if is_windows():
+            # A Windows share can report the same volume ID as the local disk
+            # that backs it. A rename still cannot cross the share boundary.
+            a_drive = ntpath.splitdrive(real_path(a))[0].casefold()
+            b_drive = ntpath.splitdrive(real_path(b))[0].casefold()
+            return a_drive == b_drive
+        return True
     except OSError:
         return False
 

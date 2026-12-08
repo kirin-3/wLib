@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -390,6 +391,26 @@ def test_same_device_move_renames_and_repoints(lib, tmp_path):
         dest / "Game" / "patch.exe"
     )
     assert moved == [game_id]
+
+
+@pytest.mark.parametrize(
+    ("source", "destination", "same_device"),
+    [
+        (r"C:\Games\Game", r"\\localhost\library\Moved", False),
+        (r"\\localhost\library\Game", r"\\LOCALHOST\Library\Moved", True),
+        (r"\\localhost\library\Game", r"\\localhost\other\Moved", False),
+        (r"C:\Games\Game", r"C:\Moved", True),
+    ],
+)
+def test_windows_move_compares_share_roots_even_with_matching_volume_ids(
+    monkeypatch, source, destination, same_device
+):
+    paths = {"source": source, "destination": destination}
+    with monkeypatch.context() as patch:
+        patch.setattr(gf, "is_windows", lambda: True)
+        patch.setattr(gf, "real_path", paths.__getitem__)
+        patch.setattr(os, "stat", lambda path: SimpleNamespace(st_dev=1))
+        assert gf._same_device("source", "destination") == same_device
 
 
 def test_same_device_db_error_rolls_back(lib, tmp_path, monkeypatch):

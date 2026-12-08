@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import errno
 import importlib
 import io
@@ -78,6 +79,7 @@ _WINDOWS_RESERVED_NAMES = {
 }
 
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
+_JUNK_NAMES = (".ds_store", "thumbs.db", "desktop.ini", "__macosx")
 
 ARCHIVE_EXTENSIONS = ARCHIVE_SUFFIXES
 UNSUPPORTED_FORMAT_MESSAGE = (
@@ -651,7 +653,40 @@ def filesystem_type(path: str, *, mountinfo: str = "/proc/self/mountinfo") -> st
 
 
 def is_network_filesystem(path: str) -> bool:
+    if _is_windows():
+        return _windows_network_filesystem(path)
     return filesystem_type(path).lower() in NETWORK_FS_TYPES
+
+
+def _windows_network_filesystem(path: str) -> bool:
+    probe = path.replace("/", "\\")
+    if probe[:8].casefold() == "\\\\?\\unc\\":
+        probe = "\\\\" + probe[8:]
+    else:
+        probe = probe.removeprefix("\\\\?\\")
+    if probe.startswith("\\\\"):
+        return not probe.startswith("\\\\.\\")
+    try:
+        probe = ntpath.abspath(probe)
+        while not os.path.isdir(probe):
+            parent = ntpath.dirname(probe)
+            if parent == probe:
+                return False
+            probe = parent
+        load_dll = cast(type[ctypes.CDLL], getattr(ctypes, "WinDLL"))
+        kernel = load_dll("kernel32")
+        volume_path = kernel.GetVolumePathNameW
+        volume_path.argtypes = (ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_uint32)
+        volume_path.restype = ctypes.c_int
+        drive_type = kernel.GetDriveTypeW
+        drive_type.argtypes = (ctypes.c_wchar_p,)
+        drive_type.restype = ctypes.c_uint32
+        root = ctypes.create_unicode_buffer(32768)
+        if not volume_path(probe, root, len(root)):
+            return False
+        return cast(int, drive_type(ctypes.wstring_at(root))) == 4  # DRIVE_REMOTE
+    except (AttributeError, OSError, ValueError, ctypes.ArgumentError):
+        return False
 
 
 def usable_cpu_count() -> int:
@@ -757,6 +792,27 @@ def _run_parallel[T](func: Callable[[T], None], items: list[T], workers: int) ->
                 raise exc
 
 
+def _fixed_junk_path(path: str) -> bool:
+    return any(part in _JUNK_NAMES for part in path.casefold().split("/"))
+
+
+def junk_paths(paths: Sequence[str]) -> set[str]:
+    """Find junk among relative POSIX names. Directory names end in `/`."""
+    entries = [(path, posixpath.normpath(path).casefold()) for path in paths]
+    names = {name for _, name in entries}
+    junk: set[str] = set()
+    for path, name in entries:
+        parent, basename = posixpath.split(name)
+        if _fixed_junk_path(name) or (
+            not path.endswith("/")
+            and basename.startswith("._")
+            and basename[2:]
+            and posixpath.join(parent, basename[2:]) in names
+        ):
+            junk.add(path)
+    return junk
+
+
 def copy_tree_parallel(
     src_root: str,
     dst_root: str,
@@ -782,9 +838,6 @@ def copy_tree_parallel(
     """
     dirs: list[str] = []
     files: list[str] = []
-    # Later names of a hard-linked file -> the first name, which is copied.
-    linked: list[tuple[str, str]] = []
-    first_names: dict[tuple[int, int], str] = {}
 
     def _walk_failed(exc: OSError) -> None:
         # A folder that cannot be listed would arrive empty; a move then
@@ -792,27 +845,38 @@ def copy_tree_parallel(
         raise exc
 
     for root, dirnames, filenames in os.walk(src_root, onerror=_walk_failed):
-        rel_root = os.path.relpath(root, src_root)
+        rel_root = os.path.relpath(root, src_root).replace(os.sep, "/")
         rel_root = "" if rel_root == "." else rel_root
+        dirnames[:] = [d for d in dirnames if d.casefold() not in _JUNK_NAMES]
         for d in dirnames:
             path = os.path.join(root, d)
             if os.path.islink(path):
-                files.append(os.path.join(rel_root, d))
+                files.append(posixpath.join(rel_root, d))
             else:
-                dirs.append(os.path.join(rel_root, d))
-        for f in filenames:
-            rel = os.path.join(rel_root, f)
-            if hard_links:
-                st = os.lstat(os.path.join(root, f))
-                if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
-                    first = first_names.setdefault((st.st_dev, st.st_ino), rel)
-                    if first != rel:
-                        linked.append((rel, first))
-                        continue
-            files.append(rel)
+                dirs.append(posixpath.join(rel_root, d))
+        files.extend(posixpath.join(rel_root, f) for f in filenames)
+    junk = junk_paths([*files, *(d + "/" for d in dirs)])
+    files = [rel for rel in files if rel not in junk]
+    # Later names of a hard-linked file -> the first name, which is copied.
+    linked: list[tuple[str, str]] = []
+    if hard_links:
+        first_names: dict[tuple[int, int], str] = {}
+        unlinked: list[str] = []
+        for rel in files:
+            st = os.lstat(os.path.join(src_root, rel))
+            if stat.S_ISREG(st.st_mode) and st.st_nlink > 1:
+                first = first_names.setdefault((st.st_dev, st.st_ino), rel)
+                if first != rel:
+                    linked.append((rel, first))
+                    continue
+            unlinked.append(rel)
+        files = unlinked
     for rel in dirs:  # os.walk is top-down, so parents come first
         mode = stat.S_IMODE(os.lstat(os.path.join(src_root, rel)).st_mode)
         os.mkdir(os.path.join(dst_root, rel), mode | stat.S_IRWXU)
+
+    windows = _is_windows()
+    refused_links: list[tuple[str, str]] = []
 
     def _copy(rel: str) -> None:
         _check_cancel(cancel)
@@ -820,7 +884,17 @@ def copy_tree_parallel(
         dst = os.path.join(dst_root, rel)
         st = os.lstat(src)
         if stat.S_ISLNK(st.st_mode):
-            os.symlink(os.readlink(src), dst)
+            link = os.readlink(src)
+            if windows:
+                attributes: int = getattr(st, "st_file_attributes", 0)
+                _create_windows_symlink(
+                    link,
+                    dst,
+                    bool(attributes & stat.FILE_ATTRIBUTE_DIRECTORY),
+                    refused_links,
+                )
+            else:
+                os.symlink(link, dst)
             return
         if not stat.S_ISREG(st.st_mode):
             return  # extractors don't produce devices or FIFOs we want to keep
@@ -856,6 +930,8 @@ def copy_tree_parallel(
             os.link(os.path.join(dst_root, first), os.path.join(dst_root, rel))
         except OSError:
             _copy(rel)  # the share cannot store hard links
+    if refused_links:
+        _copy_refused_symlinks(refused_links, dst_root)
     # Folder times last: creating their entries above bumped them.
     for rel in reversed(dirs):
         st = os.lstat(os.path.join(src_root, rel))
@@ -1176,7 +1252,6 @@ def extract_zip(
                 target = _target_inside_staging(staging_dir, name)
                 if name.endswith("/"):
                     folders.add(target)
-                    count += 1
                     continue
                 folders.add(os.path.dirname(target) or staging_dir)
                 files.append((info, target))
@@ -1187,7 +1262,16 @@ def extract_zip(
                     raise ArchiveSafetyError(
                         f"Archive has a file and a folder with the same name: {name!r}"
                     )
+            junk = junk_paths(names)
+            junk_targets = {_target_inside_staging(staging_dir, name) for name in junk}
+            files = [
+                (info, target) for info, target in files if target not in junk_targets
+            ]
+            count = sum(name.endswith("/") and name not in junk for name in names)
             for folder in sorted(folders):
+                rel = os.path.relpath(folder, staging_dir).replace(os.sep, "/")
+                if _fixed_junk_path(rel):
+                    continue
                 os.makedirs(folder, exist_ok=True)
 
             windows = _is_windows()
@@ -1484,6 +1568,11 @@ def extract_tar(
                             )
                     if member.isreg() or member.islnk():
                         files.add(key)
+                    if _fixed_junk_path(path) or _fixed_junk_path(key):
+                        # The data filter normally runs inside extract(). Check
+                        # even skipped links for escapes and other unsafe targets.
+                        _ = tarfile.data_filter(member, staging_dir)
+                        continue
                     if windows and member.issym():
                         _extract_windows_symlink(member, staging_dir, copies)
                     else:
@@ -1537,9 +1626,16 @@ def _extract_windows_symlink(
     os.makedirs(os.path.dirname(target), exist_ok=True)
     link = checked.linkname.replace("/", os.sep)
     source = os.path.normpath(os.path.join(os.path.dirname(target), link))
+    _create_windows_symlink(link, target, os.path.isdir(source), copies)
+
+
+def _create_windows_symlink(
+    link: str, target: str, is_directory: bool, copies: list[tuple[str, str]]
+) -> None:
     try:
-        os.symlink(link, target, target_is_directory=os.path.isdir(source))
+        os.symlink(link, target, target_is_directory=is_directory)
     except OSError:
+        source = os.path.normpath(os.path.join(os.path.dirname(target), link))
         copies.append((target, source))
 
 
@@ -1806,16 +1902,29 @@ def list_tool_entries(
     entries = []
     archive_real = os.path.abspath(archive_path)
     current = ""
+    size = ""
+    skipped_links: dict[str, str] = {}
     for line in _seven_zip_member_lines(completed.stdout or ""):
         if line.startswith("Path = "):
             path = line[len("Path = ") :].strip()
             current = ""
+            size = ""
             # 7z lists the archive itself as the first entry; it is never a member.
             if os.path.abspath(path) == archive_real:
                 continue
             current = path
             entries.append(path)
         elif links is not None and current:
+            if line.startswith("Size = "):
+                size = line.removeprefix("Size = ").strip()
+            if line.startswith("Attributes = ") and _fixed_junk_path(
+                current.replace("\\", "/")
+            ):
+                # The POSIX mode may be the only indication of a 7z symlink.
+                # 7-Zip stores its target as the member contents in that case.
+                modes = line.removeprefix("Attributes = ").split()
+                if any(len(mode) == 10 and mode.startswith("l") for mode in modes):
+                    skipped_links[current] = size
             for field, is_hard in (
                 ("Symbolic Link = ", False),
                 ("Hard Link = ", True),
@@ -1826,6 +1935,31 @@ def list_tool_entries(
                     if target:
                         links.append((current, target, is_hard))
                     break
+    if links is not None and skipped_links:
+        known = {entry for entry, _, _ in links}
+        for entry, length in skipped_links.items():
+            if entry in known:
+                continue
+            check_archive_entry_safe(entry)
+            if (
+                not length.isascii()
+                or not length.isdecimal()
+                or len(length) > 5
+                or not 0 < int(length) <= 32767
+            ):
+                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+            target = _run_tool(
+                tool,
+                ["x", "-so", "-spd", f"-p{password}", f"-i!{entry}", archive_path],
+                env,
+            )
+            if target.returncode != 0:
+                raise _tool_failure(
+                    target, "Could not check archive link", password=password
+                )
+            if not target.stdout:
+                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+            links.append((entry, target.stdout, False))
     return entries
 
 
@@ -1988,6 +2122,42 @@ def check_archive_entries_no_collisions(entries: list[str]) -> None:
         _ = seen_fold.setdefault(folded, key)
 
 
+def _check_bsdtar_junk_entries(
+    tool: str,
+    args: list[str],
+    env: dict[str, str] | None,
+    entries: list[str],
+    password: str,
+) -> None:
+    """Check metadata for entries that bsdtar will skip during extraction."""
+    completed = _run_tool(tool, args, env)
+    if completed.returncode != 0:
+        raise _tool_failure(
+            completed, "Could not list archive contents", password=password
+        )
+    details = [
+        fields
+        for line in completed.stdout.splitlines()
+        if (fields := line.split(maxsplit=8)) and fields[-1] != "./"
+    ]
+    if len(details) != len(entries):
+        raise ArchiveSafetyError("Could not check the types of the archive entries.")
+    links: list[tuple[str, str, bool]] = []
+    for entry, fields in zip(entries, details, strict=True):
+        kind = fields[0][0]
+        if kind in ("l", "h"):
+            separator = " -> " if kind == "l" else " link to "
+            description = fields[-1].removeprefix("./")
+            if not description.startswith(entry + separator):
+                raise ArchiveSafetyError(f"Could not check archive link: {entry!r}")
+            links.append((entry, description[len(entry + separator) :], kind == "h"))
+        elif kind not in ("-", "d") and _fixed_junk_path(entry.replace("\\", "/")):
+            raise ArchiveSafetyError(
+                f"Archive entry is a device or special file: {entry!r}"
+            )
+    check_archive_links_safe(links, entries)
+
+
 def extract_with_tool(
     tool: str,
     archive_path: str,
@@ -2021,15 +2191,42 @@ def extract_with_tool(
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
     if "unrar" in base:
         pw_arg = f"-p{password}" if password else "-p-"
-        args = ["x", "-o+", pw_arg, archive_path, staging_dir + os.sep]
+        # UnRAR is case-sensitive on Unix. Use the spellings from the listing
+        # so the masks stay short even when the archive contains many folders.
+        names = {
+            part
+            for entry in meaningful
+            for part in entry.replace("\\", "/").split("/")
+            if part.casefold() in _JUNK_NAMES
+        }
+        excludes = [
+            f"-x{mask}"
+            for name in sorted(names)
+            for mask in (f"*/{name}", f"{name}/", f"*/{name}/*")
+        ]
+        args = ["x", "-o+", pw_arg, *excludes, archive_path, staging_dir + os.sep]
     elif "bsdtar" in base or base == "tar":
-        args = (
-            ["--passphrase", password, "-xf", archive_path, "-C", staging_dir]
-            if password
-            else ["-xf", archive_path, "-C", staging_dir]
-        )
+        passphrase = ["--passphrase", password] if password else []
+        if any(_fixed_junk_path(entry.replace("\\", "/")) for entry in meaningful):
+            # bsdtar normally checks links while extracting them, so get their
+            # types and targets before using masks that bypass that step.
+            _check_bsdtar_junk_entries(
+                tool, [*passphrase, "-tvf", archive_path], env, entries, password
+            )
+        args = [*passphrase, "-xf", archive_path, "-C", staging_dir]
+        for name in _JUNK_NAMES:
+            pattern = "".join(f"[{c}{c.upper()}]" if c.isalpha() else c for c in name)
+            args.extend(("--exclude", pattern))
     else:
-        args = ["x", archive_path, f"-o{staging_dir}", "-y", f"-p{password}"]
+        args = [
+            "x",
+            archive_path,
+            f"-o{staging_dir}",
+            "-y",
+            f"-p{password}",
+            "-ssc-",
+            *(f"-xr!{name}" for name in _JUNK_NAMES),
+        ]
     argv = _tool_argv(tool, _tool_args(tool, args), env=env)
     if cancel is None:
         try:
@@ -2123,9 +2320,8 @@ def apply_execute_bits(root: str) -> int:
 
 def _single_wrapper_name(staging_dir: str) -> str:
     """Name of the only top-level folder (ignoring junk), or "" when there is not one."""
-    junk = {"__macosx", ".ds_store", "thumbs.db", "desktop.ini"}
     try:
-        names = [n for n in os.listdir(staging_dir) if n.lower() not in junk]
+        names = [n for n in os.listdir(staging_dir) if n.casefold() not in _JUNK_NAMES]
     except OSError:
         return ""
     if len(names) != 1:
@@ -2134,18 +2330,33 @@ def _single_wrapper_name(staging_dir: str) -> str:
     return names[0] if os.path.isdir(path) and not os.path.islink(path) else ""
 
 
+def _remove_staging_junk(staging: str) -> None:
+    """Best-effort cleanup for writers that cannot apply the sibling rule."""
+    for root, dirs, files in os.walk(staging):
+        junk = junk_paths([*files, *(name + "/" for name in dirs)])
+        for entry in junk:
+            name = entry.rstrip("/")
+            path = os.path.join(root, name)
+            is_directory = entry.endswith("/")
+            if is_directory:
+                dirs.remove(name)
+            with contextlib.suppress(OSError):
+                if is_directory and not os.path.islink(path):
+                    _ = remove_tree_collect(path)
+                else:
+                    os.unlink(path)
+
+
 def flatten_single_wrapper(staging_dir: str) -> bool:
     """Move a single top-level wrapper folder's contents up one level."""
     try:
         entries = os.listdir(staging_dir)
     except OSError:
         return False
-    # Clean up and ignore metadata/junk entries (__MACOSX, .DS_Store, Thumbs.db)
-    junk = {"__macosx", ".ds_store", "thumbs.db", "desktop.ini"}
     meaningful: list[str] = []
     for entry in entries:
         candidate = os.path.join(staging_dir, entry)
-        if entry.lower() in junk:
+        if entry.casefold() in _JUNK_NAMES:
             try:
                 if os.path.isdir(candidate) and not os.path.islink(candidate):
                     shutil.rmtree(candidate, ignore_errors=True)
@@ -3451,12 +3662,15 @@ def extract_archive(
             min_free = None
     ensure_free_space(library_folder, min_free)
     _check_cancel(cancel)
+    network = is_network_filesystem(library_folder)
+    workers = zip_extract_workers(network) if network else 1
     with _ExtractMeter(staging, required_bytes, None if fmt == "tar" else bytes_cb):
         if fmt == "zip":
             try:
                 _ = extract_zip(
                     archive_path,
                     staging,
+                    workers=workers,
                     exec_bits=True,
                     cancel=cancel,
                     password=password,
@@ -3469,19 +3683,27 @@ def extract_archive(
                         f"{exc}. Install 7-Zip (7z) to extract this archive."
                     ) from exc
                 _empty_dir(staging)
-        elif fmt == "tar":
-            _ = extract_tar(archive_path, staging, progress=bytes_cb, cancel=cancel)
-        if tool is not None:
-            _ = extract_with_tool(
-                tool, archive_path, staging, cancel, password=password
-            )
         if fmt != "zip" or tool is not None:
-            try:
-                _ = apply_execute_bits(staging)
-            except OSError:
-                pass
+
+            def _extract(folder: str, stop: threading.Event | None) -> int:
+                if fmt == "tar":
+                    return extract_tar(
+                        archive_path, folder, progress=bytes_cb, cancel=stop
+                    )
+                assert tool is not None
+                return extract_with_tool(
+                    tool, archive_path, folder, stop, password=password
+                )
+
+            if not network or not _extract_tool_via_local_scratch(
+                _extract, archive_path, staging, workers, required_bytes, cancel
+            ):
+                _ = _extract(staging, cancel)
+                with contextlib.suppress(OSError):
+                    _ = apply_execute_bits(staging)
     _check_cancel(cancel)
     check_symlinks_inside_staging(staging)
+    _remove_staging_junk(staging)
 
 
 def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> None:
@@ -3806,14 +4028,22 @@ def install_archive(
                             f"{exc}. Install 7-Zip (7z) to extract this archive."
                         ) from exc
                     _empty_dir(staging)
-                    _ = extract_with_tool(
-                        fallback, archive_path, staging, cancel, password=password
-                    )
-                    _progress("fixing permissions")
-                    try:
-                        _ = apply_execute_bits(staging)
-                    except OSError:
-                        pass
+                    if not network or not _extract_tool_via_local_scratch(
+                        lambda folder, stop: extract_with_tool(
+                            fallback, archive_path, folder, stop, password=password
+                        ),
+                        archive_path,
+                        staging,
+                        workers,
+                        required_bytes,
+                        cancel,
+                    ):
+                        _ = extract_with_tool(
+                            fallback, archive_path, staging, cancel, password=password
+                        )
+                        _progress("fixing permissions")
+                        with contextlib.suppress(OSError):
+                            _ = apply_execute_bits(staging)
             elif (
                 fmt == "tar"
                 and network
@@ -3862,6 +4092,7 @@ def install_archive(
                 except OSError:
                     pass
         _check_cancel(cancel)
+        _remove_staging_junk(staging)
         single_wrapper = _single_wrapper_name(staging)
         if moved_from and single_wrapper:
             write_moved_record(staging, moved_from, single_wrapper, flattened=False)

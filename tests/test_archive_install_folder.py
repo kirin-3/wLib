@@ -133,13 +133,16 @@ def test_seeding_torrent_is_copied_and_left_unchanged(tmp_path, env):
 
 
 def test_not_seeding_same_drive_moves_the_folder(tmp_path, env):
-    folder, game = make_download(tmp_path, phase="ended")
+    folder, game = make_download(
+        tmp_path, phase="ended", files={"Game.exe": b"exe", "www/.DS_Store": b"junk"}
+    )
     env.load()
     lib = tmp_path / "lib"
     lib.mkdir()
     inode = (game / "Game.exe").stat().st_ino
     run(folder / "data", lib)
     assert (lib / "Game" / "0.8" / "Game.exe").stat().st_ino == inode
+    assert not (lib / "Game" / "0.8" / "www" / ".DS_Store").exists()
     assert not (game / "Game.exe").exists()
 
 
