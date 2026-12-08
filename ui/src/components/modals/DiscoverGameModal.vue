@@ -12,6 +12,7 @@ import {
   IconCheck,
   IconChevronDown,
   IconChevronUp,
+  IconCopy,
   IconDownload,
   IconExternalLink,
   IconLibrary,
@@ -28,7 +29,9 @@ import { useUpdateDownloads } from "../../composables/useUpdateDownloads";
 import { discardWhenPickerCloses } from "../../composables/useDiscoverDownload";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { libraryOpenQuery } from "../../utils/storeLinks";
-import { notify, notifyError, notifyUndo } from "../../utils/toast";
+import { notify } from "../../utils/toast";
+import { copyLink } from "../../utils/copyLink";
+import { useDiscoverWishlist } from "../../composables/useDiscoverWishlist";
 import {
   DISCOVER_STATUS_LABELS,
   discoverActions,
@@ -176,11 +179,7 @@ const originalTitle = computed(() => {
   return value?.original_title && value.original_title !== value.title ? value.original_title : "";
 });
 
-const refreshLibrary = async () => {
-  await gamesStore.refresh();
-  window.dispatchEvent(new Event("wlib-refresh-library"));
-  emit("changed");
-};
+const { addToWishlist, refreshLibrary } = useDiscoverWishlist({ onChange: () => emit("changed") });
 
 // The header action that takes focus when Add to wishlist goes away.
 const focusAfterWishlist = () => {
@@ -189,19 +188,8 @@ const focusAfterWishlist = () => {
   (element ?? dialog.value)?.focus();
 };
 
-// Undo removes the game again, only when this Add to wishlist created it; the
-// backend keeps a game that has a download or a game file by then.
-async function undoWishlist(gameId: number, title: string, key: string): Promise<void> {
-  const result = await api.discardDiscoverGame(gameId);
-  if (!result.success) {
-    notifyError(result.error || `Could not remove ${title} from your wishlist.`);
-    return;
-  }
-  if (!result.removed) {
-    notify(`${title} stays in your library: it has a download or game files now.`, "info");
-    return;
-  }
-  await refreshLibrary();
+// After Undo removed the game: reload this dialog when it still shows the game.
+async function afterUndo(key: string): Promise<void> {
   if (props.gameKey !== key) return;
   await load(key);
   if (props.gameKey !== key) return;
@@ -221,19 +209,11 @@ async function wishlist(): Promise<void> {
   busy.value = "wishlist";
   actionError.value = "";
   try {
-    const result = await api.addDiscoverGame(value.key);
-    if (!result.success) {
-      if (props.gameKey === key) actionError.value = result.error || "Could not add the game.";
+    const result = await addToWishlist(value.key, value.title, () => afterUndo(key));
+    if (!result.added) {
+      if (props.gameKey === key) actionError.value = result.error;
       return;
     }
-    const message = `${value.title} is on your wishlist.`;
-    if (result.created === true && typeof result.game_id === "number") {
-      const gameId = result.game_id;
-      notifyUndo(message, () => undoWishlist(gameId, value.title, key));
-    } else {
-      notify(message, "success");
-    }
-    await refreshLibrary();
     if (props.gameKey !== key) return;
     await load(key);
     if (props.gameKey !== key) return;
@@ -531,6 +511,9 @@ const retryLoad = () => {
                     <button v-if="entry.url" type="button" class="modal-toolbar-action ui-action-btn shrink-0" :aria-label="`Open the ${entry.name} page in your browser`" @click="openSite(entry.url)">
                       <IconExternalLink class="ui-action-icon" aria-hidden="true" />
                       Open
+                    </button>
+                    <button v-if="entry.url" type="button" class="modal-toolbar-action ui-action-btn shrink-0" :title="`Copy the ${entry.name} page link`" :aria-label="`Copy the ${entry.name} page link`" @click="copyLink(entry.url)">
+                      <IconCopy class="ui-action-icon" aria-hidden="true" />
                     </button>
                   </li>
                 </ul>

@@ -3,7 +3,8 @@
 // One Discover card: the cover (loaded only near the screen), title, developer,
 // engine and version, the game's status, one source cluster ("F95Zone +3"; the
 // preview lists every site) and the library marker. Emits the card on
-// activation so the parent can bind one handler for every card.
+// activation, and on a menu request, so the parent can bind one handler for
+// every card.
 import { computed, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
 import { IconBookmarkFilled, IconStarFilled } from "@tabler/icons-vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
@@ -12,7 +13,10 @@ import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverSta
 import { DISCOVER_LIBRARY_LABELS } from "../../utils/discoverActions";
 
 const props = defineProps<{ card: DiscoverCard; primary: boolean }>();
-const emit = defineEmits<{ activate: [card: DiscoverCard, element: HTMLElement] }>();
+const emit = defineEmits<{
+  activate: [card: DiscoverCard, element: HTMLElement];
+  menu: [card: DiscoverCard, event: MouseEvent | KeyboardEvent];
+}>();
 
 // The initials show until the cover has loaded; then the cover fades in over
 // them and they go once the fade is done. A cover that fails keeps them.
@@ -78,6 +82,12 @@ const label = computed(() =>
     .join(". "),
 );
 const activate = (event: Event) => emit("activate", props.card, event.currentTarget as HTMLElement);
+// Right-click, the ContextMenu key or Shift+F10 open the card's actions menu.
+const openMenu = (event: MouseEvent | KeyboardEvent) => {
+  if (event instanceof KeyboardEvent && event.key !== "ContextMenu" && !(event.shiftKey && event.key === "F10")) return;
+  event.preventDefault();
+  emit("menu", props.card, event);
+};
 </script>
 
 <template>
@@ -88,6 +98,8 @@ const activate = (event: Event) => emit("activate", props.card, event.currentTar
     :data-controller-primary="primary ? '' : undefined"
     :aria-label="label"
     @click="activate"
+    @contextmenu="openMenu"
+    @keydown="openMenu"
   >
     <div class="discover-card-cover relative w-full aspect-[16/9] rounded-t-xl overflow-hidden">
       <CoverPlaceholder v-if="!covered || !cover" :title="card.title" class="absolute inset-0" />

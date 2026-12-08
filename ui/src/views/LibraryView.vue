@@ -208,6 +208,7 @@ interface ModalUpdateState extends UpdateNotice {
 
 import { downloadSites, normalizeLcThreadUrl, updateCheckUrl } from "../utils/lewdcorner";
 import { extensionGameId, readStoreLinks, gamePageUrl } from "../utils/storeLinks";
+import { copyLink } from "../utils/copyLink";
 import { launchNoticeMessage } from "../utils/webPlayer";
 import { updateCheckRunning } from "../composables/useUpdateCheckState";
 import { useUpdateDownloads } from "../composables/useUpdateDownloads";
@@ -3058,6 +3059,7 @@ const runContextAction = async (
     | "play"
     | "folder"
     | "thread"
+    | "copy-thread"
     | "download-update"
     | "check"
     | "mark-updated"
@@ -3073,6 +3075,7 @@ const runContextAction = async (
   if (!game) return;
   closeContextMenu();
   try {
+    if (action === "copy-thread") { await copyLink(gamePageUrl(game)); return; }
     if (action === "play") return await toggleGame(game);
     if (action === "download-update") { startGameUpdate(game); return; }
     if (action === "check") return await checkUpdate(game);
@@ -4654,6 +4657,12 @@ onUnmounted(() => {
             >
               {{ contextMenu.game.f95_url ? "Open F95 thread" : contextMenu.game.lc_url ? "Open LC thread" : "Open store page" }}
             </button>
+            <button
+              v-if="gamePageUrl(contextMenu.game)"
+              @click="runContextAction('copy-thread')"
+            >
+              {{ contextMenu.game.f95_url ? "Copy F95 thread link" : contextMenu.game.lc_url ? "Copy LC thread link" : "Copy store page link" }}
+            </button>
             <div role="separator" class="context-sep" />
             <button
               v-if="contextUpdateAction"
@@ -5300,8 +5309,7 @@ onUnmounted(() => {
   width: 100%;
   min-width: 12rem;
 }
-.library-table button:focus-visible,
-.game-context-menu :is(button, select):focus-visible {
+.library-table button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 3px;
 }
@@ -5325,33 +5333,8 @@ onUnmounted(() => {
   flex-shrink: 0;
   color: var(--brand);
 }
-.game-context-menu {
-  position: fixed;
-  z-index: 100;
-  width: 15rem;
-  max-width: calc(var(--app-vw) - 16px);
-  max-height: calc(var(--app-vh) - 16px);
-  overflow-y: auto;
-  padding: 0.4rem;
-  border: 1px solid var(--border-hover);
-  border-radius: 0.625rem;
-  background: var(--bg-surface);
-  color: var(--text-primary);
-  box-shadow: var(--shadow-modal);
-}
-.game-context-menu > button {
-  display: flex;
-  align-items: center;
-  width: 100%;
-  min-height: 2.25rem;
-  padding: 0.45rem 0.5rem;
-  border-radius: 0.3rem;
-  text-align: left;
-  font-size: 0.8rem;
-}
-.game-context-menu > button:hover {
-  background: var(--bg-raised);
-}
+/* The menu frame, items, separators and disabled look are shared with the
+   Discover card menu (ContextMenu.vue): see .game-context-menu in style.css. */
 .game-context-menu > button.context-item-danger {
   flex-direction: column;
   align-items: flex-start;
@@ -5375,10 +5358,6 @@ onUnmounted(() => {
   font-weight: 400;
   line-height: 1.3;
 }
-.game-context-menu .context-sep {
-  margin: 0.25rem 0.25rem;
-  border-top: 1px solid var(--border);
-}
 .game-context-menu .context-status {
   min-height: 2.25rem;
   padding: 0.2rem 0.5rem;
@@ -5401,13 +5380,6 @@ onUnmounted(() => {
 .context-collection-item,
 .context-collection-add {
   min-height: 2.25rem;
-}
-/* Disabled: muted text and a dashed edge (DESIGN.md), never faded. */
-.game-context-menu button:disabled {
-  color: var(--text-muted);
-  outline: 1px dashed var(--border-hover);
-  outline-offset: -1px;
-  cursor: not-allowed;
 }
 
 .filters-pane {
@@ -6020,7 +5992,6 @@ onUnmounted(() => {
   .library-no-results-btn,
   .library-first-run-help,
   .library-table th button,
-  .game-context-menu > button,
   .game-context-menu .context-status,
   .game-context-menu .context-status-select,
   .context-collection-item,

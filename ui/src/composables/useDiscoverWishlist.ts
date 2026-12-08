@@ -1,0 +1,69 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Discover's Add to wishlist, shared by the preview dialog and the card menu.
+// It adds the catalog game as wishlisted, shows the success message (with Undo
+// when this call created the game), refreshes the library and fires
+// `wlib-refresh-library` so Discover refreshes its cards. Callers keep their
+// own focus, announcement and error display.
+import { api } from "../services/api";
+import { gamesStore } from "./useGamesStore";
+import { notify, notifyError, notifyUndo } from "../utils/toast";
+
+export interface WishlistResult {
+  added: boolean;
+  /** The reason the add failed; empty when it worked. */
+  error: string;
+}
+
+export interface WishlistOptions {
+  /** Runs after each library refresh that this composable does. */
+  onChange?: () => void;
+}
+
+export function useDiscoverWishlist(options: WishlistOptions = {}) {
+  const refreshLibrary = async (): Promise<void> => {
+    await gamesStore.refresh();
+    window.dispatchEvent(new Event("wlib-refresh-library"));
+    options.onChange?.();
+  };
+
+  // Undo removes the game again, only when this add created it; the backend
+  // keeps a game that has a download or a game file by then.
+  const undoWishlist = async (
+    gameId: number,
+    title: string,
+    onUndone?: () => void | Promise<void>,
+  ): Promise<void> => {
+    const result = await api.discardDiscoverGame(gameId);
+    if (!result.success) {
+      notifyError(result.error || `Could not remove ${title} from your wishlist.`);
+      return;
+    }
+    if (!result.removed) {
+      notify(`${title} stays in your library: it has a download or game files now.`, "info");
+      return;
+    }
+    await refreshLibrary();
+    await onUndone?.();
+  };
+
+  /** Adds the game; `onUndone` runs after Undo removed it again. */
+  const addToWishlist = async (
+    key: string,
+    title: string,
+    onUndone?: () => void | Promise<void>,
+  ): Promise<WishlistResult> => {
+    const result = await api.addDiscoverGame(key);
+    if (!result.success) return { added: false, error: result.error || "Could not add the game." };
+    const message = `${title} is on your wishlist.`;
+    if (result.created === true && typeof result.game_id === "number") {
+      const gameId = result.game_id;
+      notifyUndo(message, () => undoWishlist(gameId, title, onUndone));
+    } else {
+      notify(message, "success");
+    }
+    await refreshLibrary();
+    return { added: true, error: "" };
+  };
+
+  return { addToWishlist, refreshLibrary };
+}

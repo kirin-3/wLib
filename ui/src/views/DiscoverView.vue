@@ -9,6 +9,13 @@ import { IconChevronDown, IconCompass, IconFilterFilled, IconLoader2, IconRefres
 import FilterPill from "../components/FilterPill.vue";
 import DiscoverCardView from "../components/discover/DiscoverCard.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
+import ContextMenu from "../components/ContextMenu.vue";
+import { useDiscoverWishlist } from "../composables/useDiscoverWishlist";
+import { copyLink } from "../utils/copyLink";
+import { discoverCardMenuItems, type DiscoverMenuAction } from "../utils/discoverCardMenu";
+import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
+import { libraryOpenQuery } from "../utils/storeLinks";
+import { notifyError } from "../utils/toast";
 import { useFiltersPane } from "../composables/useFiltersPane";
 import { api, type DiscoverCard, type DiscoverFiltersResponse, type DiscoverStatusResponse } from "../services/api";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
@@ -386,7 +393,9 @@ const scope = useTemplateRef<HTMLElement>("scope");
 const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
 useControllerActions(scope, {
   search: () => { if (searchInput.value) { controllerFocusText(searchInput.value); searchInput.value.select(); } },
-  hints: () => [{ button: "A", label: "Preview" }, { button: "B", label: "Back" }, { button: "Y", label: "Search" }, { button: "LT/RT", label: "Page" }],
+  // Menu opens the focused card's actions menu, as in the Library.
+  menu: () => (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true })),
+  hints: () => [{ button: "A", label: "Preview" }, { button: "Menu", label: "Actions" }, { button: "B", label: "Back" }, { button: "Y", label: "Search" }, { button: "LT/RT", label: "Page" }],
 });
 
 const onLibraryChanged = () => { void refreshLoaded(); };
@@ -411,12 +420,50 @@ const openPreview = (card: DiscoverCard, element: HTMLElement) => {
   previewOrigin = element;
   previewKey.value = card.key;
 };
+// A card element, or the shown card with its key when the element re-rendered.
+const cardElement = (element: HTMLElement | null, key: string | undefined): HTMLElement | null =>
+  element?.isConnected ? element : key ? scroller.value?.querySelector<HTMLElement>(`[data-discover-key="${CSS.escape(key)}"]`) ?? null : null;
 const closePreview = () => {
   previewKey.value = null;
-  const key = previewOrigin?.dataset.discoverKey;
-  const target = previewOrigin?.isConnected ? previewOrigin : key ? scroller.value?.querySelector<HTMLElement>(`[data-discover-key="${CSS.escape(key)}"]`) : null;
-  target?.focus({ preventScroll: true });
+  cardElement(previewOrigin, previewOrigin?.dataset.discoverKey)?.focus({ preventScroll: true });
   previewOrigin = null;
+};
+
+// The card actions menu. It keeps a copy of the card: the card element can
+// unmount while the menu is open (the grid is virtualized).
+const cardMenu = shallowRef<{ card: DiscoverCard; trigger: HTMLElement; x: number; y: number } | null>(null);
+const cardMenuItems = computed(() => (cardMenu.value ? discoverCardMenuItems(cardMenu.value.card) : []));
+const openCardMenu = (card: DiscoverCard, event: MouseEvent | KeyboardEvent) => {
+  const trigger = event.currentTarget as HTMLElement;
+  const rect = trigger.getBoundingClientRect();
+  cardMenu.value = {
+    card,
+    trigger,
+    x: event instanceof MouseEvent ? event.clientX : rect.left,
+    y: event instanceof MouseEvent ? event.clientY : rect.bottom,
+  };
+};
+const cardMenuFallback = () => cardElement(null, cardMenu.value?.card.key);
+const { addToWishlist } = useDiscoverWishlist();
+const openThread = async (url: string) => {
+  const result = await api.openInBrowser(url);
+  if (!result.success) notifyError(result.error || "Could not open the page.");
+};
+const chooseCardMenuItem = async (id: string) => {
+  const menu = cardMenu.value;
+  if (!menu) return;
+  const { card, trigger } = menu;
+  const action = id as DiscoverMenuAction;
+  if (action === "preview") openPreview(card, cardElement(trigger, card.key) ?? trigger);
+  else if (action === "library" && card.library) {
+    void router.push({ path: "/", query: libraryOpenQuery({ id: card.library.game_id, f95_url: f95ThreadUrl(card.f95_id) }) });
+  } else if (action === "wishlist") {
+    const result = await addToWishlist(card.key, card.title);
+    if (!result.added) notifyError(result.error);
+  } else if (action === "open-f95") await openThread(f95ThreadUrl(card.f95_id));
+  else if (action === "copy-f95") await copyLink(f95ThreadUrl(card.f95_id));
+  else if (action === "open-lc") await openThread(lcThreadUrl(card.lc_id));
+  else if (action === "copy-lc") await copyLink(lcThreadUrl(card.lc_id));
 };
 </script>
 
@@ -784,6 +831,7 @@ const closePreview = () => {
             :card="card"
             :primary="shownWindow.start + index === shownWindow.primary"
             @activate="openPreview"
+            @menu="openCardMenu"
           />
         </div>
 
@@ -809,6 +857,18 @@ const closePreview = () => {
       </template>
     </div>
     <DiscoverGameModal :game-key="previewKey" @close="closePreview" @changed="refreshLoaded" />
+    <ContextMenu
+      v-if="cardMenu"
+      :key="cardMenu.card.key"
+      :title="cardMenu.card.title"
+      :items="cardMenuItems"
+      :x="cardMenu.x"
+      :y="cardMenu.y"
+      :trigger="cardMenu.trigger"
+      :fallback-focus="cardMenuFallback"
+      @select="chooseCardMenuItem"
+      @close="cardMenu = null"
+    />
   </div>
 </template>
 

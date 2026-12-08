@@ -58,6 +58,7 @@ import { renderReleaseNotes } from "../utils/releaseNotesHtml";
 import { useAppUpdate } from "../composables/useAppUpdate";
 import { appUpdateCardView, type AppUpdateAction } from "../utils/appUpdateView";
 import { copyText } from "../utils/copyText";
+import { copyLink } from "../utils/copyLink";
 import type { AppUpdateMethod } from "../services/api";
 
 interface AppUpdateState {
@@ -581,7 +582,10 @@ const updateMenuItems = (game: GameRecord): MenuButtonItem[] => {
   else if (running) recheckReason = CHECK_RUNNING_REASON;
   else if (recheckingIds.value.has(game.id)) recheckReason = "Checking this game now";
   items.push({ id: "recheck", label: "Re-check", icon: IconReload, disabled: !!recheckReason, disabledReason: recheckReason });
-  if (game.f95_url) items.push({ id: "thread", label: "Open F95Zone thread", icon: IconExternalLink });
+  if (game.f95_url) {
+    items.push({ id: "thread", label: "Open F95Zone thread", icon: IconExternalLink });
+    items.push({ id: "copy-thread", label: "Copy F95Zone thread link", icon: IconCopy });
+  }
   return items;
 };
 
@@ -598,6 +602,7 @@ const chooseUpdateMenuItem = (game: GameRecord, id: string) => {
   else if (id === "skip") void skipVersion(game);
   else if (id === "recheck") void recheck(game);
   else if (id === "thread") void openInBrowser(game.f95_url);
+  else if (id === "copy-thread") void copyLink(game.f95_url ?? "");
 };
 
 // When a row leaves while focus is in it (or focus was lost), move focus to

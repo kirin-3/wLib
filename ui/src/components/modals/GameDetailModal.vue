@@ -25,6 +25,7 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconDeviceFloppyFilled,
+  IconCopy,
   IconExternalLinkFilled,
   IconFlameFilled,
   IconFolderOpenFilled,
@@ -44,6 +45,7 @@ import { gamePageUrl, storeLabel } from "../../utils/storeLinks";
 import { downloadSites, latestSiteLabel, lcActive, normalizeLcThreadUrl, showLcFields, updateCheckUrl, type LewdCornerMode } from "../../utils/lewdcorner";
 import { api, onWebviewReady } from "../../services/api";
 import { notify, notifyError, notifyUndo } from "../../utils/toast";
+import { copyLink } from "../../utils/copyLink";
 import {
   buildIgnoredSourceRows,
   buildSourceRows,
@@ -215,6 +217,8 @@ const primaryPage = computed(() => gamePageUrl({
   lc_url: normalizeLcThreadUrl(lcUrl.value),
   ...(props.game?.links ? { links: props.game.links } : {}),
 }));
+const primaryPageCopyLabel = computed(() =>
+  f95Url.value.trim() ? "Copy F95 thread link" : normalizeLcThreadUrl(lcUrl.value) ? "Copy LC thread link" : "Copy link");
 const version = ref("");
 const developer = ref("");
 // F95 first-post details; aliases and links edit one per line (titles can hold commas).
@@ -2850,6 +2854,17 @@ const removeAttachment = async (name: string) => {
                 {{ f95Url.trim() ? "Open F95 thread" : normalizeLcThreadUrl(lcUrl) ? "Open LC thread" : "Open in browser" }}
               </button>
               <button
+                v-if="primaryPage"
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                style="color: var(--text-primary)"
+                :title="primaryPageCopyLabel"
+                :aria-label="primaryPageCopyLabel"
+                @click="copyLink(primaryPage)"
+              >
+                <IconCopy class="ui-action-icon" aria-hidden="true" />
+              </button>
+              <button
                 v-if="f95Url.trim() && normalizeLcThreadUrl(lcUrl) && gameLcActive"
                 @click="openInBrowser(normalizeLcThreadUrl(lcUrl))"
                 class="modal-toolbar-action ui-action-btn"
@@ -2857,6 +2872,17 @@ const removeAttachment = async (name: string) => {
               >
                 <IconExternalLinkFilled class="ui-action-icon" />
                 Open LC thread
+              </button>
+              <button
+                v-if="f95Url.trim() && normalizeLcThreadUrl(lcUrl) && gameLcActive"
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                style="color: var(--text-primary)"
+                title="Copy LC thread link"
+                aria-label="Copy LC thread link"
+                @click="copyLink(normalizeLcThreadUrl(lcUrl))"
+              >
+                <IconCopy class="ui-action-icon" aria-hidden="true" />
               </button>
               <button
                 v-if="updateCheckUrl(game)"

@@ -44,7 +44,13 @@ async (page) => {
     const menu = page.locator(".game-context-menu");
     await menu.waitFor();
     const bounds = await menu.boundingBox();
-    check(Math.abs(bounds.x - point.x) <= 3 && Math.abs(bounds.y - point.y) <= 3, "Context menu must open at the pointer: " + JSON.stringify({ bounds, point, cardBounds }));
+    // At the pointer, moved only as far as needed to stay 8 px inside the window.
+    const viewport = page.viewportSize();
+    const expected = {
+      x: Math.max(8, Math.min(point.x, viewport.width - bounds.width - 8)),
+      y: Math.max(8, Math.min(point.y, viewport.height - bounds.height - 8)),
+    };
+    check(Math.abs(bounds.x - expected.x) <= 3 && Math.abs(bounds.y - expected.y) <= 3, "Context menu must open at the pointer: " + JSON.stringify({ bounds, point, expected, cardBounds }));
     check(await withinViewport(menu), "Context menu must fit the viewport");
     await page.keyboard.press("Escape");
     return "PASS: 150% root overflow, Game Detail bounds, and context menu coordinates";
