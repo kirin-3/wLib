@@ -2202,7 +2202,9 @@ def extract_with_tool(
         excludes = [
             f"-x{mask}"
             for name in sorted(names)
-            for mask in (f"*/{name}", f"{name}/", f"*/{name}/*")
+            # "*/" needs a parent folder, so the archive's top level gets
+            # its own masks.
+            for mask in (name, f"*/{name}", f"{name}/", f"{name}/*", f"*/{name}/*")
         ]
         args = ["x", "-o+", pw_arg, *excludes, archive_path, staging_dir + os.sep]
     elif "bsdtar" in base or base == "tar":
