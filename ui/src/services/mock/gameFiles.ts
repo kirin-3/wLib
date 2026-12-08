@@ -28,9 +28,10 @@ export class MockGameFiles {
 
   plan(ids: number[], overrides: Record<string, string>, dest: string | null): GameFilePlanEntry[] {
     const games = readMockGames();
-    return ids.map((id) => {
+    const folderInUse = localStorage.getItem("wlib-mock-folder-in-use");
+    return ids.map((id, index) => {
       const game = games.find((g) => g.id === id);
-      const entry: GameFilePlanEntry = { game_id: id, title: game?.title ?? "", root: "", root_source: "", removable: false, reason: "", saves_folder: "", saves_inside_root: false, blocked_reason: "" };
+      const entry: GameFilePlanEntry = { game_id: id, title: game?.title ?? "", root: "", root_source: "", removable: false, reason: "", saves_folder: "", saves_inside_root: false, blocked_reason: "", in_use_warning: "" };
       if (!game) return { ...entry, blocked_reason: "Game was not found" };
       if (!game.exe_path.trim()) return { ...entry, blocked_reason: "This game is not installed." };
       const override = overrides[String(id)];
@@ -47,6 +48,10 @@ export class MockGameFiles {
       else if (/ren.?py/i.test(game.engine ?? "")) entry.saves_folder = `~/.renpy/${game.title.replace(/\W+/g, "")}-1234567890`;
       if (this.isRunning(id)) entry.blocked_reason = dest === null ? "Close the game before uninstalling it." : "Close the game before moving it.";
       else if (this.state(id)) entry.blocked_reason = "This game is being moved. Wait for the move to finish.";
+      else if (index === 0) {
+        if (folderInUse === "game") entry.blocked_reason = "Game.exe still runs from this folder. Close it first.";
+        if (folderInUse === "other") entry.in_use_warning = `Open in dolphin. wLib can still ${dest === null ? "delete" : "move"} it.`;
+      }
       if (dest !== null) {
         const target = `${dest.replace(/\/+$/, "")}/${basename(root)}`;
         entry.target = target;

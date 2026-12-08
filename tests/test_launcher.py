@@ -5061,9 +5061,9 @@ def test_gamescope_skipped_for_browser_launch(
 
 @pytest.mark.skipif(sys.platform == "win32", reason="/proc is Linux-only")
 def test_wine_group_ignores_gamescope_processes():
-    from core.launcher import _WINE_BACKGROUND_NAMES
+    from core.wine_process_names import WINE_BACKGROUND_NAMES
 
-    assert {"gamescope", "gamescope-wl", "xwayland"} <= _WINE_BACKGROUND_NAMES
+    assert {"gamescope", "gamescope-wl", "xwayland"} <= WINE_BACKGROUND_NAMES
 
 
 GAMESCOPE_AUTO = {**GAMESCOPE_PIXEL, "game_resolution": "", "scaler": "", "filter": ""}

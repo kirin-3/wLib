@@ -638,8 +638,10 @@ export interface GameFilePlanEntry {
   /** The saves folder when it exists, or "". */
   saves_folder: string;
   saves_inside_root: boolean;
-  /** Running, busy, not installed or not found. */
+  /** Running, busy, not installed, not found, or a game process using the folder. */
   blocked_reason: string;
+  /** Other programs using the folder. The operation can still go ahead. */
+  in_use_warning: string;
   /** Move only: the final folder. */
   target?: string;
   same_device?: boolean;

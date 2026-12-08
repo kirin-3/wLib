@@ -25,7 +25,7 @@ from dataclasses import dataclass, field
 from typing import cast
 
 from core.game_scan import MOVE_PREFIX, UNINSTALL_PREFIX
-from core.host_platform import is_windows
+from core.host_platform import is_linux, is_windows
 from core.archive_install import (
     NETWORK_IO_WORKERS,
     TRASH_PREFIX,
@@ -46,6 +46,7 @@ from core.archive_install import (
     trash_root_for,
     tree_bytes,
 )
+from core.wine_process_names import WINE_BACKGROUND_NAMES
 
 _log = logging.getLogger(__name__)
 
@@ -53,9 +54,6 @@ JOBS_FILE = "game-file-jobs.json"
 
 UNINSTALL_RUNNING = "Close the game before uninstalling it."
 MOVE_RUNNING = "Close the game before moving it."
-FOLDER_IN_USE = (
-    "A running program uses this folder. Close the game (or the program) first."
-)
 MOVING_BUSY = "This game is being moved. Wait for the move to finish."
 UNINSTALLING_BUSY = "This game is being uninstalled."
 NOT_INSTALLED = "This game is not installed."
@@ -308,48 +306,108 @@ def _proc_arg_path(arg: str) -> str:
     return arg if arg.startswith("/") else ""
 
 
-def folder_in_use(root: str, proc_dir: str = "/proc") -> bool:
-    """True when a process has its executable, working folder or a path argument in root.
+@dataclass(frozen=True)
+class FolderUser:
+    pid: int
+    name: str
+    game: bool
+
+
+_PROGRAM_EXTENSIONS = frozenset(
+    {".exe", ".bat", ".cmd", ".sh", ".x86", ".x86_64", ".py", ".jar"}
+)
+
+
+def _proc_link(base: str, link: str) -> str:
+    try:
+        return os.readlink(os.path.join(base, link)).removesuffix(" (deleted)")
+    except OSError:
+        return ""
+
+
+def folder_users(root: str, proc_dir: str = "/proc") -> list[FolderUser]:
+    """Find game and other processes with an executable, cwd or argument in root.
 
     Linux only. It finds a game that a previous wLib window started (wLib
     forgets its running games when it closes, and the game keeps running).
     Processes of other users and processes in other PID namespaces (for
     example the host when wLib runs as a Flatpak) are not visible.
     """
-    from core.host_platform import is_linux
-
     if not root or not is_linux():
-        return False
+        return []
     root_real = real_path(root)
     try:
         pids = [name for name in os.listdir(proc_dir) if name.isdigit()]
     except OSError:
-        return False
+        return []
     own = str(os.getpid())
+    users: list[FolderUser] = []
+
+    def inside(path: str) -> bool:
+        return path.startswith("/") and is_within_real(
+            os.path.normpath(path), root_real
+        )
+
     for pid in pids:
         if pid == own:
             continue
         base = os.path.join(proc_dir, pid)
-        for link in ("exe", "cwd"):
-            try:
-                target = os.readlink(os.path.join(base, link))
-            except OSError:
-                continue
-            target = target.removesuffix(" (deleted)")
-            if target.startswith("/") and is_within_real(
-                os.path.normpath(target), root_real
-            ):
-                return True
+        try:
+            with open(
+                os.path.join(base, "comm"), encoding="utf-8", errors="replace"
+            ) as handle:
+                name = handle.read().removesuffix("\n")
+        except OSError:
+            continue
+        comm = name.lower()
+        if comm in WINE_BACKGROUND_NAMES:
+            continue
+        exe = _proc_link(base, "exe")
+        if inside(exe):
+            users.append(FolderUser(int(pid), name, True))
+            continue
+        cwd_inside = inside(_proc_link(base, "cwd"))
         try:
             with open(os.path.join(base, "cmdline"), "rb") as handle:
                 words = handle.read(65536).split(b"\0")
         except OSError:
-            continue
-        for word in words:
-            path = _proc_arg_path(os.fsdecode(word))
-            if path and is_within_real(os.path.normpath(path), root_real):
-                return True
-    return False
+            words = []
+        paths = [
+            path for word in words if inside(path := _proc_arg_path(os.fsdecode(word)))
+        ]
+        game = any(
+            os.path.isfile(path)
+            and (
+                os.access(path, os.X_OK)
+                or os.path.splitext(path)[1].lower() in _PROGRAM_EXTENSIONS
+            )
+            for path in paths
+        ) or (
+            cwd_inside
+            and (
+                os.path.basename(exe).lower().startswith("wine")
+                or comm.endswith(".exe")
+                # wLib starts every game in its folder. A runner outside the
+                # folder that also names it (RPG Maker runner --gamepath <dir>)
+                # is the game; a file manager opened on the folder has its
+                # working folder elsewhere.
+                or bool(paths)
+            )
+        )
+        if game or cwd_inside or paths:
+            users.append(FolderUser(int(pid), name, game))
+    return sorted(users, key=lambda user: (not user.game, user.name, user.pid))
+
+
+def _folder_user_names(names: Sequence[str]) -> str:
+    unique = list(dict.fromkeys(names))
+    more = f" +{len(unique) - 3} more" if len(unique) > 3 else ""
+    return ", ".join(unique[:3]) + more
+
+
+def folder_in_use_reason(names: Sequence[str]) -> str:
+    verb = "runs" if len(set(names)) == 1 else "run"
+    return f"{_folder_user_names(names)} still {verb} from this folder. Close it first."
 
 
 def _game_id(game: Mapping[str, object]) -> int | None:
@@ -404,6 +462,7 @@ def _plan_entry(
     hooks: GameHooks,
     override: str,
     running_reason: str,
+    warning_verb: str,
 ) -> dict[str, object]:
     from core.database import get_game
 
@@ -420,6 +479,7 @@ def _plan_entry(
         # executable's own folder; only these are backed up.
         "save_files": [],
         "blocked_reason": "",
+        "in_use_warning": "",
     }
     game = get_game(game_id)
     if game is None:
@@ -477,8 +537,16 @@ def _plan_entry(
         busy = hooks.busy(game_id)
         if busy:
             entry["blocked_reason"] = busy
-        elif os.path.isdir(root) and folder_in_use(root):
-            entry["blocked_reason"] = FOLDER_IN_USE
+        elif os.path.isdir(root):
+            users = folder_users(root)
+            games = [user.name for user in users if user.game]
+            if games:
+                entry["blocked_reason"] = folder_in_use_reason(games)
+            elif users:
+                names = _folder_user_names([user.name for user in users])
+                entry["in_use_warning"] = (
+                    f"Open in {names}. wLib can still {warning_verb} it."
+                )
     return entry
 
 
@@ -501,7 +569,12 @@ def plan_uninstall(
     context = ctx or load_context()
     return [
         _plan_entry(
-            game_id, context, hooks, root_overrides.get(game_id, ""), UNINSTALL_RUNNING
+            game_id,
+            context,
+            hooks,
+            root_overrides.get(game_id, ""),
+            UNINSTALL_RUNNING,
+            "delete",
         )
         for game_id in ids
     ]
@@ -559,7 +632,12 @@ def plan_move(
     dest = os.path.abspath(os.path.expanduser(dest_parent)) if dest_parent else ""
     entries = [
         _plan_entry(
-            game_id, context, hooks, root_overrides.get(game_id, ""), MOVE_RUNNING
+            game_id,
+            context,
+            hooks,
+            root_overrides.get(game_id, ""),
+            MOVE_RUNNING,
+            "move",
         )
         for game_id in ids
     ]
@@ -864,6 +942,7 @@ def run_uninstall(
                 hooks,
                 root_overrides.get(game_id, ""),
                 UNINSTALL_RUNNING,
+                "delete",
             )
             problem = entry_problem(entry)
             if problem:

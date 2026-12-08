@@ -53,6 +53,8 @@ from .host_platform import (
     proton_compat_data_path as proton_compat_data_path,
 )
 
+from .wine_process_names import WINE_BACKGROUND_NAMES
+
 # Consecutive failed sandbox process-list reads (one per second) before the
 # playtime tracker treats the game as ended.
 SANDBOX_LIST_FAILURE_LIMIT = 60
@@ -851,33 +853,6 @@ class ToolProcess:
     kind: str
 
 
-# Processes the first Wine program in a prefix starts for the whole prefix.
-# They join that program's process group and outlive it, and later games on
-# the same prefix use them too.
-_WINE_BACKGROUND_NAMES = frozenset(
-    {
-        "wineserver",
-        "services.exe",
-        "winedevice.exe",
-        "plugplay.exe",
-        "explorer.exe",
-        "svchost.exe",
-        "rpcss.exe",
-        "tabtip.exe",
-        "conhost.exe",
-        "winemenubuilder",
-        "winemenubuilder.exe",
-        # gamescope and its X server lead the group when the setting wraps
-        # the launch; they close after the game, so they are not the game.
-        "gamescope",
-        "gamescope-wl",
-        "xwayland",
-        # gamescope 3.15+ starts the game through this reaper, in the same group.
-        "gamescopereaper",
-    }
-)
-
-
 def _sh_any_case(name: str) -> str:
     return "".join(f"[{c.lower()}{c.upper()}]" if c.isalpha() else c for c in name)
 
@@ -903,7 +878,7 @@ GAMESCOPE_WINE_WAIT = (
     '    [ "$3" = "$pg" ] || continue\n'
     "    case $1 in Z|X) continue ;; esac\n"
     "    c=${l#*(}; c=${c%) *}\n"
-    f"    case $c in {'|'.join(_sh_any_case(n) for n in sorted(_WINE_BACKGROUND_NAMES))}) continue ;; esac\n"
+    f"    case $c in {'|'.join(_sh_any_case(n) for n in sorted(WINE_BACKGROUND_NAMES))}) continue ;; esac\n"
     "    found=1; break\n"
     "  done\n"
     '  [ -n "$found" ] || break\n'
@@ -946,7 +921,7 @@ def _wine_group_pids(pgid: int) -> tuple[list[int], list[int]] | None:
         if len(fields) < 3 or fields[2] != str(pgid) or fields[0] in ("Z", "X"):
             continue
         comm = stat[open_paren + 1 : close_paren].lower()
-        (background if comm in _WINE_BACKGROUND_NAMES else game).append(int(name))
+        (background if comm in WINE_BACKGROUND_NAMES else game).append(int(name))
     if not game and not background:
         return None
     return game, background

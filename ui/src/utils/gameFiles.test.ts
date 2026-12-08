@@ -2,11 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { GameFilePlanEntry, MoveStatus } from "../services/api";
-import { backupDefault, confirmReason, moveProgressText, movePollMs, moveStateFor, moveSummaryText, showBackupOption } from "./gameFiles.ts";
+import { backupDefault, canCheckAgain, confirmLabel, confirmReason, footerReason, hasInUseWarning, moveProgressText, movePollMs, moveStateFor, moveSummaryText, showBackupOption } from "./gameFiles.ts";
 
 const entry = (over: Partial<GameFilePlanEntry> = {}): GameFilePlanEntry => ({
   game_id: 1, title: "Game", root: "/lib/Game", root_source: "exe_dir", removable: true, reason: "",
-  saves_folder: "", saves_inside_root: false, blocked_reason: "", ...over,
+  saves_folder: "", saves_inside_root: false, blocked_reason: "", in_use_warning: "", ...over,
 });
 
 test("backup default follows saves inside the root of a game that can go", () => {
@@ -19,11 +19,37 @@ test("backup default follows saves inside the root of a game that can go", () =>
 });
 
 test("confirm is disabled while loading or when no game can go", () => {
-  assert.equal(confirmReason([], true, "uninstall"), "Checking the game folders...");
+  assert.equal(confirmReason([], true, "uninstall"), "Checking the game folders…");
   assert.equal(confirmReason([entry({ removable: false, reason: "Refusing to remove the library folder." })], false, "uninstall"), "Refusing to remove the library folder.");
   assert.equal(confirmReason([entry({ blocked_reason: "A" }), entry({ game_id: 2, blocked_reason: "B" })], false, "move"), "No selected game can move.");
   assert.equal(confirmReason([entry({ move_reason: "The target folder already exists." })], false, "move"), "The target folder already exists.");
   assert.equal(confirmReason([entry(), entry({ game_id: 2, blocked_reason: "B" })], false, "uninstall"), "");
+});
+
+test("only a warning on an actionable game changes the confirm label", () => {
+  const warning = entry({ in_use_warning: "Open in dolphin." });
+  const skipped = entry({ ...warning, move_reason: "Target exists." });
+  assert.equal(hasInUseWarning([entry(), skipped]), false);
+  assert.equal(hasInUseWarning([entry(), warning]), true);
+  assert.equal(confirmReason([warning], false, "uninstall"), "");
+  assert.equal(confirmLabel("uninstall", 1, true), "Uninstall anyway");
+  assert.equal(confirmLabel("uninstall", 3, false), "Uninstall 3 games");
+  assert.equal(confirmLabel("move", 3, true), "Move 3 games anyway");
+  assert.equal(confirmLabel("move", 1, false), "Move");
+});
+
+test("the footer omits the reason already shown in one row", () => {
+  const blocked = entry({ blocked_reason: "Close it first." });
+  assert.equal(footerReason([blocked], "Close it first."), "");
+  assert.equal(footerReason([blocked], "Could not check the folders."), "Could not check the folders.");
+  assert.equal(footerReason([blocked, blocked], "No selected game can move."), "No selected game can move.");
+  assert.equal(footerReason([], "Choose a destination folder."), "Choose a destination folder.");
+});
+
+test("rechecking is available for a blocked game or a folder warning", () => {
+  assert.equal(canCheckAgain([entry(), entry({ move_reason: "Target exists." })]), false);
+  assert.equal(canCheckAgain([entry({ blocked_reason: "Running." })]), true);
+  assert.equal(canCheckAgain([entry({ in_use_warning: "Open in dolphin." })]), true);
 });
 
 const status = (over: Partial<MoveStatus> = {}): MoveStatus => ({ running: true, current: null, waiting: [], position: 0, total: 0, ...over });

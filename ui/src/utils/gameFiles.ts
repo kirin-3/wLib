@@ -17,9 +17,25 @@ export const showBackupOption = (entries: GameFilePlanEntry[]): boolean =>
 export const backupDefault = (entries: GameFilePlanEntry[]): boolean =>
   actionableEntries(entries).some((entry) => entry.saves_inside_root);
 
+type FileAction = "uninstall" | "move";
+
+export const hasInUseWarning = (entries: GameFilePlanEntry[]): boolean =>
+  entries.some((entry) => !!entry.in_use_warning && !planProblem(entry));
+
+export const confirmLabel = (verb: FileAction, count: number, warn: boolean): string =>
+  `${verb === "uninstall" ? "Uninstall" : "Move"}${count > 1 ? ` ${count} games` : ""}${warn ? " anyway" : ""}`;
+
+export const footerReason = (entries: GameFilePlanEntry[], reason: string): string => {
+  const [entry] = entries;
+  return entries.length === 1 && entry && reason === planProblem(entry) ? "" : reason;
+};
+
+export const canCheckAgain = (entries: GameFilePlanEntry[]): boolean =>
+  entries.some((entry) => !!(entry.blocked_reason || entry.in_use_warning));
+
 /** Why the confirm button is disabled, or "". */
-export const confirmReason = (entries: GameFilePlanEntry[], loading: boolean, verb: "uninstall" | "move"): string => {
-  if (loading) return "Checking the game folders...";
+export const confirmReason = (entries: GameFilePlanEntry[], loading: boolean, verb: FileAction): string => {
+  if (loading) return "Checking the game folders…";
   if (!entries.length) return `No game to ${verb}.`;
   if (!actionableEntries(entries).length) return entries.length === 1 ? planProblem(entries[0]!) : `No selected game can ${verb === "move" ? "move" : "be uninstalled"}.`;
   return "";

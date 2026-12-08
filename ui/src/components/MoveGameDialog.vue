@@ -3,7 +3,7 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconFolderShare } from "@tabler/icons-vue";
 import { api, type GameFilePlanEntry, type GameRecord, type LibraryFolder } from "../services/api";
-import { actionableEntries, confirmReason, formatBytes, planProblem } from "../utils/gameFiles";
+import { actionableEntries, canCheckAgain, confirmLabel, confirmReason, footerReason, formatBytes, hasInUseWarning, planProblem } from "../utils/gameFiles";
 import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
 import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
@@ -46,10 +46,15 @@ const reason = computed(() => {
   if (!destination.value) return "Choose a destination folder.";
   return confirmReason(entries.value, loading.value, "move");
 });
+const footerNote = computed(() => footerReason(entries.value, reason.value));
 
 const plan = async () => {
   const current = ++request;
-  if (!destination.value) { entries.value = []; return; }
+  if (!destination.value) {
+    entries.value = [];
+    loading.value = false;
+    return;
+  }
   loading.value = true;
   try {
     const res = await api.planGameMove(props.games.map((game) => game.id), destination.value, overrides.value);
@@ -57,19 +62,23 @@ const plan = async () => {
     if (!res.success) notifyError(res.error || "Could not check the move.");
     entries.value = res.games ?? [];
   } catch (error) {
-    if (current === request) notifyError(String(error));
+    if (current === request) {
+      entries.value = [];
+      notifyError(String(error));
+    }
   } finally {
     if (current === request) loading.value = false;
   }
 };
 
 watch(() => isOpen.value, async (open) => {
-  if (!open) return;
   request++;
+  if (!open) return;
   entries.value = [];
   overrides.value = {};
   choice.value = "";
   otherFolder.value = "";
+  loading.value = false;
   starting.value = false;
   await nextTick();
   dialog.value?.focus();
@@ -92,10 +101,11 @@ const onChoice = () => {
 };
 
 const changeRoot = async (entry: GameFilePlanEntry) => {
+  const current = request;
   let picked = "";
   try { picked = await api.browseDirectory(entry.root); }
   catch (error) { console.error("Failed to browse directory", error); }
-  if (!picked) return;
+  if (!picked || !isOpen.value || current !== request) return;
   overrides.value = { ...overrides.value, [String(entry.game_id)]: picked };
   void plan();
 };
@@ -143,7 +153,7 @@ const start = async () => {
             <button v-if="choice === OTHER" type="button" class="ui-action-btn files-btn mt-2 px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="pickOther">Browse...</button>
           </div>
 
-          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders...</p>
+          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders…</p>
           <ul v-else-if="entries.length" class="space-y-2" aria-label="Games to move">
             <li v-for="entry in entries" :key="entry.game_id" class="files-row rounded-lg p-3" :class="{ 'files-row--skipped': planProblem(entry) }">
               <div class="flex items-start gap-2">
@@ -155,6 +165,7 @@ const start = async () => {
                     <span v-if="entry.size_bytes !== null && entry.size_bytes !== undefined" class="text-xs shrink-0" style="color: var(--text-muted)">{{ formatBytes(entry.size_bytes) }}</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
+                  <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
                   <div v-if="entry.target && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">To <PathText :path="entry.target" />{{ entry.same_device ? " (same drive)" : " (copied to another drive)" }}</div>
                   <div v-if="planProblem(entry)" class="files-reason mt-1 text-xs" role="note">{{ planProblem(entry) }}</div>
                 </div>
@@ -163,11 +174,12 @@ const start = async () => {
             </li>
           </ul>
         </div>
-        <div class="px-6 py-4 flex items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <span v-if="reason && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ reason }}</span>
+        <div class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
+          <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
           <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
+          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading || starting" @click="plan()">Check again</button>
           <button class="files-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="close">Cancel</button>
-          <button class="files-primary ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason || starting" :title="reason" @click="start">{{ buttonCount > 1 ? `Move ${buttonCount} games` : "Move" }}</button>
+          <button class="files-primary ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason || starting" :title="footerNote" @click="start">{{ confirmLabel("move", buttonCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>
     </div>

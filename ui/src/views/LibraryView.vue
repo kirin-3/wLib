@@ -3063,6 +3063,8 @@ const runContextAction = async (
     | "mark-updated"
     | "skip-version"
     | "favorite"
+    | "move"
+    | "uninstall"
     | "remove"
     | "status",
   status = "",
@@ -3076,6 +3078,8 @@ const runContextAction = async (
     if (action === "check") return await checkUpdate(game);
     if (action === "mark-updated") return await markAsUpdated(game);
     if (action === "skip-version") return await toggleSkippedVersion(game);
+    if (action === "move") { openMove([game]); return; }
+    if (action === "uninstall") { openUninstall([game]); return; }
     if (action === "remove") { scheduleRemoval([game]); return; }
     const result =
       action === "folder"
@@ -4712,6 +4716,10 @@ onUnmounted(() => {
               {{ contextMenu.game.is_favorite ? "Unfavorite" : "Favorite" }}
             </button>
             <div role="separator" class="context-sep" />
+            <template v-if="!isWishlisted(contextMenu.game)">
+              <button type="button" @click="runContextAction('move')">Move…</button>
+              <button type="button" class="context-item-danger" @click="runContextAction('uninstall')">Uninstall…</button>
+            </template>
             <button
               type="button"
               class="context-item-danger"

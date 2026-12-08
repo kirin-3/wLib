@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconAlertTriangle } from "@tabler/icons-vue";
 import { api, type GameFilePlanEntry, type GameRecord, type UninstallOptions } from "../services/api";
-import { actionableEntries, backupDefault, confirmReason, planProblem, showBackupOption } from "../utils/gameFiles";
+import { actionableEntries, backupDefault, canCheckAgain, confirmLabel, confirmReason, footerReason, hasInUseWarning, planProblem, showBackupOption } from "../utils/gameFiles";
 import { hiddenSelectionNote } from "../utils/librarySelectionSummary";
 import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
@@ -28,6 +28,7 @@ useModalKeyboard(dialog, () => isOpen.value, close);
 
 const backupVisible = computed(() => showBackupOption(entries.value));
 const reason = computed(() => loadError.value || confirmReason(entries.value, loading.value, "uninstall"));
+const footerNote = computed(() => footerReason(entries.value, reason.value));
 const goingCount = computed(() => actionableEntries(entries.value).length);
 const single = computed(() => entries.value.length === 1);
 const isHidden = (gameId: number) => !!props.hiddenIds?.has(gameId);
@@ -39,39 +40,41 @@ const hiddenNote = computed(() => {
   return hiddenSelectionNote(hiddenCount, total);
 });
 
-watch(() => isOpen.value, async (open) => {
-  if (!open) return;
+const plan = async () => {
   const current = ++request;
-  entries.value = [];
-  overrides.value = {};
-  removeFromLibrary.value = false;
   loadError.value = "";
   loading.value = true;
-  await nextTick();
-  dialog.value?.focus();
   try {
-    const res = await api.planGameUninstall(props.games.map((game) => game.id));
-    if (current !== request) return;
+    const res = await api.planGameUninstall(props.games.map((game) => game.id), overrides.value);
+    if (current !== request || !isOpen.value) return;
     if (!res.success) loadError.value = res.error || "Could not check the game folders.";
+    const hadBackupOption = backupVisible.value;
     entries.value = res.games ?? [];
-    backup.value = backupDefault(entries.value);
+    if (!hadBackupOption) backup.value = backupDefault(entries.value);
   } catch (error) {
     if (current === request) loadError.value = String(error);
   } finally {
     if (current === request) loading.value = false;
   }
+};
+
+watch(() => isOpen.value, (open) => {
+  if (!open) { request++; return; }
+  entries.value = [];
+  overrides.value = {};
+  removeFromLibrary.value = false;
+  void plan();
 });
 
 const changeRoot = async (entry: GameFilePlanEntry) => {
+  const current = request;
   let picked = "";
   try { picked = await api.browseDirectory(entry.root); }
   catch (error) { console.error("Failed to browse directory", error); }
-  if (!picked) return;
+  if (!picked || !isOpen.value || current !== request) return;
   const key = String(entry.game_id);
   overrides.value = { ...overrides.value, [key]: picked };
-  const res = await api.planGameUninstall([entry.game_id], { [key]: picked });
-  const next = res.games?.[0];
-  if (next) entries.value = entries.value.map((item) => (item.game_id === entry.game_id ? next : item));
+  void plan();
 };
 
 const confirm = () => {
@@ -102,17 +105,18 @@ const confirm = () => {
             </div>
           </div>
 
-          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders...</p>
+          <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders…</p>
           <ul v-else class="space-y-2" aria-label="Games to uninstall">
             <li v-for="entry in entries" :key="entry.game_id" class="files-row rounded-lg p-3" :class="{ 'files-row--skipped': planProblem(entry) }">
               <div class="flex items-start gap-2">
                 <div class="min-w-0 flex-1">
-                  <div v-if="!single || isHidden(entry.game_id)" class="flex items-center gap-2 min-w-0">
-                    <span class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
+                  <div v-if="!single || isHidden(entry.game_id) || planProblem(entry)" class="flex items-center gap-2 min-w-0">
+                    <span v-if="!single || isHidden(entry.game_id)" class="files-title text-sm font-semibold truncate">{{ entry.title }}</span>
                     <span v-if="isHidden(entry.game_id)" class="files-hidden-badge shrink-0">Hidden by filters</span>
                     <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
+                  <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
                   <div v-if="entry.root && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">
                     <template v-if="entry.saves_inside_root">Saves are inside this folder.</template>
                     <template v-else-if="entry.saves_folder">Saves stay in {{ entry.saves_folder }}</template>
@@ -137,11 +141,12 @@ const confirm = () => {
             <p class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Wishlist, with its playtime, notes and status." }}</p>
           </div>
         </div>
-        <div class="px-6 py-4 flex items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
-          <span v-if="reason && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ reason }}</span>
+        <div class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
+          <span v-if="footerNote && !loading" class="mr-auto text-xs" style="color: var(--text-muted)">{{ footerNote }}</span>
           <span v-else-if="!single && goingCount < entries.length" class="mr-auto text-xs" style="color: var(--text-muted)">{{ entries.length - goingCount }} skipped</span>
+          <button v-if="canCheckAgain(entries)" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" :disabled="loading" @click="plan()">Check again</button>
           <button class="files-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="close">Cancel</button>
-          <button class="files-danger ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="reason" @click="confirm">{{ goingCount > 1 ? `Uninstall ${goingCount} games` : "Uninstall" }}</button>
+          <button class="files-danger ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold" :disabled="!!reason" :title="footerNote" @click="confirm">{{ confirmLabel("uninstall", goingCount, hasInUseWarning(entries)) }}</button>
         </div>
       </section>
     </div>

@@ -504,6 +504,20 @@ def test_move_job_rechecks_plan(lib, tmp_path):
     assert (running.status, running.reason) == ("skipped", gf.MOVE_RUNNING)
 
 
+def test_move_job_allows_another_program_in_root(lib, tmp_path, monkeypatch):
+    library, ctx = lib
+    game_id, root = _game_with_targets(library)
+    dest = tmp_path / "new"
+    dest.mkdir()
+    monkeypatch.setattr(
+        gf, "folder_users", lambda _root: [gf.FolderUser(101, "dolphin", False)]
+    )
+    outcome = _run(gf.MoveJob(game_id, str(dest)), ctx)
+    assert outcome.status == "moved"
+    assert not root.exists()
+    assert (dest / root.name / "Game.exe").is_file()
+
+
 # ── Queue ──
 
 
@@ -596,6 +610,30 @@ def test_queue_speed_uses_recent_bytes():
     assert current["speed_bps"] == 200
     gate.set()
     _ = _wait_idle(queue)
+
+
+@pytest.mark.parametrize("game", [False, True])
+def test_uninstall_rechecks_folder_users(lib, monkeypatch, game):
+    library, ctx = lib
+    game_id, exe = _install(library / "Game")
+    hooks = gf.UninstallHooks(running=lambda _gid: False, busy=lambda _gid: None)
+    monkeypatch.setattr(gf, "folder_users", lambda _root: [])
+    assert gf.entry_problem(gf.plan_uninstall([game_id], {}, hooks, ctx)[0]) == ""
+    # The program starts while the Undo offer is open.
+    monkeypatch.setattr(
+        gf, "folder_users", lambda _root: [gf.FolderUser(101, "program", game)]
+    )
+    result = gf.run_uninstall(
+        [game_id], {}, backup=False, remove_from_library=False, hooks=hooks, ctx=ctx
+    )[0]
+    assert result["success"] is not game
+    if game:
+        assert result["error"] == "program still runs from this folder. Close it first."
+        assert exe.is_file()
+    else:
+        assert not exe.parent.exists()
+        for trash in library.glob(".wlib-trash-*"):
+            assert _wait_gone(trash)
 
 
 def test_uninstall_error_in_one_game_keeps_other_results(lib):
