@@ -36,6 +36,7 @@
     "core/scraper.py",
     "core/unity_decensor.py",
     "core/unity_decensor_scan.py",
+    "core/webview_permissions.py",
     "main.py"
   ],
   "reportMissingTypeStubs": false

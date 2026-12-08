@@ -25,7 +25,8 @@ and tool calls start in parallel; missing values, checking states, and retryable
 errors are explicit. Refresh reruns both requests. Open log folder reports errors
 through the existing toast system. Copy report uses backend-redacted text and
 `utils/copyText.ts`: Clipboard API (with a 1.5-second timeout for webviews that
-leave permission requests pending), legacy `execCommand`, then a selected read-only
+leave permission requests pending; the desktop app answers the clipboard request at
+once, see `core/webview_permissions.py`), legacy `execCommand`, then a selected read-only
 textarea for manual copying. Browser previews identify unavailable desktop data.
 
 Design follows wLib's existing typography, theme tokens, and compact utility

@@ -96,6 +96,7 @@ if __name__ == "__main__" and "--apply-update" in sys.argv:
 from core.api import APP_VERSION, Api  # noqa: E402
 from core.app_log import setup_app_log  # noqa: E402
 from core.diagnostics import record_renderer_stage  # noqa: E402
+from core.webview_permissions import install_qt_feature_permission_handler  # noqa: E402
 from core import extension_server as extension_server_module  # noqa: E402
 from core.extension_server import (  # noqa: E402
     DEV_MODE,
@@ -955,6 +956,9 @@ def start_webview(
     storage_path = get_webview_storage_path()
     _ = adopt_legacy_webview_storage(storage_path)
     point_qt_backend_at_storage(storage_path)
+    # pywebview's own handler raises on PyQt6, so clipboard writes hang.
+    if not install_qt_feature_permission_handler():
+        print("[wLib] Could not replace the WebView permission handler.")
 
     if dev_mode:
         webview_module.start(
