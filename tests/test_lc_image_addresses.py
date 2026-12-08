@@ -1,7 +1,11 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 from email.message import Message
 from io import BytesIO
+import os
+import time
 from unittest.mock import MagicMock
+
+import pytest
 
 from core import extension_server as server_module
 
@@ -62,6 +66,7 @@ def test_hash_of_a_known_url_does_not_open_the_image(tmp_path, monkeypatch):
     )
     api = MagicMock()
     api.lc_image_keys = game_covers.LcImageKeys()
+    api.lc_image_failures = game_covers.LcImageFailures()
     api.cover_cache = game_covers.CoverCacheService()
     monkeypatch.setattr(server_module, "api_ref", api)
     token = api.lc_image_keys.add(url)
@@ -83,3 +88,116 @@ def test_hash_of_a_known_url_does_not_open_the_image(tmp_path, monkeypatch):
     guessed = _handler("/lc-images/" + game_covers.lc_image_key(url))
     guessed.do_GET()
     guessed.send_error.assert_called_once_with(404)
+
+
+PNG = b"\x89PNG\r\n\x1a\nimage\x00\x00\x00\x00IEND\xaeB`\x82"
+DEAD = "https://lewdcorner.com/attachments/dead-png.1/"
+
+
+@pytest.fixture
+def lc_server(tmp_path, monkeypatch):
+    """A handler setup with an API stub; `answers` decides each bridge fetch."""
+    from core import database, game_covers
+
+    monkeypatch.setattr(database, "DATA_DIR", str(tmp_path))
+    fetched = []
+    answers = []
+
+    def fetch(url, *, background):
+        fetched.append(url)
+        answer = answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(game_covers, "fetch_lc_image", fetch)
+    api = MagicMock()
+    api.lc_image_keys = game_covers.LcImageKeys()
+    api.lc_image_failures = game_covers.LcImageFailures()
+    api.cover_cache = game_covers.CoverCacheService()
+    monkeypatch.setattr(server_module, "api_ref", api)
+
+    def get(url):
+        handler = _handler("/lc-images/" + api.lc_image_keys.add(url))
+        handler.do_GET()
+        return handler
+
+    return get, answers, fetched
+
+
+def _bridge_failed(code):
+    from core.extension_bridge import BridgeFailed
+
+    return BridgeFailed(code)
+
+
+def test_lc_error_answer_is_not_fetched_again(lc_server):
+    get, answers, fetched = lc_server
+    answers.append(ValueError("LewdCorner answered HTTP 404"))
+    get(DEAD).send_error.assert_called_once_with(404)
+    get(DEAD).send_error.assert_called_once_with(404)
+    assert fetched == [DEAD]
+
+
+@pytest.mark.parametrize("code", ["too_large", "offsite_redirect", "refused"])
+def test_extension_errors_from_lc_answers_are_remembered(lc_server, code):
+    get, answers, fetched = lc_server
+    answers.append(_bridge_failed(code))
+    get(DEAD)
+    get(DEAD)
+    assert fetched == [DEAD]
+
+
+@pytest.mark.parametrize(
+    "error",
+    ["timeout", "network", "extension did not answer in time", "no_extension", "os"],
+)
+def test_passing_failures_are_fetched_again(lc_server, error):
+    from core.extension_bridge import BridgeUnavailable
+
+    get, answers, fetched = lc_server
+    if error == "no_extension":
+        answers.append(BridgeUnavailable("no extension"))
+    elif error == "os":
+        answers.append(OSError("disk full"))
+    else:
+        answers.append(_bridge_failed(error))
+    answers.append(PNG)
+    get(DEAD).send_error.assert_called_once_with(404)
+    get(DEAD).send_response.assert_called_once_with(200)
+    assert fetched == [DEAD, DEAD]
+
+
+def test_lc_failure_is_tried_again_after_24_hours(lc_server, monkeypatch):
+    from core import game_covers
+
+    clock = [5000.0]
+    monkeypatch.setattr(game_covers.time, "monotonic", lambda: clock[0])
+    get, answers, fetched = lc_server
+    answers.extend([ValueError("LewdCorner answered HTTP 404"), PNG])
+    get(DEAD)
+    clock[0] += game_covers.LC_FAILURE_RETRY_SECONDS - 1
+    get(DEAD)
+    assert fetched == [DEAD]
+    clock[0] += 1
+    get(DEAD).send_response.assert_called_once_with(200)
+    assert fetched == [DEAD, DEAD]
+
+
+def test_a_served_copy_older_than_a_day_gets_a_new_mtime(lc_server):
+    from core import game_covers
+
+    get, _answers, fetched = lc_server
+    old_url = "https://lewdcorner.com/attachments/old-png.2/"
+    new_url = "https://lewdcorner.com/attachments/new-png.3/"
+    old = game_covers.store_lc_copy(game_covers.lc_image_key(old_url), PNG)
+    new = game_covers.store_lc_copy(game_covers.lc_image_key(new_url), PNG)
+    two_days = time.time() - 2 * 24 * 3600
+    hours = time.time() - 5 * 3600
+    os.utime(old, (two_days, two_days))
+    os.utime(new, (hours, hours))
+    get(old_url).send_response.assert_called_once_with(200)
+    get(new_url).send_response.assert_called_once_with(200)
+    assert fetched == []
+    assert old.stat().st_mtime > time.time() - 60
+    assert abs(new.stat().st_mtime - hours) < 1

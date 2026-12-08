@@ -1645,6 +1645,7 @@ def test_lc_image_route_serves_only_handed_out_keys(tmp_path, monkeypatch):
     )
     api = MagicMock()
     api.lc_image_keys = _ImageKeys({key: url})
+    api.lc_image_failures = game_covers.LcImageFailures()
     api.cover_cache = game_covers.CoverCacheService()
     monkeypatch.setattr(server_module, "api_ref", api)
 
@@ -1691,6 +1692,7 @@ def test_lc_image_route_fetch_failure_is_a_404(tmp_path, monkeypatch):
     monkeypatch.setattr(game_covers, "fetch_lc_image", fail)
     api = MagicMock()
     api.lc_image_keys = _ImageKeys({key: url})
+    api.lc_image_failures = game_covers.LcImageFailures()
     api.cover_cache = game_covers.CoverCacheService()
     monkeypatch.setattr(server_module, "api_ref", api)
     handler = _make_extension_handler("/lc-images/" + key)

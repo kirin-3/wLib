@@ -102,6 +102,8 @@ HELPER_ATTRS = (
     "library_sync",
     "cover_cache",
     "cover_cards",
+    "lc_image_keys",
+    "lc_image_failures",
     "catalog",
 )
 

@@ -123,7 +123,7 @@ class ApiBase:
         self.library_sync: SyncManager = hide_from_js(
             SyncManager(on_pull=self._on_sync_pull)
         )
-        from core.game_covers import CoverCacheService, LcImageKeys
+        from core.game_covers import CoverCacheService, LcImageFailures, LcImageKeys
 
         from core.cover_cards import CoverCardService
 
@@ -143,6 +143,8 @@ class ApiBase:
         )
         # Local addresses handed out for LC screenshots (core/extension_server.py).
         self.lc_image_keys: LcImageKeys = hide_from_js(LcImageKeys())
+        # LC screenshot URLs whose fetch failed; not tried again for 24 hours.
+        self.lc_image_failures: LcImageFailures = hide_from_js(LcImageFailures())
         from core.f95_lists import AccountReader
 
         self.f95_account_reader: AccountReader = hide_from_js(AccountReader())

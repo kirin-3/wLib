@@ -599,3 +599,65 @@ def test_cleanup_download_archives_covers_multiple_roots_and_open_uses_current(
     res = api.open_storage_location("download_archives")
     assert res["success"] is True
     assert opened == [str(custom_root)]
+
+
+def test_cover_cache_action_deletes_library_and_discover_lc_copies(
+    tmp_path: Path, monkeypatch
+):
+    from email.message import Message
+    from io import BytesIO
+    from unittest.mock import MagicMock
+
+    from core import database, extension_server, game_covers
+
+    # The test database's data folder (tests/conftest.py).
+    data_dir = Path(database.DATA_DIR)
+    database.init_db()
+    png = b"\x89PNG\r\n\x1a\nimage\x00\x00\x00\x00IEND\xaeB`\x82"
+    library_url = "https://lewdcorner.com/attachments/library-png.1/"
+    discover_url = "https://lewdcorner.com/attachments/discover-png.2/"
+    library = game_covers.store_lc_copy(game_covers.lc_image_key(library_url), png)
+    discover = game_covers.store_lc_copy(game_covers.lc_image_key(discover_url), png)
+    two_days = 1_000_000.0
+    os.utime(discover, (two_days, two_days))
+    local_cover = data_dir / "covers" / "0123456789abcdef0123456789abcdef.png"
+    _ = local_cover.write_bytes(png)
+
+    service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [library_url])
+
+    def purge() -> dict[str, object]:
+        service.purge()
+        return {"success": True}
+
+    ctx = CleanupContext(data_dir=lambda: str(data_dir), purge_cover_cache=purge)
+    _scan, cleanup = _make_services(tmp_path, lambda: ctx)
+    prev = cleanup.preview("cover_cache")
+    assert prev["success"] is True and prev["count"] == 2
+    assert cast(int, prev["bytes"]) > 0  # disk blocks, not file sizes
+    result = cleanup.run(str(prev["preview_id"]))
+    assert result["success"] is True
+    assert not library.exists() and not discover.exists()
+    assert local_cover.is_file()
+    assert service._lc_other_bytes == 0
+    assert service.status()["bytes"] == 0
+
+    # A Discover screenshot served later in the same session keeps no copy.
+    api = MagicMock()
+    api.lc_image_keys = game_covers.LcImageKeys()
+    api.lc_image_failures = game_covers.LcImageFailures()
+    api.cover_cache = service
+    monkeypatch.setattr(extension_server, "api_ref", api)
+    monkeypatch.setattr(game_covers, "fetch_lc_image", lambda _url, *, background: png)
+    handler = extension_server.ExtensionRequestHandler.__new__(
+        extension_server.ExtensionRequestHandler
+    )
+    handler.path = "/lc-images/" + api.lc_image_keys.add(discover_url)
+    handler.headers = Message()
+    handler.__dict__["wfile"] = BytesIO()
+    handler.send_response = MagicMock()
+    handler.send_header = MagicMock()
+    handler.end_headers = MagicMock()
+    handler.send_error = MagicMock()
+    handler.do_GET()
+    handler.send_response.assert_called_once_with(200)
+    assert game_covers.lc_copy_file(game_covers.lc_image_key(discover_url)) is None

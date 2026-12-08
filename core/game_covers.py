@@ -28,6 +28,15 @@ COVER_NAME_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
 # Device-local copies of LC screenshots in the cover cache folder.
 LC_COPY_RE = re.compile(r"lc-([0-9a-f]{32})\.(jpg|png|webp|gif|avif)\Z")
 LC_KEY_RE = re.compile(r"[0-9a-f]{32}\Z")
+# Copies no library game shows (Discover previews) are kept until unused this
+# long, and at most this much of them, least recently used deleted first.
+# "Used" is the file's mtime: a new copy, or a serve that touches it.
+LC_COPY_MAX_AGE_SECONDS = 30 * 24 * 3600
+LC_COPY_MAX_OTHER_BYTES = 500 * 1024 * 1024
+# A served copy whose mtime is older than this gets a new one.
+LC_COPY_TOUCH_AFTER_SECONDS = 24 * 3600
+# A failed LC screenshot fetch is not tried again for this long.
+LC_FAILURE_RETRY_SECONDS = 24 * 3600
 COVER_TYPES = {
     "jpg": "image/jpeg",
     "png": "image/png",
@@ -367,6 +376,37 @@ class LcImageKeys:
             return self._urls.get(key)
 
 
+class LcImageFailures:
+    """Bounded in-memory ``LC URL -> monotonic retry time`` map of screenshot
+    fetches LC answered with no usable image, for this app session only.
+
+    Keyed by URL, so new catalog URLs are never blocked by old entries."""
+
+    LIMIT: int = 2000
+
+    def __init__(self) -> None:
+        self._lock: threading.Lock = threading.Lock()
+        self._retry_at: OrderedDict[str, float] = OrderedDict()
+
+    def add(self, url: str) -> None:
+        with self._lock:
+            self._retry_at[url] = time.monotonic() + LC_FAILURE_RETRY_SECONDS
+            self._retry_at.move_to_end(url)
+            while len(self._retry_at) > self.LIMIT:
+                _ = self._retry_at.popitem(last=False)
+
+    def active(self, url: str) -> bool:
+        """True while the URL must not be fetched again."""
+        with self._lock:
+            retry_at = self._retry_at.get(url)
+            if retry_at is None:
+                return False
+            if time.monotonic() >= retry_at:
+                del self._retry_at[url]
+                return False
+            return True
+
+
 LC_IMAGE_ADDRESS = "http://127.0.0.1:8183/lc-images/"
 
 RETRY_BASE_SECONDS = 15 * 60
@@ -396,6 +436,10 @@ class CoverCacheService:
         self._failed: dict[str, tuple[int, float]] = {}
         # Monotonic time background LC fetches may start again after the hourly limit.
         self._lc_resume_at: float = 0.0
+        # Upper bound of the bytes of LC copies no library game shows: the real
+        # total after a sweep, plus every copy stored since.
+        self._lc_other_bytes: int = 0
+        self._lc_cap_thread: threading.Thread | None = None
 
     def start(self) -> None:
         if self._thread is None and not self._stop.is_set():
@@ -447,6 +491,7 @@ class CoverCacheService:
                 for path in cache_covers_dir().iterdir():
                     if path.is_file() or path.is_symlink():
                         path.unlink(missing_ok=True)
+            self._lc_other_bytes = 0
 
     def delete_game(self, game_id: int) -> None:
         with self._store_lock:
@@ -483,27 +528,84 @@ class CoverCacheService:
                         path.unlink(missing_ok=True)
         self._sweep_lc_copies()
 
-    def _sweep_lc_copies(self) -> None:
-        """Delete LC screenshot copies that no library game shows any more."""
+    def _library_lc_keys(self) -> set[str] | None:
+        """Disk keys of every LC screenshot a library game shows; None when unknown."""
         if self.lc_screenshot_urls is None:
-            return
-        keys = {
+            return None
+        return {
             lc_image_key(url)
             for url in self.lc_screenshot_urls()
             if lewdcorner.fetchable_image_url(url)
         }
+
+    def _trim_lc_copies(self, library: set[str], *, by_age: bool) -> int:
+        """Delete LC copies no library game shows: with `by_age`, those unused
+        for `LC_COPY_MAX_AGE_SECONDS`; then the least recently used until they
+        total at most `LC_COPY_MAX_OTHER_BYTES`. Returns their remaining total.
+        The caller holds the store lock."""
+        others: list[tuple[float, int, Path]] = []
+        for path in self._lc_copies():
+            match = LC_COPY_RE.fullmatch(path.name)
+            if match is None or match.group(1) in library:
+                continue
+            try:
+                info = path.stat()
+            except OSError:
+                continue
+            others.append((info.st_mtime, info.st_size, path))
+        if by_age:
+            oldest = time.time() - LC_COPY_MAX_AGE_SECONDS
+            for _mtime, _size, path in [item for item in others if item[0] < oldest]:
+                path.unlink(missing_ok=True)
+            others = [item for item in others if item[0] >= oldest]
+        others.sort(key=lambda item: item[0])
+        total = sum(size for _mtime, size, _path in others)
+        for _mtime, size, path in others:
+            if total <= LC_COPY_MAX_OTHER_BYTES:
+                break
+            path.unlink(missing_ok=True)
+            total -= size
+        return total
+
+    def _sweep_lc_copies(self) -> None:
+        """Delete old LC screenshot copies that no library game shows, and keep
+        those within the size cap."""
+        library = self._library_lc_keys()
+        if library is None:
+            return
         with self._store_lock:
-            for path in self._lc_copies():
-                match = LC_COPY_RE.fullmatch(path.name)
-                if match is not None and match.group(1) not in keys:
-                    path.unlink(missing_ok=True)
+            self._lc_other_bytes = self._trim_lc_copies(library, by_age=True)
+
+    def _cap_lc_copies(self) -> None:
+        """The size cap pass during a session, on a worker thread."""
+        try:
+            library = self._library_lc_keys()
+            if library is None:
+                return
+            with self._store_lock:
+                if not self.disabled:
+                    self._lc_other_bytes = self._trim_lc_copies(library, by_age=False)
+        except Exception:
+            logging.getLogger(__name__).exception("LC screenshot copy cap failed")
 
     def store_lc_screenshot(self, key: str, data: bytes) -> Path | None:
-        """Keep a copy of a fetched LC screenshot; None after a purge turned the cache off."""
+        """Keep a copy of a fetched LC screenshot; None after a purge turned the cache off.
+
+        When the copies may pass the size cap, a worker thread checks them."""
         with self._store_lock:
             if self.disabled:
                 return None
-            return store_lc_copy(key, data)
+            path = store_lc_copy(key, data)
+            self._lc_other_bytes += len(data)
+            if self._lc_other_bytes <= LC_COPY_MAX_OTHER_BYTES or (
+                self._lc_cap_thread is not None and self._lc_cap_thread.is_alive()
+            ):
+                return path
+            self._lc_cap_thread = threading.Thread(
+                target=self._cap_lc_copies, name="lc-copy-cap", daemon=True
+            )
+            self._lc_cap_thread.start()
+            return path
 
     def _fill(self) -> None:
         from core import extension_bridge

@@ -12,8 +12,10 @@ import os
 import socket
 import sys
 import threading
+import time
 from collections.abc import Sequence
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, override
 from urllib.parse import urlsplit
 
@@ -80,6 +82,21 @@ class _ShowableWindow(Protocol):
     def show(self) -> None: ...
 
     def restore(self) -> None: ...
+
+
+# Extension error codes of an LC screenshot fetch that LC's own answer caused;
+# the URL is not tried again for 24 hours. Timeouts and network errors are not.
+LC_FAILURE_CODES = frozenset({"too_large", "offsite_redirect", "refused"})
+
+
+def _touch_lc_copy(path: Path, older_than: float) -> None:
+    """Give a served LC copy a new mtime when its own is older than `older_than`
+    seconds, so it counts as used. A failure only lets it age out earlier."""
+    try:
+        if time.time() - path.stat().st_mtime > older_than:
+            os.utime(path)
+    except OSError:
+        pass
 
 
 _THREAD_STATE_KEYS = ("thread_onhold", "thread_abandoned", "thread_states_seen_at")
@@ -662,12 +679,15 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
     def _serve_lc_image(self, key: str) -> None:
         """An LC screenshot by the key ``get_game_screenshots`` handed out.
 
-        The copy in the cover cache folder when there is one; otherwise one
-        fetch through the browser extension, kept as a copy. An unknown key
-        or a failed fetch is a 404, with no request to anyone."""
+        The copy in the cover cache folder when there is one (its mtime is
+        touched at most once a day, so it counts as used); otherwise one fetch
+        through the browser extension, kept as a copy. An unknown key or a
+        failed fetch is a 404. A URL that LC answered with no usable image is
+        a 404 with no request for 24 hours."""
         from core.extension_bridge import BridgeFailed, BridgeUnavailable
         from core.game_covers import (
             COVER_TYPES,
+            LC_COPY_TOUCH_AFTER_SECONDS,
             LC_KEY_RE,
             fetch_lc_image,
             lc_copy_file,
@@ -692,8 +712,20 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             if path is not None:
                 data = path.read_bytes()
                 content_type = COVER_TYPES[path.suffix[1:]]
+                _touch_lc_copy(path, LC_COPY_TOUCH_AFTER_SECONDS)
+            elif api.lc_image_failures.active(url):
+                self.send_error(404)
+                return
             else:
-                data = fetch_lc_image(url, background=False)
+                try:
+                    data = fetch_lc_image(url, background=False)
+                except ValueError:
+                    api.lc_image_failures.add(url)
+                    raise
+                except BridgeFailed as exc:
+                    if str(exc) in LC_FAILURE_CODES:
+                        api.lc_image_failures.add(url)
+                    raise
                 stored = api.cover_cache.store_lc_screenshot(key, data)
                 content_type = COVER_TYPES[
                     stored.suffix[1:]

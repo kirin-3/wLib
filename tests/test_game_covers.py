@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import time
 import sqlite3
 import struct
 from pathlib import Path
@@ -889,6 +890,9 @@ def test_lc_screenshot_copies_count_purge_and_cleanup(monkeypatch):
     )
     service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [kept_url])
     assert service.status()["bytes"] == 2 * len(png)
+    month_ago = time.time() - 31 * 24 * 3600
+    for path in (kept, gone):
+        os.utime(path, (month_ago, month_ago))
     service._sweep()
     assert kept.exists() and not gone.exists()
     service.purge()
@@ -962,3 +966,109 @@ def test_lc_cover_reloads_are_grouped(monkeypatch):
     assert sent == [True]
     api._lc_cover_cached()
     assert len(timers) == 2 and 14 < timers[1].wait <= api.LC_COVER_REFRESH_SECONDS
+
+
+DAY = 24 * 3600
+LC_PNG = b"\x89PNG\r\n\x1a\n" + b"x" * 90 + PNG_END
+
+
+def _lc_copy(name, age_days=0.0, data=LC_PNG):
+    url = f"https://lewdcorner.com/attachments/{name}-png.{len(name)}/"
+    path = game_covers.store_lc_copy(game_covers.lc_image_key(url), data)
+    when = time.time() - age_days * DAY
+    os.utime(path, (when, when))
+    return url, path
+
+
+def test_lc_copy_sweep_keeps_library_copies_and_unused_ones_for_30_days():
+    library_url, library = _lc_copy("library", age_days=400)
+    _old_url, old = _lc_copy("old", age_days=31)
+    _new_url, new = _lc_copy("new", age_days=29)
+    service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [library_url])
+    service._sweep()
+    assert library.exists() and new.exists() and not old.exists()
+    assert service._lc_other_bytes == new.stat().st_size
+
+
+def test_lc_copy_sweep_deletes_least_recently_used_over_the_cap(monkeypatch):
+    size = len(LC_PNG)
+    monkeypatch.setattr(game_covers, "LC_COPY_MAX_OTHER_BYTES", 2 * size)
+    library_url, library = _lc_copy("library", age_days=20)
+    copies = [_lc_copy(f"c{n}", age_days=10 - n)[1] for n in range(4)]
+    service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [library_url])
+    service._sweep()
+    # The two oldest go; the library copy never counts.
+    assert [path.exists() for path in copies] == [False, False, True, True]
+    assert library.exists() and service._lc_other_bytes == 2 * size
+
+
+def test_lc_copy_cap_pass_runs_only_over_the_cap(monkeypatch):
+    size = len(LC_PNG)
+    monkeypatch.setattr(game_covers, "LC_COPY_MAX_OTHER_BYTES", 3 * size)
+    library_url, library = _lc_copy("library", age_days=5)
+    _first_url, first = _lc_copy("first", age_days=3)
+    service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [library_url])
+    service._sweep()
+    assert service._lc_other_bytes == size
+    passes = []
+    real_cap = service._cap_lc_copies
+
+    def counted_cap():
+        passes.append(True)
+        real_cap()
+
+    monkeypatch.setattr(service, "_cap_lc_copies", counted_cap)
+
+    def store(name):
+        url = f"https://lewdcorner.com/attachments/{name}-png.9/"
+        path = service.store_lc_screenshot(game_covers.lc_image_key(url), LC_PNG)
+        if service._lc_cap_thread is not None:
+            service._lc_cap_thread.join(5)
+        return path
+
+    second = store("second")
+    third = store("third")
+    assert passes == [] and service._lc_other_bytes == 3 * size
+    # The library copy, stored now, counts in the bound and pushes it over.
+    os.utime(first, (time.time() - 2 * DAY,) * 2)
+    _ = service.store_lc_screenshot(game_covers.lc_image_key(library_url), LC_PNG)
+    service._lc_cap_thread.join(5)
+    assert passes == [True]
+    assert library.exists() and second.exists() and third.exists()
+    assert first.exists() and service._lc_other_bytes == 3 * size
+    fourth = store("fourth")
+    assert passes == [True, True]
+    assert not first.exists() and fourth.exists() and library.exists()
+    assert service._lc_other_bytes == 3 * size
+
+
+def test_lc_copy_purge_resets_the_bound():
+    _url, _path = _lc_copy("other", age_days=1)
+    service = game_covers.CoverCacheService(lc_screenshot_urls=lambda: [])
+    service._sweep()
+    assert service._lc_other_bytes > 0
+    service.purge()
+    assert service._lc_other_bytes == 0
+
+
+def test_lc_image_failures_expire_after_24_hours(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr(game_covers.time, "monotonic", lambda: clock[0])
+    failures = game_covers.LcImageFailures()
+    url = "https://lewdcorner.com/attachments/dead-png.1/"
+    assert not failures.active(url)
+    failures.add(url)
+    assert failures.active(url)
+    clock[0] += DAY - 1
+    assert failures.active(url)
+    clock[0] += 1
+    assert not failures.active(url)
+
+
+def test_lc_image_failures_drop_the_oldest_over_the_limit():
+    failures = game_covers.LcImageFailures()
+    failures.LIMIT = 2
+    urls = [f"https://lewdcorner.com/attachments/d{n}-png.{n}/" for n in range(3)]
+    for url in urls:
+        failures.add(url)
+    assert [failures.active(url) for url in urls] == [False, True, True]
