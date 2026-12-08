@@ -271,7 +271,9 @@ def test_an_imported_row_becomes_ordinary_and_is_read_again(tmp_path):
     )
     ctx.catalog.import_lc_details({23129: {"overview": "Atlas"}}, NOW)
     # The Standard account was refused this page before.
-    ctx.catalog.upsert_lc_details(23129, jun22, NOW, {"status": "missing"})
+    ctx.catalog.upsert_lc_premium_details(
+        23129, jun22, NOW, {"status": "missing"}, None, []
+    )
     assert ctx.catalog.lc_details_queue(0, 10) == []
     LcPlusSource()._store(
         ctx, 213, parse_listing(_one_page("lc_plus_213_page1.html")).cards

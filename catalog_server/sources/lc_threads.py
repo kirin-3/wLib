@@ -12,8 +12,9 @@ login cookie. A page must be LC's own guest page (`data-logged-in="false"`);
 anything else, such as a Cloudflare challenge or a page with a login, stops
 LC for the pause and stores nothing.
 
-No feed gives a Plus (`Premium`) thread's version and tags to the builder, so
-for those threads this step also stores the page's Version field and tags.
+No feed gives a Plus (`Premium`) thread's version, tags and screenshots to the
+builder, so for those threads this step also stores the page's Version field,
+tags and first-post images.
 """
 
 import logging
@@ -36,6 +37,7 @@ THREAD_URL = "https://lewdcorner.com/threads/{thread_id}/"
 MISSING_STATUSES = (403, 404)
 OVERVIEW_MAX_CHARS = 10_000
 QUEUE_CHUNK = 50
+MAX_SCREENSHOTS = 20
 
 _LC_PAGE_RE = re.compile(r'<html[^>]*\sdata-logged-in="(?:true|false)"')
 _GUEST_PAGE_RE = re.compile(r'<html[^>]*\sdata-logged-in="false"')
@@ -47,6 +49,12 @@ _DD_RE = re.compile(r"<dd\b[^>]*>(.*)</dd>", re.S)
 _LI_RE = re.compile(r"<li\b[^>]*>(.*?)</li>", re.S)
 _BODY_RE = re.compile(r"<article\b[^>]*\bmessage-body\b[^>]*>", re.S)
 _HREF_RE = re.compile(r'<a\b[^>]*\shref="([^"]+)"', re.S)
+_LINK_RE = re.compile(r"<a\b([^>]*)>(.*?)</a>", re.S)
+_IMG_RE = re.compile(r"<img\b", re.I)
+# Full LC attachments, not `/data/attachments/` thumbnails or `/proxy.php`
+# images. The same rule as `_IMAGE_URL` in core/lewdcorner.py and
+# `LC_IMAGE_RE` in extension/background.js; the builder imports no app code.
+_ATTACHMENT_URL_RE = re.compile(r"https://lewdcorner\.com/attachments/[^/?#\s]+\.\d+/")
 
 _SKIP_TAGS = frozenset({"noscript", "script", "style", "button", "iframe", "template"})
 _BLOCK_TAGS = frozenset(
@@ -149,12 +157,20 @@ def _section_label(line: str) -> str:
     return line.rstrip(" :").strip().lower()
 
 
-def _overview(post: str) -> str | None:
+def _message_body(post: str) -> str | None:
+    """The first post's message text as HTML, or None when there is none."""
     body = _BODY_RE.search(post)
     if body is None:
         return None
     end = post.find("</article>", body.end())
-    lines = _lines(post[body.end() : end if end >= 0 else len(post)])
+    return post[body.end() : end if end >= 0 else len(post)]
+
+
+def _overview(post: str) -> str | None:
+    body = _message_body(post)
+    if body is None:
+        return None
+    lines = _lines(body)
     # Text after an "Overview:" label, or the whole text when there is none.
     start = 0
     for index, line in enumerate(lines):
@@ -188,6 +204,25 @@ def page_tags(page: str) -> list[str]:
         if slug not in tags:
             tags.append(slug)
     return tags
+
+
+def page_screenshots(post: str, cover_url: str | None) -> list[str]:
+    """Full attachment links that wrap an image in the first post's message,
+    in page order, each once, at most `MAX_SCREENSHOTS`, without the cover."""
+    body = _message_body(post)
+    if body is None:
+        return []
+    urls: list[str] = []
+    for attrs, inner in cast(list[tuple[str, str]], _LINK_RE.findall(body)):
+        href = _HREF_RE.match(f"<a {attrs}>")
+        if href is None or _IMG_RE.search(inner) is None:
+            continue
+        url = href.group(1)
+        if _ATTACHMENT_URL_RE.fullmatch(url) and url != cover_url and url not in urls:
+            urls.append(url)
+            if len(urls) >= MAX_SCREENSHOTS:
+                break
+    return urls
 
 
 def page_version(post: str) -> str | None:
@@ -242,8 +277,15 @@ class LcThreadsSource:
         return ValueError(reason)
 
     def _read(
-        self, ctx: SourceContext, thread_id: int, thread_ts: int, premium: bool
-    ) -> None:
+        self,
+        ctx: SourceContext,
+        thread_id: int,
+        thread_ts: int,
+        premium: bool,
+        cover_url: str | None = None,
+    ) -> bool:
+        """Read and store one thread page. True for a Plus page read with
+        status `ok` that gave no attachment images."""
         response = ctx.pacer.request(
             self.name,
             THREAD_URL.format(thread_id=thread_id),
@@ -272,19 +314,27 @@ class LcThreadsSource:
                 # Kept so one odd page does not block the queue; read again when it changes.
                 log.warning("lc_threads: no first post on thread %s", thread_id)
                 details = {"status": "unreadable"}
-        if premium and post is not None:
-            ctx.rows += ctx.catalog.upsert_lc_premium_details(
-                thread_id,
-                thread_ts,
-                ctx.now(),
-                details,
-                page_version(post),
-                page_tags(html),
-            )
-        else:
+        if not premium:
             ctx.rows += ctx.catalog.upsert_lc_details(
                 thread_id, thread_ts, ctx.now(), details
             )
+            return False
+        screens = page_screenshots(post, cover_url) if post is not None else []
+        ctx.rows += ctx.catalog.upsert_lc_premium_details(
+            thread_id,
+            thread_ts,
+            ctx.now(),
+            details,
+            page_version(post) if post is not None else None,
+            page_tags(html) if post is not None else [],
+            screens,
+        )
+        return details["status"] == "ok" and not screens
+
+    def _log_without_images(self, count: int) -> None:
+        if count:
+            # A sudden jump means LC changed its post markup.
+            log.info("lc_threads: %d Plus pages gave no attachment images", count)
 
     def _check_pause(self, ctx: SourceContext) -> None:
         if (paused := lc_pause(ctx.pacer)) is not None:
@@ -292,14 +342,31 @@ class LcThreadsSource:
             raise RateLimited(self.name, paused)
 
     def incremental(self, ctx: SourceContext) -> None:
-        """Read every thread whose page changed since it was read."""
+        """Read every thread whose page changed since it was read, and the
+        Plus threads whose screenshots were never taken from their page."""
         self._check_pause(ctx)
         since = self._since(ctx)
-        while queue := ctx.catalog.lc_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED):
-            premium = ctx.catalog.lc_premium_ids(thread_id for thread_id, _ts in queue)
-            for thread_id, thread_ts in queue:
-                self._read(ctx, thread_id, thread_ts, thread_id in premium)
-                ctx.checkpoint()
+        without_images = 0
+        try:
+            while queue := ctx.catalog.lc_details_queue(
+                since, QUEUE_CHUNK, QUEUE_CHANGED
+            ):
+                covers = ctx.catalog.lc_premium_covers(
+                    thread_id for thread_id, _ts in queue
+                )
+                for thread_id, thread_ts in queue:
+                    if self._read(
+                        ctx,
+                        thread_id,
+                        thread_ts,
+                        thread_id in covers,
+                        covers.get(thread_id),
+                    ):
+                        without_images += 1
+                    ctx.checkpoint()
+        finally:
+            # Also when the budget ends the step.
+            self._log_without_images(without_images)
 
     def backfill_due(self, ctx: SourceContext) -> bool:
         return bool(ctx.catalog.lc_details_queue(self._since(ctx), 1, QUEUE_BACKFILL))
@@ -311,8 +378,11 @@ class LcThreadsSource:
         if not queue:
             return True
         thread_id, thread_ts = queue[0]
-        premium = thread_id in ctx.catalog.lc_premium_ids([thread_id])
-        self._read(ctx, thread_id, thread_ts, premium)
+        covers = ctx.catalog.lc_premium_covers([thread_id])
+        if self._read(
+            ctx, thread_id, thread_ts, thread_id in covers, covers.get(thread_id)
+        ):
+            self._log_without_images(1)
         return False
 
     def sweep_due(self, ctx: SourceContext) -> bool:

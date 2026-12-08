@@ -2,6 +2,8 @@
 """LewdCorner first-post details (`lc_threads`)."""
 
 import json
+import logging
+import sqlite3
 
 import pytest
 
@@ -12,8 +14,10 @@ from catalog_server.sources.base import SourceContext
 from catalog_server.sources.lc_threads import (
     LcThreadsSource,
     first_post_html,
+    page_screenshots,
     parse_first_post,
 )
+from catalog_server.store import QUEUE_BACKFILL, QUEUE_CHANGED, CatalogStore
 
 NOW = "2026-01-01T00:00:00Z"
 CHALLENGE = b"<html><head><title>Just a moment...</title></head><body>cf</body></html>"
@@ -252,3 +256,319 @@ def test_dlsite_ids_from_the_developer_links():
             "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html",
         }
     ]
+
+
+# Thread 172 (2026-12): the cover, then 8 re-uploaded screenshots.
+COVER_172 = "https://lewdcorner.com/attachments/cover-jpg.866470/"
+SHOTS_172 = [
+    f"https://lewdcorner.com/attachments/{name}/"
+    for name in (
+        "main_menu-png.866474",
+        "mm1-png.866475",
+        "mm2-png.866476",
+        "mm3-png.866477",
+        "mm4-png.866479",
+        "mm5-png.866480",
+        "mm6-png.866481",
+        "mm7-2-png.866478",
+    )
+]
+OLD_SHOTS = ["https://lewdcorner.com/attachments/main_menu-webp.2086/"]
+
+
+def _post(body: str) -> str:
+    return (
+        '<article class="message message--post"><article class="message-body">'
+        + f'<div class="bbWrapper">{body}</div></article></article>'
+    )
+
+
+def _image(url: str) -> str:
+    return f'<a href="{url}" target="_blank"><img src="https://x.invalid/t.png" class="bbImage" /></a>'
+
+
+def test_page_screenshots_are_the_full_attachments_of_the_first_post():
+    page = fixture_bytes("lc_thread_172.html").decode()
+    # No thumbnails, proxied images, non-image attachments or later posts.
+    assert page_screenshots(first_post_html(page), COVER_172) == SHOTS_172
+
+
+def test_page_screenshots_keep_the_first_image_when_the_cover_differs():
+    page = fixture_bytes("lc_thread_172.html").decode()
+    assert page_screenshots(first_post_html(page), None) == [COVER_172, *SHOTS_172]
+
+
+def test_page_screenshots_with_only_offsite_images():
+    post = _post(
+        _image("https://i.example.invalid/a.png")
+        + _image("https://lewdcorner.com/proxy.php?image=x&amp;hash=y")
+    )
+    assert page_screenshots(first_post_html(post), None) == []
+
+
+def test_page_screenshots_keep_each_link_once_and_at_most_20():
+    urls = [
+        f"https://lewdcorner.com/attachments/s{n}-png.{1000 + n}/" for n in range(25)
+    ]
+    post = _post(_image(urls[0]) + "".join(_image(url) for url in urls))
+    assert page_screenshots(first_post_html(post), None) == urls[:20]
+
+
+def _plus_page(tmp_path, page=None, **row):
+    transport = FakeTransport()
+    transport.route(
+        "/threads/172/",
+        page or Response(200, fixture_bytes("lc_thread_172.html")),
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [_premium(172, 100, cover_url=COVER_172, screens=OLD_SHOTS, **row)],
+        NOW,
+    )
+    return ctx, transport
+
+
+def _screens(catalog, thread_id=172):
+    found = rows(
+        catalog, f"SELECT screens FROM lc_threads WHERE thread_id = {thread_id}"
+    )
+    return json.loads(found[0][0])
+
+
+def _screens_version(catalog, thread_id=172):
+    return rows(
+        catalog,
+        f"SELECT screens_version FROM lc_thread_details WHERE thread_id = {thread_id}",
+    )[0][0]
+
+
+def test_a_plus_page_replaces_the_stored_screenshots(tmp_path):
+    ctx, _ = _plus_page(tmp_path)
+    _read_queue(LcThreadsSource(), ctx)
+    assert _screens(ctx.catalog) == SHOTS_172
+    assert _screens_version(ctx.catalog) == 1
+
+
+def test_a_plus_page_without_images_keeps_the_stored_screenshots(tmp_path, caplog):
+    page = fixture_bytes("lc_thread_172.html").replace(
+        b"lewdcorner.com/attachments/", b"example.invalid/attachments/"
+    )
+    ctx, _ = _plus_page(tmp_path, Response(200, page))
+    with caplog.at_level(logging.INFO, "catalog_server.sources.lc_threads"):
+        _read_queue(LcThreadsSource(), ctx)
+    assert _screens(ctx.catalog) == OLD_SHOTS
+    assert _screens_version(ctx.catalog) == 1
+    assert "1 Plus pages gave no attachment images" in caplog.text
+
+
+def test_a_plus_page_with_images_logs_nothing_about_images(tmp_path, caplog):
+    ctx, _ = _plus_page(tmp_path)
+    with caplog.at_level(logging.INFO, "catalog_server.sources.lc_threads"):
+        _read_queue(LcThreadsSource(), ctx)
+    assert "no attachment images" not in caplog.text
+
+
+def test_a_missing_plus_page_keeps_the_screenshots_and_counts_as_read(tmp_path):
+    ctx, _ = _plus_page(tmp_path, Response(404, NGINX_404))
+    _read_queue(LcThreadsSource(), ctx)
+    assert _screens(ctx.catalog) == OLD_SHOTS
+    assert _details(ctx.catalog)[172][0] == "missing"
+    assert _screens_version(ctx.catalog) == 1
+
+
+def test_a_free_page_keeps_the_feed_screenshots(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/172/", Response(200, fixture_bytes("lc_thread_172.html")))
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [{**_thread(172, 100), "tier": "Free", "screens": OLD_SHOTS}],
+        NOW,
+    )
+    _read_queue(LcThreadsSource(), ctx)
+    assert _screens(ctx.catalog) == OLD_SHOTS
+    assert _screens_version(ctx.catalog) == 0
+
+
+def test_premium_screens_write_has_no_ts_guard_but_the_version_has(tmp_path):
+    ctx, _ = _plus_page(tmp_path, version="0.6")
+    # Read for ts 90 while the thread is at 100: the version is not this ts's.
+    _ = ctx.catalog.upsert_lc_premium_details(
+        172, 90, NOW, {"status": "ok"}, "0.7", ["x"], SHOTS_172
+    )
+    assert rows(ctx.catalog, "SELECT version FROM lc_threads") == [("0.6",)]
+    assert _screens(ctx.catalog) == SHOTS_172
+    _ = ctx.catalog.upsert_lc_premium_details(
+        172, 100, NOW, {"status": "ok"}, "0.7", ["x"], []
+    )
+    assert rows(ctx.catalog, "SELECT version FROM lc_threads") == [("0.7",)]
+    assert _screens(ctx.catalog) == SHOTS_172
+
+
+def test_premium_screens_need_an_ok_status_and_a_premium_row(tmp_path):
+    ctx, _ = _plus_page(tmp_path)
+    _ = ctx.catalog.upsert_lc_premium_details(
+        172, 100, NOW, {"status": "missing"}, None, [], SHOTS_172
+    )
+    assert _screens(ctx.catalog) == OLD_SHOTS
+    ctx.catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [{**_thread(5, 100), "tier": "Free", "screens": OLD_SHOTS}],
+        NOW,
+    )
+    _ = ctx.catalog.upsert_lc_premium_details(
+        5, 100, NOW, {"status": "ok"}, None, [], SHOTS_172
+    )
+    assert _screens(ctx.catalog, 5) == OLD_SHOTS
+
+
+def test_screens_version_migration_runs_twice_on_an_old_file(tmp_path):
+    path = str(tmp_path / "catalog.sqlite")
+    CatalogStore(path).conn.close()
+    conn = sqlite3.connect(path)
+    _ = conn.execute("ALTER TABLE lc_thread_details DROP COLUMN screens_version")
+    _ = conn.execute(
+        "INSERT INTO lc_thread_details (thread_id, thread_ts, fetched_at, status) "
+        + "VALUES (1, 10, 'x', 'ok')"
+    )
+    conn.commit()
+    conn.close()
+    for _ in range(2):
+        store = CatalogStore(path)
+        assert rows(store, "SELECT screens_version FROM lc_thread_details") == [(0,)]
+        store.conn.close()
+
+
+def _queue_ids(catalog, kind=QUEUE_CHANGED, since=10_000):
+    return [thread_id for thread_id, _ts in catalog.lc_details_queue(since, 100, kind)]
+
+
+def _read_plus(catalog, thread_id, ts, version=0):
+    _ = catalog.upsert_lc_details(thread_id, ts, NOW, {"status": "ok"})
+    _ = catalog.conn.execute(
+        "UPDATE lc_thread_details SET screens_version = ?, ids_version = 2 "
+        + "WHERE thread_id = ?",
+        (version, thread_id),
+    )
+    catalog.conn.commit()
+
+
+def test_plus_rereads_join_the_changed_queue_after_real_changes(tmp_path):
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    catalog = ctx.catalog
+    catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            _premium(1, 100, views=10),
+            _premium(2, 100, views=500),
+            _premium(3, 100, views=50),
+            _premium(4, 300, views=1, tier="Free"),  # Free, changed
+            _premium(5, 100, views=9999, tier="Free"),  # Free, read, unchanged
+            _premium(6, 200, views=1),  # Plus, changed
+            _premium(7, 100, views=9999),  # Plus, read with screenshots
+        ],
+        NOW,
+    )
+    for thread_id in (1, 2, 3, 7):
+        _read_plus(catalog, thread_id, 100, 1 if thread_id == 7 else 0)
+    _read_plus(catalog, 4, 250)
+    _read_plus(catalog, 5, 100)
+    _read_plus(catalog, 6, 150)
+    # Changed threads newest first, then Plus re-reads most viewed first.
+    assert _queue_ids(catalog) == [4, 6, 2, 3, 1]
+    assert _queue_ids(catalog, QUEUE_BACKFILL) == []
+
+
+def test_a_thread_that_changes_during_the_reread_goes_first(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/", Response(200, fixture_bytes("lc_thread_172.html")))
+    ctx, _ = make_context(tmp_path, transport)
+    catalog = ctx.catalog
+    threads = [_premium(n, 100, views=n) for n in range(1, 4)]
+    catalog.upsert(
+        "lc_threads", "thread_id", [*threads, _premium(9, 100, tier="Free")], NOW
+    )
+    for thread_id in (1, 2, 3):
+        _read_plus(catalog, thread_id, 100)
+    _read_plus(catalog, 9, 100)
+    source = LcThreadsSource()
+    ctx.state.put("lc_threads", "since_ts", 100)
+    # Chunks of one thread; thread 9 changes after the first chunk.
+    original = catalog.lc_details_queue
+    calls = []
+
+    def one_at_a_time(since, limit, kind=None):
+        calls.append(1)
+        if len(calls) == 2:
+            catalog.upsert(
+                "lc_threads", "thread_id", [_premium(9, 400, tier="Free")], NOW
+            )
+        return original(since, 1, kind)
+
+    catalog.lc_details_queue = one_at_a_time
+    source.incremental(ctx)
+    order = [int(request.url.rsplit("/", 2)[-2]) for request in transport.requests]
+    assert order == [3, 9, 2, 1]
+    # Each re-read thread left the queue after one read.
+    catalog.lc_details_queue = original
+    assert _queue_ids(catalog) == []
+    assert all(_screens_version(catalog, n) == 1 for n in (1, 2, 3))
+
+
+def test_never_read_and_old_id_threads_keep_their_order(tmp_path):
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    catalog = ctx.catalog
+    catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            _premium(1, 100, views=5, tier="Free"),
+            _premium(2, 100, views=50, tier="Free"),
+            _premium(3, 100, views=9999, tier="Free"),
+            _premium(4, 100, views=1),
+        ],
+        NOW,
+    )
+    _ = catalog.upsert_lc_details(3, 100, NOW, {"status": "ok"})
+    _ = catalog.conn.execute("UPDATE lc_thread_details SET ids_version = 0")
+    catalog.conn.commit()
+    _read_plus(catalog, 4, 100)
+    assert _queue_ids(catalog, QUEUE_BACKFILL, since=1000) == [2, 1, 3]
+    assert _queue_ids(catalog, QUEUE_CHANGED, since=1000) == [4]
+
+
+def test_never_read_plus_threads_join_the_reread_unless_they_are_new(tmp_path):
+    # Plus threads with no details, or details only from the Atlas import, have
+    # screenshots from the feed or Atlas too: the fast re-read covers them.
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    catalog = ctx.catalog
+    catalog.upsert(
+        "lc_threads",
+        "thread_id",
+        [
+            _premium(1, 100, views=5),  # Plus, no details
+            _premium(2, 100, views=50),  # Plus, Atlas details only
+            _premium(3, 2000, views=1),  # Plus, new since `since_ts`
+            _premium(4, 100, views=9999, tier="Free"),  # Free, no details
+        ],
+        NOW,
+    )
+    assert catalog.import_lc_details({2: {"overview": "Atlas text"}}, NOW) == (1, 0)
+    # The new thread is a real change and goes first; the others follow by views.
+    assert _queue_ids(catalog, QUEUE_CHANGED, since=1000) == [3, 2, 1]
+    assert _queue_ids(catalog, QUEUE_BACKFILL, since=1000) == [4]
+    for thread_id in (1, 2, 3):
+        _ = catalog.upsert_lc_premium_details(
+            thread_id,
+            2000 if thread_id == 3 else 100,
+            NOW,
+            {"status": "missing"},
+            None,
+            [],
+        )
+    assert _queue_ids(catalog, QUEUE_CHANGED, since=1000) == []

@@ -658,13 +658,16 @@ def test_imported_or_refused_reads_are_marked_unread(tmp_path):
         now,
     )
     catalog.import_lc_details({1: {"overview": "Atlas"}}, now)
+    # Plus reads, as the details step stores them.
     # Thread 1: imported details kept after a refused read. Thread 2: refused.
     # Thread 3: read from LC's page. Thread 4: a refused re-read.
-    catalog.upsert_lc_details(1, 100, now, {"status": "missing"})
-    catalog.upsert_lc_details(2, 100, now, {"status": "missing"})
-    catalog.upsert_lc_details(3, 100, now, {"status": "ok"})
-    catalog.upsert_lc_details(4, 90, now, {"status": "ok", "overview": "LC text"})
-    catalog.upsert_lc_details(4, 100, now, {"status": "missing"})
+    catalog.upsert_lc_premium_details(1, 100, now, {"status": "missing"}, None, [])
+    catalog.upsert_lc_premium_details(2, 100, now, {"status": "missing"}, None, [])
+    catalog.upsert_lc_premium_details(3, 100, now, {"status": "ok"}, None, [])
+    catalog.upsert_lc_premium_details(
+        4, 90, now, {"status": "ok", "overview": "LC text"}, None, []
+    )
+    catalog.upsert_lc_premium_details(4, 100, now, {"status": "missing"}, None, [])
     assert catalog.lc_details_queue(0, 10) == []
     assert catalog.mark_lc_pages_unread([1, 2, 3, 4]) == 3
     assert catalog.lc_details_queue(10_000, 10) == [(1, 100), (2, 100), (4, 100)]

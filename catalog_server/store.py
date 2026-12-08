@@ -23,6 +23,9 @@ IMPORT_ORIGIN = "import"
 # Version of the developer-ID kinds kept from first posts. Details stored with
 # an older version are read again (2 added DLsite and FANZA work IDs).
 IDS_VERSION = 2
+# Version of the Plus screenshot lists taken from LC thread pages. Plus threads
+# whose page was read before it (`screens_version` lower) are read once again.
+SCREENS_VERSION = 1
 
 # `origin` is set on rows imported from elsewhere (NULL when the source
 # itself listed it). Imported rows are never marked removed; the first time
@@ -199,7 +202,8 @@ CREATE TABLE IF NOT EXISTS lc_thread_details (
     external_ids TEXT NOT NULL DEFAULT '{{}}',
     origin TEXT,
     kept_after_failure INTEGER NOT NULL DEFAULT 0,
-    ids_version INTEGER NOT NULL DEFAULT 0
+    ids_version INTEGER NOT NULL DEFAULT 0,
+    screens_version INTEGER NOT NULL DEFAULT 0
 );
 -- One row per current catalog entry: the group of entries that are the
 -- same game across sites (see catalog_server/groups.py). Rebuilt each run.
@@ -431,6 +435,14 @@ class CatalogStore:
                     _ = self.conn.execute(
                         f"ALTER TABLE {table} ADD COLUMN ids_version INTEGER NOT NULL DEFAULT 0"
                     )
+        if "screens_version" not in lc_details:
+            # Plus pages read before their screenshots were kept start at 0,
+            # so the fresh details step reads them once again.
+            with self.conn:
+                _ = self.conn.execute(
+                    "ALTER TABLE lc_thread_details ADD COLUMN "
+                    + "screens_version INTEGER NOT NULL DEFAULT 0"
+                )
         if "rating_count_attempted" not in details:
             # Rows read before review counts existed start at 0, so the queue backfills them.
             with self.conn:
@@ -750,26 +762,46 @@ class CatalogStore:
         """Like `f95_details_queue`: changed threads newest first, then never-read ones.
 
         Details imported from Atlas and never checked on LC (`thread_ts` NULL)
-        count as never read. Details read before the current `IDS_VERSION`
-        come last. `kind` splits the queue as in `f95_details_queue`."""
+        count as never read. Plus threads whose screenshots were not taken
+        from their page (`screens_version` below `SCREENS_VERSION`) and that
+        did not change, read or not, join the changed threads (rank 0), after
+        the really changed ones, most viewed first. Details read before the current
+        `IDS_VERSION` come last. `kind` splits the queue as in
+        `f95_details_queue`."""
         read = "d.thread_ts IS NOT NULL"
         # Read on LC before DLsite and FANZA IDs were kept, and not changed since.
         old_ids = (
             f"({read} AND t.ts <= d.thread_ts AND d.status = 'ok' "
             + "AND d.origin IS NULL AND d.ids_version < :ids)"
         )
+        # A Plus page whose screenshots were never taken from it and that did
+        # not change: never read (no details, or details only from the Atlas
+        # import) and not new since `since_ts`, or read and not changed since.
+        old_screens = (
+            "(t.tier = 'Premium' AND COALESCE(d.screens_version, 0) < :screens "
+            + f"AND ((NOT ({read}) AND t.ts <= :since) OR t.ts <= d.thread_ts))"
+        )
         changed = f"({read} OR t.ts > :since)"
-        rank = f"CASE WHEN {old_ids} THEN 2 WHEN {changed} THEN 0 ELSE 1 END"
+        rank = (
+            f"CASE WHEN {old_screens} THEN 0 WHEN {old_ids} THEN 2 "
+            + f"WHEN {changed} THEN 0 ELSE 1 END"
+        )
         rows = self.conn.execute(
             "SELECT t.thread_id, t.ts FROM lc_threads t "
             + "LEFT JOIN lc_thread_details d ON d.thread_id = t.thread_id "
             + "WHERE t.removed_at IS NULL AND t.ts IS NOT NULL "
-            + f"AND (NOT ({read}) OR t.ts > d.thread_ts OR {old_ids}) "
+            + f"AND (NOT ({read}) OR t.ts > d.thread_ts OR {old_ids} OR {old_screens}) "
             + _queue_kind(rank, kind)
-            + f"ORDER BY {rank}, "
-            + f"CASE WHEN {changed} THEN t.ts ELSE COALESCE(t.views, 0) END DESC, "
+            + f"ORDER BY {rank}, CASE WHEN {old_screens} THEN 1 ELSE 0 END, "
+            + f"CASE WHEN {changed} AND NOT {old_screens} THEN t.ts "
+            + "ELSE COALESCE(t.views, 0) END DESC, "
             + "t.thread_id LIMIT :limit",
-            {"since": since_ts, "limit": limit, "ids": IDS_VERSION},
+            {
+                "since": since_ts,
+                "limit": limit,
+                "ids": IDS_VERSION,
+                "screens": SCREENS_VERSION,
+            },
         )
         return cast(list[tuple[int, int]], rows.fetchall())
 
@@ -791,15 +823,22 @@ class CatalogStore:
         details: Mapping[str, object],
         version: str | None,
         tags: Sequence[str],
+        screens: Sequence[str] = (),
     ) -> int:
         """Like `upsert_lc_details`, and in the same transaction the page's
-        version and tags for a Premium thread, whose feed is not readable.
+        version, tags and screenshots for a Premium thread, whose feed is not
+        readable. Any read marks the screenshots as taken (`SCREENS_VERSION`).
 
         The version is written only while the thread still has the `ts` the
         page was read for, so a version always belongs to its update date.
-        Free threads keep the feed's version and tags."""
+        Screenshots are written whatever the `ts`, and an empty list keeps the
+        stored one. Free threads keep the feed's version, tags and screenshots."""
         with self.conn:
             self._write_lc_details(thread_id, thread_ts, now, details)
+            _ = self.conn.execute(
+                "UPDATE lc_thread_details SET screens_version = ? WHERE thread_id = ?",
+                (SCREENS_VERSION, thread_id),
+            )
             if details["status"] == "ok":
                 _ = self.conn.execute(
                     "UPDATE lc_threads SET version = ?, tags = ? "
@@ -811,6 +850,12 @@ class CatalogStore:
                         thread_ts,
                     ),
                 )
+                if screens:
+                    _ = self.conn.execute(
+                        "UPDATE lc_threads SET screens = ? "
+                        + "WHERE thread_id = ? AND tier = 'Premium'",
+                        (json.dumps(list(screens), ensure_ascii=False), thread_id),
+                    )
         return 1
 
     def mark_lc_pages_unread(
@@ -852,15 +897,22 @@ class CatalogStore:
         )
         return {thread_id: (ts, tier, origin) for thread_id, ts, tier, origin in found}
 
-    def lc_premium_ids(self, thread_ids: Iterable[int]) -> set[int]:
-        """The `Premium` threads among `thread_ids`."""
-        return {
-            thread_id
-            for thread_id, (_ts, tier, _origin) in self.lc_listing_state(
-                thread_ids
-            ).items()
-            if tier == "Premium"
-        }
+    def lc_premium_covers(self, thread_ids: Iterable[int]) -> dict[int, str | None]:
+        """The `Premium` threads among `thread_ids`, with their cover URL."""
+        wanted = list(thread_ids)
+        if not wanted:
+            return {}
+        marks = ", ".join(["?"] * len(wanted))
+        return dict(
+            cast(
+                list[tuple[int, str | None]],
+                self.conn.execute(
+                    f"SELECT thread_id, cover_url FROM lc_threads WHERE thread_id IN ({marks}) "
+                    + "AND tier = 'Premium'",
+                    wanted,
+                ).fetchall(),
+            )
+        )
 
     def _write_lc_details(
         self, thread_id: int, thread_ts: int, now: str, details: Mapping[str, object]
