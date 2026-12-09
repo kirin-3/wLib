@@ -5,6 +5,7 @@ export const RECENT_ACTIVITY_MOCK_GAMES: GameRecord[] = [
   {
     id: 1, title: "Alpha", exe_path: "/games/alpha/game.exe",
     display_server: "default",
+    rating: "4.5/5", rating_site: "f95",
     date_added: "2026-11-01T12:00:00Z", last_played: "2026-11-12T12:00:00Z",
   },
   {

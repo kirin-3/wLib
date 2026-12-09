@@ -10,6 +10,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, cast
+from urllib.parse import urlsplit
 
 from core import database, display_server, game_lookup, lewdcorner
 from core.f95zone import extract_thread_id, thread_urls_match
@@ -24,6 +25,99 @@ from core.api_mixins.base import ApiBase, normalize_thread_url
 from core.api_mixins.types import (
     ExecutableModifiedTimeResponse,
 )
+
+from core.sources.identity import (
+    game_identities,
+    has_identity,
+    sources_in_use,
+    thread_identity,
+)
+
+from core.store_links import StoreLink, coerce_store_links, parse_store_link
+
+
+class _SiteLinkError(ValueError):
+    def __init__(self, code: str, message: str) -> None:
+        super().__init__(message)
+        self.code: str = code
+
+
+def _manual_site_links(
+    raw: object, f95_url: str, lc_url: str
+) -> tuple[dict[str, str], list[StoreLink]]:
+    """Resolve URLs entered by hand while keeping existing typed links separate."""
+    threads: dict[str, str] = {}
+    links: list[StoreLink] = []
+    if not isinstance(raw, list):
+        return threads, links
+    for item in cast(list[object], raw):
+        url = item
+        manual = True
+        if isinstance(item, Mapping):
+            entry = cast(Mapping[str, object], item)
+            manual = not entry.get("source")
+            url = entry.get("url")
+        if not isinstance(url, str) or not url.strip():
+            continue
+        url = url.strip()
+        for site, existing in (("f95", f95_url), ("lc", lc_url)):
+            ref = thread_identity(site, url)
+            if ref is None:
+                continue
+            column = f"{site}_url"
+            current = threads.get(column, existing)
+            current_ref = thread_identity(site, current)
+            if current and (
+                current_ref is None or current_ref.external_id != ref.external_id
+            ):
+                label = "F95Zone" if site == "f95" else "LewdCorner"
+                raise _SiteLinkError(
+                    "thread_conflict",
+                    f"This game already has a different {label} thread.",
+                )
+            if not current:
+                threads[column] = ref.url
+            break
+        else:
+            if not manual:
+                continue
+            link = parse_store_link(url)
+            if link is None:
+                try:
+                    page = urlsplit(url)
+                    ryuu_permalink = (
+                        page.scheme in ("http", "https")
+                        and page.hostname in ("ryuugames.com", "www.ryuugames.com")
+                        and page.username is None
+                        and page.password is None
+                        and page.port is None
+                    )
+                except ValueError:
+                    ryuu_permalink = False
+                if ryuu_permalink:
+                    link = next(
+                        (
+                            entry
+                            for entry in game_lookup.resolve_page(url)["ids"]
+                            if entry["source"] == "ryuugames"
+                        ),
+                        None,
+                    )
+            if link is None or link["source"] == "other":
+                raise _SiteLinkError(
+                    "unknown_site", "wLib does not know this site or page."
+                )
+            links.append(link)
+    return threads, links
+
+
+def _existing_site_links(raw: object) -> list[StoreLink]:
+    return [
+        link
+        for link in coerce_store_links(raw)
+        if thread_identity("f95", link["url"]) is None
+    ]
+
 
 if TYPE_CHECKING:
     from core.cover_cards import CoverFolders
@@ -54,11 +148,14 @@ class LibraryMixin(ApiBase):
         return os.path.normcase(resolved)
 
     def get_games(self) -> list[dict[str, object]]:
-        from core.database import get_all_games
-
+        from core.database import get_all_games, get_game_source_states
         from core.cover_cards import resolve_cover_folders
+        from core.sources.resolve import stored_rating_site
 
         games = get_all_games()
+        source_states = get_game_source_states(
+            [int(str(game["id"])) for game in games if game.get("rating")]
+        )
         lc_ids = [lewdcorner.extract_thread_id(game.get("lc_url")) for game in games]
         lc_tiers = game_lookup.lc_thread_tiers(
             [thread_id for thread_id in lc_ids if thread_id]
@@ -67,6 +164,9 @@ class LibraryMixin(ApiBase):
             pending = set(self._metadata_pending)
         folders = resolve_cover_folders()
         for game, lc_id in zip(games, lc_ids, strict=True):
+            game["rating_site"] = stored_rating_site(
+                game, source_states.get(int(str(game["id"])), {})
+            )
             if tier := lc_tiers.get(lc_id):
                 game["lc_catalog_tier"] = tier
             self._add_local_cover_url(game, folders)
@@ -75,7 +175,7 @@ class LibraryMixin(ApiBase):
         return games
 
     def get_game_screenshots(self, game_id: int) -> dict[str, object]:
-        from core.database import get_game, get_setting
+        from core.database import get_game
         from core.game_covers import LC_IMAGE_ADDRESS
         from core.game_lookup import (
             f95_thread_screenshots,
@@ -86,16 +186,10 @@ class LibraryMixin(ApiBase):
         game = get_game(game_id)
         if game is None:
             return {"success": False, "error": "Game was not found"}
-        thread_id = extract_thread_id(str(game.get("f95_url") or ""))
-        catalog = f95_thread_screenshots(str(thread_id)) if thread_id else None
-        lc_id = lewdcorner.extract_thread_id(game.get("lc_url"))
-        if (
-            not catalog
-            and lc_id
-            and lewdcorner.lc_active(
-                game, lewdcorner.setting_enabled(get_setting("lc_enabled"))
-            )
-        ):
+        source_ids = {ref.site: ref.external_id for ref in sources_in_use(game)}
+        f95_id = source_ids.get("f95")
+        catalog = f95_thread_screenshots(f95_id) if f95_id else None
+        if not catalog and (lc_id := source_ids.get("lc")):
             lc_catalog = lc_thread_screenshots(lc_id)
             if lc_catalog or catalog is None:
                 catalog = lc_catalog
@@ -480,11 +574,10 @@ class LibraryMixin(ApiBase):
         """Look up an F95 or LewdCorner thread URL in the installed catalog.
 
         Returns any unclaimed catalog partner (``lc_url`` for an F95 URL when
-        "Use LewdCorner" is on and the tier is allowed, or ``f95_url`` for an
+        "Find LewdCorner threads" is on and the tier is allowed, or ``f95_url`` for an
         LC URL) together with ``catalog_entry`` for the thread (combining F95
         and LC entries when both are present, with F95 values taking priority).
         """
-        from core import lewdcorner
         from core.game_lookup import (
             combined_thread_entry,
             f95_thread_entries,
@@ -493,20 +586,21 @@ class LibraryMixin(ApiBase):
         )
 
         partner = lookup_lc_partner(url)
-        lc_id = lewdcorner.extract_thread_id(url)
+        own_lc = thread_identity("lc", url)
+        identities = {ref.site: ref.external_id for ref in game_identities(partner)}
         result: dict[str, object] = dict(partner)
-        if lc_id:
-            entry = lc_thread_entries([lc_id]).get(lc_id, {})
-            f95_id = extract_thread_id(partner.get("f95_url"))
+        if own_lc:
+            entry = lc_thread_entries([own_lc.external_id]).get(own_lc.external_id, {})
+            f95_id = identities.get("f95", "")
             if entry:
                 result["catalog_entry"] = combined_thread_entry(
                     f95_thread_entries([f95_id]).get(f95_id, {}), entry
                 )
         else:
-            f95_id = extract_thread_id(url)
-            if f95_id:
+            if own_f95 := thread_identity("f95", url):
+                f95_id = own_f95.external_id
                 f95_entry = f95_thread_entries([f95_id]).get(f95_id, {})
-                partner_lc_id = lewdcorner.extract_thread_id(partner.get("lc_url"))
+                partner_lc_id = identities.get("lc", "")
                 lc_entry = (
                     lc_thread_entries([partner_lc_id]).get(partner_lc_id, {})
                     if partner_lc_id
@@ -568,12 +662,18 @@ class LibraryMixin(ApiBase):
             f95_thread_entries,
             lc_thread_entries,
         )
-        from core.store_links import coerce_store_links
         from core.thread_details import THREAD_DETAIL_FIELDS
 
         try:
             normalized_lc = lewdcorner.validated_thread_url(lc_url)
             lc_mode = lewdcorner.normalize_mode(lc_mode)
+            entered_threads, manual_links = _manual_site_links(
+                links, f95_url, normalized_lc
+            )
+            normalized_lc = entered_threads.get("lc_url", normalized_lc)
+            f95_url = entered_threads.get("f95_url", f95_url)
+        except _SiteLinkError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
         lc_id = lewdcorner.extract_thread_id(normalized_lc)
@@ -593,7 +693,7 @@ class LibraryMixin(ApiBase):
         ):
             candidate_id = int(str(partner_game["id"]))
             candidate = get_game(candidate_id)
-            if candidate and not candidate.get("lc_url"):
+            if candidate and not has_identity(candidate, "lc"):
                 attach_lc_id = candidate_id
             elif candidate:
                 return self._integrity_error_response(
@@ -663,10 +763,16 @@ class LibraryMixin(ApiBase):
         )
 
         normalized_launch_mode = normalize_launch_mode(launch_mode)
-        incoming_links = coerce_store_links(links)
+        incoming_links = _existing_site_links(links)
         if not incoming_links and entry:
             incoming_links = coerce_store_links(entry.get("links"))
-        linked_ids = find_games_by_links(incoming_links)
+        manual_keys = {(link["source"], link["id"]) for link in manual_links}
+        incoming_links = [
+            link
+            for link in incoming_links
+            if (link["source"], link["id"]) not in manual_keys
+        ]
+        linked_ids = find_games_by_links([*incoming_links, *manual_links])
         existing_thread = (
             find_game_by_f95_url(normalized_url) if normalized_url else None
         )
@@ -675,7 +781,7 @@ class LibraryMixin(ApiBase):
         if attach_lc_id is None and (existing_thread or linked_ids):
             if not existing_thread and len(linked_ids) == 1 and normalized_url:
                 linked_game = get_game(linked_ids[0])
-                if linked_game and not linked_game.get("f95_url"):
+                if linked_game and not has_identity(linked_game, "f95"):
                     attach_id = linked_ids[0]
                     # Adding with an executable installs a wishlisted match
                     # instead of dropping the path the user just chose.
@@ -709,6 +815,12 @@ class LibraryMixin(ApiBase):
                             f"LewdCorner thread could not be attached: {normalized_lc}"
                         )
                     )
+                if manual_links:
+                    replace_game_links(
+                        attach_lc_id,
+                        "user",
+                        [*database.get_game_links(attach_lc_id), *manual_links],
+                    )
                 self.source_resolver.enqueue([attach_lc_id])
                 self._refresh_synced_library()
                 return {
@@ -722,21 +834,31 @@ class LibraryMixin(ApiBase):
                     # Read again: another request can have attached a thread
                     # since the first check.
                     linked = get_game(attach_id)
-                    if not linked or linked.get("f95_url"):
+                    if not linked or has_identity(linked, "f95"):
                         return {
                             "success": False,
                             "error": "A game with this URL is already in your library",
                             "error_code": "duplicate_url",
                         }
                     if normalized_lc:
-                        if linked.get("lc_url"):
+                        if has_identity(linked, "lc"):
                             return self._integrity_error_response(
                                 sqlite3.IntegrityError(
                                     f"LewdCorner thread already in the library: {normalized_lc}"
                                 )
                             )
                         attach_fields["lc_url"] = normalized_lc
-                    _ = update_game(attach_id, attach_fields)
+                    if manual_links:
+                        _ = update_game(
+                            attach_id,
+                            attach_fields,
+                            user_links=[
+                                *database.get_game_links(attach_id),
+                                *manual_links,
+                            ],
+                        )
+                    else:
+                        _ = update_game(attach_id, attach_fields)
                 game_id = attach_id
             else:
                 game_id = add_game_fn(
@@ -766,6 +888,7 @@ class LibraryMixin(ApiBase):
                     if normalized_lc
                     else [],
                     original_title=str(original_title or "").strip(),
+                    **({"user_links": manual_links} if manual_links else {}),
                 )
             if game_id is not None and attach_id is None and normalized_lc:
                 details = {
@@ -1215,7 +1338,7 @@ class LibraryMixin(ApiBase):
     ) -> dict[str, object]:
         import sqlite3
 
-        from core.database import get_connection, update_game
+        from core.database import get_game, update_game
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
@@ -1253,16 +1376,10 @@ class LibraryMixin(ApiBase):
         )
 
         try:
-            with closing(get_connection()) as conn:
-                exists = cast(
-                    object,
-                    conn.execute(
-                        "SELECT 1 FROM games WHERE id = ?", (coerced_id,)
-                    ).fetchone(),
-                )
+            stored = get_game(coerced_id)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not update game"}
-        if exists is None:
+        if stored is None:
             return {
                 "success": False,
                 "error": "Game was not found",
@@ -1312,19 +1429,26 @@ class LibraryMixin(ApiBase):
         )
 
         try:
-            applied_fields = (
-                update_game_fn(coerced_id, updated_fields) if updated_fields else {}
-            )
             if has_links_update:
-                from core.database import replace_game_links
-                from core.store_links import coerce_store_links
-
-                replace_game_links(
-                    coerced_id,
-                    "user",
-                    coerce_store_links(cast(object, raw_links)),
-                    replace_all=True,
+                threads, manual_links = _manual_site_links(
+                    cast(list[object], raw_links),
+                    str(updated_fields.get("f95_url", stored.get("f95_url")) or ""),
+                    str(updated_fields.get("lc_url", stored.get("lc_url")) or ""),
                 )
+                updated_fields.update(threads)
+                links_to_save = [
+                    *_existing_site_links(cast(list[object], raw_links)),
+                    *manual_links,
+                ]
+                applied_fields = update_game(
+                    coerced_id, updated_fields, user_links=links_to_save
+                )
+            else:
+                applied_fields = (
+                    update_game_fn(coerced_id, updated_fields) if updated_fields else {}
+                )
+        except _SiteLinkError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:

@@ -1,4 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+from contextlib import closing
+
 from core import database
 from core.sources.base import SourceRef
 from core.sources.identity import (
@@ -86,7 +88,8 @@ def test_identities_for_reads_columns_and_links():
             {"source": "patreon", "id": "x", "url": "https://www.patreon.com/x"},
         ],
     )
-    result = game_identities_for([first, second, 999])
+    with closing(database.get_connection()) as conn:
+        result = game_identities_for([first, second, 999], connection=conn)
     assert _keys(result[first]) == ["f95:10", "lc:20"]
     assert _keys(result[second]) == ["vndb:v5"]
     assert result[999] == []

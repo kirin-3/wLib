@@ -16,7 +16,7 @@ from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
 from core.sources.game_sources import sources_for_games
-from core.sources.identity import game_identities, has_identity
+from core.sources.identity import game_identities, has_identity, uses_source
 from core.sources.registry import get_provider
 from core.sources.resolve import (
     apply_choice,
@@ -115,7 +115,6 @@ def merge_game_tags(
     values: Mapping[str, SourceValues],
     *,
     catalog_on: bool,
-    lc_enabled: bool,
     tags_enabled: bool,
 ) -> dict[str, object]:
     """Column updates that merge the LC, DLsite and VNDB tags of one game.
@@ -139,11 +138,7 @@ def merge_game_tags(
                 answers[site] = tags
         elif last[site] is not None and (
             catalog_on
-            or (
-                site == "lc"
-                and has_identity(row, "lc")
-                and not lewdcorner.lc_active(row, lc_enabled)
-            )
+            or (site == "lc" and has_identity(row, "lc") and not uses_source(row, "lc"))
         ):
             answers[site] = []
     if not answers:
@@ -322,7 +317,6 @@ def resolve_games(
                     active_refs,
                     effective_values,
                     catalog_on=catalog_on,
-                    lc_enabled=lc_enabled,
                     tags_enabled=tags_enabled,
                 )
                 if not effective_values and not tag_updates:
@@ -417,7 +411,10 @@ def source_values_for_game(
 
 
 def snapshot_game_undo_fields(
-    game: Mapping[str, object], fields: Sequence[str] = ()
+    game: Mapping[str, object],
+    fields: Sequence[str] = (),
+    *,
+    own_lc: SourceRef | None = None,
 ) -> dict[str, object]:
     """Build a `previous` payload that restores source choices and fields via `update_game`."""
     previous: dict[str, object] = {
@@ -427,6 +424,10 @@ def snapshot_game_undo_fields(
         ),
         BASELINE_COLUMN: game.get(BASELINE_COLUMN),
     }
+    if own_lc is not None:
+        previous["lc_mode"] = lewdcorner.mode_for_write(
+            own_lc.url, not uses_source(game, "lc")
+        )
     keys = (
         set(fields)
         | set(RESOLVED_FIELDS)

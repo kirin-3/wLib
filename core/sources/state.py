@@ -24,10 +24,10 @@ from collections.abc import Collection, Mapping
 from typing import cast
 
 from core import lewdcorner
-from core.sources.base import BUILTIN_PROVIDER_IDS, DevStatus
-from core.sources.identity import game_identities
+from core.sources.base import BUILTIN_PROVIDER_IDS, THREAD_COLUMNS, DevStatus
+from core.sources.identity import game_identities, uses_source
+from core.sources.state_storage import get_game_source_states, upsert_game_source_state
 from core.sources.legacy_state import (
-    THREAD_COLUMNS,
     StateRow,
     coerce_dev_status,
     legacy_site_state,
@@ -65,16 +65,6 @@ def _same(stored: object, wanted: object, *, write: bool = False) -> bool:
     return not write and stored is None and wanted == 0
 
 
-def _lc_enabled(connection: sqlite3.Connection) -> bool:
-    row = cast(
-        tuple[object] | None,
-        connection.execute(
-            "SELECT value FROM settings WHERE key = 'lc_enabled'"
-        ).fetchone(),
-    )
-    return row is not None and lewdcorner.setting_enabled(row[0])
-
-
 def _pick_ryuugames(
     game: Mapping[str, object], rows: Mapping[str, StateRow]
 ) -> tuple[str, str] | None:
@@ -90,7 +80,7 @@ def legacy_from_rows(
     game: Mapping[str, object],
     rows: Mapping[str, StateRow],
     *,
-    lc_enabled: bool,
+    lc_choice_changed: bool = False,
 ) -> dict[str, object]:
     """The legacy columns that the game's state rows decide.
 
@@ -130,7 +120,7 @@ def legacy_from_rows(
         versions[site] = (_text(row.get("latest_version")), _text(row.get("latest_at")))
         result[f"{site}_latest_version"], result[f"{site}_latest_at"] = versions[site]
 
-    lc_on = bool(lc_id) and lewdcorner.lc_active(game, lc_enabled)
+    lc_on = uses_source(game, "lc")
     if f95_id or lc_on:
         latest, site = lewdcorner.pick_latest(
             versions.get("f95") if f95_id else None,
@@ -142,7 +132,10 @@ def legacy_from_rows(
     elif (ryuu := _pick_ryuugames(game, rows)) is not None:
         result["latest_version"], result["latest_site"] = ryuu
 
-    deciding = f95_row if f95_id else lc_row
+    elif lc_choice_changed and game.get("latest_site") in ("lc", "both"):
+        result["latest_version"], result["latest_site"] = "", ""
+
+    deciding = f95_row if f95_id else lc_row if lc_on else None
     if deciding is not None:
         status = coerce_dev_status(deciding.get("dev_status"))
         if status != status_from_flags(game):
@@ -165,8 +158,6 @@ def legacy_from_rows(
 def _game_and_rows(
     game_id: int, connection: sqlite3.Connection
 ) -> tuple[dict[str, object], dict[str, dict[str, object]]] | None:
-    from core import database
-
     games = read_games(connection, [game_id])
     if not games:
         return None
@@ -182,9 +173,7 @@ def _game_and_rows(
         {"source": source, "id": external_id, "url": url}
         for source, external_id, url in links
     ]
-    rows = database.get_game_source_states([game_id], connection=connection).get(
-        game_id, {}
-    )
+    rows = get_game_source_states([game_id], connection=connection).get(game_id, {})
     return game, rows
 
 
@@ -206,6 +195,7 @@ def resolve_latest(
     *,
     connection: sqlite3.Connection,
     columns: Collection[str] | None = None,
+    lc_choice_changed: bool = False,
 ) -> dict[str, object]:
     """Write the legacy columns the game's state rows decide; return the changes.
 
@@ -218,7 +208,7 @@ def resolve_latest(
     if loaded is None:
         return {}
     game, rows = loaded
-    wanted = legacy_from_rows(game, rows, lc_enabled=_lc_enabled(connection))
+    wanted = legacy_from_rows(game, rows, lc_choice_changed=lc_choice_changed)
     changes = {
         column: value
         for column, value in wanted.items()
@@ -240,11 +230,9 @@ def _write_row(
     connection: sqlite3.Connection,
     **values: str,
 ) -> None:
-    from core import database
-
     if not external_id:
         raise ValueError("a state row needs an external id")
-    database.upsert_game_source_state(
+    upsert_game_source_state(
         game_id,
         site,
         external_id,
@@ -304,7 +292,7 @@ def legacy_matches_rows(
     if loaded is None:
         return {}
     game, rows = loaded
-    wanted = legacy_from_rows(game, rows, lc_enabled=_lc_enabled(connection))
+    wanted = legacy_from_rows(game, rows)
     return {
         column: (game.get(column), value)
         for column, value in wanted.items()

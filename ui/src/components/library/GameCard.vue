@@ -16,14 +16,12 @@ import {
   IconPlayerStopFilled,
   IconPointFilled,
   IconRefresh,
-  IconStarFilled,
 } from "@tabler/icons-vue";
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
 import type { LayoutMode } from "../../utils/libraryViewState";
 import { gameCoverSrc } from "../../utils/gameCover";
-import { updateCheckUrl } from "../../utils/lewdcorner";
 import {
   formatCardRating,
   formatPlaytime,
@@ -49,12 +47,13 @@ const props = defineProps<{
   menuOpen: boolean;
   updating: boolean;
   updateBusy: boolean;
+  canCheckUpdates: boolean;
   canDownloadUpdate: boolean;
   downloadStatus: string;
   downloadRunning: boolean;
   downloadReady: boolean;
   selectionMode: boolean;
-  /** Shows the adjusted F95 rating beside the raw score when a rating filter or weighted sort is active. */
+  /** Shows the adjusted rating beside the raw score when a rating filter or weighted sort is active. */
   showAdjustedRating?: boolean | undefined;
   primary: boolean;
   /** Position in the games grid for assistive technology (the first card is 1). */
@@ -230,7 +229,7 @@ const onUpdateClick = (event: MouseEvent) => {
         <span v-if="isImageTileLayout && unplayed" class="unplayed-label unplayed-on-art">Unplayed</span>
       </div>
       <button
-        v-if="!isImageTileLayout && !selectionMode && !selected && updateCheckUrl(game)"
+        v-if="!isImageTileLayout && !selectionMode && !selected && canCheckUpdates"
         @click.stop="emit('check-update', game)"
         :disabled="updateBusy"
         :title="`Check updates for ${game.title}`"
@@ -249,8 +248,8 @@ const onUpdateClick = (event: MouseEvent) => {
         class="rating-badge absolute bottom-2 left-2 text-xs font-bold px-1.5 py-0.5 rounded flex items-center gap-1"
         role="img"
         :aria-label="rating.label"
-        :title="rating.label"
-        ><IconStarFilled class="w-3 h-3 shrink-0" aria-hidden="true" /><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
+        :title="rating.title"
+        ><span aria-hidden="true">{{ rating.site }}</span><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
           v-if="showAdjustedRating && rating.weighted"
           class="rating-badge-adj"
           aria-hidden="true"

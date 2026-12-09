@@ -143,7 +143,7 @@ const removeLibraryFolder = (path: string) => {
   void foldersSave.commit();
 };
 const lcSettings = [
-  { key: "lc_enabled", label: "Use LewdCorner", description: "Show LewdCorner thread fields and fill in LewdCorner threads for your games from the catalog." },
+  { key: "lc_enabled", label: "Find LewdCorner threads", description: "Find LewdCorner threads for your games in the catalog and show the LewdCorner thread field. Games that already have an LC thread use it either way." },
 ] as const;
 // Save one payload at once and show "Saving…", "Saved" or the error on the row's status.
 const saveNow = (status: ReturnType<typeof useSaveStatus>, payload: SettingsPayload) => status.run(async () => {

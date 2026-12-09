@@ -36,10 +36,11 @@ import { openInstallArchive } from "../utils/installArchive";
 import {useUpdateDownloads} from "../composables/useUpdateDownloads";
 import { gameDownloadStatus, isUnfinished } from "../utils/downloadQueue";
 const updateDownloads = useUpdateDownloads();
-import { downloadSites, latestSiteLabel, updateCheckUrl } from "../utils/lewdcorner";
+import { downloadSites, latestSiteLabel } from "../utils/lewdcorner";
+import { hasVersionSource, updateCheckDescription } from "../utils/gameSources";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import { getSafeNotesLinkUrl, renderedLinkHref } from "../utils/notesLinks";
-import { libraryOpenQuery } from "../utils/storeLinks";
+import { gamePage, libraryOpenQuery } from "../utils/storeLinks";
 import { isNewerVersion } from "../utils/appVersion";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { bulkDownloadDecision, type HostPlatform } from "../utils/updateDownloads";
@@ -114,11 +115,10 @@ const openGame = (game: GameRecord) => {
 };
 
 const recheck = async (game: GameRecord) => {
-  const url = updateCheckUrl(game);
-  if (!url || recheckingIds.value.has(game.id) || status.value.running) return;
+  if (!canCheckGame(game) || recheckingIds.value.has(game.id) || status.value.running) return;
   recheckingIds.value.add(game.id);
   try {
-    const result = await api.checkForUpdates(url);
+    const result = await api.checkGameForUpdates(game.id);
     if (!result?.success) {
       // Same plain words as the failed checks list; technical text in brackets.
       const { message, detail } = updateCheckErrorText(result ?? {});
@@ -183,15 +183,20 @@ const savingNotifications = ref(false);
 const notificationSettingLoaded = ref(false);
 const notificationSettingError = ref("");
 const lcEnabled = ref(false);
+const catalogEnabled = ref(false);
+const providers = ref<Awaited<ReturnType<typeof api.getSettings>>["providers"]>([]);
+const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value);
 const lcPlus = ref(false);
 const hasDownloadSite = (game: GameRecord) => downloadSites(game, {
-  lc_enabled: lcEnabled.value, lc_plus: lcPlus.value,
+  lc_plus: lcPlus.value,
 }).length > 0;
 const loadUpdateSettings = async () => {
   notificationSettingError.value = "";
   try {
     const settings = await api.getSettings();
     lcEnabled.value = !!settings.lc_enabled;
+    catalogEnabled.value = !!settings.catalog_enabled;
+    providers.value = settings.providers || [];
     lcPlus.value = !!settings.lc_plus;
     desktopNotifications.value = settings.update_notifications !== false;
     notificationSettingLoaded.value = true;
@@ -512,7 +517,7 @@ const bulkUpdate = async (action: "updated" | "skip" | "check") => {
   if (status.value.running || startingCheck.value || bulkBusy.value || bulkDownloading.value) return;
   const selected = persistedUpdates.value.filter((game) => selectedUpdateIds.value.has(game.id));
   if (action === "check") {
-    const ids = selected.filter(updateCheckUrl).map((game) => game.id);
+    const ids = selected.filter(canCheckGame).map((game) => game.id);
     // An empty list would check every game, not none.
     if (ids.length) await startCheck(ids);
     return;
@@ -578,13 +583,14 @@ const updateMenuItems = (game: GameRecord): MenuButtonItem[] => {
   });
   items.push({ id: "skip", label: `Skip version ${game.latest_version ?? ""}`.trim(), icon: IconPlayerSkipForward, disabled: running, disabledReason: CHECK_RUNNING_REASON });
   let recheckReason = "";
-  if (!updateCheckUrl(game)) recheckReason = "This game has no active update thread";
+  if (!canCheckGame(game)) recheckReason = "This game has no update source";
   else if (running) recheckReason = CHECK_RUNNING_REASON;
   else if (recheckingIds.value.has(game.id)) recheckReason = "Checking this game now";
   items.push({ id: "recheck", label: "Re-check", icon: IconReload, disabled: !!recheckReason, disabledReason: recheckReason });
-  if (game.f95_url) {
-    items.push({ id: "thread", label: "Open F95Zone thread", icon: IconExternalLink });
-    items.push({ id: "copy-thread", label: "Copy F95Zone thread link", icon: IconCopy });
+  const page = gamePage(game, game.latest_site);
+  if (page) {
+    items.push({ id: "thread", label: `Open ${page.label}`, icon: IconExternalLink });
+    items.push({ id: "copy-thread", label: `Copy ${page.label} link`, icon: IconCopy });
   }
   return items;
 };
@@ -601,8 +607,8 @@ const chooseUpdateMenuItem = (game: GameRecord, id: string) => {
   else if (id === "mark") void markAsUpdated(game);
   else if (id === "skip") void skipVersion(game);
   else if (id === "recheck") void recheck(game);
-  else if (id === "thread") void openInBrowser(game.f95_url);
-  else if (id === "copy-thread") void copyLink(game.f95_url ?? "");
+  else if (id === "thread") void openInBrowser(gamePage(game, game.latest_site)?.url ?? "");
+  else if (id === "copy-thread") void copyLink(gamePage(game, game.latest_site)?.url ?? "");
 };
 
 // When a row leaves while focus is in it (or focus was lost), move focus to
@@ -667,13 +673,13 @@ const bulkDisabledReason = computed(() => {
   return "";
 });
 const bulkRecheckReason = computed(() => bulkDisabledReason.value
-  || (persistedUpdates.value.some((game) => selectedUpdateIds.value.has(game.id) && updateCheckUrl(game))
+  || (persistedUpdates.value.some((game) => selectedUpdateIds.value.has(game.id) && canCheckGame(game))
     ? "" : "No selected game has an active update thread"));
 const checkDisabledReason = computed(() => (bulkDownloading.value ? BULK_DOWNLOAD_REASON : ""));
 // "Re-check failed" checks only the failed games that have an update thread.
 const recheckFailedIds = computed(() => {
   const failed = new Set(gamesWithErrors.value.map((result) => result.id));
-  return games.value.filter((game) => failed.has(game.id) && updateCheckUrl(game)).map((game) => game.id);
+  return games.value.filter((game) => failed.has(game.id) && canCheckGame(game)).map((game) => game.id);
 });
 const recheckFailedReason = computed(() => {
   if (status.value.running || startingCheck.value) return CHECK_RUNNING_REASON;
@@ -728,9 +734,9 @@ const emptyState = computed(() => updatesEmptyState({
   resultCount: status.value.results.length,
   errorCount: gamesWithErrors.value.length,
 }));
-const checkSources = computed(() => (lcEnabled.value ? "F95Zone and LewdCorner" : "F95Zone"));
+const checkDescription = computed(() => updateCheckDescription(games.value, providers.value, catalogEnabled.value));
 const checkPace = computed(() =>
-  `wLib checks one game every ${statusDelaySeconds.value} seconds, so ${checkSources.value} ${lcEnabled.value ? "do" : "does"} not block it for too many requests.`,
+  `wLib spaces out F95Zone requests by ${statusDelaySeconds.value} seconds.`,
 );
 // The first-run card holds the only "Check all games" button, so the page has
 // one primary action instead of two.
@@ -908,7 +914,7 @@ onUnmounted(() => {
           <span>Updates</span>
         </h2>
         <p class="text-sm" style="color: var(--text-secondary)">
-          {{ lcEnabled ? "Check F95Zone and active LewdCorner threads for new game versions." : "Check F95Zone for new game versions." }}
+          {{ checkDescription }}
         </p>
         <p class="mt-2 text-xs" style="color: var(--text-secondary)" data-testid="updates-last-checked">
           <!-- Each part stays on one line; a narrow window breaks between them. -->
@@ -1291,7 +1297,7 @@ onUnmounted(() => {
                     <span class="sr-only">to</span>
                   </span>
                   <span class="update-version-new font-bold" style="color: var(--success-text)">{{ game.latest_version }}</span>
-                  <span v-if="latestSiteLabel(game, lcEnabled)" class="ml-1 whitespace-nowrap text-xs" style="color: var(--text-muted)">{{ latestSiteLabel(game, lcEnabled) }}</span>
+                  <span v-if="latestSiteLabel(game)" class="ml-1 whitespace-nowrap text-xs" style="color: var(--text-muted)">{{ latestSiteLabel(game) }}</span>
                 </span>
               </p>
               <p class="flex flex-wrap items-center gap-x-2 text-xs" style="color: var(--text-secondary)">
@@ -1350,7 +1356,7 @@ onUnmounted(() => {
         </h3>
         <div class="max-w-prose space-y-2 text-sm" style="color: var(--text-secondary)">
           <p>
-            A check reads each game's {{ checkSources }} thread and lists the games that have a newer version here.
+            Games with a newer version appear here after the check.
           </p>
           <p>
             {{ checkPace }} With many games this takes a while; you can keep using wLib meanwhile.

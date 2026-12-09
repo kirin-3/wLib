@@ -7,7 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from core import database, game_lookup, lewdcorner
 from core.sources.base import SourceRef
-from core.sources.identity import game_identities
+from core.sources.identity import source_in_use, sources_in_use
 from core.sources.registry import get_provider, provider_order
 
 
@@ -17,15 +17,6 @@ class GameSourcesDetail:
 
     sources: list[SourceRef]
     ignored: list[SourceRef]
-
-
-def _own_sources(game: Mapping[str, object], lc_enabled: bool) -> list[SourceRef]:
-    """The game's identities that give values: an LC thread only while LC is active."""
-    return [
-        ref
-        for ref in game_identities(game)
-        if ref.site != "lc" or lewdcorner.lc_active(game, lc_enabled)
-    ]
 
 
 def sources_for_games_detailed(
@@ -59,7 +50,7 @@ def sources_for_games_detailed(
             continue
         game_id = int(str(raw_id))
         game_by_id[game_id] = game
-        own = _own_sources(game, lc_enabled)
+        own = sources_in_use(game)
         own_by_game[game_id] = own
         ignored_keys_by_game[game_id] = set(
             database.normalize_ignored_sources(game.get("ignored_sources"))
@@ -91,8 +82,6 @@ def sources_for_games_detailed(
         ignored_keys = ignored_keys_by_game[game_id]
         by_site: dict[str, SourceRef] = {ref.site: ref for ref in own}
         ignored_refs: dict[str, SourceRef] = {}
-        lc_mode = str(game.get("lc_mode") or "").strip().lower()
-        allow_lc_group = lc_enabled and lc_mode != "off"
 
         for own_ref in own:
             partners = partners_by_identity.get((own_ref.site, own_ref.external_id), ())
@@ -100,18 +89,18 @@ def sources_for_games_detailed(
                 provider = get_provider(partner_site)
                 if provider is None:
                     continue
-                if partner_site == "lc":
-                    if not allow_lc_group:
-                        continue
-                    tier = lc_tiers.get(partner_id, "")
-                    if tier.casefold() == "premium" and not lc_plus:
-                        continue
                 candidate = SourceRef(
                     site=provider.id,
                     external_id=partner_id,
                     url=provider.url_for_id(partner_id),
                     origin="group",
                 )
+                if partner_site == "lc":
+                    if not lc_enabled or not source_in_use(game, candidate):
+                        continue
+                    tier = lc_tiers.get(partner_id, "")
+                    if tier.casefold() == "premium" and not lc_plus:
+                        continue
                 if candidate.key in ignored_keys:
                     # Only track as an ignored group source when the game does
                     # not already hold its own source for that site.

@@ -204,8 +204,8 @@ export const SORT_FIELD_LABELS: Record<SortField, string> = {
   last_played: "Last played",
   recent_activity: "Recent activity",
   playtime_seconds: "Playtime",
-  rating: "F95 rating",
-  weighted_rating: "F95 rating (adjusted)",
+  rating: "Rating",
+  weighted_rating: "Rating (adjusted)",
   own_rating: "My rating",
 };
 

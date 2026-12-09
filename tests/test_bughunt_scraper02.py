@@ -52,9 +52,6 @@ def _mock_lc(monkeypatch, feed, catalog=None):
     )
     monkeypatch.setattr(extension_bridge, "fetch", fetch)
     monkeypatch.setattr("core.game_lookup.lc_thread_entries", lambda ids: catalog or {})
-    monkeypatch.setattr(
-        "core.api_mixins.updates.lc_thread_entries", lambda ids: catalog or {}
-    )
     monkeypatch.setattr("threading.Thread", _InlineThread)
     return urls
 

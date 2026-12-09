@@ -9,7 +9,7 @@ export function pickerTargetVersion(game: Pick<GameRecord, "latest_version" | "v
   return game.latest_version?.trim() || (isWishlisted(game) ? game.version?.trim() || "" : "");
 }
 
-/** A site the picker asked for that the game no longer offers (for example LC after "Use LewdCorner" is turned off). */
+/** A site the picker asked for that the game no longer offers (for example LC after the thread is turned off in Sources). */
 export const siteUnavailable = (requested: DownloadSite | "", sites: DownloadSiteOption[] | undefined): boolean =>
   !!requested && !!sites?.length && !sites.some(option => option.site === requested);
 

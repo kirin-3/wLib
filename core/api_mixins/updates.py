@@ -7,152 +7,110 @@ from collections.abc import Mapping, Sequence
 from contextlib import closing
 from typing import cast
 
-from core import database, lewdcorner, lewdcorner_updates
-from core.f95zone import extract_thread_id
-from core.game_lookup import f95_thread_entries, lc_thread_entries
-from core.api_mixins.base import ApiBase, normalize_thread_url
+from core import database
+from core.api_mixins.base import ApiBase, UpdateCheckSink
+
+
+class _SingleCheckProgress:
+    """Collect the selected game's result without changing the bulk progress."""
+
+    def __init__(self) -> None:
+        self.result: dict[str, object] = {}
+
+    def is_cancelled(self) -> bool:
+        return False
+
+    def set_current(self, title: str) -> None:
+        _ = title
+
+    def increment_checked(self) -> None:
+        pass
+
+    def append_result(self, result: dict[str, object]) -> None:
+        self.result = result
+
+    def finish_game(self, result: dict[str, object], next_title: str) -> None:
+        _ = next_title
+        self.append_result(result)
 
 
 class UpdatesMixin(ApiBase):
-    def check_for_updates(self, url: str) -> Mapping[str, object]:
-        """Check the linked threads and return the winning version."""
-        if not url.strip():
-            return {"success": False, "error": "A valid thread URL is required"}
+    def check_game_for_updates(self, game_id: object) -> Mapping[str, object]:
+        """Check the version sources of one library game."""
+        from dataclasses import replace
 
-        try:
-            lc_url = lewdcorner.normalize_thread_url(url)
-            match = (
-                database.find_game_by_lc_url(lc_url)
-                if lc_url
-                else database.find_game_by_f95_url(url)
-            )
-            game_id = match.get("id") if match else None
-            game = database.get_game(game_id) if isinstance(game_id, int) else None
-            if lc_url and game is None:
-                return {
-                    "success": False,
-                    "error": "LewdCorner thread is not in the library",
-                }
+        from core.sources.base import CheckOptions, CheckServices
+        from core.sources.identity import has_version_source
+        from core.sources.registry import version_checkers
 
-            current: Mapping[str, object] = game or {}
-            lc_result = lewdcorner_updates.CheckResult()
-            lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
-            if isinstance(game_id, int) and lewdcorner.lc_active(current, lc_enabled):
-                active_url = lewdcorner.normalize_thread_url(current.get("lc_url"))
-                thread_id = lewdcorner.extract_thread_id(active_url)
-                catalog = lc_thread_entries([thread_id]).get(thread_id, {})
-                lc_result = lewdcorner_updates.check_thread(
-                    game_id,
-                    active_url,
-                    current.get("lc_latest_version"),
-                    catalog,
-                    single=True,
-                )
-                current = lc_result.game or current
-                if lc_result.game is not None:
-                    self.source_resolver.enqueue([game_id])
-
-            f95_url = (
-                str(current.get("f95_url") or "")
-                if game
-                else normalize_thread_url(url) or url.strip()
-            )
-            if not f95_url and not lc_result.game and not lc_result.error:
-                return {
-                    "success": False,
-                    "error": "LewdCorner update checks are off for this game",
-                }
-
-            f95_error: Mapping[str, object] | None = None
-            f95_finished = False
-            f95_abandoned = False
-            metadata_updated = 0
-            version = str(current.get("latest_version") or "")
-            if f95_url:
-                version_info = (
-                    self._coerce_string_key_dict(
-                        self.scraper.get_thread_version(f95_url, include_metadata=True)
-                    )
-                    or {}
-                )
-                abandoned_ids: list[int] = []
-                _ = self._record_f95_page_values(f95_url, version_info)
-                finished_ids = self._update_thread_edit_metadata_for_url(
-                    f95_url, version_info, abandoned_ids
-                )
-                f95_abandoned = isinstance(game_id, int) and game_id in abandoned_ids
-                f95_finished = (
-                    isinstance(game_id, int)
-                    and game_id in finished_ids
-                    and not str(current.get("exe_path") or "").strip()
-                )
-                _ = self._store_f95_rating_for_url(f95_url, version_info)
-                remote = version_info.get("version")
-                if not version_info.get("success"):
-                    f95_error = self._build_scraper_error_payload(
-                        version_info, "Failed to check for updates"
-                    )
-                elif not self._is_actionable_remote_version(remote):
-                    f95_error = {
-                        "success": False,
-                        "error": "Could not extract a version from thread",
-                        "error_code": "extract_failed",
-                    }
-                else:
-                    version = str(remote).strip()
-                    if isinstance(game_id, int):
-                        f95_id = extract_thread_id(f95_url)
-                        catalog = f95_thread_entries([f95_id]).get(f95_id, {})
-                        stored = lewdcorner_updates.store_f95_version(
-                            game_id,
-                            f95_url,
-                            version,
-                            catalog,
-                            fallback_states=lc_result.states,
-                            page_read=database.thread_states_from(version_info)
-                            is not None,
-                        )
-                        if stored is not None:
-                            current, stored_abandoned = stored
-                            f95_abandoned = f95_abandoned or stored_abandoned
-                            version = str(current.get("latest_version") or "")
-                    else:
-                        current = {"latest_site": "f95"}
-                    metadata_updated = self._backfill_missing_metadata_for_url(
-                        f95_url, version_info
-                    )
-
-            if f95_error and not lc_result.version_checked:
-                return f95_error
-            if not f95_url and lc_result.error:
-                return {
-                    "success": False,
-                    "error": str(lc_result.error),
-                    "error_code": lc_result.error.code,
-                }
-
-            fields = self._version_check_fields(current, version)
-            lc_note = lc_result.error or lc_result.note
-            note = (
-                str(lc_note)
-                if lc_note
-                else str(f95_error["error"])
-                if f95_error
-                else ""
-            )
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
             return {
+                "success": False,
+                "error": "Invalid game id",
+                "error_code": "invalid_game_id",
+            }
+        try:
+            game = database.get_game(gid)
+            if game is None:
+                return {
+                    "success": False,
+                    "error": "Game not found",
+                    "error_code": "game_not_found",
+                }
+            game["links"] = database.get_game_links(gid)
+            catalog_enabled = self._catalog_enabled()
+            if not has_version_source(game, catalog_enabled=catalog_enabled):
+                return {
+                    "success": False,
+                    "error": "This game has no update source",
+                    "error_code": "no_version_source",
+                }
+
+            progress = _SingleCheckProgress()
+            sink = UpdateCheckSink(self, progress)
+            options = CheckOptions(
+                game_ids=[gid],
+                lc_enabled=False,
+                catalog_enabled=catalog_enabled,
+                refresh_info=False,
+                automatic=False,
+                single=True,
+            )
+            earlier: dict[str, Mapping[int, object]] = {}
+            for checker in version_checkers(
+                CheckServices(self.scraper, self._f95_pages())
+            ):
+                selected = checker.select([game], catalog_enabled=catalog_enabled)
+                if selected:
+                    run = checker.run(
+                        selected, sink, replace(options, earlier_results=earlier)
+                    )
+                    earlier[checker.site] = run.game_results
+            result = progress.result
+            if result.get("error"):
+                return {"success": False, **result}
+            version = str(result.get("latest_version") or "")
+            if not version:
+                return {
+                    "success": False,
+                    "error": "Could not find an update version",
+                    "error_code": "extract_failed",
+                }
+
+            metadata_updated = 0
+            f95_metadata = self._coerce_string_key_dict(earlier.get("f95", {}).get(gid))
+            if f95_metadata is not None:
+                metadata_updated = self._backfill_missing_metadata_for_url(
+                    str(game.get("f95_url") or ""), f95_metadata
+                )
+            if result.get("latest_site") in ("lc", "both") or earlier.get("lc"):
+                self.source_resolver.enqueue([gid])
+            return {
+                **result,
                 "success": True,
                 "version": version,
-                "latest_site": fields["latest_site"],
-                "has_update": fields["has_update"]
-                if game
-                else self._has_update("", version),
-                "skipped": fields["skipped"],
-                "archived": fields["archived"],
-                "newly_finished": lc_result.newly_finished or f95_finished,
-                "newly_abandoned": lc_result.newly_abandoned or f95_abandoned,
                 "metadata_updated": metadata_updated,
-                **({"note": note} if note else {}),
             }
         except Exception as exc:
             return {"success": False, "error": str(exc), "error_code": "check_failed"}

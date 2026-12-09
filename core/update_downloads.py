@@ -25,8 +25,8 @@ from core.downloads.queue import (
 )
 from core.downloads.transfer import DownloadError
 from core.sources.base import BuildSite, DownloadOption
-from core.sources.identity import game_identities
-from core.sources.legacy_state import THREAD_COLUMNS
+from core.sources.identity import game_identities, uses_source
+from core.sources.base import THREAD_COLUMNS
 from core.sources.registry import build_providers, build_site
 
 
@@ -241,7 +241,7 @@ class UpdateDownloads:
                 if site in ("", "lc")
                 and tier.casefold() == "premium"
                 and not lc_plus
-                and lewdcorner.lc_active(game, lc_enabled)
+                and uses_source(game, "lc")
                 else "This game has no available thread for downloads"
             )
             return {"success": False, "error": error, "sites": sites}

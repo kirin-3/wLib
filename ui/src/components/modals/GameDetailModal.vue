@@ -41,9 +41,9 @@ import {
   IconX,
   IconDeviceGamepad2Filled,
 } from "@tabler/icons-vue";
-import { gamePageUrl, storeLabel } from "../../utils/storeLinks";
-import { downloadSites, latestSiteLabel, lcActive, normalizeLcThreadUrl, showLcFields, updateCheckUrl, type LewdCornerMode } from "../../utils/lewdcorner";
-import { api, onWebviewReady } from "../../services/api";
+import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
+import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
+import { api, onWebviewReady, type StoreLink } from "../../services/api";
 import { notify, notifyError, notifyUndo } from "../../utils/toast";
 import { copyLink } from "../../utils/copyLink";
 import {
@@ -51,10 +51,11 @@ import {
   buildSourceRows,
   hasSourcesSection,
   otherStoreLinks,
-  ratingSourceLabel,
+  ratingSiteName,
   resetFieldLabel,
   resetTooltip,
   type SourceRowViewModel,
+  hasVersionSource,
 } from "../../utils/gameSources";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -202,23 +203,35 @@ const defaultLabelDraft = ref("");
 const savingDefaultLabel = ref(false);
 const f95Url = ref("");
 const lcUrl = ref("");
-const lcMode = ref<LewdCornerMode>("");
+const siteLinks = ref<(StoreLink | string)[]>([]);
+const newSitePage = ref("");
+const siteLinkError = ref("");
+const addSitePage = () => {
+  const url = newSitePage.value.trim();
+  if (!url) return;
+  if (!siteLinks.value.some(link => (typeof link === "string" ? link : link.url) === url)) {
+    siteLinks.value.push(url);
+  }
+  newSitePage.value = "";
+  siteLinkError.value = "";
+};
 const lcEnabled = ref(false);
+const catalogEnabled = ref(false);
+const canCheckUpdates = computed(() => !!props.game && hasVersionSource(props.game, catalogEnabled.value));
 const lcPlus = ref(false);
 const showLc = computed(() => showLcFields(props.game ?? {}, lcEnabled.value));
-// Whether this game uses its LC thread now; "Use LewdCorner" off hides LC
-// labels and links for Default-mode games that have an F95 thread.
-const gameLcActive = computed(() => !!props.game && lcActive(props.game, lcEnabled.value));
 const lcError = computed(() =>
   lcUrl.value.trim() && !normalizeLcThreadUrl(lcUrl.value) ? "Enter a LewdCorner thread URL." : "",
 );
-const primaryPage = computed(() => gamePageUrl({
-  f95_url: f95Url.value.trim(),
-  lc_url: normalizeLcThreadUrl(lcUrl.value),
-  ...(props.game?.links ? { links: props.game.links } : {}),
-}));
-const primaryPageCopyLabel = computed(() =>
-  f95Url.value.trim() ? "Copy F95 thread link" : normalizeLcThreadUrl(lcUrl.value) ? "Copy LC thread link" : "Copy link");
+const primaryPage = computed(() => props.game ? gamePage(props.game) : undefined);
+const otherThreadPages = computed(() => {
+  if (!props.game) return [];
+  const game = props.game;
+  return [
+    game.f95_url ? gamePage(game, "f95") : undefined,
+    game.lc_url ? gamePage(game, "lc") : undefined,
+  ].filter((page): page is GamePage => page !== undefined && page.site !== primaryPage.value?.site);
+});
 const version = ref("");
 const developer = ref("");
 // F95 first-post details; aliases and links edit one per line (titles can hold commas).
@@ -461,9 +474,11 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
-      const msg = ignored
-        ? `Ignored ${source.displayName} from catalog.`
-        : `Restored ${source.displayName} from catalog.`;
+      const msg = source.origin === "own"
+        ? `LewdCorner turned ${ignored ? "off" : "on"} for this game.`
+        : ignored
+          ? `Ignored ${source.displayName} from catalog.`
+          : `Restored ${source.displayName} from catalog.`;
       notifyUndo(msg, () => undoSourceAction(gameId, previous));
     }
   } catch (error) {
@@ -906,9 +921,7 @@ const weightedRatingNote = computed(() => {
 
 const summaryItems = computed(() => [
   {
-    label:
-      ratingSourceLabel(rawGameSources.value) ||
-      (gameLcActive.value ? (props.game?.f95_url ? "Thread rating" : "LC rating") : "F95 Rating"),
+    label: props.game?.rating_site ? `${ratingSiteName(props.game.rating_site)} rating` : "Rating",
     value: pageRating.value || "Unavailable",
     subtext: weightedRatingNote.value,
     accent: pageRating.value ? "color: var(--rating-accent)" : "",
@@ -956,7 +969,8 @@ const formFields = (): Record<PendingField, unknown> => ({
     exe_path: exePath.value,
     f95_url: f95Url.value,
     lc_url: lcUrl.value,
-    lc_mode: lcMode.value,
+    // A typed link that was not added yet is a pending change too.
+    links: newSitePage.value.trim() ? [...siteLinks.value, newSitePage.value.trim()] : siteLinks.value,
     version: version.value,
     developer: developer.value,
     overview: overview.value,
@@ -1092,7 +1106,7 @@ const gameFormValues = (g: GameRecord): Record<string, unknown> => ({
   exe_path: g.exe_path || "",
   f95_url: g.f95_url || "",
   lc_url: g.lc_url || "",
-  lc_mode: g.lc_mode || "",
+  links: [...(g.links || [])],
   version: g.version || "",
   developer: g.developer || "",
   overview: g.overview || "",
@@ -1132,7 +1146,7 @@ const formSetters: Record<string, (value: unknown) => void> = {
   exe_path: (v) => { exePath.value = String(v); },
   f95_url: (v) => { f95Url.value = String(v); },
   lc_url: (v) => { lcUrl.value = String(v); },
-  lc_mode: (v) => { lcMode.value = v === "on" || v === "off" ? v : ""; },
+  links: (v) => { siteLinks.value = v as (StoreLink | string)[]; newSitePage.value = ""; },
   version: (v) => { version.value = String(v); },
   developer: (v) => { developer.value = String(v); },
   overview: (v) => { overview.value = String(v); },
@@ -1225,7 +1239,9 @@ watch(
         editingDefaultLabel.value = false;
         f95Url.value = g.f95_url || "";
         lcUrl.value = g.lc_url || "";
-        lcMode.value = g.lc_mode || "";
+        siteLinks.value = [...(g.links || [])];
+        newSitePage.value = "";
+        siteLinkError.value = "";
         version.value = g.version || "";
         developer.value = g.developer || "";
         overview.value = g.overview || "";
@@ -1347,6 +1363,7 @@ watch(
         htmlBuiltinDefault.value = value.html_builtin_player !== false;
         globalDisplayServer.value = normalizeDisplayServer(value.game_display_server);
         lcEnabled.value = !!value.lc_enabled;
+        catalogEnabled.value = !!value.catalog_enabled;
         lcPlus.value = !!value.lc_plus;
         performanceDefaults.value = { gamemode: !!value.gamemode_enabled, mangohud: !!value.mangohud_enabled, gamescope: !!value.gamescope_enabled };
       }).catch(console.error);
@@ -1744,7 +1761,7 @@ const statusMenuItems = computed<MenuButtonItem[]>(() => statuses.value.map(s =>
 })));
 
 const canDownloadUpdate = computed(() => !!props.game && downloadSites(props.game, {
-  lc_enabled: lcEnabled.value, lc_plus: lcPlus.value,
+  lc_plus: lcPlus.value,
 }).length > 0);
 const hasUnfinishedDownload = computed(() => !!downloadJob.value && isUnfinished(downloadJob.value));
 // "Get mod from thread" on the Mods tab: the build picker lists only mods and extras.
@@ -2194,6 +2211,8 @@ const save = async () => {
     return;
   }
   if (lcError.value) return;
+  // A typed site link that was not added with "Add link" is saved too.
+  addSitePage();
   if (gamescopeResolutionError.value || gamescopeArgsError.value) {
     notifyError(`Gamescope: ${gamescopeResolutionError.value || gamescopeArgsError.value}`);
     return;
@@ -2216,11 +2235,14 @@ const save = async () => {
   }
   saving.value = true;
   try {
+    siteLinkError.value = "";
     const res = await api.updateGame(gameId, {
       title: title.value.trim(),
       exe_path: exePath.value.trim(),
       f95_url: f95Url.value.trim(),
-      ...(showLc.value ? { lc_url: normalizeLcThreadUrl(lcUrl.value), lc_mode: lcMode.value } : {}),
+      ...(showLc.value ? { lc_url: normalizeLcThreadUrl(lcUrl.value) } : {}),
+      ...(JSON.stringify(siteLinks.value) !== JSON.stringify(props.game.links || [])
+        ? { links: siteLinks.value } : {}),
       version: version.value,
       developer: developer.value.trim(),
       overview: overview.value.trim(),
@@ -2271,7 +2293,11 @@ const save = async () => {
       latest_version: latestVersion.value,
     });
     if (res && res.success === false) {
-      notifyError("Failed to save game: " + (res.error || "Unknown error"));
+      if (res.error_code === "unknown_site" || res.error_code === "thread_conflict") {
+        siteLinkError.value = res.error || "Could not save this site page.";
+      } else {
+        notifyError("Failed to save game: " + (res.error || "Unknown error"));
+      }
     } else {
       const membershipChanged =
         JSON.stringify(previousCollections) !==
@@ -2392,7 +2418,7 @@ const launchTarget = (target: LaunchTarget) => {
 };
 
 const requestUpdateCheck = () => {
-  if (props.game && updateCheckUrl(props.game)) {
+  if (props.game && canCheckUpdates.value) {
     emit("check-updates", props.game.id);
   }
 };
@@ -2772,7 +2798,7 @@ const removeAttachment = async (name: string) => {
               <span v-if="version" class="identity-badge version-badge">{{ version }}</span>
               <span v-if="hasUpdate" class="identity-badge update-badge">
                 Update: {{ latestVersion }}
-                <span v-if="latestSiteLabel(game, lcEnabled)" style="color: var(--text-muted)">{{ latestSiteLabel(game, lcEnabled) }}</span>
+                <span v-if="latestSiteLabel(game)" style="color: var(--text-muted)">{{ latestSiteLabel(game) }}</span>
               </span>
               <span v-for="name in collectionMembership" :key="name" class="collection-chip collection-chip-active">{{ name }}</span>
               <div ref="collectionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'collections')">
@@ -2846,46 +2872,36 @@ const removeAttachment = async (name: string) => {
               </template>
               <button
                 v-if="primaryPage"
-                @click="openInBrowser(primaryPage)"
+                @click="openInBrowser(primaryPage.url)"
                 class="modal-toolbar-action ui-action-btn"
                 style="color: var(--text-primary)"
               >
                 <IconExternalLinkFilled class="ui-action-icon" />
-                {{ f95Url.trim() ? "Open F95 thread" : normalizeLcThreadUrl(lcUrl) ? "Open LC thread" : "Open in browser" }}
+                Open {{ primaryPage.label }}
               </button>
               <button
                 v-if="primaryPage"
                 type="button"
                 class="modal-toolbar-action ui-action-btn"
                 style="color: var(--text-primary)"
-                :title="primaryPageCopyLabel"
-                :aria-label="primaryPageCopyLabel"
-                @click="copyLink(primaryPage)"
+                :title="`Copy ${primaryPage.label} link`"
+                :aria-label="`Copy ${primaryPage.label} link`"
+                @click="copyLink(primaryPage.url)"
               >
                 <IconCopy class="ui-action-icon" aria-hidden="true" />
               </button>
+              <template v-for="page in otherThreadPages" :key="page.site">
+                <button type="button" @click="openInBrowser(page.url)" class="modal-toolbar-action ui-action-btn">
+                  <IconExternalLinkFilled class="ui-action-icon" />
+                  Open {{ page.label }}
+                </button>
+                <button type="button" class="modal-toolbar-action ui-action-btn"
+                  :title="`Copy ${page.label} link`" :aria-label="`Copy ${page.label} link`" @click="copyLink(page.url)">
+                  <IconCopy class="ui-action-icon" aria-hidden="true" />
+                </button>
+              </template>
               <button
-                v-if="f95Url.trim() && normalizeLcThreadUrl(lcUrl) && gameLcActive"
-                @click="openInBrowser(normalizeLcThreadUrl(lcUrl))"
-                class="modal-toolbar-action ui-action-btn"
-                style="color: var(--text-primary)"
-              >
-                <IconExternalLinkFilled class="ui-action-icon" />
-                Open LC thread
-              </button>
-              <button
-                v-if="f95Url.trim() && normalizeLcThreadUrl(lcUrl) && gameLcActive"
-                type="button"
-                class="modal-toolbar-action ui-action-btn"
-                style="color: var(--text-primary)"
-                title="Copy LC thread link"
-                aria-label="Copy LC thread link"
-                @click="copyLink(normalizeLcThreadUrl(lcUrl))"
-              >
-                <IconCopy class="ui-action-icon" aria-hidden="true" />
-              </button>
-              <button
-                v-if="updateCheckUrl(game)"
+                v-if="canCheckUpdates"
                 @click="requestUpdateCheck"
                 :disabled="updateCheckState.running"
                 class="modal-toolbar-action ui-action-btn"
@@ -2978,7 +2994,8 @@ const removeAttachment = async (name: string) => {
                   <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
                 </div>
                 <div class="source-row-actions">
-                  <span v-if="source.primary" class="source-primary-badge">Primary</span>
+                  <span v-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
+                  <span v-else-if="source.primary" class="source-primary-badge">Primary</span>
                   <button
                     v-else-if="source.canMakePrimary"
                     type="button"
@@ -2987,6 +3004,15 @@ const removeAttachment = async (name: string) => {
                     @click="makePrimarySource(source)"
                   >
                     Make primary
+                  </button>
+                  <button
+                    v-if="source.site === 'lc' && source.origin === 'own'"
+                    type="button"
+                    class="source-action-btn source-action-subtle"
+                    :disabled="sourcesBusy"
+                    @click="toggleIgnoreSource(source, !source.turnedOff)"
+                  >
+                    {{ source.turnedOff ? "Turn on" : "Turn off" }}
                   </button>
                   <button
                     v-if="source.canIgnore"
@@ -3994,15 +4020,29 @@ const removeAttachment = async (name: string) => {
                 />
                 <p v-if="lcError" id="detail-lc-error" class="text-xs mt-2" style="color: var(--danger-text)" role="alert">{{ lcError }}</p>
               </div>
-              <div>
-                <label for="detail-lc-mode" class="modal-label">LewdCorner mode</label>
-                <select id="detail-lc-mode" v-model="lcMode" class="modal-input w-full">
-                  <option value="">Default</option>
-                  <option value="on">On</option>
-                  <option value="off">Off</option>
-                </select>
-              </div>
             </template>
+
+            <div class="col-span-2">
+              <label for="detail-site-url" class="modal-label">Site links</label>
+              <ul v-if="siteLinks.length" class="space-y-2 mb-2">
+                <li v-for="(link, index) in siteLinks" :key="typeof link === 'string' ? link : link.url" class="flex items-center gap-2 min-w-0">
+                  <span class="min-w-0 truncate" :title="typeof link === 'string' ? link : link.url">
+                    {{ typeof link === "string" ? link : `${storeLabel(link.source)} · ${link.url}` }}
+                  </span>
+                  <button type="button" class="modal-btn !py-1 !text-xs"
+                    :aria-label="`Remove ${typeof link === 'string' ? link : storeLabel(link.source)} link`"
+                    @click="siteLinks.splice(index, 1); siteLinkError = ''">Remove</button>
+                </li>
+              </ul>
+              <div class="flex items-center gap-2">
+                <input id="detail-site-url" v-model="newSitePage" class="modal-input min-w-0 flex-1"
+                  type="url" placeholder="https://…" @keydown.enter.prevent="addSitePage"
+                  :aria-invalid="!!siteLinkError" :aria-describedby="siteLinkError ? 'detail-site-error' : undefined" />
+                <button type="button" class="modal-btn" :disabled="!newSitePage.trim()" @click="addSitePage">Add link</button>
+              </div>
+              <p v-if="siteLinkError" id="detail-site-error" class="text-xs mt-2" style="color: var(--danger-text)" role="alert">{{ siteLinkError }}</p>
+            </div>
+
 
             <div class="col-span-2">
               <div class="field-label-row">

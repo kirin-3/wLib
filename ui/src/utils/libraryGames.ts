@@ -2,6 +2,7 @@
 import type { GameRecord, LaunchTarget } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
+import { ratingSiteName } from "./gameSources.ts";
 import { automaticTags } from "./threadDetails.ts";
 import { hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
 
@@ -19,6 +20,7 @@ export const LIBRARY_SOURCES = [
   { key: "dlsite", label: "DLsite" },
   { key: "vndb", label: "VNDB" },
   { key: "ryuugames", label: "Ryuugames" },
+  { key: "none", label: "No site" },
 ] as const;
 
 export const gameSources = (game: Pick<GameRecord, "f95_url" | "lc_url" | "links">): Set<string> => {
@@ -26,7 +28,7 @@ export const gameSources = (game: Pick<GameRecord, "f95_url" | "lc_url" | "links
   if (game.f95_url?.trim()) sources.add("f95");
   if (game.lc_url?.trim()) sources.add("lc");
   for (const link of game.links || []) {
-    if (LIBRARY_SOURCES.some(({ key }) => key !== "f95" && key !== "lc" && key === link.source)) {
+    if (LIBRARY_SOURCES.some(({ key }) => key !== "f95" && key !== "lc" && key !== "none" && key === link.source)) {
       sources.add(link.source);
     }
   }
@@ -40,8 +42,9 @@ export const matchesSourceFilter = (
 ): boolean => {
   if (!selected.length && !excluded.length) return true;
   const sources = gameSources(game);
-  if (excluded.some((source) => sources.has(source))) return false;
-  return !selected.length || selected.some((source) => sources.has(source));
+  const matches = (source: string) => source === "none" ? sources.size === 0 : sources.has(source);
+  if (excluded.some(matches)) return false;
+  return !selected.length || selected.some(matches);
 };
 
 // Engine identity is the trimmed value. Keep in step with uniqueEngines in LibraryView.
@@ -365,7 +368,7 @@ export const matchesGameSearch = (game: GameRecord, query: string): boolean => {
 export const F95_RATING_PRIOR_MEAN = 3.2;
 export const F95_RATING_PRIOR_REVIEWS = 25;
 
-/** F95 review count: `rating_count`, else the "(N reviews)" part of the rating text; 0 when unknown. */
+/** Review count: `rating_count`, else the "(N reviews)" part of the rating text; 0 when unknown. */
 export const ratingReviewCount = (
   game: Pick<GameRecord, "rating" | "rating_count">,
 ): number => {
@@ -377,7 +380,7 @@ export const ratingReviewCount = (
   return Number.isFinite(fromText) && fromText > 0 ? fromText : 0;
 };
 
-/** Bayesian weighted F95 rating: (v * R + m * C) / (v + m), or null without a valid rating and positive count. */
+/** Bayesian weighted rating: (v * R + m * C) / (v + m), or null without a valid rating and positive count. */
 export const weightedRating = (
   game: Pick<GameRecord, "rating" | "rating_count">,
 ): number | null => {
@@ -393,7 +396,7 @@ export const weightedRating = (
   );
 };
 
-/** Hides games below the chosen minimum weighted F95 rating or with no weighted rating. */
+/** Hides games below the chosen minimum weighted rating or with no weighted rating. */
 export const matchesMinRatingFilter = (
   game: Pick<GameRecord, "rating" | "rating_count">,
   minRating: FilterMinRating,
@@ -530,8 +533,8 @@ export interface LibraryNoResults {
 export function formatUnratedExcludedNote(count: number): string {
   if (count <= 0) return "";
   return count === 1
-    ? "1 game has no F95 rating data and is not included."
-    : `${count} games have no F95 rating data and are not included.`;
+    ? "1 game has no rating data and is not included."
+    : `${count} games have no rating data and are not included.`;
 }
 
 const QUICK_FILTER_EMPTY: Record<Exclude<FilterCollection, "All">, { title: string; scoped: string; detail: string }> = {
@@ -626,15 +629,17 @@ export const formatPlaytime = (seconds: number | null | undefined): string => {
   return (seconds / 3600).toFixed(1) + " hrs";
 };
 
-/** One cover rating format: the raw F95 score, its adjusted score when known, and an accessible label. */
+/** One cover rating format: the raw score, its adjusted score when known, and an accessible label. */
 export interface CardRating {
   value: string;
   weighted: string | null;
+  site: string;
   label: string;
+  title: string;
 }
 
 export const formatCardRating = (
-  game: Pick<GameRecord, "rating" | "rating_count">,
+  game: Pick<GameRecord, "rating" | "rating_count" | "rating_site">,
 ): CardRating | null => {
   const text = String(game.rating || "");
   const match = text.match(/\d+(?:\.\d+)?/);
@@ -649,7 +654,9 @@ export const formatCardRating = (
   const adjustedNote = weighted !== null
     ? ` (adjusted ${weighted})`
     : " (no review count for rating filter)";
-  return { value, weighted, label: `F95 rating ${value} out of 5${reviews}${adjustedNote}` };
+  const site = ratingSiteName(game.rating_site);
+  const label = `${site ? `${site} rating` : "Rating"} ${value}`;
+  return { value, weighted, site: site || "Rating", label, title: `${label} out of 5${reviews}${adjustedNote}` };
 };
 
 /** The Library heading line, for example "25 games · 4 updates". */

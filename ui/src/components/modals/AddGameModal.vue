@@ -20,7 +20,7 @@ import { queryText, readQueryScreenshots, readStoreLinks, storeLabel } from "../
 import { applyCatalogEntry, versionToSave } from "../../utils/addGamePrefill";
 
 interface AddGamePayload {
-  links: StoreLink[];
+  links: (StoreLink | string)[];
   title: string;
   original_title: string;
   exe_path: string;
@@ -44,7 +44,7 @@ interface AddGamePayload {
 
 // saving: the parent is still adding (it fetches F95 metadata, which can take minutes).
 const isOpen = defineModel<boolean>({ required: true });
-const props = defineProps<{ saving?: boolean }>();
+const props = defineProps<{ saving?: boolean; siteLinkError?: string }>();
 const emit = defineEmits<{
   save: [payload: AddGamePayload];
 }>();
@@ -53,6 +53,8 @@ const route = useRoute();
 const router = useRouter();
 
 const links = ref<StoreLink[]>([]);
+const otherSitePages = ref("");
+const submittedSiteLinks = computed(() => otherSitePages.value.split(/\r?\n/).map(url => url.trim()).filter(Boolean));
 const title = ref("");
 const originalTitle = ref("");
 const exePath = ref("");
@@ -331,6 +333,7 @@ watch(
     rating.value = "";
     developer.value = "";
     engine.value = "";
+    otherSitePages.value = "";
     launchMode.value = "auto";
     commandLineArgs.value = "";
     guessed.value = { title: "", version: "", engine: "" };
@@ -399,8 +402,9 @@ const browseExe = async () => {
   }
 };
 
+const canWishlist = computed(() => !!links.value.length || !!submittedSiteLinks.value.length || !!normalizeLcThreadUrl(lcUrl.value));
 const canSave = computed(() => !!title.value.trim()
-  && (!!exePath.value.trim() || !!links.value.length || !!normalizeLcThreadUrl(lcUrl.value))
+  && (!!exePath.value.trim() || canWishlist.value)
   && !lcError.value && !findingPartner.value && !props.saving && !isSubmitting.value);
 
 const dismissedLc = computed(() => {
@@ -413,7 +417,7 @@ const save = () => {
   if (!canSave.value) return;
   isSubmitting.value = true;
   emit("save", {
-    links: links.value,
+    links: [...links.value, ...submittedSiteLinks.value],
     title: title.value.trim(),
     original_title: originalTitle.value.trim(),
     exe_path: exePath.value.trim(),
@@ -515,7 +519,7 @@ const save = () => {
             class="block text-sm font-medium mb-1.5"
             style="color: var(--text-secondary)"
           >
-            Path to executable <span v-if="!links.length" class="text-red-400 text-xs" aria-hidden="true">*</span>
+            Path to executable <span v-if="!canWishlist" class="text-red-400 text-xs" aria-hidden="true">*</span>
           </label>
           <div class="flex gap-2">
             <input
@@ -531,7 +535,7 @@ const save = () => {
           <PathStatus :path="exePath" kind="file" />
           <p class="text-xs mt-2" style="color: var(--text-muted)">
             The .exe or .sh file that launches the game.
-            <span v-if="links.length">Leave empty to add to your wishlist.</span>
+            <span v-if="canWishlist">Leave empty to add to your wishlist.</span>
             <template v-if="engine || version">
               Detected:
               <span style="color: var(--text-secondary)">{{
@@ -578,6 +582,13 @@ const save = () => {
           />
           <p v-if="lcError" id="add-game-lc-error" class="text-xs mt-2" style="color: var(--danger-text)" role="alert">{{ lcError }}</p>
         </div>
+          <div class="form-field">
+            <label for="add-game-site-page" class="modal-label">Other site page</label>
+            <textarea id="add-game-site-page" v-model="otherSitePages" class="modal-input w-full"
+              rows="2" placeholder="One URL per line" :aria-invalid="!!siteLinkError"
+              :aria-describedby="siteLinkError ? 'add-game-site-error' : undefined" />
+            <p v-if="siteLinkError" id="add-game-site-error" class="text-xs mt-2" style="color: var(--danger-text)" role="alert">{{ siteLinkError }}</p>
+          </div>
 
         <div v-if="links.length" class="space-y-2">
           <h3 class="text-sm font-medium" style="color: var(--text-secondary)">Store links</h3>

@@ -113,6 +113,8 @@ class SettingsMixin(ApiBase):
 
         folders, default_folder = get_library_folders()
         in_app_download_folder = download_roots.configured_folder()
+        from core.sources.registry import all_providers
+
         return {
             "proton_path": str(get_setting_fn("proton_path") or ""),
             "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
@@ -175,6 +177,14 @@ class SettingsMixin(ApiBase):
                 get_setting_fn("storage_recount_after_changes") == "true"
             ),
             "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
+            "providers": [
+                {
+                    "id": provider.id,
+                    "display_name": provider.display_name,
+                    "capabilities": sorted(provider.capabilities),
+                }
+                for provider in all_providers()
+            ],
             "source_tags_enabled": source_tags.setting_enabled(
                 get_setting_fn(source_tags.SETTING)
             ),
@@ -187,7 +197,7 @@ class SettingsMixin(ApiBase):
     def _lc_plus_settings(
         self, get_setting_fn: Callable[[str], object]
     ) -> dict[str, object]:
-        """ "Use LewdCorner", the LC Plus mode, and the effective and detected LC Plus state."""
+        """ "Find LewdCorner threads", the LC Plus mode, and the effective and detected LC Plus state."""
         mode = lewdcorner.plus_mode(get_setting_fn(lewdcorner.LC_PLUS_MODE))
         detected = str(get_setting_fn(lewdcorner.LC_PLUS_DETECTED) or "")
         return {
@@ -212,7 +222,7 @@ class SettingsMixin(ApiBase):
         skipped = detection["skipped"]
         if skipped and skipped != "running":
             errors = {
-                "lc_off": "Turn on Use LewdCorner first",
+                "lc_off": "Turn on Find LewdCorner threads first",
                 "mode": "LC Plus is not set to Auto",
                 "no_catalog": "The game catalog must be on to check LC Plus",
                 "no_candidates": "The game catalog has no LC Plus threads to check",

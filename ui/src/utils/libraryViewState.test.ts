@@ -828,3 +828,10 @@ test("activeCollectionKind persists and keeps manual and smart tabs apart", () =
     "manual",
   );
 });
+
+test("No site survives a saved filter preset round trip", () => {
+  const include = normalizeFilterPreset({ name: "Local games", filterSources: ["none"] });
+  const exclude = normalizeFilterPreset({ name: "Linked games", filterExcludedSources: ["none"] });
+  assert.deepEqual(normalizeFilterPreset(JSON.parse(JSON.stringify(include)))?.filterSources, ["none"]);
+  assert.deepEqual(normalizeFilterPreset(JSON.parse(JSON.stringify(exclude)))?.filterExcludedSources, ["none"]);
+});

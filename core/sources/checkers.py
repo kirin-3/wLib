@@ -49,14 +49,15 @@ class LcVersionChecker:
         catalog_enabled: bool = True,
         refresh_info: bool = False,
     ) -> list[dict[str, object]]:
-        _ = catalog_enabled
+        from core.sources.identity import uses_source
+
+        _ = (lc_enabled, catalog_enabled)
         if refresh_info:
             return []
         return [
             dict(game)
             for game in games
-            if isinstance(game.get("id"), int)
-            and lewdcorner.lc_active(game, lc_enabled)
+            if isinstance(game.get("id"), int) and uses_source(game, "lc")
         ]
 
     def run(
@@ -65,6 +66,8 @@ class LcVersionChecker:
         sink: CheckSink,
         options: CheckOptions,
     ) -> CheckRunResult:
+        from core.sources.identity import uses_source
+
         lc_results: dict[int, LcCheckResultLike] = {}
         if not selected:
             return CheckRunResult()
@@ -84,7 +87,7 @@ class LcVersionChecker:
             if options.game_ids is None
             and not options.refresh_info
             and isinstance(game.get("id"), int)
-            and lewdcorner.lc_active(game, options.lc_enabled)
+            and uses_source(game, "lc")
         }
 
         lc_urls = {
@@ -96,7 +99,7 @@ class LcVersionChecker:
         )
         feed_read = lewdcorner_updates.FeedRead({})
         feed_error: lewdcorner.LcUpdateError | None = None
-        if extension_bridge.is_available(site="lc"):
+        if not options.single and extension_bridge.is_available(site="lc"):
             try:
                 feed_read = lewdcorner_updates.read_feed(progress.is_cancelled)
             except lewdcorner.LcUpdateError as exc:
@@ -114,6 +117,7 @@ class LcVersionChecker:
                 lc_catalog.get(thread_id, {}),
                 feed_item=feed.get(thread_id),
                 feed_error=feed_error,
+                single=options.single,
             )
             lc_results[game_id] = result
             if game_id in lc_only:
@@ -131,6 +135,8 @@ class LcVersionChecker:
                     "error": str(result.error) if result.error else "",
                     "error_code": error_code,
                 }
+                if result.note:
+                    entry["note"] = str(result.note)
                 if (
                     result.version_checked or result.newly_finished or result.error
                 ) and not (
@@ -247,6 +253,7 @@ class F95VersionChecker:
             [extract_thread_id(url) for url in urls]
         )
         f95_checked = 0
+        page_reads: dict[int, object] = {}
         progress.set_current(games_with_url[0]["title"] if games_with_url else "")
 
         def check_callback(url: str, result: object) -> bool:
@@ -261,6 +268,13 @@ class F95VersionChecker:
             result_dict = _string_key_dict(result)
             if result_dict is None:
                 result_dict = {}
+
+            if (
+                options.single
+                and result_dict.get("success")
+                and actionable_remote_version(result_dict.get("version"))
+            ):
+                page_reads[game["id"]] = result_dict
 
             current: Mapping[str, object] = game
             winner = ""
@@ -325,7 +339,8 @@ class F95VersionChecker:
                     )
                 )
                 if (
-                    not callback_error
+                    not options.single
+                    and not callback_error
                     and not page_metadata
                     and wishlisted
                     and str(game.get("f95_latest_version") or "").strip()
@@ -367,7 +382,7 @@ class F95VersionChecker:
                 )
             ):
                 _ = self.pages.record_page_values(url, result_dict)
-            if any(
+            if options.single or any(
                 key in result_dict
                 for key in ("thread_completed", "screenshots", "store_links")
             ):
@@ -411,7 +426,11 @@ class F95VersionChecker:
                     pass  # A failed thread read keeps the current info.
                 info_previous.update(rating_previous.get(game["id"], {}))
 
-            if game["id"] in empty_f95_tag_ids and not progress.is_cancelled():
+            if (
+                not options.single
+                and game["id"] in empty_f95_tag_ids
+                and not progress.is_cancelled()
+            ):
                 tag_source = catalog_entry
                 if thread_metadata and thread_metadata.get("success"):
                     tag_source = thread_metadata
@@ -429,6 +448,8 @@ class F95VersionChecker:
                     callback_error = callback_error_code = callback_browser_fallback = (
                         ""
                     )
+                elif lc_result.note and options.single:
+                    note = str(lc_result.note)
                 elif lc_result.error and not (
                     options.automatic
                     and lc_result.error.code == "lc_extension_unavailable"
@@ -459,6 +480,13 @@ class F95VersionChecker:
             progress.finish_game(result_entry, next_title_by_url.get(url, ""))
             f95_checked += 1
             return True
+
+        if options.single:
+            for url in urls:
+                _ = check_callback(
+                    url, self.scraper.get_thread_version(url, include_metadata=True)
+                )
+            return CheckRunResult(game_results=page_reads)
 
         bulk_results = _string_key_dict(
             self.scraper.check_versions(urls, check_callback)
@@ -494,6 +522,9 @@ class RyuugamesVersionChecker:
         catalog_enabled: bool = True,
         refresh_info: bool = False,
     ) -> list[dict[str, object]]:
+        from core.sources.identity import uses_source
+
+        _ = lc_enabled
         if refresh_info or not catalog_enabled:
             return []
         selected: list[dict[str, object]] = []
@@ -501,9 +532,9 @@ class RyuugamesVersionChecker:
             game_id = game.get("id")
             if not isinstance(game_id, int):
                 continue
-            if lewdcorner.lc_active(game, lc_enabled):
+            if uses_source(game, "lc"):
                 continue
-            if str(game.get("f95_url") or "").strip():
+            if uses_source(game, "f95"):
                 continue
             ryuu_link = next(
                 (

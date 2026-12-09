@@ -126,9 +126,9 @@ def test_registry_version_checkers_order_matches_version_providers():
 def test_lc_checker_select():
     checker = LcVersionChecker()
     games = _sample_games()
-    # lc_enabled=False: only lc_mode='on' and LC-only games? Wait: lc_active rules apply.
+    # Discovery does not affect a game's own LC thread.
     off_ids = [g["id"] for g in checker.select(games, lc_enabled=False)]
-    assert off_ids == [2, 6]
+    assert off_ids == [2, 3, 6]
     on_ids = [g["id"] for g in checker.select(games, lc_enabled=True)]
     assert on_ids == [2, 3, 6]
     assert checker.select(games, lc_enabled=True, refresh_info=True) == []

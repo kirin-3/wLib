@@ -2678,6 +2678,7 @@ def test_lc_migration_and_identity():
     assert get_game(first)["lc_mode"] == "off"
     update_game(first, {"lc_url": ""})
     assert get_game(first)["lc_dismissed"] == "456"
+    assert get_game(first)["lc_mode"] == ""
     with pytest.raises(ValueError, match="not a LewdCorner thread"):
         update_game(first, {"lc_url": "https://lewdcorner.com/forums/"})
     with pytest.raises(ValueError, match="Invalid LewdCorner mode"):
@@ -2940,10 +2941,12 @@ def test_thread_states_reset_when_the_thread_they_came_from_changes():
     f95, lc = ThreadStates(False, True), ThreadStates(True, False)
     game = {
         "f95_url": "https://f95zone.to/threads/reset.13/",
+        "lc_url": "https://lewdcorner.com/threads/6/",
         "thread_onhold": None,
         "thread_abandoned": None,
     }
     assert site_thread_states(game, None, lc) is lc
+    assert site_thread_states({**game, "lc_mode": "off"}, None, lc) is None
     assert (
         site_thread_states(
             {**game, "thread_onhold": 0, "thread_abandoned": 1}, None, lc

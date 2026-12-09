@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """A full mocked update check writes the legacy columns as before.
 
-The fixture library is the v1.1.0 backup of `fixtures/`. The check uses
+The fixture library is the v1.1.0 backup of `fixtures/`, with additional
+games seeded by the probe. The check uses
 mocked F95, LewdCorner and Ryuugames answers, so it sends no request. The
 legacy version and status columns and the result list after the check must
 equal `expected/update-check.json`, which was recorded on `master` before the
@@ -74,6 +75,7 @@ def _run_check(
     database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
     database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
     _ = probe.import_file(str(FIXTURE), "backup")
+    _ = probe.seed(probe.UPDATE_CHECK_GAMES)
     status = probe.mocked_update_check(monkeypatch.setattr)
     assert status["outcome"] in ("completed", "failed")
     games = {
@@ -117,6 +119,10 @@ def test_legacy_columns_follow_state_rows(monkeypatch: pytest.MonkeyPatch) -> No
         for game in database.get_all_games():
             game_id = int(str(game["id"]))
             assert legacy_matches_rows(game_id, connection=conn) == {}, game["title"]
+            if game["title"] == "Compat LC Primary":
+                sources = database.get_game_source_states([game_id], connection=conn)
+                assert sources[game_id]["lc"]["dev_status"] == "abandoned"
+                assert not game["thread_abandoned"]
 
 
 # Games the reconcile and `legacy_from_rows()` must read back unchanged: an

@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from typing import cast, final
 
-from core import f95zone, game_lookup, lewdcorner
+from core import game_lookup
 from core.sources.base import (
     BuildSite,
     Capability,
@@ -22,6 +22,7 @@ from core.sources.base import (
     VersionChecker,
 )
 from core.store_links import link_from_id, parse_store_link
+from core.sources.identity import thread_identity, uses_source
 
 
 @final
@@ -40,15 +41,7 @@ class F95Provider:
     )
 
     def identify(self, url: str) -> SourceRef | None:
-        normalized = f95zone.normalize_thread_url(url)
-        if not normalized.startswith("https://f95zone.to/threads/"):
-            return None
-        thread_id = f95zone.extract_thread_id(normalized)
-        if not thread_id:
-            return None
-        return SourceRef(
-            site=self.id, external_id=thread_id, url=normalized, origin="own"
-        )
+        return thread_identity(self.id, url)
 
     def url_for_id(self, external_id: str) -> str:
         text = external_id.strip()
@@ -94,13 +87,7 @@ class LcProvider:
     )
 
     def identify(self, url: str) -> SourceRef | None:
-        thread_id = lewdcorner.extract_thread_id(url)
-        if not thread_id:
-            return None
-        normalized = lewdcorner.normalize_thread_url(url)
-        return SourceRef(
-            site=self.id, external_id=thread_id, url=normalized, origin="own"
-        )
+        return thread_identity(self.id, url)
 
     def url_for_id(self, external_id: str) -> str:
         text = external_id.strip()
@@ -125,7 +112,8 @@ class LcProvider:
         catalog_tier: str = "",
     ) -> DownloadOption | None:
         """An active LC thread, unless it is a Plus thread without LC Plus."""
-        if not lewdcorner.lc_active(game, lc_enabled):
+        _ = lc_enabled
+        if not uses_source(game, self.id):
             return None
         if not lc_plus and catalog_tier.casefold() == "premium":
             return None

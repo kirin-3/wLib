@@ -443,35 +443,19 @@ test("playtime and last-played formatting", () => {
   assert.notEqual(formatLastPlayed("2026-01-02T00:00:00Z"), "Never");
 });
 
-test("cover ratings include raw value, adjusted score when known, and accessible label", () => {
-  assert.deepEqual(formatCardRating({ rating: "4.5/5 (138 reviews)", rating_count: 138 }), {
+test("cover ratings include raw value, adjusted score and source label", () => {
+  assert.deepEqual(formatCardRating({ rating: "4.5/5 (138 reviews)", rating_count: 138, rating_site: "dlsite" }), {
     value: "4.5",
     weighted: "4.30",
-    label: "F95 rating 4.5 out of 5 from 138 reviews (adjusted 4.30)",
+    site: "DLsite",
+    label: "DLsite rating 4.5",
+    title: "DLsite rating 4.5 out of 5 from 138 reviews (adjusted 4.30)",
   });
-  // No rating_count: the review count comes from the rating text, for the badge and the filter alike.
-  assert.deepEqual(formatCardRating({ rating: "4.5/5 (138 reviews)" }), {
-    value: "4.5",
-    weighted: "4.30",
-    label: "F95 rating 4.5 out of 5 from 138 reviews (adjusted 4.30)",
-  });
-  assert.deepEqual(formatCardRating({ rating: "3.69" }), {
-    value: "3.7",
-    weighted: null,
-    label: "F95 rating 3.7 out of 5 (no review count for rating filter)",
-  });
-  assert.equal(formatCardRating({ rating: "3.0" })?.value, "3.0");
-  assert.equal(
-    formatCardRating({ rating: "5/5", rating_count: 1 })?.label,
-    "F95 rating 5.0 out of 5 from 1 review (adjusted 3.27)",
-  );
-  assert.equal(
-    formatCardRating({ rating: "4.0/5 (1,204 reviews)", rating_count: 1204 })?.label,
-    "F95 rating 4.0 out of 5 from 1204 reviews (adjusted 3.98)",
-  );
-  assert.equal(formatCardRating({ rating: "" }), null);
-  assert.equal(formatCardRating({ rating: "0" }), null);
-  assert.equal(formatCardRating({ rating: "7.5" }), null);
+  assert.equal(formatCardRating({ rating: "4.5/5 (138 reviews)", rating_site: "f95" })?.label, "F95 rating 4.5");
+  assert.equal(formatCardRating({ rating: "3.69" })?.label, "Rating 3.7");
+  assert.equal(formatCardRating({ rating: "5/5", rating_count: 1 })?.weighted, "3.27");
+  assert.equal(formatCardRating({ rating: "4.0/5 (1,204 reviews)" })?.weighted, "3.98");
+  for (const rating of ["", "0", "7.5"]) assert.equal(formatCardRating({ rating }), null);
 });
 
 test("library summary counts games and updates", () => {
@@ -841,9 +825,20 @@ test("no-results state names its cause", async () => {
   assert.equal(filtered.title, "No games match your filters");
   assert.equal(filtered.detail, "1 filter is on. Remove one above, or clear them all.");
   const unrated = describeLibraryNoResults({ ...base, otherFilterCount: 2, unratedExcludedCount: 7 });
-  assert.equal(unrated.detail, "2 filters are on. Remove one above, or clear them all. 7 games have no F95 rating data and are not included.");
+  assert.equal(unrated.detail, "2 filters are on. Remove one above, or clear them all. 7 games have no rating data and are not included.");
   const unratedSmart = describeLibraryNoResults({ ...base, collection: "Top Rated", collectionKind: "smart", collectionGameCount: 0, unratedExcludedCount: 1 });
-  assert.equal(unratedSmart.detail, "Edit its rules to widen the match, or view all games. 1 game has no F95 rating data and is not included.");
+  assert.equal(unratedSmart.detail, "Edit its rules to widen the match, or view all games. 1 game has no rating data and is not included.");
   assert.equal(describeLibraryNoResults(base).title, "No games to show");
   assert.equal(describeLibraryNoResults({ ...base, search: "a".repeat(80) }).title, `No games match “${"a".repeat(47)}…”`);
+});
+
+test("No site selects local games and excludes known provider identities", () => {
+  const local = {};
+  const steam = { links: [{ source: "steam", id: "10", url: "https://store.steampowered.com/app/10/" }] };
+  const f95 = { f95_url: "https://f95zone.to/threads/10/" };
+  assert.equal(matchesSourceFilter(local, ["none"]), true);
+  assert.equal(matchesSourceFilter(steam, ["none"]), true);
+  assert.equal(matchesSourceFilter(f95, ["none"]), false);
+  assert.equal(matchesSourceFilter(steam, [], ["none"]), false);
+  assert.equal(matchesSourceFilter(f95, [], ["none"]), true);
 });

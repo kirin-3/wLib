@@ -4,6 +4,7 @@
 
 import json
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -174,3 +175,43 @@ def test_reset_game_fields_and_undo(sources_env):
     assert undo["success"] is True
     assert database.get_game(game_id)["title"] == "My Custom Title"
     assert api.get_game_sources(game_id)["user_set"] == {"title": "F95 Title"}
+
+
+def test_own_lc_choice_and_undo_restore_explicit_mode(sources_env):
+    f95 = "https://f95zone.to/threads/100/"
+    lc = "https://lewdcorner.com/threads/200/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", f95, lc_url=lc)
+    assert game_id is not None
+    with closing(database.get_connection()) as conn, conn:
+        conn.execute("UPDATE games SET lc_mode = '' WHERE id = ?", (game_id,))
+    database.update_setting("lc_enabled", "0")
+    assert database.store_thread_update(game_id, "f95", f95, ("1.1", ""))
+    assert database.store_thread_update(game_id, "lc", lc, ("1.2", ""))
+    api = Api()
+    assert api.set_game_primary_source(game_id, "lc")["success"]
+
+    def lc_row():
+        info = api.get_game_sources(game_id)
+        return next(row for row in info["sources"] if row["site"] == "lc")
+
+    assert lc_row()["primary"] and not lc_row()["turned_off"]
+    off = api.set_game_source_ignored(game_id, "lc", "200", True)
+    assert off["success"] and off["changed"]
+    assert lc_row()["turned_off"] and not lc_row()["primary"]
+    assert lc_row()["url"] == lc
+    assert database.get_game(game_id)["lc_mode"] == "off"
+    assert database.get_game(game_id)["latest_version"] == "1.1"
+    assert database.get_game(game_id)["latest_site"] == "f95"
+    assert api.get_game_sources(game_id)["ignored_sources"] == []
+    assert off["previous"]["lc_mode"] == "on"
+
+    assert api.update_game(game_id, off["previous"])["success"]
+    assert database.get_game(game_id)["lc_mode"] == "on"
+    assert database.get_game(game_id)["latest_version"] == "1.2"
+    assert database.get_game(game_id)["latest_site"] == "lc"
+    assert lc_row()["primary"]
+    assert api.set_game_source_ignored(game_id, "lc", "200", True)["success"]
+    on = api.set_game_source_ignored(game_id, "lc", "200", False)
+    assert on["success"] and on["changed"]
+    assert on["previous"]["lc_mode"] == "off"
+    assert lc_row()["primary"]

@@ -18,6 +18,7 @@ Commands (each writes JSON to the path it gets):
 - ``check OUT`` runs a mocked full update check (this tree only).
 - ``fields OUT`` writes the exported game field names.
 - ``latest-sites VALUE... --out OUT`` writes how the tree reads each value.
+- ``lc-use OUT [--legacy]`` writes LC use for every game in the library.
 - ``sync FOLDER OUT`` runs one folder sync and writes its status.
 
 Only the standard library and the tree's own ``core`` package are imported,
@@ -42,6 +43,7 @@ sys.path.insert(0, os.getcwd())
 FIXED_TIME = "2026-01-02T03:04:05Z"
 LATER_TIME = "2026-02-03T04:05:06Z"
 UPDATE_NOW = "2026-03-01T12:00:00Z"
+LC_WRITER_TITLE = "Compat New LC Thread"
 
 SEED_GAMES: list[dict[str, Any]] = [
     {
@@ -207,6 +209,40 @@ SEED_GAMES: list[dict[str, Any]] = [
     },
 ]
 
+UPDATE_CHECK_GAMES: list[dict[str, Any]] = [
+    {
+        "key": "lc_legacy_default",
+        "title": "Compat LC Legacy Default",
+        "f95_url": "https://f95zone.to/threads/compat-lc-default.100007/",
+        "exe_path": "/games/lcdefault/game.sh",
+        "version": "1.0",
+        "columns": {
+            "lc_url": "https://lewdcorner.com/threads/200007/",
+            "lc_mode": "",
+        },
+    },
+    {
+        "key": "lc_primary",
+        "title": "Compat LC Primary",
+        "f95_url": "https://f95zone.to/threads/compat-lc-primary.100008/",
+        "exe_path": "/games/lcprimary/game.sh",
+        "version": "1.0",
+        "columns": {
+            "lc_url": "https://lewdcorner.com/threads/200008/",
+            "lc_mode": "on",
+            "primary_source": "lc",
+        },
+    },
+    {
+        "key": "ryuugames_local",
+        "title": "Compat Ryuugames Local",
+        "exe_path": "/games/ryuulocal/game.exe",
+        "version": "1.0",
+        "links": [{"source": "ryuugames", "url": "https://www.ryuugames.com/?p=4243"}],
+        "columns": {},
+    },
+]
+
 
 # F95 answers by thread id: a version, or an error payload.
 F95_ANSWERS: dict[str, dict[str, object]] = {
@@ -219,6 +255,8 @@ F95_ANSWERS: dict[str, dict[str, object]] = {
         "error": "Too many requests",
         "code": "rate_limited",
     },
+    "100007": {"success": True, "version": "1.1"},
+    "100008": {"success": True, "version": "1.1"},
 }
 F95_CATALOG: dict[str, dict[str, object]] = {
     "100001": {
@@ -235,6 +273,13 @@ F95_CATALOG: dict[str, dict[str, object]] = {
         "thread_abandoned": True,
         "thread_states_seen_at": "2026-02-21T00:00:00Z",
     },
+    "100008": {
+        "version": "1.1",
+        "ts": 1772366400,
+        "thread_onhold": False,
+        "thread_abandoned": False,
+        "thread_states_seen_at": "2026-02-20T00:00:00Z",
+    },
 }
 LC_FEED = [
     {
@@ -250,6 +295,20 @@ LC_FEED = [
         "version": "1.1",
         "timestamp": 1772366400,
         "badges": [],
+    },
+    {
+        "id": 200007,
+        "node_id": 6,
+        "version": "1.2",
+        "timestamp": 1772366400,
+        "badges": [],
+    },
+    {
+        "id": 200008,
+        "node_id": 6,
+        "version": "1.2",
+        "timestamp": 1772366400,
+        "badges": [{"name": "Abandoned"}],
     },
 ]
 
@@ -334,7 +393,7 @@ def mocked_update_check(setattr_: Any = setattr) -> dict[str, object]:
     database = _database()
     from core.api import Api
 
-    database.update_setting("lc_enabled", "true")
+    database.update_setting("lc_enabled", "0")
     database.update_setting("catalog_enabled", "1")
     api = Api()
     _mock_sources(setattr_, api)
@@ -403,7 +462,7 @@ def _add_links(database: Any, game_id: int, links: list[dict[str, str]]) -> None
         conn.commit()
 
 
-def seed() -> dict[str, int]:
+def seed(games: list[dict[str, Any]] | None = None) -> dict[str, int]:
     database = _init()
     with closing(database.get_connection()) as conn:
         # Memberships only show for collections in the registry.
@@ -413,7 +472,7 @@ def seed() -> dict[str, int]:
         )
         conn.commit()
     ids: dict[str, int] = {}
-    for game in SEED_GAMES:
+    for game in SEED_GAMES if games is None else games:
         game_id = database.add_game(
             game["title"],
             game["exe_path"],
@@ -439,6 +498,36 @@ def seed() -> dict[str, int]:
         if game.get("links"):
             _add_links(database, int(game_id), game["links"])
     return ids
+
+
+def seed_lc_writer() -> None:
+    database = _init()
+    game_id = database.add_game(
+        LC_WRITER_TITLE,
+        "",
+        "https://f95zone.to/threads/compat-new-lc.100009/",
+        "1.0",
+        lc_url="https://lewdcorner.com/threads/200009/",
+    )
+    if game_id is None:
+        raise RuntimeError("add_game refused the LC writer fixture")
+    database.update_setting("lc_enabled", "0")
+
+
+def lc_use(*, legacy: bool) -> dict[str, bool]:
+    from core import lewdcorner
+
+    data = dump()
+    enabled = lewdcorner.setting_enabled(data["settings"].get("lc_enabled"))
+    games = data["games"]
+    if legacy:
+        rule = getattr(
+            lewdcorner, "lc_active", lewdcorner.__dict__.get("legacy_lc_active")
+        )
+        return {game["title"]: rule(game, enabled) for game in games}
+    from core.sources.identity import uses_source
+
+    return {game["title"]: uses_source(game, "lc") for game in games}
 
 
 def export(backup_path: str, sync_path: str) -> None:
@@ -630,6 +719,8 @@ def main(argv: list[str]) -> int:
     commands = parser.add_subparsers(dest="command", required=True)
     seed_cmd = commands.add_parser("seed")
     seed_cmd.add_argument("--out", default="")
+    seed_cmd.add_argument("--update-check-games", action="store_true")
+    _ = commands.add_parser("seed-lc-writer")
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("backup")
     export_cmd.add_argument("sync")
@@ -653,15 +744,21 @@ def main(argv: list[str]) -> int:
     sites_cmd = commands.add_parser("latest-sites")
     sites_cmd.add_argument("values", nargs="*")
     sites_cmd.add_argument("--out", required=True)
+    lc_use_cmd = commands.add_parser("lc-use")
+    lc_use_cmd.add_argument("out")
+    lc_use_cmd.add_argument("--legacy", action="store_true")
     sync_cmd = commands.add_parser("sync")
     sync_cmd.add_argument("folder")
     sync_cmd.add_argument("out")
     args = parser.parse_args(argv)
 
     if args.command == "seed":
-        ids = seed()
+        games = [*SEED_GAMES, *UPDATE_CHECK_GAMES] if args.update_check_games else None
+        ids = seed(games)
         if args.out:
             _write(args.out, ids)
+    elif args.command == "seed-lc-writer":
+        seed_lc_writer()
     elif args.command == "export":
         export(args.backup, args.sync)
     elif args.command == "import":
@@ -681,6 +778,8 @@ def main(argv: list[str]) -> int:
         _write(args.out, fields())
     elif args.command == "latest-sites":
         _write(args.out, latest_sites(list(args.values)))
+    elif args.command == "lc-use":
+        _write(args.out, lc_use(legacy=args.legacy))
     elif args.command == "sync":
         _write(args.out, folder_sync(args.folder))
     return 0

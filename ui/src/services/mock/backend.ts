@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { defaultDownloadSite, downloadSites, lcActive, normalizeLcThreadUrl, updateCheckUrl } from "../../utils/lewdcorner.ts";
+import { parseMockSiteLinks } from "./siteLinks";
+import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
+import { hasVersionSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion } from "../../utils/libraryGames";
@@ -525,19 +527,21 @@ export class MockBackend {
       }
       case "add_game": {
         const games = readMockGames();
-        const links = Array.isArray(args[16]) ? args[16] as StoreLink[] : [];
-        const lcUrl = normalizeLcThreadUrl(args[17]);
-        if (args[17] && !lcUrl) return { success: false, error: "The URL is not a LewdCorner thread" };
+        const lcInput = normalizeLcThreadUrl(args[17]);
+        if (args[17] && !lcInput) return { success: false, error: "The URL is not a LewdCorner thread" };
+        const pages = parseMockSiteLinks(args[16], String(args[2] || ""), lcInput);
+        if (!pages.success) return pages;
+        const { links, f95Url, lcUrl } = pages;
         if (lcUrl && games.some(game => normalizeLcThreadUrl(game.lc_url) === lcUrl)) {
           return { success: false, error_code: "duplicate_url", error: "LewdCorner thread is already in your library" };
         }
-        const matches = games.filter((game) => (game.f95_url && game.f95_url === args[2]) ||
+        const matches = games.filter((game) => (game.f95_url && game.f95_url === f95Url) ||
           (game.links || []).some((stored) => !["other", "patreon", "subscribestar", "gumroad"].includes(stored.source) &&
             links.some((link) => link.source === stored.source && link.id === stored.id)));
         if (matches.length) {
           const game = matches[0]!;
-          if (matches.length === 1 && args[2] && !game.f95_url) {
-            game.f95_url = String(args[2]);
+          if (matches.length === 1 && f95Url && !game.f95_url) {
+            game.f95_url = f95Url;
             if (lcUrl && !game.lc_url) game.lc_url = lcUrl;
             game.links = [...(game.links || []), ...links.filter((link) => !(game.links || []).some((stored) => stored.source === link.source && stored.id === link.id))];
             localStorage.setItem("wlib-mock-games", JSON.stringify(games));
@@ -548,8 +552,8 @@ export class MockBackend {
         const id = games.reduce((max, game) => Math.max(max, game.id), 0) + 1;
         const originalTitle = String(args[25] || "").trim();
         const game: GameRecord = { id, title: String(args[0]), exe_path: String(args[1]),
-          f95_url: String(args[2] || ""), lc_url: lcUrl,
-          lc_mode: args[18] === "on" || args[18] === "off" ? args[18] : "",
+          f95_url: f95Url, lc_url: lcUrl,
+          lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
           cover_image_path: String(args[4] || ""), tags: String(args[5] || ""),
           rating: String(args[6] || ""), rating_count: null, developer: String(args[7] || ""),
@@ -584,7 +588,17 @@ export class MockBackend {
       }
       case "update_game": {
         const games = readMockGames();
-        const fields = isRecord(args[1]) ? args[1] : {};
+        const fields = isRecord(args[1]) ? { ...args[1] } : {};
+        const current = games.find(game => game.id === Number(args[0]));
+        if (current && Array.isArray(fields.links)) {
+          const pages = parseMockSiteLinks(fields.links,
+            String(fields.f95_url ?? current.f95_url ?? ""),
+            String(fields.lc_url ?? current.lc_url ?? ""));
+          if (!pages.success) return pages;
+          fields.links = pages.links;
+          if (pages.f95Url !== (current.f95_url || "")) fields.f95_url = pages.f95Url;
+          if (pages.lcUrl !== (current.lc_url || "")) fields.lc_url = pages.lcUrl;
+        }
         if ("lc_url" in fields) {
           const url = normalizeLcThreadUrl(fields.lc_url);
           if (fields.lc_url && !url) return { success: false, error: "The URL is not a LewdCorner thread" };
@@ -599,6 +613,7 @@ export class MockBackend {
           const merged: Record<string, unknown> = { ...game, ...fields };
           if ("rating" in fields && !("rating_count" in fields)) {
             merged.rating_count = null;
+            merged.rating_site = "";
           }
           if (typeof fields.aliases === "string") {
             // Mirrors the backend: plain alias text holds one title per line.
@@ -872,7 +887,7 @@ export class MockBackend {
             lc_plus_detected_at: current.lc_plus_detected_at, lc_plus_check: current.lc_plus_check,
           };
         };
-        if (!settings.lc_enabled) return { success: false, code: "lc_off", error: "Turn on Use LewdCorner first", ...status() };
+        if (!settings.lc_enabled) return { success: false, code: "lc_off", error: "Turn on Find LewdCorner threads first", ...status() };
         if (settings.lc_plus_mode !== "auto") return { success: false, code: "mode", error: "LC Plus is not set to Auto", ...status() };
         if (settings.lc_plus_check === "no_catalog") return { success: false, code: "no_catalog", error: "The game catalog must be on to check LC Plus", ...status() };
         if (settings.lc_plus_check === "no_extension") return { success: false, code: "no_extension", error: "Open a browser with the wLib extension and its LewdCorner switch on", ...status() };
@@ -1437,7 +1452,7 @@ export class MockBackend {
         if (method === "check_all_updates") {
           const refreshInfo = args[1] === true;
           const total = readMockGames().filter((game) =>
-            (refreshInfo ? game.f95_url : updateCheckUrl(game)) &&
+            (refreshInfo ? game.f95_url : hasVersionSource(game, !!readMockSettings().catalog_enabled)) &&
             (!Array.isArray(args[0]) || args[0].includes(game.id)),
           ).length;
           // A full check (no id list) runs too, so the Updates page can show
@@ -1509,7 +1524,7 @@ export class MockBackend {
                   { error: "Login is required to access this thread. The wLib browser extension is not connected; keep the browser where it is installed open and try again.", error_code: "login_required", browser_fallback: "unavailable" },
                   { error: "[Errno -3] Temporary failure in name resolution", error_code: "scraper_error" },
                 ];
-                results = readMockGames().filter((game) => updateCheckUrl(game)).map((game, index) => ({
+                results = readMockGames().filter((game) => hasVersionSource(game, !!readMockSettings().catalog_enabled)).map((game, index) => ({
                   id: game.id, title: game.title, current_version: game.version || "", latest_version: index < failures.length ? "" : game.latest_version || game.version || "",
                   has_update: index >= failures.length && hasAvailableUpdate(game), error: "", error_code: "",
                   ...(failures[index] ?? {}),
@@ -1910,9 +1925,14 @@ export class MockBackend {
           { name: "GE-Proton (Steam)", path: "/home/user/.local/share/Steam/compatibilitytools.d/GE-Proton/proton" },
           { name: "wine-ge (Lutris)", path: "/home/user/.local/share/lutris/runners/wine/wine-ge/bin/wine" },
         ] : [] };
-      case "check_for_updates": {
-        const url = String(args[0] || "").trim();
-        if (!url) return { success: false, mock: true, error: "A valid thread URL is required" };
+      case "check_game_for_updates": {
+        const games = readMockGames();
+        const game = games.find((entry) => entry.id === Number(args[0]));
+        if (!game) return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
+        if (!hasVersionSource(game, !!readMockSettings().catalog_enabled)) {
+          return { success: false, mock: true, error: "This game has no update source", error_code: "no_version_source" };
+        }
+        const url = game.f95_url || "";
         // Mock scraper fallback failures (mirrors _build_scraper_error_payload).
         if (url.includes("mock-blocked-unavailable")) {
           return {
@@ -1941,21 +1961,6 @@ export class MockBackend {
             browser_fallback: "logged_out" as const,
           };
         }
-        const games = readMockGames();
-        const lcUrl = normalizeLcThreadUrl(url);
-        const game = games.find((entry) => lcUrl ? normalizeLcThreadUrl(entry.lc_url) === lcUrl : entry.f95_url === url);
-        if (lcUrl && !game) {
-          return { success: false, mock: true, error: "LewdCorner thread is not in the library" };
-        }
-        // The backend scrapes the thread for every URL it is given; with no
-        // matching game the installed version is unknown, which counts as an
-        // update. The mock cannot scrape, so it reports a placeholder version.
-        if (!game) {
-          return { success: true, mock: true, version: "1.0", has_update: true, newly_finished: false, metadata_updated: 0 };
-        }
-        if (!updateCheckUrl(game)) {
-          return { success: false, mock: true, error: "LewdCorner update checks are off for this game" };
-        }
         const completedIds = JSON.parse(localStorage.getItem("wlib-mock-completed-threads") || "[]") as unknown;
         const completed = Array.isArray(completedIds) && completedIds.includes(game.id);
         const newlyFinished = completed && !game.thread_completed && !game.exe_path.trim();
@@ -1971,12 +1976,12 @@ export class MockBackend {
             entry.id === game.id ? { ...entry, thread_completed: completed, thread_abandoned: abandonedState, screenshots: needsScreenshots ? [...MOCK_SCREENSHOT_SET_B] : entry.screenshots } : entry,
           )));
         }
-        const activeLc = lcActive(game, readMockSettings().lc_enabled);
+        const activeLc = sourceInUse(game, "lc");
         const version = String(
           game.latest_version || (activeLc ? game.lc_latest_version : game.f95_latest_version) || game.version || "",
         ).trim();
         if (!isActionableVersion(version)) {
-          // check_for_updates treats an empty or placeholder scraped version as
+          // The version checker treats an empty or placeholder scraped version as
           // an extraction failure; the mock has nothing better to report.
           return {
             success: false,
@@ -1989,7 +1994,7 @@ export class MockBackend {
           success: true,
           mock: true,
           version,
-          latest_site: activeLc ? game.latest_site || (game.f95_url ? "f95" : "lc") : "f95",
+          latest_site: activeLc ? game.latest_site || (game.f95_url ? "f95" : "lc") : game.f95_url ? "f95" : "ryuugames",
           has_update: hasAvailableUpdate({ ...game, latest_version: version }),
           skipped: isUpdateSkipped({ ...game, latest_version: version }),
           archived: normalizePlayStatus(game.play_status) === "Archived",

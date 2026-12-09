@@ -1495,6 +1495,7 @@ export interface GameRecord {
   cover_animated?: boolean;
   cover_image?: string;
   tags?: string | string[];
+  rating_site?: string;
   rating?: string;
   // Positive F95 review count, or null when unknown.
   rating_count?: number | null;
@@ -1973,6 +1974,12 @@ export interface GameToolResult extends ApiBasicResponse {
   use_extracted?: boolean;
 }
 
+export interface SourceProvider {
+  id: string;
+  display_name: string;
+  capabilities: string[];
+}
+
 export interface SettingsResponse extends GamescopeSettings {
   game_display_server: DisplayServer;
   gamemode_enabled: boolean;
@@ -2027,6 +2034,7 @@ export interface SettingsResponse extends GamescopeSettings {
   download_detection_enabled: boolean;
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
+  providers: SourceProvider[];
   catalog_enabled: boolean;
   /** "Add tags from LC, DLsite and VNDB" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
@@ -2248,6 +2256,7 @@ export interface GameSource {
   origin: "own" | "group";
   primary: boolean;
   ignored: boolean;
+  turned_off?: boolean;
   rating: string;
   rating_count: number | null;
 }
@@ -2572,7 +2581,7 @@ class ApiService {
     proton_version = "",
     launch_mode: LaunchMode = "auto",
     command_line_args = "",
-    links: StoreLink[] = [],
+    links: (StoreLink | string)[] = [],
     lc_url = "",
     lc_mode: GameRecord["lc_mode"] = "",
     lc_dismissed = "",
@@ -2717,8 +2726,8 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("open_in_browser", url);
   }
 
-  async checkForUpdates(url: string): Promise<UpdateCheckResponse> {
-    return this.invokeLibraryChange<UpdateCheckResponse>("check_for_updates", url);
+  async checkGameForUpdates(id: number): Promise<UpdateCheckResponse> {
+    return this.invokeLibraryChange<UpdateCheckResponse>("check_game_for_updates", id);
   }
 
   async checkAllUpdates(gameIds?: number[], options?: { refreshInfo?: boolean }): Promise<BulkUpdateStartResponse> {

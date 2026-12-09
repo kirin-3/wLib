@@ -45,8 +45,8 @@ def test_non_thread(url):
 )
 def test_active(mode, enabled, f95, expected):
     game = {"lc_url": URL, "lc_mode": mode, "f95_url": f95}
-    assert lewdcorner.lc_active(game, enabled) is expected
-    assert not lewdcorner.lc_active({**game, "lc_url": ""}, enabled)
+    assert lewdcorner.legacy_lc_active(game, enabled) is expected
+    assert not lewdcorner.legacy_lc_active({**game, "lc_url": ""}, enabled)
 
 
 def test_prefixes():
@@ -443,7 +443,7 @@ def test_page_title_drops_trailing_bracket_groups(heading, title):
     assert lewdcorner.page_title(heading) == title
 
 
-def test_changing_use_lewdcorner_recomputes_the_winning_version():
+def test_changing_discovery_keeps_the_winning_version():
     from core import database
 
     database.init_db()
@@ -461,17 +461,30 @@ def test_changing_use_lewdcorner_recomputes_the_winning_version():
     )
 
     database.update_setting("lc_enabled", "0")
-    assert database.refresh_latest_versions() == 1
-    stored = database.get_game(game_id)
-    assert (stored["latest_version"], stored["latest_site"]) == ("0.5", "f95")
-    assert stored["lc_latest_version"] == "0.6"
-    assert database.get_game(lc_only)["latest_version"] == "2"
     assert database.refresh_latest_versions() == 0
-
-    database.update_setting("lc_enabled", "1")
-    assert database.refresh_latest_versions() == 1
     stored = database.get_game(game_id)
     assert (stored["latest_version"], stored["latest_site"]) == ("0.6", "lc")
+    assert database.get_game(lc_only)["latest_version"] == "2"
+
+
+def test_init_keeps_imported_lc_default_and_sync_time():
+    from contextlib import closing
+
+    from core import database
+
+    database.init_db()
+    game_id = database.add_game(
+        "Legacy game", "", "https://f95zone.to/threads/123/", lc_url=URL
+    )
+    assert database.get_game(game_id)["lc_mode"] == "on"
+    with closing(database.get_connection()) as conn, conn:
+        conn.execute("UPDATE games SET lc_mode = '' WHERE id = ?", (game_id,))
+    database.update_setting("sync_local_modified_at", "2026-01-01T00:00:00Z")
+
+    database.init_db()
+
+    assert database.get_game(game_id)["lc_mode"] == ""
+    assert database.get_setting("sync_local_modified_at") == "2026-01-01T00:00:00Z"
 
 
 @pytest.mark.parametrize(
@@ -665,3 +678,23 @@ def test_a_feed_page_of_unreadable_items_fails():
     assert lewdcorner.parse_feed_page(body([])).items == {}
     other_forum = {"id": 1, "title": "x", "node_id": 215, "timestamp": 5}
     assert lewdcorner.parse_feed_page(body([other_forum])).items == {}
+
+
+def test_an_explicit_lc_choice_is_stored_in_the_form_older_wlib_reads():
+    from core import database
+
+    database.init_db()
+    f95 = "https://f95zone.to/threads/123/"
+    game_id = database.add_game("Game", "", f95, lc_url=URL)
+    assert database.get_game(game_id)["lc_mode"] == "on"
+    database.update_game(game_id, {"lc_mode": "off"})
+    # An older UI that sends Default writes "on": "" with an F95 thread would
+    # make wLib 1.1.0 ignore the thread while its switch is off.
+    database.update_game(game_id, {"lc_mode": ""})
+    assert database.get_game(game_id)["lc_mode"] == "on"
+    database.update_game(game_id, {"lc_url": URL, "lc_mode": ""})
+    assert database.get_game(game_id)["lc_mode"] == "on"
+    assert lewdcorner.legacy_lc_active(database.get_game(game_id), False)
+    local = database.add_game("Local", "")
+    database.update_game(local, {"lc_mode": "on"})
+    assert database.get_game(local)["lc_mode"] == ""

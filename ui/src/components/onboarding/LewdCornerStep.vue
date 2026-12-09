@@ -15,7 +15,6 @@ const saving = ref(false);
 const highlights = [
   "Shows LewdCorner thread fields when adding or editing games",
   "Fills in matching LewdCorner threads for games that are on both F95Zone and LewdCorner",
-  "Checks LewdCorner alongside F95Zone for new versions and downloads",
 ];
 
 const onToggle = async (event: Event) => {
@@ -41,14 +40,14 @@ const onToggle = async (event: Event) => {
   <StepShell
     :icon="IconWorld"
     title="LewdCorner"
-    lead="Turn this on if you also follow or download games from LewdCorner."
+    lead="Find matching LewdCorner threads for games in your library."
   >
     <section class="step-card">
       <SettingRow
-        label="Use LewdCorner"
+        label="Find LewdCorner threads"
         control-id="onboarding-lc-enabled"
         help-id="onboarding-lc-help"
-        help="Show LewdCorner thread fields and fill in LewdCorner threads for your games from the catalog. If you have LC Plus, the paid LewdCorner tier, you can set it up later in Settings → Sources."
+        help="Find LewdCorner threads for your games in the catalog and show the LewdCorner thread field. Games that already have an LC thread use it either way. If you have LC Plus, the paid LewdCorner tier, you can set it up later in Settings → Sources."
         layout="inline"
         :save-state="saveStatus.state.value"
         :save-error="saveStatus.error.value"

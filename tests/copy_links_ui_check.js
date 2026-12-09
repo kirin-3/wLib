@@ -42,11 +42,11 @@ async page => {
     check(await menu.count() === 0, 'Library menu closes after copy');
     menu = await menuFor('Store fixture');
     const storeItems = await menu.locator(':scope > button').allInnerTexts();
-    check(storeItems[storeItems.indexOf('Open store page') + 1] === 'Copy store page link', `Library store items: ${storeItems}`);
+    check(storeItems[storeItems.indexOf('Open DLsite page') + 1] === 'Copy DLsite page link', `Library store items: ${storeItems}`);
     await page.keyboard.press('Escape');
     menu = await menuFor('Bare fixture');
     const bareItems = await menu.locator(':scope > button').allInnerTexts();
-    check(!bareItems.some(item => /^(Open|Copy) (F95|LC|store)/.test(item)), `Library bare items: ${bareItems}`);
+    check(!bareItems.some(item => /^(Open|Copy) (F95|LC|DLsite|VNDB|Ryuugames|store)/.test(item)), `Library bare items: ${bareItems}`);
     await page.keyboard.press('Escape');
 
     // Clipboard failure.
@@ -82,15 +82,15 @@ async page => {
     await moreFor('F95 fixture').click();
     let updateMenu = page.getByRole('menu').last();
     const updateItems = await updateMenu.getByRole('menuitem').allInnerTexts();
-    const threadAt = updateItems.findIndex(item => item.includes('Open F95Zone thread'));
-    check(threadAt >= 0 && updateItems[threadAt + 1]?.includes('Copy F95Zone thread link'), `Updates items: ${updateItems}`);
+    const threadAt = updateItems.findIndex(item => item.includes('Open F95 thread'));
+    check(threadAt >= 0 && updateItems[threadAt + 1]?.includes('Copy F95 thread link'), `Updates items: ${updateItems}`);
     await resetCopied();
-    await updateMenu.getByRole('menuitem', { name: 'Copy F95Zone thread link' }).click();
+    await updateMenu.getByRole('menuitem', { name: 'Copy F95 thread link' }).click();
     await page.waitForFunction(() => window.__copied.length === 1);
     check((await copied())[0] === 'https://f95zone.to/threads/223393/', 'Updates copy URL');
     await moreFor('Bare fixture').click();
     updateMenu = page.getByRole('menu').last();
-    check(!(await updateMenu.getByRole('menuitem').allInnerTexts()).some(item => item.includes('F95Zone thread')), 'Updates bare game has no thread items');
+    check(!(await updateMenu.getByRole('menuitem').allInnerTexts()).some(item => item.includes('F95 thread')), 'Updates bare game has no thread items');
     await page.keyboard.press('Escape');
 
     // Discover preview "Found on".

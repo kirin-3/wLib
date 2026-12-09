@@ -135,14 +135,9 @@ test("browser mock payloads keep the desktop contract for every bridge method", 
     const systemDeps = await api.getSystemDepsCommand();
     assert.equal(systemDeps.code, "unsupported_platform");
 
-    // check_for_updates only fails on a blank URL: an unknown thread URL
-    // reports an update like the backend does (unknown installed version).
-    assert.equal((await api.checkForUpdates("")).success, false);
-    const unknownThread = await api.checkForUpdates("https://f95zone.to/threads/unknown.1/");
-    assert.equal(unknownThread.success, true);
-    assert.equal(unknownThread.has_update, true);
-    assert.ok(unknownThread.version);
-    assert.equal(unknownThread.metadata_updated, 0);
+    const missingGame = await api.checkGameForUpdates(999999);
+    assert.equal(missingGame.success, false);
+    assert.equal(missingGame.error_code, "game_not_found");
 
     // A sync run reports the state SyncManager.start_run() answers with.
     localStorage.setItem("wlib-mock-sync", JSON.stringify({ state: "idle", location: "folder" }));
@@ -692,8 +687,8 @@ test("browser mock update checks reject non-actionable versions", async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
-    for (const url of [emptyUrl, unknownUrl]) {
-      const result = await api.checkForUpdates(url);
+    for (const id of [1, 2]) {
+      const result = await api.checkGameForUpdates(id);
       // check_for_updates reports an extraction failure, never a successful
       // check with a blank/placeholder version (scraper-failure-reporting).
       assert.equal(result.success, false);
@@ -728,7 +723,7 @@ test("browser mock checks an LC-only game", async () => {
   const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
-    const result = await api.checkForUpdates(url);
+    const result = await api.checkGameForUpdates(1);
     assert.equal(result.success, true);
     assert.equal(result.version, "0.6");
     assert.equal(result.latest_site, "lc");

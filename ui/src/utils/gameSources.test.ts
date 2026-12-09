@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import type { GameSource, StoreLink } from "../services/api";
 import {
@@ -7,6 +8,10 @@ import {
   buildSourceRows,
   formatSourcePreview,
   hasSourcesSection,
+  hasVersionSource,
+  sourceInUse,
+  updateCheckDescription,
+  PROVIDER_ORDER,
   otherStoreLinks,
   ratingSourceLabel,
   resetTooltip,
@@ -164,4 +169,33 @@ test("names the source of the shown rating", () => {
   );
   assert.equal(ratingSourceLabel([dlsite]), "");
   assert.equal(ratingSourceLabel([{ ...lc, ignored: true }]), "");
+});
+
+const sourceCases = JSON.parse(readFileSync(
+  new URL("../../../tests/fixtures/source_in_use_cases.json", import.meta.url),
+  "utf8",
+));
+
+for (const item of sourceCases) {
+  test(`source rule: ${item.name}`, () => {
+    assert.deepEqual(PROVIDER_ORDER.filter((site) => sourceInUse(item.game, site)), item.sources);
+    assert.equal(hasVersionSource(item.game, item.catalog_enabled), item.has_version_source);
+  });
+}
+
+test("the update description names only version providers selected for a library game", () => {
+  const providers = [
+    { id: "f95", display_name: "F95Zone", capabilities: ["version"] },
+    { id: "lc", display_name: "LewdCorner", capabilities: ["version"] },
+    { id: "ryuugames", display_name: "Ryuugames", capabilities: ["version"] },
+  ];
+  const link = { source: "ryuugames", id: "1", url: "https://www.ryuugames.com/?p=1" };
+  const games = [
+    { f95_url: "https://f95zone.to/threads/1/", links: [link] },
+    { lc_url: "https://lewdcorner.com/threads/2/" },
+  ];
+  assert.equal(updateCheckDescription(games, providers, true), "Check F95Zone and LewdCorner for new game versions.");
+  const withRyuu = [...games, { links: [link] }];
+  assert.equal(updateCheckDescription(withRyuu, providers, true), "Check F95Zone, LewdCorner, and Ryuugames for new game versions.");
+  assert.equal(updateCheckDescription(withRyuu, providers, false), "Check F95Zone and LewdCorner for new game versions.");
 });

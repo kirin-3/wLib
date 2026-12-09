@@ -247,9 +247,9 @@ class SyncMixin(ApiBase):
         ]
         if game_ids:
             self.source_resolver.enqueue(game_ids)
-        ids_with_url = self._game_ids_with_url(game_ids) if game_ids else []
-        if ids_with_url:
-            check_result = self.check_all_updates(ids_with_url, skip_archived=True)
+        checkable_ids = self._game_ids_with_version_source(game_ids) if game_ids else []
+        if checkable_ids:
+            check_result = self.check_all_updates(checkable_ids, skip_archived=True)
             if check_result.get("success"):
                 payload["metadata_check"] = "started"
             else:
@@ -313,11 +313,9 @@ class SyncMixin(ApiBase):
             "metadata_check": metadata_check,
         }
 
-    def _game_ids_with_url(self, game_ids: Sequence[int]) -> list[int]:
-        from core import lewdcorner
-        from core.database import get_all_games, get_setting
-
-        lc_enabled = lewdcorner.setting_enabled(get_setting("lc_enabled"))
+    def _game_ids_with_version_source(self, game_ids: Sequence[int]) -> list[int]:
+        from core.database import get_all_games
+        from core.sources.identity import has_version_source
 
         wanted: set[int] = set()
         for raw_id in game_ids:
@@ -325,20 +323,17 @@ class SyncMixin(ApiBase):
                 wanted.add(int(str(raw_id)))
             except (TypeError, ValueError):
                 continue
-        ids_with_url: list[int] = []
+        checkable_ids: list[int] = []
+        catalog_enabled = self._catalog_enabled()
         for game in get_all_games():
             game_id = game.get("id")
-            url = game.get("f95_url")
             if (
                 isinstance(game_id, int)
                 and game_id in wanted
-                and (
-                    (isinstance(url, str) and url.strip())
-                    or lewdcorner.lc_active(game, lc_enabled)
-                )
+                and has_version_source(game, catalog_enabled=catalog_enabled)
             ):
-                ids_with_url.append(game_id)
-        return ids_with_url
+                checkable_ids.append(game_id)
+        return checkable_ids
 
     def browse_external_library_file(self, source: str, start_path: str = "") -> str:
         from core.external_import import (

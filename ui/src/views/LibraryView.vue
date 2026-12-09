@@ -206,8 +206,9 @@ interface ModalUpdateState extends UpdateNotice {
   running: boolean;
 }
 
-import { downloadSites, normalizeLcThreadUrl, updateCheckUrl } from "../utils/lewdcorner";
-import { extensionGameId, readStoreLinks, gamePageUrl } from "../utils/storeLinks";
+import { downloadSites, normalizeLcThreadUrl } from "../utils/lewdcorner";
+import { hasVersionSource } from "../utils/gameSources";
+import { extensionGameId, readStoreLinks, gamePage } from "../utils/storeLinks";
 import { copyLink } from "../utils/copyLink";
 import { launchNoticeMessage } from "../utils/webPlayer";
 import { updateCheckRunning } from "../composables/useUpdateCheckState";
@@ -216,7 +217,7 @@ import { awaitsSeedAnswer, gameDownloadStatus } from "../utils/downloadQueue";
 import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
 
 interface AddGamePayload {
-  links?: StoreLink[];
+  links?: (StoreLink | string)[];
   title: string;
   original_title?: string;
   exe_path: string;
@@ -266,7 +267,8 @@ const displayState = computed(() => libraryDisplayState(gamesLoaded.value, loadE
 const customStatuses = ref<string[]>([]);
 // True once Settings has answered, so the custom status list is authoritative.
 const customStatusesLoaded = ref(false);
-const lcEnabled = ref(false);
+const catalogEnabled = ref(false);
+const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value);
 const lcPlus = ref(false);
 const updateDownloads = useUpdateDownloads();
 // User-defined manual collections and smart collections shown as tabs; activeCollection "" means "All".
@@ -1486,7 +1488,7 @@ const moveStarted = (queued: number) => {
 const bulkShowRuntime = ref(false);
 const bulkTagSuggestions = computed(() => [...new Set(games.value.flatMap((game) => gameTags(game)))].sort((a, b) => a.localeCompare(b)));
 const eligibleUpdates = computed(() => selectedGames.value.filter((game) => hasAvailableUpdate(game)));
-const eligibleChecks = computed(() => selectedGames.value.filter(updateCheckUrl));
+const eligibleChecks = computed(() => selectedGames.value.filter(canCheckGame));
 const eligibleF95Refreshes = computed(() => selectedGames.value.filter((game) => !!game.f95_url));
 onMounted(() => {
   onWebviewReady(() => {
@@ -1585,7 +1587,7 @@ const bulkAction = async (action: string, value = "") => {
     return;
   }
   if (action === "check") {
-    const ids = games.filter(updateCheckUrl).map((game) => game.id);
+    const ids = games.filter(canCheckGame).map((game) => game.id);
     if (!ids.length || bulkChecking.value) return;
     bulkBusy.value = true;
     try {
@@ -2498,7 +2500,7 @@ const loadLibrarySettings = async () => {
     // A slow older read must not overwrite collections or presets that a
     // newer sync/import refresh already applied.
     if (request !== settingsRequest) return;
-    lcEnabled.value = !!settings.lc_enabled;
+    catalogEnabled.value = !!settings.catalog_enabled;
     lcPlus.value = !!settings.lc_plus;
     customStatuses.value = settings.custom_play_statuses || [];
     customStatusesLoaded.value = true;
@@ -2555,17 +2557,16 @@ const handleLaunchTargetsChanged = async () => {
 };
 
 const runSingleGameUpdateCheck = async (game: GameRecord) => {
-  const url = updateCheckUrl(game);
-  if (!url) {
+  if (!canCheckGame(game)) {
     return {
       type: "error" as const,
-      message: `${game.title} has no active update thread.`,
+      message: `${game.title} has no update source.`,
     };
   }
 
   updatingId.value = game.id;
   try {
-    const result = await api.checkForUpdates(url);
+    const result = await api.checkGameForUpdates(game.id);
     if (result && result.success) {
       await loadGames();
       if (result.note) notify(result.note, "info");
@@ -2852,10 +2853,13 @@ watch(
 );
 
 const addingGame = ref(false);
+const addGameSiteLinkError = ref("");
+watch(showAddModal, () => { addGameSiteLinkError.value = ""; });
 
 const handleAddGame = async (gameData: AddGamePayload) => {
   if (addingGame.value) return;
   addingGame.value = true;
+  addGameSiteLinkError.value = "";
   try {
     const result = await api.addGame(
       gameData.title,
@@ -2886,6 +2890,10 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.original_title || "",
     );
     if (result && result.success === false) {
+      if (result.error_code === "unknown_site" || result.error_code === "thread_conflict") {
+        addGameSiteLinkError.value = result.error || "Could not add this site page.";
+        return;
+      }
       notifyError(`Failed to add game:\n\n${result.error || "Unknown error"}`);
       return;
     }
@@ -2903,7 +2911,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
 };
 
 const canDownloadGameUpdate = (game: GameRecord): boolean =>
-  downloadSites(game, { lc_enabled: lcEnabled.value, lc_plus: lcPlus.value }).length > 0;
+  downloadSites(game, { lc_plus: lcPlus.value }).length > 0;
 
 const downloadStatusForGame = (gameId: number): string =>
   gameDownloadStatus(updateDownloads.jobFor(gameId));
@@ -3075,7 +3083,7 @@ const runContextAction = async (
   if (!game) return;
   closeContextMenu();
   try {
-    if (action === "copy-thread") { await copyLink(gamePageUrl(game)); return; }
+    if (action === "copy-thread") { await copyLink(gamePage(game)?.url ?? ""); return; }
     if (action === "play") return await toggleGame(game);
     if (action === "download-update") { startGameUpdate(game); return; }
     if (action === "check") return await checkUpdate(game);
@@ -3088,7 +3096,7 @@ const runContextAction = async (
       action === "folder"
         ? await api.openFolder(gameFolder(game.exe_path))
         : action === "thread"
-          ? await api.openInBrowser(gamePageUrl(game))
+          ? await api.openInBrowser(gamePage(game)?.url ?? "")
           : await api.updateGame(
                 game.id,
                 action === "favorite"
@@ -3539,9 +3547,9 @@ onUnmounted(() => {
               @click="toggleFilterSection('rating')"
             >
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-              <span id="library-filter-rating-label">F95 rating</span>
+              <span id="library-filter-rating-label">Rating</span>
             </button>
-            <span class="filter-rule" title="Shows games with an adjusted F95 rating of at least this value. Click the picked value again to show all games">one of</span>
+            <span class="filter-rule" title="Shows games with an adjusted rating of at least this value. Click the picked value again to show all games">one of</span>
           </div>
           <div v-show="filterSections.rating" id="library-filter-rating" class="mt-2">
             <p id="library-filter-rating-note" class="filter-section-note mb-2.5">
@@ -3557,7 +3565,7 @@ onUnmounted(() => {
                 v-for="option in ratingOptions"
                 :key="option.value"
                 :label="option.label"
-                :title="`Adjusted F95 rating of ${option.value} or higher`"
+                :title="`Adjusted rating of ${option.value} or higher`"
                 :state="ratingPill(option.value).state"
                 :locked="ratingPill(option.value).locked"
                 @activate="toggleMinRating(option.value)"
@@ -4593,6 +4601,7 @@ onUnmounted(() => {
           :menu-open="openLaunchTargetMenuId === game.id"
           :updating="updatingId === game.id"
           :update-busy="updatingId !== null"
+          :can-check-updates="canCheckGame(game)"
           :can-download-update="canDownloadGameUpdate(game)"
           :download-status="downloadStatusForGame(game.id)"
           :download-running="isDownloadRunningForGame(game.id)"
@@ -4652,16 +4661,16 @@ onUnmounted(() => {
               Open folder
             </button>
             <button
-              v-if="gamePageUrl(contextMenu.game)"
+              v-if="gamePage(contextMenu.game)"
               @click="runContextAction('thread')"
             >
-              {{ contextMenu.game.f95_url ? "Open F95 thread" : contextMenu.game.lc_url ? "Open LC thread" : "Open store page" }}
+              Open {{ gamePage(contextMenu.game)?.label }}
             </button>
             <button
-              v-if="gamePageUrl(contextMenu.game)"
+              v-if="gamePage(contextMenu.game)"
               @click="runContextAction('copy-thread')"
             >
-              {{ contextMenu.game.f95_url ? "Copy F95 thread link" : contextMenu.game.lc_url ? "Copy LC thread link" : "Copy store page link" }}
+              Copy {{ gamePage(contextMenu.game)?.label }} link
             </button>
             <div role="separator" class="context-sep" />
             <button
@@ -4675,7 +4684,7 @@ onUnmounted(() => {
             </button>
             <button
               @click="runContextAction('check')"
-              :disabled="!updateCheckUrl(contextMenu.game) || updatingId !== null"
+              :disabled="!canCheckGame(contextMenu.game) || updatingId !== null"
             >
               Check update
             </button>
@@ -4924,6 +4933,7 @@ onUnmounted(() => {
       <AddGameModal
         v-model="showAddModal"
         :saving="addingGame"
+        :site-link-error="addGameSiteLinkError"
         @save="handleAddGame"
       />
       <GameDetailModal

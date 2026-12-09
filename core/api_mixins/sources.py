@@ -6,11 +6,12 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import cast
 
-from core import database
+from core import database, lewdcorner
 from core.api_mixins.base import ApiBase
 from core.sources.base import RESOLVED_FIELDS
 from core.sources.game_sources import sources_for_games_detailed
-from core.sources.registry import PROVIDER_IDS, get_provider
+from core.sources.identity import game_identities, source_in_use
+from core.sources.registry import PROVIDER_IDS, get_provider, provider_order
 from core.sources.resolve import choose, effective_primary, user_set_fields
 from core.sources.service import snapshot_game_undo_fields, source_values_for_game
 
@@ -59,7 +60,12 @@ class SourcesMixin(ApiBase):
         user_set = user_set_fields(game, chosen)
 
         source_rows: list[dict[str, object]] = []
-        for ref in active:
+        turned_off = [
+            ref for ref in game_identities(game) if not source_in_use(game, ref)
+        ]
+        for ref in sorted(
+            [*active, *turned_off], key=lambda ref: provider_order(ref.site)
+        ):
             provider = get_provider(ref.site)
             src_vals: Mapping[str, object] = values.get(ref.site, {})
             source_rows.append(
@@ -71,6 +77,7 @@ class SourcesMixin(ApiBase):
                     "origin": ref.origin,
                     "primary": ref.site == active_primary,
                     "ignored": False,
+                    "turned_off": ref in turned_off,
                     "rating": str(src_vals.get("rating") or ""),
                     "rating_count": database.coerce_rating_count(
                         src_vals.get("rating_count")
@@ -108,7 +115,7 @@ class SourcesMixin(ApiBase):
     def set_game_primary_source(
         self, game_id: object, site: object
     ) -> dict[str, object]:
-        gid = _coerce_game_id(game_id)
+        gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
         game = _load_game_with_links(gid)
@@ -147,7 +154,7 @@ class SourcesMixin(ApiBase):
         external_id: object,
         ignored: object,
     ) -> dict[str, object]:
-        gid = _coerce_game_id(game_id)
+        gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
         game = _load_game_with_links(gid)
@@ -163,33 +170,44 @@ class SourcesMixin(ApiBase):
         if normalized_site not in PROVIDER_IDS or not ext_id:
             return {"success": False, "error": "Invalid source identity"}
 
-        want_ignored = bool(ignored)
-        if want_ignored:
-            detail = sources_for_games_detailed([game]).get(gid)
-            own_keys: set[str] = (
-                {ref.key for ref in detail.sources if ref.origin == "own"}
-                if detail is not None
-                else set()
-            )
-            if f"{normalized_site}:{ext_id}" in own_keys:
-                return {
-                    "success": False,
-                    "error": "Only catalog-matched sources can be ignored",
-                }
-
-        previous = snapshot_game_undo_fields(game)
-        old_ignored = database.normalize_ignored_sources(game.get("ignored_sources"))
+        if not isinstance(ignored, bool):
+            return {"success": False, "error": "Invalid source choice"}
         entry_key = f"{normalized_site}:{ext_id}"
-        if want_ignored:
-            next_ignored = database.normalize_ignored_sources([*old_ignored, entry_key])
-        else:
-            next_ignored = [item for item in old_ignored if item != entry_key]
+        own = next((ref for ref in game_identities(game) if ref.key == entry_key), None)
+        if own is not None and own.site != "lc":
+            return {
+                "success": False,
+                "error": "Only catalog-matched sources can be ignored",
+            }
 
-        if next_ignored != old_ignored:
-            _ = database.update_game(gid, {"ignored_sources": next_ignored})
+        previous = snapshot_game_undo_fields(game, own_lc=own)
+        changed = False
+        if own is not None:
+            if source_in_use(game, own) == ignored:
+                updated = database.update_game(
+                    gid,
+                    {"lc_mode": lewdcorner.mode_for_write(own.url, ignored)},
+                    expected_lc_thread_id=own.external_id,
+                )
+                if not updated:
+                    return {"success": False, "error": "LewdCorner thread changed"}
+                changed = True
+        else:
+            old_ignored = database.normalize_ignored_sources(
+                game.get("ignored_sources")
+            )
+            if ignored:
+                next_ignored = database.normalize_ignored_sources(
+                    [*old_ignored, entry_key]
+                )
+            else:
+                next_ignored = [item for item in old_ignored if item != entry_key]
+            if next_ignored != old_ignored:
+                _ = database.update_game(gid, {"ignored_sources": next_ignored})
+                changed = True
 
         resolved = self.source_resolver.resolve_now([gid])
-        changed = (next_ignored != old_ignored) or (gid in resolved.changed_ids)
+        changed = changed or gid in resolved.changed_ids
         if changed:
             self.cover_cache.wake()
             self._schedule_steam_sync()

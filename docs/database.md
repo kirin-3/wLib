@@ -367,7 +367,16 @@ exported and imported in the metadata section and are in `SYNC_GAME_COLUMNS`.
 ## LewdCorner identity
 
 - `games.lc_url` stores a canonical `https://lewdcorner.com/threads/<id>/` URL or an empty string. A partial unique index reserves each thread for one game.
-- `games.lc_mode` stores `''` (Default), `on`, or `off`.
+- `games.lc_mode` stores the per-game thread choice. Untouched legacy rows can have an empty mode, which enables their LC thread in current wLib.
+- `lc_enabled` is the stored key for **Find LewdCorner threads**. It controls discovery and catalog-group matches.
+
+| Event | Mode saved |
+|---|---|
+| Add a thread, turn it on, or Undo a turn-off | `on` |
+| Turn the thread off | `off` |
+| Remove the thread | Empty |
+| Import or sync | Incoming value |
+
 - `games.lc_dismissed` stores the numeric ID of the last LC thread the user cleared or replaced, or an empty string.
 - `lc_enabled` is a library setting stored as `0` (off, the default) or `1` (on).
 - `lc_plus_mode` is the "LC Plus" setting: `auto` (the default), `yes` or `no`. It is in `GENERAL_SETTINGS_KEYS`, so backups and sync carry it; an unknown imported value is `auto`. `init_db()` sets it once from the old `lc_plus` switch when it is missing (`1` gives `yes`, anything else `auto`).

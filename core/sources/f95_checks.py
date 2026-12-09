@@ -12,7 +12,7 @@ from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from typing import Protocol, cast
 
-from core import database, lewdcorner
+from core import database
 from core.database import is_archived
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.f95zone import normalize_thread_url
@@ -146,6 +146,7 @@ def update_thread_edit_metadata(
 
     newly_finished_ids: list[int] = []
     link_game_ids: list[int] = []
+    from core.sources.identity import uses_source
     from core.sources.legacy_state import reconcile_legacy_state
 
     updated_ids: list[int] = []
@@ -188,13 +189,8 @@ def update_thread_edit_metadata(
                 if (
                     was_completed
                     and not completed
-                    and game["lc_url"]
-                    and lewdcorner.lc_active(
-                        {
-                            key: cast(object, game[key])
-                            for key in ("lc_url", "f95_url", "lc_mode")
-                        },
-                        lewdcorner.setting_enabled(database.get_setting("lc_enabled")),
+                    and uses_source(
+                        {key: cast(object, game[key]) for key in game.keys()}, "lc"
                     )
                 ):
                     # Either active site can mark this game complete. Keep the

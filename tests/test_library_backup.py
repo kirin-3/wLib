@@ -4319,6 +4319,8 @@ def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
         "latest_site": "lc",
     }
     update_game(game_id, {"lc_url": lc})
+    assert get_all_games()[0]["lc_mode"] == "on"
+    update_game(game_id, {"lc_mode": "off"})
     update_game(game_id, versions)
     update_setting("lc_feed_read_at", versions["lc_latest_at"])
     update_setting("lc_enabled", "1")
@@ -4359,6 +4361,12 @@ def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
     assert result["updated"] == 1
     assert get_all_games()[0]["title"] == "Renamed"
     assert get_all_games()[0]["lc_mode"] == "off"
+
+    incoming["games"][0]["metadata"]["lc_mode"] = ""
+    assert (
+        apply_library_backup(incoming, {"sections": [SECTION_METADATA]})["updated"] == 1
+    )
+    assert get_all_games()[0]["lc_mode"] == ""
 
     old = base_backup([{"metadata": {"title": "Old backup game"}}])
     assert apply_library_backup(old, {"sections": [SECTION_METADATA]})["created"] == 1

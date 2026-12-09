@@ -543,31 +543,33 @@ def test_lc_settings_trigger_catalog_fill(lc_catalog, monkeypatch):
     )
     free = database.add_game("Free", "", "https://f95zone.to/threads/101/")
     premium = database.add_game("Premium", "", "https://f95zone.to/threads/102/")
-    # Default mode with an F95 thread: LC only becomes active with the setting.
+    # A game already linked to an LC thread can get its catalog details.
     both = database.add_game(
         "Both",
         "",
         "https://f95zone.to/threads/103/",
         lc_url="https://lewdcorner.com/threads/23/",
     )
-    assert api._fill_thread_details_from_catalog() == 0
-    assert database.get_game(both)["overview"] == ""
+    assert api._fill_thread_details_from_catalog() == 1
+    api.source_resolver.resolve_now([both])
+    assert database.get_game(both)["overview"] == "Atlas overview"
     assert api.save_settings({"lc_enabled": True})["success"]
     assert api.source_resolver.wait_idle()
     assert api.get_settings()["lc_enabled"] is True
     assert database.get_game(free)["lc_url"].endswith("/21/")
+    assert database.get_game(free)["lc_mode"] == "on"
     # The same change fills LC data now, not at the next catalog install.
     assert database.get_game(both)["overview"] == "Atlas overview"
     assert database.get_game(premium)["lc_url"] == ""
     assert api.save_settings({"lc_plus": True})["success"]
     assert api.get_settings()["lc_plus"] is True
     assert database.get_game(premium)["lc_url"].endswith("/22/")
-    # Turning "Use LewdCorner" off fills nothing, but picks each newest version again.
+    # Turning discovery off does not recompute the newest version.
     refreshes.clear()
     assert api.save_settings({"lc_enabled": False})["success"]
-    assert refreshes == [True]
+    assert refreshes == []
     assert api.save_settings({"lc_enabled": False})["success"]
-    assert refreshes == [True]
+    assert refreshes == []
 
 
 def test_version_lookups_distinguish_live_catalog_rows(lc_catalog):
@@ -893,3 +895,22 @@ def test_catalog_fills_keep_the_state_rows_in_step(lc_catalog, monkeypatch):
     with closing(database.get_connection()) as conn:
         for game_id in (lc_only, free):
             assert legacy_matches_rows(game_id, connection=conn) == {}
+
+
+def test_manual_ryuugames_permalink_uses_the_catalog_post_id(catalog):
+    from core.api import Api
+
+    api = Api()
+    result = api.add_game(
+        "Catalog link",
+        "",
+        links=["https://www.ryuugames.com/post/"],
+        fetch_metadata=False,
+    )
+    assert result["success"]
+    (game,) = api.get_games()
+    assert game["links"][0] == {
+        "source": "ryuugames",
+        "id": "42",
+        "url": "https://www.ryuugames.com/?p=42",
+    }

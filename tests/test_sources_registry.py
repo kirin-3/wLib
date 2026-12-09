@@ -524,8 +524,8 @@ def test_sources_for_games_covers_all_spec_scenarios(fixture_catalog):
         for r in sources_for_games([lc_mode_off], lc_enabled=True, lc_plus=True)[2]
     ]
 
-    # 3. Own LC thread not active when lc_enabled=False and game has F95 thread.
-    game_inactive_lc = {
+    # 3. Own LC thread stays active when discovery is off.
+    game_own_lc = {
         "id": 3,
         "f95_url": "https://f95zone.to/threads/1/",
         "lc_url": "https://lewdcorner.com/threads/2/",
@@ -535,10 +535,8 @@ def test_sources_for_games_covers_all_spec_scenarios(fixture_catalog):
     }
     assert [
         r.site
-        for r in sources_for_games([game_inactive_lc], lc_enabled=False, lc_plus=False)[
-            3
-        ]
-    ] == ["f95"]
+        for r in sources_for_games([game_own_lc], lc_enabled=False, lc_plus=False)[3]
+    ] == ["f95", "lc"]
 
     # 4. LC Plus group partner requires effective LC Plus on.
     game_plus = {

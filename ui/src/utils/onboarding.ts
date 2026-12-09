@@ -579,7 +579,7 @@ export interface CatalogStepCopy {
 const CATALOG_ON_ITEMS = [
   "Browse and search games in Discover",
   "Automatic game details, covers, tags, and F95 ratings",
-  "Matching LewdCorner threads when LewdCorner is enabled",
+  "Matching LewdCorner threads when Find LewdCorner threads is on",
   "Linked DLsite, VNDB, Steam, and Ryuugames pages",
 ] as const;
 

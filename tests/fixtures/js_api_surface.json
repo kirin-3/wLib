@@ -100,8 +100,8 @@
   ],
   "check_app_updates": [],
   "check_catalog_now": [],
-  "check_for_updates": [
-    "url"
+  "check_game_for_updates": [
+    "game_id"
   ],
   "check_lc_plus": [],
   "check_path": [

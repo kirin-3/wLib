@@ -11,53 +11,63 @@ from __future__ import annotations
 
 import sqlite3
 from collections.abc import Mapping, Sequence
-from contextlib import closing
 from typing import cast
 
-from core.sources.base import SourceRef
-from core.sources.legacy_state import THREAD_COLUMNS
-from core.sources.registry import all_providers, get_provider, provider_order
-from core.store_links import parse_store_link
+from core import f95zone, lewdcorner
+from core.sources.base import (
+    BUILTIN_PROVIDER_IDS,
+    THREAD_COLUMNS,
+    SourceRef,
+    builtin_provider_order,
+)
+from core.store_links import link_from_id, parse_store_link
 
 
-def _thread_ref(site: str, raw: object) -> SourceRef | None:
-    provider = get_provider(site)
-    if provider is None or not isinstance(raw, str) or not raw.strip():
+def thread_identity(site: str, raw: object) -> SourceRef | None:
+    """Identify a thread URL using its provider's normalizer."""
+    if not isinstance(raw, str) or not raw.strip():
         return None
-    return provider.identify(raw)
+    if site == "f95":
+        url = f95zone.normalize_thread_url(raw)
+        if not url.startswith("https://f95zone.to/threads/"):
+            return None
+        external_id = f95zone.extract_thread_id(url)
+    elif site == "lc":
+        url = lewdcorner.normalize_thread_url(raw)
+        external_id = lewdcorner.extract_thread_id(url)
+    else:
+        return None
+    return SourceRef(site, external_id, url) if external_id else None
 
 
 def _link_ref(provider_id: str, link: Mapping[str, object]) -> SourceRef | None:
-    provider = get_provider(provider_id)
-    if provider is None:
+    if provider_id not in BUILTIN_PROVIDER_IDS:
         return None
     external_id = str(link.get("id") or "").strip()
     url = str(link.get("url") or "").strip()
     if not external_id and url:
         parsed = parse_store_link(url)
-        if parsed is None or parsed["source"] != provider.id:
+        if parsed is None or parsed["source"] != provider_id:
             return None
         external_id, url = parsed["id"], parsed["url"]
     if not external_id:
         return None
-    return SourceRef(
-        site=provider.id,
-        external_id=external_id,
-        url=url or provider.url_for_id(external_id),
-        origin="own",
-    )
+    if not url:
+        link_from_identity = link_from_id(provider_id, external_id)
+        url = link_from_identity["url"] if link_from_identity is not None else ""
+    return SourceRef(provider_id, external_id, url)
 
 
 def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
     """The game's provider identities, in provider order, at most one per site.
 
-    The F95 thread, the LC thread (whatever `lc_active()` says) and the first
+    The F95 thread, the LC thread and the first
     store link of each other provider site. Links of non-provider sites
     (Patreon, Steam, ...) and unreadable URLs are left out.
     """
     by_site: dict[str, SourceRef] = {}
     for site, column in THREAD_COLUMNS.items():
-        ref = _thread_ref(site, game.get(column))
+        ref = thread_identity(site, game.get(column))
         if ref is not None:
             by_site[ref.site] = ref
     raw_links = game.get("links")
@@ -72,7 +82,7 @@ def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
             ref = _link_ref(source, link)
             if ref is not None:
                 by_site[ref.site] = ref
-    return sorted(by_site.values(), key=lambda ref: provider_order(ref.site))
+    return sorted(by_site.values(), key=lambda ref: builtin_provider_order(ref.site))
 
 
 def identity_sites(game: Mapping[str, object]) -> list[str]:
@@ -85,22 +95,39 @@ def has_identity(game: Mapping[str, object], site: str) -> bool:
     return any(ref.site == site for ref in game_identities(game))
 
 
+def source_in_use(game: Mapping[str, object], ref: SourceRef) -> bool:
+    """Whether the game's source entry is enabled by its per-game choice."""
+    return ref.site != "lc" or game.get("lc_mode") != "off"
+
+
+def sources_in_use(game: Mapping[str, object]) -> list[SourceRef]:
+    """The game's own provider identities that it uses, in provider order."""
+    return [ref for ref in game_identities(game) if source_in_use(game, ref)]
+
+
+def uses_source(game: Mapping[str, object], site: str) -> bool:
+    """Whether the game uses an identity on the given provider site."""
+    return any(ref.site == site for ref in sources_in_use(game))
+
+
+def has_version_source(game: Mapping[str, object], *, catalog_enabled: bool) -> bool:
+    """Whether the game can be checked for updates."""
+    sites = {ref.site for ref in sources_in_use(game)}
+    return bool(sites & THREAD_COLUMNS.keys()) or (
+        catalog_enabled and "ryuugames" in sites
+    )
+
+
 def game_identities_for(
     game_ids: Sequence[int],
     *,
-    connection: sqlite3.Connection | None = None,
+    connection: sqlite3.Connection,
 ) -> dict[int, list[SourceRef]]:
     """`game_identities()` for each id, read in two queries per 500 games."""
     unique_ids = sorted({int(game_id) for game_id in game_ids})
     result: dict[int, list[SourceRef]] = {game_id: [] for game_id in unique_ids}
     if not unique_ids:
         return result
-    if connection is None:
-        from core import database
-
-        with closing(database.get_connection()) as conn:
-            return game_identities_for(unique_ids, connection=conn)
-    provider_ids = {provider.id for provider in all_providers()}
     for offset in range(0, len(unique_ids), 500):
         chunk = unique_ids[offset : offset + 500]
         marks = ",".join("?" for _ in chunk)
@@ -121,7 +148,7 @@ def game_identities_for(
             ).fetchall(),
         ):
             game = games.get(int(game_id))
-            if game is None or source not in provider_ids:
+            if game is None or source not in BUILTIN_PROVIDER_IDS:
                 continue
             cast(list[dict[str, object]], game["links"]).append(
                 {"source": source, "id": external_id, "url": url}

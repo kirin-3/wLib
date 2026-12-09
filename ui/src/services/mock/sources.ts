@@ -6,6 +6,7 @@ import type {
   SourceActionResponse,
 } from "../api";
 import { readMockGames } from "./games";
+import { sourceInUse } from "../../utils/gameSources.ts";
 
 const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
 const DISPLAY_NAMES: Record<string, string> = {
@@ -222,9 +223,11 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
   }
   const ignoredSet = new Set(game.ignored_sources || []);
   const allEntries = buildMockEntries(game);
-  const activeEntries = allEntries.filter(
+  const turnedOff = (entry: MockSourceEntry) => entry.site === "lc" && !sourceInUse(game, "lc");
+  const visibleEntries = allEntries.filter(
     (entry) => !(entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`)),
   );
+  const activeEntries = visibleEntries.filter(entry => !turnedOff(entry));
   const ignoredEntries = allEntries.filter(
     (entry) => entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`),
   );
@@ -252,9 +255,10 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     external_id: entry.external_id,
     url: entry.url,
     origin: entry.origin,
-    primary: !ignored && entry.site === effectivePrimary,
+    primary: !ignored && !turnedOff(entry) && entry.site === effectivePrimary,
+    turned_off: turnedOff(entry),
     ignored,
-    rating: ignored ? "" : entry.values.rating || "",
+    rating: ignored || turnedOff(entry) ? "" : entry.values.rating || "",
     rating_count: ignored ? null : entry.values.rating_count ?? null,
   });
 
@@ -263,7 +267,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     game_id: gameId,
     primary_source: storedPrimary,
     effective_primary: effectivePrimary,
-    sources: activeEntries.map((entry) => toRow(entry, false)),
+    sources: visibleEntries.map((entry) => toRow(entry, false)),
     ignored_sources: ignoredEntries.map((entry) => toRow(entry, true)),
     user_set: userSet,
   };
@@ -320,6 +324,14 @@ export const mockSetGameSourceIgnored = (
   }
   const previous = snapshotPrevious(game);
   const key = `${site.trim().toLowerCase()}:${externalId.trim()}`;
+  const own = buildMockEntries(game).find(entry => entry.origin === "own" && `${entry.site}:${entry.external_id}` === key);
+  if (own?.site === "lc") {
+    previous.lc_mode = sourceInUse(game, "lc") ? "on" : "off";
+    games[index] = { ...game, lc_mode: ignored ? "off" : "on" };
+    writeMockGames(games);
+    return { success: true, changed: true, previous };
+  }
+  if (own) return { success: false, error: "Only catalog-matched sources can be ignored" };
   const current = new Set(game.ignored_sources || []);
   if (ignored) current.add(key);
   else current.delete(key);

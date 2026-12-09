@@ -151,7 +151,7 @@ async (page) => {
     const catalogHelp = () => dialog().locator("#onboarding-catalog-help").textContent();
     const benefits = () => page.getByTestId("catalog-benefits");
     const helpBefore = await catalogHelp();
-    check(helpBefore?.includes("When on, wLib checks for a new catalog at most twice a day."), `Catalog help must say what On does: ${helpBefore}`);
+    check(helpBefore?.includes("When on, wLib checks for a new catalog at most every 6 hours."), `Catalog help must say what On does: ${helpBefore}`);
     check(helpBefore?.includes("When off, wLib deletes its local copy."), `Catalog help must name the deletion when a copy exists: ${helpBefore}`);
     check((await benefits().getAttribute("data-catalog-tone")) === "brand", "Catalog card must start as What you get");
     check(await benefits().getByRole("heading", { name: "What you get", exact: true }).count() === 1, "What you get heading missing");
@@ -182,8 +182,8 @@ async (page) => {
 
     // Because catalog is off, the catalog-off note is visible on LewdCorner step.
     await page.getByTestId("lc-catalog-off-note").waitFor();
-    // Toggle Use LewdCorner on -> saves immediately.
-    check(!(await dialog().getByRole("switch", { name: "Use LewdCorner" }).isChecked()), "LC switch should start unchecked");
+    // Toggle Find LewdCorner threads on -> saves immediately.
+    check(!(await dialog().getByRole("switch", { name: "Find LewdCorner threads" }).isChecked()), "LC switch should start unchecked");
     await dialog().locator("label:has(#onboarding-lc-enabled)").click();
     await dialog().getByText("Saved", { exact: true }).waitFor();
     check(

@@ -7,7 +7,8 @@ network access, and checks:
 
 1. new files into the baseline: a backup and a sync file exported here
    (after a mocked update check) import into an empty baseline library with
-   every field the baseline knows equal to this library;
+   every field the baseline knows equal to this library. Both versions also
+   agree on LC use for games written by this tree;
 2. database downgrade: the baseline opens a database used here, edits a game,
    and this tree keeps the edits when it opens the database again, with the
    per-source state rows following the legacy columns;
@@ -157,7 +158,7 @@ def _field_names(tree: Tree, home: Home, kinds: Sequence[str]) -> list[str]:
 def _current_library(scratch: Path, current: Tree) -> Home:
     """This tree's fixed library after a mocked full update check."""
     home = new_home(scratch, "current-source")
-    _ = probe(current, home, "seed")
+    _ = probe(current, home, "seed", "--update-check-games")
     _ = probe_json(current, home, "check")
     return home
 
@@ -185,10 +186,45 @@ def _latest_site_problems(
     ]
 
 
+def _lc_use(tree: Tree, home: Home, *, legacy: bool = False) -> Mapping[str, object]:
+    args = ("--legacy",) if legacy else ()
+    result = probe_json(tree, home, "lc-use", *args)
+    if not isinstance(result, Mapping):
+        raise CheckFailed("LC use probe returned no object")
+    return result
+
+
+def _lc_use_problems(
+    kind: str,
+    current_use: Mapping[str, object],
+    baseline_use: Mapping[str, object],
+    untouched: set[str],
+) -> list[str]:
+    problems: list[str] = []
+    for title, used in current_use.items():
+        if title in baseline_use and used == baseline_use[title]:
+            continue
+        if title in untouched and baseline_use.get(title) is False and used is True:
+            print(f"LC use ({kind}): {title} differs on an untouched legacy row")
+            continue
+        problems.append(
+            f"LC use ({kind}): {title}: current={used}, baseline={baseline_use.get(title)}"
+        )
+    return problems
+
+
 def check_new_files_into_baseline(
     scratch: Path, baseline: Tree, current: Tree
 ) -> list[str]:
     source = _current_library(scratch, current)
+    original_games = _games(probe_json(current, source, "dump"))
+    untouched = {
+        str(game["title"])
+        for game in original_games
+        if game.get("f95_url") and game.get("lc_url") and game.get("lc_mode") == ""
+    }
+    _ = probe(current, source, "seed-lc-writer")
+    current_use = _lc_use(current, source)
     backup = source.path / "new-backup.json"
     sync = source.path / "new-sync.json"
     _ = probe(current, source, "export", str(backup), str(sync))
@@ -217,6 +253,9 @@ def check_new_files_into_baseline(
         target_games = _games(probe_json(baseline, target, "dump"))
         problems += _compare(
             f"new {kind} into {baseline.name}", source_games, target_games, fields
+        )
+        problems += _lc_use_problems(
+            kind, current_use, _lc_use(baseline, target, legacy=True), untouched
         )
     return problems
 

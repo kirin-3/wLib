@@ -632,11 +632,13 @@ def site_thread_states(
     read that differs would undo it, and the next F95 read would flip it back
     and repeat the abandoned alert.
     """
+    from core.sources.identity import uses_source
+
     if f95 is not None:
         return f95
-    if lc is None:
+    if lc is None or not uses_source(game, "lc"):
         return None
-    if not str(game.get("f95_url") or "").strip() or thread_states_unknown(game):
+    if not uses_source(game, "f95") or thread_states_unknown(game):
         return lc
     return None
 
@@ -757,60 +759,12 @@ def get_game_source_states(
     connection: sqlite3.Connection | None = None,
 ) -> dict[int, dict[str, dict[str, object]]]:
     """Read `game_source_state` rows grouped as `{game_id: {source: row}}`."""
-    unique_ids = sorted({int(gid) for gid in game_ids})
-    result: dict[int, dict[str, dict[str, object]]] = {gid: {} for gid in unique_ids}
-    if not unique_ids:
-        return result
-    if connection is None:
-        with closing(get_connection()) as conn:
-            return get_game_source_states(unique_ids, connection=conn)
-    for offset in range(0, len(unique_ids), 500):
-        chunk = unique_ids[offset : offset + 500]
-        marks = ",".join("?" for _ in chunk)
-        rows = cast(
-            list[tuple[int, str, str, str, str, str, str, str, str, str]],
-            connection.execute(
-                "SELECT game_id, source, external_id, origin, field_values, values_at, "
-                + "latest_version, latest_at, dev_status, status_at "
-                + f"FROM game_source_state WHERE game_id IN ({marks})",
-                chunk,
-            ).fetchall(),
-        )
-        for (
-            gid,
-            source,
-            external_id,
-            origin,
-            raw_values,
-            values_at,
-            latest_version,
-            latest_at,
-            dev_status,
-            status_at,
-        ) in rows:
-            parsed: dict[str, object] = {}
-            try:
-                decoded = cast(object, json.loads(raw_values or "{}"))
-                if isinstance(decoded, dict):
-                    parsed = {
-                        str(k): v
-                        for k, v in cast(dict[object, object], decoded).items()
-                    }
-            except ValueError:
-                parsed = {}
-            result.setdefault(gid, {})[source] = {
-                "game_id": gid,
-                "source": source,
-                "external_id": external_id,
-                "origin": origin,
-                "field_values": parsed,
-                "values_at": values_at or "",
-                "latest_version": latest_version or "",
-                "latest_at": latest_at or "",
-                "dev_status": dev_status or "",
-                "status_at": status_at or "",
-            }
-    return result
+    from core.sources.state_storage import get_game_source_states as read_states
+
+    if connection is not None:
+        return read_states(game_ids, connection=connection)
+    with closing(get_connection()) as conn:
+        return read_states(game_ids, connection=conn)
 
 
 def upsert_game_source_state(
@@ -850,71 +804,20 @@ def upsert_game_source_state(
             )
         return
 
-    existing = cast(
-        tuple[str, str, str, str, str, str, str] | None,
-        connection.execute(
-            "SELECT external_id, field_values, values_at, latest_version, latest_at, "
-            + "dev_status, status_at "
-            + "FROM game_source_state WHERE game_id = ? AND source = ?",
-            (game_id, source),
-        ).fetchone(),
-    )
-    if existing is not None and existing[0] == external_id:
-        stored_values_json = existing[1]
-        stored_values_at = existing[2]
-        stored_latest_version = existing[3]
-        stored_latest_at = existing[4]
-        stored_dev_status = existing[5]
-        stored_status_at = existing[6]
-    else:
-        stored_values_json = "{}"
-        stored_values_at = ""
-        stored_latest_version = ""
-        stored_latest_at = ""
-        stored_dev_status = ""
-        stored_status_at = ""
+    from core.sources.state_storage import upsert_game_source_state as write_state
 
-    next_values_json = (
-        json.dumps(dict(field_values), ensure_ascii=False)
-        if field_values is not None
-        else stored_values_json
-    )
-    next_values_at = values_at if values_at is not None else stored_values_at
-    next_latest_version = (
-        latest_version if latest_version is not None else stored_latest_version
-    )
-    next_latest_at = latest_at if latest_at is not None else stored_latest_at
-    next_dev_status = dev_status if dev_status is not None else stored_dev_status
-    next_status_at = status_at if status_at is not None else stored_status_at
-
-    _ = connection.execute(
-        """
-        INSERT INTO game_source_state
-            (game_id, source, external_id, origin, field_values, values_at,
-             latest_version, latest_at, dev_status, status_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(game_id, source) DO UPDATE SET
-            external_id = excluded.external_id,
-            origin = excluded.origin,
-            field_values = excluded.field_values,
-            values_at = excluded.values_at,
-            latest_version = excluded.latest_version,
-            latest_at = excluded.latest_at,
-            dev_status = excluded.dev_status,
-            status_at = excluded.status_at
-        """,
-        (
-            game_id,
-            source,
-            external_id,
-            origin,
-            next_values_json,
-            next_values_at,
-            next_latest_version,
-            next_latest_at,
-            next_dev_status,
-            next_status_at,
-        ),
+    write_state(
+        game_id,
+        source,
+        external_id,
+        origin,
+        field_values=field_values,
+        values_at=values_at,
+        latest_version=latest_version,
+        latest_at=latest_at,
+        dev_status=dev_status,
+        status_at=status_at,
+        connection=connection,
     )
 
 
@@ -1036,7 +939,8 @@ def fill_lc_threads(partners: Mapping[str, tuple[str, str]]) -> int:
             url = f"https://lewdcorner.com/threads/{thread_id}/"
             if url not in claimed:
                 _ = conn.execute(
-                    "UPDATE games SET lc_url = ? WHERE id = ?", (url, game_id)
+                    "UPDATE games SET lc_url = ?, lc_mode = ? WHERE id = ?",
+                    (url, lewdcorner.mode_for_write(url), game_id),
                 )
                 claimed.add(url)
                 filled.append(game_id)
@@ -1075,7 +979,10 @@ def attach_lc_thread(
             or _find_lc_game_row(conn, normalized)
         ):
             return False
-        fields: dict[str, str] = {"lc_url": normalized}
+        fields: dict[str, str] = {
+            "lc_url": normalized,
+            "lc_mode": lewdcorner.mode_for_write(normalized),
+        }
         if exe_path.strip() and not str(cast(object, row["exe_path"]) or "").strip():
             fields["exe_path"] = exe_path
             if version.strip():
@@ -2027,6 +1934,7 @@ def add_game(
     screenshots: Sequence[str] = (),
     original_title: str = "",
     last_installed_at: str | None = None,
+    user_links: Sequence[Mapping[str, object]] = (),
 ) -> int | None:
     # tags might be a list, so convert to comma-separated string if needed
     if isinstance(tags, list):
@@ -2034,7 +1942,9 @@ def add_game(
 
     normalized_url = normalize_thread_url(f95_url)
     normalized_lc = lewdcorner.validated_thread_url(lc_url)
-    mode = lewdcorner.normalize_mode(lc_mode)
+    mode = lewdcorner.mode_for_write(
+        normalized_lc, lewdcorner.normalize_mode(lc_mode) == "off"
+    )
     if sandbox_enabled is None:
         sandbox_enabled = bool(_coerce_bool_int(get_setting("sandbox_new_games")))
 
@@ -2089,6 +1999,8 @@ def add_game(
         if game_id is not None:
             # The F95 and LC state rows of the new game, in the same transaction.
             _ = _reconcile_source_state([game_id], conn)
+            if user_links:
+                replace_game_links(game_id, "user", user_links, connection=conn)
         conn.commit()
     return game_id
 
@@ -2111,6 +2023,7 @@ def insert_wishlist_game(
     *,
     title: str,
     f95_url: str,
+    lc_url: str = "",
     version: str = "",
     developer: str = "",
     engine: str = "",
@@ -2128,16 +2041,19 @@ def insert_wishlist_game(
     normalized_url = normalize_thread_url(f95_url)
     if normalized_url and find_matching_game_row(cursor, normalized_url) is not None:
         raise sqlite3.IntegrityError("duplicate f95_url")
+    normalized_lc = lewdcorner.validated_thread_url(lc_url)
     baseline = _tag_list(f95_tags)
     tags = _merge_tag_lists(baseline, extra_tags)
     _ = cursor.execute("SELECT value FROM settings WHERE key = 'sandbox_new_games'")
     sandbox_row = cast(tuple[object, ...] | None, cursor.fetchone())
     sandbox_enabled = _coerce_bool_int(sandbox_row[0] if sandbox_row else None)
     _ = cursor.execute(
-        "INSERT INTO games (title, exe_path, f95_url, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
+        "INSERT INTO games (title, exe_path, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
         (
             title,
             normalized_url,
+            normalized_lc,
+            lewdcorner.mode_for_write(normalized_lc),
             version,
             cover_image,
             ", ".join(tags),
@@ -2578,45 +2494,32 @@ def get_game(game_id: int) -> dict[str, object] | None:
 
 
 def _latest_for_game(
-    game: Mapping[str, object], lc_enabled: bool
+    game: Mapping[str, object],
 ) -> tuple[str, lewdcorner.LatestSite]:
+    from core.sources.identity import uses_source
+
     f95 = (
         (
             str(game.get("f95_latest_version") or ""),
             str(game.get("f95_latest_at") or ""),
         )
-        if game.get("f95_url")
+        if uses_source(game, "f95")
         else None
     )
     lc = (
         (str(game.get("lc_latest_version") or ""), str(game.get("lc_latest_at") or ""))
-        if lewdcorner.lc_active(game, lc_enabled)
+        if uses_source(game, "lc")
         else None
     )
     return lewdcorner.pick_latest(f95, lc)
 
 
-def _lc_enabled_in(connection: sqlite3.Connection) -> bool:
-    row = cast(
-        tuple[object, ...] | sqlite3.Row | None,
-        connection.execute(
-            "SELECT value FROM settings WHERE key = 'lc_enabled'"
-        ).fetchone(),
-    )
-    return row is not None and lewdcorner.setting_enabled(cast(object, row[0]))
-
-
 def refresh_latest_versions() -> int:
-    """Pick each LC game's newest version again under the current setting.
-
-    "Use LewdCorner" changes which games count LC; the stored winner must
-    follow it. Returns the number of games changed.
-    """
+    """Recompute the latest version for each game with an LC thread."""
     changed = 0
     with closing(get_connection()) as conn, conn:
         conn.row_factory = sqlite3.Row
         _ = conn.execute("BEGIN IMMEDIATE")
-        lc_enabled = _lc_enabled_in(conn)
         rows = cast(
             list[sqlite3.Row],
             conn.execute(
@@ -2627,7 +2530,7 @@ def refresh_latest_versions() -> int:
         )
         for row in rows:
             game = {str(key): cast(object, row[key]) for key in row.keys()}
-            latest, site = _latest_for_game(game, lc_enabled)
+            latest, site = _latest_for_game(game)
             # The same rule as update_game: a row with no winner yet keeps a
             # version that came from an older wLib.
             if not (site or game.get("latest_site")):
@@ -2642,6 +2545,40 @@ def refresh_latest_versions() -> int:
                 )
                 changed += 1
     return changed
+
+
+def _record_lc_thread_states(
+    game_id: int,
+    thread_id: str,
+    states: ThreadStates,
+    *,
+    completed: bool,
+    connection: sqlite3.Connection,
+) -> None:
+    """Keep the LC observation separately when F95 decides the game's flags."""
+    if completed:
+        return  # The legacy LC Completed column already supplied the row.
+    previous = get_game_source_states([game_id], connection=connection)[game_id].get(
+        "lc"
+    )
+    if previous is not None and previous.get("external_id") == thread_id:
+        seen = previous.get("status_at")
+        if (
+            states.seen_at
+            and isinstance(seen, str)
+            and _compare_moments(states.seen_at, seen) in (-1, 0)
+        ):
+            return
+    status = "abandoned" if states.abandoned else "onhold" if states.onhold else ""
+    upsert_game_source_state(
+        game_id,
+        "lc",
+        thread_id,
+        "own",
+        dev_status=status,
+        status_at=states.seen_at or utc_now_iso(),
+        connection=connection,
+    )
 
 
 def store_thread_update(
@@ -2679,6 +2616,8 @@ def store_thread_update(
     Returns the stored game, whether it is newly finished (wishlist only)
     and whether it is newly abandoned (see `thread_state_fields`).
     """
+    from core.sources.identity import uses_source
+
     with closing(get_connection()) as conn, conn:
         conn.row_factory = sqlite3.Row
         _ = conn.execute("BEGIN IMMEDIATE")
@@ -2692,10 +2631,10 @@ def store_thread_update(
         matches = lewdcorner.thread_urls_match if site == "lc" else thread_urls_match
         if not matches(game.get(f"{site}_url"), url):
             return None
-        lc_enabled = _lc_enabled_in(conn)
-        if site == "lc" and not lewdcorner.lc_active(game, lc_enabled):
+        if site == "lc" and not uses_source(game, "lc"):
             return None
 
+        has_f95 = uses_source(game, "f95")
         fields: dict[str, object] = {}
         obs_at = ""
         if observation is not None:
@@ -2716,7 +2655,7 @@ def store_thread_update(
                 # An undated read of this version takes the first date seen.
                 fields[time_key] = (stored_at or obs_at) if same else obs_at
             fields["latest_version"], fields["latest_site"] = _latest_for_game(
-                {**game, **fields}, lc_enabled
+                {**game, **fields}
             )
 
         lc_prefix_at = ""
@@ -2784,10 +2723,10 @@ def store_thread_update(
                     fields["lc_thread_completed_at"] = None
             elif lc_prefix_at and game.get("lc_thread_completed_at") != lc_prefix_at:
                 fields["lc_thread_completed_at"] = lc_prefix_at
-            has_f95 = bool(str(game.get("f95_url") or "").strip())
             if not lc_completed and not has_f95 and game.get("thread_completed"):
                 fields["thread_completed"] = 0
-        if site == "lc" and str(game.get("f95_url") or "").strip():
+        lc_observed_states = states if site == "lc" else None
+        if site == "lc" and has_f95:
             # F95 decides for a game on both sites; the F95 check that follows
             # uses these LC states only when it has no prefix data itself.
             states = None
@@ -2803,6 +2742,16 @@ def store_thread_update(
             )
         # The F95 and LC state rows follow the columns in the same transaction.
         _ = _reconcile_source_state([game_id], conn)
+        if has_f95 and lc_observed_states is not None:
+            _record_lc_thread_states(
+                game_id,
+                lewdcorner.extract_thread_id(url),
+                lc_observed_states,
+                completed=bool(
+                    fields.get("lc_thread_completed", game.get("lc_thread_completed"))
+                ),
+                connection=conn,
+            )
         return {**game, **fields}, newly_finished, newly_abandoned
 
 
@@ -3070,6 +3019,8 @@ def update_game(
     fields: Mapping[str, object],
     *,
     f95_post_links: Sequence[Mapping[str, object]] = (),
+    expected_lc_thread_id: str = "",
+    user_links: Sequence[Mapping[str, object]] | None = None,
 ) -> dict[str, object]:
     """Update arbitrary fields on a game row. `fields` is a dict of column->value.
 
@@ -3077,7 +3028,7 @@ def update_game(
     caller never sent when a move to `Completed` auto-filled it. When setting
     an F95 URL, any supplied first-post links belong to the new thread.
     """
-    if not fields:
+    if not fields and user_links is None:
         return {}
     allowed = {
         "title",
@@ -3159,6 +3110,8 @@ def update_game(
         )
     }
     if not safe_fields:
+        if user_links is not None:
+            replace_game_links(game_id, "user", user_links, replace_all=True)
         return {}
 
     if "rating_count" in safe_fields:
@@ -3258,6 +3211,18 @@ def update_game(
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         _ = conn.execute("BEGIN IMMEDIATE")
+        if expected_lc_thread_id:
+            row = cast(
+                tuple[object] | None,
+                conn.execute(
+                    "SELECT lc_url FROM games WHERE id = ?", (game_id,)
+                ).fetchone(),
+            )
+            if (
+                row is None
+                or lewdcorner.extract_thread_id(row[0]) != expected_lc_thread_id
+            ):
+                return {}
         refresh_winner = False
         if "lc_url" in safe_fields:
             lc_url = str(safe_fields["lc_url"])
@@ -3273,7 +3238,12 @@ def update_game(
                 ).fetchone(),
             )
             old_id = lewdcorner.extract_thread_id(cast(object, row[0])) if row else ""
-            if old_id and old_id != lewdcorner.extract_thread_id(lc_url):
+            new_id = lewdcorner.extract_thread_id(lc_url)
+            if old_id != new_id or "lc_mode" in safe_fields:
+                safe_fields["lc_mode"] = lewdcorner.mode_for_write(
+                    lc_url, safe_fields.get("lc_mode") == "off"
+                )
+            if old_id and old_id != new_id:
                 safe_fields["lc_dismissed"] = old_id
                 safe_fields["lc_latest_version"] = ""
                 safe_fields["lc_latest_at"] = ""
@@ -3293,6 +3263,19 @@ def update_game(
                     kept = [url for url in stored if not lewdcorner.hosts_url(url)]
                     if kept != stored:
                         safe_fields["screenshots"] = json.dumps(kept)
+        elif "lc_mode" in safe_fields:
+            # An explicit choice is always stored as "on"/"off" (or "" without
+            # a thread), so wLib 1.1.0 reads the same LC use whatever its switch.
+            lc_row = cast(
+                tuple[object] | None,
+                conn.execute(
+                    "SELECT lc_url FROM games WHERE id = ?", (game_id,)
+                ).fetchone(),
+            )
+            safe_fields["lc_mode"] = lewdcorner.mode_for_write(
+                str(lc_row[0] or "") if lc_row else "",
+                safe_fields["lc_mode"] == "off",
+            )
 
         updated_url = safe_fields.get("f95_url")
         if updated_url and find_matching_game_row(
@@ -3342,16 +3325,14 @@ def update_game(
                 # came from LC.
                 _reset_thread_states(safe_fields)
 
-        if refresh_winner or "lc_mode" in safe_fields:
+        if refresh_winner:
             stored = cast(
                 sqlite3.Row | None,
                 conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone(),
             )
             if stored:
                 game = {str(key): cast(object, stored[key]) for key in stored.keys()}
-                latest, site = _latest_for_game(
-                    {**game, **safe_fields}, _lc_enabled_in(conn)
-                )
+                latest, site = _latest_for_game({**game, **safe_fields})
                 if refresh_winner or site or game.get("latest_site"):
                     safe_fields["latest_version"], safe_fields["latest_site"] = (
                         latest,
@@ -3389,8 +3370,19 @@ def update_game(
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
         if cursor.rowcount and safe_fields.get("f95_url") and f95_post_links:
             replace_game_links(game_id, "f95_post", f95_post_links, connection=conn)
-        if cursor.rowcount and LEGACY_STATE_COLUMNS & safe_fields.keys():
-            _ = _reconcile_source_state([game_id], conn)
+        if cursor.rowcount:
+            if user_links is not None:
+                replace_game_links(
+                    game_id, "user", user_links, connection=conn, replace_all=True
+                )
+            if LEGACY_STATE_COLUMNS & safe_fields.keys():
+                _ = _reconcile_source_state([game_id], conn)
+            if "lc_mode" in safe_fields:
+                from core.sources.state import resolve_latest
+
+                safe_fields.update(
+                    resolve_latest(game_id, connection=conn, lc_choice_changed=True)
+                )
         conn.commit()
     # Callers see the same shapes as get_all_games: lists, no merge state.
     _ = safe_fields.pop(BASELINE_COLUMN, None)

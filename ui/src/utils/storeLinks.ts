@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { PROVIDER_ORDER, sourceInUse } from "./gameSources.ts";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import type { GameRecord, StoreLink } from "../services/api";
 
@@ -25,7 +26,42 @@ export function extensionGameId(value: unknown): number | undefined {
   const text = typeof value === "number" ? String(value) : queryText(value);
   return /^[1-9]\d*$/.test(text) && Number.isSafeInteger(Number(text)) ? Number(text) : undefined;
 }
-export const gamePageUrl = (game: Pick<GameRecord, "f95_url" | "lc_url" | "links">): string => game.f95_url || game.lc_url || game.links?.[0]?.url || "";
+type PageGame = Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "links" | "primary_source">;
+
+const PAGE_LABELS: Record<string, string> = {
+  f95: "F95 thread",
+  lc: "LC thread",
+  dlsite: "DLsite page",
+  vndb: "VNDB page",
+  ryuugames: "Ryuugames page",
+};
+
+export interface GamePage {
+  url: string;
+  site: string;
+  label: string;
+}
+
+export function gamePage(game: PageGame, preferredSite?: string): GamePage | undefined {
+  const firstLink = game.links?.[0];
+  const pageFor = (site: string): GamePage | undefined => {
+    const url = site === "f95" ? game.f95_url
+      : site === "lc" ? game.lc_url
+      : game.links?.find(link => link.source === site)?.url;
+    return url ? { url, site, label: PAGE_LABELS[site] || "store page" } : undefined;
+  };
+  if (preferredSite) {
+    const page = pageFor(preferredSite);
+    if (page) return page;
+  }
+  const primary = game.primary_source;
+  if (primary && sourceInUse(game, primary)) return pageFor(primary);
+  const defaultSite = PROVIDER_ORDER.find(site => sourceInUse(game, site));
+  if (defaultSite) return pageFor(defaultSite);
+  if (firstLink) return pageFor(firstLink.source);
+  return pageFor("lc");
+}
+
 export interface ExtensionGameDetail {
   url?: string;
   gameId?: number;

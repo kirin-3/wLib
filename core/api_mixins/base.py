@@ -62,7 +62,7 @@ if TYPE_CHECKING:
     from webview import Window
 
     from core.game_files import GameHooks, MoveJob, MoveOutcome
-    from core.sources.base import CheckError, DevStatus, SourceValues
+    from core.sources.base import CheckError, CheckProgress, DevStatus, SourceValues
     from core.sources.f95_checks import F95PageStore
     from core.sources.service import SourceResolveService
     from core.storage_cleanup import CleanupContext
@@ -116,15 +116,17 @@ class _UpdateCheckProgress:
             self._api._update_current = next_title  # pyright: ignore[reportPrivateUsage]
 
 
-class _UpdateCheckSink:
+class UpdateCheckSink:
     """`CheckSink` of `check_all_updates()`: progress, state and results."""
 
-    def __init__(self, api: ApiBase) -> None:
+    def __init__(self, api: ApiBase, progress: CheckProgress | None = None) -> None:
         self._api: ApiBase = api
-        self._progress: _UpdateCheckProgress = _UpdateCheckProgress(api)
+        self._progress: CheckProgress = (
+            progress if progress is not None else _UpdateCheckProgress(api)
+        )
 
     @property
-    def progress(self) -> _UpdateCheckProgress:
+    def progress(self) -> CheckProgress:
         return self._progress
 
     def record_version(
@@ -1532,15 +1534,7 @@ class ApiBase:
         ).start()
 
     def _apply_lc_setting_change(self, *, turned_on: bool) -> None:
-        """Runs in the background after "Use LewdCorner" changes, or the effective LC Plus state turns on.
-
-        Each LC game's newest version is picked again for the new setting.
-        When a setting turned on, new LC threads, and games that the setting
-        made LC-active, also get their catalog data now instead of after the
-        next catalog install. Source fields re-resolve for every setting change.
-        """
-        if database.refresh_latest_versions():
-            self._refresh_synced_library()
+        """Fill newly discoverable LC threads and re-resolve source fields."""
         if turned_on:
             _ = self._fill_lc_threads_from_catalog()
             _ = self._fill_thread_details_from_catalog()
@@ -1574,6 +1568,7 @@ class ApiBase:
             f95_thread_entries,
             lc_thread_entries,
         )
+        from core.sources.identity import uses_source
         from core.store_links import coerce_store_links, parse_store_link
         from core.thread_details import (
             BASELINE_COLUMN,
@@ -1595,7 +1590,6 @@ class ApiBase:
         if not snapshot_sha:
             return 0
         new_snapshot = get_setting(CATALOG_DETAILS_FILL_SETTING) != snapshot_sha
-        lc_enabled = lewdcorner.setting_enabled(get_setting("lc_enabled"))
         columns = ", ".join(
             (
                 "id",
@@ -1644,7 +1638,7 @@ class ApiBase:
             f95_ids = [extract_thread_id(game.get("f95_url")) for game in games]
             lc_ids = [
                 lewdcorner.extract_thread_id(game.get("lc_url"))
-                if lewdcorner.lc_active(game, lc_enabled)
+                if uses_source(game, "lc")
                 else ""
                 for game in games
             ]
@@ -1917,7 +1911,7 @@ class ApiBase:
             outcome = "failed"
             error = "Update check interrupted before completion"
             try:
-                sink = _UpdateCheckSink(self)
+                sink = UpdateCheckSink(self)
                 options = CheckOptions(
                     game_ids=game_ids,
                     lc_enabled=lc_enabled,

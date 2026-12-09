@@ -306,10 +306,15 @@ def test_missing_game_changes_nothing():
     ],
 )
 @pytest.mark.parametrize("f95", ["", F95])
-def test_rows_read_back_to_the_same_columns(f95: str, flags: dict[str, int]):
+@pytest.mark.parametrize("lc_mode", ["on", "off"])
+def test_rows_read_back_to_the_same_columns(
+    f95: str, flags: dict[str, int], lc_mode: str
+):
     database.init_db()
     database.update_setting("lc_enabled", "true")
-    game_id = database.add_game("Flags", "/flags", f95, "0.1", lc_url=LC, lc_mode="on")
+    game_id = database.add_game(
+        "Flags", "/flags", f95, "0.1", lc_url=LC, lc_mode=lc_mode
+    )
     assert game_id is not None
     with closing(database.get_connection()) as conn:
         _ = conn.execute(
@@ -321,6 +326,26 @@ def test_rows_read_back_to_the_same_columns(f95: str, flags: dict[str, int]):
     _ = database.reconcile_source_state([game_id])
     with closing(database.get_connection()) as conn:
         assert state.legacy_matches_rows(game_id, connection=conn) == {}
+
+
+@pytest.mark.parametrize("primary", ["f95", "lc"])
+def test_lc_status_is_retained_without_overriding_f95(both_sites: int, primary: str):
+    _ = database.update_game(both_sites, {"primary_source": primary})
+    assert database.store_thread_update(
+        both_sites, "f95", F95, ("1.0", ""), states=database.ThreadStates(False, False)
+    )
+    assert database.store_thread_update(
+        both_sites, "lc", LC, ("1.1", ""), states=database.ThreadStates(False, True)
+    )
+    assert _rows(both_sites)["lc"]["dev_status"] == "abandoned"
+    assert not _game(both_sites)["thread_abandoned"]
+    assert database.reconcile_source_state([both_sites]) == 0
+    assert database.store_thread_update(
+        both_sites, "lc", LC, ("1.2", ""), states=database.ThreadStates(False, False)
+    )
+    assert _rows(both_sites)["lc"]["dev_status"] == ""
+    assert _rows(both_sites)["lc"]["status_at"]
+    assert database.reconcile_source_state([both_sites]) == 0
 
 
 def test_version_never_writes_thread_flags():

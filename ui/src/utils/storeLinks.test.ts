@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extensionAddQuery, extensionGameId, extensionOpenQuery, gamePageUrl, libraryOpenQuery, readQueryScreenshots, readStoreLinks } from "./storeLinks.ts";
+import { extensionAddQuery, extensionGameId, extensionOpenQuery, gamePage, libraryOpenQuery, readQueryScreenshots, readStoreLinks } from "./storeLinks.ts";
 const link = {source:"vndb", id:"v1", url:"https://vndb.org/v1"};
 test("extension link-only import and game-ID open survive query transport", () => {
   const query = extensionAddQuery({title:"Novel", links:[link], tags:["Fantasy"]});
@@ -26,9 +26,9 @@ test("library open requests identify store-link-only games by id", () => {
 test("links reject unsafe URLs, invalid values and duplicates", () => {
   assert.deepEqual(readStoreLinks([link, link, { ...link, url:"javascript:alert(1)"}, null]), [link]);
   assert.deepEqual(readStoreLinks("bad JSON"), []);
-  assert.equal(gamePageUrl({links:[link]}), link.url);
-  assert.equal(gamePageUrl({f95_url:"https://f95zone.to/threads/1/", links:[link]}), "https://f95zone.to/threads/1/");
-  assert.equal(gamePageUrl({}), "");
+  assert.equal(gamePage({links:[link]})?.url, link.url);
+  assert.equal(gamePage({f95_url:"https://f95zone.to/threads/1/", links:[link]})?.url, "https://f95zone.to/threads/1/");
+  assert.equal(gamePage({}), undefined);
 });
 
 test("LC thread identity survives extension add and takes priority over store links", () => {
@@ -38,8 +38,8 @@ test("LC thread identity survives extension add and takes priority over store li
   assert.equal(query.lcurl, lc);
   assert.equal(query.lcSuggested, lc);
   assert.equal(query.threadCompleted, "false");
-  assert.equal(gamePageUrl({ f95_url: f95, lc_url: lc, links: [link] }), f95);
-  assert.equal(gamePageUrl({ lc_url: lc, links: [link] }), lc);
+  assert.equal(gamePage({ f95_url: f95, lc_url: lc, links: [link] })?.url, f95);
+  assert.equal(gamePage({ lc_url: lc, links: [link] })?.url, lc);
   assert.deepEqual(readStoreLinks([{ source: "other", id: lc, url: lc }]), []);
 });
 
@@ -61,4 +61,16 @@ test("original_title travels through extensionAddQuery when set", () => {
   assert.equal(query.title, "Summer Witches!");
   assert.equal(query.originalTitle, "なつまじょ！");
   assert.equal(extensionAddQuery({ title: "JP only", original_title: "" }).originalTitle, undefined);
+});
+
+test("page labels and update-site overrides follow the game's own links", () => {
+  const f95 = "https://f95zone.to/threads/123/";
+  const lc = "https://lewdcorner.com/threads/456/";
+  const game = { f95_url: f95, lc_url: lc, primary_source: "lc" };
+  assert.deepEqual(gamePage(game), { url: lc, site: "lc", label: "LC thread" });
+  assert.equal(gamePage({ ...game, lc_mode: "off" })?.url, f95);
+  assert.equal(gamePage(game, "f95")?.url, f95);
+  assert.equal(gamePage(game, "both")?.url, lc);
+  assert.equal(gamePage({ links: [{ ...link, source: "dlsite" }] })?.label, "DLsite page");
+  assert.equal(gamePage({ links: [{ ...link, source: "steam" }] })?.label, "store page");
 });

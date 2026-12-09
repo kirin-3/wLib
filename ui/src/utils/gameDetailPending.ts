@@ -35,7 +35,7 @@ export const PENDING_FIELD_AREA = {
   title: "Info",
   f95_url: "Info",
   lc_url: "Info",
-  lc_mode: "Info",
+  links: "Info",
   version: "Info",
   developer: "Info",
   overview: "Info",

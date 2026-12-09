@@ -1,0 +1,72 @@
+[
+  {
+    "name": "both threads, discovery off",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": ""},
+    "catalog_enabled": true,
+    "sources": ["f95", "lc"],
+    "has_version_source": true
+  },
+  {
+    "name": "own LC thread off",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": "off"},
+    "catalog_enabled": true,
+    "sources": ["f95"],
+    "has_version_source": true
+  },
+  {
+    "name": "LC only",
+    "game": {"lc_url": "https://lewdcorner.com/threads/200/"},
+    "catalog_enabled": false,
+    "sources": ["lc"],
+    "has_version_source": true
+  },
+  {
+    "name": "own LC thread explicitly on",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": "on"},
+    "catalog_enabled": false,
+    "sources": ["f95", "lc"],
+    "has_version_source": true
+  },
+  {
+    "name": "LC only, turned off",
+    "game": {"lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": "off"},
+    "catalog_enabled": true,
+    "sources": [],
+    "has_version_source": false
+  },
+  {
+    "name": "Ryuugames, catalog on",
+    "game": {"links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "catalog_enabled": true,
+    "sources": ["ryuugames"],
+    "has_version_source": true
+  },
+  {
+    "name": "Ryuugames, catalog off",
+    "game": {"links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "catalog_enabled": false,
+    "sources": ["ryuugames"],
+    "has_version_source": false
+  },
+  {
+    "name": "Ryuugames with an active thread",
+    "game": {"lc_url": "https://lewdcorner.com/threads/200/", "links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "catalog_enabled": true,
+    "sources": ["lc", "ryuugames"],
+    "has_version_source": true
+  },
+  {
+    "name": "Ryuugames with an inactive thread",
+    "game": {"lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": "off", "links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "catalog_enabled": true,
+    "sources": ["ryuugames"],
+    "has_version_source": true
+  },
+  {
+    "name": "Patreon link only",
+    "game": {"links": [{"source": "patreon", "id": "creator", "url": "https://www.patreon.com/creator"}]},
+    "catalog_enabled": true,
+    "sources": [],
+    "has_version_source": false
+  }
+]

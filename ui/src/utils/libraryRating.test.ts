@@ -98,6 +98,6 @@ test("filterSetWithoutMinRating clears only filterMinRating", () => {
 test("formatUnratedExcludedNote handles zero, singular, and plural", () => {
   assert.equal(formatUnratedExcludedNote(0), "");
   assert.equal(formatUnratedExcludedNote(-2), "");
-  assert.equal(formatUnratedExcludedNote(1), "1 game has no F95 rating data and is not included.");
-  assert.equal(formatUnratedExcludedNote(7), "7 games have no F95 rating data and are not included.");
+  assert.equal(formatUnratedExcludedNote(1), "1 game has no rating data and is not included.");
+  assert.equal(formatUnratedExcludedNote(7), "7 games have no rating data and are not included.");
 });

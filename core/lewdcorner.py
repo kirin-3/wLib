@@ -147,6 +147,13 @@ def normalize_mode(value: object) -> str:
     return mode
 
 
+def mode_for_write(lc_url: str, turned_off: bool = False) -> str:
+    """Store an explicit choice for a thread so older wLib agrees on its use."""
+    if not lc_url:
+        return ""
+    return "off" if turned_off else "on"
+
+
 def setting_enabled(value: object) -> bool:
     return str(value or "").strip().lower() in {"1", "true", "on", "yes"}
 
@@ -163,7 +170,8 @@ def plus_effective(mode: object, detected: object) -> bool:
     return current == "yes" or (current == "auto" and str(detected or "") == "plus")
 
 
-def lc_active(game: Mapping[str, object], lc_enabled: bool) -> bool:
+def legacy_lc_active(game: Mapping[str, object], lc_enabled: bool) -> bool:
+    """The LC use rule from wLib 1.1.0, for compatibility checks."""
     mode = game.get("lc_mode") or ""
     return bool(game.get("lc_url")) and (
         mode == "on" or (mode == "" and (lc_enabled or not game.get("f95_url")))

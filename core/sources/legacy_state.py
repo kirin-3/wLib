@@ -13,10 +13,8 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from core import f95zone, lewdcorner
-from core.sources.base import DEV_STATUSES, DevStatus
-
-# Sites whose identity lives in a `games` column, not in `game_links`.
-THREAD_COLUMNS: dict[str, str] = {"f95": "f95_url", "lc": "lc_url"}
+from core.sources.base import DEV_STATUSES, THREAD_COLUMNS, DevStatus, SourceRef
+from core.sources.identity import source_in_use
 
 # The game columns the rules here read.
 _GAME_COLUMNS = (
@@ -124,23 +122,28 @@ def legacy_site_state(
         "latest_version": text(game.get("lc_latest_version")),
         "latest_at": text(game.get("lc_latest_at")),
     }
+    same_thread = row is not None and text(row.get("external_id")) == external_id
+    lc_on = source_in_use(
+        game, SourceRef("lc", external_id, text(game.get(THREAD_COLUMNS["lc"])))
+    )
     if not thread_id(game, "f95"):
         # LC decides the thread flags of an LC-only game; they are its status
         # (its LC Completed flag is not read back for it).
         state["dev_status"] = status_from_flags(game)
         state["status_at"] = text(game.get("thread_states_at"))
+        if not lc_on and same_thread and row is not None and not state["status_at"]:
+            if not state["dev_status"]:
+                state["dev_status"] = coerce_dev_status(row.get("dev_status"))
+                state["status_at"] = text(row.get("status_at"))
     elif _flag(game.get("lc_thread_completed")):
         state["dev_status"] = "completed"
         state["status_at"] = text(game.get("lc_thread_completed_at"))
     else:
-        same_thread = row is not None and text(row.get("external_id")) == external_id
         kept = coerce_dev_status(row.get("dev_status")) if same_thread and row else ""
         if kept == "completed":
             kept = ""
         state["dev_status"] = kept
-        state["status_at"] = (
-            text(row.get("status_at")) if kept and same_thread and row else ""
-        )
+        state["status_at"] = text(row.get("status_at")) if same_thread and row else ""
     return state
 
 

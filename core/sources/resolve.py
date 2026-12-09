@@ -167,6 +167,44 @@ def choose(
     return result
 
 
+def stored_rating_site(
+    game: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]
+) -> str:
+    """Find the provider whose stored value matches the rating chosen for this game."""
+    from core.sources.identity import game_identities, source_in_use
+
+    rating = game.get("rating")
+    if not rating or not rows:
+        return ""
+    baseline = _decode_baseline(game.get(BASELINE_COLUMN)).get("rating")
+    if baseline and not values_equal("rating", rating, baseline):
+        return ""
+    own = {ref.site: ref for ref in game_identities(game)}
+    ignored = set(database.normalize_ignored_sources(game.get("ignored_sources")))
+    primary = database.normalize_primary_source(game.get("primary_source"))
+    for site in sorted(
+        rows, key=lambda site: (site != primary, builtin_provider_order(site))
+    ):
+        row = rows[site]
+        external_id = str(row.get("external_id") or "")
+        ref = own.get(site)
+        if ref is not None:
+            if external_id != ref.external_id or not source_in_use(game, ref):
+                continue
+        elif row.get("origin") != "group" or f"{site}:{external_id}" in ignored:
+            continue
+        values = row.get("field_values")
+        if not isinstance(values, Mapping):
+            continue
+        fields = cast(Mapping[str, object], values)
+        source_rating = fields.get("rating")
+        # A source whose rating differs did not give the stored value; a later
+        # source can still have given it (a stale or inactive row).
+        if source_rating and values_equal("rating", rating, source_rating):
+            return site
+    return ""
+
+
 def apply_choice(
     row: Mapping[str, object],
     chosen: Mapping[str, object],

@@ -16,11 +16,11 @@ async page => {
     await saveBtn.waitFor();
     check(await page.getByRole('button',{name:'Save as preset',exact:true}).count() === 0,'Old Save as preset label is gone');
     // Layout and sort share the View menu.
-    await page.getByRole('button',{name:/^View: Grid, sorted by F95 rating/}).click();
+    await page.getByRole('button',{name:/^View: Grid, sorted by Rating/}).click();
     const sortMenu = page.getByRole('menu',{name:'View options'});
     check(await sortMenu.getByRole('menuitemradio',{name:'Grid',exact:true}).getAttribute('aria-checked') === 'true','Grid selected');
     for (const name of ['List','Compact','Banner']) check(await sortMenu.getByRole('menuitemradio',{name,exact:true}).getAttribute('aria-checked') === 'false',`${name} unselected`);
-    check(await sortMenu.getByRole('menuitemradio',{name:'F95 rating',exact:true}).getAttribute('aria-checked') === 'true','F95 rating checked');
+    check(await sortMenu.getByRole('menuitemradio',{name:'Rating',exact:true}).getAttribute('aria-checked') === 'true','Rating checked');
     check(await sortMenu.getByRole('menuitemradio',{name:'My rating'}).getAttribute('aria-checked') === 'false','My rating listed');
     await page.keyboard.press('Escape'); await sortMenu.waitFor({state:'hidden'});
     await status.click(); check(await engine.isVisible() && await status.count() === 0,'Removing one preserves the other');

@@ -844,6 +844,18 @@ def test_api_launch_game_uses_selected_target_path_and_parent_playtime(monkeypat
     assert game["last_played"]
 
 
+def _check_saved_thread(api, url):
+    from core import database, lewdcorner
+
+    match = (
+        database.find_game_by_lc_url(url)
+        if lewdcorner.extract_thread_id(url)
+        else database.find_game_by_f95_url(url)
+    )
+    assert match
+    return api.check_game_for_updates(match["id"])
+
+
 def test_check_for_updates_rejects_unknown_version(monkeypatch):
     api = Api()
     add_game(
@@ -863,7 +875,7 @@ def test_check_for_updates_rejects_unknown_version(monkeypatch):
         },
     )
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is False
     assert result["error_code"] == "extract_failed"
@@ -871,6 +883,7 @@ def test_check_for_updates_rejects_unknown_version(monkeypatch):
 
 def test_check_for_updates_propagates_structured_scraper_error(monkeypatch):
     api = Api()
+    add_game("Demo", "", "https://f95zone.to/threads/demo.123/")
 
     monkeypatch.setattr(
         api.scraper,
@@ -882,7 +895,7 @@ def test_check_for_updates_propagates_structured_scraper_error(monkeypatch):
         },
     )
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is False
     assert result["error_code"] == "blocked"
@@ -907,7 +920,7 @@ def test_extract_failed_check_stores_page_metadata_it_read(monkeypatch):
         },
     )
 
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
 
     assert result["success"] is False
     assert result["error_code"] == "extract_failed"
@@ -1062,7 +1075,7 @@ def test_check_for_updates_succeeds_with_actionable_version(monkeypatch):
         },
     )
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is True
     assert result["version"] == "1.1"
@@ -1084,7 +1097,7 @@ def test_check_for_updates_stores_page_rating(monkeypatch):
         api.scraper, "get_thread_version", lambda *_args, **_kwargs: dict(page)
     )
 
-    assert api.check_for_updates(url)["success"] is True
+    assert _check_saved_thread(api, url)["success"] is True
     # The check queues a background resolve pass; let it end before the
     # manual rating below, or it can write the page rating back over it.
     assert api.source_resolver.wait_idle()
@@ -1104,7 +1117,7 @@ def test_check_for_updates_stores_page_rating(monkeypatch):
     )
     page.pop("rating")
     page.pop("rating_count")
-    assert api.check_for_updates(url)["success"] is True
+    assert _check_saved_thread(api, url)["success"] is True
     assert api.source_resolver.wait_idle()
     game = get_all_games()[0]
     assert game["rating"] == "4.1/5 (30 reviews)"
@@ -1214,7 +1227,7 @@ def test_check_for_updates_matches_unnormalized_url(monkeypatch):
         lambda *_args, **_kwargs: {"success": True, "version": "1.0"},
     )
 
-    result = api.check_for_updates("http://www.f95zone.to/threads/demo.123")
+    result = _check_saved_thread(api, "http://www.f95zone.to/threads/demo.123")
 
     assert result["has_update"] is False
     assert get_all_games()[0]["latest_version"] == "1.0"
@@ -1256,8 +1269,8 @@ def test_check_for_updates_reports_newly_finished_for_wishlist_only(monkeypatch)
         },
     )
 
-    first = api.check_for_updates(url)
-    second = api.check_for_updates(url)
+    first = _check_saved_thread(api, url)
+    second = _check_saved_thread(api, url)
     assert first["has_update"] is False
     assert first["newly_finished"] is True
     assert second["newly_finished"] is False
@@ -1279,7 +1292,7 @@ def test_check_for_updates_non_numeric_version(monkeypatch, local_version, has_u
             "version": api.scraper._extract_version_from_title("Demo [Final] [Dev]"),
         },
     )
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
     assert result["success"] is True
     assert result["version"] == "Final"
     assert result["has_update"] is has_update
@@ -1309,7 +1322,7 @@ def test_check_for_updates_returns_blocked_without_retry(monkeypatch):
 
     monkeypatch.setattr(api.scraper, "get_thread_version", fake_get_thread_version)
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is False
     assert result["error_code"] == "blocked"
@@ -1348,7 +1361,7 @@ def test_check_for_updates_backfills_missing_metadata(monkeypatch):
         },
     )
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is True
     assert result["metadata_updated"] == 1
@@ -1385,7 +1398,7 @@ def test_check_for_updates_fills_empty_f95_baseline_after_tag_edit(monkeypatch):
         },
     )
 
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
 
     assert result["success"] is True
     assert result["metadata_updated"] == 1
@@ -1509,7 +1522,7 @@ def test_check_for_updates_refreshes_thread_edit_metadata_without_overwriting_ex
         },
     )
 
-    result = api.check_for_updates("https://f95zone.to/threads/demo.123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/demo.123/")
 
     assert result["success"] is True
 
@@ -4200,7 +4213,7 @@ def test_screenshots_refresh_on_page_reads(monkeypatch):
             "screenshots": ["https://example.com/c.png"],
         },
     )
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
     assert result["success"] is True
     assert get_all_games()[0]["screenshots"] == ["https://example.com/c.png"]
 
@@ -4406,7 +4419,7 @@ def test_single_check_preserves_skip_and_scrapes_metadata(
         return_value={"success": True, "version": remote, "engine": "Unity"}
     )
     monkeypatch.setattr(api.scraper, "get_thread_version", scrape)
-    result = api.check_for_updates("https://f95zone.to/threads/123/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/123/")
     assert result["skipped"] is expected
     assert result["has_update"] is not expected
     assert get_all_games()[0]["latest_version"] == remote
@@ -5348,9 +5361,6 @@ def _mock_lc_checks(monkeypatch, *, feed=(), pages=None, available=True, catalog
     )
     monkeypatch.setattr(extension_bridge, "fetch", fetch)
     monkeypatch.setattr("core.game_lookup.lc_thread_entries", lambda ids: catalog or {})
-    monkeypatch.setattr(
-        "core.api_mixins.updates.lc_thread_entries", lambda ids: catalog or {}
-    )
     return urls
 
 
@@ -5680,10 +5690,12 @@ def test_single_check_uses_lc_thread_page_from_either_url(monkeypatch, has_f95):
     )
     monkeypatch.setattr(api.scraper, "get_thread_version", f95)
     monkeypatch.setattr(
-        "core.api_mixins.updates.f95_thread_entries",
+        "core.game_lookup.f95_thread_entries",
         lambda ids: {"9": {"version": "0.5", "ts": 1794096000}},
     )
-    result = api.check_for_updates(f95_url or "https://lewdcorner.com/threads/game.1/")
+    result = _check_saved_thread(
+        api, f95_url or "https://lewdcorner.com/threads/game.1/"
+    )
     assert result["success"], result
     assert (result["version"], result["latest_site"], result["newly_finished"]) == (
         "0.6",
@@ -5694,7 +5706,7 @@ def test_single_check_uses_lc_thread_page_from_either_url(monkeypatch, has_f95):
     assert calls == [lc_url]
     if has_f95:
         f95.assert_called_once_with(f95_url, include_metadata=True)
-        assert api.check_for_updates(lc_url)["latest_site"] == "lc"
+        assert _check_saved_thread(api, lc_url)["latest_site"] == "lc"
     else:
         f95.assert_not_called()
 
@@ -5716,7 +5728,7 @@ def test_single_lc_without_extension_uses_a_usable_catalog_entry(
     url = "https://lewdcorner.com/threads/1/"
     add_game("Game", "/game", lc_url=url, version="0.5")
     calls = _mock_lc_checks(monkeypatch, available=False, catalog={"1": entry})
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
     if usable:
         assert (
             result["success"] and result["has_update"] and result["latest_site"] == "lc"
@@ -5741,7 +5753,7 @@ def test_single_lc_page_login_error_falls_back_to_free_catalog(monkeypatch):
         pages={url: '<html data-template="login"></html>'},
         catalog={"1": {"version": "0.6", "ts": 1794268800, "tier": "Free"}},
     )
-    result = api.check_for_updates(url)
+    result = _check_saved_thread(api, url)
     assert result["success"] and result["version"] == "0.6" and result["has_update"], (
         result
     )
@@ -5866,7 +5878,10 @@ def test_import_check_includes_active_lc_only_games():
         "LC off", "", lc_url="https://lewdcorner.com/threads/3/", lc_mode="off"
     )
     local = add_game("Local", "/local.sh")
-    assert api._game_ids_with_url([f95, lc_only, lc_off, local]) == [f95, lc_only]
+    assert api._game_ids_with_version_source([f95, lc_only, lc_off, local]) == [
+        f95,
+        lc_only,
+    ]
 
 
 def _archived_library():
@@ -5942,7 +5957,7 @@ def test_single_check_of_archived_game_reports_no_update(monkeypatch):
         "get_thread_version",
         MagicMock(return_value={"success": True, "version": "0.7.1"}),
     )
-    result = api.check_for_updates("https://f95zone.to/threads/2/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/2/")
     assert result["version"] == "0.7.1"
     assert result["has_update"] is False
     assert result["archived"] is True
@@ -6092,10 +6107,10 @@ def test_single_check_reports_newly_abandoned(monkeypatch):
     )
     # A stale catalog entry never overwrites the page read.
     monkeypatch.setattr(
-        "core.api_mixins.updates.f95_thread_entries",
+        "core.game_lookup.f95_thread_entries",
         lambda ids: {"43": {"thread_onhold": False, "thread_abandoned": False}},
     )
-    result = api.check_for_updates("https://f95zone.to/threads/43/")
+    result = _check_saved_thread(api, "https://f95zone.to/threads/43/")
     assert result["newly_abandoned"] is True
     assert get_all_games()[0]["thread_abandoned"] == 1
 
@@ -6245,3 +6260,41 @@ def test_lc_page_states_never_decide_for_a_game_with_an_f95_thread(monkeypatch):
         thread_states_seen_at="2025-10-01T00:00:00Z",
     )
     assert stored(catalog["id"]) == (0, 1, "2025-10-01T00:00:00Z")
+
+
+def test_single_game_check_accepts_ryuugames_and_rejects_games_without_a_version_source(
+    monkeypatch,
+):
+    from core import database, game_lookup
+
+    api = Api()
+    ryuu = add_game("Ryuu", "/ryuu")
+    dlsite = add_game("DLsite", "/dlsite")
+    database.replace_game_links(
+        ryuu,
+        "user",
+        [{"source": "ryuugames", "id": "42", "url": "https://www.ryuugames.com/?p=42"}],
+    )
+    database.replace_game_links(
+        dlsite,
+        "user",
+        [
+            {
+                "source": "dlsite",
+                "id": "RJ01",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html",
+            }
+        ],
+    )
+    read = MagicMock(return_value={"catalog_entry": {"version": "2.0"}})
+    monkeypatch.setattr(game_lookup, "resolve_page", read)
+    assert api.check_game_for_updates(999999)["error_code"] == "game_not_found"
+    assert api.check_game_for_updates(dlsite)["error_code"] == "no_version_source"
+    update_setting("catalog_enabled", "0")
+    assert api.check_game_for_updates(ryuu)["error_code"] == "no_version_source"
+    read.assert_not_called()
+    update_setting("catalog_enabled", "1")
+    result = api.check_game_for_updates(ryuu)
+    assert result["success"] and result["has_update"]
+    assert (result["version"], result["latest_site"]) == ("2.0", "ryuugames")
+    read.assert_called_once_with("https://www.ryuugames.com/?p=42")

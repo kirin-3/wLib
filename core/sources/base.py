@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal, Protocol, TypedDict
 
+# These providers keep their URL in the legacy games row.
+THREAD_COLUMNS: dict[str, str] = {"f95": "f95_url", "lc": "lc_url"}
+
 BUILTIN_PROVIDER_ORDER: tuple[str, ...] = (
     "f95",
     "lc",
@@ -44,6 +47,9 @@ class LcCheckResultLike(Protocol):
     def game(self) -> Mapping[str, object] | None: ...
     @property
     def error(self) -> LcCheckErrorLike | None: ...
+
+    @property
+    def note(self) -> LcCheckErrorLike | None: ...
     @property
     def states(self) -> object: ...
 
@@ -230,6 +236,7 @@ class CheckOptions:
     refresh_info: bool
     automatic: bool
     archived_games: Sequence[Mapping[str, object]] = ()
+    single: bool = False
     earlier_results: Mapping[str, Mapping[int, object]] = field(
         default_factory=lambda: dict[str, Mapping[int, object]]()
     )
@@ -266,6 +273,10 @@ class F95Scraper(Protocol):
     ) -> object: ...
 
     def get_thread_metadata(self, url: str) -> object: ...
+
+    def get_thread_version(
+        self, url: str, *, include_metadata: bool = False
+    ) -> object: ...
 
 
 class F95Pages(Protocol):

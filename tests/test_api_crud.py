@@ -1046,3 +1046,126 @@ def test_delete_game_deletes_the_video_check_and_export_leaves_it_out(
     assert "clip.mp4" not in exported and "play_anyway" not in exported
     assert api.delete_game(game_id)["success"] is True
     assert not os.path.exists(cache)
+
+
+def test_game_ratings_report_their_source_and_preserve_user_ratings():
+    from core import database
+
+    game_id = database.add_game("DLsite game", "")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [
+            {
+                "source": "dlsite",
+                "id": "RJ01",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html",
+            }
+        ],
+    )
+    database.upsert_game_source_state(
+        game_id,
+        "dlsite",
+        "RJ01",
+        "own",
+        field_values={"rating": "4.5/5", "rating_count": 120},
+    )
+    database.update_game(game_id, {"rating": "4.5/5", "rating_count": 120})
+    api = Api()
+    assert api.get_games()[0]["rating_site"] == "dlsite"
+    assert api.update_game(game_id, {"rating": "2.5/5"})["success"]
+    assert api.get_games()[0]["rating_site"] == ""
+
+
+def test_hand_entered_site_links_route_threads_and_validate_atomically():
+    from core import database
+
+    api = Api()
+    dlsite = "https://www.dlsite.com/maniax/work/=/product_id/RJ01000000.html"
+    f95 = "https://f95zone.to/threads/100/"
+    lc = "https://lewdcorner.com/threads/200/"
+    made = api.add_game("DLsite only", "", links=[dlsite], fetch_metadata=False)
+    game_id = made["id"]
+    assert (
+        api.add_game("Duplicate", "", links=[dlsite], fetch_metadata=False)[
+            "error_code"
+        ]
+        == "duplicate_url"
+    )
+    assert database.get_game_links(game_id) == [
+        {"source": "dlsite", "id": "RJ01000000", "url": dlsite}
+    ]
+    assert (
+        api.update_game(
+            game_id, {"title": "Rejected", "links": ["https://example.com/game"]}
+        )["error_code"]
+        == "unknown_site"
+    )
+    assert database.get_game(game_id)["title"] == "DLsite only"
+    assert api.update_game(game_id, {"links": [f95, lc, dlsite]})["success"]
+    stored = database.get_game(game_id)
+    assert (stored["f95_url"], stored["lc_url"], stored["lc_mode"]) == (f95, lc, "on")
+    assert len(database.get_game_links(game_id)) == 1
+    for url in [
+        "https://f95zone.to/threads/101/",
+        "https://lewdcorner.com/threads/201/",
+    ]:
+        assert (
+            api.update_game(game_id, {"links": [url]})["error_code"]
+            == "thread_conflict"
+        )
+    assert database.get_game_links(game_id)[0]["id"] == "RJ01000000"
+    assert api.update_game(game_id, {"links": []})["success"]
+    assert database.get_game_links(game_id) == []
+
+
+def test_rating_site_skips_a_source_whose_rating_differs():
+    from core import database
+
+    f95 = "https://f95zone.to/threads/100/"
+    game_id = database.add_game("Two sources", "", f95)
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [
+            {
+                "source": "dlsite",
+                "id": "RJ01",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html",
+            }
+        ],
+    )
+    # A stale F95 row comes first in provider order but did not give the value.
+    database.upsert_game_source_state(
+        game_id, "f95", "100", "own", field_values={"rating": "4.0/5"}
+    )
+    database.upsert_game_source_state(
+        game_id, "dlsite", "RJ01", "own", field_values={"rating": "4.5/5"}
+    )
+    database.update_game(game_id, {"rating": "4.5/5"})
+    assert Api().get_games()[0]["rating_site"] == "dlsite"
+
+
+def test_hand_entered_link_keeps_the_catalog_links_of_an_lc_add(monkeypatch):
+    from core import database, game_lookup
+
+    lc = "https://lewdcorner.com/threads/300/"
+    vndb = "https://vndb.org/v17"
+    dlsite = "https://www.dlsite.com/maniax/work/=/product_id/RJ02000000.html"
+    monkeypatch.setattr(game_lookup, "f95_for_lc", lambda _lc_id: None)
+    monkeypatch.setattr(
+        game_lookup,
+        "lc_thread_entries",
+        lambda ids: {
+            "300": {
+                "title": "LC game",
+                "links": [{"source": "dlsite", "id": "RJ02000000", "url": dlsite}],
+            }
+        },
+    )
+    made = Api().add_game("LC game", "", lc_url=lc, links=[vndb], fetch_metadata=False)
+    assert made["success"], made
+    stored = {link["source"] for link in database.get_game_links(made["id"])}
+    assert stored == {"vndb", "dlsite"}
