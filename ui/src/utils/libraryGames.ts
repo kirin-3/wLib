@@ -23,6 +23,14 @@ export const LIBRARY_SOURCES = [
   { key: "none", label: "No site" },
 ] as const;
 
+/** The source filter's options: sites turned off in Settings are left out
+ * unless the filter already uses them, so a saved choice can still be cleared. */
+export const librarySourceOptions = (
+  sitesOff: readonly string[],
+  used: readonly string[] = [],
+): (typeof LIBRARY_SOURCES)[number][] =>
+  LIBRARY_SOURCES.filter(({ key }) => !sitesOff.includes(key) || used.includes(key));
+
 export const gameSources = (game: Pick<GameRecord, "f95_url" | "lc_url" | "links">): Set<string> => {
   const sources = new Set<string>();
   if (game.f95_url?.trim()) sources.add("f95");

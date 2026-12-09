@@ -26,7 +26,7 @@ test("ONBOARDING_STEPS defines the six steps in the fixed order", () => {
     [
       "Welcome",
       "Game catalog",
-      "LewdCorner",
+      "Sources",
       "Import from other apps",
       "Browser extension",
       "Done",
@@ -62,7 +62,7 @@ test("stepNumber and stepAnnouncement format the live-region message", () => {
   assert.equal(stepAnnouncement("import"), "Step 4 of 6, Import from other apps");
 });
 
-test("buildDoneSummary reflects catalog, LewdCorner, import count and extension pairing", () => {
+test("buildDoneSummary reflects catalog, sources, import count and extension pairing", () => {
   assert.deepEqual(
     buildDoneSummary({
       catalogEnabled: true,
@@ -72,7 +72,7 @@ test("buildDoneSummary reflects catalog, LewdCorner, import count and extension 
     }),
     [
       { id: "catalog", icon: "book", label: "Game catalog", value: "On", tone: "brand", set: true, action: null, note: null },
-      { id: "lc", icon: "world", label: "LewdCorner", value: "Off", tone: "muted", set: true, action: null, note: null },
+      { id: "lc", icon: "world", label: "Sources", value: "All sites on. Find LewdCorner threads off", tone: "brand", set: true, action: null, note: null },
       {
         id: "import", icon: "import", label: "Import from other apps", value: "None imported", tone: "muted",
         set: false, action: { step: "import", label: "Import games" }, note: null,
@@ -93,7 +93,7 @@ test("buildDoneSummary reflects catalog, LewdCorner, import count and extension 
     }),
     [
       { id: "catalog", icon: "book", label: "Game catalog", value: "Off", tone: "muted", set: true, action: null, note: null },
-      { id: "lc", icon: "world", label: "LewdCorner", value: "On", tone: "brand", set: true, action: null, note: null },
+      { id: "lc", icon: "world", label: "Sources", value: "All sites on. Find LewdCorner threads on", tone: "brand", set: true, action: null, note: null },
       {
         id: "import", icon: "import", label: "Import from other apps", value: "12 games imported", tone: "success",
         set: true, action: null, note: null,
@@ -199,7 +199,7 @@ test("railStepStates marks passed steps done or not set, and names each marker",
     [
       "Welcome, done",
       "Game catalog, done",
-      "LewdCorner, done",
+      "Sources, done",
       "Import from other apps, not set",
       "Browser extension, done",
       "Done",
@@ -264,4 +264,13 @@ test("catalogStepCopy names the deletion only when a local copy exists", () => {
     assert.match(help, /Settings → Sources\.$/);
     assert.doesNotMatch(help, /deleted|!/);
   }
+});
+
+test("buildDoneSummary lists the sites turned off", () => {
+  const row = (sitesOffNames: string[], lcEnabled = true) =>
+    buildDoneSummary({ catalogEnabled: true, lcEnabled, importedCount: 0, pairedBrowsers: [], sitesOffNames })
+      .find((item) => item.id === "lc");
+  assert.equal(row(["DLsite", "VNDB"])?.value, "Off: DLsite and VNDB. Find LewdCorner threads on");
+  assert.equal(row(["DLsite", "VNDB"])?.tone, "muted");
+  assert.equal(row(["LewdCorner"])?.value, "Off: LewdCorner");
 });

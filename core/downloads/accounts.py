@@ -22,6 +22,24 @@ def status() -> dict[str, object]:
             "connected": rpdl_connected(),
             "username": credentials.get(credentials.RPDL_USERNAME),
         },
+        "dlsite": dlsite_status(),
+    }
+
+
+def dlsite_status() -> dict[str, object]:
+    """Whether a DLsite session is stored, and the cached purchase count; no cookie."""
+    from core import database
+
+    stored = bool(credentials.get(credentials.DLSITE_SESSION))
+    expired = stored and (
+        credentials.get(credentials.DLSITE_SESSION_STATE) == "expired"
+    )
+    purchases, read_at = database.dlsite_purchase_summary() if stored else (0, "")
+    return {
+        "connected": stored and not expired,
+        "expired": expired,
+        "purchases": purchases,
+        "read_at": read_at,
     }
 
 

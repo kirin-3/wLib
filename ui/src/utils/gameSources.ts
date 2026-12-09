@@ -4,28 +4,42 @@ import type { GameRecord, GameSource, SourceProvider, StoreLink } from "../servi
 export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
 export const PROVIDER_SITES = new Set<string>(PROVIDER_ORDER);
 
-type OwnSources = Partial<Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "links">>;
+type OwnSources = Partial<Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "links" | "ignored_sources">>;
 
-export function sourceInUse(game: OwnSources, site: string): boolean {
+/** Provider ids the user turned off in Settings (`sources_off`). */
+export type SitesOff = readonly string[];
+
+// The backend's rule (`core/sources/identity.py` `source_in_use()`): no source
+// of a site turned off in Settings; the F95 thread; the LC thread unless turned
+// off for the game; the first link of another provider site unless its key is
+// in the game's ignored sources.
+export function sourceInUse(game: OwnSources, site: string, sitesOff: SitesOff = []): boolean {
+  if (sitesOff.includes(site)) return false;
   if (site === "f95") return !!game.f95_url?.trim();
   if (site === "lc") return !!game.lc_url?.trim() && game.lc_mode !== "off";
-  return PROVIDER_SITES.has(site) && !!game.links?.some((link) => link.source === site);
+  if (!PROVIDER_SITES.has(site)) return false;
+  const link = game.links?.find((item) => item.source === site);
+  if (!link) return false;
+  return !(game.ignored_sources ?? []).includes(`${site}:${link.id}`);
 }
 
-function versionSourceSites(game: OwnSources, catalogEnabled: boolean): string[] {
-  const threads = ["f95", "lc"].filter(site => sourceInUse(game, site));
+// Ryuugames versions are read live (catalog on or off), only for a game
+// without a thread in use. `catalogEnabled` stays for older callers.
+function versionSourceSites(game: OwnSources, _catalogEnabled: boolean, sitesOff: SitesOff): string[] {
+  const threads = ["f95", "lc"].filter(site => sourceInUse(game, site, sitesOff));
   if (threads.length) return threads;
-  return catalogEnabled && sourceInUse(game, "ryuugames") ? ["ryuugames"] : [];
+  return sourceInUse(game, "ryuugames", sitesOff) ? ["ryuugames"] : [];
 }
 
-export function hasVersionSource(game: OwnSources, catalogEnabled: boolean): boolean {
-  return versionSourceSites(game, catalogEnabled).length > 0;
+export function hasVersionSource(game: OwnSources, catalogEnabled: boolean, sitesOff: SitesOff = []): boolean {
+  return versionSourceSites(game, catalogEnabled, sitesOff).length > 0;
 }
 
 export function updateCheckDescription(
   games: readonly OwnSources[], providers: readonly SourceProvider[], catalogEnabled: boolean,
+  sitesOff: SitesOff = [],
 ): string {
-  const inUse = new Set(games.flatMap(game => versionSourceSites(game, catalogEnabled)));
+  const inUse = new Set(games.flatMap(game => versionSourceSites(game, catalogEnabled, sitesOff)));
   const names = providers
     .filter(provider => provider.capabilities.includes("version") && inUse.has(provider.id))
     .map(provider => provider.display_name);
@@ -62,12 +76,16 @@ export interface SourceRowViewModel {
   primary: boolean;
   ignored: boolean;
   turnedOff: boolean;
+  /** Turned off for every game in Settings, not for this game. */
+  siteOff: boolean;
   rating: string;
   ratingCount: number | null;
   fromCatalog: boolean;
   canMakePrimary: boolean;
   canIgnore: boolean;
   canStopIgnoring: boolean;
+  /** The game's own LC thread, DLsite, VNDB or Ryuugames link (not F95). */
+  canTurnOff: boolean;
 }
 
 export const siteLabel = (site: string, fallback = ""): string => {
@@ -119,12 +137,14 @@ export const buildSourceRows = (sources: GameSource[]): SourceRowViewModel[] => 
     primary: item.primary,
     ignored: false,
     turnedOff: !!item.turned_off,
+    siteOff: !!item.site_off,
     rating: item.rating || "",
     ratingCount: item.rating_count ?? null,
     fromCatalog: item.origin === "group",
     canMakePrimary: !item.primary && !item.turned_off && canSwitchPrimary,
-    canIgnore: item.origin === "group",
+    canIgnore: item.origin === "group" && !item.site_off,
     canStopIgnoring: false,
+    canTurnOff: item.origin === "own" && item.site !== "f95" && !item.site_off,
   }));
 };
 
@@ -142,12 +162,14 @@ export const buildIgnoredSourceRows = (ignored: GameSource[]): SourceRowViewMode
       primary: false,
       ignored: true,
       turnedOff: false,
+      siteOff: false,
       rating: "",
       ratingCount: null,
       fromCatalog: true,
       canMakePrimary: false,
       canIgnore: false,
       canStopIgnoring: true,
+      canTurnOff: false,
     }));
 };
 
@@ -173,6 +195,17 @@ export const hasSourcesSection = (
   ignoredRows: SourceRowViewModel[],
   otherLinks: StoreLink[],
 ): boolean => activeRows.length > 0 || ignoredRows.length > 0 || otherLinks.length > 0;
+
+/** The Undo toast text after a Turn off, Turn on, Ignore or Restore. */
+export const sourceChoiceMessage = (source: SourceRowViewModel, ignored: boolean): string => {
+  if (source.origin === "own") {
+    const what = source.site === "lc" ? "LewdCorner" : `${source.displayName} link`;
+    return `${what} turned ${ignored ? "off" : "on"} for this game.`;
+  }
+  return ignored
+    ? `Ignored ${source.displayName} from catalog.`
+    : `Restored ${source.displayName} from catalog.`;
+};
 
 export const resetFieldLabel = (field: string): string =>
   RESET_FIELD_LABELS[field] || field;

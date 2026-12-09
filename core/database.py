@@ -11,7 +11,7 @@ import re
 import time
 import os
 import json
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import closing, suppress
 from datetime import UTC, datetime
 from typing import NamedTuple, Protocol, TypedDict, cast
@@ -24,6 +24,12 @@ from core.host_platform import (
     get_data_dir,
     is_windows,
     windows_known_folder,
+)
+from core.source_choices import (
+    SOURCES_OFF_SETTING,
+    forget_sites_off,
+    normalize_ignored_sources as normalize_ignored_sources,
+    register_reader,
 )
 from core.store_links import (
     LINK_ORIGINS,
@@ -92,6 +98,9 @@ GENERAL_SETTINGS_KEYS = (
     # True once the F95 account import gave its two list tags default colors.
     "f95_list_tag_colors_seeded",
     "onboarding",
+    # Sites turned off in Settings, a JSON list of provider ids (design D11).
+    # wLib 1.1.0 ignores it and keeps using every site.
+    SOURCES_OFF_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 ONBOARDING_STEPS = ("welcome", "catalog", "lc", "import", "extension", "done")
@@ -292,32 +301,6 @@ def normalize_primary_source(value: object) -> str:
     """User-chosen primary source provider id, or '' for automatic."""
     normalized = str(value or "").strip().lower()
     return normalized if normalized and len(normalized) <= 40 else ""
-
-
-def normalize_ignored_sources(value: object) -> list[str]:
-    """Deduplicated list of 'site:id' keys that catalog groups cannot add."""
-    if isinstance(value, str):
-        try:
-            value = cast(object, json.loads(value))
-        except (ValueError, TypeError):
-            return []
-    if not isinstance(value, list):
-        return []
-    cleaned: list[str] = []
-    seen: set[str] = set()
-    for item in cast(list[object], value):
-        if not isinstance(item, str):
-            continue
-        site, sep, external_id = item.partition(":")
-        site = site.strip().lower()
-        external_id = external_id.strip()
-        if not sep or not site or not external_id:
-            continue
-        key = f"{site}:{external_id}"
-        if key not in seen:
-            seen.add(key)
-            cleaned.append(key)
-    return cleaned
 
 
 def normalize_play_status(
@@ -751,6 +734,97 @@ def compare_iso_moments(left: str, right: str) -> int | None:
 
 # Columns `_migrate_schema` adds to `game_source_state` (both TEXT, '' default).
 GAME_SOURCE_STATE_STATUS_COLUMNS = ("dev_status", "status_at")
+
+
+# `dlsite_purchases` columns (design D2). `genre_ids` holds the work's
+# DLsite genre ids (JSON list); `content_count` its number of files.
+DLSITE_PURCHASE_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("workno", "TEXT NOT NULL"),
+    ("site_id", "TEXT NOT NULL DEFAULT ''"),
+    ("work_type", "TEXT NOT NULL DEFAULT ''"),
+    ("age_category", "TEXT NOT NULL DEFAULT ''"),
+    ("name_en", "TEXT NOT NULL DEFAULT ''"),
+    ("name_ja", "TEXT NOT NULL DEFAULT ''"),
+    ("maker_id", "TEXT NOT NULL DEFAULT ''"),
+    ("maker_name", "TEXT NOT NULL DEFAULT ''"),
+    ("image_url", "TEXT NOT NULL DEFAULT ''"),
+    ("genre_ids", "TEXT NOT NULL DEFAULT '[]'"),
+    ("content_count", "INTEGER NOT NULL DEFAULT 0"),
+    ("regist_date", "TEXT NOT NULL DEFAULT ''"),
+    ("sales_date", "TEXT NOT NULL DEFAULT ''"),
+    ("upgrade_date", "TEXT NOT NULL DEFAULT ''"),
+    ("read_at", "TEXT NOT NULL DEFAULT ''"),
+)
+DLSITE_PURCHASE_FIELDS: tuple[str, ...] = tuple(
+    name for name, _ in DLSITE_PURCHASE_COLUMNS
+)
+
+
+_DLSITE_PURCHASE_DEFAULTS: dict[str, object] = {"genre_ids": "[]", "content_count": 0}
+
+
+def get_dlsite_purchases() -> dict[str, dict[str, object]]:
+    """The cached purchases by workno (empty when the table is missing)."""
+    try:
+        with closing(get_connection()) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = cast(
+                list[sqlite3.Row],
+                conn.execute("SELECT * FROM dlsite_purchases").fetchall(),
+            )
+    except sqlite3.Error:
+        return {}
+    return {
+        str(cast(object, row["workno"])): {
+            key: cast(object, row[key]) for key in row.keys()
+        }
+        for row in rows
+    }
+
+
+def replace_dlsite_purchases(rows: Sequence[Mapping[str, object]]) -> None:
+    """Replace the cached purchases with a finished read's rows, in one step."""
+    keep = [str(row.get("workno") or "") for row in rows]
+    placeholders = ", ".join("?" * len(DLSITE_PURCHASE_FIELDS))
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("CREATE TEMP TABLE IF NOT EXISTS _keep (workno TEXT)")
+        _ = conn.execute("DELETE FROM _keep")
+        _ = conn.executemany("INSERT INTO _keep VALUES (?)", [(w,) for w in keep])
+        _ = conn.execute(
+            "DELETE FROM dlsite_purchases WHERE workno NOT IN (SELECT workno FROM _keep)"
+        )
+        _ = conn.executemany(
+            f"INSERT OR REPLACE INTO dlsite_purchases ({', '.join(DLSITE_PURCHASE_FIELDS)}) VALUES ({placeholders})",
+            [
+                tuple(
+                    row.get(name, _DLSITE_PURCHASE_DEFAULTS.get(name, ""))
+                    for name in DLSITE_PURCHASE_FIELDS
+                )
+                for row in rows
+            ],
+        )
+        _ = conn.execute("DROP TABLE _keep")
+
+
+def clear_dlsite_purchases() -> None:
+    """Sign out: no cached purchase stays (design D1)."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("DELETE FROM dlsite_purchases")
+
+
+def dlsite_purchase_summary() -> tuple[int, str]:
+    """(number of cached purchases, when they were read) for the account row."""
+    try:
+        with closing(get_connection()) as conn:
+            row = cast(
+                tuple[int, str | None],
+                conn.execute(
+                    "SELECT COUNT(*), MAX(read_at) FROM dlsite_purchases"
+                ).fetchone(),
+            )
+    except sqlite3.Error:
+        return 0, ""
+    return int(row[0]), str(row[1] or "")
 
 
 def get_game_source_states(
@@ -1593,6 +1667,15 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
                 f"ALTER TABLE game_source_state ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             )
 
+    # Device-local cache of the signed-in DLsite account's game purchases
+    # (design D2). Never exported, synced or backed up; older wLib ignores it.
+    _ = cursor.execute(f"""
+        CREATE TABLE IF NOT EXISTS dlsite_purchases (
+            {", ".join(f"{name} {kind}" for name, kind in DLSITE_PURCHASE_COLUMNS)},
+            PRIMARY KEY (workno)
+        )
+    """)
+
     _ = cursor.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('proton_path', '')"
     )
@@ -2167,6 +2250,27 @@ def get_game_links(game_id: int) -> list[StoreLink]:
     ]
 
 
+def add_game_link(
+    game_id: int,
+    link: Mapping[str, object],
+    *,
+    origin: str = "user",
+    connection: sqlite3.Connection,
+) -> None:
+    """Add one store link of `origin` to a game, keeping its other links."""
+    rows = cast(
+        list[tuple[str, str, str]],
+        connection.execute(
+            "SELECT source, external_id, url FROM game_links WHERE game_id = ? AND origin = ?",
+            (game_id, origin),
+        ).fetchall(),
+    )
+    current: list[Mapping[str, object]] = [
+        {"source": source, "id": identity, "url": url} for source, identity, url in rows
+    ]
+    replace_game_links(game_id, origin, [*current, link], connection=connection)
+
+
 def replace_game_links(
     game_id: int,
     origin: str,
@@ -2511,6 +2615,9 @@ def _latest_for_game(
         if uses_source(game, "lc")
         else None
     )
+    if f95 is None and lc is None and game.get("latest_site") == "ryuugames":
+        # A game without a thread in use keeps its Ryuugames version (design D8).
+        return str(game.get("latest_version") or ""), "ryuugames"
     return lewdcorner.pick_latest(f95, lc)
 
 
@@ -3377,7 +3484,13 @@ def update_game(
                 )
             if LEGACY_STATE_COLUMNS & safe_fields.keys():
                 _ = _reconcile_source_state([game_id], conn)
-            if "lc_mode" in safe_fields:
+            if (
+                "lc_mode" in safe_fields
+                or "ignored_sources" in safe_fields
+                or user_links is not None
+            ):
+                # A source turned on or off, or a link added or removed, can
+                # change which source gives the latest version.
                 from core.sources.state import resolve_latest
 
                 safe_fields.update(
@@ -3702,6 +3815,8 @@ def update_settings(
             list(values.items()),
         )
         conn.commit()
+    if SOURCES_OFF_SETTING in values:
+        forget_sites_off()
 
 
 def get_save_backup_keep() -> int | None:
@@ -4538,3 +4653,36 @@ def delete_download_job(job_id: str) -> bool:
         cursor = conn.execute("DELETE FROM download_jobs WHERE id = ?", (job_id,))
         conn.commit()
         return cursor.rowcount > 0
+
+
+def repick_latest_for_sites(sites: Collection[str]) -> list[int]:
+    """Write again the legacy columns of games with a thread or link on `sites`.
+
+    Called after sites were turned on or off in Settings, or a backup or sync
+    changed that setting (design D11). Returns the games that changed.
+    """
+    from core.sources.identity import game_identities_for
+    from core.sources.state import resolve_latest
+
+    wanted = set(sites)
+    changed: list[int] = []
+    if not wanted:
+        return changed
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        game_ids = [
+            int(row[0])
+            for row in cast(
+                list[tuple[int]], conn.execute("SELECT id FROM games").fetchall()
+            )
+        ]
+        for game_id, refs in game_identities_for(game_ids, connection=conn).items():
+            if any(ref.site in wanted for ref in refs) and resolve_latest(
+                game_id, connection=conn, lc_choice_changed=True
+            ):
+                changed.append(game_id)
+    return changed
+
+
+# `core.sources.identity` reads the sites turned off in Settings through this.
+register_reader(lambda: get_setting(SOURCES_OFF_SETTING), lambda: DB_PATH)

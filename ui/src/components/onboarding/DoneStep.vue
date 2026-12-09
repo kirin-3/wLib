@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { siteSwitches } from "../../utils/sourceSites";
 import { computed, onMounted, type Component } from "vue";
 import {
   IconBook2,
@@ -39,6 +40,9 @@ const summaryRows = computed(() =>
     ...progress.value,
     catalogEnabled: onboarding.catalogEnabled.value,
     lcEnabled: onboarding.lcEnabled.value,
+    sitesOffNames: siteSwitches(onboarding.providers.value)
+      .filter((site) => onboarding.sitesOff.value.includes(site.id))
+      .map((site) => site.label),
     gamingMode: gamingMode.value,
   }),
 );

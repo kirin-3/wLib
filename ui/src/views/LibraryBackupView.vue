@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../composables/useSitesOff";
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch, type Component, type Ref } from "vue";
 import {
   IconAlertTriangle,
@@ -19,10 +20,12 @@ import {
   IconTerminal2,
   IconUserCheck,
   IconWorldDownload,
+  IconShoppingBag,
   IconX,
 } from "@tabler/icons-vue";
 import { api } from "../services/api";
 import ExternalImportPanel from "../components/ExternalImportPanel.vue";
+import DlsitePurchasesPanel from "../components/DlsitePurchasesPanel.vue";
 import PathStatus from "../components/PathStatus.vue";
 import {
   F95AccountImport, createF95AccountPolling, f95AccountPreviewNote, f95AccountProgressText, f95AccountResultText,
@@ -34,7 +37,7 @@ import type {
 } from "../services/api";
 import { useRoute } from "vue-router";
 
-type BackupTab = "export" | "import" | "external" | "f95";
+type BackupTab = "export" | "import" | "external" | "f95" | "dlsite";
 
 interface SectionOption {
   id: LibraryBackupSection;
@@ -276,7 +279,7 @@ const route = useRoute();
 const followTabHash = () => {
   const tab = route.hash.slice(1);
   if (tab === "external") openExternalTab();
-  else if (tab === "export" || tab === "import" || tab === "f95") activeTab.value = tab;
+  else if (tab === "export" || tab === "import" || tab === "f95" || tab === "dlsite") activeTab.value = tab;
 };
 watch(() => route.hash, followTabHash, { immediate: true });
 
@@ -323,6 +326,12 @@ const runImport = async () => {
     importing.value = false;
   }
 };
+// The F95 and DLsite account tabs are hidden while their site is turned off in Settings.
+const sitesOff = useSitesOff();
+watch(sitesOff, (off) => {
+  if (off.includes("f95") && activeTab.value === "f95") activeTab.value = "export";
+  if (off.includes("dlsite") && activeTab.value === "dlsite") activeTab.value = "export";
+});
 </script>
 
 <template>
@@ -373,12 +382,23 @@ const runImport = async () => {
           From another app
         </button>
         <button
+          v-if="!sitesOff.includes('f95')"
           type="button"
           :class="['backup-tab', activeTab === 'f95' ? 'backup-tab-active' : '']"
           @click="activeTab = 'f95'"
         >
           <IconWorldDownload />
           F95 account
+        </button>
+        <button
+          v-if="!sitesOff.includes('dlsite')"
+          type="button"
+          :class="['backup-tab', activeTab === 'dlsite' ? 'backup-tab-active' : '']"
+          data-testid="backup-tab-dlsite"
+          @click="activeTab = 'dlsite'"
+        >
+          <IconShoppingBag />
+          DLsite account
         </button>
       </div>
 
@@ -550,6 +570,8 @@ const runImport = async () => {
 
       <ExternalImportPanel v-else-if="activeTab === 'external'" variant="page" />
 
+      <DlsitePurchasesPanel v-else-if="activeTab === 'dlsite'" />
+
       <section v-else-if="activeTab === 'f95'" class="backup-body f95-account">
         <div class="backup-note">
           <IconInfoCircle />
@@ -619,7 +641,7 @@ const runImport = async () => {
         </div>
       </section>
 
-      <footer v-if="activeTab !== 'external'" class="backup-footer">
+      <footer v-if="activeTab !== 'external' && activeTab !== 'dlsite'" class="backup-footer">
         <div class="backup-feedback">
           <p v-if="activeTab === 'export' && exportError" class="backup-error">
             {{ exportError }}

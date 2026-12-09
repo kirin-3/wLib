@@ -301,3 +301,22 @@ def test_discard_removes_only_an_unused_game_discover_created(
         "success": False,
         "error": "Invalid game id",
     }
+
+
+def test_sites_turned_off_hide_games_found_only_on_them(tmp_path, monkeypatch) -> None:
+    api = _api(tmp_path, monkeypatch)
+    before = cast(list[dict[str, object]], api.search_discover({"limit": 200})["games"])
+    single = [game for game in before if len(cast(list[str], game["sites"])) == 1]
+    assert single
+    site = cast(list[str], single[0]["sites"])[0]
+    only_site = {
+        game["key"] for game in before if cast(list[str], game["sites"]) == [site]
+    }
+    update_setting("sources_off", f'["{site}"]')
+    after = cast(list[dict[str, object]], api.search_discover({"limit": 200})["games"])
+    keys = {game["key"] for game in after}
+    assert keys == {game["key"] for game in before} - only_site
+    chosen = api.search_discover({"include_sites": [site], "limit": 200})
+    assert {
+        game["key"] for game in cast(list[dict[str, object]], chosen["games"])
+    } == keys

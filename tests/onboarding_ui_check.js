@@ -132,7 +132,7 @@ async (page) => {
     await overlay().waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: /Add/i }).first().waitFor({ timeout: 5000 });
 
-    // 4. Full 6-step flow: Welcome -> Catalog -> LewdCorner -> Import -> Extension -> Done, plus resume check.
+    // 4. Full 6-step flow: Welcome -> Catalog -> Sources -> Import -> Extension -> Done, plus resume check.
     phase = "catalog-and-lc-steps";
     await startFresh({
       motion: "off",
@@ -174,13 +174,13 @@ async (page) => {
       "catalog_enabled was not saved as false",
     );
 
-    // Next releases catalog hold once and opens LewdCorner step.
+    // Next releases catalog hold once and opens Sources step.
     await dialog().getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("heading", { name: "LewdCorner", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
     const afterCatalogNext = await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-onboarding") || "{}"));
     check(afterCatalogNext.release_calls === 1, `Expected release_calls=1, got ${afterCatalogNext.release_calls}`);
 
-    // Because catalog is off, the catalog-off note is visible on LewdCorner step.
+    // Because catalog is off, the catalog-off note is visible on Sources step.
     await page.getByTestId("lc-catalog-off-note").waitFor();
     // Toggle Find LewdCorner threads on -> saves immediately.
     check(!(await dialog().getByRole("switch", { name: "Find LewdCorner threads" }).isChecked()), "LC switch should start unchecked");
@@ -191,14 +191,35 @@ async (page) => {
       "lc_enabled was not saved as true",
     );
 
-    // Go back to Catalog, turn catalog ON, go to LewdCorner -> note disappears!
+    // Go back to Catalog, turn catalog ON, go to Sources -> note disappears!
     await dialog().getByRole("button", { name: "Back", exact: true }).click();
     await page.getByRole("heading", { name: "Game catalog", exact: true }).waitFor();
     await dialog().locator("label:has(#onboarding-catalog-enabled)").click();
     await dialog().getByText("Saved", { exact: true }).waitFor();
     await dialog().getByRole("button", { name: "Next", exact: true }).click();
-    await page.getByRole("heading", { name: "LewdCorner", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
     check(!(await page.getByTestId("lc-catalog-off-note").count()), "Catalog-off note should hide when catalog is on");
+
+    // Site switches: one per site; DLsite off saves sources_off; LC off disables "Find LewdCorner threads".
+    for (const name of ["F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames"]) {
+      check(await dialog().getByRole("switch", { name, exact: true }).isChecked(), `${name} should start on`);
+    }
+    await dialog().locator("label:has(#onboarding-site-dlsite)").click();
+    await page.getByTestId("onboarding-site-dlsite").getByText("Saved", { exact: true }).waitFor();
+    check(
+      await page.evaluate(() => JSON.stringify(JSON.parse(localStorage.getItem("wlib-mock-settings") || "{}").sources_off) === '["dlsite"]'),
+      "sources_off was not saved as [dlsite]",
+    );
+    await dialog().locator("label:has(#onboarding-site-lc)").click();
+    await page.getByTestId("onboarding-site-lc").getByText("Saved", { exact: true }).waitFor();
+    check(await dialog().locator("#onboarding-lc-enabled").isDisabled(), "Find LewdCorner threads must be disabled while LC is off");
+    await dialog().locator("label:has(#onboarding-site-lc)").click();
+    await page.getByTestId("onboarding-site-lc").getByText("Saved", { exact: true }).waitFor();
+    check(!(await dialog().locator("#onboarding-lc-enabled").isDisabled()), "Find LewdCorner threads must be enabled again");
+    // Turning F95 off asks first; Cancel keeps it on.
+    await dialog().locator("label:has(#onboarding-site-f95)").click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    check(await dialog().getByRole("switch", { name: "F95Zone", exact: true }).isChecked(), "Cancel must keep F95Zone on");
     // Turn catalog back off so Done summary verifies Catalog=Off, LC=On later? Let's keep Catalog=On, LC=On!
 
     // 5. Import step: shows existing games note, busy disables nav buttons during import, Next without import keeps library unchanged.
@@ -360,13 +381,27 @@ async (page) => {
     await dialog().waitFor();
     await page.getByRole("heading", { name: "Browser extension", exact: true }).waitFor();
 
+    // A step saved as "lc" by an older wLib still opens the Sources step.
+    await page.evaluate(() => {
+      const state = JSON.parse(localStorage.getItem("wlib-mock-onboarding") || "{}");
+      localStorage.setItem("wlib-mock-onboarding", JSON.stringify({ ...state, step: "lc" }));
+    });
+    await page.reload();
+    await dialog().waitFor();
+    await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
+    check((await page.getByText("Step 3 of 6", { exact: false }).count()) > 0, "Sources must stay Step 3 of 6");
+    await dialog().getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("heading", { name: "Import from other apps", exact: true }).waitFor();
+    await dialog().getByRole("button", { name: "Next", exact: true }).click();
+    await page.getByRole("heading", { name: "Browser extension", exact: true }).waitFor();
+
     // 8. Done step: summary matches choices and Go to library saves done and opens Library.
     phase = "done-step";
     // An empty library, no import in this run, and no paired browser.
     check((await railState("import")) === "not-set", `Rail import must be not set on Extension, got ${await railState("import")}`);
     check((await railName("import"))?.trim() === "Import from other apps, not set", `Rail import name: ${await railName("import")}`);
     check(!(await railHasCheck("import")), "A not-set rail step must not show a check");
-    check((await railState("lc")) === "done", "LewdCorner is a choice and must show done");
+    check((await railState("lc")) === "done", "Sources is a choice and must show done");
     await dialog().getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("heading", { name: "Setup is finished", exact: true }).waitFor();
     check((await page.getByTestId("done-left-text").textContent())?.trim() === "2 things are left for later.", "Done must count 2 things left");
@@ -402,7 +437,7 @@ async (page) => {
     await dialog().getByRole("button", { name: "Next", exact: true }).click();
     await page.getByRole("heading", { name: "Setup is finished", exact: true }).waitFor();
     check((await dialog().locator('[data-summary-row="catalog"]').textContent())?.includes("On"), "Done summary catalog mismatch");
-    check((await dialog().locator('[data-summary-row="lc"]').textContent())?.includes("On"), "Done summary LC mismatch");
+    check((await dialog().locator('[data-summary-row="lc"]').textContent())?.includes("Off: DLsite. Find LewdCorner threads on"), "Done summary sources mismatch");
     check(!(await dialog().getByRole("button", { name: "Skip setup", exact: true }).count()), "Done step must not offer Skip setup");
 
     await dialog().getByRole("button", { name: "Go to library", exact: true }).click();
@@ -480,14 +515,14 @@ async (page) => {
     await dialog().getByRole("switch", { name: "Download the game catalog" }).focus();
     await dispatch({ type: "activate" });
     await dialog().getByText("Saved", { exact: true }).waitFor();
-    // RB -> LewdCorner
+    // RB -> Sources
     await dispatch({ type: "nextTab" });
-    await page.getByRole("heading", { name: "LewdCorner", exact: true }).waitFor();
-    // LB -> Catalog, RB -> LewdCorner
+    await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
+    // LB -> Catalog, RB -> Sources
     await dispatch({ type: "prevTab" });
     await page.getByRole("heading", { name: "Game catalog", exact: true }).waitFor();
     await dispatch({ type: "nextTab" });
-    await page.getByRole("heading", { name: "LewdCorner", exact: true }).waitFor();
+    await page.getByRole("heading", { name: "Sources", exact: true }).waitFor();
     // RB -> Import
     await dispatch({ type: "nextTab" });
     await page.getByRole("heading", { name: "Import from other apps", exact: true }).waitFor();

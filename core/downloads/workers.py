@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import final
+from typing import cast, final
 
 from core.downloads import failures, roots
 from core.downloads.queue import (
@@ -49,6 +49,18 @@ _TORRENT_DETAIL_KEYS = (
     "installed",
     "restarting",
 )
+
+
+def _saved_part_names(job: QueueJob) -> list[str]:
+    """The saved file names of a finished multi-part job (plain names only)."""
+    raw = job.source.get("archive_parts")
+    if not isinstance(raw, list):
+        return []
+    return [
+        item
+        for item in cast(list[object], raw)
+        if isinstance(item, str) and item and Path(item).name == item
+    ]
 
 
 def _int(value: object) -> int:
@@ -517,6 +529,9 @@ class HostWorker:
             _ = delete_part(part, directory=root)
         if job.state == READY and archive and roots.is_available(root):
             _ = self._manager.delete_archive(archive, directory=root)
+            for name in _saved_part_names(job):
+                if name != Path(archive).name:
+                    _ = self._manager.delete_archive(str(root / name), directory=root)
 
     def forget(self, job: QueueJob) -> None:
         # The job's root is not available: drop only what is kept in memory.
@@ -540,6 +555,15 @@ class HostWorker:
         archive = str(snapshot.get("archive_path") or "")
         if archive and job.source.get("archive") != Path(archive).name:
             job.source["archive"] = Path(archive).name
+        # A DLsite purchase in several files: every published part, by name.
+        raw_parts = snapshot.get("archive_parts")
+        part_names = (
+            [Path(str(item)).name for item in cast(list[object], raw_parts)]
+            if isinstance(raw_parts, list) and len(cast(list[object], raw_parts)) > 1
+            else []
+        )
+        if part_names and job.source.get("archive_parts") != part_names:
+            job.source["archive_parts"] = part_names
         total = snapshot.get("total")
         phase = _HOST_PHASES.get(str(snapshot.get("outcome") or ""), PHASE_IDLE)
         error = str(snapshot.get("error") or "")

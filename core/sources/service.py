@@ -16,7 +16,12 @@ from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
 from core.sources.game_sources import sources_for_games
-from core.sources.identity import game_identities, has_identity, uses_source
+from core.sources.identity import (
+    game_identities,
+    has_identity,
+    source_in_use,
+    uses_source,
+)
 from core.sources.registry import get_provider
 from core.sources.resolve import (
     apply_choice,
@@ -40,6 +45,26 @@ from core.thread_details import BASELINE_COLUMN
 
 BATCH_SIZE = 200
 _PAGE_SITES = frozenset({"f95", "lc"})
+
+
+def _read_values(ref: SourceRef, owned: frozenset[str]) -> bool:
+    """Whether the row holds values wLib read itself, kept with the catalog off.
+
+    F95 and LC page reads, and DLsite works the signed-in account owns (the
+    purchase read gives their values, design D3).
+    """
+    return ref.site in _PAGE_SITES or (
+        ref.site == "dlsite" and ref.external_id.upper() in owned
+    )
+
+
+def _owned_dlsite_worknos() -> frozenset[str]:
+    try:
+        return frozenset(database.get_dlsite_purchases())
+    except Exception:
+        return frozenset()
+
+
 # Columns a tag merge writes that the library does not show.
 _HIDDEN_TAG_COLUMNS = frozenset({SOURCE_TAGS_COLUMN, "user_f95_tags"})
 
@@ -183,6 +208,7 @@ def resolve_games(
 
     chunk_size = max(1, int(batch_size))
     catalog_on = _catalog_available()
+    owned = _owned_dlsite_worknos()
     lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
     lc_plus = database.lc_plus_effective()
     tags_enabled = source_tags_enabled(database.get_setting(SOURCE_TAGS_SETTING))
@@ -196,6 +222,9 @@ def resolve_games(
         sources_by_game = sources_for_games(
             chunk_games, lc_enabled=lc_enabled, lc_plus=lc_plus
         )
+        links_by_id: dict[int, object] = {
+            int(str(game["id"])): game.get("links") for game in chunk_games
+        }
 
         # Fetch catalog values once per provider for the whole chunk, outside
         # any write transaction on wlib.db.
@@ -263,7 +292,7 @@ def resolve_games(
                                 stored_at,
                                 cat_vals,
                                 cat_at,
-                                replace_on_newer=ref.site not in _PAGE_SITES,
+                                replace_on_newer=not _read_values(ref, owned),
                             )
                             needs_upsert = (
                                 not same_id
@@ -286,7 +315,7 @@ def resolve_games(
                                 SourceValues,
                                 cast(object, {**merged, "values_at": merged_at}),
                             )
-                        elif stored_vals and ref.site in _PAGE_SITES:
+                        elif stored_vals and _read_values(ref, owned):
                             effective_values[ref.site] = cast(
                                 SourceValues,
                                 cast(object, {**stored_vals, "values_at": stored_at}),
@@ -294,7 +323,7 @@ def resolve_games(
                     else:
                         # Spec: when the catalog is off/missing/unreadable,
                         # catalog sources give no values and change nothing.
-                        if stored_vals and ref.site in _PAGE_SITES:
+                        if stored_vals and _read_values(ref, owned):
                             effective_values[ref.site] = cast(
                                 SourceValues,
                                 cast(object, {**stored_vals, "values_at": stored_at}),
@@ -303,9 +332,15 @@ def resolve_games(
                 if catalog_on:
                     # Rows of every identity stay, active or not (an LC
                     # thread keeps its version while LC is off for it).
+                    # `fresh_row` has no links; the loaded game has them, so
+                    # a turned-off own link keeps its row too (design D7).
+                    linked: dict[str, object] = {
+                        **fresh_row,
+                        "links": links_by_id.get(gid),
+                    }
                     kept_sites = [
                         *(ref.site for ref in active_refs),
-                        *(ref.site for ref in game_identities(fresh_row)),
+                        *(ref.site for ref in game_identities(linked)),
                     ]
                     if set(game_states) - set(kept_sites):
                         database.prune_game_source_states(
@@ -366,6 +401,7 @@ def source_values_for_game(
     raw_id = game.get("id")
     gid = int(str(raw_id)) if raw_id is not None else -1
     catalog_on = _catalog_available()
+    owned = _owned_dlsite_worknos()
     stored_states = (
         database.get_game_source_states([gid]).get(gid, {}) if gid > 0 else {}
     )
@@ -398,12 +434,12 @@ def source_values_for_game(
                 stored_at,
                 cat_vals,
                 cat_at,
-                replace_on_newer=ref.site not in _PAGE_SITES,
+                replace_on_newer=not _read_values(ref, owned),
             )
             effective[ref.site] = cast(
                 SourceValues, cast(object, {**merged, "values_at": merged_at})
             )
-        elif stored_vals and (catalog_on or ref.site in _PAGE_SITES):
+        elif stored_vals and (catalog_on or _read_values(ref, owned)):
             effective[ref.site] = cast(
                 SourceValues, cast(object, {**stored_vals, "values_at": stored_at})
             )
@@ -426,7 +462,7 @@ def snapshot_game_undo_fields(
     }
     if own_lc is not None:
         previous["lc_mode"] = lewdcorner.mode_for_write(
-            own_lc.url, not uses_source(game, "lc")
+            own_lc.url, not source_in_use(game, own_lc, off=())
         )
     keys = (
         set(fields)

@@ -18,6 +18,10 @@ MEGA_EMAIL = "mega_email"
 RPDL_USERNAME = "rpdl_username"
 RPDL_PASSWORD = "rpdl_password"
 RPDL_TOKEN = "rpdl_token"
+# DLsite session (cookies and User-Agent, JSON) and its state
+# ('connected' or 'expired'), design D1.
+DLSITE_SESSION = "dlsite_session"
+DLSITE_SESSION_STATE = "dlsite_session_state"
 
 
 def get(key: str) -> str:

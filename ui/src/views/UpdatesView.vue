@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../composables/useSitesOff";
 import { gameCoverSrc } from "../utils/gameCover";
 import CoverImage from "../components/CoverImage.vue";
 import CoverPlaceholder from "../components/CoverPlaceholder.vue";
@@ -185,10 +186,12 @@ const notificationSettingError = ref("");
 const lcEnabled = ref(false);
 const catalogEnabled = ref(false);
 const providers = ref<Awaited<ReturnType<typeof api.getSettings>>["providers"]>([]);
-const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value);
+const sitesOff = useSitesOff();
+const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value, sitesOff.value);
 const lcPlus = ref(false);
 const hasDownloadSite = (game: GameRecord) => downloadSites(game, {
   lc_plus: lcPlus.value,
+  sites_off: sitesOff.value,
 }).length > 0;
 const loadUpdateSettings = async () => {
   notificationSettingError.value = "";
@@ -734,7 +737,7 @@ const emptyState = computed(() => updatesEmptyState({
   resultCount: status.value.results.length,
   errorCount: gamesWithErrors.value.length,
 }));
-const checkDescription = computed(() => updateCheckDescription(games.value, providers.value, catalogEnabled.value));
+const checkDescription = computed(() => updateCheckDescription(games.value, providers.value, catalogEnabled.value, sitesOff.value));
 const checkPace = computed(() =>
   `wLib spaces out F95Zone requests by ${statusDelaySeconds.value} seconds.`,
 );

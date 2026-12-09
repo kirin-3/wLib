@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from core import database, game_lookup, lewdcorner
 from core.sources.base import SourceRef
+from core.source_choices import sites_off
 from core.sources.identity import source_in_use, sources_in_use
 from core.sources.registry import get_provider, provider_order
 
@@ -38,6 +39,8 @@ def sources_for_games_detailed(
         lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
     if lc_plus is None:
         lc_plus = database.lc_plus_effective()
+    # Sites turned off in Settings give no source, own or from a group (D11).
+    off = sites_off()
 
     own_by_game: dict[int, list[SourceRef]] = {}
     ignored_keys_by_game: dict[int, set[str]] = {}
@@ -50,7 +53,7 @@ def sources_for_games_detailed(
             continue
         game_id = int(str(raw_id))
         game_by_id[game_id] = game
-        own = sources_in_use(game)
+        own = sources_in_use(game, off=off)
         own_by_game[game_id] = own
         ignored_keys_by_game[game_id] = set(
             database.normalize_ignored_sources(game.get("ignored_sources"))
@@ -87,7 +90,7 @@ def sources_for_games_detailed(
             partners = partners_by_identity.get((own_ref.site, own_ref.external_id), ())
             for partner_site, partner_id in partners:
                 provider = get_provider(partner_site)
-                if provider is None:
+                if provider is None or provider.id in off:
                     continue
                 candidate = SourceRef(
                     site=provider.id,
@@ -96,7 +99,7 @@ def sources_for_games_detailed(
                     origin="group",
                 )
                 if partner_site == "lc":
-                    if not lc_enabled or not source_in_use(game, candidate):
+                    if not lc_enabled or not source_in_use(game, candidate, off=off):
                         continue
                     tier = lc_tiers.get(partner_id, "")
                     if tier.casefold() == "premium" and not lc_plus:

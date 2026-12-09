@@ -21,7 +21,7 @@ export interface OnboardingStepMeta {
 export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
   { id: "welcome", label: "Welcome" },
   { id: "catalog", label: "Game catalog" },
-  { id: "lc", label: "LewdCorner" },
+  { id: "lc", label: "Sources" },
   { id: "import", label: "Import from other apps" },
   { id: "extension", label: "Browser extension" },
   { id: "done", label: "Done" },
@@ -82,6 +82,8 @@ export interface OnboardingProgressInput {
 export interface OnboardingSummaryInput extends OnboardingProgressInput {
   catalogEnabled: boolean;
   lcEnabled: boolean;
+  /** Names of the sites turned off in the Sources step, in provider order. */
+  sitesOffNames?: readonly string[];
   /** Steam Gaming Mode: no desktop browser, so no "Pair now" action. */
   gamingMode?: boolean;
 }
@@ -189,6 +191,15 @@ export interface OnboardingSummaryRow {
   note: string | null;
 }
 
+function sourcesSummary(input: OnboardingSummaryInput): string {
+  const off = input.sitesOffNames ?? [];
+  const sites = off.length
+    ? `Off: ${new Intl.ListFormat("en", { type: "conjunction" }).format(off)}`
+    : "All sites on";
+  const lcOff = off.includes("LewdCorner");
+  return lcOff ? sites : `${sites}. Find LewdCorner threads ${input.lcEnabled ? "on" : "off"}`;
+}
+
 export function buildDoneSummary(input: OnboardingSummaryInput): OnboardingSummaryRow[] {
   const browsers = pairedList(input);
   const imported = importedTotal(input);
@@ -217,9 +228,9 @@ export function buildDoneSummary(input: OnboardingSummaryInput): OnboardingSumma
     {
       id: "lc",
       icon: "world",
-      label: "LewdCorner",
-      value: input.lcEnabled ? "On" : "Off",
-      tone: input.lcEnabled ? "brand" : "muted",
+      label: "Sources",
+      value: sourcesSummary(input),
+      tone: input.sitesOffNames?.length ? "muted" : "brand",
       set: true,
       action: null,
       note: null,
@@ -286,6 +297,8 @@ export function createOnboardingController(client: OnboardingApiClient) {
   const catalogEnabled = ref(true);
   const catalogInstalled = ref(false);
   const lcEnabled = ref(false);
+  const sitesOff = ref<string[]>([]);
+  const providers = ref<{ id: string; display_name: string }[]>([]);
   const importedCount = ref(0);
   const pairedBrowsers = ref<string[]>([]);
   const pendingImport = shallowRef<PendingImport | null>(null);
@@ -301,6 +314,8 @@ export function createOnboardingController(client: OnboardingApiClient) {
     if (settingsRes.status === "fulfilled" && settingsRes.value) {
       catalogEnabled.value = settingsRes.value.catalog_enabled !== false;
       lcEnabled.value = settingsRes.value.lc_enabled === true;
+      sitesOff.value = [...(settingsRes.value.sources_off ?? [])];
+      providers.value = [...(settingsRes.value.providers ?? [])];
     }
     if (catalogRes.status === "fulfilled" && catalogRes.value?.success !== false) {
       if (typeof catalogRes.value.enabled === "boolean") {
@@ -529,6 +544,10 @@ export function createOnboardingController(client: OnboardingApiClient) {
     lcEnabled.value = enabled;
   };
 
+  const setSitesOff = (sites: readonly string[]): void => {
+    sitesOff.value = [...sites];
+  };
+
   const setPairedBrowsers = (browsers: string[]): void => {
     pairedBrowsers.value = browsers;
   };
@@ -542,6 +561,8 @@ export function createOnboardingController(client: OnboardingApiClient) {
     catalogEnabled,
     catalogInstalled,
     lcEnabled,
+    sitesOff,
+    providers,
     importedCount,
     pairedBrowsers,
     pendingImport,
@@ -560,6 +581,7 @@ export function createOnboardingController(client: OnboardingApiClient) {
     recordImport,
     setCatalogState,
     setLcEnabled,
+    setSitesOff,
     setPairedBrowsers,
     refreshPairing,
     enqueueExtensionRequest,

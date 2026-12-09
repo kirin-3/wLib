@@ -14,8 +14,21 @@ export const siteUnavailable = (requested: DownloadSite | "", sites: DownloadSit
   !!requested && !!sites?.length && !sites.some(option => option.site === requested);
 
 export type HostPlatform = "linux" | "windows";
-export const inAppMirror = (mirror: UpdateMirror): boolean =>
-  !mirror.split && mirror.in_app !== false && ["pixeldrain", "mega", "buzzheavier"].includes(mirror.host.toLowerCase());
+/** Whether wLib downloads this mirror itself: the backend's `in_app` alone. */
+export const inAppMirror = (mirror: UpdateMirror): boolean => mirror.in_app === true;
+// Preselection prefers these hosts in this order; other in-app hosts come after.
+const PREFERRED_HOSTS = ["pixeldrain", "mega", "buzzheavier"];
+const hostRank = (mirror: UpdateMirror): number => {
+  const index = PREFERRED_HOSTS.indexOf(mirror.host.toLowerCase());
+  return index < 0 ? PREFERRED_HOSTS.length : index;
+};
+/** The picker's site switch label for a download site. */
+export const DOWNLOAD_SITE_NAMES: Record<DownloadSite, string> = {
+  f95: "F95Zone",
+  lc: "LewdCorner",
+  dlsite: "DLsite",
+  ryuugames: "Ryuugames",
+};
 export const suitable = (build: UpdateBuild, host: HostPlatform): boolean =>
   (host === "linux" ? ["linux", "windows/linux", "windows", "all", "unknown"] : ["windows", "windows/linux", "all", "unknown"]).includes(build.platform);
 export function platformLabel(value: string): string {
@@ -39,7 +52,7 @@ export function orderBuilds(builds: UpdateBuild[], host: HostPlatform): { suitab
 export function preselect(builds: UpdateBuild[], host: HostPlatform): { build: UpdateBuild; mirror: UpdateMirror } | null {
   for (const build of orderBuilds(builds, host).suitable) {
     if (build.kind !== "full") continue;
-    const mirror = build.mirrors.filter(inAppMirror).sort((a,b) => ["pixeldrain","mega","buzzheavier"].indexOf(a.host) - ["pixeldrain","mega","buzzheavier"].indexOf(b.host))[0];
+    const mirror = build.mirrors.filter(inAppMirror).sort((a,b) => hostRank(a) - hostRank(b))[0];
     if (mirror) return {build, mirror};
   }
   return null;

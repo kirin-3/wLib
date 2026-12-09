@@ -171,6 +171,7 @@ def stored_rating_site(
     game: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]
 ) -> str:
     """Find the provider whose stored value matches the rating chosen for this game."""
+    from core.source_choices import sites_off
     from core.sources.identity import game_identities, source_in_use
 
     rating = game.get("rating")
@@ -182,11 +183,14 @@ def stored_rating_site(
     own = {ref.site: ref for ref in game_identities(game)}
     ignored = set(database.normalize_ignored_sources(game.get("ignored_sources")))
     primary = database.normalize_primary_source(game.get("primary_source"))
+    off = sites_off()
     for site in sorted(
         rows, key=lambda site: (site != primary, builtin_provider_order(site))
     ):
         row = rows[site]
         external_id = str(row.get("external_id") or "")
+        if site in off:
+            continue
         ref = own.get(site)
         if ref is not None:
             if external_id != ref.external_id or not source_in_use(game, ref):

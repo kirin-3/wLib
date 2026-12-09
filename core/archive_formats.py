@@ -6,6 +6,8 @@ This module has no heavy imports, so the download code can use it too.
 
 from __future__ import annotations
 
+import re
+
 # Longest first, so `.tar.bz2` matches before a shorter suffix could.
 ARCHIVE_SUFFIX_FAMILIES: tuple[tuple[str, str], ...] = (
     (".tar.bz2", "tar"),
@@ -35,6 +37,11 @@ TAR_COMPRESSION_MODULES: dict[str, str] = {
     ".txz": "lzma",
 }
 
+# The first part of a self-extracting RAR volume set (`Game.part1.exe` beside
+# `Game.part2.rar`, DLsite's split format). 7-Zip and unrar open it as RAR.
+SFX_PART_SUFFIX = ".exe"
+_SFX_PART_RE = re.compile(r"\.part\d+\.exe$")
+
 # Bytes needed from the start of a file for looks_like_archive().
 SIGNATURE_BYTES = 512
 
@@ -55,12 +62,21 @@ def archive_suffix(name: str) -> str:
     for suffix, _family in ARCHIVE_SUFFIX_FAMILIES:
         if lower.endswith(suffix) and len(lower) > len(suffix):
             return suffix
+    if is_sfx_part(lower):
+        return SFX_PART_SUFFIX
     return ""
+
+
+def is_sfx_part(name: str) -> bool:
+    """`Game.part1.exe`: a self-extracting part of a RAR volume set."""
+    return bool(_SFX_PART_RE.search((name or "").lower()))
 
 
 def archive_family(name: str) -> str:
     """'zip' | '7z' | 'rar' | 'tar' | '' from the file name alone."""
     suffix = archive_suffix(name)
+    if suffix == SFX_PART_SUFFIX:
+        return "rar"
     for candidate, family in ARCHIVE_SUFFIX_FAMILIES:
         if candidate == suffix:
             return family
@@ -92,6 +108,9 @@ def looks_like_archive(head: bytes, suffix: str) -> bool:
         return head.startswith(_SEVEN_ZIP)
     if suffix == ".rar":
         return head.startswith(_RAR)
+    if suffix == SFX_PART_SUFFIX:
+        # A Windows program whose RAR data follows the self-extractor stub.
+        return head.startswith(b"MZ")
     if suffix in TAR_SUFFIXES:
         if head.startswith(_TAR_COMPRESSED):
             return True

@@ -46,7 +46,7 @@
     "game": {"links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
     "catalog_enabled": false,
     "sources": ["ryuugames"],
-    "has_version_source": false
+    "has_version_source": true
   },
   {
     "name": "Ryuugames with an active thread",
@@ -65,6 +65,73 @@
   {
     "name": "Patreon link only",
     "game": {"links": [{"source": "patreon", "id": "creator", "url": "https://www.patreon.com/creator"}]},
+    "catalog_enabled": true,
+    "sources": [],
+    "has_version_source": false
+  },
+  {
+    "name": "own DLsite link turned off",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "links": [{"source": "dlsite", "id": "RJ01000001", "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"}], "ignored_sources": ["dlsite:RJ01000001"]},
+    "catalog_enabled": true,
+    "sources": ["f95"],
+    "has_version_source": true
+  },
+  {
+    "name": "another DLsite key ignored",
+    "game": {"links": [{"source": "dlsite", "id": "RJ01000001", "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"}], "ignored_sources": ["dlsite:RJ01000002"]},
+    "catalog_enabled": true,
+    "sources": ["dlsite"],
+    "has_version_source": false
+  },
+  {
+    "name": "own VNDB link turned off",
+    "game": {"links": [{"source": "vndb", "id": "v42", "url": "https://vndb.org/v42"}], "ignored_sources": ["vndb:v42"]},
+    "catalog_enabled": true,
+    "sources": [],
+    "has_version_source": false
+  },
+  {
+    "name": "own Ryuugames link turned off",
+    "game": {"links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}], "ignored_sources": ["ryuugames:4242"]},
+    "catalog_enabled": true,
+    "sources": [],
+    "has_version_source": false
+  },
+  {
+    "name": "F95 key in ignored sources",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "ignored_sources": ["f95:100"]},
+    "catalog_enabled": true,
+    "sources": ["f95"],
+    "has_version_source": true
+  },
+  {
+    "name": "DLsite turned off in Settings",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "links": [{"source": "dlsite", "id": "RJ01000001", "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"}]},
+    "sources_off": ["dlsite"],
+    "catalog_enabled": true,
+    "sources": ["f95"],
+    "has_version_source": true
+  },
+  {
+    "name": "F95 turned off in Settings",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "lc_url": "https://lewdcorner.com/threads/200/", "lc_mode": ""},
+    "sources_off": ["f95"],
+    "catalog_enabled": true,
+    "sources": ["lc"],
+    "has_version_source": true
+  },
+  {
+    "name": "every thread turned off, Ryuugames left",
+    "game": {"f95_url": "https://f95zone.to/threads/100/", "lc_url": "https://lewdcorner.com/threads/200/", "links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "sources_off": ["f95", "lc"],
+    "catalog_enabled": true,
+    "sources": ["ryuugames"],
+    "has_version_source": true
+  },
+  {
+    "name": "Ryuugames turned off in Settings",
+    "game": {"links": [{"source": "ryuugames", "id": "4242", "url": "https://www.ryuugames.com/?p=4242"}]},
+    "sources_off": ["ryuugames"],
     "catalog_enabled": true,
     "sources": [],
     "has_version_source": false

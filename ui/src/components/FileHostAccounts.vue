@@ -5,6 +5,7 @@ import { onMounted, ref } from "vue";
 import { IconCircleCheck, IconLoader2 } from "@tabler/icons-vue";
 import { api, onWebviewReady, type DownloadAccounts } from "../services/api";
 import { notify, notifyError } from "../utils/toast";
+import { useSitesOff } from "../composables/useSitesOff";
 import SettingsGroup from "./settings/SettingsGroup.vue";
 
 const settingsRowVisible = useSettingsRowVisibility();
@@ -17,14 +18,16 @@ const megaCode = ref("");
 const megaNeedsCode = ref(false);
 const rpdlUsername = ref("");
 const rpdlPassword = ref("");
-const busy = ref<"" | "pixeldrain" | "mega" | "rpdl">("");
+const busy = ref<"" | "pixeldrain" | "mega" | "rpdl" | "dlsite">("");
+// The DLsite row is hidden while DLsite is turned off in Settings → Sources.
+const sitesOff = useSitesOff();
 
 const refresh = async () => {
   try { accounts.value = await api.getDownloadAccounts(); }
   catch (error) { console.error("Could not load file host accounts", error); }
 };
 
-const run = async (host: "pixeldrain" | "mega" | "rpdl", action: () => Promise<void>) => {
+const run = async (host: "pixeldrain" | "mega" | "rpdl" | "dlsite", action: () => Promise<void>) => {
   busy.value = host;
   try { await action(); }
   catch (error) { notifyError(error instanceof Error ? error.message : String(error)); }
@@ -68,6 +71,18 @@ const connectRpdl = () => run("rpdl", async () => {
   rpdlPassword.value = "";
   notify(`Signed in to RPDL as ${result.username}.`, "success");
 });
+// Opens wLib's DLsite sign-in window; resolves when the window closes.
+const connectDlsite = () => run("dlsite", async () => {
+  const result = await api.connectDlsiteAccount();
+  if (!result.success) throw new Error(result.error || "Could not sign in to DLsite");
+  notify("Signed in to DLsite.", "success");
+});
+const disconnectDlsite = () => run("dlsite", async () => {
+  const result = await api.disconnectDlsiteAccount();
+  if (!result.success) throw new Error(result.error || "Could not sign out of DLsite");
+});
+const purchasesLine = (count: number) =>
+  count === 1 ? "1 purchased game known" : `${count} purchased games known`;
 const disconnectRpdl = () => run("rpdl", async () => {
   const result = await api.disconnectRpdlAccount();
   if (!result.success) throw new Error(result.error || "Could not sign out of RPDL");
@@ -157,6 +172,32 @@ onMounted(() => onWebviewReady(() => { void refresh(); }));
           </button>
         </div>
       </form>
+    </div>
+
+    <div v-if="!sitesOff.includes('dlsite')" id="file-hosts-dlsite" data-settings-row="file-hosts-dlsite" data-keywords="dlsite account sign in login purchases bought download" data-settings-bound v-show="settingsRowVisible('file-hosts-dlsite')" class="ui-card-row space-y-3" data-testid="file-hosts-dlsite">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h5 class="text-sm font-medium" style="color:var(--text-primary)">DLsite</h5>
+          <p v-if="accounts?.dlsite?.connected" class="text-xs mt-1 flex items-center gap-1" style="color:var(--text-muted)">
+            <IconCircleCheck class="w-3.5 h-3.5" />Signed in<template v-if="accounts.dlsite.purchases"> · {{ purchasesLine(accounts.dlsite.purchases) }}</template>
+          </p>
+          <p v-else-if="accounts?.dlsite?.expired" class="text-xs mt-1" style="color:var(--warning-text)" role="status">
+            Your DLsite sign-in expired. Sign in again to read purchases and download.
+          </p>
+          <p v-else class="text-xs mt-1" style="color:var(--text-muted)">
+            Sign in to import the games you bought and download them in wLib.
+          </p>
+          <p class="text-xs mt-1" style="color:var(--text-muted)">
+            You sign in on DLsite's own page in a wLib window. wLib keeps the DLsite session on this device only, never your password. Signing out removes it and the purchase list.
+          </p>
+        </div>
+        <div class="flex flex-wrap gap-2">
+          <button v-if="accounts?.dlsite?.connected || accounts?.dlsite?.expired" class="ui-card-btn" :disabled="busy === 'dlsite'" @click="disconnectDlsite">Sign out</button>
+          <button v-if="accounts && !accounts.dlsite?.connected" type="button" class="ui-card-btn ui-card-btn--primary" :disabled="busy === 'dlsite'" @click="connectDlsite">
+            <IconLoader2 v-if="busy === 'dlsite'" class="w-3.5 h-3.5 animate-spin" />{{ busy === 'dlsite' ? "Waiting for the sign-in window…" : accounts.dlsite?.expired ? "Sign in again" : "Sign in" }}
+          </button>
+        </div>
+      </div>
     </div>
   </SettingsGroup>
 </template>

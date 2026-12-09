@@ -13,11 +13,14 @@ import SettingsHelpLink from "../components/settings/SettingsHelpLink.vue";
 import RunningGamesReadiness from "../components/settings/RunningGamesReadiness.vue";
 import { isRunnerPath, optionalToolsSummary, windowsReadiness, type OptionalTool, type ReadinessTarget, type UmuReadiness } from "../utils/settingsReadiness";
 import { useSaveStatus } from "../composables/useSaveStatus";
-import type { LcPlusMode, LcPlusStatus, SettingsPayload } from "../services/api";
+import type { LcPlusMode, LcPlusStatus, SettingsPayload, SourceProvider } from "../services/api";
 import { lcPlusCheckedAt, lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
 import { mergeSettingsFields } from "../utils/settingsMerge";
 import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } from "../utils/libraryViewState";
 import { confirmAction } from "../utils/confirm";
+import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../utils/sourceSites";
+import { PROVIDER_ORDER } from "../utils/gameSources";
+import { setSitesOff } from "../composables/useSitesOff";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { formatLibraryFreeSpace } from "../utils/installArchive";
 import type { LibraryFolder } from "../services/api";
@@ -160,6 +163,35 @@ const saveSourceTags = async (event: Event) => {
   sourceTagsSaving.value = true;
   if (!(await saveNow(sourceTagsStatus, { source_tags_enabled: sourceTagsEnabled.value }))) sourceTagsEnabled.value = previous;
   sourceTagsSaving.value = false;
+};
+// Settings → Sources: one switch per site (`sources_off`, design D11).
+const siteProviders = ref<SourceProvider[]>([]);
+const siteRows = computed(() => siteSwitches(siteProviders.value));
+const sitesOff = ref<string[]>([]);
+const siteSaving = ref(false);
+// One save status per site row, so "Saved" shows on the switch that changed.
+const siteStatus: Record<string, ReturnType<typeof useSaveStatus>> = Object.fromEntries(
+  PROVIDER_ORDER.map((id) => [id, useSaveStatus()]),
+);
+const siteRowStatus = (id: string) => siteStatus[id] ?? siteStatus.f95!;
+const lcSiteOn = computed(() => !sitesOff.value.includes("lc"));
+const saveSiteOn = async (site: string, event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const on = input.checked;
+  if (!on && site === "f95" && !(await confirmAction({ ...F95_OFF_CONFIRM }))) {
+    input.checked = true;
+    return;
+  }
+  const previous = sitesOff.value;
+  sitesOff.value = withSiteOn(previous, site, on);
+  siteSaving.value = true;
+  if (await saveNow(siteRowStatus(site), { sources_off: sitesOff.value })) {
+    setSitesOff(sitesOff.value);
+  } else {
+    sitesOff.value = previous;
+    input.checked = !on;
+  }
+  siteSaving.value = false;
 };
 const lcValues = reactive({ lc_enabled: false });
 const lcSaving = reactive({ lc_enabled: false });
@@ -573,6 +605,11 @@ const onKeepCustom = (event: Event) => {
 };
 
 const applySettings = (data: SettingsResponse) => {
+  siteProviders.value = [...(data.providers || [])];
+  if (!siteSaving.value) {
+    sitesOff.value = [...(data.sources_off || [])];
+    setSitesOff(sitesOff.value);
+  }
   for (const { key } of lcSettings) if (!lcSaving[key]) lcValues[key] = !!data[key];
   if (!sourceTagsSaving.value) sourceTagsEnabled.value = data.source_tags_enabled !== false;
   if (!lcPlusSaving.value) applyLcPlus(data);
@@ -2821,7 +2858,33 @@ const browseUrm = async () => {
 
         <CatalogSettings />
 
-        <SettingsGroup id="lewdcorner" title="LewdCorner">
+        <SettingsGroup id="source-sites" title="Sites">
+          <template #actions><SettingsHelpLink page="Getting-Started" anchor="sources" /></template>
+          <p class="text-xs" style="color: var(--text-muted)">
+            A site that is off gives no values, versions or downloads to any game. Its links stay on your games, so turning it on again uses them at once.
+          </p>
+          <SettingRow v-for="site in siteRows" :key="site.id"
+            :data-settings-row="`site-${site.id}`" data-settings-bound :data-keywords="`sources sites turn off ${site.label} ${site.id}`"
+            v-show="settingsRowVisible(`site-${site.id}`)" :data-testid="`settings-site-${site.id}`"
+            :label="site.label" :label-id="`settings-site-${site.id}-label`" :control-id="`settings-site-${site.id}`" :help="site.help"
+            :save-state="siteRowStatus(site.id).state.value" :save-error="siteRowStatus(site.id).error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                :id="`settings-site-${site.id}`"
+                type="checkbox"
+                role="switch"
+                :aria-labelledby="`settings-site-${site.id}-label`"
+                :checked="!sitesOff.includes(site.id)"
+                :disabled="settingsLoading || !!settingsLoadError || siteSaving"
+                class="sr-only peer"
+                @change="saveSiteOn(site.id, $event)"
+              />
+              <div class="ui-toggle"></div>
+            </label>
+          </SettingRow>
+        </SettingsGroup>
+
+        <SettingsGroup v-if="lcSiteOn" id="lewdcorner" title="LewdCorner">
           <template #actions><SettingsHelpLink page="Getting-Started" anchor="lewdcorner" /></template>
           <SettingRow v-for="{ key, label, description } in lcSettings" :key="key"
             :data-settings-row="key" data-settings-bound data-keywords="lewdcorner thread lc plus premium"

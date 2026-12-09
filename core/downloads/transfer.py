@@ -178,6 +178,11 @@ def _safe_name(name: str) -> str:
     return stem + suffix or "download"
 
 
+def safe_download_name(name: str) -> str:
+    """The file name `transfer()` publishes a download under (before a clash)."""
+    return _safe_name(name)
+
+
 def transfer(
     info: FileInfo,
     job_id: str,

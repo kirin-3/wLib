@@ -7,6 +7,7 @@ import sqlite3
 from contextlib import closing, suppress
 from typing import cast
 
+from core.source_choices import sites_off
 from core import catalog_discover, database, lewdcorner
 from core.api_mixins.library import LibraryMixin
 from core.catalog_discover import LibraryIdentity
@@ -67,6 +68,12 @@ class DiscoverMixin(LibraryMixin):
         if problem := self._discover_unavailable():
             return problem
         query = catalog_discover.parse_query(params)
+        # Sites turned off in Settings (design D11): a game found only on
+        # them is hidden, and they are no filter choice.
+        off = sites_off()
+        if off:
+            query.include_sites = [s for s in query.include_sites if s not in off]
+            query.exclude_sites = sorted({*query.exclude_sites, *off})
         try:
             return {
                 "success": True,

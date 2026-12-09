@@ -53,6 +53,40 @@ export interface DownloadAccounts extends ApiBasicResponse {
   pixeldrain: { connected: boolean; username: string };
   mega: { connected: boolean; email: string };
   rpdl: { connected: boolean; username: string };
+  /** The DLsite session on this device: never a cookie, only its state. */
+  dlsite: { connected: boolean; expired: boolean; purchases: number; read_at: string };
+}
+export interface DlsitePurchaseItem {
+  workno: string;
+  title: string;
+  original_title: string;
+  developer: string;
+  image_url: string;
+  /** The matched library game (link and linked groups). */
+  game_id?: number;
+  game_title?: string;
+}
+export interface DlsitePurchasePreview {
+  groups: { new: DlsitePurchaseItem[]; link: DlsitePurchaseItem[]; linked: DlsitePurchaseItem[]; ambiguous: DlsitePurchaseItem[] };
+  /** Purchased works that are not games (voice, manga, ...). */
+  other_works: number;
+  total: number;
+}
+export type DlsitePurchaseReadState = "idle" | "running" | "done" | "error" | "cancelled" | "expired";
+export interface DlsitePurchaseReadStatus extends ApiBasicResponse {
+  read_id: string;
+  state: DlsitePurchaseReadState;
+  progress: { step?: "count" | "sales" | "works"; done?: number; total?: number };
+  preview?: DlsitePurchasePreview;
+  error_code?: string;
+}
+export interface DlsitePurchaseReadStart extends ApiBasicResponse { read_id?: string; error_code?: string }
+export interface DlsitePurchaseImportResult extends ApiBasicResponse {
+  added?: number;
+  linked?: number;
+  added_ids?: number[];
+  linked_ids?: number[];
+  error_code?: string;
 }
 export interface RpdlConnectResponse extends ApiBasicResponse { username?: string }
 /** One RPDL search result, scored against the game. */
@@ -743,9 +777,10 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   torrent_seeding?: boolean;
 }
 
-export interface UpdateMirror { link_id: string; host: string; label: string; part: string; split: boolean; /** False when wLib cannot download it itself (a direct Buzzheavier link). */ in_app?: boolean }
+export interface UpdateMirror { link_id: string; host: string; label: string; part: string; split: boolean; /** True when wLib can download it itself (the backend decides: host, link form, split parts). */ in_app: boolean }
 export interface UpdateBuild { label: string; section: string; platform: string; kind: string; mirrors: UpdateMirror[] }
-export type DownloadSite = "f95" | "lc";
+/** A provider with builds, in provider order (design D5). */
+export type DownloadSite = "f95" | "lc" | "dlsite" | "ryuugames";
 export interface DownloadSiteOption { site: DownloadSite; version: string; older: boolean }
 export interface UpdateDownloadLinks extends ApiBasicResponse {
   site?: DownloadSite;
@@ -1476,6 +1511,8 @@ export interface GameRecord {
   f95_url?: string;
   lc_url?: string;
   lc_catalog_tier?: string;
+  /** The stored DLsite account bought this game's DLsite work: the build picker offers DLsite. */
+  dlsite_owned?: boolean;
   lc_mode?: "" | "on" | "off";
   version?: string;
   latest_version?: string;
@@ -1737,6 +1774,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
   catalog_enabled?: boolean;
+  /** Provider ids turned off in Settings. In backups and sync. */
+  sources_off?: string[];
   /** "Add tags from LC, DLsite and VNDB". In backups and sync. */
   source_tags_enabled?: boolean;
   lc_enabled?: boolean;
@@ -2036,6 +2075,8 @@ export interface SettingsResponse extends GamescopeSettings {
   save_backup_keep: SaveBackupKeep;
   providers: SourceProvider[];
   catalog_enabled: boolean;
+  /** Provider ids the user turned off in Settings, in provider order. */
+  sources_off: string[];
   /** "Add tags from LC, DLsite and VNDB" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
   lc_enabled: boolean;
@@ -2257,6 +2298,8 @@ export interface GameSource {
   primary: boolean;
   ignored: boolean;
   turned_off?: boolean;
+  /** The site is turned off in Settings (not only for this game). */
+  site_off?: boolean;
   rating: string;
   rating_count: number | null;
 }
@@ -2686,6 +2729,15 @@ class ApiService {
   async disconnectMegaAccount(): Promise<ApiBasicResponse> { return this.invoke("disconnect_mega_account"); }
   async connectRpdlAccount(username: string, password: string): Promise<RpdlConnectResponse> { return this.invoke("connect_rpdl_account", username, password); }
   async disconnectRpdlAccount(): Promise<ApiBasicResponse> { return this.invoke("disconnect_rpdl_account"); }
+  /** Opens the DLsite sign-in window and resolves when it closes. */
+  async connectDlsiteAccount(): Promise<ApiBasicResponse> { return this.invoke("connect_dlsite_account"); }
+  async disconnectDlsiteAccount(): Promise<ApiBasicResponse> { return this.invoke("disconnect_dlsite_account"); }
+  async startDlsitePurchaseRead(): Promise<DlsitePurchaseReadStart> { return this.invoke("start_dlsite_purchase_read"); }
+  async getDlsitePurchaseReadStatus(): Promise<DlsitePurchaseReadStatus> { return this.invoke("get_dlsite_purchase_read_status"); }
+  async cancelDlsitePurchaseRead(): Promise<ApiBasicResponse> { return this.invoke("cancel_dlsite_purchase_read"); }
+  async importDlsitePurchases(readId: string, worknos: string[]): Promise<DlsitePurchaseImportResult> {
+    return this.invokeLibraryChange<DlsitePurchaseImportResult>("import_dlsite_purchases", readId, worknos);
+  }
 
   async getSteamStatus(): Promise<SteamStatus> { return this.invoke<SteamStatus>("get_steam_status"); }
   async addWlibToSteam(): Promise<ApiBasicResponse & {pending?: boolean; already_exists?: boolean; queued?: boolean}> { return this.invoke("add_wlib_to_steam"); }

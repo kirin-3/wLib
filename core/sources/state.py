@@ -25,7 +25,7 @@ from typing import cast
 
 from core import lewdcorner
 from core.sources.base import BUILTIN_PROVIDER_IDS, THREAD_COLUMNS, DevStatus
-from core.sources.identity import game_identities, uses_source
+from core.sources.identity import sources_in_use, uses_source
 from core.sources.state_storage import get_game_source_states, upsert_game_source_state
 from core.sources.legacy_state import (
     StateRow,
@@ -68,7 +68,7 @@ def _same(stored: object, wanted: object, *, write: bool = False) -> bool:
 def _pick_ryuugames(
     game: Mapping[str, object], rows: Mapping[str, StateRow]
 ) -> tuple[str, str] | None:
-    ryuu = next((ref for ref in game_identities(game) if ref.site == "ryuugames"), None)
+    ryuu = next((ref for ref in sources_in_use(game) if ref.site == "ryuugames"), None)
     row = rows.get("ryuugames")
     if ryuu is None or row is None or _text(row.get("external_id")) != ryuu.external_id:
         return None
@@ -121,9 +121,12 @@ def legacy_from_rows(
         result[f"{site}_latest_version"], result[f"{site}_latest_at"] = versions[site]
 
     lc_on = uses_source(game, "lc")
-    if f95_id or lc_on:
+    # "In use" follows the user's choices (design D7, D11): with F95 turned
+    # off in Settings, LC decides the version and the status.
+    f95_on = bool(f95_id) and uses_source(game, "f95")
+    if f95_on or lc_on:
         latest, site = lewdcorner.pick_latest(
-            versions.get("f95") if f95_id else None,
+            versions.get("f95") if f95_on else None,
             versions.get("lc") if lc_on else None,
         )
         # A game with no winner yet keeps a version an older wLib stored.
@@ -132,10 +135,17 @@ def legacy_from_rows(
     elif (ryuu := _pick_ryuugames(game, rows)) is not None:
         result["latest_version"], result["latest_site"] = ryuu
 
-    elif lc_choice_changed and game.get("latest_site") in ("lc", "both"):
+    elif lc_choice_changed and (
+        game.get("latest_site") in ("lc", "both")
+        or (
+            game.get("latest_site") == "ryuugames"
+            and not uses_source(game, "ryuugames")
+        )
+    ):
+        # The source of the stored latest version was turned off.
         result["latest_version"], result["latest_site"] = "", ""
 
-    deciding = f95_row if f95_id else lc_row if lc_on else None
+    deciding = f95_row if f95_on else lc_row if lc_on else None
     if deciding is not None:
         status = coerce_dev_status(deciding.get("dev_status"))
         if status != status_from_flags(game):

@@ -5,7 +5,7 @@ import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCop
 import {useRouter} from 'vue-router';
 import {api, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
-import {downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
+import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import {isWishlisted} from '../../utils/libraryGames';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
@@ -32,7 +32,7 @@ const passwordCopied = ref(false);
 let passwordCopyTimer: ReturnType<typeof setTimeout> | null = null;
 const sites = ref<DownloadSiteOption[]>([]);
 const activeSite = ref<DownloadSite | ''>('');
-const siteNames = {f95: 'F95Zone', lc: 'LewdCorner'};
+const siteNames = DOWNLOAD_SITE_NAMES;
 const error = ref('');
 const loading = ref(false);
 const rpdl = ref<RpdlSearchResponse | null>(null);

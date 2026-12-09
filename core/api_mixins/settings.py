@@ -25,6 +25,7 @@ from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
 from core.api_mixins.base import ApiBase
 from core import display_server, lewdcorner, source_tags
+from core.source_choices import SOURCES_OFF_SETTING, normalize_sources_off
 from core.api_mixins.types import (
     OpenPathResult,
     URLResponseContext,
@@ -177,6 +178,10 @@ class SettingsMixin(ApiBase):
                 get_setting_fn("storage_recount_after_changes") == "true"
             ),
             "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
+            # Sites turned off in Settings (design D11), in provider order.
+            SOURCES_OFF_SETTING: normalize_sources_off(
+                get_setting_fn(SOURCES_OFF_SETTING)
+            ),
             "providers": [
                 {
                     "id": provider.id,
@@ -369,6 +374,17 @@ class SettingsMixin(ApiBase):
                     "field": display_key,
                     "error": "Display server must be Auto, X11, or Wayland",
                 }
+        sources_off: list[str] | None = None
+        if SOURCES_OFF_SETTING in settings_map:
+            raw_off = settings_map[SOURCES_OFF_SETTING]
+            items = cast(list[object], raw_off) if isinstance(raw_off, list) else None
+            if items is None or not all(isinstance(item, str) for item in items):
+                return {
+                    "success": False,
+                    "field": SOURCES_OFF_SETTING,
+                    "error": "Sources must be a list of sites",
+                }
+            sources_off = normalize_sources_off(items)
         lc_plus_mode: str | None = None
         if lewdcorner.LC_PLUS_MODE in settings_map:
             raw_mode = settings_map[lewdcorner.LC_PLUS_MODE]
@@ -727,6 +743,13 @@ class SettingsMixin(ApiBase):
                 source_tags_changed = now_on != was_on
             if save_backup_keep is not None:
                 update_setting_fn("save_backup_keep", save_backup_keep)
+            sites_changed: frozenset[str] = frozenset()
+            if sources_off is not None:
+                was_off = set(
+                    normalize_sources_off(get_setting_fn(SOURCES_OFF_SETTING))
+                )
+                sites_changed = frozenset(was_off ^ set(sources_off))
+                pending[SOURCES_OFF_SETTING] = json.dumps(sources_off)
             fill_lc = False
             lc_changed = False
             detect_lc_plus = False
@@ -764,6 +787,12 @@ class SettingsMixin(ApiBase):
             if source_tags_changed:
                 # LC, DLsite and VNDB tags join or leave every game's tags.
                 self.source_resolver.enqueue(None)
+            if sites_changed:
+                threading.Thread(
+                    target=self._apply_sources_off_change,
+                    args=(sites_changed,),
+                    daemon=True,
+                ).start()
             if fill_lc or lc_changed:
                 threading.Thread(
                     target=self._apply_lc_setting_change,

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping, Sequence
 from typing import cast, final
 
@@ -17,6 +18,7 @@ from core.sources.base import (
     F95Pages,
     F95Scraper,
     LcCheckResultLike,
+    SourceRef,
 )
 from core.sources.f95_checks import (
     build_scraper_error,
@@ -24,7 +26,7 @@ from core.sources.f95_checks import (
     update_thread_edit_metadata,
     version_check_fields,
 )
-from core.store_links import coerce_store_links
+from core.sources.identity import uses_thread
 from core.versions import actionable_remote_version, normalize_version
 
 
@@ -75,8 +77,11 @@ class LcVersionChecker:
         lc_games: dict[int, Mapping[str, object]] = {
             int(str(game["id"])): game for game in selected
         }
+        # LC decides the status of a game that does not use an F95 thread.
         lc_only = {
-            game_id for game_id, game in lc_games.items() if not game.get("f95_url")
+            game_id
+            for game_id, game in lc_games.items()
+            if not uses_source(game, "f95")
         }
         # A library-wide check saves the feed cursor, so it also stores the
         # feed items of the Archived LC games it leaves out (no request, no
@@ -184,6 +189,8 @@ class F95VersionChecker:
         catalog_enabled: bool = True,
         refresh_info: bool = False,
     ) -> list[dict[str, object]]:
+        from core.sources.identity import uses_source
+
         _ = (lc_enabled, catalog_enabled, refresh_info)
         selected: list[dict[str, object]] = []
         for game in games:
@@ -193,6 +200,8 @@ class F95VersionChecker:
                 not isinstance(game_id, int)
                 or not isinstance(url, str)
                 or not url.strip()
+                # F95 turned off in Settings (design D11).
+                or not uses_source(game, "f95")
             ):
                 continue
             selected.append(dict(game))
@@ -509,7 +518,11 @@ class F95VersionChecker:
 
 
 class RyuugamesVersionChecker:
-    """Ryuugames catalog version checker (stores state in `game_source_state`)."""
+    """Ryuugames version checker: live post reads, the catalog as fallback (design D6).
+
+    Stores state in `game_source_state`. A game counts only while it uses an
+    own Ryuugames link and no F95 or LC thread (design D8).
+    """
 
     site: str = "ryuugames"
     check_order: int = 2
@@ -522,31 +535,10 @@ class RyuugamesVersionChecker:
         catalog_enabled: bool = True,
         refresh_info: bool = False,
     ) -> list[dict[str, object]]:
-        from core.sources.identity import uses_source
-
-        _ = lc_enabled
-        if refresh_info or not catalog_enabled:
+        _ = (lc_enabled, catalog_enabled)
+        if refresh_info:
             return []
-        selected: list[dict[str, object]] = []
-        for game in games:
-            game_id = game.get("id")
-            if not isinstance(game_id, int):
-                continue
-            if uses_source(game, "lc"):
-                continue
-            if uses_source(game, "f95"):
-                continue
-            ryuu_link = next(
-                (
-                    link
-                    for link in coerce_store_links(game.get("links"))
-                    if link["source"] == "ryuugames"
-                ),
-                None,
-            )
-            if ryuu_link is not None:
-                selected.append(dict(game))
-        return selected
+        return [dict(game) for game in games if _ryuugames_ref(game) is not None]
 
     def run(
         self,
@@ -554,54 +546,81 @@ class RyuugamesVersionChecker:
         sink: CheckSink,
         options: CheckOptions,
     ) -> CheckRunResult:
-        _ = options
+        from core import ryuugames
+
         progress = sink.progress
-        for catalog_game in selected:
-            ryuu_link = next(
-                (
-                    link
-                    for link in coerce_store_links(catalog_game.get("links"))
-                    if link["source"] == "ryuugames"
-                ),
-                None,
-            )
-            if ryuu_link is None:
-                continue
-            page_url = ryuu_link["url"]
-            external_id = ryuu_link["id"]
+        refs = [(game, _ryuugames_ref(game)) for game in selected]
+        wanted = [(game, ref) for game, ref in refs if ref is not None]
+        if not wanted or progress.is_cancelled():
+            return CheckRunResult()
+        try:
+            read = ryuugames.post_versions([ref.external_id for _, ref in wanted])
+        except Exception:
+            read = ryuugames.PostVersions(failed={ref.external_id for _, ref in wanted})
+        for game, ref in wanted:
             if progress.is_cancelled():
                 break
-            progress.set_current(str(catalog_game.get("title") or ""))
+            progress.set_current(str(game.get("title") or ""))
             try:
-                resolved = game_lookup.resolve_page(page_url)
-                remote = resolved["catalog_entry"].get("version")
-                if actionable_remote_version(remote):
-                    game_id = int(str(catalog_game["id"]))
-                    current = database.get_game(game_id)
-                    if current is not None and not current.get("f95_url"):
-                        version = str(remote).strip()
-                        # The row and the legacy columns change together.
-                        sink.record_version(
-                            game_id,
-                            self.site,
-                            external_id,
-                            version,
-                            at=database.utc_now_iso(),
-                        )
-                        catalog_result: dict[str, object] = {
-                            "id": game_id,
-                            "title": str(current.get("title") or ""),
-                            **version_check_fields(
-                                {**current, "latest_site": self.site}, version
-                            ),
-                            "newly_finished": False,
-                            "error": "",
-                            "error_code": "",
-                        }
-                        progress.append_result(catalog_result)
+                found = read.found.get(ref.external_id)
+                if found is not None:
+                    version, at = found.version, _version_time(found.modified)
+                elif ref.external_id in read.failed and options.catalog_enabled:
+                    version, at = _catalog_version(ref.url), database.utc_now_iso()
+                else:
+                    # A missing post keeps the stored version; a failed read
+                    # without the catalog is skipped. No game shows an error.
+                    continue
+                if not actionable_remote_version(version):
+                    continue
+                game_id = int(str(game["id"]))
+                current = database.get_game(game_id)
+                if current is None or uses_thread({**current, "links": []}):
+                    continue
+                version = str(version).strip()
+                # The row and the legacy columns change together.
+                sink.record_version(game_id, self.site, ref.external_id, version, at=at)
+                progress.append_result(
+                    {
+                        "id": game_id,
+                        "title": str(current.get("title") or ""),
+                        **version_check_fields(
+                            {**current, "latest_site": self.site}, version
+                        ),
+                        "newly_finished": False,
+                        "error": "",
+                        "error_code": "",
+                    }
+                )
             except Exception:
-                pass  # Catalog problems never fail a library update pass.
+                pass  # Ryuugames problems never fail a library update pass.
             finally:
                 progress.increment_checked()
                 progress.set_current("")
         return CheckRunResult()
+
+
+def _ryuugames_ref(game: Mapping[str, object]) -> SourceRef | None:
+    """The own Ryuugames link in use of a game that uses no F95 or LC thread."""
+    from core.sources.identity import sources_in_use
+
+    refs = sources_in_use(game)
+    if any(ref.site in ("f95", "lc") for ref in refs):
+        return None
+    return next(
+        (ref for ref in refs if ref.site == "ryuugames" and ref.origin == "own"), None
+    )
+
+
+_GMT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}$")
+
+
+def _version_time(modified_gmt: str) -> str:
+    """A post's `modified_gmt` as the stored UTC time, else now."""
+    value = modified_gmt.strip()
+    return f"{value}Z" if _GMT_RE.match(value) else database.utc_now_iso()
+
+
+def _catalog_version(page_url: str) -> object:
+    resolved = game_lookup.resolve_page(page_url)
+    return resolved["catalog_entry"].get("version")

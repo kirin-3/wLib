@@ -170,3 +170,17 @@ def _init_db_always_migrates(request, monkeypatch):
     monkeypatch.setattr(core.database, "schema_fingerprint", lambda: next(counter))
     # These forced migrations are not real upgrades, so they make no copy.
     monkeypatch.setattr(core.database, "_backup_before_migration", lambda: None)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_ryuugames(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never reach ryuugames.com; a test that needs answers patches `urlopen`."""
+    from urllib.error import URLError
+
+    from core import ryuugames
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise URLError("network is off in tests")
+
+    monkeypatch.setattr(ryuugames, "urlopen", offline)
+    monkeypatch.setattr(ryuugames, "PACE_SECONDS", 0.0)

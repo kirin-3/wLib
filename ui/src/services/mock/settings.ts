@@ -69,12 +69,13 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   storage_recount_after_changes: false,
   save_backup_keep: "all",
   catalog_enabled: true,
+  sources_off: [],
   providers: [
     { id: "f95", display_name: "F95Zone", capabilities: ["identify", "values", "version", "thread_states", "builds"] },
     { id: "lc", display_name: "LewdCorner", capabilities: ["identify", "values", "version", "thread_states", "builds"] },
-    { id: "dlsite", display_name: "DLsite", capabilities: ["identify", "values"] },
+    { id: "dlsite", display_name: "DLsite", capabilities: ["identify", "values", "builds"] },
     { id: "vndb", display_name: "VNDB", capabilities: ["identify", "values"] },
-    { id: "ryuugames", display_name: "Ryuugames", capabilities: ["identify", "values", "version"] },
+    { id: "ryuugames", display_name: "Ryuugames", capabilities: ["identify", "values", "version", "builds"] },
   ],
   source_tags_enabled: true,
   lc_enabled: false,
@@ -246,6 +247,12 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         : DEFAULT_MOCK_SETTINGS.storage_recount_after_changes,
     save_backup_keep: isSaveBackupKeep(source.save_backup_keep) ? source.save_backup_keep : "all",
     catalog_enabled: source.catalog_enabled !== false,
+    // Like the backend: known provider ids only, in provider order.
+    sources_off: Array.isArray(source.sources_off)
+      ? DEFAULT_MOCK_SETTINGS.providers
+        .map((provider) => provider.id)
+        .filter((id) => (source.sources_off as unknown[]).includes(id))
+      : [],
     providers: DEFAULT_MOCK_SETTINGS.providers,
     source_tags_enabled: source.source_tags_enabled !== false,
     lc_enabled: source.lc_enabled === true,

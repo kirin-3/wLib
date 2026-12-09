@@ -403,3 +403,164 @@ def test_inserts_and_lc_pairing_make_the_rows():
         ("f95", ""),
         ("lc", ""),
     ]
+
+
+def _set_sites_off(*sites: str) -> int:
+    """Save the sites setting like Settings does and apply the change at once."""
+    import json
+
+    from core.api import Api
+
+    was = set(json.loads(database.get_setting("sources_off") or "[]"))
+    database.update_setting("sources_off", json.dumps(list(sites)))
+    resolved: list[object] = []
+
+    class _Resolver:
+        def enqueue(self, ids: object) -> None:
+            resolved.append(ids)
+
+    api = Api.__new__(Api)
+    api.source_resolver = _Resolver()  # pyright: ignore[reportAttributeAccessIssue]
+    api._refresh_synced_library = lambda: None  # pyright: ignore[reportAttributeAccessIssue]
+    changed = api._apply_sources_off_change(frozenset(was ^ set(sites)))  # pyright: ignore[reportPrivateUsage]
+    assert resolved == [None]
+    return changed
+
+
+def _matches_rows(game_id: int) -> dict[str, tuple[object, object]]:
+    with closing(database.get_connection()) as conn:
+        return state.legacy_matches_rows(game_id, connection=conn)
+
+
+def test_f95_off_lets_lc_decide_version_and_status(both_sites: int):
+    _record(both_sites, "f95", "100", "1.0", "2026-01-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "1.1", "2026-01-02T00:00:00Z")
+    _status(both_sites, "f95", "100", "onhold", "2026-01-01T00:00:00Z")
+    _status(both_sites, "lc", "200", "abandoned", "2026-01-02T00:00:00Z")
+    assert _game(both_sites)["thread_onhold"] == 1
+    assert _set_sites_off("f95", "dlsite") == 1
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("1.1", "lc")
+    assert (game["thread_onhold"], game["thread_abandoned"]) == (0, 1)
+    assert _matches_rows(both_sites) == {}
+    # The F95 row keeps its own status while F95 is off.
+    _ = database.reconcile_source_state()
+    assert _rows(both_sites)["f95"]["dev_status"] == "onhold"
+    assert _set_sites_off() == 1
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("1.1", "lc")
+    assert (game["thread_onhold"], game["thread_abandoned"]) == (1, 0)
+
+
+def test_every_thread_off_takes_the_ryuugames_version(both_sites: int):
+    from core.store_links import parse_store_link
+
+    link = parse_store_link("https://www.ryuugames.com/?p=4242")
+    assert link is not None
+    database.replace_game_links(both_sites, "user", [link])
+    _record(both_sites, "f95", "100", "1.0", "2026-01-01T00:00:00Z")
+    _record(both_sites, "ryuugames", "4242", "V1.2")
+    assert _game(both_sites)["latest_site"] == "f95"
+    _ = _set_sites_off("f95", "lc")
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("V1.2", "ryuugames")
+    _ = _set_sites_off()
+    assert _game(both_sites)["latest_site"] == "f95"
+
+
+def test_f95_off_round_trip_with_the_reconcile(both_sites: int):
+    _record(both_sites, "f95", "100", "1.0", "2026-01-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "1.1", "2026-01-02T00:00:00Z")
+    _status(both_sites, "lc", "200", "completed", "2026-01-02T00:00:00Z")
+    _ = _set_sites_off("f95")
+    before = _game(both_sites)
+    _ = database.reconcile_source_state()
+    assert _matches_rows(both_sites) == {}
+    after = _game(both_sites)
+    assert {k: after[k] for k in before if k != "updated_at"} == {
+        k: before[k] for k in before if k != "updated_at"
+    }
+
+
+def test_imported_sources_off_picks_the_latest_again(both_sites: int):
+    _record(both_sites, "f95", "100", "1.2", "2026-01-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "1.1", "2026-01-02T00:00:00Z")
+    assert _game(both_sites)["latest_site"] == "f95"
+    backup = build_sync_backup("2026-01-03T00:00:00Z", "other-device")
+    general = backup["settings"]["general"]
+    general["sources_off"] = '["f95", "unknown-site"]'
+    _ = apply_library_backup(backup, {"sections": ["settings_general"]})
+    assert database.get_setting("sources_off") == '["f95"]'
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("1.1", "lc")
+
+
+def _ryuu_link(game_id: int) -> None:
+    from core.store_links import parse_store_link
+
+    link = parse_store_link("https://www.ryuugames.com/?p=4242")
+    assert link is not None
+    database.replace_game_links(game_id, "user", [link])
+
+
+def test_f95_and_ryuugames_f95_wins_also_as_a_secondary_primary(both_sites: int):
+    """F95 and Ryuugames: F95 wins, also when Ryuugames is the primary source (D8)."""
+    database.update_game(both_sites, {"lc_url": "", "lc_mode": ""})
+    _ryuu_link(both_sites)
+    _record(both_sites, "f95", "100", "1.0", "2026-01-01T00:00:00Z")
+    _record(both_sites, "ryuugames", "4242", "V9.9", "2026-02-01T00:00:00Z")
+    assert (_game(both_sites)["latest_version"], _game(both_sites)["latest_site"]) == (
+        "1.0",
+        "f95",
+    )
+    database.update_game(both_sites, {"primary_source": "ryuugames"})
+    _record(both_sites, "ryuugames", "4242", "V10.0", "2026-03-01T00:00:00Z")
+    game = _game(both_sites)
+    assert game["primary_source"] == "ryuugames"
+    assert (game["latest_version"], game["latest_site"]) == ("1.0", "f95")
+
+
+def test_lc_thread_turned_off_lets_ryuugames_win():
+    """An LC-only game with its LC thread turned off takes the Ryuugames version."""
+    from core.api import Api
+
+    database.init_db()
+    database.update_setting("lc_enabled", "true")
+    game_id = database.add_game(
+        "LC and Ryuu", "/lr", "", "0.1", lc_url=LC, lc_mode="on"
+    )
+    assert game_id is not None
+    _ryuu_link(game_id)
+    _record(game_id, "lc", "200", "1.0", "2026-01-01T00:00:00Z")
+    _record(game_id, "ryuugames", "4242", "V2.0")
+    assert _game(game_id)["latest_site"] == "lc"
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    result = api.set_game_source_ignored(game_id, "lc", "200", True)
+    assert result.get("success"), result
+    game = _game(game_id)
+    assert game["lc_mode"] == "off"
+    assert (game["latest_version"], game["latest_site"]) == ("V2.0", "ryuugames")
+    assert _matches_rows(game_id) == {}
+    # Turning LC back on gives LC the version again.
+    assert api.set_game_source_ignored(game_id, "lc", "200", False).get("success")
+    assert _game(game_id)["latest_site"] == "lc"
+
+
+def test_refreshing_lc_winners_keeps_a_ryuugames_version():
+    """`refresh_latest_versions()` must not clear the version of a game without a thread in use."""
+    database.init_db()
+    game_id = database.add_game("LC off", "/lo", "", "0.1", lc_url=LC, lc_mode="off")
+    assert game_id is not None
+    _ryuu_link(game_id)
+    _record(game_id, "ryuugames", "4242", "V3.0")
+    assert _game(game_id)["latest_site"] == "ryuugames"
+    _ = database.refresh_latest_versions()
+    game = _game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("V3.0", "ryuugames")

@@ -34,6 +34,8 @@ _GAME_COLUMNS = (
     "thread_states_at",
     "lc_thread_completed",
     "lc_thread_completed_at",
+    # Own links turned off for the game (design D7).
+    "ignored_sources",
 )
 _STATE_KEYS = ("latest_version", "latest_at", "dev_status", "status_at")
 
@@ -99,7 +101,7 @@ def legacy_site_state(
 
     None when the game has no identity on `site`. The thread flags
     (`thread_completed`, `thread_abandoned`, `thread_onhold`, in that order)
-    are the status of the site that decides them: F95 when the game has an
+    are the status of the site that decides them: F95 when the game uses its
     F95 thread, else LC. For a game on both sites the legacy columns hold
     only the LC Completed flag, so the LC row keeps its own On Hold or
     Abandoned status unless that flag says Completed.
@@ -109,24 +111,38 @@ def legacy_site_state(
     external_id = thread_id(game, site)
     if not external_id:
         return None
+    same_thread = row is not None and text(row.get("external_id")) == external_id
+    f95_id = thread_id(game, "f95")
+    f95_on = bool(f95_id) and source_in_use(
+        game, SourceRef("f95", f95_id, text(game.get(THREAD_COLUMNS["f95"])))
+    )
     if site == "f95":
-        return {
+        state = {
             "external_id": external_id,
             "latest_version": text(game.get("f95_latest_version")),
             "latest_at": text(game.get("f95_latest_at")),
             "dev_status": status_from_flags(game),
             "status_at": text(game.get("thread_states_at")),
         }
+        if not f95_on:
+            # F95 is turned off in Settings: the flags are LC's status, and
+            # the F95 row keeps its own until F95 is used again.
+            state["dev_status"] = (
+                coerce_dev_status(row.get("dev_status")) if same_thread and row else ""
+            )
+            state["status_at"] = (
+                text(row.get("status_at")) if same_thread and row else ""
+            )
+        return state
     state = {
         "external_id": external_id,
         "latest_version": text(game.get("lc_latest_version")),
         "latest_at": text(game.get("lc_latest_at")),
     }
-    same_thread = row is not None and text(row.get("external_id")) == external_id
     lc_on = source_in_use(
         game, SourceRef("lc", external_id, text(game.get(THREAD_COLUMNS["lc"])))
     )
-    if not thread_id(game, "f95"):
+    if not f95_on:
         # LC decides the thread flags of an LC-only game; they are its status
         # (its LC Completed flag is not read back for it).
         state["dev_status"] = status_from_flags(game)

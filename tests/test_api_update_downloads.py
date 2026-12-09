@@ -957,6 +957,79 @@ def test_default_download_site(latest_site, expected):
     )
 
 
+class _FakeBuildProvider:
+    """A provider with builds for the opening-site rule tests."""
+
+    def __init__(self, site: str) -> None:
+        self.id = site
+
+    def download_option(self, game, *, lc_enabled, lc_plus, catalog_tier=""):
+        _ = (lc_enabled, lc_plus, catalog_tier)
+        offered = game.get("offered", ())
+        return (
+            {"site": self.id, "version": "", "older": False}
+            if self.id in offered
+            else None
+        )
+
+
+@pytest.mark.parametrize(
+    ("offered", "latest", "primary", "versions", "opens", "older"),
+    [
+        # F95 and LC: as before.
+        (("f95", "lc"), "lc", "", {"f95": "1.0", "lc": "1.1"}, "lc", ["f95"]),
+        (("f95", "lc"), "both", "", {"f95": "1.1", "lc": "1.1"}, "f95", []),
+        (("f95", "lc"), "", "lc", {}, "f95", []),
+        # F95 and DLsite: opens on F95, DLsite never older.
+        (("f95", "dlsite"), "f95", "", {"f95": "1.0"}, "f95", []),
+        # DLsite only.
+        (("dlsite",), "", "", {}, "dlsite", []),
+        # F95 and Ryuugames, F95 latest: neither older.
+        (("f95", "ryuugames"), "f95", "", {"f95": "0.9"}, "f95", []),
+        # F95 and Ryuugames, Ryuugames latest: F95 older, opens on Ryuugames.
+        (("f95", "ryuugames"), "ryuugames", "", {"f95": "0.9"}, "ryuugames", ["f95"]),
+        # Latest site not offered: the primary source's site, else the first.
+        (("dlsite", "ryuugames"), "vndb", "ryuugames", {}, "ryuugames", []),
+        (("dlsite", "ryuugames"), "vndb", "vndb", {}, "dlsite", []),
+    ],
+)
+def test_opening_site_and_older_follow_design_d5(
+    monkeypatch, offered, latest, primary, versions, opens, older
+):
+    providers = tuple(
+        _FakeBuildProvider(site) for site in ("f95", "lc", "dlsite", "ryuugames")
+    )
+    monkeypatch.setattr(update_downloads, "build_providers", lambda: providers)
+    game = {
+        "offered": offered,
+        "latest_site": latest,
+        "primary_source": primary,
+        **{f"{site}_latest_version": value for site, value in versions.items()},
+    }
+    sites = update_downloads.download_sites(
+        game, lc_enabled=True, lc_plus=True, states={}
+    )
+    assert [item["site"] for item in sites] == list(offered)
+    assert [item["site"] for item in sites if item["older"]] == older
+    assert update_downloads.default_download_site(game, sites) == opens
+
+
+def test_build_picker_leaves_out_sites_turned_off():
+    database.init_db()
+    game = {
+        "lc_url": "https://lewdcorner.com/threads/12/",
+        "f95_url": "https://f95zone.to/threads/1/",
+        "latest_site": "f95",
+    }
+    both = update_downloads.download_sites(game, lc_enabled=True, lc_plus=False)
+    assert [item["site"] for item in both] == ["f95", "lc"]
+    database.update_setting("sources_off", '["f95"]')
+    only_lc = update_downloads.download_sites(game, lc_enabled=True, lc_plus=False)
+    assert [item["site"] for item in only_lc] == ["lc"]
+    database.update_setting("sources_off", '["f95", "lc"]')
+    assert update_downloads.download_sites(game, lc_enabled=True, lc_plus=False) == []
+
+
 def test_download_sites_come_from_providers_with_builds(monkeypatch):
     from core.sources import registry
     from core.sources.base import Capability

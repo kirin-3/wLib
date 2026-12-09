@@ -10,6 +10,7 @@ from core import database, lewdcorner
 from core.api_mixins.base import ApiBase
 from core.sources.base import RESOLVED_FIELDS
 from core.sources.game_sources import sources_for_games_detailed
+from core.source_choices import sites_off
 from core.sources.identity import game_identities, source_in_use
 from core.sources.registry import PROVIDER_IDS, get_provider, provider_order
 from core.sources.resolve import choose, effective_primary, user_set_fields
@@ -60,9 +61,13 @@ class SourcesMixin(ApiBase):
         user_set = user_set_fields(game, chosen)
 
         source_rows: list[dict[str, object]] = []
+        off = sites_off()
         turned_off = [
-            ref for ref in game_identities(game) if not source_in_use(game, ref)
+            ref
+            for ref in game_identities(game)
+            if not source_in_use(game, ref, off=off)
         ]
+        own_keys = {ref.key for ref in turned_off}
         for ref in sorted(
             [*active, *turned_off], key=lambda ref: provider_order(ref.site)
         ):
@@ -78,6 +83,8 @@ class SourcesMixin(ApiBase):
                     "primary": ref.site == active_primary,
                     "ignored": False,
                     "turned_off": ref in turned_off,
+                    # Turned off for every game in Settings, not for this one.
+                    "site_off": ref.site in off,
                     "rating": str(src_vals.get("rating") or ""),
                     "rating_count": database.coerce_rating_count(
                         src_vals.get("rating_count")
@@ -87,6 +94,8 @@ class SourcesMixin(ApiBase):
 
         ignored_rows: list[dict[str, object]] = []
         for ref in ignored:
+            if ref.key in own_keys or ref.site in off:
+                continue
             provider = get_provider(ref.site)
             ignored_rows.append(
                 {
@@ -174,25 +183,29 @@ class SourcesMixin(ApiBase):
             return {"success": False, "error": "Invalid source choice"}
         entry_key = f"{normalized_site}:{ext_id}"
         own = next((ref for ref in game_identities(game) if ref.key == entry_key), None)
-        if own is not None and own.site != "lc":
+        if own is not None and own.site == "f95":
             return {
                 "success": False,
-                "error": "Only catalog-matched sources can be ignored",
+                "error": "The F95 thread cannot be turned off",
             }
+        own_lc = own if own is not None and own.site == "lc" else None
 
-        previous = snapshot_game_undo_fields(game, own_lc=own)
+        previous = snapshot_game_undo_fields(game, own_lc=own_lc)
         changed = False
-        if own is not None:
-            if source_in_use(game, own) == ignored:
+        if own_lc is not None:
+            # The game's own choice, apart from sites turned off in Settings.
+            if source_in_use(game, own_lc, off=()) == ignored:
                 updated = database.update_game(
                     gid,
-                    {"lc_mode": lewdcorner.mode_for_write(own.url, ignored)},
-                    expected_lc_thread_id=own.external_id,
+                    {"lc_mode": lewdcorner.mode_for_write(own_lc.url, ignored)},
+                    expected_lc_thread_id=own_lc.external_id,
                 )
                 if not updated:
                     return {"success": False, "error": "LewdCorner thread changed"}
                 changed = True
         else:
+            # A catalog-group source, or the game's own DLsite, VNDB or
+            # Ryuugames link: its key in ignored sources turns it off (D7).
             old_ignored = database.normalize_ignored_sources(
                 game.get("ignored_sources")
             )

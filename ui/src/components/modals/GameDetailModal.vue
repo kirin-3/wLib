@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../../composables/useSitesOff";
 import { ENGINE_OPTIONS, engineSaveFields, type EngineOption } from "../../utils/engines";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
@@ -48,6 +49,7 @@ import { notify, notifyError, notifyUndo } from "../../utils/toast";
 import { copyLink } from "../../utils/copyLink";
 import {
   buildIgnoredSourceRows,
+  sourceChoiceMessage,
   buildSourceRows,
   hasSourcesSection,
   otherStoreLinks,
@@ -217,7 +219,8 @@ const addSitePage = () => {
 };
 const lcEnabled = ref(false);
 const catalogEnabled = ref(false);
-const canCheckUpdates = computed(() => !!props.game && hasVersionSource(props.game, catalogEnabled.value));
+const sitesOff = useSitesOff();
+const canCheckUpdates = computed(() => !!props.game && hasVersionSource(props.game, catalogEnabled.value, sitesOff.value));
 const lcPlus = ref(false);
 const showLc = computed(() => showLcFields(props.game ?? {}, lcEnabled.value));
 const lcError = computed(() =>
@@ -474,12 +477,7 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
-      const msg = source.origin === "own"
-        ? `LewdCorner turned ${ignored ? "off" : "on"} for this game.`
-        : ignored
-          ? `Ignored ${source.displayName} from catalog.`
-          : `Restored ${source.displayName} from catalog.`;
-      notifyUndo(msg, () => undoSourceAction(gameId, previous));
+      notifyUndo(sourceChoiceMessage(source, ignored), () => undoSourceAction(gameId, previous));
     }
   } catch (error) {
     notifyError(String(error));
@@ -1762,6 +1760,7 @@ const statusMenuItems = computed<MenuButtonItem[]>(() => statuses.value.map(s =>
 
 const canDownloadUpdate = computed(() => !!props.game && downloadSites(props.game, {
   lc_plus: lcPlus.value,
+  sites_off: sitesOff.value,
 }).length > 0);
 const hasUnfinishedDownload = computed(() => !!downloadJob.value && isUnfinished(downloadJob.value));
 // "Get mod from thread" on the Mods tab: the build picker lists only mods and extras.
@@ -2994,7 +2993,8 @@ const removeAttachment = async (name: string) => {
                   <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
                 </div>
                 <div class="source-row-actions">
-                  <span v-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
+                  <span v-if="source.siteOff" class="source-catalog-badge">Turned off in Settings</span>
+                  <span v-else-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
                   <span v-else-if="source.primary" class="source-primary-badge">Primary</span>
                   <button
                     v-else-if="source.canMakePrimary"
@@ -3006,7 +3006,7 @@ const removeAttachment = async (name: string) => {
                     Make primary
                   </button>
                   <button
-                    v-if="source.site === 'lc' && source.origin === 'own'"
+                    v-if="source.canTurnOff"
                     type="button"
                     class="source-action-btn source-action-subtle"
                     :disabled="sourcesBusy"

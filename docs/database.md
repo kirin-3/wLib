@@ -270,10 +270,27 @@ The device-local download queue that `core/downloads/queue.py` owns. One row per
 | `state` | `TEXT NOT NULL` | `preparing`, `queued`, `retry_wait`, `held`, `running`, `paused`, `attention` or `ready`. |
 | `reason` | `TEXT NOT NULL DEFAULT ''` | Extra state detail, such as `game` or `battery` for `held`, or `seed_prompt`. |
 | `error_code`, `error_text` | `TEXT NOT NULL DEFAULT ''` | Failure code from `core/downloads/failures.py` and the original message. |
-| `source` | `TEXT NOT NULL DEFAULT '{}'` | JSON. Host: the build identity (`site`, `label`, `section`, `platform`, `host`, `part`, plus the mirror's own label `mirror` and `copy`, the count of earlier identical mirrors in the thread). Torrent: `rpdl_id` and `info_hash`. |
+| `source` | `TEXT NOT NULL DEFAULT '{}'` | JSON. Host: the build identity (`site`, `label`, `section`, `platform`, `host`, `part`, plus the mirror's own label `mirror` and `copy`, the count of earlier identical mirrors in the thread). `site` is `f95`, `lc`, `dlsite` or `ryuugames`; a job without it is F95. A DLsite job adds `workno` and `site_id`, and when it is done `archive_parts` (the file names of every part). Torrent: `rpdl_id` and `info_hash`. |
 | `bytes_done`, `bytes_total` | `INTEGER` | Last known progress; `bytes_total` is null when unknown. |
 | `retries`, `retry_at` | `INTEGER`, `REAL` | Automatic network retries used, and the epoch time of the next one. |
 | `created_at`, `updated_at`, `finished_at` | `REAL` | Epoch seconds. |
+
+### Table: `dlsite_purchases`
+
+The device-local cache of the signed-in DLsite account's purchases (design D2), written by `core/dlsite_purchases.py`. It is never exported, synced or included in diagnostics and has no sync triggers. `replace_dlsite_purchases(rows)` replaces the whole list after a read, `get_dlsite_purchases()` returns it by work number, `dlsite_purchase_summary()` gives the count and read time, and `clear_dlsite_purchases()` empties it on sign-out. The migration creates it with `CREATE TABLE IF NOT EXISTS`; wLib 1.1.0 ignores it.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `workno` | `TEXT PRIMARY KEY` | DLsite work number (`RJ…`, `VJ…`, ...). |
+| `site_id` | `TEXT` | DLsite folder of the work (`maniax`, `pro`, `soft`, ...); the download page lives under it. |
+| `work_type`, `age_category` | `TEXT` | DLsite work type (`RPG`, `ADV`, ...) and age category; only game work types are offered for import. |
+| `name_en`, `name_ja` | `TEXT` | Work titles. |
+| `maker_id`, `maker_name` | `TEXT` | Circle. |
+| `image_url` | `TEXT` | Cover. |
+| `genre_ids` | `TEXT DEFAULT '[]'` | JSON list of DLsite genre ids; only ids the catalog tag map knows become tags. |
+| `content_count` | `INTEGER DEFAULT 0` | Number of files of the work (split downloads). |
+| `regist_date`, `sales_date`, `upgrade_date` | `TEXT` | DLsite dates; `upgrade_date` is stored for later update detection and not read yet. |
+| `read_at` | `TEXT` | UTC time of the read that wrote the row. |
 
 ### Table: `settings`
 A simple generic key-value store for application-wide persistence.
@@ -302,6 +319,8 @@ sync. Missing sandbox fields in older backups preserve a matched game's local
 value.
 
 Other persisted keys: `auto_update_check` (`weekly` by default), `last_update_check`, `update_notifications` (`on` by default), `library_folder` (default), `library_folders` (JSON array of paths, seeded from the existing default), `library_folder_pattern` (`{creator}/{title}/{version}`), `downloads_folder` (XDG Downloads with a `~/Downloads` fallback), `download_detection_enabled` (`true`), `dismissed_download_archives` (`[]`, local-only), `catalog_enabled` (`"1"`/`"0"`, missing means on, local-only), `urm_rpa_path` (empty by default), and `whats_new_seen_version` (the last app version whose "wLib updated" notice this device showed or skipped, empty by default, local-only: never exported or synced).
+
+`sources_off` is a JSON list of provider ids the user turned off in Settings or setup (design D11), kept in provider order with unknown ids dropped; missing means `[]`. It is in `GENERAL_SETTINGS_KEYS`, so backups and sync carry it (wLib 1.1.0 ignores it). `dlsite_session` (the DLsite cookies and User-Agent, JSON) and `dlsite_session_state` (`connected` or `expired`) are device-local credentials: never exported, synced, logged or included in diagnostics.
 
 `lc_feed_read_at` stores the newest LewdCorner feed item timestamp from a successful feed read. Only a library-wide update check that applied the feed to every LC game saves it, at the end of the check; a check of selected games or a cancelled check (also one cancelled after the LC step) keeps the old value, so the next check reads the skipped items again. The library-wide check stores the feed items it read for the Archived LC games it leaves out (no request, no result), so the saved value never hides their items once they are unarchived. It is device-local and excluded from backups and sync. The per-game version fields travel with library metadata.
 

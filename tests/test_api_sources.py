@@ -215,3 +215,160 @@ def test_own_lc_choice_and_undo_restore_explicit_mode(sources_env):
     assert on["success"] and on["changed"]
     assert on["previous"]["lc_mode"] == "off"
     assert lc_row()["primary"]
+
+
+@pytest.mark.parametrize(
+    ("site", "external_id", "url"),
+    [
+        (
+            "dlsite",
+            "RJ123456",
+            "https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html",
+        ),
+        ("vndb", "v42", "https://vndb.org/v42"),
+        ("ryuugames", "4242", "https://www.ryuugames.com/?p=4242"),
+    ],
+)
+def test_own_store_link_can_be_turned_off_and_on(sources_env, site, external_id, url):
+    from core.store_links import parse_store_link
+
+    game_id = database.add_game("Own Link Game", "/games/g.exe", "")
+    assert game_id is not None
+    link = parse_store_link(url)
+    assert link is not None
+    database.replace_game_links(game_id, "user", [link])
+    api = Api()
+
+    def row():
+        info = api.get_game_sources(game_id)
+        return next(item for item in info["sources"] if item["site"] == site), info
+
+    own, _info = row()
+    assert own["origin"] == "own" and not own["turned_off"] and not own["site_off"]
+
+    off = api.set_game_source_ignored(game_id, site, external_id, True)
+    assert off["success"] and off["changed"]
+    key = f"{site}:{external_id}"
+    stored = database.get_game(game_id)
+    assert key in database.normalize_ignored_sources(stored["ignored_sources"])
+    assert [item["url"] for item in database.get_game_links(game_id)] == [link["url"]]
+    own, info = row()
+    assert own["turned_off"] and not own["site_off"]
+    assert info["ignored_sources"] == []
+
+    # Undo puts the old list back.
+    assert api.update_game(game_id, off["previous"])["success"]
+    own, _info = row()
+    assert not own["turned_off"]
+
+    _ = api.set_game_source_ignored(game_id, site, external_id, True)
+    on = api.set_game_source_ignored(game_id, site, external_id, False)
+    assert on["success"] and on["changed"]
+    assert not row()[0]["turned_off"]
+
+
+def test_f95_thread_cannot_be_turned_off(sources_env):
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    result = api.set_game_source_ignored(game_id, "f95", "100", True)
+    assert result == {
+        "success": False,
+        "error": "The F95 thread cannot be turned off",
+    }
+    assert (
+        database.normalize_ignored_sources(
+            database.get_game(game_id)["ignored_sources"]
+        )
+        == []
+    )
+
+
+def test_readded_link_shows_turned_off(sources_env):
+    from core.store_links import parse_store_link
+
+    url = "https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html"
+    link = parse_store_link(url)
+    assert link is not None
+    game_id = database.add_game("Own Link Game", "/games/g.exe", "")
+    database.replace_game_links(game_id, "user", [link])
+    api = Api()
+    assert api.set_game_source_ignored(game_id, "dlsite", "RJ123456", True)["success"]
+    # Removing the link keeps the key; adding it back shows it turned off.
+    assert api.update_game(game_id, {"links": []})["success"]
+    assert database.get_game_links(game_id) == []
+    assert api.update_game(game_id, {"links": [url]})["success"]
+    info = api.get_game_sources(game_id)
+    row = next(item for item in info["sources"] if item["site"] == "dlsite")
+    assert row["turned_off"] and row["origin"] == "own"
+
+
+def test_turned_off_ryuugames_link_gives_no_latest_version(sources_env):
+    from core.sources.state import record_version
+    from core.store_links import parse_store_link
+
+    link = parse_store_link("https://www.ryuugames.com/?p=4242")
+    assert link is not None
+    game_id = database.add_game("Ryuu Game", "/games/g.exe", "", "1.0")
+    database.replace_game_links(game_id, "user", [link])
+    with closing(database.get_connection()) as conn, conn:
+        _ = record_version(game_id, "ryuugames", "4242", "V1.2", at="", connection=conn)
+    assert database.get_game(game_id)["latest_site"] == "ryuugames"
+    api = Api()
+    assert api.set_game_source_ignored(game_id, "ryuugames", "4242", True)["success"]
+    game = database.get_game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("", "")
+    assert api.set_game_source_ignored(game_id, "ryuugames", "4242", False)["success"]
+    game = database.get_game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("V1.2", "ryuugames")
+
+
+def test_site_off_rows_say_turned_off_in_settings(sources_env):
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    database.update_setting("sources_off", '["f95"]')
+    api = Api()
+    info = api.get_game_sources(game_id)
+    f95_row = next(item for item in info["sources"] if item["site"] == "f95")
+    assert f95_row["turned_off"] and f95_row["site_off"]
+
+
+def test_sources_off_setting_drops_site_values_and_brings_them_back(
+    sources_env, monkeypatch
+):
+    import threading
+
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    _ = api.source_resolver.resolve_now([game_id])
+    assert api.set_game_primary_source(game_id, "dlsite")["success"]
+    assert database.get_game(game_id)["title"] == "DLsite EN Title"
+
+    started: list[object] = []
+    monkeypatch.setattr(
+        threading,
+        "Thread",
+        lambda target, args=(), kwargs=None, daemon=None: type(
+            "T", (), {"start": lambda self: started.append(target(*args))}
+        )(),
+    )
+    bad = api.save_settings({"sources_off": "dlsite"})
+    assert bad["success"] is False and bad["field"] == "sources_off"
+    assert api.save_settings({"sources_off": ["dlsite", "itch"]})["success"]
+    assert api.get_settings()["sources_off"] == ["dlsite"]
+    assert database.get_setting("sources_off") == '["dlsite"]'
+    assert started  # the change was applied
+    _ = api.source_resolver.resolve_now([game_id])
+    assert database.get_game(game_id)["title"] == "F95 Title"
+    info = api.get_game_sources(game_id)
+    assert [row["site"] for row in info["sources"]] == ["f95"]
+    assert info["ignored_sources"] == []
+
+    assert api.save_settings({"sources_off": []})["success"]
+    _ = api.source_resolver.resolve_now([game_id])
+    assert database.get_game(game_id)["title"] == "DLsite EN Title"
+    assert database.get_game(game_id)["primary_source"] == "dlsite"

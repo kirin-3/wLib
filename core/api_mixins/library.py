@@ -150,6 +150,7 @@ class LibraryMixin(ApiBase):
     def get_games(self) -> list[dict[str, object]]:
         from core.database import get_all_games, get_game_source_states
         from core.cover_cards import resolve_cover_folders
+        from core.dlsite_import import owned_game_ids
         from core.sources.resolve import stored_rating_site
 
         games = get_all_games()
@@ -163,12 +164,16 @@ class LibraryMixin(ApiBase):
         with self._metadata_lock:
             pending = set(self._metadata_pending)
         folders = resolve_cover_folders()
+        # The build picker offers DLsite for these games (design D4).
+        dlsite_owned = owned_game_ids(games)
         for game, lc_id in zip(games, lc_ids, strict=True):
             game["rating_site"] = stored_rating_site(
                 game, source_states.get(int(str(game["id"])), {})
             )
             if tier := lc_tiers.get(lc_id):
                 game["lc_catalog_tier"] = tier
+            if game.get("id") in dlsite_owned:
+                game["dlsite_owned"] = True
             self._add_local_cover_url(game, folders)
             if game.get("id") in pending:
                 game["metadata_pending"] = True

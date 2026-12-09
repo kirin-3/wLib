@@ -23,13 +23,33 @@ CASES = json.loads(
 @pytest.mark.parametrize("case", CASES, ids=[case["name"] for case in CASES])
 def test_sources_in_use(case: dict) -> None:
     game = case["game"]
-    assert [ref.site for ref in sources_in_use(game)] == case["sources"]
+    off = case.get("sources_off", [])
+    assert [ref.site for ref in sources_in_use(game, off=off)] == case["sources"]
     for ref in game_identities(game):
-        assert source_in_use(game, ref) == (ref.site in case["sources"])
+        assert source_in_use(game, ref, off=off) == (ref.site in case["sources"])
     assert (
-        has_version_source(game, catalog_enabled=case["catalog_enabled"])
+        has_version_source(game, catalog_enabled=case["catalog_enabled"], off=off)
         == case["has_version_source"]
     )
+
+
+def test_sources_off_setting_is_read_and_cached() -> None:
+    from core import database
+    from core.source_choices import normalize_sources_off, sites_off
+
+    database.init_db()
+    game = {
+        "f95_url": "https://f95zone.to/threads/100/",
+        "links": [{"source": "vndb", "id": "v42", "url": "https://vndb.org/v42"}],
+    }
+    assert [ref.site for ref in sources_in_use(game)] == ["f95", "vndb"]
+    database.update_setting("sources_off", '["vndb", "itch", "F95"]')
+    assert sites_off() == {"f95", "vndb"}
+    assert sources_in_use(game) == []
+    database.update_setting("sources_off", "[]")
+    assert [ref.site for ref in sources_in_use(game)] == ["f95", "vndb"]
+    assert normalize_sources_off("not json") == []
+    assert normalize_sources_off(["ryuugames", "dlsite", 3]) == ["dlsite", "ryuugames"]
 
 
 def test_core_uses_only_current_source_rule() -> None:

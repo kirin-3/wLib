@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../composables/useSitesOff";
 import {
   activeFilterChips as buildFilterChips,
   emptyFilterSet,
@@ -181,6 +182,7 @@ import { localeEmulatorLaunchError } from "../utils/localeEmulator";
 import { openInstallArchive } from "../utils/installArchive";
 import {
   LIBRARY_SOURCES,
+  librarySourceOptions,
   buildTagFilterOptions,
   compareLibraryGames,
   gameFolder,
@@ -268,7 +270,12 @@ const customStatuses = ref<string[]>([]);
 // True once Settings has answered, so the custom status list is authoritative.
 const customStatusesLoaded = ref(false);
 const catalogEnabled = ref(false);
-const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value);
+// Sites turned off in Settings: no update source, no filter option.
+const sitesOff = useSitesOff();
+const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value, sitesOff.value);
+const sourceOptions = computed(() =>
+  librarySourceOptions(sitesOff.value, [...paneFilterSources.value, ...paneFilterExcludedSources.value]),
+);
 const lcPlus = ref(false);
 const updateDownloads = useUpdateDownloads();
 // User-defined manual collections and smart collections shown as tabs; activeCollection "" means "All".
@@ -2911,7 +2918,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
 };
 
 const canDownloadGameUpdate = (game: GameRecord): boolean =>
-  downloadSites(game, { lc_plus: lcPlus.value }).length > 0;
+  downloadSites(game, { lc_plus: lcPlus.value, sites_off: sitesOff.value }).length > 0;
 
 const downloadStatusForGame = (gameId: number): string =>
   gameDownloadStatus(updateDownloads.jobFor(gameId));
@@ -3652,7 +3659,7 @@ onUnmounted(() => {
             class="filter-pill-list mt-3"
           >
             <FilterPill
-              v-for="source in LIBRARY_SOURCES"
+              v-for="source in sourceOptions"
               :key="source.key"
               :label="source.label"
               :state="sourcePill(source.key).state"

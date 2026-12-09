@@ -2,11 +2,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Tests for registry-backed VersionCheckers and LatestSite validation (Tasks 5.1 & 5.2)."""
 
+import json
 import sqlite3
 import time
+from typing import cast
 
 from catalog_server.store import CATALOG_SCHEMA
-from core import database, lewdcorner, lewdcorner_plus
+from core import database, game_lookup, lewdcorner, lewdcorner_plus
 from core.api import Api
 from core.catalog import CatalogClient
 from core.catalog_format import META_BUILT_AT
@@ -16,7 +18,7 @@ from core.library_backup import (
     SECTION_METADATA,
     apply_library_backup,
 )
-from core.sources.base import Capability, CheckServices
+from core.sources.base import Capability, CheckOptions, CheckServices
 from core.sources.checkers import (
     F95VersionChecker,
     LcVersionChecker,
@@ -147,15 +149,161 @@ def test_f95_checker_select():
 def test_ryuugames_checker_select():
     checker = RyuugamesVersionChecker()
     games = _sample_games()
-    # Only Ryuu-only (no F95, no active LC) when catalog_enabled=True and not refresh_info.
-    assert [
-        g["id"] for g in checker.select(games, lc_enabled=False, catalog_enabled=True)
-    ] == [4]
-    assert checker.select(games, lc_enabled=False, catalog_enabled=False) == []
+    # Only games without a thread in use; read live, so the catalog does not matter.
+    for catalog in (True, False):
+        assert [
+            g["id"]
+            for g in checker.select(games, lc_enabled=False, catalog_enabled=catalog)
+        ] == [4]
     assert (
         checker.select(games, lc_enabled=False, catalog_enabled=True, refresh_info=True)
         == []
     )
+    # A game whose LC thread is turned off is checked; a turned-off link is not.
+    lc_off = {**games[5], "lc_mode": "off"}
+    turned_off = {**games[3], "ignored_sources": '["ryuugames:55"]'}
+    assert [g["id"] for g in checker.select([lc_off, turned_off])] == [6]
+
+
+class _Progress:
+    def __init__(self) -> None:
+        self.results: list[dict[str, object]] = []
+        self.checked = 0
+
+    def is_cancelled(self) -> bool:
+        return False
+
+    def set_current(self, title: str) -> None:
+        _ = title
+
+    def increment_checked(self) -> None:
+        self.checked += 1
+
+    def append_result(self, result: dict[str, object]) -> None:
+        self.results.append(result)
+
+    def finish_game(self, result: dict[str, object], next_title: str) -> None:
+        _ = (result, next_title)
+
+
+class _Sink:
+    def __init__(self) -> None:
+        self.progress = _Progress()
+        self.versions: dict[int, tuple[str, str]] = {}
+
+    def record_version(
+        self, game_id: int, site: str, external_id: str, version: str, *, at: str = ""
+    ) -> None:
+        assert site == "ryuugames"
+        _ = external_id
+        self.versions[game_id] = (version, at)
+
+    def record_values(self, *_args: object) -> None:
+        pass
+
+
+def _ryuu_games(count: int) -> list[dict[str, object]]:
+    database.init_db()
+    games: list[dict[str, object]] = []
+    for number in range(1, count + 1):
+        game_id = database.add_game(f"Ryuu {number}", "")
+        assert game_id is not None
+        url = f"https://www.ryuugames.com/?p={number}"
+        database.replace_game_links(game_id, "user", [{"url": url}])
+        games.append(
+            {
+                "id": game_id,
+                "title": f"Ryuu {number}",
+                "links": [
+                    {
+                        "source": "ryuugames",
+                        "id": str(number),
+                        "url": url,
+                        "origin": "user",
+                    }
+                ],
+            }
+        )
+    return games
+
+
+def _options(catalog: bool) -> CheckOptions:
+    return CheckOptions(
+        game_ids=None,
+        lc_enabled=False,
+        catalog_enabled=catalog,
+        refresh_info=False,
+        automatic=False,
+    )
+
+
+def test_ryuugames_live_check_reads_100_posts_per_request(monkeypatch):
+    from core import ryuugames
+
+    asked: list[list[str]] = []
+
+    def urlopen(request, timeout: float = 0):  # noqa: ANN001
+        import io
+        from email.message import Message
+        from urllib.parse import parse_qs, urlsplit
+
+        ids = parse_qs(urlsplit(request.full_url).query)["include"][0].split(",")
+        asked.append(ids)
+        body = json.dumps(
+            [
+                {
+                    "id": int(i),
+                    "title": {"rendered": f"Game (V1.{i})"},
+                    "modified_gmt": "2026-11-01T10:00:00",
+                }
+                for i in ids
+                if i != "7"  # A missing post keeps its stored version.
+            ]
+        ).encode()
+        answer = io.BytesIO(body)
+        answer.headers = Message()  # type: ignore[attr-defined]
+        answer.headers["Content-Type"] = "application/json"  # type: ignore[attr-defined]
+        return answer
+
+    monkeypatch.setattr(ryuugames, "urlopen", urlopen)
+    games = _ryuu_games(250)
+    sink = _Sink()
+    _ = RyuugamesVersionChecker().run(games, sink, _options(catalog=False))
+    assert [len(ids) for ids in asked] == [100, 100, 50]
+    assert sink.versions[cast(int, games[0]["id"])] == ("V1.1", "2026-11-01T10:00:00Z")
+    assert cast(int, games[6]["id"]) not in sink.versions
+    assert len(sink.versions) == 249 and sink.progress.checked == 250
+    assert all(not result["error"] for result in sink.progress.results)
+
+
+def test_ryuugames_failed_read_falls_back_to_the_catalog_only_when_on(monkeypatch):
+    games = _ryuu_games(2)
+    monkeypatch.setattr(
+        game_lookup,
+        "resolve_page",
+        lambda url: {
+            "catalog_entry": {"version": "V9.0" if url.endswith("=1") else ""}
+        },
+    )
+    on = _Sink()
+    _ = RyuugamesVersionChecker().run(games, on, _options(catalog=True))
+    assert [version for version, _at in on.versions.values()] == ["V9.0"]
+    off = _Sink()
+    _ = RyuugamesVersionChecker().run(games, off, _options(catalog=False))
+    assert off.versions == {} and off.progress.results == []
+
+
+def test_ryuugames_check_skips_a_game_that_now_uses_a_thread(monkeypatch):
+    games = _ryuu_games(1)
+    database.update_game(
+        cast(int, games[0]["id"]), {"f95_url": "https://f95zone.to/threads/9/"}
+    )
+    monkeypatch.setattr(
+        game_lookup, "resolve_page", lambda url: {"catalog_entry": {"version": "V2"}}
+    )
+    sink = _Sink()
+    _ = RyuugamesVersionChecker().run(games, sink, _options(catalog=True))
+    assert sink.versions == {}
 
 
 def test_ryuugames_update_check_sets_latest_site_and_source_state(

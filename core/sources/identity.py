@@ -10,7 +10,7 @@ this game have" reads them here instead of testing the two columns.
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from typing import cast
 
 from core import f95zone, lewdcorner
@@ -20,6 +20,7 @@ from core.sources.base import (
     SourceRef,
     builtin_provider_order,
 )
+from core.source_choices import normalize_ignored_sources, sites_off
 from core.store_links import link_from_id, parse_store_link
 
 
@@ -95,27 +96,70 @@ def has_identity(game: Mapping[str, object], site: str) -> bool:
     return any(ref.site == site for ref in game_identities(game))
 
 
-def source_in_use(game: Mapping[str, object], ref: SourceRef) -> bool:
-    """Whether the game's source entry is enabled by its per-game choice."""
-    return ref.site != "lc" or game.get("lc_mode") != "off"
+def _ignored_keys(game: Mapping[str, object]) -> set[str]:
+    return set(normalize_ignored_sources(game.get("ignored_sources")))
 
 
-def sources_in_use(game: Mapping[str, object]) -> list[SourceRef]:
+def source_in_use(
+    game: Mapping[str, object],
+    ref: SourceRef,
+    *,
+    off: Collection[str] | None = None,
+) -> bool:
+    """Whether the game uses this source (the one rule, design D7 and D11).
+
+    No source of a site turned off in Settings (`off`, read from the setting
+    when not given); else the F95 thread always, the LC thread unless turned
+    off for the game, and any other source unless its key is in the game's
+    ignored sources.
+    """
+    if ref.site in (sites_off() if off is None else off):
+        return False
+    if ref.site == "lc":
+        return game.get("lc_mode") != "off"
+    if ref.site == "f95":
+        return True
+    return ref.key not in _ignored_keys(game)
+
+
+def sources_in_use(
+    game: Mapping[str, object], *, off: Collection[str] | None = None
+) -> list[SourceRef]:
     """The game's own provider identities that it uses, in provider order."""
-    return [ref for ref in game_identities(game) if source_in_use(game, ref)]
+    current = sites_off() if off is None else off
+    return [
+        ref for ref in game_identities(game) if source_in_use(game, ref, off=current)
+    ]
 
 
-def uses_source(game: Mapping[str, object], site: str) -> bool:
+def uses_source(
+    game: Mapping[str, object], site: str, *, off: Collection[str] | None = None
+) -> bool:
     """Whether the game uses an identity on the given provider site."""
-    return any(ref.site == site for ref in sources_in_use(game))
+    return any(ref.site == site for ref in sources_in_use(game, off=off))
 
 
-def has_version_source(game: Mapping[str, object], *, catalog_enabled: bool) -> bool:
-    """Whether the game can be checked for updates."""
-    sites = {ref.site for ref in sources_in_use(game)}
-    return bool(sites & THREAD_COLUMNS.keys()) or (
-        catalog_enabled and "ryuugames" in sites
-    )
+def uses_thread(
+    game: Mapping[str, object], *, off: Collection[str] | None = None
+) -> bool:
+    """Whether the game uses its F95 or LC thread."""
+    return any(ref.site in THREAD_COLUMNS for ref in sources_in_use(game, off=off))
+
+
+def has_version_source(
+    game: Mapping[str, object],
+    *,
+    catalog_enabled: bool,
+    off: Collection[str] | None = None,
+) -> bool:
+    """Whether the game can be checked for updates.
+
+    A Ryuugames link in use counts with the catalog on or off (it is read
+    live, design D6); only for a game that uses no thread does it matter.
+    """
+    _ = catalog_enabled
+    sites = {ref.site for ref in sources_in_use(game, off=off)}
+    return bool(sites & THREAD_COLUMNS.keys()) or "ryuugames" in sites
 
 
 def game_identities_for(

@@ -16,7 +16,7 @@ import { tvModeActive } from "../../utils/tvMode";
 import OnboardingStepRail from "./OnboardingStepRail.vue";
 import WelcomeStep from "./WelcomeStep.vue";
 import CatalogStep from "./CatalogStep.vue";
-import LewdCornerStep from "./LewdCornerStep.vue";
+import SourcesStep from "./SourcesStep.vue";
 import ImportStep from "./ImportStep.vue";
 import ExtensionStep from "./ExtensionStep.vue";
 import DoneStep from "./DoneStep.vue";
@@ -45,7 +45,7 @@ const hintsBarVisible = computed(
 const stepComponents: Record<OnboardingStepId, Component> = {
   welcome: WelcomeStep,
   catalog: CatalogStep,
-  lc: LewdCornerStep,
+  lc: SourcesStep,
   import: ImportStep,
   extension: ExtensionStep,
   done: DoneStep,

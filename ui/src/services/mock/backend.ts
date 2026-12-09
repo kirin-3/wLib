@@ -24,6 +24,7 @@ import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
 import { MockGameMods } from "./gameMods";
 import { MockF95Account } from "./f95Account";
+import { MockDlsiteAccount, mockDlsiteAccount } from "./dlsiteAccount";
 import {
   mockGetGameSources,
   mockResetGameFields,
@@ -134,6 +135,7 @@ export class MockBackend {
   _mockGameMods = new MockGameMods();
   _mockDiscover = new MockDiscover();
   _mockF95Account = new MockF95Account();
+  _mockDlsiteAccount = new MockDlsiteAccount();
   _mockStorage = new MockStorage(() => this._mockRunningGames.size > 0);
   _mockWebPlayerExports = new Map<number, number>();
   _mockDownloads = new MockDownloads(() => this._mockRunningGames.size > 0, () => {
@@ -421,6 +423,13 @@ export class MockBackend {
       case "cancel_f95_account_read":
       case "import_f95_account_lists":
         return this._mockF95Account.respond(method, args);
+      case "connect_dlsite_account":
+      case "disconnect_dlsite_account":
+      case "start_dlsite_purchase_read":
+      case "get_dlsite_purchase_read_status":
+      case "cancel_dlsite_purchase_read":
+      case "import_dlsite_purchases":
+        return this._mockDlsiteAccount.respond(method, args);
       case "list_companion_tools":
         return { success: true, tools: readMockCompanions().tools };
       case "save_companion_tool": {
@@ -1159,6 +1168,12 @@ export class MockBackend {
           const removed = readMockSettings().custom_play_statuses.filter((name) => !(payload.custom_play_statuses as string[]).includes(name));
           localStorage.setItem("wlib-mock-games", JSON.stringify(readMockGames().map((game) => removed.some((name) => name.toLowerCase() === game.play_status?.toLowerCase()) ? { ...game, play_status: "Not Started" } : game)));
         }
+        if (Object.prototype.hasOwnProperty.call(payload, "sources_off")) {
+          const off = payload.sources_off;
+          if (!Array.isArray(off) || !off.every((site) => typeof site === "string")) {
+            return { success: false, field: "sources_off", error: "Sources must be a list of sites" };
+          }
+        }
         if (Object.prototype.hasOwnProperty.call(payload, "locale_emulator_path")) {
           const path = typeof payload.locale_emulator_path === "string" ? payload.locale_emulator_path.trim() : null;
           if (path === null) return { success: false, error: "Setting 'locale_emulator_path' must be a string" };
@@ -1688,7 +1703,8 @@ export class MockBackend {
       case "get_update_download_links": {
         const game = readMockGames().find(item => item.id === args[0]);
         if (!game) return {success:false, error:"Game not found"};
-        const sites = downloadSites(game, readMockSettings());
+        const mockSettings = readMockSettings();
+        const sites = downloadSites(game, { lc_plus: mockSettings.lc_plus, sites_off: mockSettings.sources_off });
         const site = args[1] || defaultDownloadSite(game, sites);
         const option = sites.find(item => item.site === site);
         if (!option) return {success:false, sites, error:"This game has no available thread for downloads"};
@@ -1696,23 +1712,23 @@ export class MockBackend {
         return {success:true, site, sites, version:option.version || "v1.2", archive_password:"f95zone", builds:[{
           // Listed first, as a post with an "Old Versions" spoiler above the current links would be.
           label:"Win", section:"Old Versions", platform:"windows", kind:"old",
-          mirrors:[{link_id:`${prefix}-old-mega`,host:"mega",label:"MEGA",part:"",split:false}],
+          mirrors:[{link_id:`${prefix}-old-mega`,host:"mega",label:"MEGA",part:"",split:false,in_app:true}],
         }, {
           label:"Windows/Linux", section:"", platform:"windows/linux", kind:"full",
           mirrors:[
-            {link_id:`${prefix}-pixeldrain`,host:"pixeldrain",label:"Pixeldrain",part:"",split:false},
+            {link_id:`${prefix}-pixeldrain`,host:"pixeldrain",label:"Pixeldrain",part:"",split:false,in_app:true},
             {link_id:`${prefix}-${site === "lc" ? "buzzheavier" : "gofile"}`,
-             host:site === "lc" ? "buzzheavier" : "gofile",label:site === "lc" ? "Buzzheavier" : "Gofile",part:"",split:false},
+             host:site === "lc" ? "buzzheavier" : "gofile",label:site === "lc" ? "Buzzheavier" : "Gofile",part:"",split:false,in_app:site === "lc"},
           ],
         },
         // "wlib-mock-thread-mods" = "extras": an "Uncensor Patch" in the download
         // area and a "Walkthrough Mod" under a Mods heading, for "Get mod from thread".
         ...(localStorage.getItem("wlib-mock-thread-mods") === "extras" ? [{
           label:"Uncensor Patch", section:"", platform:"unknown", kind:"patch",
-          mirrors:[{link_id:`${prefix}-mod-uncensor-pixeldrain`,host:"pixeldrain",label:"Pixeldrain",part:"",split:false}],
+          mirrors:[{link_id:`${prefix}-mod-uncensor-pixeldrain`,host:"pixeldrain",label:"Pixeldrain",part:"",split:false,in_app:true}],
         }, {
           label:"Walkthrough Mod", section:"Mods", platform:"unknown", kind:"extra",
-          mirrors:[{link_id:`${prefix}-mod-walkthrough-attachment`,host:"f95",label:"F95 attachment",part:"",split:false}],
+          mirrors:[{link_id:`${prefix}-mod-walkthrough-attachment`,host:"f95",label:"F95 attachment",part:"",split:false,in_app:false}],
         }] : [])]};
       }
       case "close_update_download_links":
@@ -2312,6 +2328,7 @@ export class MockBackend {
           pixeldrain: { connected: !!localStorage.getItem("wlib-mock-pixeldrain"), username: localStorage.getItem("wlib-mock-pixeldrain") || "" },
           mega: { connected: !!localStorage.getItem("wlib-mock-mega"), email: localStorage.getItem("wlib-mock-mega") || "" },
           rpdl: { connected: !!localStorage.getItem("wlib-mock-rpdl"), username: localStorage.getItem("wlib-mock-rpdl") || "" },
+          dlsite: mockDlsiteAccount(),
         };
       case "connect_pixeldrain_account":
         if (!String(args[0] || "").trim()) return { success: false, error: "Enter a valid Pixeldrain API key" };

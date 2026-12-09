@@ -6,6 +6,7 @@ import type {
   SourceActionResponse,
 } from "../api";
 import { readMockGames } from "./games";
+import { readMockSettings } from "./settings";
 import { sourceInUse } from "../../utils/gameSources.ts";
 
 const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
@@ -223,9 +224,12 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
   }
   const ignoredSet = new Set(game.ignored_sources || []);
   const allEntries = buildMockEntries(game);
-  const turnedOff = (entry: MockSourceEntry) => entry.site === "lc" && !sourceInUse(game, "lc");
+  const off = readMockSettings().sources_off;
+  const siteOff = (entry: MockSourceEntry) => off.includes(entry.site);
+  const turnedOff = (entry: MockSourceEntry) =>
+    siteOff(entry) || (entry.origin === "own" && entry.site !== "f95" && !sourceInUse(game, entry.site));
   const visibleEntries = allEntries.filter(
-    (entry) => !(entry.origin === "group" && ignoredSet.has(`${entry.site}:${entry.external_id}`)),
+    (entry) => !(entry.origin === "group" && (ignoredSet.has(`${entry.site}:${entry.external_id}`) || off.includes(entry.site))),
   );
   const activeEntries = visibleEntries.filter(entry => !turnedOff(entry));
   const ignoredEntries = allEntries.filter(
@@ -257,6 +261,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     origin: entry.origin,
     primary: !ignored && !turnedOff(entry) && entry.site === effectivePrimary,
     turned_off: turnedOff(entry),
+    site_off: siteOff(entry),
     ignored,
     rating: ignored || turnedOff(entry) ? "" : entry.values.rating || "",
     rating_count: ignored ? null : entry.values.rating_count ?? null,
@@ -331,7 +336,7 @@ export const mockSetGameSourceIgnored = (
     writeMockGames(games);
     return { success: true, changed: true, previous };
   }
-  if (own) return { success: false, error: "Only catalog-matched sources can be ignored" };
+  if (own?.site === "f95") return { success: false, error: "The F95 thread cannot be turned off" };
   const current = new Set(game.ignored_sources || []);
   if (ignored) current.add(key);
   else current.delete(key);

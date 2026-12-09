@@ -79,6 +79,7 @@
   ],
   "cancel_app_update": [],
   "cancel_archive_install": [],
+  "cancel_dlsite_purchase_read": [],
   "cancel_f95_account_read": [],
   "cancel_game_mod_job": [
     "game_id"
@@ -123,6 +124,7 @@
   "close_update_download_links": [
     "game_id"
   ],
+  "connect_dlsite_account": [],
   "connect_dropbox": [],
   "connect_gdrive": [],
   "connect_mega_account": [
@@ -172,6 +174,7 @@
     "game_id",
     "staged_id"
   ],
+  "disconnect_dlsite_account": [],
   "disconnect_mega_account": [],
   "disconnect_pixeldrain_account": [],
   "disconnect_rpdl_account": [],
@@ -241,6 +244,7 @@
     "key"
   ],
   "get_discover_status": [],
+  "get_dlsite_purchase_read_status": [],
   "get_download_accounts": [],
   "get_download_queue": [
     "include_history"
@@ -347,6 +351,10 @@
   ],
   "get_web_player_exports": [
     "game_id"
+  ],
+  "import_dlsite_purchases": [
+    "read_id",
+    "worknos"
   ],
   "import_external_library": [
     "source",
@@ -744,6 +752,7 @@
     "focused"
   ],
   "start_app_update": [],
+  "start_dlsite_purchase_read": [],
   "start_download_now": [
     "job_id"
   ],

@@ -13,13 +13,14 @@ continue from.
 from __future__ import annotations
 
 import errno
+import shutil
 import threading
 import time
 from collections import deque
 from collections.abc import Callable, Iterable
 from os.path import expanduser
 from pathlib import Path
-from typing import final
+from typing import cast, final
 from urllib.parse import urlsplit
 
 from core import extension_bridge
@@ -33,6 +34,7 @@ from core.downloads.transfer import (
     FileInfo,
     delete_part,
     resume_part_name,
+    safe_download_name,
     transfer,
 )
 
@@ -40,7 +42,7 @@ Resolve = Callable[[Callable[[str], None], threading.Event], dict[str, object]]
 
 MEGA_HOSTS = ("mega.nz", "www.mega.nz", "mega.co.nz", "www.mega.co.nz")
 # Hosts that can continue a file from a byte position.
-RESUMABLE_HOSTS = ("pixeldrain", "buzzheavier")
+RESUMABLE_HOSTS = ("pixeldrain", "buzzheavier", "dlsite")
 SPEED_WINDOW_SECONDS = 3.0
 
 # Outcomes (what the queue reads)
@@ -135,6 +137,11 @@ class _Job:
         self.url = ""
         self.share_url = ""
         self.user_agent = ""
+        # A DLsite purchase: the URL of each of its files, read at each start.
+        self.parts: list[str] = []
+        self.workno = ""
+        # The published files of a finished multi-part job, first part first.
+        self.archive_parts: list[str] = []
         self.signals = _Signals()
         self.thread: threading.Thread | None = None
         self.samples: deque[tuple[float, int]] = deque()
@@ -155,6 +162,7 @@ class _Job:
             "part_name": self.part_name,
             "can_continue": self.can_continue,
             "resolved": bool(self.url),
+            "archive_parts": list(self.archive_parts),
         }
 
 
@@ -291,6 +299,7 @@ class DownloadManager:
             job = self._jobs.get(job_id)
             if job is not None:
                 job.url = job.share_url = job.user_agent = ""
+                job.parts = []
 
     def busy(self, job_id: str) -> bool:
         with self._lock:
@@ -373,10 +382,19 @@ class DownloadManager:
             raise DownloadError("file invalid")
         share = result.get("share_url")
         user_agent = _valid_user_agent(result.get("user_agent"))
+        raw_parts = result.get("parts")
+        parts = (
+            [part for part in cast(list[object], raw_parts) if isinstance(part, str)]
+            if isinstance(raw_parts, list)
+            else []
+        )
+        workno = result.get("workno")
         with self._lock:
             job.url = url
             job.share_url = share if isinstance(share, str) else ""
             job.user_agent = user_agent
+            job.parts = parts
+            job.workno = workno if isinstance(workno, str) else ""
 
     def _prepare(self, job: _Job, resolve: Resolve, signals: _Signals) -> None:
         try:
@@ -428,6 +446,13 @@ class DownloadManager:
                     job.outcome, job.stage = RUNNING, "downloading"
             if signals.pause.is_set():
                 raise DownloadPaused()
+            if job.host == "dlsite":
+                path = self._run_parts(job, signals, target_dir)
+                with self._lock:
+                    job.archive_path = str(path)
+                    if job.signals is signals:
+                        job.outcome, job.stage, job.speed = DONE, "done", 0.0
+                return
             info = self._probe(job, signals)
             part_name = resume_part_name(info)
             with self._lock:
@@ -452,21 +477,7 @@ class DownloadManager:
                 raise DownloadPaused()
 
             def progress(current: int, total: int | None) -> None:
-                now = time.monotonic()
-                with self._lock:
-                    job.bytes = current
-                    job.total = total
-                    job.samples.append((now, current))
-                    while (
-                        job.samples and now - job.samples[0][0] > SPEED_WINDOW_SECONDS
-                    ):
-                        _ = job.samples.popleft()
-                    first_time, first_bytes = job.samples[0]
-                    job.speed = (
-                        (current - first_bytes) / max(now - first_time, 0.25)
-                        if len(job.samples) > 1
-                        else 0.0
-                    )
+                self._record_progress(job, current, total)
 
             def verify() -> None:
                 with self._lock:
@@ -490,6 +501,96 @@ class DownloadManager:
             job.archive_path = str(path)
             if job.signals is signals:
                 job.outcome, job.stage, job.speed = DONE, "done", 0.0
+
+    def _record_progress(self, job: _Job, current: int, total: int | None) -> None:
+        now = time.monotonic()
+        with self._lock:
+            job.bytes = current
+            job.total = total
+            job.samples.append((now, current))
+            while job.samples and now - job.samples[0][0] > SPEED_WINDOW_SECONDS:
+                _ = job.samples.popleft()
+            first_time, first_bytes = job.samples[0]
+            job.speed = (
+                (current - first_bytes) / max(now - first_time, 0.25)
+                if len(job.samples) > 1
+                else 0.0
+            )
+
+    def _run_parts(self, job: _Job, signals: _Signals, target_dir: Path) -> Path:
+        """Download every file of a DLsite purchase, one after another (design D4).
+
+        Each part's size is read first, for the disk check and the progress
+        over all parts. A part already published with its full size (from an
+        earlier run) is kept. Each part continues from its partial file with
+        a Range request, or starts over. Returns the first part.
+        """
+        from core.downloads.hosts import dlsite
+
+        urls = list(job.parts) or ([job.url] if job.url else [])
+        if not urls:
+            raise DownloadError("Download link is unavailable; reload the picker")
+        infos: list[FileInfo] = []
+        for index, url in enumerate(urls):
+            if signals.pause.is_set():
+                raise DownloadPaused()
+            if signals.cancel.is_set():
+                raise DownloadError("cancelled")
+            infos.append(dlsite.probe(url, job.workno or "dlsite", index))
+        sizes = [info.size for info in infos]
+        total = sum(size for size in sizes if size is not None)
+        known_total = total if all(size is not None for size in sizes) else None
+        finished: dict[int, Path] = {}
+        for index, info in enumerate(infos):
+            existing = target_dir / safe_download_name(info.name)
+            if (
+                info.size is not None
+                and existing.is_file()
+                and existing.stat().st_size == info.size
+            ):
+                finished[index] = existing
+        needed = sum(
+            size or 0 for index, size in enumerate(sizes) if index not in finished
+        )
+        if needed and shutil.disk_usage(target_dir).free < needed:
+            raise DownloadError(f"Not enough disk space: {needed} bytes needed")
+        done: int = sum(path.stat().st_size for path in finished.values())
+        paths: list[Path] = []
+        for index, info in enumerate(infos):
+            if index in finished:
+                paths.append(finished[index])
+                continue
+            before: int = done
+            with self._lock:
+                job.part_name = resume_part_name(info)
+                job.stage = "downloading"
+
+            def part_progress(
+                current: int, _total: int | None, start: int = before
+            ) -> None:
+                self._record_progress(job, start + current, known_total)
+
+            def part_verify() -> None:
+                with self._lock:
+                    job.stage = "verifying"
+
+            path: Path = transfer(
+                info,
+                f"{job.id}-{index + 1}",
+                signals.cancel,
+                part_progress,
+                part_verify,
+                directory=target_dir,
+                pause=signals.pause,
+                limiter=self._limiter,
+                interrupt=signals.interrupt,
+            )
+            paths.append(path)
+            done = before + path.stat().st_size
+        with self._lock:
+            job.part_name = ""
+            job.archive_parts = [str(path) for path in paths]
+        return paths[0]
 
     def _end(self, job: _Job, exc: BaseException, signals: _Signals) -> None:
         with self._lock:

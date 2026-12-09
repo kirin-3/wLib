@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../composables/useSitesOff";
 import { computed, nextTick, ref, useId, useTemplateRef } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { toCssPx } from "../utils/interfaceScalePreference";
@@ -201,6 +202,8 @@ const infoReason = computed(() => {
   if (props.checking) return "An update check is running";
   return "";
 });
+// "Refresh F95 info" is hidden while F95 is turned off in Settings.
+const sitesOff = useSitesOff();
 </script>
 
 <template>
@@ -310,7 +313,7 @@ const infoReason = computed(() => {
         <!-- Maintenance -->
         <template v-else-if="menu.id === 'maintenance'">
           <BulkMenuItem :reason="unavailable(savesDisabledReason)" :title="savesDisabledReason || busy ? undefined : 'Back up the saves of each selected game that has a saves folder'" @select="run('backup-saves')">Back up saves</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : 'Reads each selected game’s F95 thread, one paced request per game, and refreshes its cover, rating and F95 tags. Your own tag changes stay.'" @select="run('refresh-info')">Refresh F95 info</BulkMenuItem>
+          <BulkMenuItem v-if="!sitesOff.includes('f95')" :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : 'Reads each selected game’s F95 thread, one paced request per game, and refreshes its cover, rating and F95 tags. Your own tag changes stay.'" @select="run('refresh-info')">Refresh F95 info</BulkMenuItem>
           <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Move the folder of each selected installed game'" @select="closeMenu(false); emit('action', 'move')">Move…</BulkMenuItem>
           <hr />
           <BulkMenuItem danger :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Delete the files of each selected installed game'" @select="closeMenu(false); emit('action', 'uninstall')">Uninstall…</BulkMenuItem>

@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { useSitesOff } from "../composables/useSitesOff";
 // Discover: browse, search and filter the installed game catalog. Results come
 // from the device-local Discover index in pages; only the cards near the
 // visible area are in the page (utils/libraryWindow.ts), as in the Library.
@@ -465,6 +466,10 @@ const chooseCardMenuItem = async (id: string) => {
   else if (action === "open-lc") await openThread(lcThreadUrl(card.lc_id));
   else if (action === "copy-lc") await copyLink(lcThreadUrl(card.lc_id));
 };
+// Sites turned off in Settings are no filter choice (the search hides games
+// found only on them).
+const sitesOff = useSitesOff();
+const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !sitesOff.value.includes(site.key)));
 </script>
 
 <template>
@@ -522,7 +527,7 @@ const chooseCardMenuItem = async (id: string) => {
             </div>
             <div v-show="view.sections.sources" id="discover-filter-sources" class="discover-pill-list mt-3" role="group" aria-labelledby="discover-filter-sources-label">
               <FilterPill
-                v-for="site in DISCOVER_SITES"
+                v-for="site in discoverSiteOptions"
                 :key="site.key"
                 :label="site.label"
                 :state="siteState(view, site.key)"

@@ -45,6 +45,12 @@ from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_mat
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
 from core.source_tags import normalize_source_tags
+from core.source_choices import (
+    SOURCES_OFF_SETTING,
+    forget_sites_off,
+    normalize_sources_off,
+    sites_off,
+)
 from core.thread_details import (
     BASELINE_COLUMN,
     THREAD_DETAIL_FIELDS,
@@ -2282,6 +2288,9 @@ def _import_setting_groups(
                 if blank and key in BOOLEAN_SETTINGS_KEYS
                 else _coerce_setting_value(key, group.get(key))
             )
+            if key == SOURCES_OFF_SETTING and not blank:
+                # Unknown provider ids (from a newer wLib) are dropped.
+                value = json.dumps(normalize_sources_off(value))
             if (
                 group_name == "paths"
                 and key not in NON_PATH_SETTINGS_KEYS
@@ -2846,6 +2855,7 @@ def apply_library_backup(
                             continue
                     _replace_launch_targets(cursor, game_id, imported_game)
 
+            was_off = set(sites_off())
             settings_updated = _import_setting_groups(
                 cursor, backup, sections, merge_mode, mirror, sync
             )
@@ -2886,6 +2896,20 @@ def apply_library_backup(
                     [*created_ids, *updated_ids], connection=conn
                 )
             conn.commit()
+            if settings_updated:
+                forget_sites_off()
+                # A backup or sync that turned sites on or off: the latest
+                # version of their games is picked again (design D11).
+                now_off = set(sites_off())
+                if now_off != was_off:
+                    try:
+                        _ = database.repick_latest_for_sites(now_off ^ was_off)
+                    except sqlite3.Error as exc:
+                        # The import is saved; the next check picks again.
+                        print(
+                            "[wLib] Applying the imported source choice failed: "
+                            + type(exc).__name__
+                        )
         except Exception:
             conn.rollback()
             _discard_cover_files(copied_covers)

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
+import {DOWNLOAD_SITE_NAMES,inAppMirror,isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
 import type {UpdateBuild} from '../services/api.ts';
-const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false}]});
+const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false,in_app:true}]});
 test('prefers native full builds and separates unsuitable platforms',()=>{
   const builds = [build('windows'),build('linux'),build('mac'),build('android')];
   assert.equal(preselect(builds,'linux')?.build.platform,'linux');
@@ -40,7 +40,7 @@ test('bulk download asks for a choice and names the reason',()=>{
   assert.match(reason({success:true,builds:[build('linux','patch')]}),/Only patch builds/);
   assert.match(reason({success:true,builds:[]}),/No builds/);
   assert.match(reason({success:true,builds:[build('mac')]}),/No build for this platform/);
-  const browserOnly: UpdateBuild = {...build('linux'),mirrors:[{link_id:'x',host:'gofile',label:'GoFile',part:'',split:false}]};
+  const browserOnly: UpdateBuild = {...build('linux'),mirrors:[{link_id:'x',host:'gofile',label:'GoFile',part:'',split:false,in_app:false}]};
   assert.match(reason({success:true,builds:[browserOnly]}),/in-app mirror/);
   assert.match(reason({success:false,error:'Thread not found'}),/Links did not load: Thread not found/);
 });
@@ -165,11 +165,11 @@ test('the picker header labels the version change',()=>{
 });
 test('mirror subtitles say where the download runs',()=>{
   const linux = build('linux');
-  const mirror = (extra: Partial<UpdateBuild['mirrors'][number]> = {}) => ({link_id:'m',host:'pixeldrain',label:'Pixeldrain',part:'',split:false,...extra});
+  const mirror = (extra: Partial<UpdateBuild['mirrors'][number]> = {}) => ({link_id:'m',host:'pixeldrain',label:'Pixeldrain',part:'',split:false,in_app:true,...extra});
   assert.equal(mirrorSubtitle(mirror(),linux,'linux'),'In-app download');
-  assert.equal(mirrorSubtitle(mirror({host:'gofile'}),linux,'linux'),'Browser only');
+  assert.equal(mirrorSubtitle(mirror({host:'gofile',in_app:false}),linux,'linux'),'Browser only');
   assert.equal(mirrorSubtitle(mirror(),build('mac'),'linux'),'Browser only','another platform is browser only');
-  assert.equal(mirrorSubtitle(mirror({split:true,part:'2'}),build('mac'),'linux'),'Part 2 · browser only');
+  assert.equal(mirrorSubtitle(mirror({split:true,part:'2',in_app:false}),build('mac'),'linux'),'Part 2 · browser only');
 });
 test('mod mode lists extras, patches and builds under an extras heading',()=>{
   const full = {...build('windows'), label: 'Win'};
@@ -182,4 +182,19 @@ test('mod mode lists extras, patches and builds under an extras heading',()=>{
   assert.equal(pickerBuilds(builds,'game').length,5);
   assert.equal(isModBuild({kind:'full',section:'Translations'}),true);
   assert.equal(isModBuild({kind:'full',section:'Downloads'}),false);
+});
+
+test("in-app comes from the backend's flag alone", () => {
+  const base = {link_id:'m',label:'x',part:'',split:false};
+  assert.equal(inAppMirror({...base,host:'pixeldrain',in_app:false}),false,'a host the UI knows is not in-app without the flag');
+  assert.equal(inAppMirror({...base,host:'dlsite',in_app:true}),true,'a new in-app host needs no UI list');
+  assert.equal(inAppMirror({...base,host:'dlsite',split:true,part:'1',in_app:true}),true,'a split mirror the backend marks in-app');
+  const dlsite: UpdateBuild = {label:'Your DLsite purchase',section:'',platform:'windows',kind:'full',mirrors:[{...base,host:'dlsite',in_app:true}]};
+  assert.equal(preselect([dlsite],'linux')?.mirror.host,'dlsite');
+  const mixed: UpdateBuild = {...dlsite,mirrors:[{...base,link_id:'d',host:'dlsite',in_app:true},{...base,link_id:'p',host:'pixeldrain',in_app:true}]};
+  assert.equal(preselect([mixed],'linux')?.mirror.host,'pixeldrain','preferred hosts come first');
+});
+
+test("the site switch names every download site", () => {
+  assert.deepEqual(Object.values(DOWNLOAD_SITE_NAMES),['F95Zone','LewdCorner','DLsite','Ryuugames']);
 });

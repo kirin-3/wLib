@@ -62,6 +62,7 @@ if TYPE_CHECKING:
     from webview import Window
 
     from core.game_files import GameHooks, MoveJob, MoveOutcome
+    from core.dlsite_purchases import PurchaseRead
     from core.sources.base import CheckError, CheckProgress, DevStatus, SourceValues
     from core.sources.f95_checks import F95PageStore
     from core.sources.service import SourceResolveService
@@ -264,6 +265,11 @@ class ApiBase:
         from core.f95_lists import AccountReader
 
         self.f95_account_reader: AccountReader = hide_from_js(AccountReader())
+        from core.dlsite_purchases import PurchaseReader
+
+        self.dlsite_purchase_reader: PurchaseReader = hide_from_js(
+            PurchaseReader(on_stored=self._dlsite_read_stored)
+        )
         from core import extension_bridge
 
         extension_bridge.add_lc_images_listener(self.cover_cache.wake)
@@ -1539,6 +1545,47 @@ class ApiBase:
             _ = self._fill_lc_threads_from_catalog()
             _ = self._fill_thread_details_from_catalog()
         self.source_resolver.enqueue(None)
+
+    def _dlsite_preview(self, read: PurchaseRead) -> dict[str, object]:
+        from core import dlsite_import
+
+        return dlsite_import.build_preview(
+            read.games, read.other_works, database.get_all_games()
+        )
+
+    def _dlsite_read_stored(self, read: PurchaseRead) -> dict[str, object]:
+        """After a purchase read is stored: merge values into owned games, build the preview."""
+        from core import dlsite_import
+
+        changed = dlsite_import.record_purchase_values(read.games, read.read_at)
+        if changed:
+            self.source_resolver.enqueue(changed)
+        return self._dlsite_preview(read)
+
+    def _dlsite_session_changed(self) -> None:
+        """Sign-in or sign-out: purchase values and download sites change."""
+        self.source_resolver.enqueue(None)
+
+    def _apply_sources_off_change(self, sites: frozenset[str]) -> int:
+        """Re-pick the latest version and re-resolve after sites turned on or off.
+
+        Games with a thread or link on one of `sites` get their legacy
+        version and status columns again from their state rows; every game is
+        resolved again, since catalog groups add sources from any site. No
+        toast: the library just refreshes. Returns the games whose columns
+        changed.
+        """
+        import sqlite3
+
+        changed: list[int] = []
+        try:
+            changed = database.repick_latest_for_sites(sites)
+        except sqlite3.Error as exc:
+            print(f"[wLib] Applying the source choice failed: {type(exc).__name__}")
+        self.source_resolver.enqueue(None)
+        if changed:
+            self._refresh_synced_library()
+        return len(changed)
 
     def _fill_lc_threads_from_catalog(self) -> int:
         from core import lewdcorner

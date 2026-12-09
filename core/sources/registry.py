@@ -12,7 +12,12 @@ from typing import cast, final
 
 from core import game_lookup
 from core.sources.base import (
+    THREAD_COLUMNS,
+    BuildRead,
+    BuildServices,
     BuildSite,
+    build_read_failure,
+    build_read_from_thread,
     Capability,
     CheckServices,
     DownloadOption,
@@ -22,7 +27,12 @@ from core.sources.base import (
     VersionChecker,
 )
 from core.store_links import link_from_id, parse_store_link
-from core.sources.identity import thread_identity, uses_source
+from core.source_choices import normalize_ignored_sources, sites_off
+from core.sources.identity import (
+    sources_in_use,
+    thread_identity,
+    uses_source,
+)
 
 
 @final
@@ -64,11 +74,18 @@ class F95Provider:
         lc_plus: bool,
         catalog_tier: str = "",
     ) -> DownloadOption | None:
-        """A game with an F95 thread can download from it."""
+        """A game that uses its F95 thread can download from it."""
         _ = (lc_enabled, lc_plus, catalog_tier)
-        if not game.get("f95_url"):
+        if not uses_source(game, self.id):
             return None
         return {"site": self.id, "version": "", "older": False}
+
+    def read_builds(
+        self, game: Mapping[str, object], services: BuildServices
+    ) -> BuildRead:
+        """The F95 thread's builds, read through the signed-in browser."""
+        url = str(game.get(THREAD_COLUMNS[self.id]) or "")
+        return build_read_from_thread(services.threads.fetch_thread_download_links(url))
 
 
 @final
@@ -119,6 +136,15 @@ class LcProvider:
             return None
         return {"site": self.id, "version": "", "older": False}
 
+    def read_builds(
+        self, game: Mapping[str, object], services: BuildServices
+    ) -> BuildRead:
+        """The LC thread's builds, read through the signed-in browser."""
+        url = str(game.get(THREAD_COLUMNS[self.id]) or "")
+        return build_read_from_thread(
+            services.threads.fetch_thread_download_links(url, site="lc")
+        )
+
 
 class _StoreLinkProvider:
     """Provider whose URL parsing and canonical URLs come from `core/store_links.py`."""
@@ -157,6 +183,137 @@ class _StoreLinkProvider:
         return game_lookup.source_catalog_values(self.id, ids)
 
 
+DLSITE_BUILD_LABEL = "Your DLsite purchase"
+
+
+def _dlsite_source_id(game: Mapping[str, object]) -> str:
+    """The DLsite ID the game uses: its own link, else a catalog-group partner.
+
+    The rule of `game_sources.py` for one site, repeated here because that
+    module imports this one (`tests/test_dlsite_builds.py` checks they agree):
+    an own link in use wins; else the first group partner of a source in use
+    that the game does not ignore, unless the site is turned off.
+    """
+    own = sources_in_use(game)
+    for ref in own:
+        if ref.site == "dlsite":
+            return ref.external_id
+    if "dlsite" in sites_off():
+        return ""
+    ignored = set(normalize_ignored_sources(game.get("ignored_sources")))
+    identities = [(ref.site, ref.external_id) for ref in own]
+    partners = game_lookup.catalog_group_partners(identities) if identities else {}
+    for identity in identities:
+        for site, partner_id in partners.get(identity, ()):
+            if site == "dlsite" and f"dlsite:{partner_id}" not in ignored:
+                return partner_id
+    return ""
+
+
+def _owned_dlsite_work(game: Mapping[str, object]) -> dict[str, object] | None:
+    """The purchase of the DLsite source the game uses (own or catalog group)."""
+    from core import database
+
+    purchases = database.get_dlsite_purchases()
+    if not purchases:
+        return None
+    workno = _dlsite_source_id(game)
+    return purchases.get(workno.upper()) if workno else None
+
+
+def _dlsite_session_stored() -> bool:
+    from core.downloads import credentials
+
+    return bool(credentials.get(credentials.DLSITE_SESSION))
+
+
+@final
+class DlsiteProvider(_StoreLinkProvider):
+    """DLsite store links; a purchased work downloads with the account (design D4)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "dlsite",
+            "DLsite",
+            2,
+            frozenset({Capability.IDENTIFY, Capability.VALUES, Capability.BUILDS}),
+        )
+
+    def download_option(
+        self,
+        game: Mapping[str, object],
+        *,
+        lc_enabled: bool,
+        lc_plus: bool,
+        catalog_tier: str = "",
+    ) -> DownloadOption | None:
+        """Offered for a work the stored account bought; it has no version."""
+        _ = (lc_enabled, lc_plus, catalog_tier)
+        if not _dlsite_session_stored() or _owned_dlsite_work(game) is None:
+            return None
+        return {"site": self.id, "version": "", "older": False}
+
+    def read_builds(
+        self, game: Mapping[str, object], services: BuildServices
+    ) -> BuildRead:
+        """One build: the purchase, every file of it in one download."""
+        _ = services
+        from core.downloads.hosts import dlsite as dlsite_host
+        from core.downloads.transfer import DownloadError
+
+        work = _owned_dlsite_work(game)
+        if work is None:
+            return build_read_failure(
+                dlsite_host.NOT_OFFERED_MESSAGE, "dlsite_not_owned"
+            )
+        workno = str(work.get("workno") or "")
+        site_id = str(work.get("site_id") or "") or "maniax"
+        try:
+            parts = dlsite_host.part_urls(site_id, workno)
+        except DownloadError as exc:
+            from core.dlsite_account import EXPIRED_MESSAGE
+
+            code = "dlsite_expired" if str(exc) == EXPIRED_MESSAGE else "dlsite_failed"
+            return build_read_failure(str(exc), code)
+        count = len(parts)
+        label = "DLsite" if count == 1 else f"DLsite ({count} files)"
+        build: dict[str, object] = {
+            "label": DLSITE_BUILD_LABEL,
+            "section": "",
+            "platform": "windows",
+            "kind": "full",
+            "mirrors": [
+                {
+                    "url": dlsite_host.page_url(site_id, workno),
+                    "host": "dlsite",
+                    "label": label,
+                    "part": "",
+                    "split": False,
+                }
+            ],
+        }
+        return {
+            "success": True,
+            "version": "",
+            "builds": [build],
+            "archive_password": "",
+            "version_fallback": False,
+            "error": "",
+            "code": "",
+        }
+
+
+def _own_ryuugames_ref(game: Mapping[str, object]) -> SourceRef | None:
+    return next(
+        (
+            ref
+            for ref in sources_in_use(game)
+            if ref.site == "ryuugames" and ref.origin == "own"
+        ),
+        None,
+    )
+
+
 @final
 class RyuugamesProvider(_StoreLinkProvider):
     """Ryuugames store links; its version comes from the catalog."""
@@ -166,8 +323,78 @@ class RyuugamesProvider(_StoreLinkProvider):
             "ryuugames",
             "Ryuugames",
             4,
-            frozenset({Capability.IDENTIFY, Capability.VALUES, Capability.VERSION}),
+            frozenset(
+                {
+                    Capability.IDENTIFY,
+                    Capability.VALUES,
+                    Capability.VERSION,
+                    Capability.BUILDS,
+                }
+            ),
         )
+
+    def download_option(
+        self,
+        game: Mapping[str, object],
+        *,
+        lc_enabled: bool,
+        lc_plus: bool,
+        catalog_tier: str = "",
+    ) -> DownloadOption | None:
+        """Offered for a game that uses an own Ryuugames link (design D9)."""
+        _ = (lc_enabled, lc_plus, catalog_tier)
+        if _own_ryuugames_ref(game) is None:
+            return None
+        return {"site": self.id, "version": "", "older": False}
+
+    def read_builds(
+        self, game: Mapping[str, object], services: BuildServices
+    ) -> BuildRead:
+        """One build: the post's download section, read live."""
+        _ = services
+        from core import ryuugames
+
+        ref = _own_ryuugames_ref(game)
+        if ref is None:
+            return build_read_failure("This game has no Ryuugames post", "no_post")
+        page = ref.url or self.url_for_id(ref.external_id)
+        try:
+            post = ryuugames.read_post(ref.external_id, page)
+        except ryuugames.RyuugamesError:
+            return build_read_failure(
+                ryuugames.UNREACHABLE_MESSAGE, "ryuugames_unreachable"
+            )
+        if not post.mirrors:
+            return build_read_failure(
+                "This Ryuugames post lists no download. Open the post.",
+                "ryuugames_no_links",
+            )
+        label = "Ryuugames post"
+        build: dict[str, object] = {
+            "label": f"{label} ({post.version})" if post.version else label,
+            "section": "",
+            "platform": "windows",
+            "kind": "full",
+            "mirrors": [
+                {
+                    "url": mirror.url,
+                    "host": mirror.host,
+                    "label": mirror.label,
+                    "part": "",
+                    "split": False,
+                }
+                for mirror in post.mirrors
+            ],
+        }
+        return {
+            "success": True,
+            "version": post.version,
+            "builds": [build],
+            "archive_password": post.password,
+            "version_fallback": False,
+            "error": "",
+            "code": "",
+        }
 
     def make_version_checker(self, services: CheckServices) -> VersionChecker:
         _ = services
@@ -179,12 +406,7 @@ class RyuugamesProvider(_StoreLinkProvider):
 PROVIDERS: tuple[SourceProvider, ...] = (
     F95Provider(),
     LcProvider(),
-    _StoreLinkProvider(
-        "dlsite",
-        "DLsite",
-        2,
-        frozenset({Capability.IDENTIFY, Capability.VALUES}),
-    ),
+    DlsiteProvider(),
     _StoreLinkProvider(
         "vndb",
         "VNDB",

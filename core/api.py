@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from core.api_mixins.app_update import AppUpdateMixin
 from core.api_mixins.discover import DiscoverMixin
+from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
 from core.api_mixins.extension import ExtensionMixin
 from core.api_mixins.game_tools import GameToolsMixin
@@ -41,6 +42,7 @@ class Api(
     RuntimesMixin,
     RpgmRuntimeMixin,
     DownloadsMixin,
+    DlsiteMixin,
     SavesMixin,
     # Before SettingsMixin, which it extends.
     AppUpdateMixin,

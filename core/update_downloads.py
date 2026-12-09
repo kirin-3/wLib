@@ -3,7 +3,9 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
+from urllib.parse import urlsplit
 import threading
 import time
 import uuid
@@ -12,8 +14,14 @@ from typing import NamedTuple, cast, final
 from collections.abc import Callable, Mapping
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
-from core.download_links import IN_APP_HOSTS, Build, masked_download_site
+from core.download_links import (
+    IN_APP_HOSTS,
+    Build,
+    host_of_domain,
+    masked_download_site,
+)
 from core.downloads import failures
+from core.downloads.hosts import dlsite as dlsite_host
 from core.downloads.hosts import mega, pixeldrain
 from core.downloads.manager import DownloadManager, Resolve
 from core.downloads.queue import (
@@ -24,9 +32,14 @@ from core.downloads.queue import (
     QueueJob,
 )
 from core.downloads.transfer import DownloadError
-from core.sources.base import BuildSite, DownloadOption
+from core.sources.base import (
+    BuildRead,
+    BuildServices,
+    BuildSite,
+    DownloadOption,
+    build_read_failure,
+)
 from core.sources.identity import game_identities, uses_source
-from core.sources.base import THREAD_COLUMNS
 from core.sources.registry import build_providers, build_site
 
 
@@ -136,12 +149,16 @@ def download_sites(
             continue
         site = option["site"]
         version = _site_version(game, site, rows)
-        # An unknown version is not "older"; only a known version can lose.
+        # Only a known F95 or LC version can be "older" (design D5): DLsite
+        # has no version and Ryuugames its own numbering.
         options.append(
             {
                 "site": site,
                 "version": version,
-                "older": bool(version) and latest in ("f95", "lc") and latest != site,
+                "older": bool(version)
+                and site in ("f95", "lc")
+                and latest not in ("", "both", None)
+                and latest != site,
             }
         )
     return options
@@ -150,14 +167,34 @@ def download_sites(
 def default_download_site(
     game: Mapping[str, object], sites: list[DownloadSite]
 ) -> BuildSite | None:
-    if game.get("latest_site") == "lc" and any(item["site"] == "lc" for item in sites):
-        return "lc"
-    return sites[0]["site"] if sites else None
+    """The site the picker opens on (design D5).
+
+    The latest version's site; F95 when both threads have it or its site is
+    not known; else the primary source's site; else the first offered site.
+    """
+    offered = [item["site"] for item in sites]
+    latest = str(game.get("latest_site") or "")
+    if latest in offered:
+        return latest
+    if latest in ("", "both") and "f95" in offered:
+        return "f95"
+    primary = database.normalize_primary_source(game.get("primary_source"))
+    if primary in offered:
+        return primary
+    return offered[0] if offered else None
 
 
-def _thread_site(site: BuildSite) -> lewdcorner.Site:
-    """The thread reader of a build site (F95 and LC have the only build readers)."""
-    return "lc" if site == "lc" else "f95"
+def read_site_builds(game: Mapping[str, object], site: BuildSite) -> BuildRead:
+    """Ask the site's provider for the game's builds (design D5)."""
+    provider = next((item for item in build_providers() if item.id == site), None)
+    read = cast(
+        Callable[[Mapping[str, object], BuildServices], BuildRead] | None,
+        getattr(provider, "read_builds", None),
+    )
+    if read is None:
+        return build_read_failure("This site offers no downloads")
+    # The scraper module itself: its functions are looked up at call time.
+    return read(game, BuildServices(threads=scraper))
 
 
 def _in_app(host: str, url: str) -> bool:
@@ -170,9 +207,19 @@ def _in_app(host: str, url: str) -> bool:
     """
     if host not in IN_APP_HOSTS:
         return False
+    if host == "dlsite":
+        return dlsite_host.matches(url)
     if masked_download_site(url) is not None:
         return True
     if host == "buzzheavier":
+        return False
+    try:
+        domain = (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return False
+    if host_of_domain(domain) != host:
+        # A link to another site (a Ryuugames post page behind a mirror
+        # button) is not the host's own file link.
         return False
     if host == "pixeldrain":
         return pixeldrain.is_file_link(url)
@@ -217,6 +264,12 @@ class UpdateDownloads:
         game = database.get_game(game_id)
         if not game:
             return {"success": False, "error": "Game not found"}
+        if "links" not in game:
+            # Store-link sites (DLsite, Ryuugames) are found through the links.
+            try:
+                game = {**game, "links": database.get_game_links(game_id)}
+            except sqlite3.Error:
+                pass
         lc_id = lewdcorner.extract_thread_id(game.get("lc_url"))
         catalog = game_lookup.lc_thread_entries([lc_id]).get(lc_id, {}) if lc_id else {}
         lc_enabled = bool(lc_id) and lewdcorner.setting_enabled(
@@ -245,28 +298,23 @@ class UpdateDownloads:
                 else "This game has no available thread for downloads"
             )
             return {"success": False, "error": error, "sites": sites}
-        thread_url = str(game.get(THREAD_COLUMNS.get(selected, "")) or "")
         with self.lock:
             generation = self.generations.get(game_id, 0)
             fetch = self.fetches.get(game_id, 0) + 1
             self.fetches[game_id] = fetch
             if picker:
                 self.picker_fetches[game_id] = fetch
-        result = (
-            scraper.fetch_thread_download_links(thread_url, site="lc")
-            if _thread_site(selected) == "lc"
-            else scraper.fetch_thread_download_links(thread_url)
-        )
-        if not result.get("success"):
+        result = read_site_builds(game, selected)
+        if not result["success"]:
             return {
                 "success": False,
                 "site": selected,
                 "sites": sites,
-                "code": result.get("code"),
-                "error": str(result.get("error") or "Could not load download links"),
+                "code": result["code"] or None,
+                "error": result["error"] or "Could not load download links",
             }
         builds = cast(list[Build], result["builds"])
-        archive_password = str(result.get("archive_password") or "")
+        archive_password = result["archive_password"]
         output: list[dict[str, object]] = []
         now = time.monotonic()
         new_links: dict[str, _Link] = {}
@@ -293,10 +341,10 @@ class UpdateDownloads:
                     key,
                     mirror["url"],
                     now,
-                    str(result.get("version") or ""),
+                    result["version"],
                     fetch,
                     archive_password,
-                    bool(result.get("version_fallback")),
+                    result["version_fallback"],
                 )
                 mirrors.append(
                     {
@@ -305,7 +353,10 @@ class UpdateDownloads:
                         "label": mirror["label"],
                         "part": mirror["part"],
                         "split": mirror["split"],
-                        "in_app": _in_app(mirror["host"], mirror["url"]),
+                        # A split part stays browser-only: wLib downloads
+                        # one file per job. The UI reads only this flag.
+                        "in_app": not mirror["split"]
+                        and _in_app(mirror["host"], mirror["url"]),
                     }
                 )
             output.append(
@@ -472,6 +523,13 @@ class UpdateDownloads:
             raise DownloadError(_not_in_app_error(host))
         game = database.get_game(game_id) or {}
         source = _link_source(link)
+        resolve = self._resolver(url, host)
+        if host == "dlsite":
+            work = _dlsite_work(url)
+            if work is None:
+                raise DownloadError(dlsite_host.NOT_OFFERED_MESSAGE)
+            source["workno"], source["site_id"] = work
+            resolve = _dlsite_resolver(*work)
         if mod:
             source["purpose"] = MOD_PURPOSE
         if masked_download_site(url) == "f95":
@@ -482,7 +540,7 @@ class UpdateDownloads:
             str(game.get("title") or ""),
             link.version,
             source,
-            HostContext(self._resolver(url, host)),
+            HostContext(resolve),
             replaces=replaces,
         )
 
@@ -490,7 +548,14 @@ class UpdateDownloads:
         """A resolve for a saved job: the held link when it is fresh, else the thread read again.
 
         Raises DownloadError when the thread cannot be read or no longer offers the mirror.
+        A DLsite purchase reads its file links again (no thread, no browser).
         """
+        if job.source.get("host") == "dlsite":
+            workno = str(job.source.get("workno") or "")
+            site_id = str(job.source.get("site_id") or "")
+            if not dlsite_host.valid_work(workno, site_id):
+                raise DownloadError(dlsite_host.NOT_OFFERED_MESSAGE)
+            return _dlsite_resolver(workno, site_id)
         if (
             not user_action
             and job.source.get("site") != "lc"
@@ -660,6 +725,30 @@ class UpdateDownloads:
         )
         self._track_browser_row(job, open_id)
         return response, job
+
+
+def _dlsite_work(url: str) -> tuple[str, str] | None:
+    """(workno, site_id) of a DLsite download page URL."""
+    match = re.match(
+        r"^https://www\.dlsite\.com/([a-z0-9_-]+)/download/=/product_id/([A-Z]{2}\d+)\.html$",
+        url,
+    )
+    if match is None or not dlsite_host.valid_work(match.group(2), match.group(1)):
+        return None
+    return match.group(2), match.group(1)
+
+
+def _dlsite_resolver(workno: str, site_id: str) -> Resolve:
+    """Read the purchase's file links when the job starts (design D4)."""
+
+    def resolve(
+        progress: Callable[[str], None], cancel: threading.Event
+    ) -> dict[str, object]:
+        _ = (progress, cancel)
+        parts = dlsite_host.part_urls(site_id, workno)
+        return {"ok": True, "url": parts[0], "parts": parts, "workno": workno}
+
+    return resolve
 
 
 def _link_source(link: _Link) -> dict[str, object]:

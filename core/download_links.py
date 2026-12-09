@@ -17,7 +17,9 @@ from typing import TypedDict, final, override
 # Hosts with an in-app download adapter. Their domains in HOST_DOMAINS must
 # match only what the adapters accept, or the UI would offer downloads that
 # cannot start.
-IN_APP_HOSTS: frozenset[str] = frozenset({"pixeldrain", "mega", "buzzheavier"})
+IN_APP_HOSTS: frozenset[str] = frozenset(
+    {"pixeldrain", "mega", "buzzheavier", "dlsite"}
+)
 
 # Host id -> (display name, domains it serves from). Order matters only for readability.
 HOST_DOMAINS: dict[str, tuple[str, tuple[str, ...]]] = {
@@ -943,3 +945,13 @@ def parse_download_links(
         "builds": builds,
         "archive_password": find_archive_password(parser.lines),
     }
+
+
+def host_of_label(text: str) -> str:
+    """Host id named by link text ("MegaNZ" -> "mega"), or ''."""
+    return _host_of_label(text)
+
+
+def host_of_domain(domain: str) -> str:
+    """Host id of a domain ("pixeldrain.com" -> "pixeldrain"), or ''."""
+    return _host_of_domain(domain)

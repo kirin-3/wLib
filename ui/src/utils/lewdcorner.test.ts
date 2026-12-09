@@ -52,6 +52,30 @@ test("download sites respect LC settings and default to the latest eligible site
   assert.equal(downloadSites({...lcOnly, lc_mode: "off"}, settings).length, 0);
 });
 
+test("download sites include owned DLsite works and Ryuugames links, and follow the site switches", () => {
+  const f95 = "https://f95zone.to/threads/1/";
+  const ryuu = { source: "ryuugames", id: "75938", url: "https://www.ryuugames.com/game/" };
+  const dlsite = { source: "dlsite", id: "RJ01", url: "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html" };
+  const owned = { links: [dlsite], dlsite_owned: true, latest_site: "" };
+  assert.deepEqual(downloadSites(owned, {}), [{ site: "dlsite", version: "", older: false }]);
+  assert.equal(defaultDownloadSite(owned, downloadSites(owned, {})), "dlsite");
+  assert.deepEqual(downloadSites({ ...owned, dlsite_owned: false }, {}), []);
+  assert.deepEqual(downloadSites(owned, { sites_off: ["dlsite"] }), []);
+  const both = { f95_url: f95, f95_latest_version: "0.9", links: [dlsite, ryuu], dlsite_owned: true, latest_site: "f95", latest_version: "0.9" };
+  const sites = downloadSites(both, {});
+  assert.deepEqual(sites, [
+    { site: "f95", version: "0.9", older: false },
+    { site: "dlsite", version: "", older: false },
+    { site: "ryuugames", version: "", older: false },
+  ]);
+  assert.equal(defaultDownloadSite(both, sites), "f95");
+  const ryuuOnly = { links: [ryuu], latest_site: "ryuugames", latest_version: "V1.2" };
+  assert.deepEqual(downloadSites(ryuuOnly, {}), [{ site: "ryuugames", version: "V1.2", older: false }]);
+  assert.deepEqual(downloadSites({ ...ryuuOnly, ignored_sources: ["ryuugames:75938"] }, {}), [], "turned off for the game");
+  assert.deepEqual(downloadSites({ f95_url: f95 }, { sites_off: ["f95"] }), [], "F95 off in Settings");
+  assert.equal(defaultDownloadSite({ latest_site: "", primary_source: "ryuugames" }, downloadSites({ ...both, latest_site: "" }, { sites_off: ["f95"] })), "ryuugames");
+});
+
 test("the edit form shows existing LC threads with discovery off", () => {
   const f95 = "https://f95zone.to/threads/1/";
   assert.equal(showLcFields({ f95_url: f95, lc_url: url, lc_mode: "" }, false), true);

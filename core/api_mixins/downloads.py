@@ -403,6 +403,41 @@ class DownloadsMixin(ApiBase):
             return {"success": False, "error": str(exc) or "Could not sign out of RPDL"}
         return {"success": True}
 
+    def connect_dlsite_account(self) -> dict[str, object]:
+        """Open the DLsite sign-in window, wait for it, check and store the session."""
+        import sqlite3
+
+        from core import dlsite_account
+
+        try:
+            result = dlsite_account.connect()
+        except (OSError, sqlite3.Error) as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not sign in to DLsite",
+            }
+        if result.get("success"):
+            self._dlsite_session_changed()
+        return result
+
+    def disconnect_dlsite_account(self) -> dict[str, object]:
+        """Forget the DLsite session and the cached purchases."""
+        import sqlite3
+
+        from core import dlsite_account
+
+        # A read still running stores nothing after the sign-out.
+        _ = self.dlsite_purchase_reader.cancel()
+        try:
+            dlsite_account.disconnect()
+        except (OSError, sqlite3.Error) as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not sign out of DLsite",
+            }
+        self._dlsite_session_changed()
+        return {"success": True}
+
     def find_rpdl_torrents(
         self, game_id: object = None, version: object = None, refresh: object = None
     ) -> dict[str, object]:

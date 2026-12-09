@@ -20,6 +20,13 @@ Commands (each writes JSON to the path it gets):
 - ``latest-sites VALUE... --out OUT`` writes how the tree reads each value.
 - ``lc-use OUT [--legacy]`` writes LC use for every game in the library.
 - ``sync FOLDER OUT`` runs one folder sync and writes its status.
+- ``seed-source-choices`` turns VNDB off in the sites setting.
+- ``source-use OUT [--legacy]`` writes, per game, the non-LC sources it uses
+  and its latest site (``--legacy``: the rule of wLib 1.1.0).
+- ``seed-queue OUT`` adds a paused F95 and DLsite file-host download and a
+  Ryuugames browser row, and writes their ids.
+- ``queue OUT [--remove ID ...]`` starts the backend, lists the queue,
+  removes the given downloads and lists it again.
 
 Only the standard library and the tree's own ``core`` package are imported,
 so the file must stay valid Python 3.12 without third-party imports.
@@ -44,6 +51,8 @@ FIXED_TIME = "2026-01-02T03:04:05Z"
 LATER_TIME = "2026-02-03T04:05:06Z"
 UPDATE_NOW = "2026-03-01T12:00:00Z"
 LC_WRITER_TITLE = "Compat New LC Thread"
+# Sites turned off in Settings by `seed-source-choices` (sources_off).
+SOURCES_OFF = ["vndb"]
 
 SEED_GAMES: list[dict[str, Any]] = [
     {
@@ -241,6 +250,58 @@ UPDATE_CHECK_GAMES: list[dict[str, Any]] = [
         "links": [{"source": "ryuugames", "url": "https://www.ryuugames.com/?p=4243"}],
         "columns": {},
     },
+    {
+        # The user turned the own DLsite link off (key in ignored_sources).
+        "key": "dlsite_turned_off",
+        "title": "Compat DLsite Turned Off",
+        "f95_url": "https://f95zone.to/threads/compat-dlsite-off.100010/",
+        "exe_path": "/games/dlsiteoff/game.exe",
+        "version": "1.0",
+        "links": [
+            {
+                "source": "dlsite",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000010.html",
+            },
+            {"source": "vndb", "url": "https://vndb.org/v4242"},
+        ],
+        "columns": {"ignored_sources": '["dlsite:RJ01000010"]'},
+    },
+    {
+        # F95 must keep deciding the latest version next to Ryuugames.
+        "key": "f95_ryuugames",
+        "title": "Compat F95 And Ryuugames",
+        "f95_url": "https://f95zone.to/threads/compat-f95-ryuu.100011/",
+        "exe_path": "/games/f95ryuu/game.exe",
+        "version": "0.8",
+        "links": [{"source": "ryuugames", "url": "https://www.ryuugames.com/?p=4244"}],
+        "columns": {},
+    },
+    {
+        # The only thread is turned off, so the Ryuugames version counts.
+        "key": "lc_off_ryuugames",
+        "title": "Compat LC Off Ryuugames",
+        "exe_path": "/games/lcoffryuu/game.exe",
+        "version": "1.0",
+        "links": [{"source": "ryuugames", "url": "https://www.ryuugames.com/?p=4245"}],
+        "columns": {
+            "lc_url": "https://lewdcorner.com/threads/200012/",
+            "lc_mode": "off",
+        },
+    },
+    {
+        # A DLsite purchase import: wishlisted, no thread, a user DLsite link.
+        "key": "dlsite_purchase",
+        "title": "Compat DLsite Purchase",
+        "developer": "Compat Circle",
+        "exe_path": "",
+        "links": [
+            {
+                "source": "dlsite",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000060.html",
+            }
+        ],
+        "columns": {},
+    },
 ]
 
 
@@ -257,6 +318,8 @@ F95_ANSWERS: dict[str, dict[str, object]] = {
     },
     "100007": {"success": True, "version": "1.1"},
     "100008": {"success": True, "version": "1.1"},
+    "100010": {"success": True, "version": "1.1"},
+    "100011": {"success": True, "version": "0.9"},
 }
 F95_CATALOG: dict[str, dict[str, object]] = {
     "100001": {
@@ -366,6 +429,20 @@ def _mock_sources(setattr_: Any, api: object) -> None:
     scraper = getattr(api, "scraper")
     setattr_(scraper, "check_versions", check_versions)
     setattr_(scraper, "get_thread_metadata", thread_metadata)
+
+    # Ryuugames versions are read live here (design D6); the answer gives the
+    # version and time the catalog gives, so the results stay the same. The
+    # probe also runs in older trees, which have no live reader.
+    try:
+        from core import ryuugames
+    except ImportError:
+        return
+
+    def post_versions(post_ids: list[str]) -> ryuugames.PostVersions:
+        found = ryuugames.PostVersion("1.3", UPDATE_NOW.removesuffix("Z"))
+        return ryuugames.PostVersions(found={pid: found for pid in post_ids})
+
+    setattr_(ryuugames, "post_versions", post_versions)
 
 
 class _InlineThread:
@@ -528,6 +605,194 @@ def lc_use(*, legacy: bool) -> dict[str, bool]:
     from core.sources.identity import uses_source
 
     return {game["title"]: uses_source(game, "lc") for game in games}
+
+
+def seed_source_choices() -> None:
+    database = _init()
+    database.update_setting("sources_off", json.dumps(SOURCES_OFF))
+
+
+def _game_links(database: Any, game_id: int) -> list[dict[str, str]]:
+    get_links = getattr(database, "get_game_links", None)
+    if get_links is None:
+        return []
+    return [
+        {"source": str(link["source"]), "id": str(link["id"]), "url": str(link["url"])}
+        for link in get_links(game_id)
+    ]
+
+
+def _legacy_sources(game: dict[str, Any], links: list[dict[str, str]]) -> list[str]:
+    """The non-LC sources wLib 1.1.0 uses: the F95 thread and every own link."""
+    from core import f95zone
+
+    sources: list[str] = []
+    thread = f95zone.extract_thread_id(str(game.get("f95_url") or ""))
+    if thread:
+        sources.append(f"f95:{thread}")
+    seen: set[str] = set()
+    for link in links:
+        site = link["source"]
+        if site in ("dlsite", "vndb", "ryuugames") and site not in seen:
+            seen.add(site)
+            sources.append(f"{site}:{link['id']}")
+    return sources
+
+
+def source_use(*, legacy: bool) -> dict[str, dict[str, object]]:
+    """Per game: the non-LC sources it uses and its latest site.
+
+    LC use has its own probe (`lc-use`), which knows the legacy LC rule.
+    """
+    database = _init()
+    result: dict[str, dict[str, object]] = {}
+    for game in database.get_all_games():
+        links = _game_links(database, int(game["id"]))
+        if legacy:
+            sources = _legacy_sources(game, links)
+        else:
+            from core.sources.identity import sources_in_use
+
+            refs = sources_in_use({**game, "links": links})
+            sources = [f"{ref.site}:{ref.external_id}" for ref in refs]
+            sources = [key for key in sources if not key.startswith("lc:")]
+        result[str(game["title"])] = {
+            "sources": sorted(sources),
+            "latest_site": str(game.get("latest_site") or ""),
+        }
+    return result
+
+
+QUEUE_TITLES = {
+    "f95": "Compat F95 Only",
+    "dlsite": "Compat DLsite And F95",
+    "ryuugames": "Compat Ryuugames Only",
+}
+
+
+def seed_queue() -> dict[str, str]:
+    """Saved downloads as this tree writes them, without links or cookies."""
+    database = _init()
+    import time
+
+    ids: dict[str, str] = {}
+    # Now: the queue deletes file-host downloads untouched for 30 days.
+    now = time.time()
+    sources: dict[str, tuple[str, dict[str, object]]] = {
+        "f95": (
+            "host",
+            {
+                "site": "f95",
+                "label": "Win/Linux",
+                "section": "",
+                "platform": "windows",
+                "kind": "full",
+                "host": "pixeldrain",
+                "part": "",
+                "mirror": "PIXELDRAIN",
+                "copy": 0,
+            },
+        ),
+        "dlsite": (
+            "host",
+            {
+                "site": "dlsite",
+                "host": "dlsite",
+                "label": "Your DLsite purchase",
+                "section": "",
+                "platform": "windows",
+                "kind": "full",
+                "part": "",
+                "mirror": "DLsite",
+                "copy": 0,
+                "workno": "RJ01000001",
+                "site_id": "maniax",
+                "parts": 3,
+            },
+        ),
+        "ryuugames": (
+            "browser",
+            {
+                "site": "ryuugames",
+                "label": "Ryuugames post",
+                "section": "",
+                "platform": "windows",
+                "kind": "full",
+                "host": "",
+                "part": "",
+                "mirror": "MegaNZ",
+                "copy": 0,
+                "opened_at": now,
+            },
+        ),
+    }
+    with closing(database.get_connection()) as conn:
+        for position, (name, (kind, source)) in enumerate(sources.items()):
+            row = conn.execute(
+                "SELECT id FROM games WHERE title = ?", (QUEUE_TITLES[name],)
+            ).fetchone()
+            if row is None:
+                raise RuntimeError(f"no game {QUEUE_TITLES[name]!r}")
+            job_id = f"compat-{name}"
+            conn.execute(
+                "INSERT INTO download_jobs (id, kind, game_id, title, version, "
+                + "position, state, reason, source, bytes_done, bytes_total, "
+                + "created_at, updated_at) "
+                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    job_id,
+                    kind,
+                    int(row[0]),
+                    QUEUE_TITLES[name],
+                    "1.0",
+                    position,
+                    "paused" if kind == "host" else "attention",
+                    "" if kind == "host" else "browser_download",
+                    json.dumps(source, sort_keys=True),
+                    1024,
+                    4096,
+                    now,
+                    now,
+                ),
+            )
+            ids[name] = job_id
+        conn.commit()
+    return ids
+
+
+def _queue_rows(database: Any) -> list[dict[str, object]]:
+    with closing(database.get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        return [
+            {str(key): row[key] for key in row.keys()}
+            for row in conn.execute("SELECT * FROM download_jobs ORDER BY id")
+        ]
+
+
+def queue(remove: list[str]) -> dict[str, object]:
+    """Start the backend on the saved queue, list it, remove `remove`, list again."""
+    database = _init()
+    from core.api import Api
+
+    api = Api()
+    shown = api.get_download_queue()
+    removed = {job_id: api.remove_download(job_id) for job_id in remove}
+    after = api.get_download_queue()
+
+    def ids(status: dict[str, object]) -> list[str]:
+        jobs = status.get("jobs")
+        return sorted(
+            str(job.get("job_id"))
+            for job in (jobs if isinstance(jobs, list) else [])
+            if isinstance(job, dict)
+        )
+
+    return {
+        "shown": ids(shown),
+        "removed": removed,
+        "after": ids(after),
+        "rows": _queue_rows(database),
+    }
 
 
 def export(backup_path: str, sync_path: str) -> None:
@@ -750,6 +1015,15 @@ def main(argv: list[str]) -> int:
     sync_cmd = commands.add_parser("sync")
     sync_cmd.add_argument("folder")
     sync_cmd.add_argument("out")
+    _ = commands.add_parser("seed-source-choices")
+    source_use_cmd = commands.add_parser("source-use")
+    source_use_cmd.add_argument("out")
+    source_use_cmd.add_argument("--legacy", action="store_true")
+    seed_queue_cmd = commands.add_parser("seed-queue")
+    seed_queue_cmd.add_argument("out")
+    queue_cmd = commands.add_parser("queue")
+    queue_cmd.add_argument("--remove", action="append", default=[])
+    queue_cmd.add_argument("out")
     args = parser.parse_args(argv)
 
     if args.command == "seed":
@@ -782,6 +1056,17 @@ def main(argv: list[str]) -> int:
         _write(args.out, lc_use(legacy=args.legacy))
     elif args.command == "sync":
         _write(args.out, folder_sync(args.folder))
+    elif args.command == "seed-source-choices":
+        seed_source_choices()
+    elif args.command == "source-use":
+        _write(args.out, source_use(legacy=args.legacy))
+    elif args.command == "seed-queue":
+        _write(args.out, seed_queue())
+    elif args.command == "queue":
+        _write(args.out, queue(list(args.remove)))
+        # Api() leaves worker threads; end without waiting for them.
+        sys.stdout.flush()
+        os._exit(0)
     return 0
 
 

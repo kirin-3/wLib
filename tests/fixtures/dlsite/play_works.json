@@ -1,0 +1,148 @@
+{
+ "works": [
+  {
+   "workno": "RJ01609862",
+   "rental_id": null,
+   "rental_time": null,
+   "rental_activate_date": null,
+   "rental_expired_date": null,
+   "purchase_type": 2,
+   "download_start_date": null,
+   "sales_date": "2026-11-06T15:00:00.000000Z",
+   "inservice": 1,
+   "touch_inservice": 0,
+   "name": {
+    "en_US": "Summer Witches! ~Midsummer Country Life with Two Witches~",
+    "ja_JP": "なつまじょ！ -二人の魔女と真夏の田舎生活-"
+   },
+   "name_phonetic": {
+    "ja_JP": "ナツマジョフタリノマジョトマナツノイナカセイカツ"
+   },
+   "maker": {
+    "id": "RG01068412",
+    "name": {
+     "en_US": "oginomesoft",
+     "ja_JP": "oginomesoft"
+    },
+    "name_phonetic": {
+     "ja_JP": "オギノメソフト"
+    }
+   },
+   "translator": null,
+   "author_name": null,
+   "work_type": "SLN",
+   "file_type": "EXE",
+   "age_category": "r18",
+   "dl_format": 0,
+   "site_id": "maniax",
+   "content_length": 557290010,
+   "content_count": 1,
+   "tags": [
+    {
+     "name": "oginomesoft",
+     "class": "created_by",
+     "sub_class": null
+    },
+    {
+     "name": "oginomesoft",
+     "class": "illust_by",
+     "sub_class": null
+    }
+   ],
+   "touch_content_count": 0,
+   "regist_date": "2026-11-06T15:00:00.000000Z",
+   "upgrade_date": "2026-11-15T15:00:00.000000Z",
+   "touch_site_id": "maniax",
+   "os": [
+    "windows"
+   ],
+   "work_files": {
+    "main": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01610000/RJ01609862_img_main.jpg",
+    "sam": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01610000/RJ01609862_img_sam.jpg"
+   },
+   "is_playwork": false,
+   "content_size": 557290010,
+   "downloadable": true,
+   "encodable": false,
+   "series": null,
+   "app_type": null,
+   "viewer_type": "play",
+   "genre_ids": [
+    4,
+    8,
+    182,
+    268,
+    311,
+    431,
+    438,
+    495
+   ]
+  },
+  {
+   "workno": "RJ01776743",
+   "rental_id": null,
+   "rental_time": null,
+   "rental_activate_date": null,
+   "rental_expired_date": null,
+   "purchase_type": 2,
+   "download_start_date": null,
+   "sales_date": "2026-11-24T07:00:00.000000Z",
+   "inservice": 1,
+   "touch_inservice": 0,
+   "name": {
+    "ja_JP": "做愛就能拿技能！～噁男大叔勇者的魔王討伐 RPG～"
+   },
+   "name_phonetic": {
+    "ja_JP": "ズオアイジウノンナージーノン"
+   },
+   "maker": {
+    "id": "RG58294",
+    "name": {
+     "ja_JP": "ささスタジオ"
+    },
+    "name_phonetic": {
+     "ja_JP": "ササスタジオ"
+    }
+   },
+   "translator": null,
+   "author_name": null,
+   "work_type": "RPG",
+   "file_type": "EXE",
+   "age_category": "r18",
+   "dl_format": 0,
+   "site_id": "maniax",
+   "content_length": 234158284,
+   "content_count": 1,
+   "tags": null,
+   "touch_content_count": 0,
+   "regist_date": "2026-11-24T07:00:00.000000Z",
+   "upgrade_date": null,
+   "touch_site_id": "maniax",
+   "os": [
+    "windows"
+   ],
+   "work_files": {
+    "main": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01777000/RJ01776743_img_main.jpg",
+    "sam": "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01777000/RJ01776743_img_sam.jpg"
+   },
+   "is_playwork": false,
+   "content_size": 234158284,
+   "downloadable": true,
+   "encodable": false,
+   "series": null,
+   "app_type": null,
+   "viewer_type": "play",
+   "genre_ids": [
+    58,
+    113,
+    170,
+    176,
+    182,
+    191,
+    323,
+    526
+   ]
+  }
+ ],
+ "series": []
+}

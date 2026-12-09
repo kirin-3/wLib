@@ -15,6 +15,8 @@ from dataclasses import dataclass
 # Multi-part archive names, matched against the lowercase file name. The
 # number of the first part is what install and offers start from.
 RAR_PART_RE = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.rar$")
+# DLsite's split format: a self-extracting first part beside `.partN.rar` parts.
+RAR_SFX_PART_RE = re.compile(r"^(?P<base>.+)\.part(?P<n>\d+)\.exe$")
 SPLIT_RE = re.compile(r"^(?P<base>.+\.(?:7z|zip|rar))\.(?P<n>\d{3})$")
 RAR_OLD_RE = re.compile(r"^(?P<base>.+)\.r(?P<n>\d{2,3})$")
 ZIP_SPAN_RE = re.compile(r"^(?P<base>.+)\.z(?P<n>\d{2,3})$")
@@ -122,10 +124,15 @@ def volume_set(
         ordered = tuple(parts[n] for n in sorted(parts))
         return VolumeSet(kind, first, ordered, missing, tuple(sorted(ambiguous)))
 
-    match = RAR_PART_RE.match(lower)
+    match = RAR_PART_RE.match(lower) or RAR_SFX_PART_RE.match(lower)
     if match:
         base = match.group("base")
-        return build("rar_parts", resolve(numbered(RAR_PART_RE, base), base), 1)
+        keys = numbered(RAR_PART_RE, base)
+        for number, names in numbered(RAR_SFX_PART_RE, base).items():
+            keys.setdefault(number, []).extend(names)
+        if RAR_SFX_PART_RE.match(lower) and len(keys) < 2:
+            return None  # A lone `.part1.exe` is a program, not a volume set.
+        return build("rar_parts", resolve(keys, base), 1)
     match = SPLIT_RE.match(lower)
     if match:
         base = match.group("base")

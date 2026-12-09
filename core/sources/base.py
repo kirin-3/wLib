@@ -6,18 +6,13 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Literal, Protocol, TypedDict
+from typing import Literal, Protocol, TypedDict, cast
+
+from core.source_choices import BUILTIN_PROVIDER_ORDER
 
 # These providers keep their URL in the legacy games row.
 THREAD_COLUMNS: dict[str, str] = {"f95": "f95_url", "lc": "lc_url"}
 
-BUILTIN_PROVIDER_ORDER: tuple[str, ...] = (
-    "f95",
-    "lc",
-    "dlsite",
-    "vndb",
-    "ryuugames",
-)
 BUILTIN_PROVIDER_IDS: frozenset[str] = frozenset(BUILTIN_PROVIDER_ORDER)
 _BUILTIN_ORDER_INDEX: dict[str, int] = {
     site: index for index, site in enumerate(BUILTIN_PROVIDER_ORDER)
@@ -76,6 +71,77 @@ class DownloadOption(TypedDict):
     site: BuildSite
     version: str
     older: bool
+
+
+class BuildRead(TypedDict):
+    """What a provider's `read_builds()` found (design D5).
+
+    `builds` holds `core.download_links.Build` values; `code` is a machine
+    code for the UI ('' when none), `error` plain words on failure.
+    """
+
+    success: bool
+    version: str
+    builds: list[object]
+    archive_password: str
+    version_fallback: bool
+    error: str
+    code: str
+
+
+class ThreadLinkReader(Protocol):
+    """Reads a thread's builds through the signed-in browser (`core.scraper`)."""
+
+    def fetch_thread_download_links(
+        self, f95_url: str, site: Literal["f95", "lc"] = "f95"
+    ) -> dict[str, object]: ...
+
+
+@dataclass(frozen=True)
+class BuildServices:
+    """The app services a provider's build reader may use."""
+
+    threads: ThreadLinkReader
+
+
+class BuildReader(Protocol):
+    """A provider with `Capability.BUILDS` reads its own builds."""
+
+    def read_builds(
+        self, game: Mapping[str, object], services: BuildServices
+    ) -> BuildRead: ...
+
+
+def build_read_failure(error: str, code: str = "") -> BuildRead:
+    return {
+        "success": False,
+        "version": "",
+        "builds": [],
+        "archive_password": "",
+        "version_fallback": False,
+        "error": error,
+        "code": code,
+    }
+
+
+def build_read_from_thread(result: Mapping[str, object]) -> BuildRead:
+    """A thread read (`scraper.fetch_thread_download_links()`) as a `BuildRead`."""
+    if not result.get("success"):
+        code = result.get("code")
+        return build_read_failure(
+            str(result.get("error") or "Could not load download links"),
+            code if isinstance(code, str) else "",
+        )
+    builds = result.get("builds")
+    return {
+        "success": True,
+        "version": str(result.get("version") or ""),
+        "builds": list(cast(list[object], builds)) if isinstance(builds, list) else [],
+        "archive_password": str(result.get("archive_password") or ""),
+        "version_fallback": bool(result.get("version_fallback")),
+        "error": "",
+        "code": "",
+    }
 
 
 # A thread's dev status in `game_source_state.dev_status` ('' when none).

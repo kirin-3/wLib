@@ -16,6 +16,7 @@ import {
   ratingSourceLabel,
   resetTooltip,
   siteLabel,
+  sourceChoiceMessage,
 } from "./gameSources.ts";
 
 const makeSource = (overrides: Partial<GameSource> = {}): GameSource => ({
@@ -178,8 +179,9 @@ const sourceCases = JSON.parse(readFileSync(
 
 for (const item of sourceCases) {
   test(`source rule: ${item.name}`, () => {
-    assert.deepEqual(PROVIDER_ORDER.filter((site) => sourceInUse(item.game, site)), item.sources);
-    assert.equal(hasVersionSource(item.game, item.catalog_enabled), item.has_version_source);
+    const off = item.sources_off ?? [];
+    assert.deepEqual(PROVIDER_ORDER.filter((site) => sourceInUse(item.game, site, off)), item.sources);
+    assert.equal(hasVersionSource(item.game, item.catalog_enabled, off), item.has_version_source);
   });
 }
 
@@ -197,5 +199,27 @@ test("the update description names only version providers selected for a library
   assert.equal(updateCheckDescription(games, providers, true), "Check F95Zone and LewdCorner for new game versions.");
   const withRyuu = [...games, { links: [link] }];
   assert.equal(updateCheckDescription(withRyuu, providers, true), "Check F95Zone, LewdCorner, and Ryuugames for new game versions.");
-  assert.equal(updateCheckDescription(withRyuu, providers, false), "Check F95Zone and LewdCorner for new game versions.");
+  // Read live: the catalog setting does not matter.
+  assert.equal(updateCheckDescription(withRyuu, providers, false), "Check F95Zone, LewdCorner, and Ryuugames for new game versions.");
+});
+
+test("own DLsite, VNDB, Ryuugames and LC rows can be turned off; F95 cannot", () => {
+  const rows = buildSourceRows([
+    makeSource({ site: "f95", primary: true }),
+    makeSource({ site: "lc", display_name: "LewdCorner", external_id: "200" }),
+    makeSource({ site: "dlsite", display_name: "DLsite", external_id: "RJ01", turned_off: true }),
+    makeSource({ site: "vndb", display_name: "VNDB", external_id: "v1", site_off: true, turned_off: true }),
+    makeSource({ site: "ryuugames", display_name: "Ryuugames", external_id: "4", origin: "group" }),
+  ]);
+  assert.deepEqual(rows.map(row => [row.site, row.canTurnOff, row.siteOff]), [
+    ["f95", false, false],
+    ["lc", true, false],
+    ["dlsite", true, false],
+    ["vndb", false, true],
+    ["ryuugames", false, false],
+  ]);
+  assert.equal(rows[2]?.turnedOff, true);
+  assert.equal(sourceChoiceMessage(rows[2]!, true), "DLsite link turned off for this game.");
+  assert.equal(sourceChoiceMessage(rows[1]!, false), "LewdCorner turned on for this game.");
+  assert.equal(sourceChoiceMessage(rows[4]!, true), "Ignored Ryuugames from catalog.");
 });

@@ -6290,9 +6290,29 @@ def test_single_game_check_accepts_ryuugames_and_rejects_games_without_a_version
     monkeypatch.setattr(game_lookup, "resolve_page", read)
     assert api.check_game_for_updates(999999)["error_code"] == "game_not_found"
     assert api.check_game_for_updates(dlsite)["error_code"] == "no_version_source"
+    # Catalog off: the post is read live (design D6).
+    from core import ryuugames
+
+    offline = ryuugames.urlopen
+
+    def live(request, timeout: float = 0):  # noqa: ANN001
+        import io
+        from email.message import Message
+
+        answer = io.BytesIO(
+            b'[{"id": 42, "title": {"rendered": "Ryuu (V3.0)"}, "modified_gmt": ""}]'
+        )
+        answer.headers = Message()  # type: ignore[attr-defined]
+        answer.headers["Content-Type"] = "application/json"  # type: ignore[attr-defined]
+        return answer
+
+    monkeypatch.setattr(ryuugames, "urlopen", live)
     update_setting("catalog_enabled", "0")
-    assert api.check_game_for_updates(ryuu)["error_code"] == "no_version_source"
+    live_result = api.check_game_for_updates(ryuu)
+    assert (live_result["version"], live_result["latest_site"]) == ("V3.0", "ryuugames")
     read.assert_not_called()
+    # Catalog on and Ryuugames unreachable: the catalog version is used.
+    monkeypatch.setattr(ryuugames, "urlopen", offline)
     update_setting("catalog_enabled", "1")
     result = api.check_game_for_updates(ryuu)
     assert result["success"] and result["has_update"]

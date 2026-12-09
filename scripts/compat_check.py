@@ -8,12 +8,18 @@ network access, and checks:
 1. new files into the baseline: a backup and a sync file exported here
    (after a mocked update check) import into an empty baseline library with
    every field the baseline knows equal to this library. Both versions also
-   agree on LC use for games written by this tree;
+   agree on LC use for games written by this tree, and, after the same mocked
+   update check, on the other sources each game uses and its latest site.
+   Games that differ only because of an own link turned off for the game or a
+   site turned off in Settings (`sources_off`) are listed, not failed;
 2. database downgrade: the baseline opens a database used here, edits a game,
    and this tree keeps the edits when it opens the database again, with the
-   per-source state rows following the legacy columns;
+   per-source state rows following the legacy columns. The baseline also
+   starts on a queue with a DLsite download and a Ryuugames browser row next
+   to an F95 download, keeps the F95 download and can remove the other two;
 3. schema diff: every baseline table, column and index exists here with the
-   same type, on a new database and on one the baseline made;
+   same type, on a new database and on one the baseline made. Objects only
+   this tree has are listed;
 4. mixed-version folder sync: a baseline and a current device sync through one
    folder three times with edits in between and end equal.
 
@@ -155,10 +161,17 @@ def _field_names(tree: Tree, home: Home, kinds: Sequence[str]) -> list[str]:
     return names
 
 
-def _current_library(scratch: Path, current: Tree) -> Home:
-    """This tree's fixed library after a mocked full update check."""
+def _current_library(
+    scratch: Path, current: Tree, *, source_choices: bool = False
+) -> Home:
+    """This tree's fixed library after a mocked full update check.
+
+    `source_choices` also turns a site off in Settings before the check.
+    """
     home = new_home(scratch, "current-source")
     _ = probe(current, home, "seed", "--update-check-games")
+    if source_choices:
+        _ = probe(current, home, "seed-source-choices")
     _ = probe_json(current, home, "check")
     return home
 
@@ -213,10 +226,85 @@ def _lc_use_problems(
     return problems
 
 
+def _source_use(tree: Tree, home: Home, *, legacy: bool) -> Mapping[str, object]:
+    args = ("--legacy",) if legacy else ()
+    result = probe_json(tree, home, "source-use", *args)
+    if not isinstance(result, Mapping):
+        raise CheckFailed("source use probe returned no object")
+    return result
+
+
+def _ignored_keys(game: Mapping[str, object]) -> set[str]:
+    raw = game.get("ignored_sources")
+    try:
+        value = json.loads(raw) if isinstance(raw, str) and raw else raw
+    except ValueError:
+        return set()
+    return {str(item) for item in value} if isinstance(value, list) else set()
+
+
+def _source_choice_reasons(
+    games: Sequence[Mapping[str, object]], settings: Mapping[str, object]
+) -> dict[str, str]:
+    """Why each game may use other sources here than in the baseline."""
+    raw_off = settings.get("sources_off")
+    try:
+        off = json.loads(raw_off) if isinstance(raw_off, str) and raw_off else []
+    except ValueError:
+        off = []
+    sites_off = {str(site) for site in off} if isinstance(off, list) else set()
+    reasons: dict[str, str] = {}
+    for game in games:
+        links = {f"{site}:{external_id}" for site, external_id in _links(game)}
+        turned_off = sorted(links & _ignored_keys(game))
+        sites = {key.partition(":")[0] for key in links}
+        if game.get("f95_url"):
+            sites.add("f95")
+        if game.get("lc_url"):
+            sites.add("lc")
+        off_here = sorted(sites & sites_off)
+        parts = []
+        if turned_off:
+            parts.append("own link turned off: " + ", ".join(turned_off))
+        if off_here:
+            parts.append("site turned off: " + ", ".join(off_here))
+        if parts:
+            reasons[str(game.get("title"))] = "; ".join(parts)
+    return reasons
+
+
+def _source_use_problems(
+    current_use: Mapping[str, object],
+    baseline_use: Mapping[str, object],
+    reasons: Mapping[str, str],
+    untouched: set[str],
+) -> list[str]:
+    problems: list[str] = []
+    for title, used in current_use.items():
+        old = baseline_use.get(title)
+        if old == used:
+            continue
+        if title in reasons:
+            print(f"source use: {title} differs ({reasons[title]})")
+            continue
+        if (
+            title in untouched
+            and isinstance(used, Mapping)
+            and isinstance(old, Mapping)
+            and used.get("sources") == old.get("sources")
+        ):
+            print(f"source use: {title} latest site differs on an untouched legacy row")
+            continue
+        problems.append(f"source use: {title}: current={used}, baseline={old}")
+    return problems
+
+
 def check_new_files_into_baseline(
     scratch: Path, baseline: Tree, current: Tree
 ) -> list[str]:
-    source = _current_library(scratch, current)
+    source = _current_library(scratch, current, source_choices=True)
+    # Before the LC writer game, which the baseline library does not have.
+    current_sources = _source_use(current, source, legacy=False)
     original_games = _games(probe_json(current, source, "dump"))
     untouched = {
         str(game["title"])
@@ -228,8 +316,16 @@ def check_new_files_into_baseline(
     backup = source.path / "new-backup.json"
     sync = source.path / "new-sync.json"
     _ = probe(current, source, "export", str(backup), str(sync))
-    source_games = _games(probe_json(current, source, "dump"))
+    source_dump = probe_json(current, source, "dump")
+    source_games = _games(source_dump)
+    settings = source_dump.get("settings") if isinstance(source_dump, Mapping) else None
+    reasons = _source_choice_reasons(
+        source_games, settings if isinstance(settings, Mapping) else {}
+    )
     problems: list[str] = _latest_site_problems(scratch, baseline, (backup, sync))
+    backup_settings = json.loads(backup.read_text(encoding="utf-8")).get("settings")
+    if isinstance(backup_settings, Mapping) and "sources_off" in backup_settings:
+        print("new backup: carries sources_off")
     probe_home = new_home(scratch, "baseline-fields")
     all_fields = [
         *_field_names(
@@ -257,6 +353,22 @@ def check_new_files_into_baseline(
         problems += _lc_use_problems(
             kind, current_use, _lc_use(baseline, target, legacy=True), untouched
         )
+    # The same fixed library and mocked update check on the baseline: each
+    # game must use the same other sources and end with the same latest site,
+    # except for the listed source choices.
+    baseline_home = new_home(scratch, "baseline-check")
+    try:
+        _ = probe(baseline, baseline_home, "seed", "--update-check-games")
+        _ = probe(baseline, baseline_home, "seed-source-choices")
+        _ = probe_json(baseline, baseline_home, "check")
+        problems += _source_use_problems(
+            current_sources,
+            _source_use(baseline, baseline_home, legacy=True),
+            reasons,
+            untouched,
+        )
+    except RuntimeError as exc:
+        problems.append(f"source use: {baseline.name} update check failed: {exc}")
     return problems
 
 
@@ -298,6 +410,7 @@ def check_database_downgrade(scratch: Path, baseline: Tree, current: Tree) -> li
             problems.append(
                 f"downgrade: {column} is {edited.get(column)!r}, expected {value!r}"
             )
+    problems += _queue_downgrade_problems(current, baseline, old)
     if (current.path / "core" / "sources" / "state.py").is_file():
         state = edited.get("source_state")
         f95_row = state.get("f95") if isinstance(state, Mapping) else None
@@ -308,6 +421,54 @@ def check_database_downgrade(scratch: Path, baseline: Tree, current: Tree) -> li
                 "downgrade: the F95 state row did not follow the legacy column: "
                 + repr(f95_row.get("latest_version"))
             )
+    return problems
+
+
+def _queue_downgrade_problems(current: Tree, baseline: Tree, home: Home) -> list[str]:
+    """The baseline starts on a queue with rows of the new sites."""
+    ids = probe_json(current, home, "seed-queue")
+    if not isinstance(ids, Mapping):
+        return ["downgrade queue: seed returned no ids"]
+    f95_id, dlsite_id, ryuu_id = (
+        str(ids.get(name)) for name in ("f95", "dlsite", "ryuugames")
+    )
+    before = _games(probe_json(current, home, "dump"))
+    try:
+        result = probe_json(
+            baseline, home, "queue", "--remove", dlsite_id, "--remove", ryuu_id
+        )
+    except RuntimeError as exc:
+        return [f"downgrade queue: {baseline.name} did not start: {exc}"]
+    if not isinstance(result, Mapping):
+        return ["downgrade queue: probe returned no object"]
+    problems: list[str] = []
+    shown = result.get("shown")
+    for job_id in (f95_id, dlsite_id, ryuu_id):
+        if not isinstance(shown, list) or job_id not in shown:
+            problems.append(f"downgrade queue: {baseline.name} does not show {job_id}")
+    removed = result.get("removed")
+    for job_id in (dlsite_id, ryuu_id):
+        answer = removed.get(job_id) if isinstance(removed, Mapping) else None
+        if not isinstance(answer, Mapping) or answer.get("success") is not True:
+            problems.append(f"downgrade queue: could not remove {job_id}: {answer}")
+    rows = result.get("rows")
+    left = {
+        str(row.get("id")): row
+        for row in (rows if isinstance(rows, list) else [])
+        if isinstance(row, Mapping)
+    }
+    if set(left) != {f95_id}:
+        problems.append(
+            f"downgrade queue: rows left {sorted(left)}, expected [{f95_id}]"
+        )
+    f95_row = left.get(f95_id)
+    if f95_row is not None and (
+        f95_row.get("state") != "paused"
+        or json.loads(str(f95_row.get("source")))["host"] != "pixeldrain"
+    ):
+        problems.append(f"downgrade queue: the F95 download changed: {dict(f95_row)}")
+    if len(_games(probe_json(current, home, "dump"))) != len(before):
+        problems.append("downgrade queue: games changed")
     return problems
 
 
@@ -360,6 +521,8 @@ def check_schema(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
             problems.append(f"schema {name}: probe returned no object")
             continue
         problems += _schema_problems(f"schema {name}", baseline_schema, schema)
+        added = sorted(set(schema) - set(baseline_schema))
+        print(f"schema {name}: only here: {', '.join(added) or 'nothing'}")
     return problems
 
 

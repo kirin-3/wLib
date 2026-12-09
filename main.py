@@ -57,6 +57,13 @@ if __name__ == "__main__" and "--play-web" in sys.argv:
         raise SystemExit(2) from None
     raise SystemExit(web_player.run(_player_args))
 
+# The DLsite sign-in window is its own process with an off-the-record
+# profile: it writes the session as one JSON line and exits (design D1).
+if __name__ == "__main__" and "--dlsite-sign-in" in sys.argv:
+    from core import dlsite_login
+
+    raise SystemExit(dlsite_login.run())
+
 # The torrent engine runs in its own process so a native crash cannot take the
 # app down. It loads neither the API, the database nor Qt.
 if __name__ == "__main__" and "--torrent-helper" in sys.argv:
