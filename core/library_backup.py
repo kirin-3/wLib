@@ -1033,12 +1033,52 @@ def _match_imported_game(
     lc_id = lewdcorner.extract_thread_id(metadata.get("lc_url"))
     f95_matches = index.by_thread.get(thread_match_key(f95_url), [])
     lc_matches = index.by_lc_thread.get(lc_id, [])
-    thread_matches = {int(str(game["id"])) for game in (*f95_matches, *lc_matches)}
-    thread_conflict = bool(f95_matches and lc_matches and len(thread_matches) > 1)
-    # Sync can resolve a thread conflict by UID. Manual imports still report
-    # it as ambiguous and skip the record.
+    incoming_links = sorted(
+        {
+            (link["source"], link["id"])
+            for link in coerce_store_links(metadata.get("links"))
+            if link["source"] in MATCHABLE_SOURCES
+        }
+    )
+    # Local links are already normalized database rows, indexed once.
+    linked_games = index.linked(set(incoming_links)) if incoming_links else []
+
+    def link_allowed(local: Mapping[str, object]) -> bool:
+        # A store identity never matches a local game with another thread
+        # on the same site (wLib 1.1.0's rule, kept as it was).
+        return (
+            not local.get("f95_url")
+            or (not f95_url and bool(lc_id))
+            or thread_urls_match(local.get("f95_url"), f95_url)
+        ) and (not local.get("lc_url") or not lc_id)
+
+    # Every identity counts the same after the sync identity (equal-identity
+    # matching): the local games each one names.
+    hits: dict[str, set[int]] = {}
+    if f95_matches:
+        hits["f95_url"] = {int(str(game["id"])) for game in f95_matches}
+    if lc_matches:
+        hits["lc_url"] = {int(str(game["id"])) for game in lc_matches}
+    thread_matches = {game_id for ids in hits.values() for game_id in ids}
+    if thread_matches:
+        for site, identity in incoming_links:
+            ids = {
+                int(str(game["id"]))
+                for game in index.by_link.get((site, identity), ())
+                if link_allowed(game)
+            }
+            if ids:
+                _ = hits.setdefault(f"link:{site}", set()).update(ids)
+    matched_ids = {game_id for ids in hits.values() for game_id in ids}
+    # Identities that name different local games: the F95 and the LC thread
+    # (as in wLib 1.1.0), or a store link that names a game no thread names.
+    identity_conflict = (
+        "f95_url" in hits and "lc_url" in hits and len(thread_matches) > 1
+    ) or bool(matched_ids - thread_matches)
+    # Sync can resolve an identity conflict by UID. Manual imports still
+    # report it as ambiguous and skip the record.
     sync_uid = _sync_uid(imported_game.get("uid"))
-    if sync_uid and (sync or not thread_conflict):
+    if sync_uid and (sync or not identity_conflict):
         # Stored values are already lowercase hex (generated or validated).
         uid_matches = index.by_uid.get(sync_uid, [])
         if len(uid_matches) == 1:
@@ -1048,27 +1088,30 @@ def _match_imported_game(
                 "local_id": int(str(uid_matches[0].get("id", 0))),
                 "match_type": "sync_uid",
             }
-            if thread_conflict:
-                # A mirror must keep the other local thread owners even
+            if identity_conflict:
+                # A mirror must keep the other local identity owners even
                 # when the UID tells us which row to update.
-                match["candidate_ids"] = sorted(thread_matches)
+                match["candidate_ids"] = sorted(matched_ids)
             return match
-    if thread_conflict:
+    if identity_conflict:
+        only_threads = set(hits) <= {"f95_url", "lc_url"}
         return {
             "status": "ambiguous",
             "game": imported_game,
             "title": title,
-            "reason": "The F95 and LewdCorner threads match different local games.",
-            "candidate_count": len(thread_matches),
-            "candidate_ids": sorted(thread_matches),
+            "reason": "The F95 and LewdCorner threads match different local games."
+            if only_threads
+            else "The game's threads and store links match different local games.",
+            "candidate_count": len(matched_ids),
+            "candidate_ids": sorted(matched_ids),
             "thread_conflict": True,
         }
-    if len(thread_matches) == 1:
+    if len(matched_ids) == 1:
         return {
             "status": "matched",
             "game": imported_game,
-            "local_id": next(iter(thread_matches)),
-            "match_type": "f95_url" if f95_matches else "lc_url",
+            "local_id": next(iter(matched_ids)),
+            "match_type": next(iter(hits)),
         }
     if len(thread_matches) > 1:
         return {
@@ -1082,13 +1125,6 @@ def _match_imported_game(
 
     title_key, developer_key = _fallback_identity_key(metadata)
 
-    incoming_links = {
-        (link["source"], link["id"])
-        for link in coerce_store_links(metadata.get("links"))
-        if link["source"] in MATCHABLE_SOURCES
-    }
-    # Local links are already normalized database rows, indexed once.
-    linked_games = index.linked(incoming_links) if incoming_links else []
     link_match: dict[str, object] = {}
     if len(linked_games) > 1:
         link_match = {
@@ -1101,16 +1137,20 @@ def _match_imported_game(
         }
     elif len(linked_games) == 1:
         linked_game = linked_games[0]
-        if (
-            not linked_game.get("f95_url")
-            or (not f95_url and bool(lc_id))
-            or thread_urls_match(linked_game.get("f95_url"), f95_url)
-        ) and (not linked_game.get("lc_url") or not lc_id):
+        if link_allowed(linked_game):
+            site = next(
+                (
+                    site
+                    for site, identity in incoming_links
+                    if linked_game in index.by_link.get((site, identity), ())
+                ),
+                "",
+            )
             link_match = {
                 "status": "matched",
                 "game": imported_game,
                 "local_id": int(str(linked_game["id"])),
-                "match_type": "store_link",
+                "match_type": f"link:{site}",
             }
 
     if link_match:
@@ -1226,10 +1266,19 @@ def _build_import_plan(
     return plan
 
 
-# Thread and sync identities name one game; store links and title fallbacks
-# only suggest one, so they lose a local row that a stronger match claims.
+# Strength of a claim on a local row when two imported games claim one row.
+# A sync identity names one game, and so does a thread: one library never
+# holds two games with the same F95 or LC thread (unique indexes). A store
+# link (`link:<site>`) does not: two games of one library can share a DLsite
+# code, so a store-link claim stays as weak as a title fallback here, as in
+# wLib 1.1.0, and loses a row that another claim keeps. Each identity still
+# counts the same when one imported game is matched (`_match_imported_game`).
 _MATCH_STRENGTH = {"sync_uid": 3, "f95_url": 2, "lc_url": 2}
 _WEAK_MATCH_STRENGTH = 1
+
+
+def _match_strength(match_type: object) -> int:
+    return _MATCH_STRENGTH.get(str(match_type or ""), _WEAK_MATCH_STRENGTH)
 
 
 def _release_duplicate_claims(plan: list[dict[str, object]]) -> None:
@@ -1253,9 +1302,7 @@ def _release_duplicate_claims(plan: list[dict[str, object]]) -> None:
             claims.setdefault(int(str(item.get("local_id", 0))), []).append(item)
 
     def strength(entry: Mapping[str, object]) -> int:
-        return _MATCH_STRENGTH.get(
-            str(entry.get("match_type") or ""), _WEAK_MATCH_STRENGTH
-        )
+        return _match_strength(entry.get("match_type"))
 
     def title(entry: Mapping[str, object]) -> str:
         game = _coerce_mapping(entry.get("game"))
@@ -1265,6 +1312,8 @@ def _release_duplicate_claims(plan: list[dict[str, object]]) -> None:
         return _sync_uid(_coerce_mapping(entry.get("game")).get("uid"))
 
     def threads(entry: Mapping[str, object]) -> set[tuple[str, str]]:
+        # Only threads: a shared store link does not make two synced games
+        # one game (see `_MATCH_STRENGTH`).
         metadata = _game_section(_coerce_mapping(entry.get("game")), "metadata")
         keys = {
             ("f95", thread_match_key(normalize_thread_url(metadata.get("f95_url")))),
@@ -2828,6 +2877,14 @@ def apply_library_backup(
                         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         (key, value),
                     )
+            if created_ids or updated_ids:
+                # The legacy columns this import or sync merge wrote win: the
+                # F95 and LC state rows follow them (device-local, not synced).
+                from core.sources.state import reconcile_legacy_state
+
+                _ = reconcile_legacy_state(
+                    [*created_ids, *updated_ids], connection=conn
+                )
             conn.commit()
         except Exception:
             conn.rollback()

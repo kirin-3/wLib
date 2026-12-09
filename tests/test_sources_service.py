@@ -464,3 +464,24 @@ def test_refresh_f95_info_cover_follows_sources_and_undo_sticks(
     _publish_newer_catalog(conn, cover_url="https://f95/cover-v3.jpg")
     _ = api.source_resolver.resolve_now([game_id])
     assert database.get_game(game_id)["cover_image_path"] == "https://f95/cover-v3.jpg"
+
+
+def test_resolve_keeps_the_state_of_an_inactive_lc_thread(env_with_catalog):
+    _conn, _path = env_with_catalog
+    game_id = database.add_game(
+        "Both",
+        "",
+        "https://f95zone.to/threads/100/",
+        lc_url="https://lewdcorner.com/threads/200/",
+        lc_mode="off",
+    )
+    assert game_id is not None
+    database.update_game(game_id, {"lc_latest_version": "0.4"})
+    states = database.get_game_source_states([game_id])[game_id]
+    assert states["lc"]["latest_version"] == "0.4"
+    _ = resolve_games([game_id])
+    states = database.get_game_source_states([game_id])[game_id]
+    # LC is not active for the game, so it gives no values, but its row stays.
+    assert states["lc"]["latest_version"] == "0.4"
+    assert states["lc"]["field_values"] == {}
+    assert "f95" in states

@@ -1,0 +1,380 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+import sqlite3
+import time
+from contextlib import closing
+
+import pytest
+
+from core import database
+from core.library_backup import apply_library_backup, build_sync_backup
+from core.sources import state
+from core.sources.base import DevStatus
+
+F95 = "https://f95zone.to/threads/game.100/"
+LC = "https://lewdcorner.com/threads/200/"
+# The latest site values wLib 1.1.0 accepts ("" and "both" plus its providers).
+V110_LATEST_SITES = {"", "both", "f95", "lc", "dlsite", "vndb", "ryuugames"}
+
+
+def _game(game_id: int) -> dict[str, object]:
+    game = database.get_game(game_id)
+    assert game is not None
+    return game
+
+
+def _rows(game_id: int) -> dict[str, dict[str, object]]:
+    return database.get_game_source_states([game_id]).get(game_id, {})
+
+
+def _record(game_id: int, site: str, ext: str, version: str, at: str = "") -> None:
+    with closing(database.get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        _ = state.record_version(game_id, site, ext, version, at=at, connection=conn)
+
+
+def _status(game_id: int, site: str, ext: str, status: DevStatus, at: str = "") -> None:
+    with closing(database.get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        _ = state.record_status(game_id, site, ext, status, at=at, connection=conn)
+
+
+def _sync_time() -> str:
+    return database.get_setting("sync_local_modified_at") or ""
+
+
+@pytest.fixture
+def both_sites() -> int:
+    database.init_db()
+    database.update_setting("lc_enabled", "true")
+    game_id = database.add_game("Both", "/both", F95, "0.1", lc_url=LC, lc_mode="on")
+    assert game_id is not None
+    return game_id
+
+
+def test_f95_version_writes_row_and_legacy_columns(both_sites: int):
+    _record(both_sites, "f95", "100", "0.5", "2026-01-01T00:00:00Z")
+    game = _game(both_sites)
+    assert (game["f95_latest_version"], game["f95_latest_at"]) == (
+        "0.5",
+        "2026-01-01T00:00:00Z",
+    )
+    assert (game["latest_version"], game["latest_site"]) == ("0.5", "f95")
+    assert _rows(both_sites)["f95"]["latest_version"] == "0.5"
+
+
+@pytest.mark.parametrize(
+    ("f95", "lc", "winner"),
+    [
+        (
+            ("1.0", "2026-01-01T00:00:00Z"),
+            ("1.0", "2026-01-02T00:00:00Z"),
+            ("1.0", "both"),
+        ),
+        (
+            ("1.0", "2026-01-01T00:00:00Z"),
+            ("1.1", "2026-01-01T00:00:00Z"),
+            ("1.1", "lc"),
+        ),
+        (
+            ("1.2", "2026-01-01T00:00:00Z"),
+            ("1.1", "2026-01-03T00:00:00Z"),
+            ("1.2", "f95"),
+        ),
+        # Versions that do not compare: the one posted last wins.
+        (
+            ("final", "2026-01-01T00:00:00Z"),
+            ("ep. 4", "2026-01-03T00:00:00Z"),
+            ("ep. 4", "lc"),
+        ),
+    ],
+)
+def test_pick_latest_rules(both_sites: int, f95, lc, winner):
+    _record(both_sites, "f95", "100", *f95)
+    _record(both_sites, "lc", "200", *lc)
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == winner
+    assert game["latest_site"] in V110_LATEST_SITES
+
+
+def test_inactive_lc_does_not_decide_but_keeps_its_row(both_sites: int):
+    database.update_game(both_sites, {"lc_mode": "off"})
+    _record(both_sites, "f95", "100", "1.0")
+    _record(both_sites, "lc", "200", "2.0")
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("1.0", "f95")
+    assert game["lc_latest_version"] == "2.0"
+    assert _rows(both_sites)["lc"]["latest_version"] == "2.0"
+
+
+def test_ryuugames_decides_only_without_f95_and_active_lc():
+    database.init_db()
+    ryuu = database.add_game("Ryuu", "/ryuu")
+    with_f95 = database.add_game("F95 and Ryuu", "/f", F95)
+    assert ryuu is not None and with_f95 is not None
+    link = {"source": "ryuugames", "id": "77", "url": "https://www.ryuugames.com/?p=77"}
+    database.replace_game_links(ryuu, "user", [link])
+    database.replace_game_links(with_f95, "user", [link])
+    _record(ryuu, "ryuugames", "77", "1.3")
+    _record(with_f95, "f95", "100", "0.2")
+    _record(with_f95, "ryuugames", "77", "9.9")
+    assert (_game(ryuu)["latest_version"], _game(ryuu)["latest_site"]) == (
+        "1.3",
+        "ryuugames",
+    )
+    assert (_game(with_f95)["latest_version"], _game(with_f95)["latest_site"]) == (
+        "0.2",
+        "f95",
+    )
+
+
+def test_f95_status_decides_for_both_sites_and_lc_completed_flag(both_sites: int):
+    _status(both_sites, "lc", "200", "completed", "2026-01-01T00:00:00Z")
+    game = _game(both_sites)
+    # No F95 status yet: the flags stay as F95 left them, LC Completed is set.
+    assert game["lc_thread_completed"] == 1
+    _status(both_sites, "f95", "100", "abandoned", "2026-01-02T00:00:00Z")
+    game = _game(both_sites)
+    assert (
+        game["thread_completed"],
+        game["thread_abandoned"],
+        game["thread_onhold"],
+    ) == (
+        0,
+        1,
+        0,
+    )
+    _status(both_sites, "f95", "100", "completed")
+    assert _game(both_sites)["thread_completed"] == 1
+
+
+def test_lc_status_decides_for_lc_only_game():
+    database.init_db()
+    game_id = database.add_game("LC only", "/lc", lc_url=LC)
+    assert game_id is not None
+    _status(game_id, "lc", "200", "onhold")
+    game = _game(game_id)
+    assert (
+        game["thread_completed"],
+        game["thread_onhold"],
+        game["thread_abandoned"],
+    ) == (
+        0,
+        1,
+        0,
+    )
+
+
+def test_migration_runs_twice_on_a_v110_shaped_database():
+    database.init_db()
+    game_id = database.add_game("Kept", "/kept", F95)
+    assert game_id is not None
+    database.upsert_game_source_state(
+        game_id, "dlsite", "RJ01", "own", field_values={"title": "Kept"}
+    )
+    with closing(database.get_connection()) as conn:
+        # v1.1.0 had no status columns.
+        _ = conn.execute("ALTER TABLE game_source_state DROP COLUMN dev_status")
+        _ = conn.execute("ALTER TABLE game_source_state DROP COLUMN status_at")
+        _ = conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+    for _round in range(2):
+        database.init_db()
+        with closing(database.get_connection()) as conn:
+            _ = conn.execute("PRAGMA user_version = 0")
+            conn.commit()
+    with closing(database.get_connection()) as conn:
+        columns = [
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(game_source_state)").fetchall()
+        ]
+    assert columns.count("dev_status") == 1 and columns.count("status_at") == 1
+    rows = _rows(game_id)
+    assert rows["dlsite"]["field_values"] == {"title": "Kept"}
+    assert rows["f95"]["external_id"] == "100"
+
+
+def test_prune_keeps_the_sites_it_is_given(both_sites: int):
+    database.update_game(both_sites, {"lc_mode": "off", "lc_latest_version": "0.4"})
+    assert _rows(both_sites)["lc"]["latest_version"] == "0.4"
+    database.prune_game_source_states(both_sites, ["f95", "lc"])
+    assert _rows(both_sites)["lc"]["latest_version"] == "0.4"
+    database.prune_game_source_states(both_sites, ["f95"])
+    assert "lc" not in _rows(both_sites)
+
+
+def test_reconcile_takes_a_downgrade_edit(both_sites: int):
+    _record(both_sites, "f95", "100", "0.5")
+    with closing(database.get_connection()) as conn:
+        # What wLib 1.1.0 does: it edits only the legacy columns.
+        _ = conn.execute(
+            "UPDATE games SET f95_latest_version = '0.6', thread_completed = 1 "
+            + "WHERE id = ?",
+            (both_sites,),
+        )
+        conn.commit()
+    before = _sync_time()
+    database.init_db()
+    row = _rows(both_sites)["f95"]
+    assert (row["latest_version"], row["dev_status"]) == ("0.6", "completed")
+    assert _sync_time() == before
+    # The columns were never written by the reconcile.
+    assert _game(both_sites)["latest_version"] == "0.5"
+
+
+def test_reconcile_after_sync_merge_from_older_peer(both_sites: int):
+    _record(both_sites, "lc", "200", "0.7")
+    payload = build_sync_backup("2030-01-01T00:00:00Z", "older-peer")
+    games = payload["games"]
+    assert isinstance(games, list)
+    metadata = games[0]["metadata"]
+    metadata["lc_latest_version"] = "0.8"
+    metadata["lc_latest_at"] = "2026-05-01T00:00:00Z"
+    _ = apply_library_backup(
+        payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    row = _rows(both_sites)["lc"]
+    assert (row["latest_version"], row["latest_at"]) == ("0.8", "2026-05-01T00:00:00Z")
+
+
+def test_reconcile_leaves_sync_time_alone(both_sites: int):
+    with closing(database.get_connection()) as conn:
+        _ = conn.execute("DELETE FROM game_source_state")
+        conn.commit()
+    before = _sync_time()
+    assert database.reconcile_source_state() == 2
+    assert database.reconcile_source_state() == 0
+    assert _sync_time() == before
+
+
+def test_reconcile_of_ten_thousand_games_is_fast():
+    database.init_db()
+    with closing(database.get_connection()) as conn:
+        conn.executemany(
+            "INSERT INTO games (title, exe_path, f95_url, lc_url, f95_latest_version, "
+            + "lc_latest_version, thread_completed) VALUES (?, '', ?, ?, '1.0', '1.1', 0)",
+            [
+                (
+                    f"Game {index}",
+                    f"https://f95zone.to/threads/{index + 1}/",
+                    f"https://lewdcorner.com/threads/{index + 1}/",
+                )
+                for index in range(10_000)
+            ],
+        )
+        conn.commit()
+    # The first start after the upgrade creates every row.
+    started = time.perf_counter()
+    assert database.reconcile_source_state() == 20_000
+    first = time.perf_counter() - started
+    assert first < (0.4 if not os.environ.get("CI") else 2.0), (
+        f"first reconcile took {first:.3f}s"
+    )
+    # Every start runs it; a start with nothing to change must stay cheap.
+    started = time.perf_counter()
+    assert database.reconcile_source_state() == 0
+    elapsed = time.perf_counter() - started
+    limit = 0.2 if not os.environ.get("CI") else 1.0
+    assert elapsed < limit, f"reconcile took {elapsed:.3f}s"
+
+
+def test_upsert_resets_status_for_a_new_thread(both_sites: int):
+    _status(both_sites, "f95", "100", "onhold", "2026-01-01T00:00:00Z")
+    database.upsert_game_source_state(
+        both_sites, "f95", "101", "own", latest_version="2"
+    )
+    row = _rows(both_sites)["f95"]
+    assert (row["dev_status"], row["status_at"], row["latest_version"]) == ("", "", "2")
+
+
+def test_missing_game_changes_nothing():
+    database.init_db()
+    with closing(database.get_connection()) as conn:
+        assert state.resolve_latest(999, connection=conn) == {}
+        assert state.legacy_matches_rows(999, connection=conn) == {}
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        # LC-only: the LC Completed flag disagrees with the Completed flag.
+        {"thread_completed": 0, "lc_thread_completed": 1},
+        {"thread_completed": 1, "lc_thread_completed": 0},
+        # Several thread flags at once.
+        {"thread_completed": 0, "thread_onhold": 1, "thread_abandoned": 1},
+        {"thread_completed": 1, "thread_onhold": 1, "thread_abandoned": 0},
+    ],
+)
+@pytest.mark.parametrize("f95", ["", F95])
+def test_rows_read_back_to_the_same_columns(f95: str, flags: dict[str, int]):
+    database.init_db()
+    database.update_setting("lc_enabled", "true")
+    game_id = database.add_game("Flags", "/flags", f95, "0.1", lc_url=LC, lc_mode="on")
+    assert game_id is not None
+    with closing(database.get_connection()) as conn:
+        _ = conn.execute(
+            f"UPDATE games SET {', '.join(f'{name} = ?' for name in flags)} "
+            + "WHERE id = ?",
+            (*flags.values(), game_id),
+        )
+        conn.commit()
+    _ = database.reconcile_source_state([game_id])
+    with closing(database.get_connection()) as conn:
+        assert state.legacy_matches_rows(game_id, connection=conn) == {}
+
+
+def test_version_never_writes_thread_flags():
+    database.init_db()
+    game_id = database.add_game("Ryuu", "/ryuu", "", "1.0", lc_url=LC, lc_mode="off")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [{"source": "ryuugames", "id": "42", "url": "https://www.ryuugames.com/?p=42"}],
+    )
+    with closing(database.get_connection()) as conn, conn:
+        # A row status the flags do not show (an edit not read back yet).
+        _ = conn.execute(
+            "UPDATE game_source_state SET dev_status = 'completed' "
+            + "WHERE game_id = ? AND source = 'lc'",
+            (game_id,),
+        )
+    _record(game_id, "ryuugames", "42", "1.3")
+    game = _game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("1.3", "ryuugames")
+    assert game["thread_completed"] == 0
+
+
+def test_inserts_and_lc_pairing_make_the_rows():
+    from core.update_downloads import download_sites
+
+    database.init_db()
+    database.update_setting("lc_enabled", "true")
+    game_id = database.add_game("New", "/new", F95)
+    assert game_id is not None
+    assert set(_rows(game_id)) == {"f95"}
+    with closing(database.get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        wished = database.insert_wishlist_game(
+            conn.cursor(),
+            title="Wished",
+            f95_url="https://f95zone.to/threads/wished.300/",
+            thread_completed=True,
+        )
+    assert _rows(wished)["f95"]["dev_status"] == "completed"
+    assert database.attach_lc_thread(game_id, LC, F95)
+    assert _rows(game_id)["lc"]["external_id"] == "200"
+    # A row of an older LC thread is not read as the current thread's version.
+    with closing(database.get_connection()) as conn, conn:
+        _ = conn.execute(
+            "UPDATE game_source_state SET external_id = '199', latest_version = '9.9' "
+            + "WHERE game_id = ? AND source = 'lc'",
+            (game_id,),
+        )
+    game = _game(game_id)
+    sites = download_sites(game, lc_enabled=True, lc_plus=True)
+    assert [(item["site"], item["version"]) for item in sites] == [
+        ("f95", ""),
+        ("lc", ""),
+    ]

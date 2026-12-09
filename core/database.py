@@ -747,6 +747,10 @@ def compare_iso_moments(left: str, right: str) -> int | None:
     return _compare_moments(left, right)
 
 
+# Columns `_migrate_schema` adds to `game_source_state` (both TEXT, '' default).
+GAME_SOURCE_STATE_STATUS_COLUMNS = ("dev_status", "status_at")
+
+
 def get_game_source_states(
     game_ids: Sequence[int],
     *,
@@ -764,10 +768,11 @@ def get_game_source_states(
         chunk = unique_ids[offset : offset + 500]
         marks = ",".join("?" for _ in chunk)
         rows = cast(
-            list[tuple[int, str, str, str, str, str, str, str]],
+            list[tuple[int, str, str, str, str, str, str, str, str, str]],
             connection.execute(
                 "SELECT game_id, source, external_id, origin, field_values, values_at, "
-                + f"latest_version, latest_at FROM game_source_state WHERE game_id IN ({marks})",
+                + "latest_version, latest_at, dev_status, status_at "
+                + f"FROM game_source_state WHERE game_id IN ({marks})",
                 chunk,
             ).fetchall(),
         )
@@ -780,6 +785,8 @@ def get_game_source_states(
             values_at,
             latest_version,
             latest_at,
+            dev_status,
+            status_at,
         ) in rows:
             parsed: dict[str, object] = {}
             try:
@@ -800,6 +807,8 @@ def get_game_source_states(
                 "values_at": values_at or "",
                 "latest_version": latest_version or "",
                 "latest_at": latest_at or "",
+                "dev_status": dev_status or "",
+                "status_at": status_at or "",
             }
     return result
 
@@ -814,9 +823,15 @@ def upsert_game_source_state(
     values_at: str | None = None,
     latest_version: str | None = None,
     latest_at: str | None = None,
+    dev_status: str | None = None,
+    status_at: str | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> None:
-    """Insert or update one device-local `game_source_state` row."""
+    """Insert or update one device-local `game_source_state` row.
+
+    A value left as None keeps the stored one; a new external id starts
+    from empty values.
+    """
     if connection is None:
         with closing(get_connection()) as conn, conn:
             _ = conn.execute("BEGIN IMMEDIATE")
@@ -829,14 +844,17 @@ def upsert_game_source_state(
                 values_at=values_at,
                 latest_version=latest_version,
                 latest_at=latest_at,
+                dev_status=dev_status,
+                status_at=status_at,
                 connection=conn,
             )
         return
 
     existing = cast(
-        tuple[str, str, str, str, str] | None,
+        tuple[str, str, str, str, str, str, str] | None,
         connection.execute(
-            "SELECT external_id, field_values, values_at, latest_version, latest_at "
+            "SELECT external_id, field_values, values_at, latest_version, latest_at, "
+            + "dev_status, status_at "
             + "FROM game_source_state WHERE game_id = ? AND source = ?",
             (game_id, source),
         ).fetchone(),
@@ -846,11 +864,15 @@ def upsert_game_source_state(
         stored_values_at = existing[2]
         stored_latest_version = existing[3]
         stored_latest_at = existing[4]
+        stored_dev_status = existing[5]
+        stored_status_at = existing[6]
     else:
         stored_values_json = "{}"
         stored_values_at = ""
         stored_latest_version = ""
         stored_latest_at = ""
+        stored_dev_status = ""
+        stored_status_at = ""
 
     next_values_json = (
         json.dumps(dict(field_values), ensure_ascii=False)
@@ -862,19 +884,24 @@ def upsert_game_source_state(
         latest_version if latest_version is not None else stored_latest_version
     )
     next_latest_at = latest_at if latest_at is not None else stored_latest_at
+    next_dev_status = dev_status if dev_status is not None else stored_dev_status
+    next_status_at = status_at if status_at is not None else stored_status_at
 
     _ = connection.execute(
         """
         INSERT INTO game_source_state
-            (game_id, source, external_id, origin, field_values, values_at, latest_version, latest_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            (game_id, source, external_id, origin, field_values, values_at,
+             latest_version, latest_at, dev_status, status_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(game_id, source) DO UPDATE SET
             external_id = excluded.external_id,
             origin = excluded.origin,
             field_values = excluded.field_values,
             values_at = excluded.values_at,
             latest_version = excluded.latest_version,
-            latest_at = excluded.latest_at
+            latest_at = excluded.latest_at,
+            dev_status = excluded.dev_status,
+            status_at = excluded.status_at
         """,
         (
             game_id,
@@ -885,6 +912,8 @@ def upsert_game_source_state(
             next_values_at,
             next_latest_version,
             next_latest_at,
+            next_dev_status,
+            next_status_at,
         ),
     )
 
@@ -895,7 +924,12 @@ def prune_game_source_states(
     *,
     connection: sqlite3.Connection | None = None,
 ) -> None:
-    """Remove `game_source_state` rows for sources no longer on `game_id`."""
+    """Remove `game_source_state` rows for sources no longer on `game_id`.
+
+    `active_sources` are the sites to keep: the resolver passes the game's
+    active sources and every identity of the game (`game_identities()`), so
+    an LC thread keeps its version and status while LC is not active for it.
+    """
     if connection is None:
         with closing(get_connection()) as conn, conn:
             _ = conn.execute("BEGIN IMMEDIATE")
@@ -989,6 +1023,7 @@ def fill_lc_threads(partners: Mapping[str, tuple[str, str]]) -> int:
                 conn.execute("SELECT lc_url FROM games WHERE lc_url != ''").fetchall(),
             )
         }
+        filled: list[int] = []
         for game_id, f95_url, dismissed in rows:
             partner = partners.get(extract_thread_id(f95_url))
             if partner is None:
@@ -1004,7 +1039,11 @@ def fill_lc_threads(partners: Mapping[str, tuple[str, str]]) -> int:
                     "UPDATE games SET lc_url = ? WHERE id = ?", (url, game_id)
                 )
                 claimed.add(url)
+                filled.append(game_id)
                 count += 1
+        if filled:
+            # The LC state rows follow the new threads in the same transaction.
+            _ = _reconcile_source_state(filled, conn)
         conn.commit()
     return count
 
@@ -1046,6 +1085,7 @@ def attach_lc_thread(
             f"UPDATE games SET {set_clause} WHERE id = ?",
             (*fields.values(), game_id),
         )
+        _ = _reconcile_source_state([game_id], conn)
         conn.commit()
     return True
 
@@ -1355,7 +1395,70 @@ def _seed_lc_source_tags(cursor: sqlite3.Cursor) -> None:
             )
 
 
+# Legacy `games` columns the F95 and LC `game_source_state` rows follow.
+LEGACY_STATE_COLUMNS = frozenset(
+    {
+        "f95_url",
+        "lc_url",
+        "f95_latest_version",
+        "f95_latest_at",
+        "lc_latest_version",
+        "lc_latest_at",
+        "thread_completed",
+        *THREAD_STATE_COLUMNS,
+        THREAD_STATES_AT_COLUMN,
+        "lc_thread_completed",
+        "lc_thread_completed_at",
+    }
+)
+
+
+def _reconcile_source_state(
+    game_ids: Sequence[int] | None,
+    connection: sqlite3.Connection,
+    *,
+    dry_run: bool = False,
+) -> int:
+    from core.sources.legacy_state import reconcile_legacy_state
+
+    return reconcile_legacy_state(game_ids, connection=connection, dry_run=dry_run)
+
+
+def reconcile_source_state_in(
+    game_ids: Sequence[int], connection: sqlite3.Connection
+) -> int:
+    """`reconcile_source_state()` for `game_ids` in the caller's transaction.
+
+    For code that writes the legacy columns with its own SQL.
+    """
+    return _reconcile_source_state(game_ids, connection)
+
+
+def reconcile_source_state(game_ids: Sequence[int] | None = None) -> int:
+    """Set the F95 and LC state rows from the legacy columns (all games by default).
+
+    Runs at start and after a sync merge or a backup import: an older wLib
+    or a peer may have changed the columns. Never writes the columns.
+    """
+    with closing(get_connection()) as conn:
+        # Read first: most starts find nothing to change and take no write lock.
+        if not _reconcile_source_state(game_ids, conn, dry_run=True):
+            return 0
+        with conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            return _reconcile_source_state(game_ids, conn)
+
+
 def init_db() -> None:
+    """Create or upgrade the schema, then make the state rows follow the columns.
+
+    See `_init_schema()`; `reconcile_source_state()` runs on every call.
+    """
+    _init_schema()
+    _ = reconcile_source_state()
+
+
+def _init_schema() -> None:
     """Create or upgrade the schema, skipping the work when it is current.
 
     `PRAGMA user_version` holds `_schema_state` from the last migration; a
@@ -1568,6 +1671,20 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_game_source_state_source ON game_source_state(source, external_id)"
     )
+    # Per-source dev status (decouple-source-core). Additive; older wLib
+    # ignores the columns. F95 and LC rows follow the legacy games columns.
+    state_columns = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            cursor.execute("PRAGMA table_info(game_source_state)").fetchall(),
+        )
+    }
+    for column in GAME_SOURCE_STATE_STATUS_COLUMNS:
+        if column not in state_columns:
+            _ = cursor.execute(
+                f"ALTER TABLE game_source_state ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+            )
 
     _ = cursor.execute(
         "INSERT OR IGNORE INTO settings (key, value) VALUES ('proton_path', '')"
@@ -1969,6 +2086,9 @@ def add_game(
             ),
         )
         game_id = cursor.lastrowid
+        if game_id is not None:
+            # The F95 and LC state rows of the new game, in the same transaction.
+            _ = _reconcile_source_state([game_id], conn)
         conn.commit()
     return game_id
 
@@ -2035,6 +2155,7 @@ def insert_wishlist_game(
     game_id = cursor.lastrowid
     if game_id is None:
         raise sqlite3.DatabaseError("game insert returned no id")
+    _ = _reconcile_source_state([game_id], cursor.connection)
     return game_id
 
 
@@ -2680,6 +2801,8 @@ def store_thread_update(
                 f"UPDATE games SET {assignments} WHERE id = ?",
                 (*fields.values(), game_id),
             )
+        # The F95 and LC state rows follow the columns in the same transaction.
+        _ = _reconcile_source_state([game_id], conn)
         return {**game, **fields}, newly_finished, newly_abandoned
 
 
@@ -3266,6 +3389,8 @@ def update_game(
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
         if cursor.rowcount and safe_fields.get("f95_url") and f95_post_links:
             replace_game_links(game_id, "f95_post", f95_post_links, connection=conn)
+        if cursor.rowcount and LEGACY_STATE_COLUMNS & safe_fields.keys():
+            _ = _reconcile_source_state([game_id], conn)
         conn.commit()
     # Callers see the same shapes as get_all_games: lists, no merge state.
     _ = safe_fields.pop(BASELINE_COLUMN, None)

@@ -860,3 +860,36 @@ def test_dlsite_catalog_prefers_english_and_keeps_japanese_original_title(
     assert old_snapshot["original_title"] == ""
     assert old_snapshot["developer"] == "湯宮の森"
     assert old_snapshot["tags"] == "既婚者, 人妻"
+
+
+def test_catalog_fills_keep_the_state_rows_in_step(lc_catalog, monkeypatch):
+    from contextlib import closing
+
+    from core.api import Api
+    from core.sources.state import legacy_matches_rows
+
+    api = Api()
+    monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
+    monkeypatch.setattr(api.catalog, "installed_sha256", lambda: "installed")
+    database.update_setting("lc_enabled", "1")
+
+    def rows(game_id):
+        return database.get_game_source_states([game_id]).get(game_id, {})
+
+    lc_only = database.add_game(
+        "LC only", "", lc_url="https://lewdcorner.com/threads/23/"
+    )
+    free = database.add_game("Free", "", "https://f95zone.to/threads/101/")
+    # add_game makes the rows of the new game's threads.
+    assert rows(lc_only)["lc"]["dev_status"] == ""
+    assert set(rows(free)) == {"f95"}
+
+    _ = api._fill_thread_details_from_catalog()
+    assert database.get_game(lc_only)["thread_completed"] == 1
+    assert rows(lc_only)["lc"]["dev_status"] == "completed"
+
+    assert api._fill_lc_threads_from_catalog() == 1
+    assert rows(free)["lc"]["external_id"] == "21"
+    with closing(database.get_connection()) as conn:
+        for game_id in (lc_only, free):
+            assert legacy_matches_rows(game_id, connection=conn) == {}

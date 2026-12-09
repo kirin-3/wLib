@@ -228,6 +228,7 @@ class DiscoverMixin(LibraryMixin):
         library = card.get("library")
         if isinstance(library, dict):
             from core.database import get_game
+            from core.sources.identity import has_identity
 
             game_id = cast(int, cast(dict[str, object], library)["game_id"])
             stored = get_game(game_id)
@@ -236,8 +237,8 @@ class DiscoverMixin(LibraryMixin):
             if (
                 card.get("f95_id") is None
                 or not stored
-                or stored.get("f95_url")
-                or stored.get("lc_url")
+                or has_identity(stored, "f95")
+                or has_identity(stored, "lc")
             ):
                 return {"success": True, "game_id": game_id, "created": False}
         try:

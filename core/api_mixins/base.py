@@ -11,6 +11,7 @@ import sys
 import threading
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
+from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
 from core import database, lewdcorner, lewdcorner_updates
@@ -61,6 +62,8 @@ if TYPE_CHECKING:
     from webview import Window
 
     from core.game_files import GameHooks, MoveJob, MoveOutcome
+    from core.sources.base import CheckError, DevStatus, SourceValues
+    from core.sources.f95_checks import F95PageStore
     from core.sources.service import SourceResolveService
     from core.storage_cleanup import CleanupContext
     from core.unity_decensor_scan import ScanResult
@@ -82,6 +85,117 @@ CATALOG_DETAILS_FILL_SETTING = "catalog_details_fill_sha"
 CATALOG_F95_FILL_DONE_SETTING = "catalog_f95_fill_done"
 SOURCES_RESOLVED_ONCE_SETTING = "sources_resolved_once"
 SOURCE_TAGS_MERGED_ONCE_SETTING = MERGED_ONCE_SETTING
+
+
+class _UpdateCheckProgress:
+    """`CheckProgress` over the update-check state of the running app."""
+
+    def __init__(self, api: ApiBase) -> None:
+        self._api: ApiBase = api
+
+    def is_cancelled(self) -> bool:
+        return self._api._update_cancelled_now()  # pyright: ignore[reportPrivateUsage]
+
+    def set_current(self, title: str) -> None:
+        with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
+            self._api._update_current = title  # pyright: ignore[reportPrivateUsage]
+
+    def increment_checked(self) -> None:
+        with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
+            self._api._update_checked += 1  # pyright: ignore[reportPrivateUsage]
+
+    def append_result(self, result: dict[str, object]) -> None:
+        with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+
+    def finish_game(self, result: dict[str, object], next_title: str) -> None:
+        # One critical section, so a status poll never sees half of it.
+        with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
+            self._api._update_results.append(result)  # pyright: ignore[reportPrivateUsage]
+            self._api._update_checked += 1  # pyright: ignore[reportPrivateUsage]
+            self._api._update_current = next_title  # pyright: ignore[reportPrivateUsage]
+
+
+class _UpdateCheckSink:
+    """`CheckSink` of `check_all_updates()`: progress, state and results."""
+
+    def __init__(self, api: ApiBase) -> None:
+        self._api: ApiBase = api
+        self._progress: _UpdateCheckProgress = _UpdateCheckProgress(api)
+
+    @property
+    def progress(self) -> _UpdateCheckProgress:
+        return self._progress
+
+    def record_version(
+        self,
+        game_id: int,
+        site: str,
+        external_id: str,
+        version: str,
+        *,
+        at: str = "",
+    ) -> None:
+        from core.sources.state import record_version
+
+        with closing(database.get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            _ = record_version(
+                game_id,
+                site,
+                external_id,
+                version,
+                at=at or database.utc_now_iso(),
+                connection=conn,
+            )
+
+    def record_values(
+        self, game_id: int, site: str, external_id: str, values: SourceValues
+    ) -> None:
+        from core.sources.resolve import store_page_values_for_game
+
+        if store_page_values_for_game(
+            game_id, site, external_id, dict(values), read_at=database.utc_now_iso()
+        ):
+            self._api.source_resolver.enqueue([game_id])
+
+    def record_status(
+        self,
+        game_id: int,
+        site: str,
+        external_id: str,
+        status: DevStatus,
+        *,
+        at: str = "",
+    ) -> None:
+        from core.sources.state import record_status
+
+        with closing(database.get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            _ = record_status(
+                game_id,
+                site,
+                external_id,
+                status,
+                at=at or database.utc_now_iso(),
+                connection=conn,
+            )
+
+    def report_error(
+        self, game: Mapping[str, object], site: str, error: CheckError
+    ) -> None:
+        _ = site
+        self.progress.append_result(
+            {
+                "id": game.get("id"),
+                "title": str(game.get("title") or ""),
+                "current_version": str(game.get("version") or ""),
+                "latest_version": "",
+                "has_update": False,
+                "error": error.message,
+                "error_code": error.code,
+            }
+        )
 
 
 class ApiBase:
@@ -1072,21 +1186,13 @@ class ApiBase:
         enqueue: bool = True,
     ) -> list[int]:
         """Store F95 thread-page values in `game_source_state` with their read time."""
-        from core.sources.resolve import (
-            extract_f95_page_values,
-            store_page_values_for_url,
-        )
+        return self._f95_pages().record_page_values(url, metadata, enqueue=enqueue)
 
-        values = extract_f95_page_values(metadata)
-        if not values:
-            return []
-        try:
-            updated_ids = store_page_values_for_url("f95", url, values)
-        except Exception:
-            return []
-        if enqueue and updated_ids:
-            self.source_resolver.enqueue(updated_ids)
-        return updated_ids
+    def _f95_pages(self) -> F95PageStore:
+        """The F95 page steps, bound to this app's resolver and cover cache."""
+        from core.sources.f95_checks import F95PageStore
+
+        return F95PageStore(self.source_resolver, self.cover_cache.wake)
 
     def _fetch_added_game_metadata(
         self, game_id: int, normalized_url: str, needs_metadata_backfill: bool
@@ -1149,71 +1255,9 @@ class ApiBase:
     def _build_scraper_error_payload(
         self, payload: object, fallback_message: str
     ) -> dict[str, str | bool]:
-        code: str | None = None
-        message = fallback_message
-        browser_fallback: str | None = None
+        from core.sources.f95_checks import build_scraper_error
 
-        if isinstance(payload, dict):
-            payload_dict = cast(dict[str, object], payload)
-            code_value = payload_dict.get("code")
-            if isinstance(code_value, str) and code_value.strip():
-                code = code_value.strip()
-            message = str(
-                payload_dict.get("error")
-                or payload_dict.get("message")
-                or fallback_message
-            )
-            fallback_value = payload_dict.get("browser_fallback")
-            if fallback_value in ("unavailable", "failed", "logged_out"):
-                browser_fallback = cast(str, fallback_value)
-        elif isinstance(payload, str) and payload.strip():
-            message = payload.strip()
-
-        result = {"success": False, "error": message}
-        if code:
-            result["error_code"] = code
-        if browser_fallback is not None:
-            result["browser_fallback"] = browser_fallback
-
-        if code == "blocked":
-            if browser_fallback == "unavailable":
-                result["error"] = (
-                    f"{message}. Keep a browser with the wLib extension open "
-                    "and try again."
-                )
-            elif browser_fallback == "failed":
-                result["error"] = (
-                    f"{message}. Open F95Zone in that browser, complete any "
-                    "check it shows, and try again."
-                )
-            elif browser_fallback is None:
-                result["error"] = (
-                    f"{message}. F95Zone is challenging HTTP requests; try again later."
-                )
-        elif code == "login_required":
-            if browser_fallback == "unavailable":
-                result["error"] = (
-                    f"{message}. The wLib browser extension is not connected; "
-                    "keep the browser where it is installed open and try again."
-                )
-            elif browser_fallback == "logged_out":
-                result["error"] = (
-                    f"{message}. The wLib extension loaded it without an F95Zone "
-                    "login. Log in to F95Zone in that browser and keep an "
-                    "F95Zone tab open."
-                )
-            elif browser_fallback == "failed":
-                result["error"] = (
-                    f"{message}. The wLib extension could not load it; try again."
-                )
-            else:
-                result["error"] = (
-                    f"{message}. Log in to F95Zone in the browser where the wLib "
-                    "extension is installed."
-                )
-        elif code == "rate_limited":
-            result["error"] = f"{message}; try again later."
-        return result
+        return build_scraper_error(payload, fallback_message)
 
     def _get_bulk_check_delay_seconds(self) -> int:
         from core.scraper import get_request_interval_seconds
@@ -1221,60 +1265,17 @@ class ApiBase:
         return get_request_interval_seconds()
 
     def _normalize_tags_csv(self, tags: object) -> str:
-        if isinstance(tags, str):
-            values: list[str] = [
-                part.strip() for part in tags.split(",") if part.strip()
-            ]
-        elif isinstance(tags, list):
-            tag_items = cast(list[object], tags)
-            values = [str(part).strip() for part in tag_items if str(part).strip()]
-        else:
-            values = []
+        from core.sources.f95_checks import normalize_tags_csv
 
-        deduped: list[str] = []
-        seen: set[str] = set()
-        for value in values:
-            key = value.lower()
-            if key in seen:
-                continue
-            seen.add(key)
-            deduped.append(value)
-        return ", ".join(deduped)
+        return normalize_tags_csv(tags)
 
     def _is_missing_text(self, value: object) -> bool:
         return not isinstance(value, str) or not value.strip()
 
     def _fill_empty_f95_tags_for_url(self, url: str, tags: object) -> list[int]:
-        normalized_url = normalize_thread_url(url)
-        thread_tags = split_tags(self._normalize_tags_csv(tags))
-        if not normalized_url or not thread_tags:
-            return []
+        from core.sources.f95_checks import fill_empty_tags
 
-        changed: list[int] = []
-        with closing(database.get_connection()) as conn, conn:
-            _ = conn.execute("BEGIN IMMEDIATE")
-            rows = cast(
-                list[tuple[int, object, object, object, object]],
-                conn.execute(
-                    "SELECT id, tags, f95_tags, user_f95_tags, source_tags FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
-                    (normalized_url,),
-                ).fetchall(),
-            )
-            for game_id, current, baseline, kept, source_lists in rows:
-                merged = fill_empty_f95_tags(
-                    split_tags(current) or [],
-                    split_tags(baseline),
-                    thread_tags,
-                    split_tags(kept) or [],
-                    parse_source_tags(source_lists),
-                )
-                if merged is not None:
-                    _ = conn.execute(
-                        "UPDATE games SET tags = ?, f95_tags = ?, user_f95_tags = ? WHERE id = ?",
-                        (*(", ".join(value) for value in merged), game_id),
-                    )
-                    changed.append(game_id)
-        return changed
+        return fill_empty_tags(url, tags)
 
     def _backfill_missing_metadata_for_url(
         self, url: str, metadata: Mapping[str, object]
@@ -1375,58 +1376,14 @@ class ApiBase:
     def _store_f95_rating_for_url(
         self, url: str, metadata: Mapping[str, object]
     ) -> dict[int, dict[str, object]]:
-        """Apply the thread page's F95 rating to each game with ``url``.
-
-        The rating ("X.X/5 (count)", or "X.X/5" with no readable count)
-        becomes the F95 source's value with the read time, and the game's
-        rating then follows its sources (`game-sources`), so a game whose
-        primary source is not F95 keeps that source's rating. A page with no
-        rating changes nothing. Returns, for each game whose visible fields
-        changed, their previous values for an Undo.
-        """
-        normalized_url = normalize_thread_url(url)
-        raw_rating = metadata.get("rating")
-        if (
-            not normalized_url
-            or isinstance(raw_rating, bool)
-            or not isinstance(raw_rating, int | float)
-            or not 0 < raw_rating <= 5
-        ):
-            return {}
-        game_ids = self._record_f95_page_values(
-            normalized_url,
-            {"rating": raw_rating, "rating_count": metadata.get("rating_count")},
-            enqueue=False,
-        )
-        return self._resolve_now_for_undo(game_ids)
+        """See `F95PageStore.store_rating()`."""
+        return self._f95_pages().store_rating(url, metadata)
 
     def _resolve_now_for_undo(
         self, game_ids: Sequence[int], force_fields: frozenset[str] | None = None
     ) -> dict[int, dict[str, object]]:
-        """Resolve ``game_ids`` now; return each changed game's old visible values.
-
-        ``force_fields`` take the chosen source value even when the user set
-        them. A game whose only change is the rating read time is left out.
-        """
-        from core.sources.resolve import undo_values
-
-        if not game_ids:
-            return {}
-        result = self.source_resolver.resolve_now(
-            list(game_ids),
-            force_fields={game_id: force_fields for game_id in game_ids}
-            if force_fields
-            else None,
-            snapshot_previous=True,
-        )
-        previous: dict[int, dict[str, object]] = {}
-        for game_id, snapshot in result.previous_by_game.items():
-            values = undo_values(snapshot)
-            if set(values) - {"rating_updated_at"}:
-                previous[game_id] = values
-        if any("cover_image_path" in values for values in previous.values()):
-            self.cover_cache.wake()
-        return previous
+        """See `F95PageStore.resolve_for_undo()`."""
+        return self._f95_pages().resolve_for_undo(game_ids, force_fields)
 
     def _on_catalog_installed(self) -> None:
         """Runs on the catalog thread after a snapshot installs and once at startup."""
@@ -1671,6 +1628,7 @@ class ApiBase:
 
         changed = 0
         abandoned: list[dict[str, object]] = []
+        state_ids: list[int] = []
         with closing(get_connection()) as conn:
             conn.row_factory = sqlite3.Row
             _ = conn.execute("BEGIN IMMEDIATE")
@@ -1791,8 +1749,13 @@ class ApiBase:
                         f"UPDATE games SET {assignments} WHERE id = ?",
                         (*updates.values(), game_id),
                     )
+                    if database.LEGACY_STATE_COLUMNS & updates.keys():
+                        state_ids.append(game_id)
                 if game_changed or (updates and set(updates) != {BASELINE_COLUMN}):
                     changed += 1
+            if state_ids:
+                # The F95 and LC state rows follow the thread flags written here.
+                _ = database.reconcile_source_state_in(state_ids, conn)
             conn.commit()
         if new_snapshot:
             update_setting(CATALOG_DETAILS_FILL_SETTING, snapshot_sha)
@@ -1810,85 +1773,8 @@ class ApiBase:
     def _refresh_f95_info_for_url(
         self, url: str, metadata: Mapping[str, object]
     ) -> dict[int, dict[str, object]]:
-        """Refresh the source fields and the F95 tags of each game with ``url``.
-
-        The page values become the F95 source's values and the games'
-        cover, rating and other source fields follow their sources
-        (`game-sources`), so a field the user set stays. The thread's tags
-        merge with the user's tag changes (``core.f95_tags``). Returns, for
-        each game where a field changed, the previous values of only the
-        changed fields. Only "Refresh F95 info" calls this.
-        """
-        normalized_url = normalize_thread_url(url)
-        if not normalized_url:
-            return {}
-        recorded_ids = self._record_f95_page_values(
-            normalized_url, metadata, enqueue=False
-        )
-        f95_tags = split_tags(self._normalize_tags_csv(metadata.get("tags"))) or []
-
-        import sqlite3
-
-        from core.database import get_connection
-
-        changes: dict[int, dict[str, object]] = {}
-        with closing(get_connection()) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            _ = cursor.execute(
-                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags FROM games WHERE f95_url = ?",
-                (normalized_url,),
-            )
-            for game in cast(list[sqlite3.Row], cursor.fetchall()):
-                game_id = cast(object, game["id"])
-                if not isinstance(game_id, int):
-                    continue
-                fields: dict[str, object] = {}
-                previous: dict[str, object] = {}
-                stored_tags = str(cast(object, game["tags"]) or "")
-                raw_baseline = cast(object, game["f95_tags"])
-                stored_baseline = None if raw_baseline is None else str(raw_baseline)
-                stored_kept = str(cast(object, game["user_f95_tags"]) or "")
-                tags, baseline, kept = merge_f95_tags(
-                    split_tags(stored_tags) or [],
-                    split_tags(stored_baseline),
-                    f95_tags,
-                    bool(cast(object, game["tags_user_edited"])),
-                    split_tags(stored_kept) or [],
-                    parse_source_tags(cast(object, game["source_tags"])),
-                )
-                new_tags = ", ".join(tags)
-                if new_tags != ", ".join(split_tags(stored_tags) or []):
-                    fields["tags"] = new_tags
-                    previous["tags"] = stored_tags
-                new_baseline = None if baseline is None else ", ".join(baseline)
-                if new_baseline != stored_baseline:
-                    fields["f95_tags"] = new_baseline
-                    previous["f95_tags"] = stored_baseline
-                new_kept = ", ".join(kept)
-                if new_kept != ", ".join(split_tags(stored_kept) or []):
-                    fields["user_f95_tags"] = new_kept
-                    previous["user_f95_tags"] = stored_kept
-
-                if fields:
-                    set_clause = ", ".join(f"{key} = ?" for key in fields)
-                    _ = cursor.execute(
-                        f"UPDATE games SET {set_clause} WHERE id = ?",
-                        (*fields.values(), game_id),
-                    )
-                    changes[game_id] = previous
-            if changes:
-                conn.commit()
-        # "Refresh F95 info" is the user's request for the source cover, so it
-        # replaces a cover that drifted from its source, as it always did.
-        refreshed = self._resolve_now_for_undo(
-            recorded_ids, force_fields=frozenset({"cover_image_path"})
-        )
-        for game_id, old_values in refreshed.items():
-            game_changes = changes.setdefault(game_id, {})
-            for key, value in old_values.items():
-                _ = game_changes.setdefault(key, value)
-        return changes
+        """See `F95PageStore.refresh_info()`."""
+        return self._f95_pages().refresh_info(url, metadata)
 
     def _update_thread_edit_metadata_for_url(
         self,
@@ -1896,144 +1782,10 @@ class ApiBase:
         metadata: Mapping[str, object],
         abandoned_ids: list[int] | None = None,
     ) -> list[int]:
-        """Store what an F95 thread page read found; return newly finished ids.
+        """See `core.sources.f95_checks.update_thread_edit_metadata()`."""
+        from core.sources.f95_checks import update_thread_edit_metadata
 
-        The ids of games that became newly abandoned are added to
-        `abandoned_ids` when the caller passes a list.
-        """
-        normalized_url = normalize_thread_url(url)
-        if not normalized_url:
-            return []
-
-        checked_at_value = str(
-            metadata.get("thread_main_post_checked_at") or ""
-        ).strip()
-        has_edit_metadata = bool(checked_at_value)
-        has_completion = "thread_completed" in metadata
-        thread_states = database.thread_states_from(metadata)
-        raw_screenshots = metadata.get("screenshots")
-        incoming_screenshots: list[str] = []
-        if isinstance(raw_screenshots, list):
-            for item in cast(list[object], raw_screenshots):
-                if isinstance(item, str) and item.strip():
-                    incoming_screenshots.append(item.strip())
-        has_screenshots = len(incoming_screenshots) > 0
-        from core.store_links import coerce_store_links
-
-        incoming_links = coerce_store_links(metadata.get("store_links"))
-        if not (
-            has_edit_metadata
-            or has_completion
-            or thread_states
-            or has_screenshots
-            or incoming_links
-        ):
-            return []
-
-        last_edit_raw = str(metadata.get("thread_main_post_last_edit_at") or "").strip()
-        last_edit_value: str | None = last_edit_raw or None
-
-        import json
-        import sqlite3
-
-        from core.database import get_connection, replace_game_links
-
-        newly_finished_ids: list[int] = []
-        link_game_ids: list[int] = []
-        updated_rows = 0
-        with closing(get_connection()) as conn:
-            conn.row_factory = sqlite3.Row
-            cursor = conn.cursor()
-            # Match the rows under the write lock: a URL edit that lands
-            # between the match and the writes would get the old thread's data.
-            _ = conn.execute("BEGIN IMMEDIATE")
-            _ = cursor.execute(
-                """SELECT id, f95_url, lc_url, lc_mode, thread_main_post_last_edit_at,
-                          thread_main_post_checked_at, thread_completed, screenshots,
-                          thread_onhold, thread_abandoned, thread_states_at, play_status,
-                          lc_thread_completed
-                   FROM games WHERE f95_url = ?""",
-                (normalized_url,),
-            )
-            games = cast(list[sqlite3.Row], cursor.fetchall())
-
-            for game in games:
-                game_id = cast(object, game["id"])
-                if not isinstance(game_id, int):
-                    continue
-
-                if incoming_links:
-                    link_game_ids.append(game_id)
-                current_last_edit = cast(object, game["thread_main_post_last_edit_at"])
-                current_checked_at = cast(object, game["thread_main_post_checked_at"])
-                fields: dict[str, object] = {}
-                if has_edit_metadata and (
-                    current_last_edit != last_edit_value
-                    or current_checked_at != checked_at_value
-                ):
-                    fields["thread_main_post_last_edit_at"] = last_edit_value
-                    fields["thread_main_post_checked_at"] = checked_at_value
-                if has_completion:
-                    completed = bool(metadata["thread_completed"])
-                    was_completed = bool(cast(object, game["thread_completed"]))
-                    if (
-                        was_completed
-                        and not completed
-                        and game["lc_url"]
-                        and lewdcorner.lc_active(
-                            {
-                                key: cast(object, game[key])
-                                for key in ("lc_url", "f95_url", "lc_mode")
-                            },
-                            lewdcorner.setting_enabled(
-                                database.get_setting("lc_enabled")
-                            ),
-                        )
-                    ):
-                        # Either active site can mark this game complete. Keep the
-                        # flag while the last LC read had the Completed prefix, or
-                        # while no LC read has said (NULL).
-                        completed = cast(object, game["lc_thread_completed"]) != 0
-                    if completed != was_completed:
-                        fields["thread_completed"] = int(completed)
-                        if completed:
-                            newly_finished_ids.append(game_id)
-                state_fields, newly_abandoned = database.thread_state_fields(
-                    {key: cast(object, game[key]) for key in game.keys()}, thread_states
-                )
-                fields.update(state_fields)
-                if newly_abandoned and abandoned_ids is not None:
-                    abandoned_ids.append(game_id)
-                if has_screenshots:
-                    try:
-                        stored_raw = cast(object, game["screenshots"])
-                        parsed_screenshots = cast(
-                            object, json.loads(str(stored_raw or "[]"))
-                        )
-                        if isinstance(parsed_screenshots, list):
-                            stored_values = cast(list[object], parsed_screenshots)
-                        else:
-                            stored_values = []
-                    except (ValueError, TypeError):
-                        stored_values = []
-                    if stored_values != incoming_screenshots:
-                        fields["screenshots"] = json.dumps(incoming_screenshots)
-                if not fields:
-                    continue
-
-                set_clause = ", ".join(f"{field} = ?" for field in fields)
-                _ = cursor.execute(
-                    f"UPDATE games SET {set_clause} WHERE id = ?",
-                    (*fields.values(), game_id),
-                )
-                updated_rows += 1
-
-            for game_id in link_game_ids:
-                replace_game_links(game_id, "f95_post", incoming_links, connection=conn)
-            if updated_rows or link_game_ids:
-                conn.commit()
-
-        return newly_finished_ids
+        return update_thread_edit_metadata(url, metadata, abandoned_ids)
 
     def open_in_browser(self, url: str) -> OpenPathResult:
         """Opens a URL in the user's default browser."""
@@ -2054,21 +1806,9 @@ class ApiBase:
     def _version_check_fields(
         self, game: Mapping[str, object], version: str
     ) -> dict[str, object]:
-        skipped = normalize_version(game.get("skipped_version"))
-        archived = is_archived(game)
-        return {
-            "current_version": str(game.get("version") or ""),
-            "latest_version": version,
-            "latest_site": str(game.get("latest_site") or ""),
-            # An Archived game never has an available update, like a skipped one.
-            "has_update": not archived
-            and bool(str(game.get("exe_path") or "").strip())
-            and self._has_update(
-                game.get("version"), version, game.get("skipped_version")
-            ),
-            "skipped": bool(skipped) and skipped == normalize_version(version),
-            "archived": archived,
-        }
+        from core.sources.f95_checks import version_check_fields
+
+        return version_check_fields(game, version)
 
     def check_all_updates(
         self,
@@ -2093,7 +1833,7 @@ class ApiBase:
         """
         from core.database import get_all_games, get_setting
         from core.sources import registry
-        from core.sources.base import UpdateCheckContext
+        from core.sources.base import CheckOptions, CheckServices
 
         wanted_ids: set[int] | None = None
         if game_ids is not None:
@@ -2129,7 +1869,9 @@ class ApiBase:
                     refresh_info=bool(refresh_info),
                 ),
             )
-            for checker in registry.version_checkers()
+            for checker in registry.version_checkers(
+                CheckServices(scraper=self.scraper, pages=self._f95_pages())
+            )
         ]
         selected_by_site = {
             checker.site: bucket for checker, bucket in selected_by_checker
@@ -2175,78 +1917,34 @@ class ApiBase:
             outcome = "failed"
             error = "Update check interrupted before completion"
             try:
-
-                def _set_current(title: str) -> None:
-                    with self._update_lock:
-                        self._update_current = title
-
-                def _append_result(entry: dict[str, object]) -> None:
-                    with self._update_lock:
-                        self._update_results.append(entry)
-
-                def _increment_checked() -> None:
-                    with self._update_lock:
-                        self._update_checked += 1
-
-                def _record_f95_result(
-                    entry: dict[str, object], next_title: str
-                ) -> None:
-                    with self._update_lock:
-                        self._update_results.append(entry)
-                        self._update_checked += 1
-                        self._update_current = next_title
-
-                def _check_f95_versions(
-                    urls: list[str],
-                    callback: Callable[[str, object], bool],
-                ) -> dict[str, object]:
-                    def _wrapped(url: str, result: object) -> bool:
-                        return callback(url, result)
-
-                    raw = self._coerce_string_key_dict(
-                        self.scraper.check_versions(urls, _wrapped)
-                    )
-                    return raw if raw is not None else {}
-
-                def _get_f95_metadata(url: str) -> dict[str, object] | None:
-                    return self._coerce_string_key_dict(
-                        self.scraper.get_thread_metadata(url)
-                    )
-
-                ctx = UpdateCheckContext(
+                sink = _UpdateCheckSink(self)
+                options = CheckOptions(
                     game_ids=game_ids,
-                    archived_games=archived_games,
                     lc_enabled=lc_enabled,
                     catalog_enabled=catalog_enabled,
                     refresh_info=bool(refresh_info),
                     automatic=bool(automatic),
-                    is_cancelled=self._update_cancelled_now,
-                    set_current=_set_current,
-                    append_result=_append_result,
-                    increment_checked=_increment_checked,
-                    record_f95_result=_record_f95_result,
-                    version_check_fields=self._version_check_fields,
-                    is_actionable_version=self._is_actionable_remote_version,
-                    check_f95_versions=_check_f95_versions,
-                    get_f95_thread_metadata=_get_f95_metadata,
-                    build_scraper_error=self._build_scraper_error_payload,
-                    record_f95_page_values=self._record_f95_page_values,
-                    update_thread_edit_metadata=self._update_thread_edit_metadata_for_url,
-                    store_f95_rating=self._store_f95_rating_for_url,
-                    refresh_f95_info=self._refresh_f95_info_for_url,
-                    fill_empty_f95_tags=self._fill_empty_f95_tags_for_url,
-                    coerce_dict=self._coerce_string_key_dict,
+                    archived_games=archived_games,
                 )
+                feed_cursor = ""
+                batch_error_payload: Mapping[str, object] = {}
+                earlier: dict[str, Mapping[int, object]] = {}
                 for checker, selected in selected_by_checker:
                     if self._update_cancelled_now():
                         return
-                    checker.run(selected, ctx)
+                    run = checker.run(
+                        selected,
+                        sink,
+                        replace(options, earlier_results=dict(earlier)),
+                    )
+                    earlier[checker.site] = run.game_results
+                    feed_cursor = run.feed_cursor or feed_cursor
+                    if run.batch_error:
+                        batch_error_payload = run.batch_error_payload
 
                 if self._update_cancelled_now():
                     return
-                feed_cursor = ctx.feed_cursor
-                batch_error = ctx.batch_error
-                batch_error_payload = ctx.batch_error_payload
+                batch_error = bool(batch_error_payload)
 
                 # A cancelled check keeps the old cursor, so the next check
                 # reads the same feed items again.

@@ -3,11 +3,12 @@
 
 from __future__ import annotations
 
+import sqlite3
 import threading
 import time
 import uuid
 from dataclasses import dataclass
-from typing import NamedTuple, TypedDict, cast, final
+from typing import NamedTuple, cast, final
 from collections.abc import Callable, Mapping
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
@@ -23,6 +24,10 @@ from core.downloads.queue import (
     QueueJob,
 )
 from core.downloads.transfer import DownloadError
+from core.sources.base import BuildSite, DownloadOption
+from core.sources.identity import game_identities
+from core.sources.legacy_state import THREAD_COLUMNS
+from core.sources.registry import build_providers, build_site
 
 
 # A build identity: what a saved download stores instead of its link.
@@ -30,7 +35,7 @@ from core.downloads.transfer import DownloadError
 # `mirror` is the mirror's own label and `copy` counts earlier mirrors with the
 # same identity in one thread read, so two Pixeldrain links in one row differ.
 class _LinkKey(NamedTuple):
-    site: lewdcorner.Site
+    site: BuildSite
     label: str
     section: str
     platform: str
@@ -60,14 +65,40 @@ class _Link:
     version_fallback: bool = False
 
     @property
-    def site(self) -> lewdcorner.Site:
+    def site(self) -> BuildSite:
         return self.key.site
 
 
-class DownloadSite(TypedDict):
-    site: lewdcorner.Site
-    version: str
-    older: bool
+DownloadSite = DownloadOption
+
+
+def _site_version(
+    game: Mapping[str, object],
+    site: BuildSite,
+    rows: Mapping[str, Mapping[str, object]],
+) -> str:
+    """The site's latest version from its state row, else its legacy column.
+
+    A row of another thread than the game's current one (left from an older
+    thread until the next reconcile or prune) is not read.
+    """
+    row = rows.get(site)
+    current = next(
+        (ref.external_id for ref in game_identities(game) if ref.site == site), ""
+    )
+    if row is not None and current and str(row.get("external_id") or "") == current:
+        return str(row.get("latest_version") or "")
+    return str(game.get(f"{site}_latest_version") or "")
+
+
+def _state_rows(game: Mapping[str, object]) -> dict[str, dict[str, object]]:
+    raw_id = game.get("id")
+    if not isinstance(raw_id, int) or isinstance(raw_id, bool):
+        return {}
+    try:
+        return database.get_game_source_states([raw_id]).get(raw_id, {})
+    except sqlite3.Error:
+        return {}
 
 
 def download_sites(
@@ -76,18 +107,35 @@ def download_sites(
     lc_enabled: bool,
     lc_plus: bool,
     catalog_tier: str = "",
+    states: Mapping[str, Mapping[str, object]] | None = None,
 ) -> list[DownloadSite]:
-    sites: list[lewdcorner.Site] = []
-    if game.get("f95_url"):
-        sites.append("f95")
-    if lewdcorner.lc_active(game, lc_enabled) and (
-        lc_plus or catalog_tier.casefold() != "premium"
-    ):
-        sites.append("lc")
+    """The build picker's sites: each provider with `Capability.BUILDS` that offers one.
+
+    The version comes from the site's state row (`states`, read for the game
+    when not given); the one the latest site does not name is "older".
+    """
+    rows = _state_rows(game) if states is None else states
     latest = game.get("latest_site")
     options: list[DownloadSite] = []
-    for site in sites:
-        version = str(game.get(f"{site}_latest_version") or "")
+    for provider in build_providers():
+        make = cast(
+            Callable[..., DownloadOption | None] | None,
+            getattr(provider, "download_option", None),
+        )
+        option = (
+            make(
+                game,
+                lc_enabled=lc_enabled,
+                lc_plus=lc_plus,
+                catalog_tier=catalog_tier,
+            )
+            if make is not None
+            else None
+        )
+        if option is None:
+            continue
+        site = option["site"]
+        version = _site_version(game, site, rows)
         # An unknown version is not "older"; only a known version can lose.
         options.append(
             {
@@ -101,10 +149,15 @@ def download_sites(
 
 def default_download_site(
     game: Mapping[str, object], sites: list[DownloadSite]
-) -> lewdcorner.Site | None:
+) -> BuildSite | None:
     if game.get("latest_site") == "lc" and any(item["site"] == "lc" for item in sites):
         return "lc"
     return sites[0]["site"] if sites else None
+
+
+def _thread_site(site: BuildSite) -> lewdcorner.Site:
+    """The thread reader of a build site (F95 and LC have the only build readers)."""
+    return "lc" if site == "lc" else "f95"
 
 
 def _in_app(host: str, url: str) -> bool:
@@ -174,10 +227,11 @@ class UpdateDownloads:
         sites = download_sites(
             game, lc_enabled=lc_enabled, lc_plus=lc_plus, catalog_tier=tier
         )
-        selected: lewdcorner.Site | None
+        selected: BuildSite | None
         if site:
+            wanted = build_site(site)
             selected = next(
-                (item["site"] for item in sites if item["site"] == site), None
+                (item["site"] for item in sites if item["site"] == wanted), None
             )
         else:
             selected = default_download_site(game, sites)
@@ -191,7 +245,7 @@ class UpdateDownloads:
                 else "This game has no available thread for downloads"
             )
             return {"success": False, "error": error, "sites": sites}
-        thread_url = str(game.get(f"{selected}_url") or "")
+        thread_url = str(game.get(THREAD_COLUMNS.get(selected, "")) or "")
         with self.lock:
             generation = self.generations.get(game_id, 0)
             fetch = self.fetches.get(game_id, 0) + 1
@@ -200,7 +254,7 @@ class UpdateDownloads:
                 self.picker_fetches[game_id] = fetch
         result = (
             scraper.fetch_thread_download_links(thread_url, site="lc")
-            if selected == "lc"
+            if _thread_site(selected) == "lc"
             else scraper.fetch_thread_download_links(thread_url)
         )
         if not result.get("success"):
@@ -459,7 +513,8 @@ class UpdateDownloads:
 
     def _find_saved_mirror(self, job: QueueJob, *, refresh: bool = False) -> _Link:
         source = job.source
-        site: lewdcorner.Site = "lc" if source.get("site") == "lc" else "f95"
+        # A job saved by any wLib names "f95" or "lc"; anything else is F95.
+        site: BuildSite = build_site(source.get("site")) or "f95"
         fields: dict[str, str] = {
             "site": site,
             **{

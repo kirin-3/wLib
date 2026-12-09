@@ -603,3 +603,45 @@ def test_sources_for_games_covers_all_spec_scenarios(fixture_catalog):
     assert [(r.site, r.external_id, r.origin) for r in detailed.ignored] == [
         ("dlsite", "RJ01000000", "group")
     ]
+
+
+class _VersionOnlyProvider:
+    """A provider that declares `version` but offers no checker."""
+
+    id = "test-site"
+    display_name = "Test site"
+    order = 9
+    capabilities = frozenset({Capability.IDENTIFY, Capability.VERSION})
+
+    def identify(self, url):
+        _ = url
+        return None
+
+    def url_for_id(self, external_id):
+        return external_id
+
+    def catalog_values(self, refs):
+        _ = refs
+        return {}
+
+
+def test_version_checkers_come_from_provider_capabilities():
+    from core.api import Api
+    from core.sources.base import CheckServices
+    from core.sources.registry import PROVIDERS, version_checkers
+
+    api = Api()
+    services = CheckServices(
+        scraper=api.scraper,
+        pages=api._f95_pages(),  # pyright: ignore[reportPrivateUsage]
+    )
+    # F95, LC and Ryuugames declare `version`; DLsite and VNDB do not.
+    assert [checker.site for checker in version_checkers(services)] == [
+        "lc",
+        "f95",
+        "ryuugames",
+    ]
+    # A provider with the capability but no checker is skipped without an error.
+    providers = (*PROVIDERS, _VersionOnlyProvider())
+    sites = [checker.site for checker in version_checkers(services, providers)]
+    assert sites == ["lc", "f95", "ryuugames"]

@@ -1,0 +1,312 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Per-source version and dev status, and the legacy `games` columns.
+
+Every provider identity of a game has a device-local `game_source_state` row
+with its latest version, the time of it, its dev status and the time of the
+status. Older wLib reads and edits only the legacy columns of `games`
+(`f95_latest_version`, `lc_latest_version`, `latest_version`, `latest_site`,
+`thread_completed`, `thread_onhold`, `thread_abandoned`,
+`lc_thread_completed`, ...), and backups and sync carry only those, so:
+
+- every write here sets the rows and the legacy columns in one transaction
+  (`record_version()`, `record_status()`, `resolve_latest()`);
+- the F95 and LC thread writer `database.store_thread_update()` keeps its
+  detailed rules for the legacy columns and then makes the rows follow them;
+- for F95 and LC the legacy columns win: `reconcile_legacy_state()` sets the
+  rows from them after a start, a sync merge or a backup import, and never
+  writes the columns.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+from collections.abc import Collection, Mapping
+from typing import cast
+
+from core import lewdcorner
+from core.sources.base import BUILTIN_PROVIDER_IDS, DevStatus
+from core.sources.identity import game_identities
+from core.sources.legacy_state import (
+    THREAD_COLUMNS,
+    StateRow,
+    coerce_dev_status,
+    legacy_site_state,
+    read_games,
+    reconcile_legacy_state,
+    status_from_flags,
+)
+from core.sources.legacy_state import (
+    text as _text,
+    thread_id as _thread_id,
+)
+
+__all__ = [
+    "THREAD_COLUMNS",
+    "legacy_from_rows",
+    "legacy_matches_rows",
+    "legacy_site_state",
+    "reconcile_legacy_state",
+    "record_status",
+    "record_version",
+    "resolve_latest",
+]
+
+
+def _same(stored: object, wanted: object, *, write: bool = False) -> bool:
+    """Whether a stored column already holds `wanted`.
+
+    NULL counts as ''. It counts as 0 too, except for a write: there an
+    unknown thread state (NULL) becomes a known 0.
+    """
+    if stored == wanted:
+        return True
+    if stored is None and wanted == "":
+        return True
+    return not write and stored is None and wanted == 0
+
+
+def _lc_enabled(connection: sqlite3.Connection) -> bool:
+    row = cast(
+        tuple[object] | None,
+        connection.execute(
+            "SELECT value FROM settings WHERE key = 'lc_enabled'"
+        ).fetchone(),
+    )
+    return row is not None and lewdcorner.setting_enabled(row[0])
+
+
+def _pick_ryuugames(
+    game: Mapping[str, object], rows: Mapping[str, StateRow]
+) -> tuple[str, str] | None:
+    ryuu = next((ref for ref in game_identities(game) if ref.site == "ryuugames"), None)
+    row = rows.get("ryuugames")
+    if ryuu is None or row is None or _text(row.get("external_id")) != ryuu.external_id:
+        return None
+    version = _text(row.get("latest_version"))
+    return (version, "ryuugames") if version.strip() else None
+
+
+def legacy_from_rows(
+    game: Mapping[str, object],
+    rows: Mapping[str, StateRow],
+    *,
+    lc_enabled: bool,
+) -> dict[str, object]:
+    """The legacy columns that the game's state rows decide.
+
+    Uses the rules of wLib 1.1.0: the newest of the F95 and the active LC
+    version with the tie (`both`) and posted-last rules of `pick_latest()`;
+    Ryuugames only for a game without an F95 thread and an active LC thread;
+    the F95 status decides the thread flags of a game with an F95 thread,
+    else the LC status. It is the inverse of `legacy_site_state()`: rows the
+    reconcile built from the columns give the same columns back. A column
+    the rows cannot decide is left out: the versions of a site with no row
+    for its thread (the stored ones count), the thread flags when they
+    already give the deciding row's status (several flags can be set at
+    once), an unknown On Hold or Abandoned state, the LC Completed flag of an
+    LC-only game, the winner of a game no row has a version for.
+    """
+    result: dict[str, object] = {}
+    f95_id, lc_id = _thread_id(game, "f95"), _thread_id(game, "lc")
+
+    def own_row(site: str, external_id: str) -> StateRow | None:
+        row = rows.get(site)
+        if not external_id or row is None:
+            return None
+        return row if _text(row.get("external_id")) == external_id else None
+
+    f95_row, lc_row = own_row("f95", f95_id), own_row("lc", lc_id)
+    versions: dict[str, tuple[str, str]] = {}
+    for site, external_id, row in (("f95", f95_id, f95_row), ("lc", lc_id, lc_row)):
+        if not external_id:
+            continue
+        if row is None:
+            # No row for this thread yet: the stored columns stay.
+            versions[site] = (
+                _text(game.get(f"{site}_latest_version")),
+                _text(game.get(f"{site}_latest_at")),
+            )
+            continue
+        versions[site] = (_text(row.get("latest_version")), _text(row.get("latest_at")))
+        result[f"{site}_latest_version"], result[f"{site}_latest_at"] = versions[site]
+
+    lc_on = bool(lc_id) and lewdcorner.lc_active(game, lc_enabled)
+    if f95_id or lc_on:
+        latest, site = lewdcorner.pick_latest(
+            versions.get("f95") if f95_id else None,
+            versions.get("lc") if lc_on else None,
+        )
+        # A game with no winner yet keeps a version an older wLib stored.
+        if site or _text(game.get("latest_site")):
+            result["latest_version"], result["latest_site"] = latest, site
+    elif (ryuu := _pick_ryuugames(game, rows)) is not None:
+        result["latest_version"], result["latest_site"] = ryuu
+
+    deciding = f95_row if f95_id else lc_row
+    if deciding is not None:
+        status = coerce_dev_status(deciding.get("dev_status"))
+        if status != status_from_flags(game):
+            result["thread_completed"] = 1 if status == "completed" else 0
+            if status in ("onhold", "abandoned"):
+                result["thread_onhold"] = 1 if status == "onhold" else 0
+                result["thread_abandoned"] = 1 if status == "abandoned" else 0
+    if (
+        f95_id
+        and lc_row is not None
+        and coerce_dev_status(lc_row.get("dev_status")) == "completed"
+    ):
+        result["lc_thread_completed"] = 1
+    site_value = result.get("latest_site")
+    if site_value not in (None, "", "both") and site_value not in BUILTIN_PROVIDER_IDS:
+        raise ValueError(f"latest site {site_value!r} is unknown to older wLib")
+    return result
+
+
+def _game_and_rows(
+    game_id: int, connection: sqlite3.Connection
+) -> tuple[dict[str, object], dict[str, dict[str, object]]] | None:
+    from core import database
+
+    games = read_games(connection, [game_id])
+    if not games:
+        return None
+    game = games[0]
+    links = cast(
+        list[tuple[str, str, str]],
+        connection.execute(
+            "SELECT source, external_id, url FROM game_links WHERE game_id = ? ORDER BY id",
+            (game_id,),
+        ).fetchall(),
+    )
+    game["links"] = [
+        {"source": source, "id": external_id, "url": url}
+        for source, external_id, url in links
+    ]
+    rows = database.get_game_source_states([game_id], connection=connection).get(
+        game_id, {}
+    )
+    return game, rows
+
+
+# The legacy columns a version or a dev status of one site decides.
+_WINNER_COLUMNS = frozenset({"latest_version", "latest_site"})
+_STATUS_COLUMNS = frozenset(
+    {"thread_completed", "thread_onhold", "thread_abandoned", "lc_thread_completed"}
+)
+
+
+def _version_columns(site: str) -> frozenset[str]:
+    if site in THREAD_COLUMNS:
+        return _WINNER_COLUMNS | {f"{site}_latest_version", f"{site}_latest_at"}
+    return _WINNER_COLUMNS
+
+
+def resolve_latest(
+    game_id: int,
+    *,
+    connection: sqlite3.Connection,
+    columns: Collection[str] | None = None,
+) -> dict[str, object]:
+    """Write the legacy columns the game's state rows decide; return the changes.
+
+    With `columns`, only those columns are written: a new version never
+    touches the thread flags, and a new status never touches the versions.
+    Runs in the caller's transaction, so the rows and the columns change
+    together. The sync triggers on `games` see the change like any edit.
+    """
+    loaded = _game_and_rows(game_id, connection)
+    if loaded is None:
+        return {}
+    game, rows = loaded
+    wanted = legacy_from_rows(game, rows, lc_enabled=_lc_enabled(connection))
+    changes = {
+        column: value
+        for column, value in wanted.items()
+        if (columns is None or column in columns)
+        and not _same(game.get(column), value, write=True)
+    }
+    if changes:
+        assignments = ", ".join(f"{column} = ?" for column in changes)
+        _ = connection.execute(
+            f"UPDATE games SET {assignments} WHERE id = ?", (*changes.values(), game_id)
+        )
+    return changes
+
+
+def _write_row(
+    game_id: int,
+    site: str,
+    external_id: str,
+    connection: sqlite3.Connection,
+    **values: str,
+) -> None:
+    from core import database
+
+    if not external_id:
+        raise ValueError("a state row needs an external id")
+    database.upsert_game_source_state(
+        game_id,
+        site,
+        external_id,
+        "own",
+        latest_version=values.get("latest_version"),
+        latest_at=values.get("latest_at"),
+        dev_status=values.get("dev_status"),
+        status_at=values.get("status_at"),
+        connection=connection,
+    )
+
+
+def record_version(
+    game_id: int,
+    site: str,
+    external_id: str,
+    version: str,
+    *,
+    at: str,
+    connection: sqlite3.Connection,
+) -> dict[str, object]:
+    """Store one identity's latest version and write the legacy columns with it."""
+    _write_row(
+        game_id, site, external_id, connection, latest_version=version, latest_at=at
+    )
+    return resolve_latest(
+        game_id, connection=connection, columns=_version_columns(site)
+    )
+
+
+def record_status(
+    game_id: int,
+    site: str,
+    external_id: str,
+    status: DevStatus,
+    *,
+    at: str,
+    connection: sqlite3.Connection,
+) -> dict[str, object]:
+    """Store one identity's dev status and write the legacy columns with it."""
+    _write_row(
+        game_id,
+        site,
+        external_id,
+        connection,
+        dev_status=coerce_dev_status(status),
+        status_at=at,
+    )
+    return resolve_latest(game_id, connection=connection, columns=_STATUS_COLUMNS)
+
+
+def legacy_matches_rows(
+    game_id: int, *, connection: sqlite3.Connection
+) -> dict[str, tuple[object, object]]:
+    """The legacy columns that differ from what the rows decide (column: (stored, wanted))."""
+    loaded = _game_and_rows(game_id, connection)
+    if loaded is None:
+        return {}
+    game, rows = loaded
+    wanted = legacy_from_rows(game, rows, lc_enabled=_lc_enabled(connection))
+    return {
+        column: (game.get(column), value)
+        for column, value in wanted.items()
+        if not _same(game.get(column), value)
+    }

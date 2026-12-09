@@ -1,0 +1,519 @@
+{
+  "app": {
+    "name": "wLib",
+    "version": ""
+  },
+  "exported_at": "2026-12-08T20:01:40.238077",
+  "format": "wlib.library_migration",
+  "format_version": 1,
+  "games": [
+    {
+      "executable_paths": {
+        "exe_path": "/games/archived/game.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Eight",
+        "engine": "",
+        "f95_url": "https://f95zone.to/threads/compat-archived.100005/",
+        "latest_version": "1.0",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat Archived",
+        "version": "1.0"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Archived",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/both/game.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Three",
+        "engine": "",
+        "f95_url": "https://f95zone.to/threads/compat-both.100002/",
+        "latest_version": "1.0",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 1,
+        "title": "Compat Both Tie",
+        "version": "0.9"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/dlsite/game.exe"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Five",
+        "engine": "",
+        "f95_url": "https://f95zone.to/threads/compat-dlsite.100003/",
+        "latest_version": "2.1",
+        "links": [
+          {
+            "id": "RJ01000001",
+            "source": "dlsite",
+            "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"
+          },
+          {
+            "id": "compatdev",
+            "source": "patreon",
+            "url": "https://www.patreon.com/compatdev"
+          }
+        ],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat DLsite And F95",
+        "version": "2.0"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/f95only/game.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev One",
+        "engine": "Ren'Py",
+        "f95_url": "https://f95zone.to/threads/compat-f95-only.100001/",
+        "latest_version": "0.2",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat F95 Only",
+        "version": "0.1"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/lconly/game.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Two",
+        "engine": "",
+        "f95_url": "",
+        "latest_version": "1.1",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat LC Only",
+        "version": "1.0"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/local/start.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "",
+        "engine": "",
+        "f95_url": "",
+        "latest_version": "",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat Local Only",
+        "version": ""
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/ryuu/game.exe"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Four",
+        "engine": "",
+        "f95_url": "",
+        "latest_version": "1.2",
+        "links": [
+          {
+            "id": "4242",
+            "source": "ryuugames",
+            "url": "https://www.ryuugames.com/?p=4242"
+          }
+        ],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat Ryuugames Only",
+        "version": "1.0"
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": "/games/userstate/game.sh"
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Nine",
+        "engine": "",
+        "f95_url": "https://f95zone.to/threads/compat-user-state.100006/",
+        "latest_version": "0.6",
+        "links": [],
+        "screenshots": [],
+        "tags": "3dcg, male protagonist",
+        "thread_completed": 0,
+        "title": "Compat User State",
+        "version": "0.5"
+      },
+      "user_state": {
+        "collections": [
+          "Compat Favorites"
+        ],
+        "date_added": "2026-01-01T08:00:00+00:00",
+        "finished_version": "0.4",
+        "is_favorite": 1,
+        "last_played": "2026-01-05T10:00:00+00:00",
+        "last_played_version": "0.5",
+        "note_links": [
+          {
+            "label": "Guide",
+            "url": "https://example.com/guide"
+          }
+        ],
+        "play_sessions": [],
+        "play_status": "Playing",
+        "playtime_seconds": 3600,
+        "progress": "Chapter 3",
+        "rating": "4.5/5 (12 reviews)",
+        "rating_fappability": 5.0,
+        "rating_gameplay": 2.5,
+        "rating_graphics": 4.0,
+        "rating_story": 3.5,
+        "skipped_version": "0.6"
+      }
+    },
+    {
+      "executable_paths": {
+        "exe_path": ""
+      },
+      "launch_config": {
+        "auto_inject_ce": 0,
+        "command_line_args": "",
+        "companion_tools": {},
+        "custom_prefix": "",
+        "launch_mode": "auto",
+        "proton_version": "",
+        "run_japanese_locale": 0,
+        "run_wayland": 0,
+        "sandbox_enabled": 0,
+        "save_path_override": ""
+      },
+      "launch_targets": [],
+      "metadata": {
+        "cover_image_path": "",
+        "developer": "Dev Seven",
+        "engine": "",
+        "f95_url": "https://f95zone.to/threads/compat-wishlist.100004/",
+        "latest_version": "0.3",
+        "links": [],
+        "screenshots": [],
+        "tags": "",
+        "thread_completed": 0,
+        "title": "Compat Wishlist",
+        "version": ""
+      },
+      "user_state": {
+        "collections": [],
+        "date_added": "2026-01-01T00:00:00+00:00",
+        "finished_version": "",
+        "is_favorite": 0,
+        "last_played": null,
+        "last_played_version": "",
+        "note_links": [],
+        "play_sessions": [],
+        "play_status": "Not Started",
+        "playtime_seconds": 0,
+        "progress": "",
+        "rating": "",
+        "rating_fappability": 0.0,
+        "rating_gameplay": 0.0,
+        "rating_graphics": 0.0,
+        "rating_story": 0.0,
+        "skipped_version": ""
+      }
+    }
+  ],
+  "selected_sections": [
+    "executable_paths",
+    "launch_config",
+    "launch_targets",
+    "settings_general",
+    "settings_paths",
+    "user_state"
+  ],
+  "settings": {
+    "general": {
+      "auto_update_check": "weekly",
+      "collections": "[\"Compat Favorites\"]",
+      "custom_play_statuses": "",
+      "enable_logging": "false",
+      "library_filter_presets": "",
+      "sandbox_new_games": "false",
+      "save_backup_keep": "",
+      "tag_colors": "",
+      "update_notifications": "on"
+    },
+    "paths": {
+      "companion_tools": [],
+      "download_detection_enabled": "true",
+      "downloads_folder": "/tmp/wlib-compat-fixtures-jybnih1b/seed-v0.4.4-h4izvjny/home/Downloads",
+      "library_folder": "",
+      "library_folder_pattern": "{creator}/{title}/{version}",
+      "library_folders": [],
+      "proton_path": "",
+      "rpgmaker_linux_runner_path": "",
+      "sandboxie_custom_path": "",
+      "urm_rpa_path": "",
+      "wine_prefix_path": ""
+    }
+  }
+}

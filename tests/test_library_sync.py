@@ -2412,3 +2412,125 @@ def test_source_choices_survive_sync_merge_and_exclude_state(tmp_path, monkeypat
     pushed = json.loads(location.data)
     assert pushed["games"][0]["metadata"]["primary_source"] == "lc"
     assert pushed["games"][0]["metadata"]["ignored_sources"] == ["vndb:v100"]
+
+
+_RJ01 = "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"
+
+
+def _sync_game(uid: str, title: str, f95: str = "", links: tuple[str, ...] = ()):
+    return {
+        "uid": uid,
+        "metadata": {
+            "title": title,
+            "f95_url": f95,
+            "links": [{"url": url} for url in links],
+        },
+        "user_state": {},
+    }
+
+
+def _sync_payload(games):
+    from core.library_backup import build_sync_backup
+
+    payload = build_sync_backup("2030-01-01T00:00:00Z", "peer")
+    payload["games"] = games
+    return payload
+
+
+def test_sync_identity_settles_an_identity_conflict():
+    from core.library_backup import apply_library_backup
+
+    game_a = database.add_game("A", "", "https://f95zone.to/threads/a.100/")
+    game_b = database.add_game("B", "")
+    assert game_a is not None and game_b is not None
+    database.replace_game_links(game_b, "page", [{"url": _RJ01}])
+    uid_a = str(database.get_game(game_a)["sync_uid"])
+    remote = _sync_game(
+        uid_a, "A from peer", "https://f95zone.to/threads/a.100/", (_RJ01,)
+    )
+    result = apply_library_backup(
+        _sync_payload([remote]), {"sections": ["metadata"]}, sync=True
+    )
+    assert (result["updated"], result["created"], result["ambiguous"]) == (1, 0, 0)
+    assert database.get_game(game_a)["title"] == "A from peer"
+    assert database.get_game(game_b)["title"] == "B"
+
+
+def test_sync_identity_conflict_without_uid_is_left_unmerged():
+    from core.library_backup import apply_library_backup
+
+    database.add_game("A", "", "https://f95zone.to/threads/a.100/")
+    game_b = database.add_game("B", "")
+    assert game_b is not None
+    database.replace_game_links(game_b, "page", [{"url": _RJ01}])
+    remote = _sync_game(
+        "f" * 32, "Remote", "https://f95zone.to/threads/a.100/", (_RJ01,)
+    )
+    result = apply_library_backup(
+        _sync_payload([remote]), {"sections": ["metadata"]}, sync=True
+    )
+    assert result["ambiguous"] == 1
+    assert (result["updated"], result["created"]) == (0, 0)
+    assert {game["title"] for game in database.get_all_games()} == {"A", "B"}
+
+
+def test_two_synced_games_on_one_row_stay_two_games():
+    from core.library_backup import apply_library_backup
+
+    game_a = database.add_game("A", "", "https://f95zone.to/threads/a.100/")
+    assert game_a is not None
+    database.replace_game_links(game_a, "page", [{"url": _RJ01}])
+    first = _sync_game("1" * 32, "Only thread", "https://f95zone.to/threads/a.100/")
+    second = _sync_game("2" * 32, "Only DLsite", "", (_RJ01,))
+    result = apply_library_backup(
+        _sync_payload([first, second]), {"sections": ["metadata"]}, sync=True
+    )
+    assert (result["updated"], result["created"]) == (1, 1)
+    titles = {game["title"] for game in database.get_all_games()}
+    assert titles == {"Only thread", "Only DLsite"}
+
+
+def test_merge_once_keeps_two_synced_games_with_one_store_link():
+    from core.library_backup import _build_import_plan, apply_library_backup
+
+    game_a = database.add_game("Game", "")
+    assert game_a is not None
+    database.replace_game_links(game_a, "page", [{"url": _RJ01}])
+    first = _sync_game("1" * 32, "Game", "", (_RJ01,))
+    second = _sync_game("2" * 32, "Game Deluxe", "", (_RJ01,))
+    payload = _sync_payload([first, second])
+    # Neither UID is A's, so both claim A by the store link; the duplicate
+    # claim step keeps one and adds the other (one library can hold two games
+    # with one DLsite code).
+    plan = _build_import_plan(payload, sync=True)
+    assert sorted(str(item["status"]) for item in plan) == ["matched", "new"]
+    # A merge-once sync merge (no mirror).
+    result = apply_library_backup(payload, {"sections": ["metadata"]}, sync=True)
+    assert (result["updated"], result["created"]) == (1, 1)
+    games = database.get_all_games()
+    assert sorted((game["title"], game["sync_uid"]) for game in games) == [
+        ("Game", "1" * 32),
+        ("Game Deluxe", "2" * 32),
+    ]
+
+
+def test_sync_threads_decide_when_two_synced_games_share_a_store_link():
+    from core.library_backup import apply_library_backup
+
+    database.update_setting("lc_enabled", "true")
+    game_a = database.add_game("Local A", "")
+    assert game_a is not None
+    database.update_game(game_a, {"lc_url": "https://lewdcorner.com/threads/5/"})
+    database.replace_game_links(game_a, "page", [{"url": _RJ01}])
+    with_thread = _sync_game("1" * 32, "With LC thread", "", (_RJ01,))
+    with_thread["metadata"]["lc_url"] = "https://lewdcorner.com/threads/5/"
+    only_link = _sync_game("2" * 32, "Only DLsite", "", (_RJ01,))
+    result = apply_library_backup(
+        _sync_payload([with_thread, only_link]), {"sections": ["metadata"]}, sync=True
+    )
+    assert (result["updated"], result["created"]) == (1, 1)
+    games = database.get_all_games()
+    assert sorted((game["title"], game["sync_uid"]) for game in games) == [
+        ("Only DLsite", "2" * 32),
+        ("With LC thread", "1" * 32),
+    ]

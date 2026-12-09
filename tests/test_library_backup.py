@@ -4687,3 +4687,154 @@ def test_source_choices_backup_round_trip_defaults_and_excludes_state():
     by_title = {game["title"]: game for game in get_all_games()}
     assert by_title["Old Format Game"]["primary_source"] == ""
     assert by_title["Old Format Game"]["ignored_sources"] == []
+
+
+DLSITE_RJ01 = "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"
+
+
+def _local(title: str, f95: str = "", links: tuple[str, ...] = ()) -> int:
+    from core.database import replace_game_links
+
+    game_id = add_game(title, "", f95_url=f95)
+    assert game_id is not None
+    if links:
+        replace_game_links(game_id, "page", [{"url": url} for url in links])
+    return game_id
+
+
+def _imported(title: str, f95: str = "", links: tuple[str, ...] = ()) -> dict:
+    return {
+        "metadata": {
+            "title": title,
+            "f95_url": f95,
+            "links": [{"url": url} for url in links],
+        }
+    }
+
+
+def test_equal_identities_f95_match_with_no_other_identity_elsewhere():
+    from core.library_backup import _match_imported_game
+
+    game_a = _local("A", "https://f95zone.to/threads/a.100/")
+    result = _match_imported_game(
+        _imported("A", "https://f95zone.to/threads/a.100/", (DLSITE_RJ01,)),
+        get_all_games(),
+    )
+    assert (result["status"], result["local_id"], result["match_type"]) == (
+        "matched",
+        game_a,
+        "f95_url",
+    )
+
+
+@pytest.mark.parametrize("local_f95", ["", "https://f95zone.to/threads/a.100/"])
+def test_equal_identities_store_link_matches_before_title(local_f95):
+    from core.library_backup import _match_imported_game
+
+    game_b = _local("Local title", local_f95, (DLSITE_RJ01,))
+    _local("Imported title")
+    imported_f95 = local_f95 or ""
+    result = _match_imported_game(
+        _imported("Imported title", imported_f95, (DLSITE_RJ01,)), get_all_games()
+    )
+    assert result["status"] == "matched"
+    assert result["local_id"] == game_b
+    assert result["match_type"] == ("f95_url" if local_f95 else "link:dlsite")
+
+
+def test_equal_identities_store_link_on_game_with_another_f95_thread():
+    from core.library_backup import _match_imported_game
+
+    _local("Other", "https://f95zone.to/threads/other.200/", (DLSITE_RJ01,))
+    result = _match_imported_game(
+        _imported("New", "https://f95zone.to/threads/new.100/", (DLSITE_RJ01,)),
+        get_all_games(),
+    )
+    assert result["status"] == "new"
+
+
+def test_equal_identities_pointing_at_different_games_are_ambiguous(tmp_path):
+    from core.library_backup import _match_imported_game
+
+    game_a = _local("A", "https://f95zone.to/threads/a.100/")
+    game_b = _local("B", "", (DLSITE_RJ01,))
+    imported = _imported("A", "https://f95zone.to/threads/a.100/", (DLSITE_RJ01,))
+    result = _match_imported_game(imported, get_all_games())
+    assert result["status"] == "ambiguous"
+    assert result["candidate_ids"] == sorted([game_a, game_b])
+    # The import preview and the result report it; nothing merges.
+    payload = base_backup([imported])
+    path = tmp_path / "ambiguous.json"
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    preview = Api().inspect_library_backup(str(path))
+    assert preview["counts"]["ambiguous_games"] == 1
+    applied = apply_library_backup(payload, {"sections": [SECTION_METADATA]})
+    assert (applied["ambiguous"], applied["updated"], applied["created"]) == (1, 0, 0)
+    assert {game["title"] for game in get_all_games()} == {"A", "B"}
+
+
+def test_equal_identities_title_fallback_only_without_identity_match():
+    from core.library_backup import _match_imported_game
+
+    _local("Lonely", "https://f95zone.to/threads/lonely.300/")
+    by_title = add_game("Same", "", developer="Dev")
+    imported = _imported("Same")
+    imported["metadata"]["developer"] = "Dev"
+    imported["metadata"]["links"] = [{"url": "https://vndb.org/v9"}]
+    result = _match_imported_game(imported, get_all_games())
+    assert (result["status"], result["local_id"]) == ("matched", by_title)
+    assert result["match_type"] == "title_developer"
+
+
+def _two_games_on_one_store_link(with_uids: bool) -> tuple[int, list[dict]]:
+    """Local game A with DLsite RJ01, and two imported games with that code."""
+    game_a = _local("Game", "", (DLSITE_RJ01,))
+    first = _imported("Game", "", (DLSITE_RJ01,))
+    second = _imported("Game Deluxe", "", (DLSITE_RJ01,))
+    if with_uids:
+        first["uid"] = "1" * 32
+        second["uid"] = "2" * 32
+    return game_a, [first, second]
+
+
+@pytest.mark.parametrize("with_uids", [False, True])
+def test_two_imported_games_with_one_store_link_stay_two_games(with_uids: bool):
+    from core.library_backup import _build_import_plan, _match_imported_game
+
+    game_a, games = _two_games_on_one_store_link(with_uids)
+    # Each game alone matches A by the store link ...
+    for game in games:
+        alone = _match_imported_game(game, get_all_games())
+        assert (alone["status"], alone["local_id"]) == ("matched", game_a)
+    # ... so the duplicate-claim step decides: one keeps A, the other is new
+    # (a library can hold two games with one DLsite code), as in wLib 1.1.0.
+    plan = _build_import_plan(base_backup(games), sync=False)
+    assert sorted(str(item["status"]) for item in plan) == ["matched", "new"]
+    result = apply_library_backup(base_backup(games), {"sections": [SECTION_METADATA]})
+    assert (result["updated"], result["created"]) == (1, 1)
+    assert sorted(game["title"] for game in get_all_games()) == [
+        "Game",
+        "Game Deluxe",
+    ]
+
+
+def test_store_link_claim_loses_a_row_a_thread_keeps_without_uids():
+    from core.library_backup import _build_import_plan
+
+    game_a = _local("Local A", "", (DLSITE_RJ01,))
+    update_game(game_a, {"lc_url": "https://lewdcorner.com/threads/5/"})
+    by_thread = {
+        "metadata": {"title": "Via LC", "lc_url": "https://lewdcorner.com/threads/5/"}
+    }
+    by_link = _imported("Via DLsite", "", (DLSITE_RJ01,))
+    plan = _build_import_plan(base_backup([by_thread, by_link]), sync=False)
+    assert [item["status"] for item in plan] == ["matched", "new"]
+    assert plan[0]["local_id"] == game_a
+    result = apply_library_backup(
+        base_backup([by_thread, by_link]), {"sections": [SECTION_METADATA]}
+    )
+    assert (result["updated"], result["created"]) == (1, 1)
+    assert sorted(game["title"] for game in get_all_games()) == [
+        "Via DLsite",
+        "Via LC",
+    ]

@@ -9,9 +9,29 @@ from typing import cast, final
 from core import database, extension_bridge, game_lookup, lewdcorner, lewdcorner_updates
 from core.api_mixins.types import GameRecord
 from core.f95zone import extract_thread_id
-from core.sources.base import UpdateCheckContext
+from core.sources.base import (
+    CheckError,
+    CheckOptions,
+    CheckRunResult,
+    CheckSink,
+    F95Pages,
+    F95Scraper,
+    LcCheckResultLike,
+)
+from core.sources.f95_checks import (
+    build_scraper_error,
+    fill_empty_tags,
+    update_thread_edit_metadata,
+    version_check_fields,
+)
 from core.store_links import coerce_store_links
-from core.versions import normalize_version
+from core.versions import actionable_remote_version, normalize_version
+
+
+def _string_key_dict(value: object) -> dict[str, object] | None:
+    if not isinstance(value, dict):
+        return None
+    return {str(key): item for key, item in cast(dict[object, object], value).items()}
 
 
 @final
@@ -42,10 +62,13 @@ class LcVersionChecker:
     def run(
         self,
         selected: Sequence[Mapping[str, object]],
-        ctx: UpdateCheckContext,
-    ) -> None:
+        sink: CheckSink,
+        options: CheckOptions,
+    ) -> CheckRunResult:
+        lc_results: dict[int, LcCheckResultLike] = {}
         if not selected:
-            return
+            return CheckRunResult()
+        progress = sink.progress
         lc_games: dict[int, Mapping[str, object]] = {
             int(str(game["id"])): game for game in selected
         }
@@ -57,11 +80,11 @@ class LcVersionChecker:
         # result); else the cursor would hide them once they are unarchived.
         archived_lc_games = {
             int(str(game["id"])): game
-            for game in ctx.archived_games
-            if ctx.game_ids is None
-            and not ctx.refresh_info
+            for game in options.archived_games
+            if options.game_ids is None
+            and not options.refresh_info
             and isinstance(game.get("id"), int)
-            and lewdcorner.lc_active(game, ctx.lc_enabled)
+            and lewdcorner.lc_active(game, options.lc_enabled)
         }
 
         lc_urls = {
@@ -75,13 +98,13 @@ class LcVersionChecker:
         feed_error: lewdcorner.LcUpdateError | None = None
         if extension_bridge.is_available(site="lc"):
             try:
-                feed_read = lewdcorner_updates.read_feed(ctx.is_cancelled)
+                feed_read = lewdcorner_updates.read_feed(progress.is_cancelled)
             except lewdcorner.LcUpdateError as exc:
                 feed_error = exc
         feed = feed_read.items
         for game_id, game in lc_games.items():
-            if ctx.is_cancelled():
-                return
+            if progress.is_cancelled():
+                return CheckRunResult(game_results=lc_results)
             url = lc_urls[game_id]
             thread_id = lewdcorner.extract_thread_id(url)
             result = lewdcorner_updates.check_thread(
@@ -92,7 +115,7 @@ class LcVersionChecker:
                 feed_item=feed.get(thread_id),
                 feed_error=feed_error,
             )
-            ctx.lc_results[game_id] = result
+            lc_results[game_id] = result
             if game_id in lc_only:
                 error_code = result.error.code if result.error else ""
                 current = result.game or game
@@ -102,7 +125,7 @@ class LcVersionChecker:
                 entry: dict[str, object] = {
                     "id": game_id,
                     "title": str(game.get("title") or ""),
-                    **ctx.version_check_fields(current, version),
+                    **version_check_fields(current, version),
                     "newly_finished": result.newly_finished,
                     "newly_abandoned": result.newly_abandoned,
                     "error": str(result.error) if result.error else "",
@@ -110,12 +133,14 @@ class LcVersionChecker:
                 }
                 if (
                     result.version_checked or result.newly_finished or result.error
-                ) and not (ctx.automatic and error_code == "lc_extension_unavailable"):
-                    ctx.append_result(entry)
-                ctx.increment_checked()
+                ) and not (
+                    options.automatic and error_code == "lc_extension_unavailable"
+                ):
+                    progress.append_result(entry)
+                progress.increment_checked()
         for game_id, game in archived_lc_games.items():
-            if ctx.is_cancelled():
-                return
+            if progress.is_cancelled():
+                return CheckRunResult(game_results=lc_results)
             url = lewdcorner.normalize_thread_url(game.get("lc_url"))
             item = feed.get(lewdcorner.extract_thread_id(url))
             if item is not None:
@@ -124,16 +149,26 @@ class LcVersionChecker:
                 )
         # Only a check of every LC game applied the whole feed; the
         # cursor is saved once the whole check has finished.
-        if ctx.game_ids is None:
-            ctx.feed_cursor = feed_read.cursor
+        return CheckRunResult(
+            feed_cursor=feed_read.cursor if options.game_ids is None else "",
+            game_results=lc_results,
+        )
 
 
 @final
 class F95VersionChecker:
-    """F95Zone thread update checker."""
+    """F95Zone thread update checker.
+
+    Every request goes through `scraper`, which keeps the shared F95 throttle
+    of `core/scraper.py`. `pages` stores what a thread page read found.
+    """
 
     site: str = "f95"
     check_order: int = 1
+
+    def __init__(self, scraper: F95Scraper, pages: F95Pages) -> None:
+        self.scraper: F95Scraper = scraper
+        self.pages: F95Pages = pages
 
     def select(
         self,
@@ -160,8 +195,13 @@ class F95VersionChecker:
     def run(
         self,
         selected: Sequence[Mapping[str, object]],
-        ctx: UpdateCheckContext,
-    ) -> None:
+        sink: CheckSink,
+        options: CheckOptions,
+    ) -> CheckRunResult:
+        progress = sink.progress
+        lc_results = cast(
+            Mapping[int, LcCheckResultLike], options.earlier_results.get("lc", {})
+        )
         games_with_url: list[GameRecord] = []
         empty_f95_tag_ids: set[int] = set()
         for game in selected:
@@ -169,7 +209,7 @@ class F95VersionChecker:
             url = str(game.get("f95_url") or "").strip()
             baseline = game.get("f95_tags")
             if (
-                not ctx.refresh_info
+                not options.refresh_info
                 and isinstance(baseline, str)
                 and not baseline.strip()
             ):
@@ -207,7 +247,7 @@ class F95VersionChecker:
             [extract_thread_id(url) for url in urls]
         )
         f95_checked = 0
-        ctx.set_current(games_with_url[0]["title"] if games_with_url else "")
+        progress.set_current(games_with_url[0]["title"] if games_with_url else "")
 
         def check_callback(url: str, result: object) -> bool:
             nonlocal f95_checked
@@ -215,16 +255,16 @@ class F95VersionChecker:
             if not game:
                 return True
 
-            if ctx.is_cancelled():
+            if progress.is_cancelled():
                 return False  # Stop checking
 
-            result_dict = ctx.coerce_dict(result)
+            result_dict = _string_key_dict(result)
             if result_dict is None:
                 result_dict = {}
 
             current: Mapping[str, object] = game
             winner = ""
-            lc_result = ctx.lc_results.get(game["id"])
+            lc_result = lc_results.get(game["id"])
             newly_finished = bool(lc_result and lc_result.newly_finished)
             newly_abandoned = bool(lc_result and lc_result.newly_abandoned)
             abandoned_ids: list[int] = []
@@ -245,10 +285,10 @@ class F95VersionChecker:
                 # Same guidance as a single check, so the results list
                 # says what to do about blocked and login pages.
                 callback_error = str(
-                    ctx.build_scraper_error(result_dict, "Update check failed")["error"]
+                    build_scraper_error(result_dict, "Update check failed")["error"]
                 )
 
-            if result_dict.get("success") and ctx.is_actionable_version(
+            if result_dict.get("success") and actionable_remote_version(
                 result_dict.get("version")
             ):
                 remote_version = str(result_dict.get("version") or "").strip()
@@ -293,17 +333,19 @@ class F95VersionChecker:
                     != normalize_version(remote_version)
                 ):
                     try:
-                        metadata = ctx.get_f95_thread_metadata(url)
+                        metadata = self._thread_metadata(url)
                         thread_metadata = metadata
                         if metadata and metadata.get("success"):
-                            _ = ctx.record_f95_page_values(url, metadata)
-                            finished_ids = ctx.update_thread_edit_metadata(
+                            _ = self.pages.record_page_values(url, metadata)
+                            finished_ids = update_thread_edit_metadata(
                                 url, metadata, abandoned_ids
                             )
                             newly_finished = (
                                 newly_finished or game["id"] in finished_ids
                             )
-                            rating_previous.update(ctx.store_f95_rating(url, metadata))
+                            rating_previous.update(
+                                self.pages.store_rating(url, metadata)
+                            )
                     except Exception:
                         pass
             elif result_dict.get("success"):
@@ -324,13 +366,13 @@ class F95VersionChecker:
                     "rating",
                 )
             ):
-                _ = ctx.record_f95_page_values(url, result_dict)
+                _ = self.pages.record_page_values(url, result_dict)
             if any(
                 key in result_dict
                 for key in ("thread_completed", "screenshots", "store_links")
             ):
                 try:
-                    finished_ids = ctx.update_thread_edit_metadata(
+                    finished_ids = update_thread_edit_metadata(
                         url, result_dict, abandoned_ids
                     )
                     newly_finished = newly_finished or (
@@ -339,12 +381,12 @@ class F95VersionChecker:
                 except Exception:
                     pass
                 try:
-                    rating_previous.update(ctx.store_f95_rating(url, result_dict))
+                    rating_previous.update(self.pages.store_rating(url, result_dict))
                 except Exception:
                     pass
 
             info_previous: dict[str, object] = {}
-            if ctx.refresh_info and not ctx.is_cancelled():
+            if options.refresh_info and not progress.is_cancelled():
                 try:
                     if thread_metadata is None:
                         if "cover_image" in result_dict and (
@@ -354,14 +396,14 @@ class F95VersionChecker:
                             thread_metadata = dict(result_dict)
                             thread_metadata["success"] = True
                         else:
-                            thread_metadata = ctx.get_f95_thread_metadata(url)
+                            thread_metadata = self._thread_metadata(url)
                     if thread_metadata and thread_metadata.get("success"):
-                        for game_id, old in ctx.store_f95_rating(
+                        for game_id, old in self.pages.store_rating(
                             url, thread_metadata
                         ).items():
                             _ = rating_previous.setdefault(game_id, old)
                         info_previous.update(
-                            ctx.refresh_f95_info(url, thread_metadata).get(
+                            self.pages.refresh_info(url, thread_metadata).get(
                                 game["id"], {}
                             )
                         )
@@ -369,14 +411,14 @@ class F95VersionChecker:
                     pass  # A failed thread read keeps the current info.
                 info_previous.update(rating_previous.get(game["id"], {}))
 
-            if game["id"] in empty_f95_tag_ids and not ctx.is_cancelled():
+            if game["id"] in empty_f95_tag_ids and not progress.is_cancelled():
                 tag_source = catalog_entry
                 if thread_metadata and thread_metadata.get("success"):
                     tag_source = thread_metadata
                 elif "thread_main_post_checked_at" in result_dict:
                     tag_source = result_dict
                 if tags := tag_source.get("tags"):
-                    _ = ctx.fill_empty_f95_tags(url, tags)
+                    _ = fill_empty_tags(url, tags)
 
             note = ""
             if lc_result:
@@ -388,14 +430,15 @@ class F95VersionChecker:
                         ""
                     )
                 elif lc_result.error and not (
-                    ctx.automatic and lc_result.error.code == "lc_extension_unavailable"
+                    options.automatic
+                    and lc_result.error.code == "lc_extension_unavailable"
                 ):
                     note = str(lc_result.error)
 
             result_entry: dict[str, object] = {
                 "id": game["id"],
                 "title": game["title"],
-                **ctx.version_check_fields(current, winner),
+                **version_check_fields(current, winner),
                 "newly_finished": newly_finished,
                 "newly_abandoned": newly_abandoned or game["id"] in abandoned_ids,
                 "error": callback_error,
@@ -405,7 +448,7 @@ class F95VersionChecker:
                 result_entry["note"] = note
             if callback_browser_fallback:
                 result_entry["browser_fallback"] = callback_browser_fallback
-            if ctx.refresh_info:
+            if options.refresh_info:
                 # Only a visible change counts; a new F95 tag
                 # baseline alone is bookkeeping.
                 result_entry["info_changed"] = any(
@@ -413,41 +456,30 @@ class F95VersionChecker:
                     for field in ("cover_image_path", "rating", "tags")
                 )
                 result_entry["previous"] = info_previous
-            ctx.record_f95_result(result_entry, next_title_by_url.get(url, ""))
+            progress.finish_game(result_entry, next_title_by_url.get(url, ""))
             f95_checked += 1
             return True
 
-        bulk_results = ctx.check_f95_versions(urls, check_callback)
-        batch_error_payload = ctx.coerce_dict(bulk_results.get("__batch_error__"))
+        bulk_results = _string_key_dict(
+            self.scraper.check_versions(urls, check_callback)
+        )
+        batch_error_payload = _string_key_dict(
+            (bulk_results or {}).get("__batch_error__")
+        )
         if batch_error_payload is None:
             batch_error_payload = {}
 
-        batch_error = bool(batch_error_payload)
-        ctx.batch_error = batch_error
-        ctx.batch_error_payload = batch_error_payload
-
-        if batch_error and f95_checked == 0 and bool(games_with_url):
+        if batch_error_payload and f95_checked == 0 and bool(games_with_url):
+            message = str(batch_error_payload.get("error", "Batch update check failed"))
+            code = str(batch_error_payload.get("code", "batch_failed"))
             for game in games_with_url:
-                ctx.append_result(
-                    {
-                        "id": game["id"],
-                        "title": game["title"],
-                        "current_version": game["version"],
-                        "latest_version": "",
-                        "has_update": False,
-                        "error": str(
-                            batch_error_payload.get(
-                                "error", "Batch update check failed"
-                            )
-                        ),
-                        "error_code": str(
-                            batch_error_payload.get("code", "batch_failed")
-                        ),
-                    }
-                )
+                sink.report_error(game, self.site, CheckError(message, code))
+        return CheckRunResult(batch_error_payload=batch_error_payload)
+
+    def _thread_metadata(self, url: str) -> dict[str, object] | None:
+        return _string_key_dict(self.scraper.get_thread_metadata(url))
 
 
-@final
 class RyuugamesVersionChecker:
     """Ryuugames catalog version checker (stores state in `game_source_state`)."""
 
@@ -488,8 +520,11 @@ class RyuugamesVersionChecker:
     def run(
         self,
         selected: Sequence[Mapping[str, object]],
-        ctx: UpdateCheckContext,
-    ) -> None:
+        sink: CheckSink,
+        options: CheckOptions,
+    ) -> CheckRunResult:
+        _ = options
+        progress = sink.progress
         for catalog_game in selected:
             ryuu_link = next(
                 (
@@ -503,46 +538,39 @@ class RyuugamesVersionChecker:
                 continue
             page_url = ryuu_link["url"]
             external_id = ryuu_link["id"]
-            if ctx.is_cancelled():
+            if progress.is_cancelled():
                 break
-            ctx.set_current(str(catalog_game.get("title") or ""))
+            progress.set_current(str(catalog_game.get("title") or ""))
             try:
                 resolved = game_lookup.resolve_page(page_url)
                 remote = resolved["catalog_entry"].get("version")
-                if ctx.is_actionable_version(remote):
+                if actionable_remote_version(remote):
                     game_id = int(str(catalog_game["id"]))
                     current = database.get_game(game_id)
                     if current is not None and not current.get("f95_url"):
                         version = str(remote).strip()
-                        checked_at = database.utc_now_iso()
-                        database.upsert_game_source_state(
+                        # The row and the legacy columns change together.
+                        sink.record_version(
                             game_id,
                             self.site,
                             external_id,
-                            "own",
-                            latest_version=version,
-                            latest_at=checked_at,
-                        )
-                        _ = database.update_game(
-                            game_id,
-                            {
-                                "latest_version": version,
-                                "latest_site": self.site,
-                            },
+                            version,
+                            at=database.utc_now_iso(),
                         )
                         catalog_result: dict[str, object] = {
                             "id": game_id,
                             "title": str(current.get("title") or ""),
-                            **ctx.version_check_fields(
+                            **version_check_fields(
                                 {**current, "latest_site": self.site}, version
                             ),
                             "newly_finished": False,
                             "error": "",
                             "error_code": "",
                         }
-                        ctx.append_result(catalog_result)
+                        progress.append_result(catalog_result)
             except Exception:
                 pass  # Catalog problems never fail a library update pass.
             finally:
-                ctx.increment_checked()
-                ctx.set_current("")
+                progress.increment_checked()
+                progress.set_current("")
+        return CheckRunResult()

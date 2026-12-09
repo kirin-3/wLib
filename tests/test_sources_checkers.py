@@ -16,7 +16,7 @@ from core.library_backup import (
     SECTION_METADATA,
     apply_library_backup,
 )
-from core.sources.base import Capability
+from core.sources.base import Capability, CheckServices
 from core.sources.checkers import (
     F95VersionChecker,
     LcVersionChecker,
@@ -107,8 +107,13 @@ def _sample_games():
     ]
 
 
+def _services() -> CheckServices:
+    api = Api()
+    return CheckServices(scraper=api.scraper, pages=api._f95_pages())  # pyright: ignore[reportPrivateUsage]
+
+
 def test_registry_version_checkers_order_matches_version_providers():
-    checkers = version_checkers()
+    checkers = version_checkers(_services())
     assert [checker.site for checker in checkers] == ["lc", "f95", "ryuugames"]
     version_sites = {
         provider.id
@@ -130,7 +135,8 @@ def test_lc_checker_select():
 
 
 def test_f95_checker_select():
-    checker = F95VersionChecker()
+    services = _services()
+    checker = F95VersionChecker(services.scraper, services.pages)
     games = _sample_games()
     ids = [g["id"] for g in checker.select(games, lc_enabled=False)]
     assert ids == [1, 3, 5]

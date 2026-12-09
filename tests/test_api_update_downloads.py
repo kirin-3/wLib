@@ -957,6 +957,71 @@ def test_default_download_site(latest_site, expected):
     )
 
 
+def test_download_sites_come_from_providers_with_builds(monkeypatch):
+    from core.sources import registry
+    from core.sources.base import Capability
+
+    class _NoBuilds:
+        id = "dlsite"
+        display_name = "Test store"
+        order = 2
+        capabilities = frozenset({Capability.IDENTIFY, Capability.VERSION})
+
+        def download_option(self, game, **_kwargs):
+            return {"site": self.id, "version": "", "older": False}
+
+    class _WithBuilds(_NoBuilds):
+        id = "vndb"
+        capabilities = frozenset({Capability.BUILDS})
+
+    game = {
+        "f95_url": "https://f95zone.to/threads/1/",
+        "lc_url": "https://lewdcorner.com/threads/12/",
+        "lc_mode": "on",
+        "latest_site": "lc",
+        "f95_latest_version": "1.0",
+        "lc_latest_version": "1.1",
+    }
+    providers = (*registry.PROVIDERS, _NoBuilds(), _WithBuilds())
+    monkeypatch.setattr(registry, "PROVIDERS", providers)
+    sites = update_downloads.download_sites(game, lc_enabled=True, lc_plus=False)
+    # A provider without `builds` is never offered, even with the hook.
+    assert [item["site"] for item in sites] == ["f95", "lc", "vndb"]
+    assert sites[:2] == [
+        {"site": "f95", "version": "1.0", "older": True},
+        {"site": "lc", "version": "1.1", "older": False},
+    ]
+    assert update_downloads.default_download_site(game, sites) == "lc"
+
+
+def test_download_sites_read_versions_from_state_rows():
+    database.init_db()
+    game_id = database.add_game(
+        "Both",
+        "/game",
+        "https://f95zone.to/threads/1/",
+        lc_url="https://lewdcorner.com/threads/12/",
+        lc_mode="on",
+    )
+    assert game_id is not None
+    database.update_game(game_id, {"f95_latest_version": "1.0"})
+    game = database.get_game(game_id)
+    assert game is not None
+    sites = update_downloads.download_sites(game, lc_enabled=True, lc_plus=False)
+    assert [(item["site"], item["version"]) for item in sites] == [
+        ("f95", "1.0"),
+        ("lc", ""),
+    ]
+    # A Plus-only LC thread without LC Plus offers nothing, as before.
+    lc_only = {"lc_url": "https://lewdcorner.com/threads/13/", "latest_site": "lc"}
+    assert (
+        update_downloads.download_sites(
+            lc_only, lc_enabled=True, lc_plus=False, catalog_tier="Premium"
+        )
+        == []
+    )
+
+
 def test_saved_job_relinks_its_site_even_when_the_default_has_changed(monkeypatch):
     lc_url = "https://lewdcorner.com/threads/12/"
     f95_url = "https://f95zone.to/threads/1/"

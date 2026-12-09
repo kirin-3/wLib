@@ -16,6 +16,7 @@ from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
 from core.sources.game_sources import sources_for_games
+from core.sources.identity import game_identities, has_identity
 from core.sources.registry import get_provider
 from core.sources.resolve import (
     apply_choice,
@@ -140,7 +141,7 @@ def merge_game_tags(
             catalog_on
             or (
                 site == "lc"
-                and bool(row.get("lc_url"))
+                and has_identity(row, "lc")
                 and not lewdcorner.lc_active(row, lc_enabled)
             )
         ):
@@ -305,10 +306,15 @@ def resolve_games(
                             )
 
                 if catalog_on:
-                    active_site_names = [ref.site for ref in active_refs]
-                    if set(game_states) - set(active_site_names):
+                    # Rows of every identity stay, active or not (an LC
+                    # thread keeps its version while LC is off for it).
+                    kept_sites = [
+                        *(ref.site for ref in active_refs),
+                        *(ref.site for ref in game_identities(fresh_row)),
+                    ]
+                    if set(game_states) - set(kept_sites):
                         database.prune_game_source_states(
-                            gid, active_site_names, connection=conn
+                            gid, kept_sites, connection=conn
                         )
 
                 tag_updates = merge_game_tags(

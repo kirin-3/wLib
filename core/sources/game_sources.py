@@ -5,12 +5,10 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from typing import cast
-
 from core import database, game_lookup, lewdcorner
 from core.sources.base import SourceRef
+from core.sources.identity import game_identities
 from core.sources.registry import get_provider, provider_order
-from core.store_links import parse_store_link
 
 
 @dataclass(frozen=True)
@@ -22,56 +20,12 @@ class GameSourcesDetail:
 
 
 def _own_sources(game: Mapping[str, object], lc_enabled: bool) -> list[SourceRef]:
-    by_site: dict[str, SourceRef] = {}
-
-    f95_provider = get_provider("f95")
-    raw_f95 = game.get("f95_url")
-    if f95_provider is not None and isinstance(raw_f95, str) and raw_f95.strip():
-        ref = f95_provider.identify(raw_f95)
-        if ref is not None:
-            by_site[ref.site] = ref
-
-    lc_provider = get_provider("lc")
-    raw_lc = game.get("lc_url")
-    if (
-        lc_provider is not None
-        and isinstance(raw_lc, str)
-        and raw_lc.strip()
-        and lewdcorner.lc_active(game, lc_enabled)
-    ):
-        ref = lc_provider.identify(raw_lc)
-        if ref is not None:
-            by_site[ref.site] = ref
-
-    raw_links = game.get("links")
-    if isinstance(raw_links, list):
-        for raw_link in cast(list[object], raw_links):
-            if not isinstance(raw_link, Mapping):
-                continue
-            link = cast(Mapping[str, object], raw_link)
-            source = str(link.get("source") or "").strip().lower()
-            if source in {"f95", "lc"}:
-                continue
-            provider = get_provider(source)
-            if provider is None or provider.id in by_site:
-                continue
-            ext_id = str(link.get("id") or "").strip()
-            url = str(link.get("url") or "").strip()
-            if not ext_id and url:
-                parsed = parse_store_link(url)
-                if parsed is not None and parsed["source"] == provider.id:
-                    ext_id = parsed["id"]
-                    url = parsed["url"]
-            if not ext_id:
-                continue
-            by_site[provider.id] = SourceRef(
-                site=provider.id,
-                external_id=ext_id,
-                url=url or provider.url_for_id(ext_id),
-                origin="own",
-            )
-
-    return sorted(by_site.values(), key=lambda ref: provider_order(ref.site))
+    """The game's identities that give values: an LC thread only while LC is active."""
+    return [
+        ref
+        for ref in game_identities(game)
+        if ref.site != "lc" or lewdcorner.lc_active(game, lc_enabled)
+    ]
 
 
 def sources_for_games_detailed(

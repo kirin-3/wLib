@@ -57,6 +57,44 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: bash scripts/check-python-clean.sh
 
+  compat:
+    name: Compatibility with the last stable release
+    runs-on: ubuntu-22.04
+
+    steps:
+      # The baseline release is checked out from its tag.
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: '0.13.8'
+
+      - name: Install Python dependencies
+        run: uv sync --locked
+
+      # Old backups and sync files into this tree, and the legacy columns
+      # after a mocked update check.
+      - name: Old files into this version
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked pytest tests/compat
+
+      # New files into the baseline, database downgrade, schema diff and a
+      # mixed-version folder sync (backend only, temp HOME, no network).
+      - name: This version against the baseline
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: uv run --locked python scripts/compat_check.py
+
   linux-frontend-checks:
     name: Frontend and Extension Checks (Linux)
     runs-on: ubuntu-22.04

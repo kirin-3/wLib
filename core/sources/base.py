@@ -3,7 +3,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Literal, Protocol, TypedDict
@@ -55,6 +55,26 @@ class Capability(StrEnum):
     VALUES = "values"
     VERSION = "version"
     THREAD_STATES = "thread_states"
+    # The site's threads list game builds the build picker can download.
+    BUILDS = "builds"
+
+
+# A provider id whose builds the build picker offers (`Capability.BUILDS`).
+# Stored `download_jobs.site` values stay "f95" or "lc".
+type BuildSite = str
+
+
+class DownloadOption(TypedDict):
+    """One site the build picker offers for a game."""
+
+    site: BuildSite
+    version: str
+    older: bool
+
+
+# A thread's dev status in `game_source_state.dev_status` ('' when none).
+DevStatus = Literal["", "completed", "onhold", "abandoned"]
+DEV_STATUSES: tuple[DevStatus, ...] = ("", "completed", "onhold", "abandoned")
 
 
 RESOLVED_FIELDS: tuple[str, ...] = (
@@ -133,44 +153,143 @@ class SourceProvider(Protocol):
         ...
 
 
-@dataclass
-class UpdateCheckContext:
-    """Shared orchestration state and callbacks passed to each `VersionChecker.run()`."""
+class CheckProgress(Protocol):
+    """Progress of a running update check, shown on the Updates page."""
 
-    game_ids: Sequence[object] | None
-    archived_games: list[dict[str, object]]
+    def is_cancelled(self) -> bool: ...
+    def set_current(self, title: str) -> None: ...
+    def increment_checked(self) -> None: ...
+    def append_result(self, result: dict[str, object]) -> None: ...
+    def finish_game(self, result: dict[str, object], next_title: str) -> None:
+        """Append `result`, count the game and show `next_title`, all at once."""
+        ...
+
+
+@dataclass(frozen=True)
+class CheckError:
+    """A failed check of one game on one site, as the results list shows it."""
+
+    message: str
+    code: str = ""
+
+
+class CheckSink(Protocol):
+    """Where a version checker reports what it read (update-check sink).
+
+    `record_version`, `record_values` and `record_status` store one
+    identity's latest version, field values or dev status (rows and legacy
+    columns together, `core/sources/state.py`). F95 and LC thread reads keep
+    their own rules in `database.store_thread_update()`, which writes both in
+    one transaction too.
+    """
+
+    @property
+    def progress(self) -> CheckProgress: ...
+
+    def record_version(
+        self,
+        game_id: int,
+        site: str,
+        external_id: str,
+        version: str,
+        *,
+        at: str = "",
+    ) -> None: ...
+
+    def record_values(
+        self, game_id: int, site: str, external_id: str, values: SourceValues
+    ) -> None: ...
+
+    def record_status(
+        self,
+        game_id: int,
+        site: str,
+        external_id: str,
+        status: DevStatus,
+        *,
+        at: str = "",
+    ) -> None: ...
+
+    def report_error(
+        self, game: Mapping[str, object], site: str, error: CheckError
+    ) -> None: ...
+
+
+@dataclass(frozen=True)
+class CheckOptions:
+    """What one update check covers.
+
+    `archived_games` are left out of the check; the LC checker still stores
+    their feed items. `earlier_results` holds each earlier checker's
+    `CheckRunResult.game_results` by site (the F95 checker reads LC's).
+    """
+
+    game_ids: Sequence[int] | None
     lc_enabled: bool
     catalog_enabled: bool
     refresh_info: bool
     automatic: bool
-    is_cancelled: Callable[[], bool]
-    set_current: Callable[[str], None]
-    append_result: Callable[[dict[str, object]], None]
-    increment_checked: Callable[[], None]
-    record_f95_result: Callable[[dict[str, object], str], None]
-    version_check_fields: Callable[[Mapping[str, object], str], dict[str, object]]
-    is_actionable_version: Callable[[object], bool]
-    check_f95_versions: Callable[
-        [list[str], Callable[[str, object], bool]], dict[str, object]
-    ]
-    get_f95_thread_metadata: Callable[[str], dict[str, object] | None]
-    build_scraper_error: Callable[[Mapping[str, object], str], Mapping[str, object]]
-    record_f95_page_values: Callable[[str, Mapping[str, object]], list[int]]
-    update_thread_edit_metadata: Callable[
-        [str, Mapping[str, object], list[int]], list[int]
-    ]
-    store_f95_rating: Callable[
-        [str, Mapping[str, object]], dict[int, dict[str, object]]
-    ]
-    refresh_f95_info: Callable[
-        [str, Mapping[str, object]], dict[int, dict[str, object]]
-    ]
-    fill_empty_f95_tags: Callable[[str, object], list[int]]
-    coerce_dict: Callable[[object], dict[str, object] | None]
-    lc_results: dict[int, LcCheckResultLike] = field(default_factory=dict)
+    archived_games: Sequence[Mapping[str, object]] = ()
+    earlier_results: Mapping[str, Mapping[int, object]] = field(
+        default_factory=lambda: dict[str, Mapping[int, object]]()
+    )
+
+
+@dataclass(frozen=True)
+class CheckRunResult:
+    """What a checker hands back to the caller of an update check."""
+
     feed_cursor: str = ""
-    batch_error: bool = False
-    batch_error_payload: dict[str, object] = field(default_factory=dict)
+    batch_error_payload: Mapping[str, object] = field(
+        default_factory=lambda: dict[str, object]()
+    )
+    game_results: Mapping[int, object] = field(
+        default_factory=lambda: dict[int, object]()
+    )
+
+    @property
+    def batch_error(self) -> bool:
+        return bool(self.batch_error_payload)
+
+
+class F95CheckCallback(Protocol):
+    """Called with each F95 version result; False stops the batch."""
+
+    def __call__(self, url: str, result: object) -> bool: ...
+
+
+class F95Scraper(Protocol):
+    """The F95 requests an update check makes, all on the shared throttle."""
+
+    def check_versions(
+        self, urls: Sequence[str], callback: F95CheckCallback | None = None
+    ) -> object: ...
+
+    def get_thread_metadata(self, url: str) -> object: ...
+
+
+class F95Pages(Protocol):
+    """Stores what an F95 thread page read found (`f95_checks.F95PageStore`)."""
+
+    def record_page_values(
+        self, url: str, metadata: Mapping[str, object], *, enqueue: bool = True
+    ) -> list[int]: ...
+
+    def store_rating(
+        self, url: str, metadata: Mapping[str, object]
+    ) -> dict[int, dict[str, object]]: ...
+
+    def refresh_info(
+        self, url: str, metadata: Mapping[str, object]
+    ) -> dict[int, dict[str, object]]: ...
+
+
+@dataclass(frozen=True)
+class CheckServices:
+    """The app services a provider's version checker may use."""
+
+    scraper: F95Scraper
+    pages: F95Pages
 
 
 class VersionChecker(Protocol):
@@ -193,7 +312,8 @@ class VersionChecker(Protocol):
     def run(
         self,
         selected: Sequence[Mapping[str, object]],
-        ctx: UpdateCheckContext,
-    ) -> None:
-        """Run version checks for `selected` games under `ctx`."""
+        sink: CheckSink,
+        options: CheckOptions,
+    ) -> CheckRunResult:
+        """Check `selected` games, report through `sink` and return the run result."""
         ...

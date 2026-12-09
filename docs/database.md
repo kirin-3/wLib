@@ -146,7 +146,9 @@ Stores the library records and their associated configuration flags.
 
 ### Table: `game_source_state`
 
-Device-local cache of per-source metadata values and non-F95/LC version state (`core/sources/`). It is never exported or synced, has no sync triggers, and is rebuilt from the installed catalog and live thread reads. Deleting a game cascades to its rows.
+Device-local per-source state (`core/sources/`): metadata values, and the latest version and dev status of every identity of a game (F95 and LC included). It is never exported or synced, has no sync triggers, and is rebuilt from the installed catalog, live thread reads and the legacy `games` columns. Deleting a game cascades to its rows. Rows are kept for every identity from `game_identities()`, so an LC thread keeps its row while LC is not active for the game.
+
+For F95 and LC the legacy `games` columns (`f95_latest_version`, `f95_latest_at`, `lc_latest_version`, `lc_latest_at`, `thread_completed`, `thread_onhold`, `thread_abandoned`, `thread_states_at`, `lc_thread_completed`, `lc_thread_completed_at`) stay the truth, because older wLib, backups and sync read and write only them. `reconcile_legacy_state()` (`core/sources/legacy_state.py`) sets the F95 and LC rows from the columns, in the same transaction as every write of those columns: `add_game()`, `insert_wishlist_game()`, `update_game()`, `store_thread_update()`, `attach_lc_thread()`, `fill_lc_threads()`, the F95 page-read store (`update_thread_edit_metadata()`), the catalog details fill and every backup import or sync merge. It also runs at every start (`init_db()`), for the edits of an older wLib. It never writes the columns. Code that writes these columns with its own SQL calls `reconcile_source_state_in()`. `legacy_from_rows()` (`core/sources/state.py`) is its inverse: rows built from the columns give the same columns back, and a new version or status writes only its own columns. `latest_version` and `latest_site` keep the rules of wLib 1.1.0 (see [Backend Systems](backend.md#coresources-source-provider-registry-and-field-resolver)).
 
 | Column | Type | Description |
 |--------|------|-------------|
@@ -156,8 +158,10 @@ Device-local cache of per-source metadata values and non-F95/LC version state (`
 | `origin` | `TEXT NOT NULL` | `'own'` (from the game's own thread URL or store link) or `'group'` (added via catalog `game_groups`). |
 | `field_values` | `TEXT NOT NULL DEFAULT '{}'` | JSON object of resolved-candidate field values (`SourceValues`) from this source. |
 | `values_at` | `TEXT NOT NULL DEFAULT ''` | ISO timestamp of the catalog build or thread page read that produced `field_values`. |
-| `latest_version` | `TEXT NOT NULL DEFAULT ''` | Latest observed version for sources without dedicated columns on `games` (such as `ryuugames`). |
+| `latest_version` | `TEXT NOT NULL DEFAULT ''` | Latest observed version of this identity. For F95 and LC it follows `f95_latest_version` / `lc_latest_version`. |
 | `latest_at` | `TEXT NOT NULL DEFAULT ''` | ISO timestamp of `latest_version`, or empty when unknown. |
+| `dev_status` | `TEXT NOT NULL DEFAULT ''` | Added after wLib 1.1.0. `''`, `completed`, `onhold` or `abandoned`. F95: from `thread_completed`, `thread_abandoned`, `thread_onhold` (in that order). LC-only game: from the same thread flags (LC decides them). LC thread of a game on both sites: `completed` when `lc_thread_completed` is 1, else the row keeps its own On Hold or Abandoned status (phase 1 records none: LC reads of such a game write only the legacy columns, which have no LC On Hold or Abandoned flag). |
+| `status_at` | `TEXT NOT NULL DEFAULT ''` | Added after wLib 1.1.0. ISO time of `dev_status` (`thread_states_at`, or `lc_thread_completed_at` for LC Completed). |
 
 `idx_game_source_state_source(source, external_id)` indexes lookups by source identity.
 
