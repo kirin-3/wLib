@@ -16,6 +16,7 @@ import {
   IconPlayerStopFilled,
   IconPointFilled,
   IconRefresh,
+  IconStarFilled,
 } from "@tabler/icons-vue";
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
@@ -249,7 +250,7 @@ const onUpdateClick = (event: MouseEvent) => {
         role="img"
         :aria-label="rating.label"
         :title="rating.title"
-        ><span aria-hidden="true">{{ rating.site }}</span><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
+        ><IconStarFilled class="w-3 h-3 shrink-0" aria-hidden="true" /><span v-if="rating.site" class="rating-badge-site" aria-hidden="true">{{ rating.site }}</span><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
           v-if="showAdjustedRating && rating.weighted"
           class="rating-badge-adj"
           aria-hidden="true"
@@ -923,6 +924,10 @@ const onUpdateClick = (event: MouseEvent) => {
 }
 .rating-badge svg {
   color: #facc15;
+}
+.rating-badge-site {
+  font-weight: 600;
+  color: color-mix(in srgb, var(--overlay-control-text) 85%, transparent);
 }
 .rating-badge-value,
 .rating-badge-adj {

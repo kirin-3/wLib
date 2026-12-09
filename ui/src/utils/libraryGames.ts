@@ -633,6 +633,7 @@ export const formatPlaytime = (seconds: number | null | undefined): string => {
 export interface CardRating {
   value: string;
   weighted: string | null;
+  /** Short name of the site that gave the rating, "" when unknown (the star alone). */
   site: string;
   label: string;
   title: string;
@@ -656,7 +657,7 @@ export const formatCardRating = (
     : " (no review count for rating filter)";
   const site = ratingSiteName(game.rating_site);
   const label = `${site ? `${site} rating` : "Rating"} ${value}`;
-  return { value, weighted, site: site || "Rating", label, title: `${label} out of 5${reviews}${adjustedNote}` };
+  return { value, weighted, site, label, title: `${label} out of 5${reviews}${adjustedNote}` };
 };
 
 /** The Library heading line, for example "25 games · 4 updates". */

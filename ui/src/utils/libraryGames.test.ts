@@ -453,6 +453,8 @@ test("cover ratings include raw value, adjusted score and source label", () => {
   });
   assert.equal(formatCardRating({ rating: "4.5/5 (138 reviews)", rating_site: "f95" })?.label, "F95 rating 4.5");
   assert.equal(formatCardRating({ rating: "3.69" })?.label, "Rating 3.7");
+  // No known source: the badge shows the star and the value only.
+  assert.equal(formatCardRating({ rating: "3.69" })?.site, "");
   assert.equal(formatCardRating({ rating: "5/5", rating_count: 1 })?.weighted, "3.27");
   assert.equal(formatCardRating({ rating: "4.0/5 (1,204 reviews)" })?.weighted, "3.98");
   for (const rating of ["", "0", "7.5"]) assert.equal(formatCardRating({ rating }), null);
