@@ -694,6 +694,20 @@ class CatalogStore:
         )
         return cast(list[tuple[int, int]], rows.fetchall())
 
+    def requeue_f95_missing_counts(self) -> int:
+        """Put successful details that gave no review count back in the backfill; returns how many.
+
+        For pages read before the parser knew F95's "N ratings · a score shows
+        from 5 ratings" banner. The next read sets the attempt again, so a
+        thread that still has no count waits until it changes."""
+        with self.conn:
+            cursor = self.conn.execute(
+                "UPDATE f95_thread_details SET rating_count_attempted = 0 "
+                + "WHERE status = 'ok' AND rating_count IS NULL "
+                + "AND rating_count_attempted = 1"
+            )
+        return cursor.rowcount
+
     def fill_f95_rating_counts(self, counts: Iterable[tuple[int, int]]) -> int:
         """Fill review counts that F95 has not given yet; returns how many.
 

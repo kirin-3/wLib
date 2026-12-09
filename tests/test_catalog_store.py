@@ -208,6 +208,56 @@ def test_failed_f95_read_keeps_the_stored_review_count(tmp_path):
         catalog.close()
 
 
+def test_requeue_f95_missing_counts_takes_only_read_details_without_a_count(
+    tmp_path,
+):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    now = "2026-12-01T00:00:00Z"
+    catalog.upsert(
+        "f95_threads",
+        "thread_id",
+        [
+            {"thread_id": i, "title": f"Game {i}", "url": "u", "ts": 10, "views": i}
+            for i in range(1, 6)
+        ],
+        now,
+    )
+    try:
+        # 1: read, no count (the old parser). 2: read with a count.
+        # 3: F95 "not found". 4: no first post. 5: never tried for a count.
+        catalog.upsert_f95_details(1, 10, now, {"status": "ok", "overview": "A"})
+        catalog.upsert_f95_details(
+            2, 10, now, {"status": "ok", "overview": "B", "rating_count": 7}
+        )
+        catalog.upsert_f95_details(3, 10, now, {"status": "missing"})
+        catalog.upsert_f95_details(4, 10, now, {"status": "unreadable"})
+        catalog.upsert_f95_details(5, 10, now, {"status": "ok", "overview": "E"})
+        with catalog.conn:
+            catalog.conn.execute(
+                "UPDATE f95_thread_details SET rating_count_attempted = 0 "
+                + "WHERE thread_id = 5"
+            )
+        assert catalog.f95_details_queue(since_ts=20, limit=10) == [(5, 10)]
+
+        assert catalog.requeue_f95_missing_counts() == 1
+        rows = catalog.conn.execute(
+            "SELECT thread_id, status, rating_count, rating_count_attempted "
+            + "FROM f95_thread_details ORDER BY thread_id"
+        ).fetchall()
+        assert rows == [
+            (1, "ok", None, 0),
+            (2, "ok", 7, 1),
+            (3, "missing", None, 1),
+            (4, "unreadable", None, 1),
+            (5, "ok", None, 0),
+        ]
+        # No count first, most viewed first.
+        assert catalog.f95_details_queue(since_ts=20, limit=10) == [(5, 10), (1, 10)]
+        assert catalog.requeue_f95_missing_counts() == 0
+    finally:
+        catalog.close()
+
+
 def test_tag_map_run_record_migration_preserves_history(tmp_path):
     path = str(tmp_path / "state.sqlite")
     state = StateStore(path)

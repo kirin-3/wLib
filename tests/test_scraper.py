@@ -259,6 +259,19 @@ def test_no_rating_markup_gives_no_rating(thread_html):
     assert "rating_count" not in result
 
 
+def test_banner_with_fewer_than_five_ratings_gives_no_rating(thread_html):
+    # F95 shows no score below 5 ratings, only the count with a note.
+    html = thread_html.replace(
+        "</body>",
+        '<div class="f95rv-banner "><div class="f95rv-banner-side">'
+        '<a class="f95rv-banner-count" href="#reviews">'
+        "1 ratings &middot; a score shows from 5 ratings</a></div></div></body>",
+    )
+    result = Scraper()._extract_page(html)
+    assert "rating" not in result
+    assert "rating_count" not in result
+
+
 def test_reply_edit_ignored_when_starter_not_edited(thread_html):
     html = thread_html.replace(
         '<div class="message-lastEdit">Last edited: <time datetime="2026-10-08T09:00:00Z">yesterday</time></div>',

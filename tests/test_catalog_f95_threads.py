@@ -11,6 +11,7 @@ from catalog_server.net import Response
 from catalog_server.runner import run_source
 from catalog_server.sources.base import SourceContext
 from catalog_server.sources.f95_threads import (
+    COUNT_REREAD_KEY,
     F95ThreadsSource,
     first_post_html,
     parse_first_post,
@@ -239,6 +240,13 @@ def test_changed_threads_first_then_most_viewed_old_ones(tmp_path):
         (b'<div class="f95rv-banner-count">1,234 reviews</div>', 1234),
         (b'<div class="f95rv-banner-count">No reviews yet</div>', 0),
         (b'<div class="f95rv-banner-count">0 reviews</div>', 0),
+        # Fewer than 5 ratings: F95 shows the count with a note and no score.
+        (
+            b'<div class="f95rv-banner "><div class="f95rv-banner-side">'
+            b'<a href="/threads/x.1/reviews/" class="f95rv-banner-count">'
+            b"1 ratings &middot; a score shows from 5 ratings</a></div></div>",
+            1,
+        ),
         (
             b'<div class="br-widget bratr-rating">'
             b'<span class="bratr-vote-content">1 vote</span></div>',
@@ -516,3 +524,65 @@ def test_dlsite_ids_only_from_work_and_circle_pages():
     )
     assert [entry["id"] for entry in found["dlsite"]] == ["VJ01006293", "BJ123456"]
     assert set(found) == {"dlsite"}
+
+
+UNDER_FIVE_BANNER = (
+    b'<div class="f95rv-banner "><div class="f95rv-banner-side">'
+    b'<a href="/threads/x.1/reviews/" class="f95rv-banner-count">'
+    b"1 ratings &middot; a score shows from 5 ratings</a></div></div>"
+)
+
+
+def _store_old_read(ctx, thread_id: int, thread_ts: int) -> None:
+    """Details read before the parser knew the under-5 banner: ok, no count, tried."""
+    ctx.catalog.upsert_f95_details(
+        thread_id, thread_ts, "2026-12-01T00:00:00Z", {"status": "ok", "overview": "x"}
+    )
+
+
+def test_threads_read_without_a_count_are_read_again_once(tmp_path):
+    transport = FakeTransport()
+    page = _page().text().encode()
+    transport.route("/threads/1/", Response(200, page + UNDER_FIVE_BANNER))
+    transport.route("/threads/2/", Response(200, page))
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 10), _thread(2, 10)])
+    _store_old_read(ctx, 1, 10)
+    _store_old_read(ctx, 2, 10)
+    assert ctx.catalog.f95_details_queue(since_ts=20, limit=10) == []
+
+    _read_queue(F95ThreadsSource(), ctx)
+
+    assert sorted(_thread_id(r.url) for r in transport.requests) == [1, 2]
+    assert rows(
+        ctx.catalog,
+        "SELECT thread_id, rating_count, rating_count_attempted "
+        + "FROM f95_thread_details ORDER BY thread_id",
+    ) == [(1, 1, 1), (2, None, 1)]
+    assert ctx.state.get("f95_threads", COUNT_REREAD_KEY) == 1
+
+    # Thread 2 still has no count: a later run does not take it again.
+    transport.requests.clear()
+    _read_queue(F95ThreadsSource(), ctx)
+    assert transport.requests == []
+
+
+def test_changed_threads_come_before_the_count_re_read(tmp_path):
+    transport = FakeTransport()
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(1, 10, views=999), _thread(3, 30, views=1)],
+    )
+    _store_old_read(ctx, 1, 10)
+    ctx.catalog.upsert_f95_details(
+        3,
+        10,
+        "2026-12-01T00:00:00Z",
+        {"status": "ok", "overview": "x", "rating_count": 5},
+    )
+
+    since = F95ThreadsSource()._queue_since(ctx)
+
+    assert ctx.catalog.f95_details_queue(since, 10) == [(3, 30), (1, 10)]

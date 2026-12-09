@@ -20,6 +20,7 @@ from unittest.mock import MagicMock
 import pytest
 
 from core.api import Api, normalize_version
+from core.scraper import Scraper
 from core.database import (
     RPGMAKER_LINUX_RUNNER_SETTING,
     init_db,
@@ -1150,6 +1151,29 @@ def test_store_f95_rating_without_count_and_out_of_range():
     _ = api.update_game(game_id, prev2[game_id])
     assert get_all_games()[0]["rating"] == "4.5/5 (1,234 reviews)"
     assert get_all_games()[0]["rating_count"] == 1234
+
+
+def test_page_with_fewer_than_five_ratings_keeps_the_stored_rating():
+    api = Api()
+    url = "https://f95zone.to/threads/rated.125/"
+    game_id = add_game(title="Rated", exe_path="/tmp/r.exe", f95_url=url)
+    assert game_id is not None
+    _ = update_game(
+        game_id,
+        {"rating": "5.0/5 (1 review)", "rating_count": 1, "rating_updated_at": "x"},
+    )
+    page = Scraper()._extract_page(
+        '<html><body><article class="message-threadStarterPost"><div class="bbWrapper">'
+        "</div></article>"
+        '<div class="f95rv-banner "><a class="f95rv-banner-count">'
+        "1 ratings &middot; a score shows from 5 ratings</a></div></body></html>"
+    )
+
+    assert api._store_f95_rating_for_url(url, page) == {}
+    game = get_all_games()[0]
+    assert game["rating"] == "5.0/5 (1 review)"
+    assert game["rating_count"] == 1
+    assert game["rating_updated_at"] == "x"
 
 
 def test_bulk_page_fallback_stores_rating(monkeypatch):

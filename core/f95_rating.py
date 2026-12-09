@@ -100,17 +100,26 @@ def extract_f95_rating(html: str) -> tuple[float, str]:
     return (rating, count) if rating > 0 else (0.0, "")
 
 
+_COUNT_NOUN = r"(?:reviews?|votes?|ratings?)"
+# F95 adds a note after the count when it shows no score yet, e.g.
+# "1 ratings · a score shows from 5 ratings"; the note's words are not checked.
+_COUNT_NOTE = r"(?: ?· .*)?"
+
+
 def parse_f95_review_count(count_text: object) -> int | None:
-    """Parse count text like '1,234 reviews', '12 votes', or 'No reviews yet'."""
+    """Parse count text like '1,234 reviews', '12 votes', '3 ratings', or 'No reviews yet'.
+
+    A note after a middle dot is allowed: '1 ratings · a score shows from 5 ratings' gives 1.
+    """
     if not isinstance(count_text, str):
         return None
     cleaned = re.sub(r"\s+", " ", count_text).strip()
     if not cleaned:
         return None
-    if re.fullmatch(r"no (?:reviews|votes)(?: yet)?", cleaned, re.I):
+    if re.fullmatch(rf"no {_COUNT_NOUN}(?: yet)?{_COUNT_NOTE}", cleaned, re.I):
         return 0
     match = re.fullmatch(
-        r"(0|[1-9][0-9]*|[1-9][0-9]{0,2}(?:,[0-9]{3})+) (?:reviews?|votes?)",
+        rf"(0|[1-9][0-9]*|[1-9][0-9]{{0,2}}(?:,[0-9]{{3}})+) {_COUNT_NOUN}{_COUNT_NOTE}",
         cleaned,
         re.I,
     )

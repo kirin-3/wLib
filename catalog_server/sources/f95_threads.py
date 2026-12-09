@@ -32,6 +32,8 @@ THREAD_URL = "https://f95zone.to/threads/{thread_id}/"
 MISSING_STATUSES = (403, 404)
 OVERVIEW_MAX_CHARS = 10_000
 QUEUE_CHUNK = 50
+# State key, set once the threads read without a review count went back in the queue.
+COUNT_REREAD_KEY = "count_reread"
 
 _LOGGED_IN_RE = re.compile(r'<html[^>]*\sdata-logged-in="(true|false)"')
 _FIRST_POST_RE = re.compile(r"<article\b[^>]*\bmessage--post\b[^>]*>", re.S)
@@ -197,6 +199,19 @@ class F95ThreadsSource:
         ctx.state.put(self.name, "since_ts", newest)
         return newest
 
+    def _queue_since(self, ctx: SourceContext) -> int:
+        """`_since`, after the one-time count re-read is set up."""
+        if ctx.state.get(self.name, COUNT_REREAD_KEY) is None:
+            # Pages read before the parser knew F95's "N ratings · a score
+            # shows from 5 ratings" banner stored no count: read them once more.
+            requeued = ctx.catalog.requeue_f95_missing_counts()
+            ctx.state.put(self.name, COUNT_REREAD_KEY, 1)
+            log.info(
+                "f95_threads: %d threads without a review count are read again",
+                requeued,
+            )
+        return self._since(ctx)
+
     def _read(self, ctx: SourceContext, thread_id: int, thread_ts: int) -> None:
         response = ctx.pacer.request(
             self.name,
@@ -238,19 +253,21 @@ class F95ThreadsSource:
     def incremental(self, ctx: SourceContext) -> None:
         """Read every thread whose page changed since it was read."""
         self._check_pause(ctx)
-        since = self._since(ctx)
+        since = self._queue_since(ctx)
         while queue := ctx.catalog.f95_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED):
             for thread_id, thread_ts in queue:
                 self._read(ctx, thread_id, thread_ts)
                 ctx.checkpoint()
 
     def backfill_due(self, ctx: SourceContext) -> bool:
-        return bool(ctx.catalog.f95_details_queue(self._since(ctx), 1, QUEUE_BACKFILL))
+        return bool(
+            ctx.catalog.f95_details_queue(self._queue_since(ctx), 1, QUEUE_BACKFILL)
+        )
 
     def backfill_step(self, ctx: SourceContext) -> bool:
         """Read the first backfill thread; True when the backfill is empty."""
         self._check_pause(ctx)
-        queue = ctx.catalog.f95_details_queue(self._since(ctx), 1, QUEUE_BACKFILL)
+        queue = ctx.catalog.f95_details_queue(self._queue_since(ctx), 1, QUEUE_BACKFILL)
         if not queue:
             return True
         thread_id, thread_ts = queue[0]
