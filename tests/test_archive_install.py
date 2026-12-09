@@ -3,6 +3,7 @@
 import json
 import os
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -209,6 +210,30 @@ def test_zip_extract_restores_mode(tmp_path):
         assert os.stat(staging / "run.sh").st_mode & 0o111
 
 
+@pytest.mark.skipif(os.name == "nt", reason="POSIX permissions")
+@pytest.mark.parametrize(
+    ("archive_mode", "expected"),
+    [
+        (0o4333, 0o733),
+        (0o4755, 0o755),
+        (0o2644, 0o644),
+        (0o1777, 0o777),
+        (0o444, 0o444),
+    ],
+)
+def test_zip_extract_drops_special_bits_and_keeps_owner_read(
+    tmp_path, archive_mode, expected
+):
+    archive = tmp_path / "odd-mode.zip"
+    info = zipfile.ZipInfo("data.bin")
+    info.external_attr = archive_mode << 16
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr(info, "x")
+    staging = tmp_path / "staging-odd-mode"
+    extract_zip(str(archive), str(staging))
+    assert stat.S_IMODE(os.stat(staging / "data.bin").st_mode) == expected
+
+
 def test_zip_extract_ignores_mode_on_windows(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "win32")
     archive = tmp_path / "ro.zip"
@@ -334,6 +359,33 @@ def test_install_zip_gives_read_only_members_owner_write(tmp_path):
     _ = extract_zip(str(archive), str(out), exec_bits=True)
     target = out / "Game/www/save/config.rpgsave"
     assert stat.S_IMODE(target.stat().st_mode) == 0o644
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_permission_pass_repairs_special_bits_and_unreadable_files(tmp_path):
+    script = tmp_path / "Game.sh"
+    script.write_text("#!/bin/sh\n")
+    script.chmod(0o4333)
+    data = tmp_path / "data.pck"
+    data.write_text("x")
+    data.chmod(0o4232)
+    assert apply_execute_bits(str(tmp_path)) == 0
+    script_mode = stat.S_IMODE(os.stat(script).st_mode)
+    data_mode = stat.S_IMODE(os.stat(data).st_mode)
+    assert not script_mode & stat.S_ISUID
+    assert not data_mode & stat.S_ISUID
+    assert os.access(script, os.R_OK | os.X_OK)
+    assert os.access(data, os.R_OK)
+    assert not os.access(data, os.X_OK)
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_permission_pass_keeps_group_write(tmp_path):
+    shared = tmp_path / "shared.txt"
+    shared.write_text("x")
+    shared.chmod(0o664)
+    apply_execute_bits(str(tmp_path))
+    assert stat.S_IMODE(os.stat(shared).st_mode) == 0o664
 
 
 def test_flatten_wrapper_vs_multi(tmp_path):
@@ -3616,7 +3668,6 @@ def test_extract_zip_does_not_decode_unicode_path_name_again(tmp_path):
 # --- tar archives -----------------------------------------------------------
 
 import io as _io  # noqa: E402
-import stat  # noqa: E402
 import tarfile as _tarfile  # noqa: E402
 
 _TAR_MODES = {".tar": "w", ".tar.gz": "w:gz", ".tar.bz2": "w:bz2", ".tar.xz": "w:xz"}

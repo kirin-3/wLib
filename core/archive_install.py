@@ -705,6 +705,14 @@ def _fchmod(fd: int, mode: int) -> None:
         os.fchmod(fd, mode)
 
 
+_SPECIAL_MODE_BITS = stat.S_ISUID | stat.S_ISGID | stat.S_ISVTX
+
+
+def _installable_mode(mode: int) -> int:
+    """`mode` without setuid, setgid or sticky bits, and readable by its owner."""
+    return (mode & ~_SPECIAL_MODE_BITS) | stat.S_IRUSR
+
+
 def _windows_name_key(target: str) -> str:
     """The file Windows actually opens for `target`.
 
@@ -1293,7 +1301,8 @@ def extract_zip(
             def _write(item: tuple[zipfile.ZipInfo, str]) -> None:
                 _check_cancel(cancel)
                 info, target = item
-                mode = (info.external_attr >> 16) & 0o7777
+                archive_mode = (info.external_attr >> 16) & 0o7777
+                mode = _installable_mode(archive_mode) if archive_mode else 0
                 # Symlink entries are written as plain files holding the link
                 # text, so a zip can't plant links (deliberate, see design).
                 with member_lock:
@@ -2272,7 +2281,7 @@ def extract_with_tool(
 
 def apply_execute_bits(root: str) -> int:
     """Linux permission pass: .sh/.x86/.x86_64 or ELF files gain +x, and
-    every file gains owner write.
+    every file gains owner read and write and loses setuid, setgid and sticky bits.
 
     Returns the number of files made executable. Uses `is_elf` so zips made
     on Windows (no mode data) still launch. Owner write is added because
@@ -2298,7 +2307,7 @@ def apply_execute_bits(root: str) -> int:
                 mode = stat.S_IMODE(st_mode)
             except OSError:
                 continue
-            new_mode = mode | stat.S_IWUSR
+            new_mode = _installable_mode(mode) | stat.S_IWUSR
             made_exec = False
             if not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
                 lower = name.lower()
