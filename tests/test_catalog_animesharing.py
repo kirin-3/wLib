@@ -334,3 +334,43 @@ def test_the_fresh_lane_stops_at_older_threads(tmp_path):
     before = len(transport.requests)
     fresh_step(source, ctx)
     assert len(transport.requests) - before == 1
+
+
+def test_weekly_sweeps_leave_no_page_on_disk(tmp_path):
+    """List pages are parsed in memory and never written to the server's disk:
+    after two weekly runs that publish, the work folder holds only the two
+    stores and an empty snapshots folder, and no stored byte is page HTML."""
+    from test_catalog_publish import MemoryStorage
+
+    from catalog_server.runner import run
+
+    ctx, clock = make_context(tmp_path, _transport([PAGE1, PAGE2]))
+    source = AnimeSharingSource()
+    storage = MemoryStorage()
+    for _ in range(2):
+        result = run(
+            ctx.catalog,
+            ctx.state,
+            ctx.pacer,
+            {"animesharing": source},
+            ["animesharing"],
+            storage=storage,
+            work_dir=str(tmp_path),
+            now=clock.iso,
+        )
+        assert result.sources["animesharing"].sweep_completed
+        assert result.manifest is not None
+        clock.sleep(8 * 24 * 3600)
+    files = sorted(
+        path.relative_to(tmp_path).as_posix()
+        for path in tmp_path.rglob("*")
+        if path.is_file()
+    )
+    assert {name.split("-")[0] for name in files} == {
+        "catalog.sqlite",
+        "state.sqlite",
+    }
+    assert not any((tmp_path / "snapshots").iterdir())
+    for name in files:
+        data = (tmp_path / name).read_bytes()
+        assert b"structItem" not in data and b"<div" not in data, name
