@@ -426,8 +426,8 @@ class DownloadsMixin(ApiBase):
 
         from core import dlsite_account
 
-        # A read still running stores nothing after the sign-out.
-        _ = self.dlsite_purchase_reader.cancel()
+        # Forget finished reads too, so their previews can no longer be imported.
+        self.dlsite_purchase_reader.reset()
         try:
             dlsite_account.disconnect()
         except (OSError, sqlite3.Error) as exc:
@@ -1242,9 +1242,30 @@ class DownloadsMixin(ApiBase):
 
         get_setting_fn = cast(Callable[[str], object | None], get_setting)
         from core.database import find_games_by_links
-        from core.store_links import coerce_store_links
 
-        incoming_links = coerce_store_links(payload.get("links"))
+        # Share normal-add validation without changing the bridge's API surface.
+        from core.api_mixins.library import (
+            _SiteLinkError,  # pyright: ignore[reportPrivateUsage]
+            _existing_site_links,  # pyright: ignore[reportPrivateUsage]
+            _manual_site_links,  # pyright: ignore[reportPrivateUsage]
+        )
+
+        f95_url = normalize_thread_url(
+            str(payload.get("f95_url") or payload.get("url") or "")
+        )
+        try:
+            lc_url = lewdcorner.validated_thread_url(payload.get("lc_url"))
+            entered_threads, manual_links = _manual_site_links(
+                payload.get("links"), f95_url, lc_url
+            )
+            f95_url = entered_threads.get("f95_url", f95_url)
+            lc_url = entered_threads.get("lc_url", lc_url)
+        except _SiteLinkError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
+        except ValueError as exc:
+            return {"success": False, "error": str(exc)}
+
+        incoming_links = [*_existing_site_links(payload.get("links")), *manual_links]
         linked_ids = [
             value for value in find_games_by_links(incoming_links) if value != game_id
         ]
@@ -1255,9 +1276,6 @@ class DownloadsMixin(ApiBase):
                 "error_code": "duplicate_url",
                 "game_id": linked_ids[0],
             }
-        f95_url = normalize_thread_url(
-            str(payload.get("f95_url") or payload.get("url") or "")
-        )
         if f95_url:
             existing = find_game_by_f95_url(f95_url, exclude_id=game_id)
             if existing is not None:
@@ -1268,10 +1286,6 @@ class DownloadsMixin(ApiBase):
                     "game_id": existing.get("id"),
                 }
 
-        try:
-            lc_url = lewdcorner.validated_thread_url(payload.get("lc_url"))
-        except ValueError as exc:
-            return {"success": False, "error": str(exc)}
         if lc_url and (existing := find_game_by_lc_url(lc_url, exclude_id=game_id)):
             return {
                 "success": False,

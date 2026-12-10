@@ -146,6 +146,36 @@ def test_finished_read_replaces_and_removes_purchases() -> None:
     assert set(database.get_dlsite_purchases()) == {"RJ00000001", "RJ00000002"}
 
 
+def test_sign_out_discards_finished_preview_and_refuses_import(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from core import dlsite_account
+    from core.api import Api
+
+    reader, finished = _run_reader(_Fetch([_work("RJ00000001")]))
+    read_id = str(finished["read_id"])
+    assert finished["state"] == "done"
+    assert finished["preview"] == {"total": 1}
+    assert isinstance(reader.held(read_id), PurchaseRead)
+
+    api = Api.__new__(Api)
+    api.dlsite_purchase_reader = reader
+    monkeypatch.setattr(Api, "_dlsite_session_changed", lambda self: None)
+    assert api.disconnect_dlsite_account() == {"success": True}
+    assert dlsite_account.load_session() is None
+    assert database.get_dlsite_purchases() == {}
+    status = api.get_dlsite_purchase_read_status()
+    assert status["state"] == "idle"
+    assert status["read_id"] != read_id
+    assert status["progress"] == {}
+    assert "preview" not in status
+    assert "error" not in status
+    refused = api.import_dlsite_purchases(read_id, ["RJ00000001"])
+    assert refused["success"] is False
+    assert refused["error_code"] == "unknown_read"
+    assert database.get_all_games() == []
+
+
 def test_failed_or_cancelled_read_keeps_the_purchases() -> None:
     database.replace_dlsite_purchases([{"workno": "RJ55555555"}])
     fetch = _Fetch([_work("RJ00000001")])

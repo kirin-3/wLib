@@ -16,7 +16,7 @@ _NOT_READY = "The game catalog is still loading"
 _CATALOG_OFF = "The game catalog is turned off"
 _UNKNOWN_GAME = "This game is no longer in the catalog"
 # Store link kinds that a Discover add copies into the library.
-_LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch")
+_LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch", "animesharing")
 
 
 class DiscoverMixin(LibraryMixin):

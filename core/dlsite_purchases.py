@@ -167,8 +167,8 @@ class PurchaseReader:
 
     A finished read replaces the cached purchases, then calls `on_stored`
     (values and preview); the read is held in memory for two hours, or until
-    a new read starts, so Import applies exactly what the user saw. A
-    cancelled or failed read leaves the cache as it was.
+    a new read starts or sign-out resets it, so Import applies exactly what
+    the user saw. A cancelled or failed read leaves the cache as it was.
     """
 
     def __init__(
@@ -307,6 +307,18 @@ class PurchaseReader:
                     )
                 )
             return payload
+
+    def reset(self) -> None:
+        """Cancel any running read and forget the retained preview and import data."""
+        with self._lock:
+            self._cancel.set()
+            self._read_id = uuid.uuid4().hex
+            self._state = "idle"
+            self._result = None
+            self._preview = None
+            self._progress = {}
+            self._error = None
+            self._finished_at = 0.0
 
     def cancel(self) -> dict[str, object]:
         with self._lock:

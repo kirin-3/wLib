@@ -13,11 +13,12 @@ import pytest
 from catalog_fakes import FakeTransport, json_response, make_context, rows
 from catalog_server import __main__ as cli
 from catalog_server import net
-from catalog_server.config import STEAM_KEY_ENV, steam_key_from_env
-from catalog_server.net import Request, Response
+from catalog_server.config import STEAM_KEY_ENV, SiteLimits, steam_key_from_env
+from catalog_server.net import Pacer, Request, Response
 from catalog_server.notify import build_report
 from catalog_server.runner import background_step, fresh_step, run
 from catalog_server.sources import STEPS, get_sources
+from catalog_server.sources.base import YIELD_PUBLISH, Yield
 from catalog_server.sources.steam import (
     GET_APP_LIST_URL,
     GET_ITEMS_URL,
@@ -220,6 +221,79 @@ def test_fresh_lane_reads_apps_changed_since_the_last_check(tmp_path):
     lists = [r.url for r in transport.requests if GET_APP_LIST_URL in r.url]
     assert parse_qs(urlsplit(lists[-1]).query)["if_modified_since"] == [str(since)]
     assert _app_ids(ctx) == {339800}
+
+
+@pytest.mark.parametrize("interruption", ["budget", "yield"])
+@pytest.mark.parametrize("page_size", [1, 201])
+def test_fresh_lane_resumes_after_interruption(tmp_path, interruption, page_size):
+    first_page = list(range(1000, 1000 + page_size))
+    final_page = [2000]
+    items = [{**ADULT, "id": app_id} for app_id in first_page + final_page]
+    transport = _steam_transport(_items(*items))
+
+    def app_list(request):
+        cursor = int(parse_qs(urlsplit(request.url).query).get("last_appid", ["0"])[0])
+        apps = first_page if cursor == 0 else final_page
+        assert cursor in (0, first_page[-1])
+        return json_response(
+            {
+                "response": {
+                    "apps": [{"appid": app_id} for app_id in apps],
+                    "have_more_results": cursor == 0,
+                    "last_appid": apps[-1],
+                }
+            }
+        )
+
+    transport.routes.insert(0, (lambda r: GET_APP_LIST_URL in r.url, app_list))
+    ctx, clock = make_context(tmp_path, transport)
+    since = int(clock.now) - 86400
+    started = int(clock.now)
+    ctx.state.put("steam", "modified_since", since)
+    if interruption == "budget":
+        ctx.pacer = Pacer(
+            ctx.state,
+            transport,
+            clock=clock,
+            sleep=clock.sleep,
+            limits={"steam": SiteLimits(min_delay=0, budget=2, window=3600)},
+        )
+        error = net.BudgetExhausted
+    else:
+
+        def yield_at_checkpoint():
+            raise Yield(YIELD_PUBLISH)
+
+        ctx.on_checkpoint = yield_at_checkpoint
+        error = Yield
+    with pytest.raises(error):
+        fresh_step(SteamSource(KEY), ctx)
+    assert ctx.state.get("steam", "modified_since") == since
+    sent = len(transport.requests)
+    # Reopen the stores and recreate the source/context, like a daemon restart.
+    ctx.catalog.close()
+    ctx.state.close()
+    clock.sleep(3601)
+    ctx, _ = make_context(tmp_path, transport, clock=clock)
+    try:
+        fresh_step(SteamSource(KEY), ctx)
+        resumed = parse_qs(urlsplit(transport.requests[sent].url).query)
+        # A partially stored page must be retried; a complete one must be skipped.
+        cursor = first_page[-1] if page_size == 1 else 0
+        assert resumed.get("last_appid", ["0"]) == [str(cursor)]
+        assert resumed["if_modified_since"] == [str(since)]
+        assert _app_ids(ctx) == set(first_page + final_page)
+        assert ctx.state.get("steam", "modified_since") == started
+        assert ctx.state.get("steam", "incremental_last_appid") is None
+        assert ctx.state.get("steam", "incremental_started_at") is None
+        sent = len(transport.requests)
+        fresh_step(SteamSource(KEY), ctx)
+        next_check = parse_qs(urlsplit(transport.requests[sent].url).query)
+        assert "last_appid" not in next_check
+        assert next_check["if_modified_since"] == [str(started)]
+    finally:
+        ctx.catalog.close()
+        ctx.state.close()
 
 
 def test_an_app_missing_from_two_sweeps_is_marked_removed(tmp_path):

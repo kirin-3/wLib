@@ -2989,34 +2989,40 @@ def apply_library_backup(
                         "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
                         (key, value),
                     )
-            if created_ids or updated_ids:
-                # The legacy columns this import or sync merge wrote win: the
-                # F95 and LC state rows follow them (device-local, not synced).
-                from core.sources.state import reconcile_legacy_state
-
-                _ = reconcile_legacy_state(
-                    [*created_ids, *updated_ids], connection=conn
-                )
             conn.commit()
-            if settings_updated:
-                forget_sites_off()
-                # A backup or sync that turned sites on or off: the latest
-                # version of their games is picked again (design D11).
-                now_off = set(sites_off())
-                if now_off != was_off:
-                    try:
-                        _ = database.repick_latest_for_sites(now_off ^ was_off)
-                    except sqlite3.Error as exc:
-                        # The import is saved; the next check picks again.
-                        print(
-                            "[wLib] Applying the imported source choice failed: "
-                            + type(exc).__name__
-                        )
         except Exception:
             conn.rollback()
             _discard_cover_files(copied_covers)
             discard_sync_snapshot(snapshot)
             raise
+
+        if settings_updated:
+            forget_sites_off()
+        if created_ids or updated_ids:
+            # The legacy columns this import or sync merge wrote win: the
+            # F95 and LC state rows follow them (device-local, not synced).
+            # Commit settings and clear the cache first: sites_off() reads
+            # through another connection and must see the imported choice.
+            from core.sources.state import reconcile_legacy_state
+
+            with conn:
+                _ = conn.execute("BEGIN IMMEDIATE")
+                _ = reconcile_legacy_state(
+                    [*created_ids, *updated_ids], connection=conn
+                )
+        if settings_updated:
+            # A backup or sync that turned sites on or off: the latest
+            # version of their games is picked again (design D11).
+            now_off = set(sites_off())
+            if now_off != was_off:
+                try:
+                    _ = database.repick_latest_for_sites(now_off ^ was_off)
+                except sqlite3.Error as exc:
+                    # The import is saved; the next check picks again.
+                    print(
+                        "[wLib] Applying the imported source choice failed: "
+                        + type(exc).__name__
+                    )
 
     if snapshot:
         prune_sync_snapshots()

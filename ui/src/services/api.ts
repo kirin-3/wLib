@@ -1040,7 +1040,7 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
 
 export interface ArchiveInstallOptions {
   target_id?: number | null | undefined;
-  links?: StoreLink[] | undefined;
+  links?: (StoreLink | string)[] | undefined;
   archive_path: string;
   game_id?: number | null | undefined;
   title?: string | undefined;

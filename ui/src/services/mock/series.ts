@@ -2,6 +2,8 @@
 // Mirrors core/series.py and the series helpers of core/database.py.
 import type { GameRecord, SeriesMember } from "../api";
 import { readMockGames } from "./games";
+import { readMockSettings, writeMockSettings } from "./settings";
+import { renameSeriesFilterValue } from "../../utils/series";
 
 export const SERIES_NAME_MAX = 80;
 export const SERIES_ORDER_MAX = 20;
@@ -101,6 +103,15 @@ export const respondMockSeries = (method: string, args: unknown[]): unknown => {
       if (!inSeries(game)) return game;
       return spelling ? { ...game, series: spelling } : { ...game, series: "", series_order: "" };
     }));
+    if (spelling) {
+      const settings = readMockSettings();
+      settings.library_filter_presets = settings.library_filter_presets.map((preset) => ({
+        ...preset,
+        filterSeries: renameSeriesFilterValue(preset.filterSeries, oldName, spelling),
+        filterExcludedSeries: renameSeriesFilterValue(preset.filterExcludedSeries, oldName, spelling),
+      }));
+      writeMockSettings(settings);
+    }
     return { success: true, name: spelling, joined, before };
   }
   if (method === "set_games_series") {

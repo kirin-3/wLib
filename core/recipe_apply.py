@@ -22,6 +22,7 @@ from core.game_mods import (
     build_preview,
     change_mods,
     discard_staged,
+    join_rel,
     preview_payload,
     read_state,
     remove_mod,
@@ -263,21 +264,28 @@ def make_recipe(
         raise ModError("Choose the mods for the recipe.")
     if len(chosen) > MAX_PIECES:
         raise ModError(f"A recipe holds at most {MAX_PIECES} mods.")
-    pieces = [
-        RecipePiece(
-            name=mod.name,
-            file=RecipeFile(
-                mod.source or f"{mod.name}.zip",
-                mod.source_size if mod.source_sha256 else None,
-                mod.source_sha256,
-            ),
-            # The archive folder the mod used ("" for mods added before
-            # wLib recorded it: the archive's top, after the wrapper rule).
-            root=mod.source_root,
-            target=mod.target,
+    pieces: list[RecipePiece] = []
+    for mod in chosen:
+        source_root, target = mod.source_root, mod.target
+        if not source_root and mod.files:
+            top = mod.files[0].split("/", 1)[0]
+            if all(rel.startswith(f"{top}/") for rel in mod.files):
+                # An empty recipe root strips a wrapper. Name the folder
+                # explicitly and keep it in the target to preserve placement.
+                source_root = top
+                target = join_rel(target, top)
+        pieces.append(
+            RecipePiece(
+                name=mod.name,
+                file=RecipeFile(
+                    mod.source or f"{mod.name}.zip",
+                    mod.source_size if mod.source_sha256 else None,
+                    mod.source_sha256,
+                ),
+                root=source_root,
+                target=target,
+            )
         )
-        for mod in chosen
-    ]
     requires: list[RequiredFile] = []
     if require_replaced:
         seen: set[str] = set()
@@ -287,11 +295,18 @@ def make_recipe(
                 if key in seen:
                     continue
                 seen.add(key)
-                kept = to_os(root, f"{originals_rel()}/{game_path}")
-                current = to_os(root, game_path)
-                if os.path.isfile(kept):
+                original = state.originals.get(key)
+                kept = (
+                    to_os(root, f"{originals_rel()}/{original}") if original else None
+                )
+                current = (
+                    find_case_insensitive(root, game_path)
+                    if state.deployed.get(key) is None
+                    else None
+                )
+                if kept is not None and os.path.isfile(kept):
                     source = kept
-                elif state.deployed.get(key) is None and os.path.isfile(current):
+                elif current is not None and os.path.isfile(current):
                     source = current
                 else:
                     continue

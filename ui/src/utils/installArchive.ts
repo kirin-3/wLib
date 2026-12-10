@@ -3,7 +3,7 @@
 import type { StoreLink } from "../services/api";
 
 export interface InstallArchiveSeed {
-  links?: StoreLink[];
+  links?: (StoreLink | string)[];
   title: string;
   version: string;
   creator: string;

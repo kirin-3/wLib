@@ -5,6 +5,7 @@ import vue from "@vitejs/plugin-vue";
 import { createServer, type Plugin } from "vite";
 import { createRenderer, defineComponent, h, nextTick, ref } from "vue";
 import { createMemoryHistory, createRouter } from "vue-router";
+import type { InstallArchiveRequest } from "../../utils/installArchive";
 
 interface NodeStub {
   type: string;
@@ -111,8 +112,9 @@ function textOf(node: NodeStub): string {
   return node.children.map(textOf).join("");
 }
 
-test("AddGameModal carries hidden original_title from query to addGame and clears it on reset", async () => {
+async function checkAddGameModal(scenario: "save" | "archive") {
   const addGameCalls: unknown[][] = [];
+  const archiveRequests: CustomEvent<InstallArchiveRequest>[] = [];
   globalThis.window = {
     pywebview: {
       api: {
@@ -135,7 +137,9 @@ test("AddGameModal carries hidden original_title from query to addGame and clear
     },
     addEventListener() {},
     removeEventListener() {},
-    dispatchEvent() {},
+    dispatchEvent(event: Event) {
+      if (event.type === "wlib-install-archive") archiveRequests.push(event as CustomEvent<InstallArchiveRequest>);
+    },
   } as unknown as Window & typeof globalThis;
 
   const vuePlugin = vue() as Plugin;
@@ -267,6 +271,33 @@ test("AddGameModal carries hidden original_title from query to addGame and clear
       "original_title should not be rendered in a visible input",
     );
 
+    if (scenario === "archive") {
+      const sitePages = nodes.find((node) => node.props.id === "add-game-site-page");
+      assert.ok(sitePages);
+      sitePages.value = "  https://f95zone.to/threads/123/  \r\n\n https://vndb.org/v17 \n";
+      sitePages.dispatch("input", { target: sitePages });
+      await nextTick();
+      const installButton = walkNodes(container).find(
+        (node) => node.type === "button" && textOf(node).includes("Install from archive"),
+      );
+      assert.ok(installButton && typeof installButton.props.onClick === "function");
+      await (installButton.props.onClick as () => Promise<void>)();
+      await nextTick();
+
+      assert.equal(isOpen.value, false);
+      assert.deepEqual(router.currentRoute.value.query, {});
+      assert.equal(archiveRequests.length, 1);
+      const seed = archiveRequests[0]!.detail.seed;
+      assert.ok(seed);
+      assert.deepEqual(seed.links, [
+        dlsiteLink, "https://f95zone.to/threads/123/", "https://vndb.org/v17",
+      ]);
+      assert.equal(seed.title, "Summer Witches!");
+      assert.equal(addGameCalls.length, 0);
+      app.unmount();
+      return;
+    }
+
     // Click "Save to library" and verify original_title reaches add_game.
     const saveButton = nodes.find(
       (node) => node.type === "button" && textOf(node).includes("Save to library"),
@@ -327,4 +358,10 @@ test("AddGameModal carries hidden original_title from query to addGame and clear
     await server.close();
     delete (globalThis as { window?: unknown }).window;
   }
-});
+}
+
+test("AddGameModal carries hidden original_title from query to addGame and clears it on reset", () =>
+  checkAddGameModal("save"));
+
+test("AddGameModal carries typed site pages into the archive seed after closing", () =>
+  checkAddGameModal("archive"));

@@ -3215,6 +3215,47 @@ def _series_members(cursor: sqlite3.Cursor, name: str) -> list[SeriesMember]:
     ]
 
 
+def _rename_series_filter_presets(cursor: sqlite3.Cursor, old: str, new: str) -> None:
+    row = cast(
+        tuple[object] | None,
+        cursor.execute(
+            "SELECT value FROM settings WHERE key = 'library_filter_presets'"
+        ).fetchone(),
+    )
+    if row is None:
+        return
+    try:
+        presets = cast(object, json.loads(str(row[0])))
+    except (ValueError, TypeError):
+        return
+    if not isinstance(presets, list):
+        return
+    # Rewrite only these rules, preserving other fields (including newer ones).
+    changed = False
+    for preset in cast(list[object], presets):
+        if not isinstance(preset, dict):
+            continue
+        entry = cast(dict[str, object], preset)
+        for field in ("filterSeries", "filterExcludedSeries"):
+            values = entry.get(field)
+            if not isinstance(values, list):
+                continue
+            rewritten = [
+                new
+                if isinstance(value, str) and _series_key(value) == _series_key(old)
+                else value
+                for value in cast(list[object], values)
+            ]
+            if rewritten != values:
+                entry[field] = rewritten
+                changed = True
+    if changed:
+        _ = cursor.execute(
+            "UPDATE settings SET value = ? WHERE key = 'library_filter_presets'",
+            (json.dumps(presets),),
+        )
+
+
 def rename_series(old_name: object, new_name: object) -> dict[str, object]:
     """Rename a series, or remove it when `new_name` is empty.
 
@@ -3243,6 +3284,7 @@ def rename_series(old_name: object, new_name: object) -> dict[str, object]:
                 + "AND wlib_series_key(series) = wlib_series_key(?)",
                 (new, old),
             )
+            _rename_series_filter_presets(cursor, old, new)
         else:
             _ = cursor.execute(
                 "UPDATE games SET series = '', series_order = '' "

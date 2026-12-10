@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { extensionAddQuery, extensionGameId, extensionOpenQuery, gamePage, libraryOpenQuery, readQueryScreenshots, readStoreLinks } from "./storeLinks.ts";
+import { extensionAddQuery, extensionGameId, extensionOpenQuery, gamePage, libraryOpenQuery, readQueryScreenshots, readStoreLinks, storeLabel } from "./storeLinks.ts";
 const link = {source:"vndb", id:"v1", url:"https://vndb.org/v1"};
 test("extension link-only import and game-ID open survive query transport", () => {
   const query = extensionAddQuery({title:"Novel", links:[link], tags:["Fantasy"]});
@@ -22,6 +22,14 @@ test("library open requests identify store-link-only games by id", () => {
     f95url: "https://f95zone.to/threads/normal.31/",
     gameId: "31",
   });
+});
+test("Anime-Sharing links survive extension import with their site label", () => {
+  const animeSharing = { source: "animesharing", id: "500", url: "https://www.anime-sharing.com/threads/500/" };
+  const fanza = { source: "fanza", id: "d_123456", url: "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_123456/" };
+  const links = [animeSharing, fanza];
+  assert.deepEqual(readStoreLinks(links), links);
+  assert.deepEqual(readStoreLinks(extensionAddQuery({ title: "Game", links }).links), links);
+  assert.equal(storeLabel("animesharing"), "Anime-Sharing");
 });
 test("links reject unsafe URLs, invalid values and duplicates", () => {
   assert.deepEqual(readStoreLinks([link, link, { ...link, url:"javascript:alert(1)"}, null]), [link]);

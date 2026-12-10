@@ -370,14 +370,24 @@ class SteamSource:
         since = ctx.state.get(SITE, "modified_since")
         if self._key is None or not isinstance(since, int):
             return
-        started = _unix(ctx.now())
-        last = 0
+        started = ctx.state.get(SITE, "incremental_started_at")
+        if not isinstance(started, int):
+            started = _unix(ctx.now())
+            ctx.state.put(SITE, "incremental_started_at", started)
+        cursor = ctx.state.get(SITE, "incremental_last_appid", 0)
+        last = cursor if isinstance(cursor, int) else 0
         while True:
             apps, more, last = self._app_list(ctx, last_appid=last, since=since)
             self._read_all(ctx, apps, named)
             if not more:
                 break
+            # Only advance after every GetItems batch in this page is stored.
+            ctx.state.put(SITE, "incremental_last_appid", last)
             ctx.checkpoint()
+        # Clear the cursor before advancing the watermark: a crash can replay
+        # work, but must never reuse an old cursor with the new watermark.
+        ctx.state.put(SITE, "incremental_last_appid", None)
+        ctx.state.put(SITE, "incremental_started_at", None)
         ctx.state.put(SITE, "modified_since", started)
 
     # --- weekly sweep ---

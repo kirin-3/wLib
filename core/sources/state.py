@@ -162,7 +162,7 @@ def legacy_from_rows(
         result["latest_version"], result["latest_site"] = ryuu
 
     elif lc_choice_changed and (
-        game.get("latest_site") in ("lc", "both")
+        game.get("latest_site") in ("f95", "lc", "both")
         or (
             game.get("latest_site") == "ryuugames"
             and not uses_source(game, "ryuugames")
@@ -178,7 +178,9 @@ def legacy_from_rows(
         status = coerce_dev_status(deciding.get("dev_status"))
         if status != status_from_flags(game):
             result["thread_completed"] = 1 if status == "completed" else 0
-            if status in ("onhold", "abandoned"):
+            if status in ("onhold", "abandoned") or (
+                status == "" and _text(deciding.get("status_at"))
+            ):
                 result["thread_onhold"] = 1 if status == "onhold" else 0
                 result["thread_abandoned"] = 1 if status == "abandoned" else 0
     if (

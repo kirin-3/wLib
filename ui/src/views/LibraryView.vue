@@ -16,6 +16,7 @@ import {
   cloneFilterSet,
   smartCollectionEditCanSave,
   smartCollectionEditHasChanges,
+  renameSmartCollectionEditSeries,
   startSmartCollectionEditState,
   type SmartCollectionEditState,
 } from "../utils/smartCollectionEdit";
@@ -969,6 +970,7 @@ const commitSeriesRename = async () => {
   const stored = result.name || newName;
   filterSeries.value = renameSeriesFilterValue(filterSeries.value, oldName, stored);
   filterExcludedSeries.value = renameSeriesFilterValue(filterExcludedSeries.value, oldName, stored);
+  if (smartEdit.value) renameSmartCollectionEditSeries(smartEdit.value, oldName, stored);
   cancelSeriesRename();
 };
 const removeSeries = async (name: string) => {

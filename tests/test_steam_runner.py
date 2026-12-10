@@ -123,6 +123,55 @@ def test_steam_runner_uses_stored_display_mode(monkeypatch, tmp_path):
     assert received == ["x11"]
 
 
+@pytest.mark.parametrize(
+    ("game_command", "global_command", "command_count"),
+    [
+        ("", "", 0),
+        ("game-after", "", 1),
+        ("", "global-after", 1),
+        ("game-after", "global-after", 2),
+    ],
+)
+def test_runner_waits_for_each_after_command(
+    monkeypatch, game_command, global_command, command_count
+):
+    import threading
+    from unittest.mock import Mock
+
+    from core import database, game_launch, launch_commands, launcher
+
+    game_id = database.add_game("Game", "/game")
+    database.update_game(
+        game_id, {"post_exit_command": game_command}, allow_launch_commands=True
+    )
+    database.update_setting("post_exit_command", global_command)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+    monkeypatch.setattr(steam_runner, "create_record", lambda _: True)
+    monkeypatch.setattr(steam_runner, "remove_record", lambda _: None)
+    monkeypatch.setattr(launcher, "Launcher", Mock)
+
+    done = threading.Event()
+    after_done = Mock(spec=threading.Event)
+    stop_requested = threading.Event()
+    events = iter([done, after_done, stop_requested])
+    monkeypatch.setattr(threading, "Event", lambda: next(events))
+
+    def launch(_launcher, _game_id, _request, callback, **kwargs):
+        assert kwargs["after_commands_done"] is after_done
+        callback({"isFinal": True})
+        return {"success": True}
+
+    monkeypatch.setattr(game_launch, "launch_tracked", launch)
+
+    assert steam_runner.run(game_id) == 0
+    if command_count:
+        after_done.wait.assert_called_once_with(
+            command_count * (launch_commands.TIMEOUT_SECONDS + 10) + 30
+        )
+    else:
+        after_done.wait.assert_not_called()
+
+
 def test_error_reporting_window_and_child(monkeypatch, tmp_path):
     import subprocess
     from core import desktop_notify, steam_script

@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from core import database
@@ -145,6 +147,59 @@ def test_rename_keeps_positions_and_reports_the_old_values():
     assert result["joined"] is False
     assert result["before"] == [{"id": a, "series": "Saga", "series_order": "1"}]
     assert _series(a) == ("New Saga", "1")
+
+
+@pytest.mark.parametrize(
+    ("old", "requested", "target", "stored"),
+    [
+        ("Saga", "New Saga", "", "New Saga"),
+        ("Été à Tokyo", "Summer", "", "Summer"),
+        ("Saga", "TARGET", "Target", "Target"),
+        ("Saga", "SAGA", "", "SAGA"),
+    ],
+)
+def test_rename_updates_saved_smart_collection_series_rules(
+    old: str, requested: str, target: str, stored: str
+):
+    init_db()
+    game_id = _game("Part 1", series=old, series_order="1")
+    if target:
+        _ = _game("Part 2", series=target)
+    presets = [
+        {
+            "name": "Included",
+            "filterSeries": [old.upper(), "Other", "\u0000none"],
+            "filterExcludedSeries": ["Unrelated"],
+            "filterTags": [old],
+            "futureField": {"keep": True},
+        },
+        {
+            "name": "Excluded",
+            "filterExcludedSeries": [f"  {old.lower()}  ", "Other"],
+        },
+        {"name": "Legacy", "filterEngines": ["Ren'Py"]},
+    ]
+    update_setting("library_filter_presets", json.dumps(presets))
+
+    result = rename_series(old.lower(), requested)
+
+    assert result["name"] == stored
+    assert _series(game_id) == (stored, "1")
+    presets[0]["filterSeries"] = [stored, "Other", "\u0000none"]
+    presets[1]["filterExcludedSeries"] = [stored, "Other"]
+    assert json.loads(get_setting("library_filter_presets")) == presets
+
+
+@pytest.mark.parametrize("raw", ["not json", '"not a list"', "[]"])
+def test_rename_leaves_unreadable_or_empty_presets_unchanged(raw: str):
+    init_db()
+    game_id = _game("Part 1", series="Saga")
+    update_setting("library_filter_presets", raw)
+
+    _ = rename_series("Saga", "New Saga")
+
+    assert _series(game_id) == ("New Saga", "")
+    assert get_setting("library_filter_presets") == raw
 
 
 def test_remove_clears_positions_and_set_games_series_restores_them():

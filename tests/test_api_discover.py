@@ -10,6 +10,10 @@ from discover_catalog import make_catalog
 
 from core import database
 from core.api import Api
+from core.api_mixins.base import (
+    SOURCES_RESOLVED_ONCE_SETTING,
+    SOURCE_TAGS_MERGED_ONCE_SETTING,
+)
 from core.catalog import CatalogClient
 from core.database import get_game, init_db, update_setting
 from core.downloads.queue import QueueJob
@@ -234,6 +238,34 @@ def test_wishlist_a_dlsite_only_game(tmp_path, monkeypatch) -> None:
     assert game["title"] == "English Title" and game["exe_path"] == ""
     assert ("dlsite", "RJ01234567") in _links(game_id)
     assert ("vndb", "v77") in _links(game_id)
+
+
+def test_wishlist_a_fanza_only_animesharing_game(tmp_path, monkeypatch) -> None:
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = _api(
+        tmp_path,
+        monkeypatch,
+        sql="""
+        INSERT INTO animesharing_threads (thread_id, raw_title, title, maker,
+          fanza_codes, url, first_seen, last_seen) VALUES
+          (500, 'FANZA game', 'FANZA game', 'Studio', '["d_123456"]',
+           'https://www.anime-sharing.com/threads/500/', '2026-01-01', '2026-01-01');
+        INSERT INTO game_groups (src, id, group_key) VALUES
+          ('animesharing', '500', 'animesharing:500');
+        """,
+    )
+    result = api.add_discover_game("animesharing:500")
+    assert result["success"] and result["created"] is True
+    game_id = cast(int, result["game_id"])
+    game = get_game(game_id)
+    assert game is not None and game["exe_path"] == ""
+    assert _links(game_id) == {("animesharing", "500"), ("fanza", "d_123456")}
+    assert api.add_discover_game("animesharing:500") == {
+        "success": True,
+        "game_id": game_id,
+        "created": False,
+    }
 
 
 def test_store_link_match_gets_the_f95_thread_attached(tmp_path, monkeypatch) -> None:

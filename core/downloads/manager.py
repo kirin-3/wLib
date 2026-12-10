@@ -521,9 +521,9 @@ class DownloadManager:
         """Download every file of a DLsite purchase, one after another (design D4).
 
         Each part's size is read first, for the disk check and the progress
-        over all parts. A part already published with its full size (from an
-        earlier run) is kept. Each part continues from its partial file with
-        a Range request, or starts over. Returns the first part.
+        over all parts. Published and partial files belong to this job, so
+        only an earlier run of the same job can supply completed parts or
+        resumable bytes. Returns the first part.
         """
         from core.downloads.hosts import dlsite
 
@@ -536,7 +536,12 @@ class DownloadManager:
                 raise DownloadPaused()
             if signals.cancel.is_set():
                 raise DownloadError("cancelled")
-            infos.append(dlsite.probe(url, job.workno or "dlsite", index))
+            info = dlsite.probe(url, job.workno or "dlsite", index)
+            # DLsite reuses names and fixed volume sizes across releases.
+            # A common prefix keeps the volume set intact in the shared root.
+            info.name = f"{job.id}-{safe_download_name(info.name)}"
+            info.resume_key = f"{job.id}:{info.resume_key}"
+            infos.append(info)
         sizes = [info.size for info in infos]
         total = sum(size for size in sizes if size is not None)
         known_total = total if all(size is not None for size in sizes) else None
@@ -549,9 +554,19 @@ class DownloadManager:
                 and existing.stat().st_size == info.size
             ):
                 finished[index] = existing
-        needed = sum(
-            size or 0 for index, size in enumerate(sizes) if index not in finished
-        )
+        needed = 0
+        for index, info in enumerate(infos):
+            if index in finished or info.size is None:
+                continue
+            remaining = info.size
+            part_name = resume_part_name(info)
+            if part_name:
+                partial = target_dir / part_name
+                if partial.is_file():
+                    offset = partial.stat().st_size
+                    if offset <= info.size:
+                        remaining -= offset
+            needed += remaining
         if needed and shutil.disk_usage(target_dir).free < needed:
             raise DownloadError(f"Not enough disk space: {needed} bytes needed")
         done: int = sum(path.stat().st_size for path in finished.values())

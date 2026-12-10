@@ -7,7 +7,8 @@ from contextlib import closing
 import pytest
 
 from core import database
-from core.library_backup import apply_library_backup, build_sync_backup
+from core.library_backup import SYNC_SECTIONS, apply_library_backup, build_sync_backup
+from core.source_choices import sites_off
 from core.sources import state
 from core.sources.base import DevStatus
 
@@ -490,6 +491,32 @@ def _matches_rows(game_id: int) -> dict[str, tuple[object, object]]:
         return state.legacy_matches_rows(game_id, connection=conn)
 
 
+def test_f95_only_version_clears_when_off_and_returns_when_on():
+    database.init_db()
+    game_id = database.add_game("F95 only", "/f95", F95, "0.1")
+    assert game_id is not None
+    _record(game_id, "f95", "100", "0.5", "2026-01-01T00:00:00Z")
+    game = _game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("0.5", "f95")
+    source_row = _rows(game_id)["f95"]
+
+    assert _set_sites_off("f95") == 1
+    game = _game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("", "")
+    assert (game["f95_latest_version"], game["f95_latest_at"]) == (
+        "0.5",
+        "2026-01-01T00:00:00Z",
+    )
+    _ = database.reconcile_source_state([game_id])
+    assert _rows(game_id)["f95"] == source_row
+
+    assert _set_sites_off() == 1
+    game = _game(game_id)
+    assert (game["latest_version"], game["latest_site"]) == ("0.5", "f95")
+    assert _rows(game_id)["f95"] == source_row
+    assert _matches_rows(game_id) == {}
+
+
 def test_f95_off_lets_lc_decide_version_and_status(both_sites: int):
     _record(both_sites, "f95", "100", "1.0", "2026-01-01T00:00:00Z")
     _record(both_sites, "lc", "200", "1.1", "2026-01-02T00:00:00Z")
@@ -508,6 +535,50 @@ def test_f95_off_lets_lc_decide_version_and_status(both_sites: int):
     game = _game(both_sites)
     assert (game["latest_version"], game["latest_site"]) == ("1.1", "lc")
     assert (game["thread_onhold"], game["thread_abandoned"]) == (1, 0)
+
+
+@pytest.mark.parametrize("f95_status", ["onhold", "abandoned"])
+def test_f95_off_ongoing_lc_clears_old_status_flags(
+    both_sites: int, f95_status: DevStatus
+):
+    _status(both_sites, "f95", "100", f95_status, "2026-01-01T00:00:00Z")
+    _status(both_sites, "lc", "200", "", "2026-01-02T00:00:00Z")
+    assert _rows(both_sites)["f95"]["dev_status"] == f95_status
+    assert _rows(both_sites)["lc"]["dev_status"] == ""
+
+    assert _set_sites_off("f95") == 1
+    game = _game(both_sites)
+    assert (
+        game["thread_completed"],
+        game["thread_onhold"],
+        game["thread_abandoned"],
+    ) == (0, 0, 0)
+    _ = database.reconcile_source_state([both_sites])
+    assert _rows(both_sites)["lc"]["dev_status"] == ""
+    assert _rows(both_sites)["f95"]["dev_status"] == f95_status
+
+    assert _set_sites_off() == 1
+    game = _game(both_sites)
+    assert (game["thread_onhold"], game["thread_abandoned"]) == (
+        int(f95_status == "onhold"),
+        int(f95_status == "abandoned"),
+    )
+    assert _rows(both_sites)["lc"]["dev_status"] == ""
+    assert _matches_rows(both_sites) == {}
+
+
+@pytest.mark.parametrize("f95_status", ["onhold", "abandoned"])
+def test_f95_off_unknown_lc_status_keeps_old_status_flags(
+    both_sites: int, f95_status: DevStatus
+):
+    _status(both_sites, "f95", "100", f95_status, "2026-01-01T00:00:00Z")
+    assert _rows(both_sites)["lc"]["status_at"] == ""
+    _ = _set_sites_off("f95")
+    game = _game(both_sites)
+    assert (game["thread_onhold"], game["thread_abandoned"]) == (
+        int(f95_status == "onhold"),
+        int(f95_status == "abandoned"),
+    )
 
 
 def test_every_thread_off_takes_the_ryuugames_version(both_sites: int):
@@ -551,6 +622,44 @@ def test_imported_sources_off_picks_the_latest_again(both_sites: int):
     assert database.get_setting("sources_off") == '["f95"]'
     game = _game(both_sites)
     assert (game["latest_version"], game["latest_site"]) == ("1.1", "lc")
+
+
+@pytest.mark.parametrize("remote_f95_off", [False, True])
+@pytest.mark.parametrize("sync,mirror", [(False, False), (True, False), (True, True)])
+@pytest.mark.parametrize("new_game", [False, True])
+def test_import_reconciles_status_with_imported_source_choices(
+    both_sites: int, remote_f95_off: bool, sync: bool, mirror: bool, new_game: bool
+):
+    _status(both_sites, "lc", "200", "completed", "2026-01-02T00:00:00Z")
+    backup = build_sync_backup("2026-01-03T00:00:00Z", "other-device")
+    # On the remote device these flags belong to LC if F95 is off, else F95.
+    metadata = backup["games"][0]["metadata"]
+    metadata["thread_completed"] = 1
+    metadata["thread_states_at"] = "2026-01-02T00:00:00Z"
+    backup["settings"]["general"]["sources_off"] = '["f95"]' if remote_f95_off else "[]"
+
+    database.update_setting("sources_off", "[]" if remote_f95_off else '["f95"]')
+    _ = database.repick_latest_for_sites({"f95"})
+    assert sites_off() == (frozenset() if remote_f95_off else frozenset({"f95"}))
+    if new_game:
+        database.delete_game(both_sites)
+
+    result = apply_library_backup(
+        backup, {"sections": SYNC_SECTIONS}, sync=sync, mirror=mirror
+    )
+    assert result["created" if new_game else "updated"] == 1
+    (game,) = database.get_all_games()
+    game_id = int(str(game["id"]))
+    assert sites_off() == (frozenset({"f95"}) if remote_f95_off else frozenset())
+    assert game["thread_completed"] == 1
+    rows = _rows(game_id)
+    assert rows["f95"]["dev_status"] == ("" if remote_f95_off else "completed")
+    # LC's separate Completed flag is device-local; a new row can recover it
+    # from the imported thread flags only when LC decides them.
+    assert rows["lc"]["dev_status"] == (
+        "" if new_game and not remote_f95_off else "completed"
+    )
+    assert _matches_rows(game_id) == {}
 
 
 def _ryuu_link(game_id: int) -> None:
@@ -658,6 +767,23 @@ def test_vndb_cancelled_sets_abandoned():
     game_id = _vndb_only()
     _status(game_id, "vndb", "v17", "abandoned")
     assert _flags(game_id) == (0, 0, 1)
+
+
+def test_vndb_resumed_development_clears_abandoned():
+    from core import vndb
+
+    game_id = _vndb_only()
+    cancelled = vndb.dev_status(2)
+    ongoing = vndb.dev_status(1)
+    assert cancelled == "abandoned" and ongoing == ""
+    _status(game_id, "vndb", "v17", cancelled, "2026-01-01T00:00:00Z")
+    assert _flags(game_id) == (0, 0, 1)
+
+    _status(game_id, "vndb", "v17", ongoing, "2026-01-02T00:00:00Z")
+    assert _flags(game_id) == (0, 0, 0)
+    row = _rows(game_id)["vndb"]
+    assert (row["dev_status"], row["status_at"]) == ("", "2026-01-02T00:00:00Z")
+    assert _matches_rows(game_id) == {}
 
 
 def test_vndb_does_not_decide_next_to_an_f95_thread():

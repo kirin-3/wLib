@@ -3,8 +3,8 @@ import { PROVIDER_ORDER, sourceInUse } from "./gameSources.ts";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import type { GameRecord, StoreLink } from "../services/api";
 
-const SOURCES = new Set(["dlsite", "steam", "itch", "fanza", "patreon", "subscribestar", "gumroad", "vndb", "ryuugames", "other"]);
-export const storeLabel = (source: string): string => ({ dlsite: "DLsite", steam: "Steam", itch: "itch.io", fanza: "Fanza / DMM", patreon: "Patreon", subscribestar: "SubscribeStar", gumroad: "Gumroad", vndb: "VNDB", ryuugames: "Ryuugames", other: "Website" }[source] || source);
+const SOURCES = new Set(["dlsite", "steam", "itch", "fanza", "patreon", "subscribestar", "gumroad", "vndb", "ryuugames", "animesharing", "other"]);
+export const storeLabel = (source: string): string => ({ dlsite: "DLsite", steam: "Steam", itch: "itch.io", fanza: "Fanza / DMM", patreon: "Patreon", subscribestar: "SubscribeStar", gumroad: "Gumroad", vndb: "VNDB", ryuugames: "Ryuugames", animesharing: "Anime-Sharing", other: "Website" }[source] || source);
 export const queryText = (value: unknown): string => typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : "";
 export function readStoreLinks(value: unknown): StoreLink[] {
   if (typeof value === "string") {

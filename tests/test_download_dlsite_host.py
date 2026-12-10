@@ -189,15 +189,15 @@ def test_three_parts_download_in_order(server: _Server, tmp_path: Path) -> None:
     snapshot = _wait(manager, "job1", (DONE, FAILED))
     assert snapshot["outcome"] == DONE, snapshot
     names = [Path(str(p)).name for p in cast(list[str], snapshot["archive_parts"])]
-    assert names == [name for name, _ in server.parts]
-    assert Path(str(snapshot["archive_path"])).name == f"{WORKNO}.part1.exe"
+    assert names == [f"job1-{name}" for name, _ in server.parts]
+    assert Path(str(snapshot["archive_path"])).name == f"job1-{WORKNO}.part1.exe"
     assert (
         snapshot["bytes"]
         == snapshot["total"]
         == sum(len(data) for _, data in server.parts)
     )
     for name, data in server.parts:
-        assert (tmp_path / name).read_bytes() == data
+        assert (tmp_path / f"job1-{name}").read_bytes() == data
 
 
 def test_pause_resume_and_restart_continue_each_part(
@@ -216,7 +216,7 @@ def test_pause_resume_and_restart_continue_each_part(
     assert manager.pause("job2")
     paused = _wait(manager, "job2", (STOPPED,))
     assert paused["stage"] == "paused"
-    assert (tmp_path / f"{WORKNO}.part1.exe").is_file()
+    assert (tmp_path / f"job2-{WORKNO}.part1.exe").is_file()
     print("after pause", sorted(p.name for p in tmp_path.iterdir()), paused)
     # A restart: a new manager reads the parts again; part 1 is kept, part 2 continues.
     server.slow.clear()
@@ -227,7 +227,7 @@ def test_pause_resume_and_restart_continue_each_part(
     assert done["outcome"] == DONE, done
     assert any(entry.startswith("1:bytes=") for entry in server.ranges)
     for name, data in server.parts:
-        assert (tmp_path / name).read_bytes() == data
+        assert (tmp_path / f"job2-{name}").read_bytes() == data
     assert not list(tmp_path.glob("*.part")), "no partial file stays"
 
 

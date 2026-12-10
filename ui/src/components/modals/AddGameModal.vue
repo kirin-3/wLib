@@ -351,7 +351,7 @@ const close = () => {
 const installFromArchive = async () => {
   if (props.saving || isSubmitting.value || lcError.value || findingPartner.value) return;
   const seed = {
-    links: links.value,
+    links: [...links.value, ...submittedSiteLinks.value],
     title: title.value, version: version.value, creator: developer.value,
     engine: engine.value, f95Url: f95Url.value, coverImage: coverImage.value,
     tags: tags.value, rating: rating.value,

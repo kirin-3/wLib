@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { filterSetHasRules, type LibraryFilterSet } from "./libraryFilters.ts";
 import type { LibraryFilterPreset, SmartCollection, SortState } from "./libraryViewState.ts";
+import { renameSeriesFilterValue } from "./series.ts";
 
 export interface SmartCollectionEditState {
   name: string;
@@ -9,6 +10,18 @@ export interface SmartCollectionEditState {
   draft: LibraryFilterSet;
   sort: SortState;
 }
+
+/** Follow a series rename without losing edits or marking a clean draft dirty. */
+export const renameSmartCollectionEditSeries = (
+  state: SmartCollectionEditState,
+  from: string,
+  to: string,
+): void => {
+  for (const set of [state.initial, state.draft]) {
+    set.filterSeries = renameSeriesFilterValue(set.filterSeries, from, to);
+    set.filterExcludedSeries = renameSeriesFilterValue(set.filterExcludedSeries, from, to);
+  }
+};
 
 export const cloneFilterSet = (set: LibraryFilterSet): LibraryFilterSet => ({
   filterCollection: set.filterCollection,

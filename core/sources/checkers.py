@@ -841,12 +841,13 @@ class VndbChecker(LiveValuesChecker):
             tags = _named_tags(self.site, found.tag_ids)
             if tags is not None:
                 values["tags"] = tags
+            # The sink may resolve immediately; it needs the live-read marker.
+            self.mark_read(game_id, ref, read_at)
             sink.record_values(game_id, self.site, ref.external_id, values)
             if found.dev_status is not None:
                 sink.record_status(
                     game_id, self.site, ref.external_id, found.dev_status, at=read_at
                 )
-            self.mark_read(game_id, ref, read_at)
             return True
         if vn_id in read.failed:
             if options.catalog_enabled:
@@ -902,6 +903,9 @@ class SteamChecker(LiveValuesChecker):
             return False
         if ref.external_id in read.failed:
             return False
+        # Mark successful reads before the sink can enqueue a resolver.
+        # A delisted or unknown app keeps its stored values until it is read again.
+        self.mark_read(game_id, ref, read_at)
         found = read.found.get(ref.external_id)
         if found is not None:
             values: SourceValues = {**found.values}
@@ -909,6 +913,4 @@ class SteamChecker(LiveValuesChecker):
             if tags is not None:
                 values["tags"] = tags
             sink.record_values(game_id, self.site, ref.external_id, values)
-        # A delisted or unknown app keeps its stored values until it is read again.
-        self.mark_read(game_id, ref, read_at)
         return found is not None

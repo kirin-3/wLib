@@ -4,6 +4,7 @@ import test from "node:test";
 import { emptyFilterSet } from "./libraryFilters.ts";
 import {
   buildPresetFromEditState,
+  renameSmartCollectionEditSeries,
   smartCollectionEditCanSave,
   smartCollectionEditHasChanges,
   startSmartCollectionEditState,
@@ -49,6 +50,33 @@ test("falls back to the current sort when the smart collection has no stored sor
   });
   assert.deepEqual(state.sort, { sortBy: "date_added", sortDir: "desc" });
   assert.equal(smartCollectionEditHasChanges(state), false);
+});
+
+test("series renames update draft and baseline while preserving unsaved edits", () => {
+  const smart = sampleSmart({
+    rules: {
+      ...emptyFilterSet(),
+      filterSeries: ["SAGA", "Target"],
+      filterExcludedSeries: ["saga", "Other"],
+    },
+  });
+  const state = startSmartCollectionEditState(smart, { sortBy: "title", sortDir: "asc" });
+  renameSmartCollectionEditSeries(state, "Saga", "Target");
+  assert.deepEqual(state.draft.filterSeries, ["Target"]);
+  assert.deepEqual(state.draft.filterExcludedSeries, ["Target", "Other"]);
+  assert.deepEqual(state.initial, state.draft);
+  assert.equal(smartCollectionEditHasChanges(state), false);
+  assert.deepEqual(smart.rules.filterSeries, ["SAGA", "Target"]);
+
+  state.draft.filterTags = ["sandbox"];
+  state.draft.filterSeries = ["Target", "Draft only"];
+  renameSmartCollectionEditSeries(state, "target", "New Saga");
+  assert.deepEqual(state.draft.filterSeries, ["New Saga", "Draft only"]);
+  assert.deepEqual(state.initial.filterSeries, ["New Saga"]);
+  assert.deepEqual(state.draft.filterExcludedSeries, ["New Saga", "Other"]);
+  assert.deepEqual(state.draft.filterTags, ["sandbox"]);
+  assert.equal(smartCollectionEditHasChanges(state), true);
+  assert.deepEqual(buildPresetFromEditState(state).filterSeries, ["New Saga", "Draft only"]);
 });
 
 test("blocks saving when every rule is removed and builds a clean preset otherwise", () => {

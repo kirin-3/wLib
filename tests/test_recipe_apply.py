@@ -6,6 +6,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import time
 import zipfile
 from pathlib import Path
@@ -410,6 +411,51 @@ def test_make_export_delete_import_and_apply_round_trip(env, tmp_path):
     assert (root / "www/img/a.png").read_text() == "uncensored"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Needs case-sensitive paths")
+@pytest.mark.parametrize("enabled", [False, True])
+def test_make_recipe_requires_replaced_files_with_different_case(
+    tmp_path: Path, enabled: bool
+):
+    from core.game_mods_staging import stage_folder
+
+    init_db()
+    root = tmp_path / "Game"
+    original = _write(root, "www/JS/Plugins.js", "game plugins")
+    original_hash = _sha(original)
+    source = tmp_path / "Mod"
+    _write(source, "www/js/plugins.js", "mod plugins")
+    _write(source, "www/js/added.js", "new mod file")
+    staged_id = stage_folder(str(root), str(source))
+    mod = gm.add_staged_mod(
+        str(root),
+        1,
+        staged_id,
+        mod_root="",
+        target="",
+        name="Mod",
+        made_for="1.0",
+        source="Mod",
+        added_at="now",
+        enable=enabled,
+    )
+    state = gm.read_state(str(root))
+    assert state.originals == (
+        {"www/js/plugins.js": "www/JS/Plugins.js"} if enabled else {}
+    )
+    recipe = recipe_apply.make_recipe(
+        str(root),
+        [mod.id],
+        name="My setup",
+        notes="",
+        title="Game",
+        sources=[],
+        version="1.0",
+        require_replaced=True,
+    )
+
+    assert recipe.requires == [recipes.RequiredFile("www/js/plugins.js", original_hash)]
+
+
 def test_list_recipes_hides_passwords(env, tmp_path):
     api, _game_id, _root, downloads, _running = env
     data = _two_piece_recipe(downloads)
@@ -418,6 +464,56 @@ def test_list_recipes_hides_passwords(env, tmp_path):
     listed = api.list_recipes()["recipes"][0]  # type: ignore[index]
     assert listed["pieces"][0]["has_password"] is True
     assert "secret" not in json.dumps(listed)
+
+
+@pytest.mark.parametrize("target", ["", "nested"])
+def test_make_recipe_preserves_staging_top_with_one_folder(tmp_path: Path, target: str):
+    from core.game_mods_staging import stage_archive
+
+    init_db()
+    root = tmp_path / "Game"
+    _write(root, "game/script.rpy", "game script")
+    archive = _zip(tmp_path / "mod.zip", {"game/mod.rpy": "mod"})
+    staged_id = stage_archive(str(root), str(archive))
+    detection = gm.detect_mod_root(gm.staging_dir(str(root), staged_id), str(root))
+    assert detection.best is not None
+    assert (detection.best.root, detection.best.target) == ("", "")
+    mod = gm.add_staged_mod(
+        str(root),
+        1,
+        staged_id,
+        mod_root=detection.best.root,
+        target=target,
+        name="Mod",
+        made_for="1.0",
+        source=archive.name,
+        added_at="now",
+        source_size=archive.stat().st_size,
+        source_sha256=_sha(archive),
+        enable=True,
+    )
+    assert mod.source_root == ""
+    before = _game_snapshot(root)
+    recipe = recipe_apply.make_recipe(
+        str(root),
+        [mod.id],
+        name="My setup",
+        notes="",
+        title="Game",
+        sources=[],
+        version="1.0",
+        require_replaced=False,
+    )
+    recipe = recipes.parse_recipe(recipes.recipe_to_json(recipe))
+    _ = gm.remove_mod(str(root), 1, mod.id)
+    staged = recipe_apply.stage_recipe(str(root), recipe, [str(archive)])
+    _ = recipe_apply.apply_staged_recipe(
+        str(root), 1, recipe, staged, made_for="1.0", added_at="now"
+    )
+
+    assert _game_snapshot(root) == before
+    assert recipe.pieces[0].root == "game"
+    assert recipe.pieces[0].target == gm.join_rel(target, "game")
 
 
 def test_reloading_the_mods_tab_keeps_the_recipe_preview(env):

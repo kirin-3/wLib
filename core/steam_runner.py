@@ -465,7 +465,7 @@ def run(game_id: int) -> int:
     # Set once the After exit commands of the run ended (core/game_launch.py).
     after_done = threading.Event()
     game_started = False
-    has_after_commands = False
+    after_commands: list[tuple[str, str]] = []
     stop_requested = threading.Event()
     previous = [(sig, signal.getsignal(sig)) for sig in (signal.SIGTERM, signal.SIGINT)]
     try:
@@ -506,12 +506,10 @@ def run(game_id: int) -> int:
         from core.database import get_setting
         from core.launch_commands import commands_for
 
-        has_after_commands = bool(
-            commands_for(
-                game,
-                {"post_exit_command": str(get_setting("post_exit_command") or "")},
-                "after",
-            )
+        after_commands = commands_for(
+            game,
+            {"post_exit_command": str(get_setting("post_exit_command") or "")},
+            "after",
         )
         if stop_requested.is_set() and not done.is_set():
             _ = launcher.stop(game_id)
@@ -532,8 +530,8 @@ def run(game_id: int) -> int:
             "/api/runner-event",
             {"gameId": game_id, "state": "ended", "launchId": launch_id},
         )
-        if game_started and has_after_commands:
+        if game_started and after_commands:
             # The game is shown as stopped; the After exit commands may still run.
-            _ = after_done.wait(TIMEOUT_SECONDS + 30)
+            _ = after_done.wait(len(after_commands) * (TIMEOUT_SECONDS + 10) + 30)
         for sig, handler in previous:
             _ = signal.signal(sig, handler)
