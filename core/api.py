@@ -17,6 +17,7 @@ from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.mods import ModsMixin
 from core.api_mixins.onboarding import OnboardingMixin
+from core.api_mixins.recipes import RecipesMixin
 from core.api_mixins.rpgm_runtime import RpgmRuntimeMixin
 from core.api_mixins.runtimes import RuntimesMixin
 from core.api_mixins.saves import SavesMixin
@@ -51,6 +52,8 @@ class Api(
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,
+    # Before ModsMixin, which it extends.
+    RecipesMixin,
     ModsMixin,
     ApiBase,
 ):

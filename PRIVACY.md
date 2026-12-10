@@ -10,6 +10,12 @@ wLib is a desktop app that runs on your computer. The wLib project does not coll
 
 **Game mods.** Mods you add to a game are kept in a `.wlib-mods` folder inside that game's folder, with the mod list and the game files a mod replaces. wLib also keeps a short list of mod changes in progress, `mod-changes.json`, in its data folder, so it can undo a change that a crash stopped. Mods, the mod list and these files stay on this device. They are never included in logs, diagnostics, backups, exports or sync.
 
+**EasyRPG Player (optional).** When you choose **Install** under EasyRPG Player in Settings, wLib downloads one fixed version of the player from `easyrpg.org`, checks its SHA-256 checksum and keeps it in the `easyrpg` folder of wLib's data folder. Nothing is downloaded until you choose it.
+
+**Install recipes.** Recipes you make or import are stored in the `recipes` folder of wLib's data folder and stay on this device: they are not in backups, sync files or diagnostics. When you export a recipe, the file holds the mod file names, sizes and checksums, where the files go, and the game's title, site identities and version. It holds no game or mod files.
+
+**Launch commands.** Commands you set to run before a game starts or after it closes run on your computer only. Backups carry them; when a backup brings in a changed command, wLib does not run it until you allow it.
+
 **Library sync (optional).** If you turn on sync, wLib writes one library file, `wlib-library.json`, to the place you choose:
 
 - **A folder:** wLib writes the file to that folder and keeps a `wlib-library.json.bak` copy of the previous version. Whatever program syncs that folder (for example Syncthing, MEGA, Dropbox, or Google Drive) handles it under that program's own privacy policy.

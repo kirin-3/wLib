@@ -9,9 +9,11 @@ import threading
 from contextlib import suppress
 from typing import cast
 
+
 from core.host_platform import (
     get_rtp_dir,
     host_command,
+    is_flatpak,
     is_linux,
     unsupported_on_host,
 )
@@ -828,3 +830,40 @@ class RpgmRuntimeMixin(ApiBase):
         return self._start_rpgmaker_runner_install(
             "mkxpz", "Starting mkxp-z installation"
         )
+
+    # --- EasyRPG Player (core/easyrpg.py) ----------------------------------
+
+    def get_easyrpg_status(self) -> dict[str, object]:
+        """Where EasyRPG Player is (Settings, host, wLib's copy) and if wLib can install it."""
+        from core import easyrpg
+        from core.database import get_setting
+
+        status = easyrpg.easyrpg_status(
+            str(get_setting(easyrpg.PLAYER_PATH_SETTING) or "")
+        )
+        return {
+            "success": True,
+            **status,
+            "pinned_version": easyrpg.EASYRPG_VERSION,
+            "flatpak": is_flatpak(),
+            "rtp_2003_default": easyrpg.default_rtp_2003(),
+        }
+
+    def install_easyrpg(self) -> dict[str, object]:
+        """Download and install the pinned EasyRPG Player in the background."""
+        from core import easyrpg
+
+        supported, reason = easyrpg.install_support()
+        if not supported:
+            return {"success": False, "error": reason, "error_code": "unsupported"}
+        if not self._easyrpg_install_job.start():
+            return {
+                "success": False,
+                "error": "EasyRPG Player is already being installed.",
+                "error_code": "busy",
+            }
+        return {"success": True}
+
+    def get_easyrpg_install_status(self) -> dict[str, object]:
+        """The background EasyRPG Player install: state, stage, progress, error."""
+        return {"success": True, **self._easyrpg_install_job.status()}

@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
 from core.host_platform import get_data_dir
+from core.launch_commands import TIMEOUT_SECONDS
 
 if TYPE_CHECKING:
     from core.launcher import RunningGame
@@ -343,6 +344,25 @@ def launch_check(payload: dict[str, object]) -> str | None:
     return str(checked.get("error") or "This game cannot start right now.")
 
 
+def report_warning(game_id: int, message: str, launch_id: str = "") -> None:
+    """An After exit command failed: a warning in the window, else a notification."""
+    print(f"[wLib] Launch command warning: {message}")
+    response = _window_request(
+        "/api/runner-event",
+        {
+            "gameId": game_id,
+            "state": "warning",
+            "error": message,
+            "launchId": launch_id,
+        },
+    )
+    if response and response.get("success"):
+        return
+    from core.desktop_notify import send_notification
+
+    send_notification("After exit command failed", message)
+
+
 def report_error(game_id: int, message: str, launch_id: str = "") -> None:
     import subprocess
 
@@ -442,6 +462,10 @@ def run(game_id: int) -> int:
 
     launcher.external_guard = ask_window
     done = threading.Event()
+    # Set once the After exit commands of the run ended (core/game_launch.py).
+    after_done = threading.Event()
+    game_started = False
+    has_after_commands = False
     stop_requested = threading.Event()
     previous = [(sig, signal.getsignal(sig)) for sig in (signal.SIGTERM, signal.SIGINT)]
     try:
@@ -467,6 +491,8 @@ def run(game_id: int) -> int:
             game_id,
             request,
             lambda tick: done.set() if tick.get("isFinal") else None,
+            on_warning=lambda message: report_warning(game_id, message, launch_id),
+            after_commands_done=after_done,
         )
         if not result.get("success") or result.get("tracks_playtime") is False:
             remove_record(game_id)
@@ -476,6 +502,17 @@ def run(game_id: int) -> int:
                 launch_id,
             )
             return 1
+        game_started = True
+        from core.database import get_setting
+        from core.launch_commands import commands_for
+
+        has_after_commands = bool(
+            commands_for(
+                game,
+                {"post_exit_command": str(get_setting("post_exit_command") or "")},
+                "after",
+            )
+        )
         if stop_requested.is_set() and not done.is_set():
             _ = launcher.stop(game_id)
         stop_deadline: float | None = None
@@ -495,5 +532,8 @@ def run(game_id: int) -> int:
             "/api/runner-event",
             {"gameId": game_id, "state": "ended", "launchId": launch_id},
         )
+        if game_started and has_after_commands:
+            # The game is shown as stopped; the After exit commands may still run.
+            _ = after_done.wait(TIMEOUT_SECONDS + 30)
         for sig, handler in previous:
             _ = signal.signal(sig, handler)

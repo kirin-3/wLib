@@ -39,6 +39,16 @@ import {
   type EffectiveLaunchTarget,
 } from "../utils/libraryGames";
 import { discoverSession } from "../utils/discoverView";
+import {
+  NO_SERIES_FILTER,
+  removeSeriesFilterValue,
+  renameSeriesFilterValue,
+  seriesFilterKey,
+  seriesFilterOptions,
+  seriesJoinTarget,
+  seriesNameError,
+} from "../utils/series";
+import ContextMenu, { type ContextMenuItem } from "../components/ContextMenu.vue";
 import GameCard from "../components/library/GameCard.vue";
 import GameRow from "../components/library/GameRow.vue";
 import LibraryViewMenu from "../components/library/LibraryViewMenu.vue";
@@ -97,6 +107,7 @@ import {
   IconZoom,
   IconHeartFilled,
   IconListCheck,
+  IconDice5,
   IconLock,
   IconX,
   IconAlertTriangle,
@@ -179,6 +190,9 @@ import { useLibrarySelection } from "../composables/useLibrarySelection";
 import { modalStack, useModalKeyboard } from "../utils/modalKeyboard";
 import { sandboxLaunchError } from "../utils/sandbox";
 import { localeEmulatorLaunchError } from "../utils/localeEmulator";
+import { launchCommandLaunchError } from "../utils/launchCommands";
+import { randomPickPool } from "../utils/randomPick";
+import RandomPickDialog from "../components/library/RandomPickDialog.vue";
 import { openInstallArchive } from "../utils/installArchive";
 import {
   LIBRARY_SOURCES,
@@ -474,6 +488,8 @@ const filterTags = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterTags]);
 const filterExcludedSources = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedSources]);
 const filterExcludedEngines = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedEngines]);
 const filterExcludedTags = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedTags]);
+const filterSeries = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterSeries]);
+const filterExcludedSeries = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedSeries]);
 const tagColorPicker = ref<{ tag: string; anchor: HTMLElement } | null>(null);
 function openTagColorPicker(event: MouseEvent | KeyboardEvent, tag: string) {
   event.preventDefault();
@@ -569,6 +585,20 @@ const paneFilterExcludedTags = computed<string[]>({
   set: (value) => {
     if (smartEdit.value) smartEdit.value.draft.filterExcludedTags = value;
     else filterExcludedTags.value = value;
+  },
+});
+const paneFilterSeries = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterSeries : filterSeries.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterSeries = value;
+    else filterSeries.value = value;
+  },
+});
+const paneFilterExcludedSeries = computed<string[]>({
+  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedSeries : filterExcludedSeries.value),
+  set: (value) => {
+    if (smartEdit.value) smartEdit.value.draft.filterExcludedSeries = value;
+    else filterExcludedSeries.value = value;
   },
 });
 
@@ -709,7 +739,7 @@ const allStatuses = computed(() =>
 // It and the list view column headers change the same sort state.
 const SORT_MENU_FIELDS: SortField[] = [
   "title", "version", "play_status", "engine", "date_added", "last_played",
-  "recent_activity", "playtime_seconds", "rating", "weighted_rating", "own_rating",
+  "recent_activity", "playtime_seconds", "rating", "weighted_rating", "own_rating", "series",
 ];
 const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof IconClock }> = [
   { value: "grid", label: "Grid", icon: IconLayoutGridFilled },
@@ -770,6 +800,15 @@ const enginePill = (engine: string) =>
     engine,
     engineFilterKey,
   );
+const seriesPill = (value: string) =>
+  triStatePillDisplay(
+    lockedSmartRules.value?.filterSeries ?? [],
+    lockedSmartRules.value?.filterExcludedSeries ?? [],
+    paneFilterSeries.value,
+    paneFilterExcludedSeries.value,
+    value,
+    seriesFilterKey,
+  );
 const tagPill = (tag: string) =>
   triStatePillDisplay(
     lockedSmartRules.value?.filterTags ?? [],
@@ -793,6 +832,11 @@ const setEngineFilter = (toggle: FilterValueToggle, engine: string) => {
   const next = toggle(paneFilterEngines.value, paneFilterExcludedEngines.value, engine, engineFilterKey);
   paneFilterEngines.value = next.included;
   paneFilterExcludedEngines.value = next.excluded;
+};
+const setSeriesFilter = (toggle: FilterValueToggle, value: string) => {
+  const next = toggle(paneFilterSeries.value, paneFilterExcludedSeries.value, value, seriesFilterKey);
+  paneFilterSeries.value = next.included;
+  paneFilterExcludedSeries.value = next.excluded;
 };
 const setTagFilter = (toggle: FilterValueToggle, tag: string) => {
   const next = toggle(paneFilterTags.value, paneFilterExcludedTags.value, tag, tagFilterKey);
@@ -842,6 +886,104 @@ const uniqueEngines = computed(() => {
   });
   return [...set].sort();
 });
+
+// The Series section: each series with its count, then "No series".
+const seriesOptions = computed(() => seriesFilterOptions(games.value));
+const uniqueSeries = computed(() =>
+  seriesOptions.value.filter((option) => option.value !== NO_SERIES_FILTER).map((option) => option.value),
+);
+
+// Rename and Remove for one series: Shift+F10, the context menu key or a
+// right click on its pill opens the menu.
+const seriesMenu = shallowRef<{ name: string; trigger: HTMLElement; x: number; y: number } | null>(null);
+const seriesMenuItems: ContextMenuItem[] = [
+  { id: "rename", label: "Rename series" },
+  { id: "remove", label: "Remove series" },
+];
+const renamingSeries = ref("");
+const renameSeriesDraft = ref("");
+const seriesError = ref("");
+const openSeriesMenu = (name: string, event: MouseEvent | KeyboardEvent) => {
+  event.preventDefault();
+  if (name === NO_SERIES_FILTER) return;
+  const trigger = (event.currentTarget as HTMLElement | null) ?? (event.target as HTMLElement);
+  const rect = trigger.getBoundingClientRect();
+  const fromPointer = event instanceof MouseEvent && event.type === "contextmenu" && (event.clientX || event.clientY);
+  seriesMenu.value = {
+    name,
+    trigger,
+    x: fromPointer ? event.clientX : rect.left,
+    y: fromPointer ? event.clientY : rect.bottom + 4,
+  };
+};
+const chooseSeriesMenuItem = (id: string) => {
+  const name = seriesMenu.value?.name;
+  if (!name) return;
+  if (id === "rename") void startSeriesRename(name);
+  else if (id === "remove") void removeSeries(name);
+};
+const startSeriesRename = async (name: string) => {
+  seriesError.value = "";
+  renamingSeries.value = name;
+  renameSeriesDraft.value = name;
+  filterSections.value = { ...filterSections.value, series: true };
+  await nextTick();
+  const input = document.querySelector<HTMLInputElement>("[data-series-rename-input]");
+  input?.focus();
+  input?.select();
+};
+const cancelSeriesRename = () => {
+  renamingSeries.value = "";
+  renameSeriesDraft.value = "";
+  seriesError.value = "";
+};
+const commitSeriesRename = async () => {
+  const oldName = renamingSeries.value;
+  const newName = renameSeriesDraft.value.trim();
+  if (!oldName) return;
+  if (!newName || newName === oldName) {
+    cancelSeriesRename();
+    return;
+  }
+  const tooLong = seriesNameError(newName);
+  if (tooLong) {
+    seriesError.value = tooLong;
+    return;
+  }
+  const joins = seriesJoinTarget(uniqueSeries.value, oldName, newName);
+  if (
+    joins &&
+    !(await confirmAction({
+      title: "Join series",
+      message: `A series named "${joins}" exists. Put the games of "${oldName}" in "${joins}"?`,
+      confirmLabel: "Join",
+    }))
+  ) {
+    return;
+  }
+  const result = await api.renameSeries(oldName, newName);
+  if (!result.success) {
+    seriesError.value = result.error || "Could not rename the series.";
+    return;
+  }
+  const stored = result.name || newName;
+  filterSeries.value = renameSeriesFilterValue(filterSeries.value, oldName, stored);
+  filterExcludedSeries.value = renameSeriesFilterValue(filterExcludedSeries.value, oldName, stored);
+  cancelSeriesRename();
+};
+const removeSeries = async (name: string) => {
+  const result = await api.renameSeries(name, "");
+  if (!result.success) {
+    notifyError(result.error || "Could not remove the series.");
+    return;
+  }
+  const before = result.before || [];
+  notifyUndo(`Removed the series "${name}" from ${before.length === 1 ? "1 game" : `${before.length} games`}`, async () => {
+    const positions = Object.fromEntries(before.map((entry) => [entry.id, entry.series_order]));
+    const undo = await api.setGamesSeries(before.map((entry) => entry.id), name, positions);
+    if (!undo.success) notifyError(undo.error || "Could not undo removing the series.");
+  });
+};
 
 const tagOptions = computed(() => buildTagFilterOptions(games.value));
 const uniqueTags = computed(() => tagOptions.value.map((option) => option.label));
@@ -936,6 +1078,8 @@ const smartRuleChips = computed<FilterChip[]>(() => {
     excludedSources: rules.filterExcludedSources,
     excludedEngines: rules.filterExcludedEngines,
     excludedTags: rules.filterExcludedTags,
+    series: rules.filterSeries,
+    excludedSeries: rules.filterExcludedSeries,
     statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
     sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
   });
@@ -947,6 +1091,7 @@ const activeFilterChips = computed(() => buildFilterChips({
   engines: paneFilterEngines.value, tags: paneFilterTags.value, collection: paneFilterCollection.value,
   excludedSources: paneFilterExcludedSources.value, excludedEngines: paneFilterExcludedEngines.value,
   excludedTags: paneFilterExcludedTags.value,
+  series: paneFilterSeries.value, excludedSeries: paneFilterExcludedSeries.value,
   statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
   sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
 }));
@@ -971,6 +1116,10 @@ const removeFilterChip = (chip: FilterChip) => {
       if (chip.excluded) paneFilterExcludedTags.value = removeFilterValue(paneFilterExcludedTags.value, chip.value);
       else paneFilterTags.value = removeFilterValue(paneFilterTags.value, chip.value);
       break;
+    case "series":
+      if (chip.excluded) paneFilterExcludedSeries.value = removeSeriesFilterValue(paneFilterExcludedSeries.value, chip.value);
+      else paneFilterSeries.value = removeSeriesFilterValue(paneFilterSeries.value, chip.value);
+      break;
     case "collection": paneFilterCollection.value = "All"; break;
   }
 };
@@ -987,6 +1136,7 @@ const clearFilterValues = () => {
   clearSourceFilters();
   clearEngineFilters();
   clearTagFilters();
+  clearSeriesFilters();
   paneFilterCollection.value = "All";
 };
 const clearSourceFilters = () => {
@@ -1000,6 +1150,10 @@ const clearEngineFilters = () => {
 const clearTagFilters = () => {
   paneFilterTags.value = [];
   paneFilterExcludedTags.value = [];
+};
+const clearSeriesFilters = () => {
+  paneFilterSeries.value = [];
+  paneFilterExcludedSeries.value = [];
 };
 
 const applyLibraryViewState = (state: LibraryViewState) => {
@@ -1018,6 +1172,8 @@ const applyLibraryViewState = (state: LibraryViewState) => {
   filterExcludedSources.value = [...state.filterExcludedSources];
   filterExcludedEngines.value = [...state.filterExcludedEngines];
   filterExcludedTags.value = [...state.filterExcludedTags];
+  filterSeries.value = [...state.filterSeries];
+  filterExcludedSeries.value = [...state.filterExcludedSeries];
   isFiltersCollapsed.value = state.isFiltersCollapsed;
   filterSections.value = { ...state.filterSections };
   activeCollection.value = state.activeCollection;
@@ -1041,6 +1197,8 @@ const buildLibraryViewState = (): LibraryViewState =>
     filterExcludedSources: filterExcludedSources.value,
     filterExcludedEngines: filterExcludedEngines.value,
     filterExcludedTags: filterExcludedTags.value,
+    filterSeries: filterSeries.value,
+    filterExcludedSeries: filterExcludedSeries.value,
     isFiltersCollapsed: isFiltersCollapsed.value,
     filterSections: filterSections.value,
     activeCollection: activeCollection.value,
@@ -1091,6 +1249,8 @@ const userFilterSet = computed<LibraryFilterSet>(() => ({
   filterExcludedSources: filterExcludedSources.value,
   filterExcludedEngines: filterExcludedEngines.value,
   filterExcludedTags: filterExcludedTags.value,
+  filterSeries: filterSeries.value,
+  filterExcludedSeries: filterExcludedSeries.value,
 }));
 
 const libraryGames = computed(() =>
@@ -1543,6 +1703,33 @@ const bulkBackupSaves = async (targets: GameRecord[]) => {
     else notifyError(summary);
   } finally { bulkSavesBusy.value = false; }
 };
+// Bulk "Set series…": one call; Undo puts each game back in its old series.
+const bulkSetSeries = async (games: GameRecord[], name: string) => {
+  bulkBusy.value = true;
+  try {
+    const result = await api.setGamesSeries(games.map((game) => game.id), name.trim());
+    if (!result.success) {
+      notifyError(result.error || "Could not set the series.");
+      return;
+    }
+    const before = result.before || [];
+    const label = before.length === 1 ? "1 game" : `${before.length} games`;
+    const message = result.name ? `Put ${label} in the series "${result.name}"` : `Took ${label} out of their series`;
+    notifyUndo(message, async () => {
+      const groups = new Map<string, number[]>();
+      for (const entry of before) groups.set(entry.series, [...(groups.get(entry.series) || []), entry.id]);
+      for (const [series, ids] of groups) {
+        const undo = await api.setGamesSeries(ids, series);
+        if (!undo.success) {
+          notifyError(undo.error || "Could not undo the series change.");
+          return;
+        }
+      }
+    });
+  } finally {
+    bulkBusy.value = false;
+  }
+};
 const bulkAction = async (action: string, value = "") => {
   if (bulkBusy.value) return;
   const summary = selectionSummary.value;
@@ -1575,6 +1762,10 @@ const bulkAction = async (action: string, value = "") => {
       const csv = action === "add-tag" ? addTagCsv(game, value) : removeTagCsv(game, value);
       return csv === null ? null : bulkUpdate(game.id, { tags: csv, tags_user_edited: true });
     }, (game) => tagsSnapshot(game, bulkUpdate));
+    return;
+  }
+  if (action === "series") {
+    await bulkSetSeries(games, value);
     return;
   }
   if (action === "engine") {
@@ -1749,6 +1940,8 @@ const applyUserFilterSet = (set: LibraryFilterSet) => {
   filterExcludedSources.value = [...set.filterExcludedSources];
   filterExcludedEngines.value = [...set.filterExcludedEngines];
   filterExcludedTags.value = [...set.filterExcludedTags];
+  filterSeries.value = [...set.filterSeries];
+  filterExcludedSeries.value = [...set.filterExcludedSeries];
 };
 
 const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<string> => {
@@ -1792,6 +1985,8 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
     filterExcludedSources: [...filterExcludedSources.value],
     filterExcludedEngines: [...filterExcludedEngines.value],
     filterExcludedTags: [...filterExcludedTags.value],
+    filterSeries: [...filterSeries.value],
+    filterExcludedSeries: [...filterExcludedSeries.value],
     sortBy: sortBy.value,
     sortDir: sortDir.value,
   };
@@ -2543,11 +2738,36 @@ const handleLibraryRefresh = () => {
   void loadLibrarySettings();
 };
 
+// --- Random game -------------------------------------------------------------
+// The pool is what the library shows now (tab, search, filters) without
+// wishlist entries (utils/randomPick.ts).
+const randomPickOpen = ref(false);
+const randomPool = computed(() => randomPickPool(filteredGames.value));
+const openRandomPick = () => {
+  if (!randomPool.value.length) {
+    notify("No installed games match the current view.", "info", "Random game");
+    return;
+  }
+  randomPickOpen.value = true;
+};
+const playRandomPick = (game: GameRecord) => {
+  if (!runningGameIds.value.has(game.id)) void toggleGame(game);
+};
+
+// Set just before a dialog opens on a tab other than Overview; cleared on close.
+const detailInitialTab = ref<"Overview" | "Launch">("Overview");
+watch(showDetailModal, (open) => { if (!open) detailInitialTab.value = "Overview"; });
 const openDetail = (game: GameRecord) => {
   closeContextMenu(false);
   clearModalUpdateState();
   selectedGame.value = game;
   showDetailModal.value = true;
+};
+
+// Game Detail's "In this series" list opens another game in the same dialog.
+const openSeriesGame = (gameId: number) => {
+  const game = games.value.find((entry) => entry.id === gameId);
+  if (game) openDetail(game);
 };
 
 const handleGameUpdated = async () => {
@@ -2665,6 +2885,16 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       }
       if (result.code === 'umu_missing' || result.code === 'umu_runtime_missing') {
         notify(result.error || 'Proton needs umu setup.', 'error', 'Could not launch game', { label: 'Open Proton settings', run: () => { void router.push('/settings#umu'); } });
+        return;
+      }
+      const commandError = launchCommandLaunchError(result.code || result.error_code, result.error);
+      if (commandError) {
+        const action = commandError.open === "game"
+          ? { label: "Review commands", run: () => { detailInitialTab.value = "Launch"; openDetail(game); } }
+          : commandError.open === "settings"
+            ? { label: "Review commands", run: () => { void router.push("/settings#launch-commands"); } }
+            : undefined;
+        notify(commandError.message, "error", "Could not launch game", action);
         return;
       }
       const localeError = localeEmulatorLaunchError(result.code || result.error_code, result.error);
@@ -3242,6 +3472,8 @@ watch(
     filterExcludedSources,
     filterExcludedEngines,
     filterExcludedTags,
+    filterSeries,
+    filterExcludedSeries,
     isFiltersCollapsed,
     filterSections,
     activeCollection,
@@ -3308,6 +3540,22 @@ watch(uniqueTags, (tags) => {
   }
   if (!sameStringArray(normalized.filterExcludedTags, filterExcludedTags.value)) {
     filterExcludedTags.value = normalized.filterExcludedTags;
+  }
+});
+
+// A renamed or removed series leaves the old name in the filter: drop it, as
+// for tags. "No series" stays.
+watch(uniqueSeries, (series) => {
+  if (!games.value.length) return;
+  const normalized = normalizeFilterAndSort(
+    { filterSeries: filterSeries.value, filterExcludedSeries: filterExcludedSeries.value },
+    { validSeries: series },
+  );
+  if (!sameStringArray(normalized.filterSeries, filterSeries.value)) {
+    filterSeries.value = normalized.filterSeries;
+  }
+  if (!sameStringArray(normalized.filterExcludedSeries, filterExcludedSeries.value)) {
+    filterExcludedSeries.value = normalized.filterExcludedSeries;
   }
 });
 
@@ -3725,6 +3973,88 @@ onUnmounted(() => {
             >
               No engines found
             </div>
+          </div>
+        </div>
+
+        <div v-if="seriesOptions.length || paneFilterSeries.length || paneFilterExcludedSeries.length" class="px-4 pb-2 pt-4">
+          <div class="filter-section-head">
+            <button
+              type="button"
+              class="filter-section-toggle ui-hover-surface"
+              :aria-expanded="filterSections.series"
+              aria-controls="library-filter-series"
+              @click="toggleFilterSection('series')"
+            >
+              <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
+              <span id="library-filter-series-label">Series</span>
+            </button>
+            <span class="filter-rule" title="Shows games in any included series and in none of the excluded ones">any of</span>
+            <button
+              v-if="paneFilterSeries.length || paneFilterExcludedSeries.length"
+              type="button"
+              class="filter-clear filter-clear--icon"
+              aria-label="Clear series filters"
+              title="Clear series filters"
+              @click="clearSeriesFilters"
+            >
+              <IconX class="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <form
+            v-if="renamingSeries"
+            class="mt-3 flex items-center gap-1"
+            @submit.prevent="commitSeriesRename"
+          >
+            <input
+              v-model="renameSeriesDraft"
+              data-series-rename-input
+              type="text"
+              maxlength="80"
+              aria-label="New series name"
+              class="library-search-input rounded-lg px-2 py-1 text-sm flex-1 min-w-0"
+              :aria-invalid="seriesError ? 'true' : undefined"
+              :aria-describedby="seriesError ? 'library-series-error' : undefined"
+              @keydown.escape.prevent="cancelSeriesRename"
+            />
+            <button type="submit" class="ui-icon-btn p-1 rounded" title="Save name" aria-label="Save series name">
+              <IconCheck class="w-4 h-4" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              class="ui-icon-btn p-1 rounded"
+              title="Cancel rename"
+              aria-label="Cancel rename"
+              @click="cancelSeriesRename"
+            >
+              <IconX class="w-4 h-4" aria-hidden="true" />
+            </button>
+          </form>
+          <p v-if="seriesError" id="library-series-error" class="mt-1 text-xs" style="color: var(--danger-text)" role="alert">
+            {{ seriesError }}
+          </p>
+          <div
+            v-show="filterSections.series"
+            id="library-filter-series"
+            role="group"
+            aria-labelledby="library-filter-series-label"
+            class="filter-pill-list mt-3"
+          >
+            <FilterPill
+              v-for="option in seriesOptions"
+              :key="option.value"
+              :label="option.label"
+              :count="option.count"
+              :state="seriesPill(option.value).state"
+              :locked="seriesPill(option.value).locked"
+              :title="option.value === NO_SERIES_FILTER ? 'Games in no series' : `${option.label} — Shift+F10 to rename or remove`"
+              :aria-haspopup="option.value === NO_SERIES_FILTER ? undefined : 'menu'"
+              excludable
+              @activate="setSeriesFilter(toggleIncludedFilterValue, option.value)"
+              @exclude="setSeriesFilter(toggleExcludedFilterValue, option.value)"
+              @contextmenu="openSeriesMenu(option.value, $event)"
+              @keydown.shift.f10.prevent="openSeriesMenu(option.value, $event)"
+              @keydown.context-menu.prevent="openSeriesMenu(option.value, $event)"
+            />
           </div>
         </div>
 
@@ -4166,6 +4496,17 @@ onUnmounted(() => {
           >
             <IconListCheck class="ui-action-icon" aria-hidden="true" />
             <span class="library-toolbar-label">Select</span>
+          </button>
+          <button
+            type="button"
+            class="library-toolbar-btn ui-action-btn"
+            aria-label="Random game"
+            title="Pick a random game from the games shown"
+            data-testid="random-game-button"
+            @click="openRandomPick"
+          >
+            <IconDice5 class="ui-action-icon" aria-hidden="true" />
+            <span class="library-toolbar-label">Random</span>
           </button>
 
           <!-- Layout, sort, order and card size. The list column headers change the same sort. -->
@@ -4654,6 +4995,7 @@ onUnmounted(() => {
           </p>
           <template v-if="contextMenuView === 'actions'">
             <div role="separator" class="context-sep" />
+            <button v-if="tvModeActive" data-testid="context-random-game" @click="closeContextMenu(false); openRandomPick()">Random game</button>
             <button @click="selection.toggle(contextMenu.game.id); selecting = true; closeContextMenu()">Select</button>
             <button
               @click="runContextAction('play')"
@@ -4915,6 +5257,7 @@ onUnmounted(() => {
         :statuses="allStatuses"
         :collections="userCollections"
         :tag-suggestions="bulkTagSuggestions"
+        :series-suggestions="uniqueSeries"
         :running-ids="runningGameIds"
         :show-runtime="bulkShowRuntime"
         :busy="bulkBusy"
@@ -4949,10 +5292,18 @@ onUnmounted(() => {
         :site-link-error="addGameSiteLinkError"
         @save="handleAddGame"
       />
+      <RandomPickDialog
+        v-model="randomPickOpen"
+        :pool="randomPool"
+        :running-ids="runningGameIds"
+        @play="playRandomPick"
+        @details="openDetail"
+      />
       <GameDetailModal
         ref="detailModal"
         v-model="showDetailModal"
         :game="selectedGame"
+        :initial-tab="detailInitialTab"
         :is-running="!!selectedGame && runningGameIds.has(selectedGame.id)"
         :update-check-state="shownModalUpdateState"
         @updated="handleGameUpdated"
@@ -4964,9 +5315,21 @@ onUnmounted(() => {
         @stop="stopGame"
         @check-updates="handleModalUpdateCheck"
         @targets-changed="handleLaunchTargetsChanged"
+        @open-game="openSeriesGame"
       />
     </div>
     <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />
+    <ContextMenu
+      v-if="seriesMenu"
+      :key="seriesMenu.name"
+      :title="`Series ${seriesMenu.name}`"
+      :items="seriesMenuItems"
+      :x="seriesMenu.x"
+      :y="seriesMenu.y"
+      :trigger="seriesMenu.trigger"
+      @select="chooseSeriesMenuItem"
+      @close="seriesMenu = null"
+    />
   </div>
 </template>
 

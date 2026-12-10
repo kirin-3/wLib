@@ -153,6 +153,32 @@ export interface SteamGameState extends ApiBasicResponse {
   mode?: SteamMode;
 }
 
+export interface EasyRpgStatus {
+  success?: boolean;
+  error?: string;
+  available: boolean;
+  path: string;
+  source: "settings" | "host" | "own" | "";
+  version: string;
+  can_install: boolean;
+  installed: boolean;
+  reason: string;
+  pinned_version: string;
+  flatpak: boolean;
+  /** The 2003 RTP in the default Wine prefix, used when the 2003 setting is empty. */
+  rtp_2003_default: string;
+}
+
+export interface EasyRpgInstallStatus {
+  success?: boolean;
+  error: string;
+  state: "idle" | "running" | "done" | "error";
+  stage: string;
+  done: number;
+  total: number;
+  path: string;
+}
+
 export interface ApiSuccessResponse {
   success: true;
 }
@@ -338,9 +364,96 @@ export interface GameMod {
   added_at: string;
   note: GameModNote | null;
   shares: GameModShare[];
+  /** The mod was added from a file whose size and SHA-256 wLib recorded. */
+  has_source_hash?: boolean;
+  /** The install recipe that added the mod. */
+  recipe?: { id: string; name: string } | null;
 }
 
-export type GameModAction = "" | "inspect" | "add" | "enable" | "disable" | "order" | "remove" | "restore";
+export type GameModAction =
+  | ""
+  | "check"
+  | "inspect"
+  | "add"
+  | "enable"
+  | "disable"
+  | "order"
+  | "remove"
+  | "restore"
+  | "recipe_check"
+  | "recipe_stage"
+  | "recipe_apply";
+
+/** An install recipe as list_recipes returns it (passwords are not sent). */
+export interface InstallRecipe {
+  kind: "wlib-recipe";
+  format: number;
+  id: string;
+  name: string;
+  notes: string;
+  game: { title: string; sources: string[]; versions: string[] };
+  requires: { path: string; sha256?: string }[];
+  pieces: {
+    name: string;
+    file: { name: string; size?: number; sha256?: string };
+    page: string;
+    has_password: boolean;
+    root: string;
+    target: string;
+  }[];
+  launch: { run_japanese_locale?: boolean; launch_target?: string };
+}
+
+export type RecipeRequirementStatus = "ok" | "missing" | "different";
+
+export interface RecipeRequirementResult {
+  path: string;
+  status: RecipeRequirementStatus;
+}
+
+export interface RecipeCheckPiece {
+  index: number;
+  name: string;
+  file_name: string;
+  size: number | null;
+  sha256: string;
+  page: string;
+  target: string;
+  /** A matching file in the downloads folders, or "". */
+  path: string;
+  status: "found" | "missing";
+}
+
+export interface RecipePreviewPiece extends GameModPreview {
+  name: string;
+  file_name: string;
+}
+
+export type RecipeLaunchOption =
+  | { key: "run_japanese_locale"; value: boolean }
+  | { key: "launch_target"; value: string; exists: boolean };
+
+/** Fields a recipe check, preview or apply job adds to its result. */
+export interface RecipeJobFields {
+  recipe_id?: string;
+  source_match?: boolean;
+  version_match?: boolean;
+  warnings?: string[];
+  requires?: RecipeRequirementResult[];
+  blocked?: boolean;
+  /** Check: one row per piece. Preview: one preview per piece. */
+  pieces?: (RecipeCheckPiece | RecipePreviewPiece)[];
+  launch?: RecipeLaunchOption[];
+  mod_ids?: string[];
+  launch_saved?: string[];
+}
+
+export interface RecipeImportResponse extends ApiBasicResponse {
+  recipe?: InstallRecipe;
+  /** With error_code "recipe_exists": the stored and the new recipe's names. */
+  existing_name?: string;
+  name?: string;
+}
 
 export interface GameModPreview {
   root: string;
@@ -370,7 +483,7 @@ export interface GameModInspectResult extends ApiBasicResponse {
   game_folders?: string[];
 }
 
-export interface GameModJobResult extends GameModInspectResult {
+export interface GameModJobResult extends GameModInspectResult, RecipeJobFields {
   mod_id?: string;
   /** The mod was added but could not be turned on. */
   added?: boolean;
@@ -1525,6 +1638,16 @@ export interface GameRecord {
   latest_site?: string;
   primary_source?: string;
   ignored_sources?: string[];
+  // One series per game ("" none) and its free position label.
+  series?: string;
+  series_order?: string;
+  /** Host commands run before the launch and after the exit (core/launch_commands.py). */
+  pre_launch_command?: string;
+  post_exit_command?: string;
+  /** 1 when an import set the commands and they wait for Allow. Device-local. */
+  launch_commands_review?: number | boolean;
+  /** EasyRPG Player for RPG Maker 2000/2003: "" host default, "on", "off". */
+  easyrpg_mode?: string;
   cover_image_path?: string;
   cover_local?: string | null;
   cover_local_url?: string;
@@ -1642,8 +1765,9 @@ export interface RpgmakerRunnerInstallStatus extends ApiBasicResponse {
 }
 
 export interface AutoLaunchRuntime {
-  runtime: "rpgmaker_linux" | "default";
-  engine: "mv" | "mz" | "mkxpz" | "";
+  runtime: "rpgmaker_linux" | "easyrpg" | "default";
+  /** "rm2k": an RPG Maker 2000/2003 game (EasyRPG Player can run it). */
+  engine: "mv" | "mz" | "mkxpz" | "rm2k" | "";
   reason: string;
 }
 
@@ -1738,6 +1862,11 @@ export interface GamescopeSettings {
 }
 
 export interface SettingsPayload extends Partial<GamescopeSettings> {
+  easyrpg_player_path?: string;
+  easyrpg_rtp_2000?: string;
+  easyrpg_rtp_2003?: string;
+  pre_launch_command?: string;
+  post_exit_command?: string;
   game_display_server?: DisplayServer;
   gamemode_enabled?: boolean;
   mangohud_enabled?: boolean;
@@ -2022,6 +2151,16 @@ export interface SourceProvider {
 }
 
 export interface SettingsResponse extends GamescopeSettings {
+  /** EasyRPG Player program; empty finds it (host command, then wLib's copy). Path setting. */
+  easyrpg_player_path: string;
+  /** RTP folders for EasyRPG; empty 2003 uses the default Wine prefix's RTP. Path settings. */
+  easyrpg_rtp_2000: string;
+  easyrpg_rtp_2003: string;
+  /** Host commands for every game: Before runs first, After runs last. In backups, not sync. */
+  pre_launch_command: string;
+  post_exit_command: string;
+  /** An import set these commands; they wait for Allow. Device-local. */
+  launch_commands_review: boolean;
   game_display_server: DisplayServer;
   gamemode_enabled: boolean;
   mangohud_enabled: boolean;
@@ -2443,6 +2582,31 @@ export interface CollectionsResponse extends ApiBasicResponse {
   collections?: string[];
 }
 
+export interface SeriesName {
+  name: string;
+  count: number;
+}
+
+export interface SeriesMember {
+  id: number;
+  series: string;
+  series_order: string;
+}
+
+export interface SeriesNamesResponse extends ApiBasicResponse {
+  series?: SeriesName[];
+}
+
+export interface SeriesChangeResponse extends ApiBasicResponse {
+  /** The stored name (an existing spelling when the name joined a series). */
+  name?: string;
+  /** Rename only: the new name was another series, so both are one now. */
+  joined?: boolean;
+  /** Each game's values before the change, for Undo. */
+  before?: SeriesMember[];
+  updated?: number;
+}
+
 export interface DiagnosticsBasic {
   app_version: string;
   extension_version: string;
@@ -2541,6 +2705,34 @@ class ApiService {
 
   async clearGameCover(gameId: number): Promise<ApiBasicResponse & { game?: GameRecord }> {
     return this.invokeLibraryChange("clear_game_cover", gameId);
+  }
+
+  async getSeriesNames(): Promise<SeriesNamesResponse> {
+    return this.invoke<SeriesNamesResponse>("get_series_names");
+  }
+
+  /** Renames a series; an empty `newName` removes it (positions too). */
+  async renameSeries(oldName: string, newName: string): Promise<SeriesChangeResponse> {
+    return this.invokeLibraryChange<SeriesChangeResponse>("rename_series", oldName, newName);
+  }
+
+  /** Puts the games in one series ("" none); `positions` (Undo) sets labels too. */
+  async setGamesSeries(
+    gameIds: number[],
+    name: string,
+    positions: Record<number, string> | null = null,
+  ): Promise<SeriesChangeResponse> {
+    return this.invokeLibraryChange<SeriesChangeResponse>("set_games_series", gameIds, name, positions);
+  }
+
+  /** Ends the review of imported launch commands: a game's, or (null) the global ones. */
+  async allowLaunchCommands(gameId: number | null): Promise<ApiBasicResponse> {
+    return this.invokeLibraryChange<ApiBasicResponse>("allow_launch_commands", gameId);
+  }
+
+  /** Removes imported launch commands that wait for review: a game's, or (null) the global ones. */
+  async clearLaunchCommands(gameId: number | null): Promise<ApiBasicResponse> {
+    return this.invokeLibraryChange<ApiBasicResponse>("clear_launch_commands", gameId);
   }
 
   async getCollections(): Promise<string[]> {
@@ -3042,6 +3234,56 @@ class ApiService {
 
   async restoreModsAfterUpdate(gameId: number, confirmed = false): Promise<GameModRestoreResponse> {
     return this.invoke<GameModRestoreResponse>("restore_mods_after_update", gameId, confirmed);
+  }
+
+  async listRecipes(): Promise<ApiBasicResponse & { recipes?: InstallRecipe[] }> {
+    return this.invoke<ApiBasicResponse & { recipes?: InstallRecipe[] }>("list_recipes");
+  }
+
+  /** Checks a .wlib-recipe.json file and stores a copy; error_code "recipe_exists" asks to replace. */
+  async importRecipeFile(path: string, replace = false): Promise<RecipeImportResponse> {
+    return this.invoke<RecipeImportResponse>("import_recipe_file", path, replace);
+  }
+
+  async exportRecipeFile(recipeId: string, folder: string): Promise<ApiBasicResponse & { path?: string }> {
+    return this.invoke<ApiBasicResponse & { path?: string }>("export_recipe_file", recipeId, folder);
+  }
+
+  /** Deletes the recipe file; the mods it added stay. */
+  async deleteRecipe(recipeId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("delete_recipe", recipeId);
+  }
+
+  async makeRecipeFromMods(
+    gameId: number,
+    options: { mod_ids: string[]; name: string; notes: string; require_replaced: boolean },
+  ): Promise<ApiBasicResponse & { recipe?: InstallRecipe; unhashed?: string[] }> {
+    return this.invoke<ApiBasicResponse & { recipe?: InstallRecipe; unhashed?: string[] }>("make_recipe_from_mods", gameId, options);
+  }
+
+  /** Starts the recipe check on the game's mod job; the result comes with getRecipeApplyStatus. */
+  async checkRecipe(gameId: number, recipeId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("check_recipe", gameId, recipeId);
+  }
+
+  /** "preview" stages the pieces, "apply" adds them as mods, "cancel" drops the staged pieces. */
+  async applyRecipe(
+    gameId: number,
+    recipeId: string,
+    choices:
+      | { step: "preview"; files: string[]; accept_warnings: boolean }
+      | { step: "apply"; launch: { run_japanese_locale?: boolean; launch_target?: boolean } }
+      | { step: "cancel" },
+  ): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("apply_recipe", gameId, recipeId, choices);
+  }
+
+  async getRecipeApplyStatus(gameId: number): Promise<GameModStatus> {
+    return this.invoke<GameModStatus>("get_recipe_apply_status", gameId);
+  }
+
+  async browseRecipeFile(startPath = ""): Promise<string> {
+    return this.invoke<string>("browse_recipe_file", startPath);
   }
 
   /** Games whose unfinished mod change was undone at start; each is returned once. */
@@ -3624,6 +3866,20 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("install_rpgmaker_mkxpz");
   }
 
+  /** Where EasyRPG Player is (Settings path, host command, wLib's copy). */
+  async getEasyrpgStatus(): Promise<EasyRpgStatus> {
+    return this.invoke<EasyRpgStatus>("get_easyrpg_status");
+  }
+
+  /** Downloads the pinned official EasyRPG Player in the background. */
+  async installEasyrpg(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("install_easyrpg");
+  }
+
+  async getEasyrpgInstallStatus(): Promise<EasyRpgInstallStatus> {
+    return this.invoke<EasyRpgInstallStatus>("get_easyrpg_install_status");
+  }
+
   async getRpgmakerRunnerInstallStatus(): Promise<RpgmakerRunnerInstallStatus> {
     return this.invoke<RpgmakerRunnerInstallStatus>("get_rpgmaker_runner_install_status");
   }
@@ -3634,6 +3890,7 @@ class ApiService {
     customPrefix = "",
     protonVersion = "",
     sandboxed = false,
+    easyrpgMode = "",
   ): Promise<AutoLaunchRuntime> {
     return this.invoke<AutoLaunchRuntime>(
       "get_auto_launch_runtime",
@@ -3642,6 +3899,7 @@ class ApiService {
       customPrefix,
       protonVersion,
       sandboxed,
+      easyrpgMode,
     );
   }
 

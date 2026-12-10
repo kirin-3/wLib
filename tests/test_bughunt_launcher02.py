@@ -165,7 +165,7 @@ def test_each_runner_invocation_names_itself_to_the_window(monkeypatch):
     )
     monkeypatch.setattr(steam_runner, "claim_prefix", lambda *_args: None)
 
-    def failing_launch(launcher, game_id, _request, _callback):
+    def failing_launch(launcher, game_id, _request, _callback, **_kwargs):
         assert (
             launcher.external_guard(RunningGame(None, None, prefix="/p"), game_id)
             is None
@@ -341,7 +341,7 @@ def test_runner_checks_the_window_before_claiming(monkeypatch):
     )
     guards = []
 
-    def launch(launcher, game_id, _request, _callback):
+    def launch(launcher, game_id, _request, _callback, **_kwargs):
         entry = RunningGame(None, None, prefix="/p")
         guards.append(launcher.external_guard(entry, game_id))
         monkeypatch.setattr(steam_runner, "launch_check", lambda _p: None)

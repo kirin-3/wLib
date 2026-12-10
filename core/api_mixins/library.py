@@ -33,6 +33,8 @@ from core.sources.identity import (
     thread_identity,
 )
 
+from core.launch_commands import LaunchCommandError
+from core.series import SeriesError
 from core.store_links import StoreLink, coerce_store_links, parse_store_link
 
 
@@ -1365,6 +1367,12 @@ class LibraryMixin(ApiBase):
         )
         # Only the installer records install activity.
         _ = updated_fields.pop("last_installed_at", None)
+        # Only Allow (`allow_launch_commands`) and a saved command end a review.
+        _ = updated_fields.pop("launch_commands_review", None)
+        if any(
+            key in updated_fields for key in ("pre_launch_command", "post_exit_command")
+        ):
+            updated_fields["launch_commands_review"] = 0
         title = updated_fields.get("title")
         if title is not None:
             # None is ignored by the database helper, like every other field.
@@ -1376,9 +1384,11 @@ class LibraryMixin(ApiBase):
                 }
             updated_fields["title"] = title.strip()
 
-        update_game_fn = cast(
-            Callable[[int, dict[str, object]], dict[str, object]], update_game
-        )
+        def update_game_fn(
+            game_id: int, fields: dict[str, object]
+        ) -> dict[str, object]:
+            # This bridge call is the Game Detail form: the one writer of commands.
+            return update_game(game_id, fields, allow_launch_commands=True)
 
         try:
             stored = get_game(coerced_id)
@@ -1446,7 +1456,10 @@ class LibraryMixin(ApiBase):
                     *manual_links,
                 ]
                 applied_fields = update_game(
-                    coerced_id, updated_fields, user_links=links_to_save
+                    coerced_id,
+                    updated_fields,
+                    user_links=links_to_save,
+                    allow_launch_commands=True,
                 )
             else:
                 applied_fields = (
@@ -1454,6 +1467,14 @@ class LibraryMixin(ApiBase):
                 )
         except _SiteLinkError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
+        except SeriesError as exc:
+            return {"success": False, "error": str(exc), "error_code": "invalid_series"}
+        except LaunchCommandError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": "invalid_launch_command",
+            }
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
@@ -1471,6 +1492,90 @@ class LibraryMixin(ApiBase):
         self.cover_cache.wake()
         self._schedule_steam_sync()
         return response
+
+    def get_series_names(self) -> dict[str, object]:
+        """Every series in the library with its game count."""
+        import sqlite3
+
+        from core.database import get_series_names
+
+        try:
+            return {"success": True, "series": get_series_names()}
+        except sqlite3.Error as exc:
+            return {"success": False, "error": str(exc) or "Could not read series"}
+
+    def rename_series(
+        self, old_name: object = None, new_name: object = None
+    ) -> dict[str, object]:
+        """Rename a series (joins another series with that name), or remove
+        it when `new_name` is empty. `before` holds the old values for Undo."""
+        import sqlite3
+
+        from core.database import rename_series
+
+        if not isinstance(old_name, str) or not isinstance(new_name, str):
+            return {
+                "success": False,
+                "error": "Series names must be text",
+                "error_code": "invalid_series",
+            }
+        try:
+            result = rename_series(old_name, new_name)
+        except ValueError as exc:
+            return {"success": False, "error": str(exc), "error_code": "invalid_series"}
+        except sqlite3.Error as exc:
+            return {"success": False, "error": str(exc) or "Could not rename series"}
+        return {"success": True, **result}
+
+    def set_games_series(
+        self, game_ids: object = None, name: object = None, positions: object = None
+    ) -> dict[str, object]:
+        """Put the games in one series (`""`: none); positions stay unless
+        `positions` ({game id: label}, used by Undo) gives one."""
+        import sqlite3
+
+        from core.database import set_games_series
+
+        if not isinstance(game_ids, list) or not isinstance(name, str):
+            return {
+                "success": False,
+                "error": "Choose games and a series name",
+                "error_code": "invalid_series",
+            }
+        ids: list[int] = []
+        for raw in cast(list[object], game_ids):
+            game_id = self._coerce_db_id(raw)
+            if game_id is None:
+                return {
+                    "success": False,
+                    "error": "Game was not found",
+                    "error_code": "game_not_found",
+                }
+            ids.append(game_id)
+        orders: dict[int, object] = {}
+        if positions is not None:
+            if not isinstance(positions, Mapping):
+                return {
+                    "success": False,
+                    "error": "Positions must be an object",
+                    "error_code": "invalid_series",
+                }
+            for raw_id, label in cast(Mapping[object, object], positions).items():
+                game_id = self._coerce_db_id(raw_id)
+                if game_id is None or not isinstance(label, str):
+                    return {
+                        "success": False,
+                        "error": "Positions must be text by game",
+                        "error_code": "invalid_series",
+                    }
+                orders[game_id] = label
+        try:
+            result = set_games_series(ids, name, orders)
+        except SeriesError as exc:
+            return {"success": False, "error": str(exc), "error_code": "invalid_series"}
+        except sqlite3.Error as exc:
+            return {"success": False, "error": str(exc) or "Could not set the series"}
+        return {"success": True, **result}
 
     def get_executable_modified_time(
         self, exe_path: str

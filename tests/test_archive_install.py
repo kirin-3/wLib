@@ -2126,6 +2126,30 @@ def test_install_detects_engine_before_destination(tmp_path, monkeypatch, known_
     assert db.get_all_games()[0]["engine"] == engine
 
 
+def test_install_detects_rpg_maker_2003_engine(tmp_path, monkeypatch):
+    db = _isolated_db(tmp_path, monkeypatch)
+    from core.archive_install import install_archive
+
+    archive = tmp_path / "Game.zip"
+    _write_game_zip(
+        archive,
+        {
+            "Wrapper/RPG_RT.exe": b"x",
+            "Wrapper/RPG_RT.ldb": b"",
+            "Wrapper/RPG_RT.lmt": b"",
+        },
+    )
+    result = install_archive(
+        str(archive),
+        library_folder=str(tmp_path / "lib"),
+        pattern="{engine}/{title}/{version}",
+        title="Game",
+        version="1.0",
+    )
+    assert result["destination"] == str(tmp_path / "lib/RPGM/Game/1.0")
+    assert db.get_all_games()[0]["engine"] == "RPGM"
+
+
 def test_detected_destination_collision_cleans_staging(tmp_path, monkeypatch):
     db = _isolated_db(tmp_path, monkeypatch)
     from core.archive_install import ArchiveInstallError, install_archive

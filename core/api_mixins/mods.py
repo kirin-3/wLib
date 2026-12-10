@@ -38,6 +38,10 @@ def _idle_mod_status() -> dict[str, object]:
     }
 
 
+def _int(value: object) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) else 0
+
+
 def _options(value: object) -> Mapping[str, object]:
     if not isinstance(value, dict):
         return {}
@@ -140,6 +144,13 @@ class ModsMixin(ApiBase):
         threading.Thread(target=run, name=f"wlib-mods-{game_id}", daemon=True).start()
         return {"success": True, "started": True}
 
+    def _set_mod_job_action(self, game_id: int, action: str) -> None:
+        """Name the step a running mod job is in ("check", "inspect")."""
+        with self._status_lock:
+            job = self._mod_jobs.get(game_id)
+            if job is not None:
+                job.update(action=action, done=0, total=0)
+
     def _hold_mod_slot(self, game_id: int, action: str) -> bool:
         """Take the game's mod job slot for short work on this thread.
 
@@ -195,6 +206,10 @@ class ModsMixin(ApiBase):
                 for staged_id, (owner, _root, _info) in self._mod_staged.items()
                 if owner == coerced_id
             ]
+            # Recipe pieces wait in a preview too (core/api_mixins/recipes.py).
+            recipe_entry = self._recipe_staged.get(coerced_id)
+            if recipe_entry is not None:
+                staged.extend(piece.staged_id for piece in recipe_entry[2])
         # The repair renames files. It holds the game's mod job slot, so no
         # mod job can start and write a journal while it runs.
         repair = (
@@ -266,7 +281,7 @@ class ModsMixin(ApiBase):
             staged_folder_list,
             staging_dir,
         )
-        from core.game_mods_staging import stage_archive, stage_folder
+        from core.game_mods_staging import hash_file, stage_archive, stage_folder
 
         found = self._mod_root(game_id)
         if isinstance(found, str):
@@ -304,7 +319,13 @@ class ModsMixin(ApiBase):
         def work(
             cancel: threading.Event, progress: Callable[[int, int], None]
         ) -> dict[str, object]:
+            source_info: dict[str, object] = {}
             if kind == "file":
+                # Recipes match mod files by size and SHA-256.
+                self._set_mod_job_action(coerced_id, "check")
+                size, digest = hash_file(source_path, cancel=cancel, bytes_cb=progress)
+                source_info = {"source_size": size, "source_sha256": digest}
+                self._set_mod_job_action(coerced_id, "inspect")
                 staged_id = stage_archive(
                     root,
                     source_path,
@@ -324,6 +345,7 @@ class ModsMixin(ApiBase):
                         "source": source_name,
                         "path": source_path,
                         "kind": kind,
+                        **source_info,
                         **job_info,
                     },
                 )
@@ -469,6 +491,8 @@ class ModsMixin(ApiBase):
                 source=source,
                 added_at=database.local_now_iso(),
                 enable=False,
+                source_size=_int(info.get("source_size")),
+                source_sha256=str(info.get("source_sha256") or ""),
             )
             with self._status_lock:
                 _ = self._mod_staged.pop(staged_key, None)

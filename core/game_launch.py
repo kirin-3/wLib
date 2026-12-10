@@ -22,6 +22,7 @@ class _OptionalLaunchOptions(TypedDict, total=False):
     check_web_media: bool
     display_mode: DisplayMode
     display_mode_skip: str
+    easyrpg_mode: str
 
 
 def _normalize_compare_path(value: object) -> str:
@@ -67,12 +68,54 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
     }
 
 
+# Games whose launch is between its start and the launcher's answer in this
+# process. Windows has no run lock, and a Before launch command can run for
+# minutes: a second Play must not start the commands and the game again.
+_starting_lock = threading.Lock()
+_starting: set[int] = set()
+
+
+REVIEW_GAME_ERROR = (
+    "This game has launch commands from a backup. Review them in Game Detail → Launch."
+)
+REVIEW_GLOBAL_ERROR = "Launch commands for every game came from a backup. Review them in Settings → Launch."
+
+
+def _review_error(game: Mapping[str, object], settings: Mapping[str, str]) -> str:
+    """Why imported commands that wait for Allow stop this launch, or ""."""
+    game_lines = [game.get("pre_launch_command"), game.get("post_exit_command")]
+    if game.get("launch_commands_review") and any(
+        str(line or "").strip() for line in game_lines
+    ):
+        return REVIEW_GAME_ERROR
+    global_lines = [
+        settings.get("pre_launch_command"),
+        settings.get("post_exit_command"),
+    ]
+    if settings.get("launch_commands_review") == "1" and any(
+        str(line or "").strip() for line in global_lines
+    ):
+        return REVIEW_GLOBAL_ERROR
+    return ""
+
+
 def launch_tracked(
     launcher: Launcher,
     game_id: int | None,
     request: Mapping[str, object],
     on_tick: Callable[[dict[str, object]], None] | None = None,
+    *,
+    on_warning: Callable[[str], None] | None = None,
+    after_commands_done: threading.Event | None = None,
 ) -> Mapping[str, object]:
+    """Launch a game and track its run.
+
+    Before the game starts, the global then the game's Before launch command
+    runs (core/launch_commands.py); a failure stops the launch. After the
+    final exit (also after Stop), the game's then the global After exit
+    command runs on a daemon thread; a failure calls `on_warning`.
+    `after_commands_done` is set once nothing more will run.
+    """
     exe_path = str(request.get("exe_path") or "")
     command_line_args = str(request.get("command_line_args") or "")
     run_japanese_locale = bool(request.get("run_japanese_locale", False))
@@ -201,6 +244,65 @@ def launch_tracked(
     lock_fd: int | None = None
     exit_owns_lock = False
     launch_ended = False
+    owns_starting = False
+
+    from core import launch_commands
+
+    command_settings: dict[str, str] = {
+        key: str(get_setting(key) or "")
+        for key in ("pre_launch_command", "post_exit_command", "launch_commands_review")
+    }
+    command_context = launch_commands.CommandContext(
+        game_id=int(game_id or 0),
+        title=str(stored_game.get("title") or ""),
+        version=str(stored_game.get("version") or ""),
+        game_exe=target_path,
+    )
+    after_lines = (
+        launch_commands.commands_for(stored_game, command_settings, "after")
+        if game_id is not None
+        else []
+    )
+    run_seconds = 0
+    # The after commands start once both are known: the final exit, and that
+    # the launch succeeded (the final callback can come first).
+    final_seen = False
+    launch_succeeded: bool | None = None
+    after_started = False
+
+    def finish_after_commands() -> None:
+        if after_commands_done is not None:
+            after_commands_done.set()
+
+    def run_after_commands(seconds: int) -> None:
+        try:
+            for _level, line in after_lines:
+                outcome = launch_commands.run_command(
+                    line, command_context, "after", play_seconds=seconds
+                )
+                if not outcome.ok and on_warning is not None:
+                    try:
+                        on_warning(outcome.message("after"))
+                    except Exception as exc:
+                        print(f"Could not report the After exit command: {exc}")
+        finally:
+            finish_after_commands()
+
+    def maybe_start_after_commands() -> None:
+        # Called with `session_lock` held.
+        nonlocal after_started
+        if after_started or not final_seen or launch_succeeded is None:
+            return
+        after_started = True
+        if not launch_succeeded or not after_lines:
+            finish_after_commands()
+            return
+        threading.Thread(
+            target=run_after_commands,
+            args=(run_seconds,),
+            name="wlib-after-exit-command",
+            daemon=True,
+        ).start()
 
     def release_lock() -> None:
         nonlocal lock_fd
@@ -253,10 +355,14 @@ def launch_tracked(
             )
 
     def on_exit(delta: int, is_final: bool = True) -> None:
-        nonlocal launch_ended
+        nonlocal launch_ended, run_seconds, final_seen
         if game_id is None:
             return
         with session_lock:
+            run_seconds += max(int(delta), 0)
+            if is_final:
+                final_seen = True
+                maybe_start_after_commands()
             try:
                 if session_id is None and not session_failed:
                     pending_ticks.append((delta, is_final))
@@ -282,9 +388,39 @@ def launch_tracked(
                     "error": "Game is already running",
                 }
 
+        if game_id is not None:
+            with _starting_lock:
+                if game_id in _starting:
+                    return {
+                        "success": False,
+                        "code": "starting",
+                        "error": "Game is still starting",
+                    }
+                _starting.add(game_id)
+                owns_starting = True
+            review = _review_error(stored_game, command_settings)
+            if review:
+                return {
+                    "success": False,
+                    "code": "launch_commands_review",
+                    "error": review,
+                }
+            for _level, line in launch_commands.commands_for(
+                stored_game, command_settings, "before"
+            ):
+                outcome = launch_commands.run_command(line, command_context, "before")
+                if not outcome.ok:
+                    return {
+                        "success": False,
+                        "code": "launch_command_failed",
+                        "error": outcome.message("before"),
+                    }
+
         optional_options: _OptionalLaunchOptions = {}
         if stored_game.get("html_player"):
             optional_options["html_player"] = str(stored_game["html_player"])
+        if stored_game.get("easyrpg_mode"):
+            optional_options["easyrpg_mode"] = str(stored_game["easyrpg_mode"])
         if gamescope_options is not None:
             optional_options["gamescope"] = gamescope_options
         if mode != "auto" or display_skip:
@@ -324,6 +460,9 @@ def launch_tracked(
             # Only passed when set, so launchers without the option keep working.
             **optional_options,
         )
+        with session_lock:
+            launch_succeeded = bool(result.get("success"))
+            maybe_start_after_commands()
         if (
             result.get("success")
             and result.get("tracks_playtime", True)
@@ -351,5 +490,14 @@ def launch_tracked(
         print(f"Failed to launch game {game_id}: {exc}")
         return {"success": False, "error": str(exc) or "Could not launch the game."}
     finally:
+        if owns_starting:
+            with _starting_lock:
+                _starting.discard(int(game_id or 0))
         if not exit_owns_lock:
             release_lock()
+        with session_lock:
+            if launch_succeeded is None:
+                # The launch stopped before the game started: nothing runs after.
+                launch_succeeded = False
+                final_seen = True
+                maybe_start_after_commands()

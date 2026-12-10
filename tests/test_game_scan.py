@@ -517,3 +517,57 @@ def test_scan_games_folder_finds_launcher_next_to_extra_folder(tmp_path):
     _touch(game / "Extras" / "Viewer.exe")
     games = scan_games_folder(str(tmp_path / "Library"))
     assert [g["exe_path"] for g in games] == [str(game / "Cool Game" / "Cool.exe")]
+
+
+@pytest.mark.parametrize(
+    ("names", "engine"),
+    [
+        (["RPG_RT.exe", "RPG_RT.ldb", "RPG_RT.lmt"], "RPGM"),
+        (["rpg_rt.exe", "rpg_rt.LDB", "RPG_RT.LMT"], "RPGM"),
+        (["RPG_RT.exe", "RPG_RT.ldb"], ""),
+    ],
+)
+def test_rpg_maker_2000_2003_folders_are_rpgm(tmp_path, names, engine):
+    from core.easyrpg import is_rm2k_folder
+    from core.game_scan import detect_engine, inspect_game_path
+
+    for name in names:
+        (tmp_path / name).write_bytes(b"x")
+    exe = tmp_path / names[0]
+    assert detect_engine(str(tmp_path), str(exe)) == engine
+    assert inspect_game_path(str(exe))["engine"] == engine
+    assert is_rm2k_folder(str(tmp_path)) is (engine == "RPGM")
+
+
+def test_rpg_maker_2000_2003_import_picks_rpg_rt_over_tools(tmp_path):
+    """A 2000/2003 folder often holds a config tool or RTP installer too."""
+    game = tmp_path / "Library" / "My Rpg"
+    for name in (
+        "Config.exe",
+        "Harmony.dll",
+        "RPG_RT.exe",
+        "RPG_RT.ldb",
+        "RPG_RT.lmt",
+        "Ultimate.exe",
+    ):
+        _touch(game / name)
+    games = scan_games_folder(str(tmp_path / "Library"))
+    assert [(g["exe_path"], g["engine"]) for g in games] == [
+        (str(game / "RPG_RT.exe"), "RPGM")
+    ]
+
+
+def test_dynrpg_folders(tmp_path):
+    from core.easyrpg import uses_dynrpg
+
+    assert not uses_dynrpg(str(tmp_path))
+    (tmp_path / "DynPlugins").write_text("a file, not a folder")
+    assert not uses_dynrpg(str(tmp_path))
+    (tmp_path / "DynPlugins").unlink()
+    (tmp_path / "dynplugins").mkdir()
+    assert uses_dynrpg(str(tmp_path))
+    other = tmp_path / "other"
+    other.mkdir()
+    (other / "DynLoader.DLL").write_bytes(b"x")
+    assert uses_dynrpg(str(other))
+    assert not uses_dynrpg(str(tmp_path / "missing"))

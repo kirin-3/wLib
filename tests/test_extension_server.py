@@ -1363,11 +1363,20 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
     status, _ = send(
         "POST",
         "/api/add",
-        {"url": lc, "title": "Page title", "prefixes": ["DAZ", "Ren'Py"]},
+        {
+            "url": lc,
+            "title": "Page title",
+            "prefixes": ["DAZ", "Ren'Py"],
+            # An extension can never set launch commands (library-features).
+            "pre_launch_command": "rm -rf ~",
+            "post_exit_command": "rm -rf ~",
+        },
     )
     assert status == 200
     js = window.evaluate_js.call_args.args[0]
     add_payload = json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+    assert "pre_launch_command" not in add_payload
+    assert "post_exit_command" not in add_payload
     assert add_payload["lc_url"] == lc
     assert add_payload["url"] == "https://f95zone.to/threads/101/"
     assert add_payload["title"] == "F95"

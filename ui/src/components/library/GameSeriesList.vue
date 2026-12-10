@@ -1,0 +1,123 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<script setup lang="ts">
+// Game Detail's "In this series": every game of the series in series order.
+// The open game is marked; choosing another game opens it.
+import { computed } from "vue";
+import { IconCircleCheck } from "@tabler/icons-vue";
+import CoverImage from "../CoverImage.vue";
+import CoverPlaceholder from "../CoverPlaceholder.vue";
+import type { GameRecord } from "../../services/api";
+import { gameCoverSrc } from "../../utils/gameCover";
+import { getGamePlayStatusMeta, isWishlisted } from "../../utils/libraryGames";
+import { gamesInSeries } from "../../utils/series";
+
+const props = defineProps<{
+  game: GameRecord;
+  games: readonly GameRecord[];
+}>();
+const emit = defineEmits<{ open: [gameId: number] }>();
+
+const members = computed(() => gamesInSeries(props.games, props.game.series));
+</script>
+
+<template>
+  <div v-if="members.length" class="space-y-3" data-testid="game-series-list">
+    <h3 class="modal-label">In this series</h3>
+    <ol class="series-list" :aria-label="`Games in the series ${game.series}`">
+      <li v-for="member in members" :key="member.id">
+        <button
+          type="button"
+          class="series-row ui-hover-surface"
+          :class="{ 'series-row--current': member.id === game.id }"
+          :aria-current="member.id === game.id ? 'true' : undefined"
+          :disabled="member.id === game.id"
+          @click="emit('open', member.id)"
+        >
+          <span class="series-position" :title="member.series_order || undefined">{{ member.series_order || "–" }}</span>
+          <span class="series-cover">
+            <CoverImage v-if="gameCoverSrc(member)" :game="member" img-class="w-full h-full object-cover" />
+            <CoverPlaceholder v-else class="w-full h-full" :title="member.title" />
+          </span>
+          <span class="series-title">
+            <span class="truncate">{{ member.title }}</span>
+            <span class="series-meta">
+              <component :is="getGamePlayStatusMeta(member).icon" class="w-3.5 h-3.5" :class="getGamePlayStatusMeta(member).toneClass" aria-hidden="true" />
+              {{ getGamePlayStatusMeta(member).label }}
+              <span aria-hidden="true">·</span>
+              <span v-if="isWishlisted(member)">Not installed</span>
+              <span v-else class="inline-flex items-center gap-1"><IconCircleCheck class="w-3.5 h-3.5" aria-hidden="true" />Installed</span>
+            </span>
+          </span>
+          <span v-if="member.id === game.id" class="series-current">This game</span>
+        </button>
+      </li>
+    </ol>
+  </div>
+</template>
+
+<style scoped>
+.series-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.series-row {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.375rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--bg-raised);
+  color: var(--text-primary);
+  text-align: left;
+}
+.series-row:disabled {
+  cursor: default;
+  opacity: 1;
+}
+.series-row--current {
+  border-color: var(--brand);
+  background: var(--brand-glow-strong);
+}
+.series-position {
+  width: 4.5rem;
+  flex-shrink: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+}
+.series-cover {
+  display: block;
+  flex-shrink: 0;
+  width: 2.5rem;
+  height: 2.5rem;
+  overflow: hidden;
+  border-radius: 0.375rem;
+}
+.series-title {
+  display: flex;
+  min-width: 0;
+  flex: 1;
+  flex-direction: column;
+  font-size: 0.875rem;
+}
+.series-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--text-muted);
+  font-size: 0.75rem;
+}
+.series-current {
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+</style>

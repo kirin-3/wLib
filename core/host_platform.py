@@ -162,6 +162,16 @@ def get_cheat_engine_dir() -> str:
     return get_data_subdir("CheatEngine")
 
 
+def get_recipes_dir() -> str:
+    """Install recipes, one `<id>.json` each (core/recipes.py). Device-local."""
+    return get_data_subdir("recipes")
+
+
+def get_easyrpg_dir() -> str:
+    """wLib's own EasyRPG Player copies, one folder per version (core/easyrpg.py)."""
+    return get_data_subdir("easyrpg")
+
+
 def get_platform_capabilities(platform: str | None = None) -> PlatformCapabilities:
     from core import steam_env
 

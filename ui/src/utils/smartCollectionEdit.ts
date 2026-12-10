@@ -21,6 +21,8 @@ export const cloneFilterSet = (set: LibraryFilterSet): LibraryFilterSet => ({
   filterTags: [...set.filterTags],
   filterExcludedSources: [...set.filterExcludedSources],
   filterExcludedEngines: [...set.filterExcludedEngines],
+  filterSeries: [...set.filterSeries],
+  filterExcludedSeries: [...set.filterExcludedSeries],
   filterExcludedTags: [...set.filterExcludedTags],
 });
 
@@ -38,6 +40,8 @@ export const filterSetsEqual = (left: LibraryFilterSet, right: LibraryFilterSet)
   sameList(left.filterTags, right.filterTags) &&
   sameList(left.filterExcludedSources, right.filterExcludedSources) &&
   sameList(left.filterExcludedEngines, right.filterExcludedEngines) &&
+  sameList(left.filterSeries, right.filterSeries) &&
+  sameList(left.filterExcludedSeries, right.filterExcludedSeries) &&
   sameList(left.filterExcludedTags, right.filterExcludedTags);
 
 export const startSmartCollectionEditState = (

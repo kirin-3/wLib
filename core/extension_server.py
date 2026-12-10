@@ -515,6 +515,13 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
         import base64
 
         active_window = cast(ExtensionWindow, window_ref)
+        # Only the Game Detail form sets launch commands; a page never does.
+        payload = {
+            key: value
+            for key, value in payload.items()
+            if key
+            not in ("pre_launch_command", "post_exit_command", "launch_commands_review")
+        }
         encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("utf-8")
         js_code = f"window.dispatchEvent(new CustomEvent('wlib-extension-add', {{ detail: JSON.parse(decodeURIComponent(escape(atob('{encoded}')))) }}));"
         _ = active_window.evaluate_js(js_code)
@@ -1089,7 +1096,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 if not isinstance(raw, dict):
                     raise ValueError("Invalid runner event")
                 payload = cast(dict[str, object], raw)
-                if payload.get("state") not in ("started", "ended", "error"):
+                if payload.get("state") not in ("started", "ended", "error", "warning"):
                     raise ValueError("Invalid runner event")
                 if not window_ref:
                     raise ValueError("Application window is not ready")
@@ -1112,6 +1119,17 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     )
                     _ = active_window.evaluate_js(
                         f"window.dispatchEvent(new CustomEvent('wlib-launch-error', {{detail: {detail}}}))"
+                    )
+                elif payload.get("state") == "warning":
+                    # An After exit command of a runner launch failed.
+                    detail = json.dumps(
+                        {
+                            "gameId": ended_id if isinstance(ended_id, int) else None,
+                            "error": str(payload.get("error") or ""),
+                        }
+                    )
+                    _ = active_window.evaluate_js(
+                        f"window.dispatchEvent(new CustomEvent('wlib-launch-command-warning', {{detail: {detail}}}))"
                     )
                 runner_ok = True
                 runner_status = 200

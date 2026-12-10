@@ -32,6 +32,11 @@ network access, and checks:
 6. link sites: a game's Anime-Sharing and itch.io links go through the
    baseline (backup and sync, there and back) and come back unchanged,
    without a duplicate game.
+7. library features: games with series, launch commands and an EasyRPG
+   choice go through the baseline (backup and sync, there and back) and keep
+   those values here without a duplicate game; the sync file holds no launch
+   command; the baseline opens and edits that database without changing a
+   launch mode; a mixed-version folder sync keeps the series here.
 
 Usage: python scripts/compat_check.py [--baseline v1.1.0] [--only NAME ...]
 """
@@ -725,6 +730,214 @@ def check_link_sites_round_trip(
     return problems
 
 
+# Fixture games of `probe.py seed --library-features` and their columns.
+FEATURE_TITLES = (
+    "Compat Series Part One",
+    "Compat Series Part Two",
+    "Compat Launch Commands",
+    "Compat RPG Maker 2003",
+)
+FEATURE_COLUMNS = (
+    "series",
+    "series_order",
+    "pre_launch_command",
+    "post_exit_command",
+    "easyrpg_mode",
+    "launch_mode",
+)
+# Keys a sync file must never hold (launch commands are not synced).
+NEVER_SYNCED = frozenset(
+    {"pre_launch_command", "post_exit_command", "launch_commands_review"}
+)
+GLOBAL_COMMANDS = {
+    "pre_launch_command": "notify-send before",
+    "post_exit_command": "notify-send after",
+}
+
+
+def _feature_values(dump: object) -> dict[str, dict[str, object]]:
+    """Feature columns of the fixture games, by title; fails on duplicates."""
+    games = [g for g in _games(dump) if g.get("title") in FEATURE_TITLES]
+    by_title = _by(games, "title")
+    return {
+        title: {col: game[col] for col in FEATURE_COLUMNS if col in game}
+        for title, game in by_title.items()
+    }
+
+
+def _keys_in(data: object) -> set[str]:
+    keys: set[str] = set()
+    if isinstance(data, Mapping):
+        for key, value in data.items():
+            keys.add(str(key))
+            keys |= _keys_in(value)
+    elif isinstance(data, list):
+        for item in data:
+            keys |= _keys_in(item)
+    return keys
+
+
+def _feature_problems(
+    name: str, want: Mapping[str, Mapping[str, object]], dump: object
+) -> list[str]:
+    problems: list[str] = []
+    try:
+        got = _feature_values(dump)
+    except CheckFailed as exc:
+        return [f"{name}: {exc}"]
+    for title, values in want.items():
+        game = got.get(title)
+        if game is None:
+            problems.append(f"{name}: {title!r} is missing")
+            continue
+        for column, value in values.items():
+            if game.get(column) != value:
+                problems.append(
+                    f"{name}: {title}: {column} {game.get(column)!r}, expected {value!r}"
+                )
+    if isinstance(dump, Mapping):
+        settings = dump.get("settings")
+        if isinstance(settings, Mapping) and "pre_launch_command" in want.get(
+            "Compat Launch Commands", {}
+        ):
+            for key, value in GLOBAL_COMMANDS.items():
+                if settings.get(key) != value:
+                    problems.append(f"{name}: setting {key} is {settings.get(key)!r}")
+    return problems
+
+
+def check_library_features(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    here = new_home(scratch, "features")
+    _ = probe(current, here, "seed", "--library-features")
+    original = _feature_values(probe_json(current, here, "dump"))
+    if set(original) != set(FEATURE_TITLES):
+        return [f"library features: seeded games are {sorted(original)}"]
+    problems: list[str] = []
+    backup = here.path / "features-backup.json"
+    sync = here.path / "features-sync.json"
+    _ = probe(current, here, "export", str(backup), str(sync))
+    leaked = _keys_in(json.loads(sync.read_text(encoding="utf-8"))) & NEVER_SYNCED
+    if leaked:
+        problems.append(f"library features: the sync file holds {sorted(leaked)}")
+    if "launch_commands_review" in _keys_in(
+        json.loads(backup.read_text(encoding="utf-8"))
+    ):
+        problems.append("library features: the backup holds launch_commands_review")
+
+    # The baseline imports the files, writes its own, and this tree reads them
+    # back into the library that made them: every value stays, no duplicate.
+    for kind, path in (("backup", backup), ("sync", sync)):
+        there = new_home(scratch, f"features-{kind}")
+        try:
+            _ = probe(baseline, there, "import", str(path), "--mode", kind)
+            old_titles = {
+                str(g.get("title")) for g in _games(probe_json(baseline, there, "dump"))
+            }
+        except (RuntimeError, CheckFailed) as exc:
+            problems.append(f"library features: {kind} into {baseline.name}: {exc}")
+            continue
+        if not set(FEATURE_TITLES) <= old_titles:
+            problems.append(
+                f"library features: {kind} into {baseline.name}: games {sorted(old_titles)}"
+            )
+        back = there.path / "back-backup.json"
+        back_sync = there.path / "back-sync.json"
+        _ = probe(baseline, there, "export", str(back), str(back_sync))
+        back_path = back if kind == "backup" else back_sync
+        try:
+            _ = probe(current, here, "import", str(back_path), "--mode", kind)
+            dump = probe_json(current, here, "dump")
+        except (RuntimeError, CheckFailed) as exc:
+            problems.append(f"library features: {kind} back: {exc}")
+            continue
+        problems += _feature_problems(f"library features: {kind} back", original, dump)
+        reviews = [
+            str(g.get("title"))
+            for g in _games(dump)
+            if g.get("launch_commands_review") not in (None, 0)
+        ]
+        if reviews:
+            problems.append(
+                f"library features: {kind} back marked {reviews} for review"
+            )
+
+    # Database downgrade: the baseline opens the database and edits a game.
+    old = new_home(scratch, "features-downgrade")
+    shutil.rmtree(old.data_dir)
+    fresh = new_home(scratch, "features-fresh")
+    _ = probe(current, fresh, "seed", "--library-features")
+    _ = shutil.copytree(fresh.data_dir, old.data_dir)
+    try:
+        _ = probe(
+            baseline,
+            old,
+            "edit",
+            "--thread",
+            "100104",
+            "--title",
+            "Compat RPG Maker 2003",
+            "--finished",
+            "0.9",
+            "--latest",
+            "1.1",
+        )
+        dump = probe_json(current, old, "dump")
+    except (RuntimeError, CheckFailed) as exc:
+        problems.append(f"library features: downgrade: {exc}")
+    else:
+        problems += _feature_problems("library features: downgrade", original, dump)
+
+    problems += _feature_sync_problems(scratch, baseline, current, original)
+    return problems
+
+
+def _feature_sync_problems(
+    scratch: Path,
+    baseline: Tree,
+    current: Tree,
+    original: Mapping[str, Mapping[str, object]],
+) -> list[str]:
+    """A baseline device changes a play status; this tree keeps its series."""
+    folder = scratch / "features-sync-folder"
+    folder.mkdir(exist_ok=True)
+    new = new_home(scratch, "features-sync-current")
+    old = new_home(scratch, "features-sync-baseline")
+    _ = probe(current, new, "seed", "--library-features")
+    _ = probe(baseline, old, "dump", str(old.path / "init.json"))
+    try:
+        _sync(current, new, folder)
+        _sync(baseline, old, folder)
+        _ = probe(
+            baseline,
+            old,
+            "edit",
+            "--thread",
+            "100101",
+            "--title",
+            "Compat Series Part One",
+            "--finished",
+            "1.0",
+            "--latest",
+            "1.0",
+            "--play-status",
+            "Completed",
+        )
+        _sync(baseline, old, folder)
+        _sync(current, new, folder)
+        _sync(baseline, old, folder)
+        dump = probe_json(current, new, "dump")
+    except (CheckFailed, RuntimeError) as exc:
+        return [f"library features: mixed sync: {exc}"]
+    problems = _feature_problems("library features: mixed sync", original, dump)
+    part_one = _by(_games(dump), "title").get("Compat Series Part One") or {}
+    if part_one.get("play_status") != "Completed":
+        problems.append(
+            "library features: mixed sync: the play status change did not arrive: "
+            + repr(part_one.get("play_status"))
+        )
+    return problems
+
+
 CATALOG_BUILT_AT = "2026-12-10T00:00:00Z"
 _NEW_CATALOG_TABLES = ("steam_apps", "itch_games", "animesharing_threads")
 
@@ -937,6 +1150,7 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "mixed-sync": check_mixed_sync,
     "catalog": check_catalog,
     "link-sites": check_link_sites_round_trip,
+    "library-features": check_library_features,
 }
 
 

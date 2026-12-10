@@ -140,6 +140,7 @@ const onDrop = (event: DragEvent) => {
           </span>
           <span>{{ modSizeText(mod) }}</span>
           <span>{{ targetText(mod.target) }}</span>
+          <span v-if="mod.recipe" data-testid="mod-recipe-name">From recipe: {{ mod.recipe.name }}</span>
         </div>
         <FieldSaveFeedback v-if="madeForSave.state.value !== 'idle'" :state="madeForSave.state.value" :error="madeForSave.error.value" />
         <ul v-if="notes.length" class="space-y-0.5">

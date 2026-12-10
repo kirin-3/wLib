@@ -67,6 +67,14 @@ def release_notes_part(body: str) -> str:
 _ui_error_limiter = UiErrorLimiter()
 
 
+# EasyRPG Player path and the RTP folders (core/easyrpg.py): path settings.
+EASYRPG_PATH_SETTINGS = (
+    "easyrpg_player_path",
+    "easyrpg_rtp_2000",
+    "easyrpg_rtp_2003",
+)
+
+
 class SettingsMixin(ApiBase):
     @python_only
     def set_window(self, window: Window | None) -> None:
@@ -139,6 +147,12 @@ class SettingsMixin(ApiBase):
             **self._download_queue_settings_payload(),
             "sandboxie_custom_path": str(get_setting_fn("sandboxie_custom_path") or ""),
             "locale_emulator_path": str(get_setting_fn("locale_emulator_path") or ""),
+            **{key: str(get_setting_fn(key) or "") for key in EASYRPG_PATH_SETTINGS},
+            # Global launch commands; the review mark is device-local and set
+            # when an import changed one of them (core/launch_commands.py).
+            "pre_launch_command": str(get_setting_fn("pre_launch_command") or ""),
+            "post_exit_command": str(get_setting_fn("post_exit_command") or ""),
+            "launch_commands_review": get_setting_fn("launch_commands_review") == "1",
             "update_notifications": get_setting_fn("update_notifications") != "off",
             "rpgmaker_linux_runner_path": rpgmaker_linux_runner_path,
             "rpgmaker_linux_runner_status": self.launcher.get_rpgmaker_linux_runner_status(
@@ -565,6 +579,7 @@ class SettingsMixin(ApiBase):
             RPGMAKER_LINUX_RUNNER_SETTING,
             "sandboxie_custom_path",
             "locale_emulator_path",
+            *EASYRPG_PATH_SETTINGS,
             WHATS_NEW_SEEN_SETTING,
         ):
             if key in settings_map:
@@ -574,6 +589,19 @@ class SettingsMixin(ApiBase):
                         "success": False,
                         "error": f"Setting '{key}' must be a string",
                     }
+
+        command_values: dict[str, str] = {}
+        for command_key in ("pre_launch_command", "post_exit_command"):
+            if command_key not in settings_map:
+                continue
+            from core.launch_commands import LaunchCommandError, normalize_command
+
+            try:
+                command_values[command_key] = normalize_command(
+                    settings_map[command_key]
+                )
+            except LaunchCommandError as exc:
+                return {"success": False, "field": command_key, "error": str(exc)}
 
         if "sandboxie_custom_path" in settings_map:
             import ntpath
@@ -673,6 +701,11 @@ class SettingsMixin(ApiBase):
                     "locale_emulator_path",
                     str(settings_map["locale_emulator_path"] or "").strip(),
                 )
+            for command_key, command in command_values.items():
+                update_setting_fn(command_key, command)
+            if command_values:
+                # The user saved a command: nothing waits for review any more.
+                update_setting_fn("launch_commands_review", "0")
             if WHATS_NEW_SEEN_SETTING in settings_map:
                 update_setting_fn(
                     WHATS_NEW_SEEN_SETTING, payload_text(WHATS_NEW_SEEN_SETTING).strip()
@@ -682,7 +715,11 @@ class SettingsMixin(ApiBase):
                     "update_notifications",
                     "off" if settings_map["update_notifications"] is False else "on",
                 )
-            for trimmed_key in (RPGMAKER_LINUX_RUNNER_SETTING, "urm_rpa_path"):
+            for trimmed_key in (
+                RPGMAKER_LINUX_RUNNER_SETTING,
+                "urm_rpa_path",
+                *EASYRPG_PATH_SETTINGS,
+            ):
                 if trimmed_key in settings_map:
                     update_setting_fn(trimmed_key, payload_text(trimmed_key).strip())
             if folder_pair is not None:

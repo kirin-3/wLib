@@ -19,6 +19,7 @@ import {
   type ThreadStateFilter,
 } from './libraryViewState.ts';
 import { normalizePlayStatus } from './playStatus.ts';
+import { matchesSeriesFilter, seriesFilterLabel } from './series.ts';
 
 export interface LibraryFilterSet {
   filterCollection: FilterCollection;
@@ -32,6 +33,8 @@ export interface LibraryFilterSet {
   filterExcludedSources: string[];
   filterExcludedEngines: string[];
   filterExcludedTags: string[];
+  filterSeries: string[];
+  filterExcludedSeries: string[];
 }
 
 export function emptyFilterSet(): LibraryFilterSet {
@@ -47,6 +50,8 @@ export function emptyFilterSet(): LibraryFilterSet {
     filterExcludedSources: [],
     filterExcludedEngines: [],
     filterExcludedTags: [],
+    filterSeries: [],
+    filterExcludedSeries: [],
   };
 }
 
@@ -74,6 +79,7 @@ export type FilterableGame = Pick<
   | 'tags'
   | 'developer'
   | 'language'
+  | 'series'
 >;
 
 export function filterSetHasRules(set: LibraryFilterSet): boolean {
@@ -88,7 +94,9 @@ export function filterSetHasRules(set: LibraryFilterSet): boolean {
     set.filterTags.length > 0 ||
     set.filterExcludedSources.length > 0 ||
     set.filterExcludedEngines.length > 0 ||
-    set.filterExcludedTags.length > 0
+    set.filterExcludedTags.length > 0 ||
+    set.filterSeries.length > 0 ||
+    set.filterExcludedSeries.length > 0
   );
 }
 
@@ -127,16 +135,18 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   if (!matchesSourceFilter(game, set.filterSources, set.filterExcludedSources)) return false;
   if (!matchesEngineFilter(game, set.filterEngines, set.filterExcludedEngines)) return false;
   if (!matchesTagFilter(game, set.filterTags, set.filterExcludedTags)) return false;
+  if (!matchesSeriesFilter(game, set.filterSeries, set.filterExcludedSeries)) return false;
   return true;
 }
 
-export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'source' | 'engine' | 'tag' | 'collection';
+export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'source' | 'engine' | 'tag' | 'series' | 'collection';
 // `excluded` marks an "Excluded ..." chip, so removing it clears the excluded value.
 export interface FilterChip { kind: FilterKind; value: string; label: string; key: string; excluded: boolean }
 export interface FilterChipInput {
   statuses: string[]; install: string; minRating?: string; sources: string[]; engines: string[]; tags: string[]; collection: string;
   threadStates?: ThreadStateFilter[];
   excludedSources?: string[]; excludedEngines?: string[]; excludedTags?: string[];
+  series?: string[]; excludedSeries?: string[];
   statusLabels: Record<string, string>; sourceLabels: Record<string, string>;
 }
 export function activeFilterChips(input: FilterChipInput): FilterChip[] {
@@ -155,6 +165,8 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
   for (const value of input.excludedEngines ?? []) addNot('engine', 'Engine', value);
   for (const value of input.tags) add('tag', 'Tag', value);
   for (const value of input.excludedTags ?? []) addNot('tag', 'Tag', value);
+  for (const value of input.series ?? []) add('series', 'Series', value, seriesFilterLabel(value));
+  for (const value of input.excludedSeries ?? []) addNot('series', 'Series', value, seriesFilterLabel(value));
   if (input.collection !== 'All') add('collection', 'Quick filter', input.collection);
   return chips;
 }

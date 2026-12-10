@@ -2,6 +2,7 @@
 import type { LibraryFilterSet } from "./libraryFilters.ts";
 import { LIBRARY_SOURCES, tagFilterKey } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
+import { normalizeSeriesFilter, seriesKey } from "./series.ts";
 
 export type CardSize = 0 | 1 | 2 | 3 | 4;
 export type LayoutMode = "grid" | "list" | "compact" | "banner";
@@ -17,7 +18,8 @@ export type SortField =
   | "playtime_seconds"
   | "rating"
   | "weighted_rating"
-  | "own_rating";
+  | "own_rating"
+  | "series";
 export type FilterCollection =
   | "All"
   | "Favorites"
@@ -48,6 +50,7 @@ export interface FilterSections {
   sources: boolean;
   engines: boolean;
   tags: boolean;
+  series: boolean;
 }
 
 export type CollectionTabKind = "manual" | "smart";
@@ -69,6 +72,8 @@ export interface LibraryViewState {
   filterExcludedSources: string[];
   filterExcludedEngines: string[];
   filterExcludedTags: string[];
+  filterSeries: string[];
+  filterExcludedSeries: string[];
   isFiltersCollapsed: boolean;
   filterSections: FilterSections;
   // Selected collection tab; "" means "All". Kind keeps manual and smart
@@ -92,6 +97,8 @@ export interface LibraryFilterPreset {
   filterExcludedSources: string[];
   filterExcludedEngines: string[];
   filterExcludedTags: string[];
+  filterSeries: string[];
+  filterExcludedSeries: string[];
   sortBy: SortField | "";
   sortDir: SortDir | "";
 }
@@ -114,6 +121,7 @@ interface NormalizeLibraryViewStateOptions {
   validCollections?: Iterable<string>;
   validSmartCollections?: Iterable<string>;
   validStatuses?: Iterable<string>;
+  validSeries?: Iterable<string>;
 }
 
 export const LIBRARY_VIEW_STATE_STORAGE_KEY = "wlib-library-view-state";
@@ -134,6 +142,7 @@ export const DEFAULT_FILTER_SECTIONS: FilterSections = {
   sources: true,
   engines: true,
   tags: true,
+  series: true,
 };
 
 export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
@@ -153,6 +162,8 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   filterExcludedSources: [],
   filterExcludedEngines: [],
   filterExcludedTags: [],
+  filterSeries: [],
+  filterExcludedSeries: [],
   isFiltersCollapsed: true,
   filterSections: { ...DEFAULT_FILTER_SECTIONS },
   activeCollection: "",
@@ -172,9 +183,10 @@ export const VALID_SORT_FIELDS = new Set<SortField>([
   "rating",
   "weighted_rating",
   "own_rating",
+  "series",
 ]);
 const VALID_SORT_DIRECTIONS = new Set<SortDir>(["asc", "desc"]);
-const ASCENDING_BY_DEFAULT = new Set<SortField>(["title", "version", "play_status", "engine"]);
+const ASCENDING_BY_DEFAULT = new Set<SortField>(["title", "version", "play_status", "engine", "series"]);
 
 /** The direction a sort field starts with: ascending for text-like fields, descending for dates, times and ratings. */
 export const defaultSortDir = (field: SortField): SortDir => (ASCENDING_BY_DEFAULT.has(field) ? "asc" : "desc");
@@ -207,6 +219,7 @@ export const SORT_FIELD_LABELS: Record<SortField, string> = {
   rating: "Rating",
   weighted_rating: "Rating (adjusted)",
   own_rating: "My rating",
+  series: "Series",
 };
 
 /** Fields that only the list view column headers offered before; the View menu shows them in list view or while active. */
@@ -224,6 +237,7 @@ const SORT_ORDER_LABELS: Record<SortField, Record<SortDir, string>> = {
   rating: { asc: "Lowest first", desc: "Highest first" },
   weighted_rating: { asc: "Lowest first", desc: "Highest first" },
   own_rating: { asc: "Lowest first", desc: "Highest first" },
+  series: { asc: "A to Z", desc: "Z to A" },
 };
 
 /** The order a sort shows, in words that match the field: "Z to A", "Newest first". */
@@ -441,6 +455,10 @@ export const normalizeFilterSections = (value: unknown): FilterSections => {
       typeof source?.tags === "boolean"
         ? source.tags
         : DEFAULT_FILTER_SECTIONS.tags,
+    series:
+      typeof source?.series === "boolean"
+        ? source.series
+        : DEFAULT_FILTER_SECTIONS.series,
   };
 };
 
@@ -515,6 +533,13 @@ export const normalizeFilterAndSort = (
     filterTags,
     tagFilterKey,
   );
+  // Series names are free text: matched ignoring case, like tags.
+  const filterSeries = normalizeSeriesFilter(normalizeStringArray(source.filterSeries), options.validSeries);
+  const filterExcludedSeries = withoutIncluded(
+    normalizeSeriesFilter(normalizeStringArray(source.filterExcludedSeries), options.validSeries),
+    filterSeries,
+    seriesKey,
+  );
 
   return {
     filterCollection,
@@ -528,6 +553,8 @@ export const normalizeFilterAndSort = (
     filterExcludedSources,
     filterExcludedEngines,
     filterExcludedTags,
+    filterSeries,
+    filterExcludedSeries,
     sortBy,
     sortDir,
   };
@@ -586,6 +613,8 @@ export const normalizeSmartCollection = (value: unknown): SmartCollection | null
       filterExcludedSources: preset.filterExcludedSources,
       filterExcludedEngines: preset.filterExcludedEngines,
       filterExcludedTags: preset.filterExcludedTags,
+      filterSeries: preset.filterSeries,
+      filterExcludedSeries: preset.filterExcludedSeries,
     },
     sort: presetSortState(value),
   };

@@ -82,17 +82,20 @@ def test_runner_exit_codes_and_signal(monkeypatch):
     monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
     monkeypatch.setenv("WLIB_HOST_SteamAppId", "42")
 
-    def launch(_launcher, _game_id, _request, callback):
+    def launch(_launcher, _game_id, _request, callback, **kwargs):
         assert os.environ["SteamAppId"] == "42"
         signal.raise_signal(signal.SIGTERM)
         callback({"isFinal": True})
+        kwargs["after_commands_done"].set()
         return {"success": True}
 
     monkeypatch.setattr(game_launch, "launch_tracked", launch)
     assert steam_runner.run(8) == 0
     assert stops == [8]
     monkeypatch.setattr(
-        game_launch, "launch_tracked", lambda *_: {"success": False, "error": "no"}
+        game_launch,
+        "launch_tracked",
+        lambda *_, **__: {"success": False, "error": "no"},
     )
     assert steam_runner.run(8) == 1
 

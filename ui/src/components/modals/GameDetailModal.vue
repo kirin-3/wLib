@@ -46,6 +46,11 @@ import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
 import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
 import { api, onWebviewReady, type StoreLink } from "../../services/api";
 import { notify, notifyError, notifyUndo } from "../../utils/toast";
+import GameSeriesFields from "../library/GameSeriesFields.vue";
+import GameLaunchCommands from "../library/GameLaunchCommands.vue";
+import GameSeriesList from "../library/GameSeriesList.vue";
+import { gamesStore } from "../../composables/useGamesStore";
+import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
 import {
   buildIgnoredSourceRows,
@@ -72,8 +77,10 @@ import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, screenshotUrls, type ScreenshotUrls } from "../../utils/screenshots";
 import { defaultTargetLabel, hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion, weightedRating } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
+import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
 import type {
   AutoLaunchRuntime,
+  EasyRpgStatus,
   GameAttachment,
   GameSource,
   NoteLink,
@@ -150,6 +157,8 @@ const props = defineProps<{
   isRunning?: boolean;
   /** The game is moving or waits in the move queue: its file fields are read-only. */
   moving?: boolean;
+  /** The tab shown when the dialog opens (a launch refused for review opens Launch). */
+  initialTab?: "Overview" | "Launch" | undefined;
 }>();
 
 const emit = defineEmits<{
@@ -161,7 +170,18 @@ const emit = defineEmits<{
   "check-updates": [gameId: number];
   "targets-changed": [];
   stop: [gameId: number];
+  /** Another game of the series was chosen in "In this series". */
+  "open-game": [gameId: number];
 }>();
+
+const libraryGames = gamesStore.games;
+// The store's copy follows saves made outside the form (launch commands).
+const libraryGame = computed(() => libraryGames.value.find((entry) => entry.id === props.game?.id) ?? null);
+const seriesSuggestions = computed(() =>
+  seriesFilterOptions(libraryGames.value)
+    .filter((option) => option.value !== NO_SERIES_FILTER)
+    .map((option) => option.value),
+);
 
 const sandboxRouter = useRouter();
 const sandboxEnabled = ref(false);
@@ -556,6 +576,9 @@ const autoInjectCe = ref(false);
 const customPrefix = ref("");
 const protonVersion = ref("");
 const launchMode = ref<LaunchMode>("auto");
+// EasyRPG Player for RPG Maker 2000/2003 games: "" host default, "on", "off".
+const easyrpgMode = ref<EasyRpgMode>("");
+const easyrpgStatus = ref<EasyRpgStatus | null>(null);
 // Which player the default target opens in, as the launcher will resolve it.
 const resolvedPlayer = computed(() =>
   resolveWebPlayer(exePath.value, launchMode.value, htmlPlayer.value, htmlBuiltinDefault.value, platformCapabilities.value.platform),
@@ -654,6 +677,10 @@ const runnerOptions = computed(() => protonVersion.value && !availableRunners.va
   : availableRunners.value);
 const isNativeLaunchMode = computed(
   () => !usesWineProtonControls(launchMode.value),
+);
+const isRm2kGame = computed(() => autoLaunchRuntime.value?.engine === "rm2k");
+const easyrpgReasonNote = computed(() =>
+  easyrpgReasonText(autoLaunchRuntime.value?.engine, autoLaunchRuntime.value?.reason),
 );
 const autoResolvedToRpgmakerLinux = computed(
   () =>
@@ -988,6 +1015,7 @@ const formFields = (): Record<PendingField, unknown> => ({
     custom_prefix: customPrefix.value,
     proton_version: protonVersion.value,
     launch_mode: launchMode.value,
+    easyrpg_mode: easyrpgMode.value,
     collections: collectionMembership.value,
     progress: notes.value,
     note_links: noteLinks.value,
@@ -1124,6 +1152,7 @@ const gameFormValues = (g: GameRecord): Record<string, unknown> => ({
   custom_prefix: g.custom_prefix || "",
   proton_version: g.proton_version || "",
   launch_mode: normalizeLaunchMode(g.launch_mode),
+  easyrpg_mode: normalizeEasyrpgMode(g.easyrpg_mode),
   collections: [...(g.collections || [])],
   progress: g.progress || "",
   note_links: (g.note_links || []).map(link => ({ ...link })),
@@ -1164,6 +1193,7 @@ const formSetters: Record<string, (value: unknown) => void> = {
   custom_prefix: (v) => { customPrefix.value = String(v); },
   proton_version: (v) => { protonVersion.value = String(v); },
   launch_mode: (v) => { launchMode.value = v as LaunchMode; },
+  easyrpg_mode: (v) => { easyrpgMode.value = normalizeEasyrpgMode(v); },
   collections: (v) => { collectionMembership.value = [...(v as string[])]; },
   progress: (v) => { notes.value = String(v); },
   note_links: (v) => { noteLinks.value = (v as NoteLink[]).map(link => ({ ...link })); },
@@ -1272,8 +1302,9 @@ watch(
         customPrefix.value = g.custom_prefix || "";
         protonVersion.value = g.proton_version || "";
         launchMode.value = normalizeLaunchMode(g.launch_mode);
+        easyrpgMode.value = normalizeEasyrpgMode(g.easyrpg_mode);
         useCustomPrefix.value = !!g.custom_prefix;
-        activeTab.value = "Overview";
+        activeTab.value = props.initialTab ?? "Overview";
         notes.value = g.progress || "";
         noteLinks.value = (g.note_links || []).map(link => ({ ...link }));
         newNoteLinkUrl.value = "";
@@ -1504,11 +1535,8 @@ const scheduleAutoLaunchRuntimeCheck = (immediate = false) => {
     autoLaunchRuntimeTimer = null;
   }
   autoLaunchRuntimeRequestId++;
-  if (
-    !isOpen.value ||
-    !platformCapabilities.value.rpgmaker_linux ||
-    launchMode.value !== "auto"
-  ) {
+  // Windows asks too: the answer says if the game is RPG Maker 2000/2003.
+  if (!isOpen.value || launchMode.value !== "auto") {
     autoLaunchRuntime.value = null;
     return;
   }
@@ -1518,6 +1546,7 @@ const scheduleAutoLaunchRuntimeCheck = (immediate = false) => {
   const prefix = useCustomPrefix.value ? customPrefix.value : "";
   const proton = protonVersion.value;
   const isSandboxed = sandboxEnabled.value;
+  const easyrpgChoice = easyrpgMode.value;
 
   const run = async () => {
     autoLaunchRuntimeTimer = null;
@@ -1528,9 +1557,13 @@ const scheduleAutoLaunchRuntimeCheck = (immediate = false) => {
         prefix,
         proton,
         isSandboxed,
+        easyrpgChoice,
       );
       if (requestId === autoLaunchRuntimeRequestId && isOpen.value) {
         autoLaunchRuntime.value = result;
+        if (result.engine === "rm2k" && !easyrpgStatus.value) {
+          void api.getEasyrpgStatus().then((status) => { easyrpgStatus.value = status; }).catch(() => {});
+        }
       }
     } catch (e) {
       console.error("Failed to resolve auto launch runtime", e);
@@ -1557,7 +1590,7 @@ watch(
 );
 
 watch(
-  [exePath, autoInjectCe, useCustomPrefix, customPrefix, protonVersion, sandboxEnabled],
+  [exePath, autoInjectCe, useCustomPrefix, customPrefix, protonVersion, sandboxEnabled, easyrpgMode],
   () => {
     scheduleAutoLaunchRuntimeCheck(false);
   },
@@ -1601,6 +1634,12 @@ const close = () => {
 const confirmDiscard = async (): Promise<boolean> =>
   !hasUnsavedChanges.value ||
   (await confirmAction({ title: "Discard changes", message: "Discard unsaved changes to this game?", confirmLabel: "Discard", danger: true }));
+
+// "In this series": opening another game replaces this form.
+const openSeriesGame = async (gameId: number) => {
+  if (!(await confirmDiscard())) return;
+  emit("open-game", gameId);
+};
 
 // Every close that the user starts (X, backdrop, Esc, controller Back, the
 // More actions menu, another game): don't drop unsaved form edits silently.
@@ -2289,6 +2328,7 @@ const save = async () => {
         storedProtonVersion: props.game.proton_version || "",
       }),
       launch_mode: launchMode.value,
+      easyrpg_mode: easyrpgMode.value,
       latest_version: latestVersion.value,
     });
     if (res && res.success === false) {
@@ -2795,6 +2835,10 @@ const removeAttachment = async (name: string) => {
             <div class="game-badges">
               <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
               <span v-if="version" class="identity-badge version-badge">{{ version }}</span>
+              <span v-if="game.series" class="identity-badge version-badge series-badge" data-testid="game-series-chip" :title="`Series: ${game.series}`">
+                <span class="truncate">{{ game.series }}</span>
+                <span v-if="game.series_order" style="color: var(--text-muted)">#{{ game.series_order }}</span>
+              </span>
               <span v-if="hasUpdate" class="identity-badge update-badge">
                 Update: {{ latestVersion }}
                 <span v-if="latestSiteLabel(game)" style="color: var(--text-muted)">{{ latestSiteLabel(game) }}</span>
@@ -2966,6 +3010,8 @@ const removeAttachment = async (name: string) => {
               <p v-if="item.subtext" class="summary-subtext">{{ item.subtext }}</p>
             </div>
           </div>
+
+          <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
           <div v-if="showSourcesSection" class="space-y-3" data-testid="game-sources-section">
             <h3 class="modal-label">Sources</h3>
@@ -3469,6 +3515,23 @@ const removeAttachment = async (name: string) => {
                 Auto Detect → RPGMaker Linux
               </p>
               <p
+                v-else-if="launchMode === 'auto' && autoLaunchRuntime?.runtime === 'easyrpg'"
+                data-testid="auto-launch-runtime-note"
+                class="text-xs mt-2 font-medium"
+                style="color: var(--success-text)"
+              >
+                Auto Detect → EasyRPG Player
+              </p>
+              <p
+                v-else-if="launchMode === 'auto' && easyrpgReasonNote"
+                data-testid="auto-launch-runtime-note"
+                class="text-xs mt-2"
+                style="color: var(--text-secondary)"
+              >
+                Auto Detect → Wine / Proton ({{ easyrpgReasonNote }})
+                <button v-if="autoLaunchRuntime?.reason === 'easyrpg_missing'" type="button" class="underline" style="color: var(--brand)" @click="closeAndNavigate('/settings#easyrpg')">Install</button>
+              </p>
+              <p
                 v-else-if="launchMode === 'auto' && autoLaunchRuntime?.reason === 'wine_settings'"
                 data-testid="auto-launch-runtime-note"
                 class="text-xs mt-2"
@@ -3494,6 +3557,30 @@ const removeAttachment = async (name: string) => {
                 This game is set to RPGMaker Linux, but the runner is not detected.
                 Install it or set the runner path in Settings before launching.
                 {{ rpgmakerLinuxRunnerError }}
+              </p>
+            </div>
+
+            <div v-if="isRm2kGame" data-testid="easyrpg-choice">
+              <template v-if="platformCapabilities.platform === 'windows'">
+                <label class="flex items-center justify-between text-sm">
+                  <span>Play with EasyRPG</span>
+                  <input type="checkbox" role="switch" class="sandbox-switch" :checked="easyrpgMode === 'on'"
+                    data-testid="easyrpg-windows-switch" @change="easyrpgMode = ($event.target as HTMLInputElement).checked ? 'on' : ''" />
+                </label>
+                <p class="text-xs mt-1" style="color: var(--text-secondary)">Runs this RPG Maker 2000/2003 game with EasyRPG Player in place of RPG_RT.exe.</p>
+              </template>
+              <template v-else>
+                <label for="detail-easyrpg" class="modal-label">EasyRPG Player</label>
+                <select id="detail-easyrpg" v-model="easyrpgMode" class="modal-input w-full" data-testid="easyrpg-select">
+                  <option value="">Default (on when installed)</option>
+                  <option value="on">On</option>
+                  <option value="off">Off (use Wine / Proton)</option>
+                </select>
+                <p class="text-xs mt-1" style="color: var(--text-secondary)">Used by Auto Detect for this RPG Maker 2000/2003 game.</p>
+              </template>
+              <p v-if="easyrpgStatus && !easyrpgStatus.available && easyrpgMode !== 'off'" class="text-xs mt-1" style="color: var(--warning-text)">
+                EasyRPG Player is not installed.
+                <button type="button" class="underline" style="color: var(--brand)" @click="closeAndNavigate('/settings#easyrpg')">Install in Settings</button>
               </p>
             </div>
 
@@ -3612,6 +3699,14 @@ const removeAttachment = async (name: string) => {
               <span class="instant-save-note">Saved as you change it</span>
             </div>
             <GameCompanionTools :key="game.id" :game-id="game.id" @settings="closeAndNavigate('/settings#custom-tools')" />
+          </section>
+
+          <section v-if="isOpen && game" class="launch-group space-y-2" aria-labelledby="launch-group-commands">
+            <div class="instant-save-heading">
+              <h3 id="launch-group-commands" class="detail-group-heading">Launch commands</h3>
+              <span class="instant-save-note">Saved as you change it</span>
+            </div>
+            <GameLaunchCommands class="detail-fields" :key="game.id" :game="libraryGame || game" :windows="platformCapabilities.platform === 'windows'" @settings="closeAndNavigate('/settings#launch-commands')" />
           </section>
 
           <details
@@ -3841,6 +3936,10 @@ const removeAttachment = async (name: string) => {
                 </button>
               </div>
               <input v-model="developer" id="detail-developer" type="text" placeholder="Creator or studio" class="modal-input w-full" />
+            </div>
+
+            <div class="col-span-2">
+              <GameSeriesFields class="detail-fields" :game="game" :suggestions="seriesSuggestions" />
             </div>
 
             <div class="col-span-2">
@@ -4403,6 +4502,11 @@ const removeAttachment = async (name: string) => {
 .game-badges {
   margin-top: 0.75rem;
 }
+.series-badge {
+  display: inline-flex;
+  max-width: 16rem;
+  gap: 0.25rem;
+}
 
 /* margin-top: auto keeps the action row on the bottom edge of the cover when the text is short. */
 .game-actions {
@@ -4716,7 +4820,10 @@ const removeAttachment = async (name: string) => {
   will-change: scroll-position;
 }
 
-.modal-label {
+/* Child components (series fields, launch commands) carry .detail-fields and
+   use these field classes too. */
+.modal-label,
+.detail-fields :deep(.modal-label) {
   display: block;
   font-size: 0.75rem;
   font-weight: 500;
@@ -4724,7 +4831,8 @@ const removeAttachment = async (name: string) => {
   margin-bottom: 0.25rem;
 }
 
-.modal-input {
+.modal-input,
+.detail-fields :deep(.modal-input) {
   min-width: 0;
   background: var(--bg-raised);
   border: 1px solid var(--border);
@@ -4734,13 +4842,15 @@ const removeAttachment = async (name: string) => {
   color: var(--text-primary);
   transition: all 0.15s ease;
 }
-.modal-input:focus {
+.modal-input:focus,
+.detail-fields :deep(.modal-input:focus) {
   outline: none;
   border-color: var(--brand);
   box-shadow: 0 0 0 3px var(--brand-glow);
 }
 
-.modal-btn {
+.modal-btn,
+.detail-fields :deep(.modal-btn) {
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);
   color: var(--text-primary);
@@ -4750,7 +4860,8 @@ const removeAttachment = async (name: string) => {
   font-weight: 500;
   transition: all 0.15s ease;
 }
-.modal-btn:hover {
+.modal-btn:hover,
+.detail-fields :deep(.modal-btn:hover) {
   background: var(--border-hover);
 }
 

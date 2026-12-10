@@ -527,6 +527,13 @@ const handleLaunchError = (event: Event) => {
   const message = (event as CustomEvent<{ error: string }>).detail?.error;
   if (message) notify(message, "error", "Game launch failed");
 };
+// An After exit command failed; the play time is saved.
+const handleLaunchCommandWarning = (event: Event) => {
+  const detail = (event as CustomEvent<{ gameId?: number | null; error?: string }>).detail;
+  if (!detail?.error) return;
+  const title = gamesStore.games.value.find((game) => game.id === detail.gameId)?.title;
+  notify(detail.error, "error", title ? `${title}: After exit command` : "After exit command");
+};
 
 // One toast after an update to a version with release notes. A fresh install
 // only records the version, and the toast waits until onboarding closes.
@@ -644,6 +651,7 @@ onMounted(() => {
   });
 });
 useEventListener(window, "wlib-launch-error", handleLaunchError);
+useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
 useEventListener(window, "wlib-steam-covers", handleSteamCovers);
 useEventListener(window, "keydown", handleGlobalShortcut);
 useEventListener(window, "wlib-extension-add", handleExtensionAdd);

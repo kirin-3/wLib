@@ -92,6 +92,8 @@ import { getRpgmakerRunnerUiState } from "../utils/rpgmakerRunner";
 import { validateCustomPlayStatuses } from "../utils/playStatus";
 import PathStatus from "../components/PathStatus.vue";
 import CompanionToolsSettings from "../components/CompanionToolsSettings.vue";
+import LaunchCommandSettings from "../components/settings/LaunchCommandSettings.vue";
+import EasyRpgSettings from "../components/settings/EasyRpgSettings.vue";
 import SandboxSettings from "../components/SandboxSettings.vue";
 import LocaleEmulatorSettings from "../components/LocaleEmulatorSettings.vue";
 import UmuSettings from "../components/UmuSettings.vue";
@@ -2846,6 +2848,10 @@ const browseUrm = async () => {
         </SettingsGroup>
 
         <SandboxSettings data-keywords="isolation bubblewrap sandboxie" @status="onSandboxStatus" />
+
+        <LaunchCommandSettings :windows="platformCapabilities.platform === 'windows'" />
+
+        <EasyRpgSettings :windows="platformCapabilities.platform === 'windows'" />
 
         <CompanionToolsSettings v-if="platformCapabilities.companion_tools" data-keywords="companion" />
       </section>

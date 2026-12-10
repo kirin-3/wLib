@@ -39,6 +39,8 @@ from core.store_links import (
 )
 from core import display_server, gamescope, lewdcorner
 from core.versions import normalize_version
+from core.series import normalize_series_name, normalize_series_order
+from core.launch_commands import normalize_command
 from core.thread_details import (
     BASELINE_COLUMN,
     LIST_FIELDS,
@@ -167,6 +169,8 @@ SYNC_GAME_COLUMNS = (
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
+    "series",
+    "series_order",
 )
 CANONICAL_LAUNCH_MODES = (
     DEFAULT_LAUNCH_MODE,
@@ -1851,6 +1855,21 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("thread_details_baseline", "TEXT"),
         ("primary_source", "TEXT DEFAULT ''"),
         ("ignored_sources", "TEXT DEFAULT '[]'"),
+        # One series per game and its position label (core/series.py).
+        ("series", "TEXT NOT NULL DEFAULT ''"),
+        ("series_order", "TEXT NOT NULL DEFAULT ''"),
+        # Launch commands (core/launch_commands.py): exported with the launch
+        # settings, never synced. Only the Game Detail form writes them.
+        ("pre_launch_command", "TEXT NOT NULL DEFAULT ''"),
+        ("post_exit_command", "TEXT NOT NULL DEFAULT ''"),
+        # 1 while the commands came from an import and wait for Allow.
+        # Device-local: never exported or synced.
+        ("launch_commands_review", "INTEGER NOT NULL DEFAULT 0"),
+        # EasyRPG Player for RPG Maker 2000/2003 games: '' follows the host
+        # default, 'on' uses it, 'off' never does (core/easyrpg.py). Not a
+        # launch mode: wLib 1.1.0 resets unknown launch modes. Exported in
+        # launch_config, not synced.
+        ("easyrpg_mode", "TEXT NOT NULL DEFAULT ''"),
     ]
 
     for col_name, col_type in new_columns:
@@ -3126,10 +3145,187 @@ def normalize_note_links(value: object) -> list[dict[str, str]]:
     return result
 
 
+def _series_key(value: object) -> str:
+    # The UI's `seriesKey()` (ui/src/utils/series.ts): trimmed, lower case,
+    # also for letters outside ASCII, which COLLATE NOCASE does not fold.
+    return str(value or "").strip().lower()
+
+
+def _with_series_key(conn: sqlite3.Connection) -> None:
+    conn.create_function("wlib_series_key", 1, _series_key, deterministic=True)
+
+
+def _existing_series_spelling(
+    cursor: sqlite3.Cursor, name: str, *, exclude_ids: Collection[int] = ()
+) -> str:
+    """The spelling another game already uses for `name` (letter case ignored)."""
+    _with_series_key(cursor.connection)
+    placeholders = ", ".join("?" for _ in exclude_ids)
+    excluded = f" AND id NOT IN ({placeholders})" if exclude_ids else ""
+    row = cast(
+        tuple[object] | None,
+        cursor.execute(
+            "SELECT series FROM games WHERE series != '' "
+            + "AND wlib_series_key(series) = wlib_series_key(?)"
+            + excluded
+            + " ORDER BY id LIMIT 1",
+            (name, *exclude_ids),
+        ).fetchone(),
+    )
+    return str(row[0]) if row is not None and row[0] else name
+
+
+def get_series_names() -> list[dict[str, object]]:
+    """Every series in the library with its game count, by name."""
+    with closing(get_connection()) as conn:
+        _with_series_key(conn)
+        rows = cast(
+            list[tuple[object, object]],
+            conn.execute(
+                "SELECT MIN(series), COUNT(*) FROM games WHERE series != '' "
+                + "GROUP BY wlib_series_key(series) ORDER BY wlib_series_key(series)"
+            ).fetchall(),
+        )
+    return [{"name": str(name), "count": int(cast(int, count))} for name, count in rows]
+
+
+class SeriesMember(TypedDict):
+    id: int
+    series: str
+    series_order: str
+
+
+def _series_members(cursor: sqlite3.Cursor, name: str) -> list[SeriesMember]:
+    _with_series_key(cursor.connection)
+    rows = cast(
+        list[tuple[object, object, object]],
+        cursor.execute(
+            "SELECT id, series, series_order FROM games WHERE series != '' "
+            + "AND wlib_series_key(series) = wlib_series_key(?) ORDER BY id",
+            (name,),
+        ).fetchall(),
+    )
+    return [
+        {
+            "id": int(cast(int, row[0])),
+            "series": str(row[1] or ""),
+            "series_order": str(row[2] or ""),
+        }
+        for row in rows
+    ]
+
+
+def rename_series(old_name: object, new_name: object) -> dict[str, object]:
+    """Rename a series, or remove it when `new_name` is empty.
+
+    A new name that matches another series (letter case ignored) joins that
+    series and takes its spelling. Removing clears the positions too. The
+    answer lists each game's values before the change, for an undo.
+    """
+    old = normalize_series_name(old_name)
+    new = normalize_series_name(new_name)
+    if not old:
+        raise ValueError("Choose a series")
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        before = _series_members(cursor, old)
+        joined = False
+        if new:
+            ids = [member["id"] for member in before]
+            spelling = _existing_series_spelling(cursor, new, exclude_ids=ids)
+            joined = spelling.casefold() != old.casefold() and bool(
+                _series_members(cursor, spelling)
+            )
+            new = spelling
+            _ = cursor.execute(
+                "UPDATE games SET series = ? WHERE series != '' "
+                + "AND wlib_series_key(series) = wlib_series_key(?)",
+                (new, old),
+            )
+        else:
+            _ = cursor.execute(
+                "UPDATE games SET series = '', series_order = '' "
+                + "WHERE series != '' AND wlib_series_key(series) = wlib_series_key(?)",
+                (old,),
+            )
+        conn.commit()
+    return {"name": new, "joined": joined, "before": before}
+
+
+def set_games_series(
+    game_ids: Sequence[int],
+    name: object,
+    positions: Mapping[int, object] | None = None,
+) -> dict[str, object]:
+    """Put every game of `game_ids` in the series `name` (`''`: none).
+
+    Positions stay as they are unless `positions` gives one for a game (an
+    undo restores them this way). Answers the values before the change.
+    """
+    series = normalize_series_name(name)
+    orders = {
+        int(game_id): normalize_series_order(label)
+        for game_id, label in (positions or {}).items()
+    }
+    ids = list(dict.fromkeys(int(game_id) for game_id in game_ids))
+    if not ids:
+        return {"name": series, "before": [], "updated": 0}
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        _ = cursor.execute("BEGIN IMMEDIATE")
+        placeholders = ", ".join("?" for _ in ids)
+        rows = cast(
+            list[tuple[object, object, object]],
+            cursor.execute(
+                f"SELECT id, series, series_order FROM games WHERE id IN ({placeholders})",
+                ids,
+            ).fetchall(),
+        )
+        before: list[SeriesMember] = [
+            {
+                "id": int(cast(int, row[0])),
+                "series": str(row[1] or ""),
+                "series_order": str(row[2] or ""),
+            }
+            for row in rows
+        ]
+        if series:
+            series = _existing_series_spelling(cursor, series, exclude_ids=ids)
+        for member in before:
+            game_id = member["id"]
+            if game_id in orders:
+                _ = cursor.execute(
+                    "UPDATE games SET series = ?, series_order = ? WHERE id = ?",
+                    (series, orders[game_id], game_id),
+                )
+            else:
+                _ = cursor.execute(
+                    "UPDATE games SET series = ? WHERE id = ?", (series, game_id)
+                )
+        conn.commit()
+    return {"name": series, "before": before, "updated": len(before)}
+
+
+# Columns only the Game Detail form may write (`allow_launch_commands`).
+LAUNCH_COMMAND_COLUMNS = (
+    "pre_launch_command",
+    "post_exit_command",
+    "launch_commands_review",
+)
+
+
+def normalize_easyrpg_mode(value: object) -> str:
+    """'' (host default), 'on' or 'off'; anything else is ''."""
+    text = str(value or "").strip().lower()
+    return text if text in ("on", "off") else ""
+
+
 def update_game(
     game_id: int,
     fields: Mapping[str, object],
     *,
+    allow_launch_commands: bool = False,
     f95_post_links: Sequence[Mapping[str, object]] = (),
     expected_lc_thread_id: str = "",
     user_links: Sequence[Mapping[str, object]] | None = None,
@@ -3202,6 +3398,10 @@ def update_game(
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
+        "series",
+        "series_order",
+        "easyrpg_mode",
+        *(LAUNCH_COMMAND_COLUMNS if allow_launch_commands else ()),
     }
     # Only allow known columns
     # `f95_tags` may be set back to NULL ("no baseline yet"), as an undo does,
@@ -3292,6 +3492,23 @@ def update_game(
 
     if "play_status" in safe_fields:
         safe_fields["play_status"] = normalize_play_status(safe_fields["play_status"])
+    for command_column in ("pre_launch_command", "post_exit_command"):
+        if command_column in safe_fields:
+            safe_fields[command_column] = normalize_command(safe_fields[command_column])
+    if "launch_commands_review" in safe_fields:
+        safe_fields["launch_commands_review"] = _coerce_bool_int(
+            safe_fields["launch_commands_review"]
+        )
+    if "easyrpg_mode" in safe_fields:
+        safe_fields["easyrpg_mode"] = normalize_easyrpg_mode(
+            safe_fields["easyrpg_mode"]
+        )
+    if "series" in safe_fields:
+        safe_fields["series"] = normalize_series_name(safe_fields["series"])
+    if "series_order" in safe_fields:
+        safe_fields["series_order"] = normalize_series_order(
+            safe_fields["series_order"]
+        )
     if "finished_version" in safe_fields:
         safe_fields["finished_version"] = str(safe_fields["finished_version"]).strip()
     if "default_target_label" in safe_fields:
@@ -3336,6 +3553,10 @@ def update_game(
             ):
                 return {}
         refresh_winner = False
+        if safe_fields.get("series"):
+            safe_fields["series"] = _existing_series_spelling(
+                cursor, str(safe_fields["series"]), exclude_ids=(game_id,)
+            )
         if "lc_url" in safe_fields:
             lc_url = str(safe_fields["lc_url"])
             if lc_url and _find_lc_game_row(conn, lc_url, game_id):
@@ -4237,6 +4458,9 @@ def normalize_filter_preset(entry: object) -> dict[str, object] | None:
         "filterExcludedSources": string_list(source.get("filterExcludedSources")),
         "filterExcludedEngines": string_list(source.get("filterExcludedEngines")),
         "filterExcludedTags": string_list(source.get("filterExcludedTags")),
+        # library-features; wLib 1.1.0 drops both keys when it saves presets.
+        "filterSeries": string_list(source.get("filterSeries")),
+        "filterExcludedSeries": string_list(source.get("filterExcludedSeries")),
         "sortBy": str(source.get("sortBy") or ""),
         "sortDir": sort_dir if sort_dir in FILTER_PRESET_SORT_DIRECTIONS else "",
     }

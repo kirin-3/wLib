@@ -42,6 +42,7 @@ from core.host_platform import (
 )
 from core.game_tools import game_tool_folder
 from core.bridge_exposure import hide_from_js
+from core.recipe_apply import StagedPiece
 from core.launcher import Launcher, launch_env_overrides, proton_compat_data_path
 from core.scraper import Scraper
 from core.versions import actionable_remote_version, has_update, normalize_version
@@ -398,6 +399,10 @@ class ApiBase:
             "current": "",
             "error": "",
         }
+        from core.easyrpg import EasyRpgInstaller
+
+        # One EasyRPG Player install at a time (core/easyrpg.py).
+        self._easyrpg_install_job: EasyRpgInstaller = hide_from_js(EasyRpgInstaller())
         self._rpgm_runner_install_status: dict[str, object] = {
             "running": False,
             "target": "",
@@ -425,6 +430,9 @@ class ApiBase:
         # Extracted mods waiting in a preview: staged id -> (game id, game
         # folder, source details).
         self._mod_staged: dict[str, tuple[int, str, dict[str, object]]] = {}
+        # Recipe pieces waiting in a preview: game id -> (recipe id, game
+        # folder, staged pieces). Guarded by _status_lock.
+        self._recipe_staged: dict[int, tuple[str, str, list[StagedPiece]]] = {}
         # Games whose unfinished mod change was undone at start, for a toast.
         self._mod_notices: list[dict[str, object]] = []
         self._recover_mod_changes()

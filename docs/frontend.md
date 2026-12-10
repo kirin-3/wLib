@@ -252,6 +252,36 @@ The Sources filter includes **No site** for games without any provider identity 
 
 `hasVersionSource()` mirrors the backend's update eligibility. The Library's card and bulk controls, the detail check action and Updates re-check use it. `checkGameForUpdates(id)` calls the bridge by library ID. **Other site page** in Add Game and **Site links** in the Info editor accept known pages. The bridge normalizes store identities and reports missing site recognition or conflicts with the existing F95 and LC thread fields.
 
+## Series
+
+- **Game Detail**: `components/library/GameSeriesFields.vue` sets the series (a combo box with the library's names from `get_series_names`) and the position label; `components/library/GameSeriesList.vue` ("In this series") lists the series' games in series order and opens one on click.
+- **Rules** (`utils/series.ts`): `compareSeriesOrder()` puts numbered position labels first, by number, then other labels by text, the empty label last; `compareInSeries()` then uses date added and title; `seriesKey()` ignores letter case; `seriesNameError()` and `seriesOrderError()` mirror `core/series.py`.
+- **Library**: the Series filter section (values and `NO_SERIES_FILTER` for "No series", include and exclude, saved in smart collections) and the Series sort (A to Z, games of one series in series order). Renaming a series updates saved filters (`renameSeriesFilterValue()`).
+- **Bulk bar**: "Set series" calls `setGamesSeries(ids, name)`; an empty name removes the games from their series.
+
+## Random game
+
+The **Random** toolbar button (`data-testid="random-game-button"`) and, in TV mode, the controller Menu's **Random game** item open `components/library/RandomPickDialog.vue`. The pool is the games the current view shows that have an executable (`randomPickPool()`); an empty pool shows a toast. `createRandomPicker()` in `utils/randomPick.ts` is a shuffle bag: no game comes twice until the pool is used up, a changed pool starts a new bag, and the shown game is never first again. Play is focused first and starts the game through `toggleGame`; Details opens Game Detail. The cover animation is off with `prefers-reduced-motion`.
+
+## Launch commands
+
+- **Game Detail → Launch**: `components/library/GameLaunchCommands.vue` (Before launch, After exit; autosave on blur). **Settings → Running games**: `components/settings/LaunchCommandSettings.vue` (group `launch-commands`).
+- `utils/launchCommands.ts`: `splitPosix()` and `splitWindows()` mirror the backend split for the field check (`launchCommandError()`); `LAUNCH_COMMAND_HELP` lists the placeholders and variables; `launchCommandLaunchError(code, message)` turns `launch_command_failed` and `launch_commands_review` launch errors into a message and which form to open ("Review commands").
+- A review mark shows a banner with **Allow** and **Clear** (`allowLaunchCommands`, `clearLaunchCommands`). `App.vue` shows `wlib-launch-command-warning` events (a failed After-exit command) as a toast.
+
+## EasyRPG Player
+
+- **Settings → Running games**: `components/settings/EasyRpgSettings.vue` (group `easyrpg`) shows the player status (`getEasyrpgStatus`), the Install button with progress (`installEasyrpg`, `getEasyrpgInstallStatus`), the player path and the RPG Maker 2000 and 2003 RTP folders. The Flatpak note shows on Linux only.
+- **Game Detail → Launch**: the auto-runtime note reads "Auto Detect → EasyRPG Player", or Wine with the reason (`easyrpgReasonText()` in `utils/easyrpg.ts`) and an Install link. Linux has a Default/On/Off select (`easyrpg-select`), Windows a "Play with EasyRPG" switch (`easyrpg-windows-switch`), both for RPG Maker 2000/2003 games only. The value saves as `easyrpg_mode`.
+
+## Install recipes
+
+- `components/GameRecipes.vue` is the Recipes section of the Mods tab: Import recipe, Make a recipe, and per recipe Apply, Export, Delete and (after an update touched its mods, `needsCheckAgain()`) Check again. Recipes that added mods to the game come first (`sortRecipes()`).
+- Checks, previews and applies are mod jobs: `GameModsTab.vue` polls them and calls back through the `runJob` prop (job context `recipe`).
+- `components/RecipeApplyDialog.vue` shows the check: warnings with "Apply it anyway", required files, and one row per piece with the found file or **Choose file** / **Choose folder** and **Open page**. "Check again" shows the same checks and **Turn the mods on again** (the restore step).
+- `ModPreviewDialog.vue` with the `recipe` prop shows one block per staged piece and a checkbox per launch option, then **Apply recipe**. `components/RecipeMakeDialog.vue` picks mods (the ones that are on are ticked), name, notes and "Require the game files these mods replace". Mod rows show "From recipe: <name>".
+- Logic and its test: `utils/recipes.ts`. Mocks: `services/mock/recipes.ts` (`wlib-mock-recipes`, `wlib-mock-recipe-check`, `wlib-mock-browse-recipe`; `wlib-mock-browse-archive` answers the archive file dialog).
+
 ## Library cards and rows
 
 `LibraryView.vue` renders each game through `components/library/GameCard.vue` (grid, compact and banner layouts) and `components/library/GameRow.vue` (the list `<tr>`). A change to one game, such as a selection toggle, a playtime tick, a game starting or stopping, an update-check spinner or a launch-target menu, re-renders only that game's card or row.

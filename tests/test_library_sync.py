@@ -2534,3 +2534,40 @@ def test_sync_threads_decide_when_two_synced_games_share_a_store_link():
         ("Only DLsite", "2" * 32),
         ("With LC thread", "1" * 32),
     ]
+
+
+def test_series_survive_a_file_from_wlib_1_1_0_and_clears_travel(tmp_path, monkeypatch):
+    location = MemoryLocation()
+    sync = manager(location)
+    game_id = database.add_game("Saga One", "/saga.exe")
+    database.update_game(game_id, {"series": "Saga", "series_order": "1"})
+    assert sync.run()["state"] == "idle"
+    pushed = json.loads(location.data)
+    assert pushed["games"][0]["user_state"]["series"] == "Saga"
+
+    # A wLib 1.1.0 device rewrites the file without the series keys and
+    # changes the play status: the change arrives, the series stays.
+    old = json.loads(location.data)
+    old["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
+    old["sync"]["device"] = "old-device"
+    for game in old["games"]:
+        game["user_state"].pop("series")
+        game["user_state"].pop("series_order")
+        game["user_state"]["play_status"] = "Completed"
+    location.change(old)
+    assert sync.run()["state"] == "idle"
+    game = database.get_game(game_id) or {}
+    assert game["play_status"] == "Completed"
+    assert (game["series"], game["series_order"]) == ("Saga", "1")
+
+    # Cleared on another new device: the empty value replaces the series.
+    cleared = json.loads(location.data)
+    cleared["sync"]["modified_at"] = "2099-02-01T00:00:00Z"
+    cleared["sync"]["device"] = "new-device"
+    for game in cleared["games"]:
+        game["user_state"]["series"] = ""
+        game["user_state"]["series_order"] = ""
+    location.change(cleared)
+    assert sync.run()["state"] == "idle"
+    game = database.get_game(game_id) or {}
+    assert (game["series"], game["series_order"]) == ("", "")

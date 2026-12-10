@@ -1671,6 +1671,7 @@ class Launcher:
         check_web_media: bool = False,
         display_mode: DisplayMode = "auto",
         display_mode_skip: str = "",
+        easyrpg_mode: str = "",
     ) -> dict[str, object]:
         """
         Launches the given executable natively if it's a Linux binary, .sh, or .jar.
@@ -2632,6 +2633,46 @@ class Launcher:
                 else "",
             )
 
+        def execute_easyrpg() -> dict[str, object]:
+            """Run an RPG Maker 2000/2003 game with EasyRPG Player, natively."""
+            from core import easyrpg
+
+            status = easyrpg.easyrpg_status(
+                str(get_setting(easyrpg.PLAYER_PATH_SETTING) or "")
+            )
+            if not status["available"]:
+                return {
+                    "success": False,
+                    "code": "easyrpg_missing",
+                    "error": status["reason"]
+                    or "EasyRPG Player is not available. Install it in Settings.",
+                }
+            player = status["path"]
+            if sandboxed and not is_windows():
+                # The sandbox mounts the player's real folder only.
+                player = os.path.realpath(player)
+            rtp_env, rtp_folders = easyrpg.rtp_environment(
+                str(get_setting(easyrpg.RTP_2000_SETTING) or ""),
+                str(get_setting(easyrpg.RTP_2003_SETTING) or ""),
+                real_paths=sandboxed,
+            )
+            process_env = build_host_tool_env()
+            for name, value in rtp_env.items():
+                # A variable in the launch arguments wins.
+                if name not in user_env:
+                    process_env[name] = value
+            command = build_command([player, "--project-path", game_dir], args)
+            print(f"Executing via EasyRPG Player: {' '.join(command)}")
+            runtime_paths: tuple[str, ...] = ()
+            if sandboxed and not is_windows():
+                runtime_paths = (game_sandbox.runtime_folder(player), *rtp_folders)
+            return execute_process(
+                command,
+                process_env,
+                cwd_override=game_dir,
+                runtime_paths=runtime_paths,
+            )
+
         def execute_web_player() -> dict[str, object]:
             """Run the built-in player as a tracked process (sandbox, No internet, Stop)."""
             if (
@@ -2843,6 +2884,12 @@ class Launcher:
 
         if is_windows():
             process_env = build_host_tool_env()
+            if ext == ".exe" and (easyrpg_mode or "").strip().lower() == "on":
+                from core import easyrpg
+
+                # "Play with EasyRPG": Player.exe in place of RPG_RT.exe.
+                if easyrpg.is_rm2k_folder(game_dir):
+                    return execute_easyrpg()
             if ext == ".exe":
                 if not run_japanese_locale:
                     return execute_process(build_command([exe_path], args), process_env)
@@ -2938,9 +2985,12 @@ class Launcher:
                     "available"
                 ],
                 bwrap=sandbox_status["path"] if sandbox_status is not None else None,
+                easyrpg_mode=easyrpg_mode,
             )
             if auto_runtime["runtime"] == "rpgmaker_linux":
                 return execute_rpgmaker_linux_runner()
+            if auto_runtime["runtime"] == "easyrpg":
+                return execute_easyrpg()
 
         if launch_mode == "rpgmaker_linux":
             return execute_rpgmaker_linux_runner()

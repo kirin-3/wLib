@@ -502,3 +502,95 @@ def test_short_mod_work_frees_its_slot(env, tmp_path):
     assert game_id not in api._mod_jobs
     with api._status_lock:
         assert api._game_busy_reason(game_id) is None
+
+
+# ── library-features 6.1: source hash, recipe, format check ──
+
+
+def test_a_file_mod_records_its_size_and_sha256(env, tmp_path):
+    import hashlib
+
+    api, library, _running = env
+    game_id, root = _install(library)
+    archive = tmp_path / "Uncensor.zip"
+    with zipfile.ZipFile(archive, "w") as bundle:
+        bundle.writestr("game/script.rpy", "mod script")
+    data = archive.read_bytes()
+    assert api.inspect_mod_source(game_id, {"kind": "file", "path": str(archive)})[
+        "success"
+    ]
+    inspected = _wait(api, game_id)
+    assert inspected["success"], inspected
+    preview = inspected["preview"]
+    assert api.add_game_mod(
+        game_id,
+        inspected["staged_id"],
+        {
+            "root": preview["root"],
+            "target": preview["target"],
+            "name": "U",
+            "made_for": "0.5",
+            "enable": False,
+        },
+    )["success"]
+    assert _wait(api, game_id)["success"]
+    with open(
+        os.path.join(root, gm.MODS_DIR, gm.STATE_FILE), encoding="utf-8"
+    ) as handle:
+        entry = json.load(handle)["mods"][0]
+    assert entry["source_size"] == len(data)
+    assert entry["source_sha256"] == hashlib.sha256(data).hexdigest()
+    assert "recipe" not in entry
+    assert api.get_game_mods(game_id)["mods"][0]["has_source_hash"] is True
+
+
+def test_a_folder_mod_has_no_source_hash(env, tmp_path):
+    api, library, _running = env
+    game_id, root = _install(library)
+    _ = _add(api, game_id, tmp_path, {"game/script.rpy": "mod"})
+    with open(
+        os.path.join(root, gm.MODS_DIR, gm.STATE_FILE), encoding="utf-8"
+    ) as handle:
+        entry = json.load(handle)["mods"][0]
+    assert "source_sha256" not in entry and "source_size" not in entry
+    assert api.get_game_mods(game_id)["mods"][0]["has_source_hash"] is False
+
+
+def test_a_newer_state_format_is_refused_and_left_unchanged(env, tmp_path):
+    api, library, _running = env
+    game_id, root = _install(library)
+    path = _write(
+        root,
+        f"{gm.MODS_DIR}/{gm.STATE_FILE}",
+        json.dumps({"format": 2, "mods": [], "future": {"x": 1}}),
+    )
+    with open(path, encoding="utf-8") as handle:
+        before = handle.read()
+    with pytest.raises(gm.ModStateDamaged, match="newer wLib"):
+        gm.read_state(root)
+    listed = api.get_game_mods(game_id)
+    assert listed["success"] is False
+    assert "newer wLib" in str(listed["error"])
+    with open(path, encoding="utf-8") as handle:
+        assert handle.read() == before
+
+
+def test_recipe_and_hash_round_trip_in_state():
+    state = gm.ModState(
+        mods=[
+            gm.Mod(
+                id="m1",
+                name="Translation",
+                source="t.zip",
+                files=["a.txt"],
+                source_size=12,
+                source_sha256="AB" * 32,
+                recipe=gm.RecipeRef("r-1", "English 1.2"),
+            )
+        ]
+    )
+    data = gm.state_to_json(state)
+    assert data["mods"][0]["recipe"] == {"id": "r-1", "name": "English 1.2"}
+    back = gm.state_from_json(data)
+    assert back.mods[0].source_sha256 == "ab" * 32
+    assert back.mods[0].recipe == gm.RecipeRef("r-1", "English 1.2")

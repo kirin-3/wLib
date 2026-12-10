@@ -85,6 +85,7 @@ export function dropInOrder(order: string[], from: number, to: number): string[]
 }
 
 const ACTION_TEXT: Record<Exclude<GameModAction, "">, string> = {
+  check: "Checking file…",
   inspect: "Reading the mod…",
   add: "Adding the mod…",
   enable: "Turning the mod on…",
@@ -92,13 +93,16 @@ const ACTION_TEXT: Record<Exclude<GameModAction, "">, string> = {
   order: "Changing the order…",
   remove: "Removing the mod…",
   restore: "Turning the mods on…",
+  recipe_check: "Checking the recipe…",
+  recipe_stage: "Reading the recipe files…",
+  recipe_apply: "Applying the recipe…",
 };
 
 /** The progress line of a running mod job, or "". */
 export function modProgressText(status: Pick<GameModStatus, "running" | "action" | "done" | "total">): string {
   if (!status.running || !status.action) return "";
   const base = ACTION_TEXT[status.action];
-  if (status.action === "inspect" && status.total > 0) {
+  if ((status.action === "inspect" || status.action === "check" || status.action === "recipe_stage") && status.total > 0) {
     const percent = Math.min(99, Math.floor((status.done / status.total) * 100));
     return `${base.replace(/…$/, "")} ${percent}%…`;
   }

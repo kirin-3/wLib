@@ -7,6 +7,7 @@ extractor, and core/archive_install.py uses core/game_mods.py for updates.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import threading
 from collections.abc import Callable
@@ -28,6 +29,27 @@ from core.game_mods import (
     new_mod_id,
     staging_dir,
 )
+
+
+def hash_file(
+    path: str,
+    *,
+    cancel: threading.Event | None = None,
+    bytes_cb: Callable[[int, int], None] | None = None,
+) -> tuple[int, str]:
+    """The size and SHA-256 of a mod file (recipes match files by them)."""
+    digest = hashlib.sha256()
+    total = os.path.getsize(path)
+    done = 0
+    with open(path, "rb") as handle:
+        while chunk := handle.read(1024 * 1024):
+            if cancel is not None and cancel.is_set():
+                raise ModError(CANCELLED)
+            digest.update(chunk)
+            done += len(chunk)
+            if bytes_cb is not None:
+                bytes_cb(done, total)
+    return done, digest.hexdigest()
 
 
 def stage_archive(

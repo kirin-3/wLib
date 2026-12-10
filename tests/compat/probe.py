@@ -10,7 +10,9 @@ folder, so a run never reads or writes a real library.
 Commands (each writes JSON to the path it gets):
 
 - ``seed`` adds the fixed compatibility library (``--link-sites-game``: only
-  the game with Anime-Sharing and itch.io links).
+  the game with Anime-Sharing and itch.io links; ``--library-features``:
+  only the games with series, launch commands and an EasyRPG choice, plus
+  a series filter preset and global launch commands).
 - ``export BACKUP SYNC`` writes a full backup and a sync file.
 - ``import FILE --mode backup|sync`` applies a backup or sync file.
 - ``dump OUT`` writes every game row (with links) and the settings.
@@ -706,6 +708,87 @@ LINK_SITES_GAME: dict[str, Any] = {
 }
 
 
+# Games with series, launch commands and an EasyRPG choice (library-features).
+# Columns a tree does not have are skipped, so v1.1.0 can seed them too.
+LIBRARY_FEATURES_GAMES: list[dict[str, Any]] = [
+    {
+        "key": "series_one",
+        "title": "Compat Series Part One",
+        "f95_url": "https://f95zone.to/threads/compat-series-one.100101/",
+        "exe_path": "/games/series1/game.sh",
+        "version": "1.0",
+        "columns": {"series": "Compat Saga", "series_order": "1"},
+    },
+    {
+        "key": "series_two",
+        "title": "Compat Series Part Two",
+        "f95_url": "https://f95zone.to/threads/compat-series-two.100102/",
+        "exe_path": "/games/series2/game.sh",
+        "version": "0.5",
+        "columns": {
+            "series": "Compat Saga",
+            "series_order": "2",
+            "play_status": "Playing",
+        },
+    },
+    {
+        "key": "launch_commands",
+        "title": "Compat Launch Commands",
+        "f95_url": "https://f95zone.to/threads/compat-commands.100103/",
+        "exe_path": "/games/commands/game.sh",
+        "version": "1.0",
+        "columns": {
+            "pre_launch_command": "notify-send 'Game starts'",
+            "post_exit_command": "notify-send done",
+        },
+    },
+    {
+        "key": "rpg_maker_2003",
+        "title": "Compat RPG Maker 2003",
+        "f95_url": "https://f95zone.to/threads/compat-rm2k3.100104/",
+        "exe_path": "/games/rm2k3/RPG_RT.exe",
+        "version": "1.0",
+        "columns": {"engine": "RPGM", "launch_mode": "auto", "easyrpg_mode": "on"},
+    },
+]
+# The columns library-features adds; a tree that has them must keep them.
+LIBRARY_FEATURES_COLUMNS = (
+    "series",
+    "series_order",
+    "pre_launch_command",
+    "post_exit_command",
+    "easyrpg_mode",
+    "launch_mode",
+)
+LIBRARY_FEATURES_SETTINGS: dict[str, str] = {
+    "library_filter_presets": json.dumps(
+        [
+            {
+                "name": "Compat Saga",
+                "filterSeries": ["Compat Saga"],
+                "filterExcludedSeries": [],
+                "sortBy": "series",
+                "sortDir": "asc",
+            }
+        ]
+    ),
+    "pre_launch_command": "notify-send before",
+    "post_exit_command": "notify-send after",
+}
+
+
+def seed_library_features() -> dict[str, int]:
+    ids = seed(LIBRARY_FEATURES_GAMES)
+    database = _database()
+    with closing(database.get_connection()) as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            list(LIBRARY_FEATURES_SETTINGS.items()),
+        )
+        conn.commit()
+    return ids
+
+
 def seed_lc_writer() -> None:
     database = _init()
     game_id = database.add_game(
@@ -1052,8 +1135,11 @@ def latest_sites(values: list[str]) -> dict[str, str]:
     return {value: value if value in known else "" for value in values}
 
 
-def edit(f95_thread: str, title: str, finished: str, latest: str) -> None:
-    """Edit one game like the user (title, finished) and an update check would."""
+def edit(
+    f95_thread: str, title: str, finished: str, latest: str, play_status: str = ""
+) -> None:
+    """Edit one game like the user (title, finished, play status) and an
+    update check would."""
     database = _init()
     with closing(database.get_connection()) as conn:
         row = conn.execute(
@@ -1062,7 +1148,10 @@ def edit(f95_thread: str, title: str, finished: str, latest: str) -> None:
         if row is None:
             raise RuntimeError(f"no game with F95 thread {f95_thread}")
         game_id = int(row[0])
-    database.update_game(game_id, {"title": title, "finished_version": finished})
+    user_fields = {"title": title, "finished_version": finished}
+    if play_status:
+        user_fields["play_status"] = play_status
+    database.update_game(game_id, user_fields)
     store = getattr(database, "store_thread_update", None)
     with closing(database.get_connection()) as conn:
         url = str(
@@ -1173,6 +1262,7 @@ def main(argv: list[str]) -> int:
     seed_cmd.add_argument("--out", default="")
     seed_cmd.add_argument("--update-check-games", action="store_true")
     seed_cmd.add_argument("--link-sites-game", action="store_true")
+    seed_cmd.add_argument("--library-features", action="store_true")
     _ = commands.add_parser("seed-lc-writer")
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("backup")
@@ -1190,6 +1280,7 @@ def main(argv: list[str]) -> int:
     edit_cmd.add_argument("--title", required=True)
     edit_cmd.add_argument("--finished", required=True)
     edit_cmd.add_argument("--latest", required=True)
+    edit_cmd.add_argument("--play-status", default="")
     check_cmd = commands.add_parser("check")
     check_cmd.add_argument("out")
     fields_cmd = commands.add_parser("fields")
@@ -1222,7 +1313,7 @@ def main(argv: list[str]) -> int:
         games = [*SEED_GAMES, *UPDATE_CHECK_GAMES] if args.update_check_games else None
         if args.link_sites_game:
             games = [LINK_SITES_GAME]
-        ids = seed(games)
+        ids = seed_library_features() if args.library_features else seed(games)
         if args.out:
             _write(args.out, ids)
     elif args.command == "seed-lc-writer":
@@ -1238,7 +1329,7 @@ def main(argv: list[str]) -> int:
     elif args.command == "schema":
         _write(args.out, schema())
     elif args.command == "edit":
-        edit(args.thread, args.title, args.finished, args.latest)
+        edit(args.thread, args.title, args.finished, args.latest, args.play_status)
     elif args.command == "check":
         _ = _init()
         _write(args.out, mocked_update_check())

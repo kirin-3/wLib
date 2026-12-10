@@ -115,6 +115,10 @@ Stores the library records and their associated configuration flags.
 | `proton_version` | `TEXT` | Per-game Proton path override, used on Linux. |
 | `save_path_override` | `TEXT DEFAULT ''` | Absolute saves folder chosen for the game; empty means use detection. Machine-specific: exported with launch configuration, never synced. Added additively; `update_game` accepts it, the UI sets it through `set_game_save_folder`. |
 | `default_target_label` | `TEXT DEFAULT ''` | Optional name of the canonical default launch target (`games.exe_path`); empty shows "Default". Spaces at both ends are removed on save. Exported with the launch-targets backup section as a game-level `default_target_label` key; an import applies it only when that section is selected and the key is present. Added additively; `update_game` accepts it. |
+| `series`, `series_order` | `TEXT NOT NULL DEFAULT ''` | The game's series name (1–80 characters, `''` for none) and its free position label (at most 20 characters), normalized by `core/series.py`. `update_game` stores a name in the spelling another game already uses. User state: exported in `USER_STATE_FIELDS` and synced. |
+| `pre_launch_command`, `post_exit_command` | `TEXT NOT NULL DEFAULT ''` | The game's Before-launch and After-exit commands (one line, at most 2000 characters, `core/launch_commands.py`). Launch configuration: exported, never synced. `update_game` writes them only from the Game Detail form; a backup import marks changed commands for review. |
+| `launch_commands_review` | `INTEGER NOT NULL DEFAULT 0` | 1 while imported commands wait for Allow; the launch refuses to run them. Device-local: never exported or synced. |
+| `easyrpg_mode` | `TEXT NOT NULL DEFAULT ''` | EasyRPG Player for RPG Maker 2000/2003 games: `''` (default), `on` or `off` (`normalize_easyrpg_mode`). Not a `launch_mode` value, because wLib 1.1.0 resets unknown launch modes. Launch configuration: exported, never synced. |
 | `sync_uid` | `TEXT` | Random 32-hex per-game identity. `init_db()` backfills empty values and the `games_assign_sync_uid` insert trigger fills new rows. Exported as each game record's `uid`; imports and sync match on it before F95 URL, store link, or title, so a game renamed or re-linked on another device is updated instead of deleted and re-created. A metadata match adopts the incoming `uid` unless another row holds it. Not in `SYNC_GAME_COLUMNS`, so writing it never advances `sync_local_modified_at`. |
 | `launch_mode` | `TEXT` | Per-game runtime selector: `auto`, `native`, `wine_proton`, `rpgmaker_linux`, or `custom`. Defaults and invalid values normalize to `auto`; Windows launches support only `auto`. |
 | `playtime_seconds` | `INTEGER` | Total accumulated seconds played. |
@@ -302,6 +306,8 @@ A simple generic key-value store for application-wide persistence.
 | `value` | `TEXT` | Setting string value. Rehydrated in Python/Vue depending on type. |
 
 Notable launcher settings include `proton_path`, `wine_prefix_path`, `enable_logging` (per-game launch output, default `false`), and `rpgmaker_linux_runner_path`. The RPGMaker Linux runner path is optional; when empty, wLib detects common external install locations at runtime instead of storing a derived path.
+
+The global launch commands are the settings `pre_launch_command` and `post_exit_command` (exported with the machine settings in `PATH_SETTINGS_KEYS`, not checked against the host, never synced) and `launch_commands_review` (`"1"` while imported global commands wait for Allow; device-local). The EasyRPG settings `easyrpg_player_path`, `easyrpg_rtp_2000` and `easyrpg_rtp_2003` are machine paths in `PATH_SETTINGS_KEYS`; empty means the host player or wLib's own copy, and the default RTP.
 
 `sandbox_new_games` defaults to `false` and belongs to `GENERAL_SETTINGS_KEYS`, so
 general-settings backups and sync carry it and changes advance the local sync

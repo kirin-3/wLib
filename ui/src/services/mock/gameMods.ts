@@ -10,6 +10,8 @@
 //   the next "Add mod from file/folder" finds.
 // - "wlib-mock-mod-notices" = "repaired": at start, game 1 had an unfinished
 //   mod change that was undone (one toast).
+// Install recipes: see ./recipes.ts.
+import { respondMockRecipeJob } from "./recipes";
 import type {
   ApiBasicResponse,
   GameMod,
@@ -28,7 +30,7 @@ const MOCK_JOB_MS = 700;
 const GAME_RUNNING = "Close the game before changing its mods.";
 const BUSY = "Mods are being changed for this game. Wait for it to finish.";
 
-interface MockMod {
+export interface MockMod {
   id: string;
   name: string;
   enabled: boolean;
@@ -39,9 +41,12 @@ interface MockMod {
   size: number;
   added_at: string;
   note: GameMod["note"];
+  /** Added from a file: wLib knows its size and SHA-256. */
+  hasHash?: boolean;
+  recipe?: { id: string; name: string } | null;
 }
 
-interface MockModGame {
+export interface MockModGame {
   mods: MockMod[];
   badge: boolean;
   restore_set: string[];
@@ -90,6 +95,8 @@ const demoMods = (version: string, updated: boolean): MockModGame => {
       size: 18_400_000,
       added_at: "2026-11-02T18:20:00",
       note: note(["www/js/plugins.js"]),
+      // The demo recipe in ./recipes.ts added it: "Check again" after an update.
+      recipe: { id: "6f1c8d2e-1b2c-4d5e-8f90-123456789abc", name: "English translation + uncensor" },
     },
     {
       id: "0f1e2d3c4b5a",
@@ -131,7 +138,7 @@ export class MockGameMods {
   notices: GameModNotice[] = [];
   noticesTaken = false;
 
-  private state(game: GameRecord): MockModGame {
+  state(game: GameRecord): MockModGame {
     let entry = this.games.get(game.id);
     if (!entry) {
       const mode = readSwitch("wlib-mock-mods");
@@ -143,7 +150,7 @@ export class MockGameMods {
     return entry;
   }
 
-  private payload(entry: MockModGame): GameMod[] {
+  payload(entry: MockModGame): GameMod[] {
     const names = new Map(entry.mods.map((mod) => [mod.id, mod.name]));
     return entry.mods.map((mod) => {
       const mine = new Set(modPaths(mod));
@@ -166,6 +173,8 @@ export class MockGameMods {
         added_at: mod.added_at,
         note: mod.note,
         shares,
+        has_source_hash: mod.hasHash ?? /\.(zip|7z|rar)$/i.test(mod.source),
+        recipe: mod.recipe ?? null,
       };
     });
   }
@@ -177,7 +186,7 @@ export class MockGameMods {
       .map((mod) => mod.name);
   }
 
-  private start(
+  start(
     gameId: number,
     action: GameModAction,
     work: () => GameModJobResult,
@@ -270,7 +279,7 @@ export class MockGameMods {
       return notices;
     }
     const gameId = Number(args[0]);
-    if (method === "get_game_mod_status") return { ...(this.jobs.get(gameId) ?? idle()), mock: true };
+    if (method === "get_game_mod_status" || method === "get_recipe_apply_status") return { ...(this.jobs.get(gameId) ?? idle()), mock: true };
     if (method === "cancel_game_mod_job") return { success: false, error: "No mod job is running for this game." };
     const game = ctx.game(gameId);
     if (!game) return { success: false, error: "Game was not found" };
@@ -396,6 +405,10 @@ export class MockGameMods {
           return { success: true, mods: this.payload(entry) };
         }, running);
       }
+      case "make_recipe_from_mods":
+      case "check_recipe":
+      case "apply_recipe":
+        return respondMockRecipeJob(this, method, args, game, entry, running);
       default:
         return undefined;
     }

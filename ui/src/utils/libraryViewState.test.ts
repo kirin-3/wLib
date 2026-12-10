@@ -169,6 +169,7 @@ test("readLibraryViewState migrates legacy keys when no blob exists", () => {
     sources: true,
     engines: true,
     tags: false,
+    series: true,
   });
 
   saveLibraryViewState(storage, restored.state);
@@ -268,6 +269,7 @@ test("readLibraryViewState prefers current blob and prunes unsupported engines a
     sources: true,
     engines: false,
     tags: true,
+    series: true,
   });
 });
 
@@ -320,6 +322,8 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterExcludedSources: [],
     filterExcludedEngines: [],
     filterExcludedTags: [],
+    filterSeries: [],
+    filterExcludedSeries: [],
     sortBy: "rating",
     sortDir: "desc",
   });
@@ -351,6 +355,8 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterExcludedSources: [],
     filterExcludedEngines: [],
     filterExcludedTags: [],
+    filterSeries: [],
+    filterExcludedSeries: [],
     sortBy: "title",
     sortDir: "asc",
   });
@@ -562,7 +568,7 @@ test("source filters validate fixed keys and default for older state and presets
   assert.deepEqual(normalizeFilterPreset({ name: "Old" })?.filterSources, []);
   assert.deepEqual(normalizeFilterPreset({ name: "New", filterSources: ["dlsite", "unknown"] })?.filterSources, ["dlsite"]);
   assert.deepEqual(normalizeLibraryViewState({ filterSections: { presets: false, collections: false, status: true, engines: false, tags: true } }).filterSections,
-    { presets: false, collections: false, status: true, install: true, rating: true, threadStates: true, sources: true, engines: false, tags: true });
+    { presets: false, collections: false, status: true, install: true, rating: true, threadStates: true, sources: true, engines: false, tags: true, series: true });
 });
 
 test("sort menu choice uses the field's default direction and keeps the active field", () => {

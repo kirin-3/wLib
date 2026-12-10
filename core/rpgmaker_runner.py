@@ -38,7 +38,9 @@ _log = logging.getLogger("wlib.rpgmaker_runner")
 
 
 RunnerEngine = Literal["mv", "mz", "mkxpz", ""]
-AutoRuntimeKind = Literal["rpgmaker_linux", "default"]
+# "rm2k": an RPG Maker 2000/2003 game, which EasyRPG Player runs (core/easyrpg.py).
+AutoEngine = Literal["mv", "mz", "mkxpz", "rm2k", ""]
+AutoRuntimeKind = Literal["rpgmaker_linux", "easyrpg", "default"]
 
 RPGMAKER_LINUX_REPO_URL = "https://github.com/bakustarver/rpgmakermlinux-cicpoffs"
 RUNNER_VERSION = "1.1.9"
@@ -74,7 +76,7 @@ class RunnerInstallability(TypedDict):
 
 class AutoRuntime(TypedDict):
     runtime: AutoRuntimeKind
-    engine: RunnerEngine
+    engine: AutoEngine
     reason: str
 
 
@@ -170,10 +172,30 @@ def resolve_auto_runtime(
     sandboxed: bool = False,
     runner_available: bool | Callable[[], bool] | None = None,
     bwrap: str | None = None,
+    easyrpg_mode: str = "",
+    easyrpg_available: bool | Callable[[], bool] | None = None,
 ) -> AutoRuntime:
-    """Decide whether Auto Detect launches `exe_path` via RPGMaker Linux or the default path."""
+    """Decide whether Auto Detect launches `exe_path` via RPGMaker Linux,
+    EasyRPG Player (RPG Maker 2000/2003) or the default path (Wine/Proton).
+
+    EasyRPG runs an RPG Maker 2000/2003 game when the player is available,
+    `easyrpg_mode` is not "off", the game has no Wine settings and does not
+    use DynRPG; otherwise the reason says why (design Decision 8)."""
     if not is_linux():
-        return {"runtime": "default", "engine": "", "reason": "non_linux"}
+        # Windows: the engine says if "Play with EasyRPG" applies.
+        from core import easyrpg
+
+        cleaned = os.path.expanduser((exe_path or "").strip())
+        rm2k = (
+            bool(cleaned)
+            and os.path.splitext(cleaned)[1].lower() == ".exe"
+            and easyrpg.is_rm2k_folder(os.path.dirname(os.path.abspath(cleaned)))
+        )
+        return {
+            "runtime": "default",
+            "engine": "rm2k" if rm2k else "",
+            "reason": "non_linux",
+        }
 
     cleaned_exe = (exe_path or "").strip()
     if not cleaned_exe:
@@ -182,6 +204,34 @@ def resolve_auto_runtime(
     expanded_exe = os.path.expanduser(cleaned_exe)
     if os.path.splitext(expanded_exe)[1].lower() != ".exe":
         return {"runtime": "default", "engine": "", "reason": "not_exe"}
+
+    from core import easyrpg
+
+    rm2k_dir = os.path.dirname(os.path.abspath(expanded_exe))
+    if easyrpg.is_rm2k_folder(rm2k_dir):
+        if (
+            auto_inject_ce
+            or bool((custom_prefix or "").strip())
+            or bool((proton_version or "").strip())
+        ):
+            return {"runtime": "default", "engine": "rm2k", "reason": "wine_settings"}
+        if (easyrpg_mode or "").strip().lower() == "off":
+            return {"runtime": "default", "engine": "rm2k", "reason": "easyrpg_off"}
+        if easyrpg.uses_dynrpg(rm2k_dir):
+            return {"runtime": "default", "engine": "rm2k", "reason": "dynrpg"}
+        if easyrpg_available is None:
+            from core.database import get_setting
+
+            has_player = easyrpg.easyrpg_status(
+                str(get_setting(easyrpg.PLAYER_PATH_SETTING) or "")
+            )["available"]
+        elif callable(easyrpg_available):
+            has_player = bool(easyrpg_available())
+        else:
+            has_player = bool(easyrpg_available)
+        if not has_player:
+            return {"runtime": "default", "engine": "rm2k", "reason": "easyrpg_missing"}
+        return {"runtime": "easyrpg", "engine": "rm2k", "reason": ""}
 
     if (
         auto_inject_ce

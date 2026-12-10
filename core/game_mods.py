@@ -120,6 +120,14 @@ class UpdateNote:
 
 
 @dataclass
+class RecipeRef:
+    """The install recipe that added a mod (core/recipes.py)."""
+
+    id: str
+    name: str
+
+
+@dataclass
 class Mod:
     id: str
     name: str
@@ -133,6 +141,12 @@ class Mod:
     size: int = 0
     added_at: str = ""
     note: UpdateNote | None = None
+    # The archive the mod came from: its size and SHA-256 (none for a folder).
+    source_size: int = 0
+    source_sha256: str = ""
+    # The folder in the archive that became the mod root (recipes need it).
+    source_root: str = ""
+    recipe: RecipeRef | None = None
 
 
 @dataclass
@@ -191,6 +205,14 @@ def _parse_mod(value: object) -> Mod | None:
     if not mod_id or "/" in mod_id or "\\" in mod_id or mod_id in (".", ".."):
         return None
     size = data.get("size")
+    source_size = data.get("source_size")
+    recipe_raw = data.get("recipe")
+    recipe: RecipeRef | None = None
+    if isinstance(recipe_raw, dict):
+        recipe_data = cast(dict[str, object], recipe_raw)
+        recipe_id = _str(recipe_data.get("id"))
+        if recipe_id:
+            recipe = RecipeRef(recipe_id, _str(recipe_data.get("name")))
     return Mod(
         id=mod_id,
         name=_str(data.get("name")) or mod_id,
@@ -202,6 +224,12 @@ def _parse_mod(value: object) -> Mod | None:
         size=size if isinstance(size, int) and not isinstance(size, bool) else 0,
         added_at=_str(data.get("added_at")),
         note=_parse_note(data.get("note")),
+        source_size=source_size
+        if isinstance(source_size, int) and not isinstance(source_size, bool)
+        else 0,
+        source_sha256=_str(data.get("source_sha256")).lower(),
+        source_root=_str(data.get("source_root")),
+        recipe=recipe,
     )
 
 
@@ -209,6 +237,17 @@ def state_from_json(raw: object) -> ModState:
     if not isinstance(raw, dict):
         raise ValueError("not an object")
     data = cast(dict[str, object], raw)
+    version = data.get("format")
+    if (
+        isinstance(version, int)
+        and not isinstance(version, bool)
+        and version > STATE_FORMAT
+    ):
+        # A later format could mean something this wLib would misread.
+        raise ModStateDamaged(
+            "The mod list of this game was made by a newer wLib. "
+            + "Update wLib to change these mods. Nothing was changed."
+        )
     state = ModState()
     mods = data.get("mods")
     for item in cast(list[object], mods) if isinstance(mods, list) else []:
@@ -249,6 +288,12 @@ def state_to_json(state: ModState) -> dict[str, object]:
             "size": mod.size,
             "added_at": mod.added_at,
         }
+        if mod.source_sha256:
+            result["source_size"] = mod.source_size
+            result["source_sha256"] = mod.source_sha256
+            result["source_root"] = mod.source_root
+        if mod.recipe is not None:
+            result["recipe"] = {"id": mod.recipe.id, "name": mod.recipe.name}
         if mod.note is not None:
             result["note"] = {
                 "from": mod.note.from_version,
@@ -1460,6 +1505,9 @@ def add_staged_mod(
     source: str,
     added_at: str,
     enable: bool = False,
+    source_size: int = 0,
+    source_sha256: str = "",
+    recipe: RecipeRef | None = None,
 ) -> Mod:
     """Move the chosen folder of an extracted mod to `mods/<id>/` and list the mod.
 
@@ -1495,6 +1543,10 @@ def add_staged_mod(
         files=files,
         size=_size_of(destination, files),
         added_at=added_at,
+        source_size=source_size if source_sha256 else 0,
+        source_sha256=source_sha256.lower(),
+        source_root=mod_root if source_sha256 else "",
+        recipe=recipe,
     )
     state.mods.append(mod)
     try:
@@ -1647,6 +1699,10 @@ def mods_payload(state: ModState) -> list[dict[str, object]]:
                 "file_count": len(mod_paths(mod)),
                 "size": mod.size,
                 "added_at": mod.added_at,
+                "has_source_hash": bool(mod.source_sha256),
+                "recipe": None
+                if mod.recipe is None
+                else {"id": mod.recipe.id, "name": mod.recipe.name},
                 "note": None
                 if mod.note is None
                 else {

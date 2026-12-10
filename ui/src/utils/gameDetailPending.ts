@@ -32,6 +32,7 @@ export const PENDING_FIELD_AREA = {
   custom_prefix: "Launch",
   proton_version: "Launch",
   launch_mode: "Launch",
+  easyrpg_mode: "Launch",
   title: "Info",
   f95_url: "Info",
   lc_url: "Info",

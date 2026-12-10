@@ -1,0 +1,113 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- "Make a recipe": pick mods of this game, a name and notes, and whether
+     the game files the mods replace become required files. -->
+<script setup lang="ts">
+import { computed, nextTick, onMounted, ref, useTemplateRef } from "vue";
+import { IconListCheck } from "@tabler/icons-vue";
+import type { GameMod } from "../services/api";
+import { useModalKeyboard } from "../utils/modalKeyboard";
+
+const props = defineProps<{
+  mods: GameMod[];
+  saving: boolean;
+  error: string;
+}>();
+
+const emit = defineEmits<{
+  cancel: [];
+  make: [options: { mod_ids: string[]; name: string; notes: string; require_replaced: boolean }];
+}>();
+
+const dialog = useTemplateRef<HTMLElement>("dialog");
+const nameInput = useTemplateRef<HTMLInputElement>("nameInput");
+const chosen = ref<string[]>(props.mods.filter((mod) => mod.enabled).map((mod) => mod.id));
+const name = ref("");
+const notes = ref("");
+const requireReplaced = ref(false);
+const MAX_PIECES = 20;
+const canMake = computed(
+  () => !props.saving && chosen.value.length > 0 && chosen.value.length <= MAX_PIECES && name.value.trim() !== "",
+);
+
+const cancel = () => {
+  if (!props.saving) emit("cancel");
+};
+useModalKeyboard(dialog, () => true, cancel);
+onMounted(async () => {
+  await nextTick();
+  nameInput.value?.focus();
+});
+
+const make = () => {
+  if (!canMake.value) return;
+  const order = props.mods.map((mod) => mod.id).filter((id) => chosen.value.includes(id));
+  emit("make", { mod_ids: order, name: name.value.trim(), notes: notes.value.trim(), require_replaced: requireReplaced.value });
+};
+</script>
+
+<template>
+  <Teleport to="body">
+    <div class="fixed inset-0 z-[150] flex items-center justify-center p-4">
+      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="cancel"></div>
+      <section
+        ref="dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="recipe-make-title"
+        tabindex="-1"
+        class="recipe-dialog w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none"
+        data-testid="recipe-make-dialog"
+        data-controller-scroll
+      >
+        <div class="px-6 pt-6 pb-5 overflow-y-auto min-h-0 space-y-4">
+          <h3 id="recipe-make-title" class="text-lg font-bold flex items-center gap-2" style="color: var(--text-primary)">
+            <IconListCheck class="w-5 h-5" aria-hidden="true" />
+            Make a recipe
+          </h3>
+          <p class="text-xs" style="color: var(--text-muted)">
+            A recipe names the mod files, their checksums and where they go. It holds no files: others download the same files and apply it.
+          </p>
+          <div class="space-y-1">
+            <label for="recipe-make-name" class="block text-xs font-medium" style="color: var(--text-secondary)">Name</label>
+            <input id="recipe-make-name" ref="nameInput" v-model="name" class="settings-input w-full" maxlength="200" data-testid="recipe-make-name" />
+          </div>
+          <div class="space-y-1">
+            <label for="recipe-make-notes" class="block text-xs font-medium" style="color: var(--text-secondary)">Notes</label>
+            <textarea id="recipe-make-notes" v-model="notes" class="settings-input w-full" rows="3" maxlength="4000"></textarea>
+          </div>
+          <fieldset class="space-y-1.5">
+            <legend class="text-xs font-medium mb-1" style="color: var(--text-secondary)">Mods, in list order</legend>
+            <label v-for="mod in mods" :key="mod.id" class="flex items-center gap-2 text-sm cursor-pointer" style="color: var(--text-primary)">
+              <input v-model="chosen" type="checkbox" :value="mod.id" :data-testid="`recipe-make-mod-${mod.id}`" />
+              <span class="truncate">{{ mod.name }}</span>
+              <span v-if="mod.has_source_hash === false" class="text-xs shrink-0" style="color: var(--text-muted)">· no checksum</span>
+            </label>
+          </fieldset>
+          <p v-if="chosen.length > MAX_PIECES" class="save-status-error" role="alert">A recipe holds at most {{ MAX_PIECES }} mods.</p>
+          <label class="flex items-start gap-2 text-sm cursor-pointer" style="color: var(--text-primary)">
+            <input v-model="requireReplaced" type="checkbox" class="mt-1" data-testid="recipe-make-require" />
+            <span>
+              Require the game files these mods replace
+              <span class="block text-xs" style="color: var(--text-muted)">The recipe then refuses a game whose files differ.</span>
+            </span>
+          </label>
+          <p v-if="error" class="save-status-error" role="alert">{{ error }}</p>
+        </div>
+        <div class="px-6 py-4 flex flex-wrap justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
+          <button type="button" class="ui-card-btn" :disabled="saving" @click="cancel">Cancel</button>
+          <button type="button" class="ui-card-btn ui-card-btn--primary" :disabled="!canMake" data-controller-primary data-testid="recipe-make-save" @click="make">
+            {{ saving ? "Saving…" : "Make recipe" }}
+          </button>
+        </div>
+      </section>
+    </div>
+  </Teleport>
+</template>
+
+<style scoped>
+.recipe-dialog {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-modal);
+}
+</style>

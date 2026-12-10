@@ -83,6 +83,16 @@ At start, `ApiBase._recover_mod_changes()` runs `recover_pending_changes()` for 
 
 "Made for" is the game's installed version, or the thread version saved with a mod download.
 
+### Source hash, recipe and format check
+
+- A mod added from a file records `source_size`, `source_sha256` (computed while staging, job action `check`, "Checking file…") and `source_root` (the archive folder that became the mod root) in its `state.json` entry. A mod from a folder has none of them. `mods_payload()` returns `has_source_hash`.
+- A mod added by an install recipe records `recipe` (`id`, `name`); the Mods tab shows the recipe name.
+- `state_from_json()` raises `ModStateDamaged` for a `format` above `STATE_FORMAT` (a newer wLib wrote it): nothing is changed. Older wLib ignores the new keys.
+
+### Install recipes
+
+The Recipes section of the Mods tab applies, makes, imports, exports and deletes install recipes. Recipes reuse the staging, preview and mod change code above; see "Install recipes" in `docs/backend.md`.
+
 ## Bridge and busy rules
 
 `get_game_mods`, `mark_game_mods_seen`, `get_game_mod_status`, `cancel_game_mod_job`, `inspect_mod_source`, `get_mod_preview`, `discard_mod_source`, `add_game_mod`, `set_game_mod_enabled`, `set_game_mod_order`, `update_game_mod`, `remove_game_mod`, `restore_mods_after_update`, `take_mod_notices` (`core/api_mixins/mods.py`), and `start_mod_download`, `open_mod_download_in_browser` (`core/api_mixins/downloads.py`).

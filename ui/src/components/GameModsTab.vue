@@ -17,6 +17,7 @@ import { confirmAction } from "../utils/confirm";
 import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods } from "../utils/gameMods";
 import { errorReason } from "../utils/toast";
 import GameModRow from "./GameModRow.vue";
+import GameRecipes, { type RecipeJobRunner } from "./GameRecipes.vue";
 import ModPreviewDialog from "./ModPreviewDialog.vue";
 
 export interface ModSeed {
@@ -53,7 +54,8 @@ type JobContext =
   | { kind: "inspect"; path: string; sourceKind: "file" | "folder"; seed: ModSeed | null }
   | { kind: "add" }
   | { kind: "row"; modId: string }
-  | { kind: "list" };
+  | { kind: "list" }
+  | { kind: "recipe"; onDone: (result: GameModJobResult) => void; onFail: (message: string) => void };
 
 const mods = ref<GameMod[]>([]);
 const badge = ref(false);
@@ -161,6 +163,8 @@ const finishJob = async (gameId: number, finished: GameModStatus) => {
     if (result.success === false) rowErrors.value = { ...rowErrors.value, [done.modId]: result.error || "The mod change failed." };
   } else if (done?.kind === "list" && result.success === false) {
     listError.value = result.error || "The mod change failed.";
+  } else if (done?.kind === "recipe") {
+    done.onDone(result);
   }
   await load(gameId, true);
 };
@@ -198,6 +202,7 @@ const startJob = async (job: JobContext, call: () => Promise<ApiBasicResponse>):
     if (started.success === false) {
       const message = started.error || "The mod change failed.";
       if (job.kind === "row") rowErrors.value = { ...rowErrors.value, [job.modId]: message };
+      else if (job.kind === "recipe") job.onFail(message);
       else if (job.kind === "add") addError.value = message;
       else listError.value = message;
       return false;
@@ -207,9 +212,16 @@ const startJob = async (job: JobContext, call: () => Promise<ApiBasicResponse>):
     startPolling(gameId);
     return true;
   } catch (error) {
-    listError.value = errorReason(error);
+    if (job.kind === "recipe") job.onFail(errorReason(error));
+    else listError.value = errorReason(error);
     return false;
   }
+};
+
+const runRecipeJob: RecipeJobRunner = async (call, onDone) => {
+  let failed = "";
+  const started = await startJob({ kind: "recipe", onDone, onFail: (message) => (failed = message) }, call);
+  return started ? "" : failed || "Wait for the running mod change to finish.";
 };
 
 watch(
@@ -464,6 +476,15 @@ const cancelJob = () => {
         @edited="edited(mod, $event)"
       />
     </ol>
+
+    <GameRecipes
+      :game-id="gameId"
+      :mods="mods"
+      :restore-set="restoreSet"
+      :running="running"
+      :run-job="runRecipeJob"
+      @restore="restore"
+    />
 
     <ModPreviewDialog
       v-if="inspectResult"

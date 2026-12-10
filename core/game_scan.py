@@ -55,7 +55,8 @@ _DOCUMENT_HTML_RE = re.compile(
 # `<Game>-32.exe` is the 32-bit twin of `<Game>.exe` when both exist, but it
 # is the only launcher some builds ship; it loses only to its `<Game>.exe`.
 _SKIPPED_32BIT_EXECUTABLE_RE = re.compile(r"^(.*)-32\.exe$", re.I)
-_GENERIC_LAUNCHER_STEMS = ("game", "start", "launcher", "main", "run")
+# `rpg_rt`: RPG Maker 2000/2003 games (other .exe files there are tools).
+_GENERIC_LAUNCHER_STEMS = ("game", "start", "launcher", "main", "run", "rpg_rt")
 # Archive installs keep their temporary and backup trees next to the game.
 # They are internal state, not games: `.wlib-staging-*` during extraction,
 # `.wlib-trash-*` while a replaced version is deleted in the background,
@@ -134,6 +135,8 @@ def detect_engine(game_dir: str, exe_path: str = "") -> str:
         or names & {"game.rgss3a", "game.rgss2a", "game.rgssad"}
         or os.path.isfile(os.path.join(game_dir, "js", "rmmz_core.js"))
         or os.path.isfile(os.path.join(game_dir, "js", "rpg_core.js"))
+        # RPG Maker 2000/2003 (core/easyrpg.py).
+        or {"rpg_rt.ldb", "rpg_rt.lmt"} <= names
     ):
         return "RPGM"
     if "unityplayer.dll" in names or "unityplayer.so" in names:

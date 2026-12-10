@@ -138,6 +138,8 @@ F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing a
 | Allowed extension token hashes | `~/.local/share/wLib/extension-pairing.json` | `%LOCALAPPDATA%\wLib\extension-pairing.json` |
 | Uninstall and move job records (device-local, never exported or synced) | `~/.local/share/wLib/game-file-jobs.json` | `%LOCALAPPDATA%\wLib\game-file-jobs.json` |
 | Game mods: mod list, mod files and replaced game files (device-local, never exported or synced) | `<game folder>/.wlib-mods/` (folder of the default executable) | `<game folder>\.wlib-mods\` |
+| EasyRPG Player copy that wLib installed, one folder per pinned version (device-local download cache) | `~/.local/share/wLib/easyrpg/<version>/easyrpg-player` | `%LOCALAPPDATA%\wLib\easyrpg\<version>\Player.exe` |
+| Install recipes, one `<recipe id>.json` each (device-local, never exported or synced) | `~/.local/share/wLib/recipes/` | `%LOCALAPPDATA%\wLib\recipes\` |
 | Mod changes in progress, for recovery at start (device-local, never exported or synced) | `~/.local/share/wLib/mod-changes.json` | `%LOCALAPPDATA%\wLib\mod-changes.json` |
 | Main window size and maximized state (device-local, never exported or synced) | `~/.local/share/wLib/window-state.json` | `%LOCALAPPDATA%\wLib\window-state.json` |
 | In-app wLib update staging (device-local; portable ZIP, MSI and its log) | `~/.cache/wLib/app-update/` | `%LOCALAPPDATA%\wLib\cache\wLib\app-update\` |

@@ -45,6 +45,8 @@ from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_mat
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
 from core.source_tags import normalize_source_tags
+from core.launch_commands import COMMAND_MAX
+from core.series import SERIES_NAME_MAX, SERIES_ORDER_MAX, clean_series_text
 from core.source_choices import (
     SOURCES_OFF_SETTING,
     forget_sites_off,
@@ -150,9 +152,13 @@ USER_STATE_FIELDS = (
     "last_installed_at",
     "date_added",
     "collections",
+    # library-features: wLib 1.1.0 ignores both keys (it reads fixed lists).
+    "series",
+    "series_order",
 )
 LAUNCH_CONFIG_FIELDS = (
     "command_line_args",
+    "easyrpg_mode",
     "gamemode",
     "mangohud",
     "gamescope",
@@ -168,7 +174,12 @@ LAUNCH_CONFIG_FIELDS = (
     "custom_prefix",
     "proton_version",
     "save_path_override",
+    # library-features: never synced; an import marks a changed command for
+    # review (`launch_commands_review`, device-local, never exported).
+    "pre_launch_command",
+    "post_exit_command",
 )
+COMMAND_FIELDS = ("pre_launch_command", "post_exit_command")
 EXECUTABLE_PATH_FIELDS = ("exe_path",)
 LAUNCH_TARGET_FIELDS = ("label", "exe_path", "sort_order", "created_at", "updated_at")
 PLAY_SESSION_FIELDS = ("version", "started_at", "ended_at", "duration_seconds")
@@ -184,6 +195,13 @@ PATH_SETTINGS_KEYS = (
     "download_detection_enabled",
     "sandboxie_custom_path",
     "locale_emulator_path",
+    # EasyRPG Player and its RTP folders (core/easyrpg.py).
+    "easyrpg_player_path",
+    "easyrpg_rtp_2000",
+    "easyrpg_rtp_2003",
+    # Global launch commands: exported here, never synced, reviewed on import.
+    "pre_launch_command",
+    "post_exit_command",
 )
 BOOLEAN_SETTINGS_KEYS = frozenset(
     {
@@ -202,7 +220,12 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
 )
 # Exported with the path settings but not filesystem paths, so never host-checked.
 NON_PATH_SETTINGS_KEYS = frozenset(
-    {"library_folder_pattern", "download_detection_enabled"}
+    {
+        "library_folder_pattern",
+        "download_detection_enabled",
+        "pre_launch_command",
+        "post_exit_command",
+    }
 )
 
 BOOLEAN_GAME_FIELDS = (
@@ -1705,8 +1728,18 @@ def _normalize_game_field(field: str, value: object) -> object:
         return display_server.normalize_game_value(value)
     if field == "launch_mode":
         return normalize_launch_mode(value)
+    if field == "easyrpg_mode":
+        return database.normalize_easyrpg_mode(value)
     if field == "collections":
         return _collections_json_text(value)
+    if field == "series":
+        # A file never fails on a long name: keep what fits.
+        return clean_series_text(_coerce_text(value))[:SERIES_NAME_MAX]
+    if field == "series_order":
+        return _coerce_text(value).strip()[:SERIES_ORDER_MAX]
+    if field in COMMAND_FIELDS:
+        # Kept as written (one line); it waits for review before it runs.
+        return " ".join(_coerce_text(value).splitlines()).strip()[:COMMAND_MAX]
     if field == "note_links":
         return json.dumps(database.normalize_note_links(value))
     if field == "screenshots":
@@ -2013,6 +2046,8 @@ def _coerce_setting_value(key: str, raw: object) -> str:
     """
     if isinstance(raw, (list, dict)):
         return json.dumps(raw, ensure_ascii=False)
+    if key in COMMAND_FIELDS:
+        return " ".join(_coerce_text(raw).splitlines()).strip()[:COMMAND_MAX]
     if key in lewdcorner.LC_SETTINGS:
         return "1" if _coerce_bool(raw) else "0"
     if key == lewdcorner.LC_PLUS_MODE:
@@ -2565,6 +2600,43 @@ def _prune_held_attachments() -> None:
     prune_held_attachments(keep)
 
 
+def _changed_commands(
+    cursor: sqlite3.Cursor, game_id: int | None, fields: Mapping[str, object]
+) -> int:
+    """How many commands in `fields` would set a new, non-empty command."""
+    local: Mapping[str, object] = {}
+    if game_id is not None:
+        row = cast(
+            sqlite3.Row | None,
+            cursor.execute(
+                "SELECT pre_launch_command, post_exit_command FROM games WHERE id = ?",
+                (game_id,),
+            ).fetchone(),
+        )
+        if row is not None:
+            local = {key: row[key] for key in COMMAND_FIELDS}
+    return sum(
+        1
+        for key in COMMAND_FIELDS
+        if key in fields
+        and str(fields[key] or "").strip()
+        and str(fields[key] or "").strip() != str(local.get(key) or "").strip()
+    )
+
+
+def _setting_values(cursor: sqlite3.Cursor, keys: Sequence[str]) -> dict[str, str]:
+    values: dict[str, str] = {}
+    for key in keys:
+        row = cast(
+            tuple[object] | None,
+            cursor.execute(
+                "SELECT value FROM settings WHERE key = ?", (key,)
+            ).fetchone(),
+        )
+        values[key] = str(row[0] or "") if row else ""
+    return values
+
+
 def apply_library_backup(
     backup: Mapping[str, object],
     options: Mapping[str, object] | None = None,
@@ -2602,6 +2674,8 @@ def apply_library_backup(
     replaced_covers: list[str] = []
     deleted_uids: dict[int, str] = {}
     snapshot: str | None = None
+    # Launch commands this import set: they wait for Allow before they run.
+    commands_to_review = 0
 
     with closing(get_connection()) as conn:
         conn.row_factory = sqlite3.Row
@@ -2735,7 +2809,14 @@ def apply_library_backup(
                                     "message": f"{title or 'Game'}: thread URL kept unchanged because another game already uses it.",
                                 }
                             )
+                    changed_commands = _changed_commands(cursor, local_id, fields)
                     _update_game_row(cursor, local_id, fields)
+                    if changed_commands:
+                        commands_to_review += changed_commands
+                        _ = cursor.execute(
+                            "UPDATE games SET launch_commands_review = 1 WHERE id = ?",
+                            (local_id,),
+                        )
                     for column, index in owners.items():
                         if column in fields:
                             index.set(local_id, fields[column])
@@ -2757,7 +2838,14 @@ def apply_library_backup(
                         for column, index in owners.items():
                             if index.owner(fields.get(column)) is not None:
                                 _ = fields.pop(column)
+                    changed_commands = _changed_commands(cursor, None, fields)
                     game_id = _insert_game(cursor, fields)
+                    if changed_commands:
+                        commands_to_review += changed_commands
+                        _ = cursor.execute(
+                            "UPDATE games SET launch_commands_review = 1 WHERE id = ?",
+                            (game_id,),
+                        )
                     for column, index in owners.items():
                         index.set(game_id, fields.get(column))
                     created += 1
@@ -2856,9 +2944,23 @@ def apply_library_backup(
                     _replace_launch_targets(cursor, game_id, imported_game)
 
             was_off = set(sites_off())
+            commands_before = _setting_values(cursor, COMMAND_FIELDS)
             settings_updated = _import_setting_groups(
                 cursor, backup, sections, merge_mode, mirror, sync
             )
+            commands_after = _setting_values(cursor, COMMAND_FIELDS)
+            global_changed = sum(
+                1
+                for key in COMMAND_FIELDS
+                if commands_after[key].strip()
+                and commands_after[key].strip() != commands_before[key].strip()
+            )
+            if global_changed:
+                commands_to_review += global_changed
+                _ = cursor.execute(
+                    "INSERT INTO settings (key, value) VALUES ('launch_commands_review', '1') "
+                    + "ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+                )
             if SECTION_USER_STATE in sections and not mirror:
                 # Memberships of collections this machine lacks would stay
                 # hidden, and the next export or sync would drop them.
@@ -2955,6 +3057,7 @@ def apply_library_backup(
         "selected_sections": sorted(sections),
         "created_ids": created_ids,
         "updated_ids": updated_ids,
+        "launch_commands_to_review": commands_to_review,
     }
 
 

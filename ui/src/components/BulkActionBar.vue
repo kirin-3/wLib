@@ -11,10 +11,11 @@ import { ENGINE_OPTIONS, isEngine } from "../utils/engines";
 import { gameTags, isWishlisted } from "../utils/libraryGames";
 import { formatSelectionSummary } from "../utils/librarySelectionSummary";
 import { normalizePlayStatus } from "../utils/playStatus";
+import { seriesKey, seriesNameError } from "../utils/series";
 import BulkMenuItem from "./BulkMenuItem.vue";
 
 type MenuId = "status" | "collections" | "updates" | "runtime" | "metadata" | "maintenance";
-type SubView = "" | "launch-mode" | "add-tag" | "remove-tag" | "engine" | "collection";
+type SubView = "" | "launch-mode" | "add-tag" | "remove-tag" | "engine" | "series" | "collection";
 
 const props = defineProps<{
   games: GameRecord[];
@@ -23,6 +24,7 @@ const props = defineProps<{
   statuses: { value: string; label: string }[];
   collections: string[];
   tagSuggestions: string[];
+  seriesSuggestions?: string[] | undefined;
   runningIds: ReadonlySet<number>;
   showRuntime: boolean;
   busy: boolean;
@@ -49,6 +51,7 @@ const collectionChoice = ref("");
 const tagInput = ref("");
 const removeTagChoice = ref("");
 const engineInput = ref("");
+const seriesInput = ref("");
 const triggers = new Map<MenuId, HTMLElement>();
 
 const menus = computed<{ id: MenuId; label: string }[]>(() => [
@@ -187,6 +190,17 @@ const engineReason = computed(() => {
   return props.games.every((game) => isEngine(game.engine, engine)) ? "Every selected game already uses this engine" : "";
 });
 
+// An empty name takes the selected games out of their series.
+const seriesReason = computed(() => {
+  const tooLong = seriesNameError(seriesInput.value);
+  if (tooLong) return tooLong;
+  const key = seriesKey(seriesInput.value);
+  if (props.games.every((game) => seriesKey(game.series) === key)) {
+    return key ? "Every selected game is already in this series" : "No selected game is in a series";
+  }
+  return "";
+});
+
 const launchModes = [
   { value: "auto", label: "Auto Detect" },
   { value: "native", label: "Linux Native" },
@@ -303,10 +317,19 @@ const sitesOff = useSitesOff();
             </label>
             <BulkMenuItem class="bulk-submit" :reason="unavailable(engineReason)" @select="run('engine', engineInput)">Set engine</BulkMenuItem>
           </template>
+          <template v-else-if="subView === 'series'">
+            <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
+            <label class="bulk-field">Series
+              <input v-model="seriesInput" list="bulk-series-suggestions" type="text" maxlength="80" aria-label="Series name; leave empty to remove" placeholder="Empty: no series" @keydown.enter.prevent="!unavailable(seriesReason) && run('series', seriesInput)" />
+            </label>
+            <datalist id="bulk-series-suggestions"><option v-for="name in seriesSuggestions ?? []" :key="name" :value="name" /></datalist>
+            <BulkMenuItem class="bulk-submit" :reason="unavailable(seriesReason)" @select="run('series', seriesInput)">{{ seriesInput.trim() ? "Set series" : "Remove from series" }}</BulkMenuItem>
+          </template>
           <template v-else>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('add-tag')"><span>Add tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable(!removableTags.length && 'No selected game has tags')" @select="enterSubView('remove-tag')"><span>Remove tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('engine')"><span>Set engine…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable()" @select="enterSubView('series')"><span>Set series…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
           </template>
         </template>
 

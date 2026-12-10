@@ -23,6 +23,8 @@ import { mockRpgmSaves } from "./rpgm";
 import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
 import { MockGameMods } from "./gameMods";
+import { respondMockRecipes } from "./recipes";
+import { applyMockSeriesFields, respondMockSeries } from "./series";
 import { MockF95Account } from "./f95Account";
 import { MockDlsiteAccount, mockDlsiteAccount } from "./dlsiteAccount";
 import {
@@ -43,6 +45,9 @@ import {
   mockRevealAppUpdateFile,
   mockStartAppUpdate,
 } from "./appUpdate";
+import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
+import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
+import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
 // Browser preview: gamescope reads as missing unless this key is "installed".
@@ -395,6 +400,23 @@ export class MockBackend {
           },
           catalogEnabled: readMockSettings().catalog_enabled,
         });
+      case "get_easyrpg_status":
+      case "install_easyrpg":
+      case "get_easyrpg_install_status":
+        return respondMockEasyrpg(method);
+      case "allow_launch_commands":
+      case "clear_launch_commands":
+        return respondMockLaunchCommands(method, args);
+      case "get_series_names":
+      case "rename_series":
+      case "set_games_series":
+        return respondMockSeries(method, args);
+      case "list_recipes":
+      case "browse_recipe_file":
+      case "import_recipe_file":
+      case "export_recipe_file":
+      case "delete_recipe":
+        return respondMockRecipes(method, args);
       case "get_game_mods":
       case "mark_game_mods_seen":
       case "get_game_mod_status":
@@ -409,6 +431,10 @@ export class MockBackend {
       case "remove_game_mod":
       case "restore_mods_after_update":
       case "take_mod_notices":
+      case "make_recipe_from_mods":
+      case "check_recipe":
+      case "apply_recipe":
+      case "get_recipe_apply_status":
         return this._mockGameMods.respond(method, args, {
           game: (id) => readMockGames().find((game) => game.id === id),
           isRunning: (id) => this._mockRunningGames.has(id),
@@ -608,6 +634,10 @@ export class MockBackend {
           if (pages.f95Url !== (current.f95_url || "")) fields.f95_url = pages.f95Url;
           if (pages.lcUrl !== (current.lc_url || "")) fields.lc_url = pages.lcUrl;
         }
+        const commandError = applyMockLaunchCommandFields(fields);
+        if (commandError) return commandError;
+        const seriesError = applyMockSeriesFields(games, Number(args[0]), fields);
+        if (seriesError) return { success: false, error: seriesError, error_code: "invalid_series" };
         if ("lc_url" in fields) {
           const url = normalizeLcThreadUrl(fields.lc_url);
           if (fields.lc_url && !url) return { success: false, error: "The URL is not a LewdCorner thread" };
@@ -669,6 +699,8 @@ export class MockBackend {
         const gameId = Number(args[0]);
         if (this._mockRunningGames.has(gameId)) return { success: false, code: "already_running", error: "Game is already running" };
         const game = readMockGames().find(game => game.id === gameId);
+        const commandRefusal = mockLaunchCommandRefusal(game);
+        if (commandRefusal) return commandRefusal;
         const mode = args[8] || "auto";
         // Windows mock: an .exe with the Japanese locale option needs Locale Emulator.
         if (localStorage.getItem("wlib-mock-platform") === "windows" && args[3] && /\.exe$/i.test(String(args[1]))) {
@@ -700,6 +732,11 @@ export class MockBackend {
         this._mockCompanionWine.delete(gameId);
         for (const key of this._mockCompanionRuns) if (key.startsWith(`${gameId}:`)) this._mockCompanionRuns.delete(key);
         window.dispatchEvent(new CustomEvent("wlib-playtime-tick", { detail: { gameId, delta: 0, isFinal: true } }));
+        if (mockAfterCommandFails(readMockGames().find((game) => game.id === gameId))) {
+          window.setTimeout(() => window.dispatchEvent(new CustomEvent("wlib-launch-command-warning", {
+            detail: { gameId, error: "After exit command failed (exit code 1)" },
+          })), 50);
+        }
         return { success: true, mock: true };
       }
       case "get_urm_status":
@@ -1161,6 +1198,8 @@ export class MockBackend {
       }
       case "save_settings": {
         const payload = isRecord(args[0]) ? args[0] : {};
+        const commandSettingsError = applyMockLaunchCommandSettings(payload);
+        if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {
           if (!payload.custom_play_statuses.every((name) => typeof name === "string")) return { success: false, error: "Play statuses must be names" };
           const error = validateCustomPlayStatuses(payload.custom_play_statuses as string[]);
@@ -1419,8 +1458,10 @@ export class MockBackend {
       case "browse_urm_file":
       case "browse_runner_file":
       case "browse_backup_file":
-      case "browse_archive_file":
         return "";
+      case "browse_archive_file":
+        // Preview helper: set localStorage "wlib-mock-browse-archive" to pick a file.
+        return localStorage.getItem("wlib-mock-browse-archive") || "";
       case "browse_external_library_file":
         return args[0] === "gamelist" ? "/mock/game-list/tid/Games.fic" : "";
       case "browse_directory":
@@ -2232,6 +2273,17 @@ export class MockBackend {
           (typeof window !== "undefined" && window.location?.search
             ? new URLSearchParams(window.location.search).get("mock_platform")
             : null);
+        // RPG Maker 2000/2003 (the mock reads the target name, not the folder).
+        if (looksLikeRm2kTarget(String(args[0] || ""))) {
+          if (mockPlatform !== "linux") return { runtime: "default", engine: "rm2k", reason: "non_linux" };
+          if (args[1] || String(args[2] || "").trim() || String(args[3] || "").trim()) {
+            return { runtime: "default", engine: "rm2k", reason: "wine_settings" };
+          }
+          if (normalizeEasyrpgMode(args[5]) === "off") return { runtime: "default", engine: "rm2k", reason: "easyrpg_off" };
+          if (String(args[0]).toLowerCase().includes("dynrpg")) return { runtime: "default", engine: "rm2k", reason: "dynrpg" };
+          if (!mockEasyrpgStatus().available) return { runtime: "default", engine: "rm2k", reason: "easyrpg_missing" };
+          return { runtime: "easyrpg", engine: "rm2k", reason: "" };
+        }
         if (mockPlatform !== "linux") {
           return { runtime: "default", engine: "", reason: "non_linux" };
         }

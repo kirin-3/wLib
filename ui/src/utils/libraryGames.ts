@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { compareBySeries } from "./series.ts";
 import type { GameRecord, LaunchTarget } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
@@ -436,6 +437,10 @@ export const compareLibraryGames = (
   field: SortField,
   direction: SortDir,
 ): number => {
+  if (field === "series") {
+    // Games in no series come last in both directions (design decision 2).
+    return compareBySeries(a, b, direction) || (Number(a.id) || 0) - (Number(b.id) || 0);
+  }
   const value = (game: GameRecord): string | number => {
     switch (field) {
       case "own_rating":

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+from contextlib import suppress
 import os
 import subprocess
 import sys
@@ -86,6 +87,7 @@ class LaunchMixin(ApiBase):
         custom_prefix: object = "",
         proton_version: object = "",
         sandboxed: object = False,
+        easyrpg_mode: object = "",
     ) -> dict[str, object]:
         """Resolve which runtime Auto Detect will use for a target and settings."""
         from core.rpgmaker_runner import resolve_auto_runtime
@@ -99,6 +101,7 @@ class LaunchMixin(ApiBase):
             runner_available=lambda: self.launcher.get_rpgmaker_linux_runner_status()[
                 "available"
             ],
+            easyrpg_mode=easyrpg_mode if isinstance(easyrpg_mode, str) else "",
         )
         return dict(result)
 
@@ -576,6 +579,14 @@ class LaunchMixin(ApiBase):
                     f"window.dispatchEvent(new CustomEvent('wlib-playtime-tick', {{ detail: {json.dumps(detail)} }}))"
                 )
 
+        def on_warning(message: str) -> None:
+            if self.window and not self.launcher.shutting_down:
+                detail = json.dumps({"gameId": game_id, "error": message})
+                with suppress(Exception):
+                    self.window.evaluate_js(
+                        f"window.dispatchEvent(new CustomEvent('wlib-launch-command-warning', {{ detail: {detail} }}))"
+                    )
+
         from core.storage_usage import notify_storage_game_starting
 
         notify_storage_game_starting(self)
@@ -599,12 +610,67 @@ class LaunchMixin(ApiBase):
                 "launch_mode": launch_mode,
             },
             on_tick,
+            on_warning=on_warning,
         )
         # A conversion that started after the check above is caught by the
         # launcher's reservation.
         if result.get("code") == "game_busy":
             return {**result, "code": _busy_code(str(result.get("error") or ""))}
         return result
+
+    def allow_launch_commands(self, game_id: object = None) -> dict[str, object]:
+        """End the review of imported launch commands: a game's (`game_id`),
+        or the commands for every game (`None`). They run from the next launch."""
+        from core.database import get_game, update_game, update_setting
+
+        if game_id is None:
+            update_setting("launch_commands_review", "0")
+            return {"success": True}
+        coerced = self._coerce_db_id(game_id)
+        if coerced is None:
+            return {
+                "success": False,
+                "error": "Game was not found",
+                "error_code": "game_not_found",
+            }
+        if get_game(coerced) is None:
+            return {
+                "success": False,
+                "error": "Game was not found",
+                "error_code": "game_not_found",
+            }
+        _ = update_game(
+            coerced, {"launch_commands_review": 0}, allow_launch_commands=True
+        )
+        return {"success": True}
+
+    def clear_launch_commands(self, game_id: object = None) -> dict[str, object]:
+        """Remove imported launch commands that wait for review: a game's
+        (`game_id`), or the commands for every game (`None`)."""
+        from core.database import get_game, update_game, update_setting
+
+        if game_id is None:
+            for key in ("pre_launch_command", "post_exit_command"):
+                update_setting(key, "")
+            update_setting("launch_commands_review", "0")
+            return {"success": True}
+        coerced = self._coerce_db_id(game_id)
+        if coerced is None or get_game(coerced) is None:
+            return {
+                "success": False,
+                "error": "Game was not found",
+                "error_code": "game_not_found",
+            }
+        _ = update_game(
+            coerced,
+            {
+                "pre_launch_command": "",
+                "post_exit_command": "",
+                "launch_commands_review": 0,
+            },
+            allow_launch_commands=True,
+        )
+        return {"success": True}
 
     def _start_steam_sync(self, icon: str) -> None:
         if not is_linux():

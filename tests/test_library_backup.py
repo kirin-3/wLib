@@ -550,6 +550,8 @@ def test_library_filter_presets_round_trip_through_backup(tmp_path):
             "filterExcludedSources": [],
             "filterExcludedEngines": [],
             "filterExcludedTags": [],
+            "filterSeries": [],
+            "filterExcludedSeries": [],
             "sortBy": "rating",
             "sortDir": "desc",
         }
@@ -2556,6 +2558,8 @@ def test_import_settings_preserves_json_types(tmp_path):
             "filterExcludedSources": [],
             "filterExcludedEngines": [],
             "filterExcludedTags": [],
+            "filterSeries": [],
+            "filterExcludedSeries": [],
             "sortBy": "rating",
             "sortDir": "desc",
         }
@@ -4846,3 +4850,190 @@ def test_store_link_claim_loses_a_row_a_thread_keeps_without_uids():
         "Via DLsite",
         "Via LC",
     ]
+
+
+def test_series_export_import_and_missing_keys():
+    from core.database import get_game
+    from core.library_backup import build_library_backup
+
+    saga = add_game("Saga One", "/saga/one.exe")
+    plain = add_game("Plain", "/plain.exe")
+    update_game(saga, {"series": "Saga", "series_order": "1"})
+    exported = build_library_backup({"sections": list(SYNC_SECTIONS)})
+    states = {g["metadata"]["title"]: g["user_state"] for g in exported["games"]}
+    assert states["Saga One"]["series"] == "Saga"
+    assert states["Saga One"]["series_order"] == "1"
+    # Written also when empty, so a cleared series reaches other devices.
+    assert states["Plain"]["series"] == "" and states["Plain"]["series_order"] == ""
+
+    # A file from wLib 1.1.0 has no series keys: the local values stay.
+    old_file = base_backup(
+        [{"metadata": {"title": "Saga One"}, "user_state": {"rating": "8"}}]
+    )
+    _ = apply_library_backup(old_file, {"sections": list(SYNC_SECTIONS)})
+    game = get_game(saga) or {}
+    assert (game["series"], game["series_order"]) == ("Saga", "1")
+    assert game["rating"] == "8"
+
+    # An empty value clears; a long name is cut, never refused.
+    _ = apply_library_backup(
+        base_backup(
+            [
+                {
+                    "metadata": {"title": "Saga One"},
+                    "user_state": {"series": "", "series_order": ""},
+                },
+                {
+                    "metadata": {"title": "Plain"},
+                    "user_state": {"series": "n" * 90, "series_order": "o" * 30},
+                },
+            ]
+        ),
+        {"sections": list(SYNC_SECTIONS)},
+    )
+    game = get_game(saga) or {}
+    assert (game["series"], game["series_order"]) == ("", "")
+    plain_game = get_game(plain) or {}
+    assert plain_game["series"] == "n" * 80
+    assert plain_game["series_order"] == "o" * 20
+
+
+def _command_backup(games, paths=None):
+    backup = base_backup(games)
+    if paths is not None:
+        backup["settings"] = {"paths": paths}
+    return backup
+
+
+def test_imported_commands_wait_for_review():
+    from core.database import get_game, get_setting
+
+    same = add_game("Same", "/same.exe")
+    changed = add_game("Changed", "/changed.exe")
+    update_game(
+        same, {"post_exit_command": "notify-send done"}, allow_launch_commands=True
+    )
+    update_game(changed, {"pre_launch_command": "old"}, allow_launch_commands=True)
+    update_setting("post_exit_command", "notify-send all")
+    sections = ["metadata", "launch_config", "settings_paths"]
+
+    result = apply_library_backup(
+        _command_backup(
+            [
+                {
+                    "metadata": {"title": "Same"},
+                    "launch_config": {"post_exit_command": "notify-send done"},
+                },
+                {
+                    "metadata": {"title": "Changed"},
+                    "launch_config": {
+                        "pre_launch_command": "rclone sync remote:saves %game_dir%/save",
+                        "post_exit_command": "",
+                    },
+                },
+                {
+                    "metadata": {"title": "New Game"},
+                    "launch_config": {"post_exit_command": "notify-send\nnew"},
+                },
+            ],
+            {
+                "pre_launch_command": "notify-send before",
+                "post_exit_command": "notify-send all",
+            },
+        ),
+        {"sections": sections},
+    )
+
+    assert result["launch_commands_to_review"] == 3
+    same_game = get_game(same) or {}
+    assert same_game["launch_commands_review"] == 0
+    changed_game = get_game(changed) or {}
+    assert (
+        changed_game["pre_launch_command"] == "rclone sync remote:saves %game_dir%/save"
+    )
+    assert changed_game["launch_commands_review"] == 1
+    new_game = next(g for g in get_all_games() if g["title"] == "New Game")
+    assert new_game["post_exit_command"] == "notify-send new"
+    assert new_game["launch_commands_review"] == 1
+    assert get_setting("pre_launch_command") == "notify-send before"
+    assert get_setting("launch_commands_review") == "1"
+
+
+def test_a_backup_without_commands_keeps_them_and_marks_nothing():
+    from core.database import get_game, get_setting
+
+    game_id = add_game("Kept", "/kept.exe")
+    update_game(
+        game_id, {"pre_launch_command": "notify-send hi"}, allow_launch_commands=True
+    )
+    update_setting("pre_launch_command", "notify-send all")
+    result = apply_library_backup(
+        _command_backup(
+            [
+                {
+                    "metadata": {"title": "Kept"},
+                    "launch_config": {"launch_mode": "native"},
+                }
+            ],
+            {"proton_path": ""},
+        ),
+        {"sections": ["metadata", "launch_config", "settings_paths"]},
+    )
+    assert result["launch_commands_to_review"] == 0
+    game = get_game(game_id) or {}
+    assert game["pre_launch_command"] == "notify-send hi"
+    assert game["launch_commands_review"] == 0
+    assert get_setting("pre_launch_command") == "notify-send all"
+    assert get_setting("launch_commands_review") in (None, "", "0")
+
+
+def test_allow_launch_commands_bridge():
+    from core.database import get_game, get_setting
+
+    api = Api()
+    game_id = add_game("Allowed", "/allowed.exe")
+    update_game(
+        game_id,
+        {"pre_launch_command": "x", "launch_commands_review": 1},
+        allow_launch_commands=True,
+    )
+    update_setting("launch_commands_review", "1")
+    assert api.allow_launch_commands(game_id) == {"success": True}
+    assert (get_game(game_id) or {})["launch_commands_review"] == 0
+    assert get_setting("launch_commands_review") == "1"
+    assert api.allow_launch_commands(None) == {"success": True}
+    assert get_setting("launch_commands_review") == "0"
+    assert api.allow_launch_commands(99999)["error_code"] == "game_not_found"
+    assert api.allow_launch_commands(True)["error_code"] == "game_not_found"
+
+
+def test_clear_launch_commands_bridge():
+    from core.database import get_game, get_setting
+
+    api = Api()
+    game_id = add_game("Cleared", "/cleared.exe")
+    update_game(
+        game_id,
+        {
+            "pre_launch_command": "x",
+            "post_exit_command": "y",
+            "launch_commands_review": 1,
+        },
+        allow_launch_commands=True,
+    )
+    update_setting("pre_launch_command", "a")
+    update_setting("launch_commands_review", "1")
+    assert api.clear_launch_commands(game_id) == {"success": True}
+    game = get_game(game_id) or {}
+    assert (game["pre_launch_command"], game["post_exit_command"]) == ("", "")
+    assert game["launch_commands_review"] == 0
+    assert api.clear_launch_commands(None) == {"success": True}
+    assert get_setting("pre_launch_command") == ""
+    assert get_setting("launch_commands_review") == "0"
+    assert api.clear_launch_commands("x")["error_code"] == "game_not_found"
+
+
+def test_external_import_never_sets_commands():
+    from core.library_backup import EXTERNAL_IMPORT_SECTIONS, SECTION_LAUNCH_CONFIG
+
+    assert SECTION_LAUNCH_CONFIG not in EXTERNAL_IMPORT_SECTIONS
