@@ -25,6 +25,7 @@ def _rm2k_game(root: Path, *extra: str) -> Path:
 @pytest.fixture
 def linux(monkeypatch):
     monkeypatch.setattr("core.rpgmaker_runner.is_linux", lambda: True)
+    monkeypatch.setattr(easyrpg, "get_host_name", lambda _platform=None: "linux")
 
 
 @pytest.mark.parametrize(

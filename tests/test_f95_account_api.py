@@ -141,10 +141,12 @@ def test_account_preview_and_import_report_missing_thread_tags(
 
 def test_busy_cancel_and_not_running(api: Api):
     gate = threading.Event()
+    fetching = threading.Event()
     requested: list[str] = []
 
     def blocking_fetch(url: str) -> tuple[int, str, str]:
         requested.append(url)
+        fetching.set()
         _ = gate.wait(5)
         return _fixture_fetch(url)
 
@@ -155,6 +157,8 @@ def test_busy_cancel_and_not_running(api: Api):
     assert busy["success"] is False and busy["error_code"] == "busy"
     busy_import = api.import_f95_account_lists(str(first["read_id"]))
     assert busy_import["error_code"] == "busy"
+    # Cancel only after the first request started (slow thread start on Windows).
+    assert fetching.wait(5)
     assert api.cancel_f95_account_read()["success"] is True
     gate.set()
     reader.join(5)

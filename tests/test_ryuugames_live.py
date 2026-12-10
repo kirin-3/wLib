@@ -34,7 +34,7 @@ def site(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     posts = {
         str(post["id"]): post
         for post in json.loads(
-            (FIXTURES / "catalog" / "ryuugames_posts.json").read_text()
+            (FIXTURES / "catalog" / "ryuugames_posts.json").read_text(encoding="utf-8")
         )
     }
     singles = {

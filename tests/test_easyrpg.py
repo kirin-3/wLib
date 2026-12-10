@@ -344,9 +344,9 @@ def test_default_rtp_2003_finds_the_prefix_folder(tmp_path, monkeypatch):
         prefix / "drive_c/users/me/AppData/Roaming/KADOKAWA/Common/RPG Maker 2003 RTP"
     )
     folder.mkdir(parents=True)
-    assert easyrpg.default_rtp_2003(str(prefix)) == str(folder)
+    assert os.path.normpath(easyrpg.default_rtp_2003(str(prefix))) == str(folder)
     first = prefix / "drive_c/Program Files/Common Files/Enterbrain/RTP/2003"
     first.mkdir(parents=True)
-    assert easyrpg.default_rtp_2003(str(prefix)) == str(first)
+    assert os.path.normpath(easyrpg.default_rtp_2003(str(prefix))) == str(first)
     monkeypatch.setattr(easyrpg, "get_host_name", lambda _platform=None: "windows")
     assert easyrpg.default_rtp_2003(str(prefix)) == ""

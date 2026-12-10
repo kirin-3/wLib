@@ -21,7 +21,9 @@ COUNT = dlsite_purchases.COUNT_URL
 
 
 def _fixture_work(workno: str) -> dict[str, object]:
-    works = json.loads((FIXTURES / "play_works.json").read_text())["works"]
+    works = json.loads((FIXTURES / "play_works.json").read_text(encoding="utf-8"))[
+        "works"
+    ]
     return next(work for work in works if work["workno"] == workno)
 
 
