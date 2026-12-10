@@ -380,6 +380,15 @@ def test_permission_pass_repairs_special_bits_and_unreadable_files(tmp_path):
 
 
 @pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
+def test_permission_pass_finds_unreadable_elf_without_extension(tmp_path):
+    binary = tmp_path / "Game"
+    binary.write_bytes(b"\x7fELF" + b"\0" * 12)
+    binary.chmod(0o200)
+    assert apply_execute_bits(str(tmp_path)) == 1
+    assert stat.S_IMODE(os.stat(binary).st_mode) == 0o700
+
+
+@pytest.mark.skipif(not sys.platform.startswith("linux"), reason="Linux only")
 def test_permission_pass_keeps_group_write(tmp_path):
     shared = tmp_path / "shared.txt"
     shared.write_text("x")

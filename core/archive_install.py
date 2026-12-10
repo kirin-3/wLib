@@ -2308,6 +2308,14 @@ def apply_execute_bits(root: str) -> int:
             except OSError:
                 continue
             new_mode = _installable_mode(mode) | stat.S_IWUSR
+            current = mode
+            if not mode & stat.S_IRUSR:
+                # is_elf() opens the file, so owner read must come first.
+                try:
+                    os.chmod(path, new_mode)
+                except OSError:
+                    continue
+                current = new_mode
             made_exec = False
             if not mode & (stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH):
                 lower = name.lower()
@@ -2318,7 +2326,7 @@ def apply_execute_bits(root: str) -> int:
                     if mode & stat.S_IROTH:
                         new_mode |= stat.S_IXOTH
                     made_exec = True
-            if new_mode == mode:
+            if new_mode == current:
                 continue
             try:
                 os.chmod(path, new_mode)
