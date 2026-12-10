@@ -332,3 +332,38 @@ def test_an_old_sweep_cursor_resumes_in_place(tmp_path, cursor):
     if cursor[1] is not None:
         assert ["id", ">", cursor[1]] in json.loads(request.body)["filters"]
     assert ctx.state.get("vndb", TAGS_DUMP_KEY) is None
+
+
+def test_the_vn_request_asks_for_devstatus_and_rows_keep_it(tmp_path):
+    transport = _transport()
+    ctx, _ = make_context(tmp_path, transport)
+    run_source(VndbSource(), ctx)
+    assert "devstatus" in _api_bodies(transport)[0]["fields"].split(",")
+    columns = {
+        str(row[1])
+        for row in ctx.catalog.conn.execute("PRAGMA table_info(vndb_vns)").fetchall()
+    }
+    assert "devstatus" in columns
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [(0, 0), (1, 1), (2, 2), (3, None), (True, None), ("2", None), (None, None)],
+)
+def test_parse_vn_keeps_only_known_dev_statuses(raw, stored):
+    item = {"id": "v5", "title": "Novel", "devstatus": raw}
+    assert parse_vn(item)["devstatus"] == stored
+
+
+def test_a_cancelled_novel_keeps_its_status_in_the_catalog(tmp_path):
+    transport = _transport()
+    ctx, _ = make_context(tmp_path, transport)
+    vn = fixture_json("vndb_vn.json")
+    first = vn["results"][0]
+    first["devstatus"] = 2
+    row = parse_vn(first)
+    _ = ctx.catalog.upsert("vndb_vns", "vn_id", [row], "2026-12-10T00:00:00Z")
+    stored = ctx.catalog.conn.execute(
+        "SELECT devstatus FROM vndb_vns WHERE vn_id = ?", (first["id"],)
+    ).fetchone()
+    assert stored == (2,)

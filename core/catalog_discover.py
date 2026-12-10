@@ -29,12 +29,21 @@ from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 2
+INDEX_FORMAT = 3
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
 
-SITE_ORDER: tuple[str, ...] = ("f95", "lc", "dlsite", "vndb", "ryuugames")
+SITE_ORDER: tuple[str, ...] = (
+    "f95",
+    "lc",
+    "dlsite",
+    "vndb",
+    "ryuugames",
+    "steam",
+    "itch",
+    "animesharing",
+)
 SITE_BITS: dict[str, int] = {site: 1 << index for index, site in enumerate(SITE_ORDER)}
 # Weighted F95 rating (f95-game-rating): (v * R + m * C) / (v + m).
 F95_RATING_PRIOR_MEAN = 3.2
@@ -60,6 +69,9 @@ CREATE TABLE games (
     dlsite_id TEXT NOT NULL,
     vndb_id TEXT NOT NULL,
     ryuu_id INTEGER,
+    steam_id INTEGER,
+    itch_id TEXT NOT NULL,
+    animesharing_id INTEGER,
     tags TEXT NOT NULL,
     status TEXT NOT NULL,
     engine TEXT NOT NULL,
@@ -88,7 +100,7 @@ CREATE TABLE entry_ids (
 ) WITHOUT ROWID;
 """
 
-_GAME_COLUMNS = 24
+_GAME_COLUMNS = 27
 _LEWDCORNER_HOSTS = ("lewdcorner.com",)
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 _PRODUCT_CODE_RE = re.compile(r"(?:RJ|VJ|BJ)\d+", re.I)
@@ -456,14 +468,19 @@ def _read_dlsite(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     return entries
 
 
+# VNDB `devstatus`: 0 finished, 1 in development, 2 cancelled.
+_VNDB_STATUSES = {0: "completed", 1: "ongoing", 2: "abandoned"}
+
+
 def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
     if "vndb_vns" not in tables:
         return []
     entries: list[Entry] = []
+    devstatus = _optional(_columns(conn, "vndb_vns"), "v", "devstatus")
     for row in _rows(
         conn,
-        "SELECT vn_id, title, alttitle, developers, released, cover_url "
-        + "FROM vndb_vns WHERE removed_at IS NULL",
+        f"SELECT v.vn_id, v.title, v.alttitle, v.developers, v.released, v.cover_url, {devstatus} "
+        + "FROM vndb_vns v WHERE v.removed_at IS NULL",
     ):
         developers = _strings(row["developers"])
         released = _iso_date(row["released"])
@@ -479,6 +496,9 @@ def _read_vndb(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 cover=card_cover_url("vndb", row["cover_url"]),
                 updated_ts=_epoch(released),
                 released_at=released,
+                status=_VNDB_STATUSES.get(_int(row["devstatus"]), "")
+                if row["devstatus"] is not None
+                else "",
             )
         )
     return entries
@@ -509,6 +529,103 @@ def _read_ryuu(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
                 # the post date stands for the update time.
                 updated_ts=_epoch(published),
                 released_at=published,
+            )
+        )
+    return entries
+
+
+def _read_steam(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
+    if "steam_apps" not in tables:
+        return []
+    entries: list[Entry] = []
+    for row in _rows(
+        conn,
+        "SELECT app_id, title, developers, released_at, cover_url, header_url "
+        + "FROM steam_apps WHERE removed_at IS NULL",
+    ):
+        developers = _strings(row["developers"])
+        released = _iso_date(row["released_at"])
+        title = str(row["title"] or "").strip()
+        entries.append(
+            Entry(
+                site="steam",
+                id=str(row["app_id"]),
+                title=title,
+                titles=[title],
+                developer=", ".join(developers),
+                developers=developers,
+                cover=card_cover_url("steam", row["cover_url"])
+                or card_cover_url("steam", row["header_url"]),
+                updated_ts=_epoch(released),
+                released_at=released,
+            )
+        )
+    return entries
+
+
+def _read_itch(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
+    if "itch_games" not in tables:
+        return []
+    entries: list[Entry] = []
+    for row in _rows(
+        conn,
+        "SELECT id, title, developers, cover_url, updated_at "
+        + "FROM itch_games WHERE removed_at IS NULL",
+    ):
+        developers = _strings(row["developers"])
+        title = str(row["title"] or "").strip()
+        entries.append(
+            Entry(
+                site="itch",
+                id=str(row["id"]),
+                title=title,
+                titles=[title],
+                developer=", ".join(developers),
+                developers=developers,
+                cover=card_cover_url("itch", row["cover_url"]),
+                updated_ts=_epoch(row["updated_at"]),
+            )
+        )
+    return entries
+
+
+def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry]:
+    """Threads the builder placed in a group (one per DLsite or FANZA code)."""
+    if "animesharing_threads" not in tables:
+        return []
+    placed = ""
+    if "game_groups" in tables:
+        placed = (
+            " AND CAST(thread_id AS TEXT) IN "
+            + "(SELECT id FROM game_groups WHERE src = 'animesharing')"
+        )
+    entries: list[Entry] = []
+    for row in _rows(
+        conn,
+        "SELECT thread_id, title, maker, posted_on, last_post_at, dlsite_codes, "
+        + f"fanza_codes FROM animesharing_threads WHERE removed_at IS NULL{placed}",
+    ):
+        title = str(row["title"] or "").strip()
+        maker = str(row["maker"] or "").strip()
+        stated = {
+            kind: codes
+            for kind, codes in (
+                ("dlsite", _strings(row["dlsite_codes"])),
+                ("fanza", _strings(row["fanza_codes"])),
+            )
+            if codes
+        }
+        entries.append(
+            Entry(
+                site="animesharing",
+                id=str(row["thread_id"]),
+                title=title,
+                titles=[title],
+                developer=maker,
+                developers=[maker],
+                updated_ts=_epoch(row["last_post_at"]),
+                released_at=_iso_date(row["posted_on"]),
+                stated=stated,
             )
         )
     return entries
@@ -579,7 +696,7 @@ def _card(
         version, version_site = (other.version, other.site) if other else ("", "")
     cover = _first(
         by_site[site].cover
-        for site in ("f95", "dlsite", "vndb", "ryuugames", "lc")
+        for site in ("f95", "dlsite", "vndb", "ryuugames", "steam", "itch", "lc")
         if site in by_site
     )
     # Tag key -> (display name, from F95). The F95 name wins; an LC slug
@@ -597,7 +714,9 @@ def _card(
                     else (name, True),
                 )
     thread = f95 if f95 and f95.status else lc if lc and lc.status else None
-    status = thread.status if thread else ""
+    vndb = by_site.get("vndb")
+    # Without a thread status, VNDB's development status.
+    status = thread.status if thread else (vndb.status if vndb else "")
     engine = (f95.engine if f95 else "") or (lc.engine if lc else "")
     rating = f95.rating if f95 else None
     count = f95.rating_count if f95 else None
@@ -631,6 +750,9 @@ def _card(
         by_site["dlsite"].id if "dlsite" in by_site else "",
         by_site["vndb"].id if "vndb" in by_site else "",
         int(by_site["ryuugames"].id) if "ryuugames" in by_site else None,
+        int(by_site["steam"].id) if "steam" in by_site else None,
+        by_site["itch"].id if "itch" in by_site else "",
+        int(by_site["animesharing"].id) if "animesharing" in by_site else None,
         "|" + "|".join(sorted(tags)) + "|" if tags else "",
         status,
         engine,
@@ -674,6 +796,9 @@ def build_index(
             *_read_dlsite(conn, tables),
             *_read_vndb(conn, tables),
             *_read_ryuu(conn, tables),
+            *_read_steam(conn, tables),
+            *_read_itch(conn, tables),
+            *_read_animesharing(conn, tables),
         ]
         steam = _steam_links(conn, tables)
         keys = _group_keys(conn, tables, ((entry.site, entry.id) for entry in entries))
@@ -846,7 +971,8 @@ SORTS: dict[str, str] = {
 RATING_STEPS = (3.5, 4.0, 4.5)
 _CARD_COLUMNS = (
     "key, title, developer, version, version_site, cover_url, sites, f95_id, lc_id, "
-    + "lc_tier, dlsite_id, vndb_id, ryuu_id, status, engine, rating, rating_count, "
+    + "lc_tier, dlsite_id, vndb_id, ryuu_id, steam_id, itch_id, animesharing_id, "
+    + "status, engine, rating, rating_count, "
     + "wrating, score, released_at, updated_ts"
 )
 
@@ -1154,6 +1280,9 @@ SITE_NAMES = {
     "dlsite": "DLsite",
     "vndb": "VNDB",
     "ryuugames": "Ryuugames",
+    "steam": "Steam",
+    "itch": "itch.io",
+    "animesharing": "Anime-Sharing",
 }
 _ENTRY_TABLES: dict[str, tuple[str, str]] = {
     "f95": ("f95_threads", "thread_id"),
@@ -1161,7 +1290,12 @@ _ENTRY_TABLES: dict[str, tuple[str, str]] = {
     "dlsite": ("dlsite_works", "product_id"),
     "vndb": ("vndb_vns", "vn_id"),
     "ryuugames": ("ryuu_posts", "post_id"),
+    "steam": ("steam_apps", "app_id"),
+    "itch": ("itch_games", "id"),
+    "animesharing": ("animesharing_threads", "thread_id"),
 }
+# Entry keys that hold text, not a number.
+_TEXT_KEYS = ("product_id", "vn_id", "id")
 
 
 def _one(
@@ -1196,6 +1330,9 @@ def entry_details(
         ("dlsite", "dlsite_id"),
         ("vndb", "vndb_id"),
         ("ryuugames", "ryuu_id"),
+        ("steam", "steam_id"),
+        ("itch", "itch_id"),
+        ("animesharing", "animesharing_id"),
     ):
         value = card.get(column)
         if value not in (None, ""):
@@ -1208,9 +1345,7 @@ def entry_details(
             if site not in ids or _ENTRY_TABLES[site][0] not in tables:
                 continue
             table, key = _ENTRY_TABLES[site]
-            identity: object = (
-                int(ids[site]) if key != "product_id" and key != "vn_id" else ids[site]
-            )
+            identity: object = ids[site] if key in _TEXT_KEYS else int(ids[site])
             row = _one(
                 conn,
                 f"SELECT title, url{', tier' if site == 'lc' else ''} FROM {table} WHERE {key} = ?",

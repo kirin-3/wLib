@@ -358,7 +358,7 @@ def test_sources_off_setting_drops_site_values_and_brings_them_back(
     )
     bad = api.save_settings({"sources_off": "dlsite"})
     assert bad["success"] is False and bad["field"] == "sources_off"
-    assert api.save_settings({"sources_off": ["dlsite", "itch"]})["success"]
+    assert api.save_settings({"sources_off": ["dlsite", "fanza"]})["success"]
     assert api.get_settings()["sources_off"] == ["dlsite"]
     assert database.get_setting("sources_off") == '["dlsite"]'
     assert started  # the change was applied
@@ -372,3 +372,40 @@ def test_sources_off_setting_drops_site_values_and_brings_them_back(
     _ = api.source_resolver.resolve_now([game_id])
     assert database.get_game(game_id)["title"] == "DLsite EN Title"
     assert database.get_game(game_id)["primary_source"] == "dlsite"
+
+
+def test_the_vndb_row_shows_its_status_and_new_sites_have_rows(sources_env):
+    game_id = database.add_game("Novel", "/games/novel.exe")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [
+            {"url": "https://vndb.org/v17"},
+            {"url": "https://store.steampowered.com/app/339800/"},
+            {"url": "https://studio.itch.io/game"},
+            {"url": "https://www.anime-sharing.com/threads/2144998/"},
+        ],
+    )
+    database.upsert_game_source_state(
+        game_id,
+        "vndb",
+        "v17",
+        "own",
+        dev_status="abandoned",
+        status_at="2026-12-10T00:00:00Z",
+    )
+    api = Api()
+    rows = {row["site"]: row for row in api.get_game_sources(game_id)["sources"]}
+    assert set(rows) >= {"vndb", "steam", "itch", "animesharing"}
+    assert rows["vndb"]["dev_status"] == "abandoned"
+    assert [rows[s]["display_name"] for s in ("steam", "itch", "animesharing")] == [
+        "Steam",
+        "itch.io",
+        "Anime-Sharing",
+    ]
+    assert all(rows[s]["dev_status"] == "" for s in ("steam", "itch", "animesharing"))
+    # A status read for another VNDB ID is not this link's status.
+    database.upsert_game_source_state(game_id, "vndb", "v18", "group")
+    rows = {row["site"]: row for row in api.get_game_sources(game_id)["sources"]}
+    assert rows["vndb"]["dev_status"] == ""

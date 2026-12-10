@@ -110,6 +110,57 @@ CREATE TABLE IF NOT EXISTS vndb_releases (
     url TEXT NOT NULL,
     {_SEEN_COLUMNS}
 );
+-- Steam games: adult apps (content descriptor 3) and apps other entries name.
+-- `rating` is the percent of positive reviews; `tag_ids` and `descriptor_ids`
+-- are Steam's numeric IDs.
+CREATE TABLE IF NOT EXISTS steam_apps (
+    app_id INTEGER PRIMARY KEY,
+    title TEXT NOT NULL,
+    developers TEXT NOT NULL DEFAULT '[]',
+    publishers TEXT NOT NULL DEFAULT '[]',
+    released_at TEXT,
+    cover_url TEXT,
+    header_url TEXT,
+    description TEXT,
+    rating REAL,
+    review_count INTEGER,
+    tag_ids TEXT NOT NULL DEFAULT '[]',
+    descriptor_ids TEXT NOT NULL DEFAULT '[]',
+    url TEXT NOT NULL,
+    {_SEEN_COLUMNS}
+);
+-- itch.io games: the NSFW browse feed and the games F95 and LC posts name.
+-- `id` is `creator/game` in lower case, as `post_ids` states it.
+CREATE TABLE IF NOT EXISTS itch_games (
+    id TEXT PRIMARY KEY,
+    itch_id INTEGER,
+    title TEXT NOT NULL,
+    developers TEXT NOT NULL DEFAULT '[]',
+    cover_url TEXT,
+    description TEXT,
+    tag_slugs TEXT NOT NULL DEFAULT '[]',
+    platforms TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT,
+    nsfw INTEGER NOT NULL DEFAULT 0,
+    url TEXT NOT NULL,
+    {_SEEN_COLUMNS}
+);
+-- Anime-Sharing "Hentai Games" threads, read from the list pages only.
+-- Codes come from the title; threads without a code are not stored.
+CREATE TABLE IF NOT EXISTS animesharing_threads (
+    thread_id INTEGER PRIMARY KEY,
+    raw_title TEXT NOT NULL,
+    title TEXT NOT NULL,
+    maker TEXT,
+    posted_on TEXT,
+    language TEXT,
+    dlsite_codes TEXT NOT NULL DEFAULT '[]',
+    fanza_codes TEXT NOT NULL DEFAULT '[]',
+    version_text TEXT,
+    last_post_at TEXT,
+    url TEXT NOT NULL,
+    {_SEEN_COLUMNS}
+);
 CREATE TABLE IF NOT EXISTS links (
     src_a TEXT NOT NULL,
     id_a TEXT NOT NULL,
@@ -258,6 +309,13 @@ CREATE TABLE IF NOT EXISTS dlsite_skipped (
     product_id TEXT PRIMARY KEY
 );
 -- Server-side map of DLsite genre IDs to English names (never published).
+-- Steam tag names from IStoreService/GetTagList, for the tag map report
+-- and the published map's names (never published itself).
+CREATE TABLE IF NOT EXISTS steam_tag_names (
+    tag_id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS dlsite_genres (
     genre_id TEXT PRIMARY KEY,
     name_en TEXT,
@@ -311,6 +369,9 @@ SOURCE_TABLES: dict[str, tuple[tuple[str, str], ...]] = {
     "dlsite": (("dlsite_works", "product_id"),),
     "ryuugames": (("ryuu_posts", "post_id"),),
     "vndb": (("vndb_vns", "vn_id"), ("vndb_releases", "release_id")),
+    "steam": (("steam_apps", "app_id"),),
+    "itch": (("itch_games", "id"),),
+    "animesharing": (("animesharing_threads", "thread_id"),),
 }
 
 # The rows of a shared table that each source owns. A Standard feed never
@@ -476,6 +537,8 @@ class CatalogStore:
                         "rating": "REAL",
                         "votecount": "INTEGER",
                         "tag_ids": "TEXT NOT NULL DEFAULT '[]'",
+                        # 0 finished, 1 in development, 2 cancelled.
+                        "devstatus": "INTEGER",
                     },
                 ),
                 (
@@ -1395,6 +1458,32 @@ class StateStore:
                 else (),
             )
         return tags
+
+    def replace_steam_tag_names(self, names: Mapping[str, str], now: str) -> None:
+        """Store Steam's tag list; an empty list keeps the stored names."""
+        if not names:
+            return
+        with self.conn:
+            _ = self.conn.execute("DELETE FROM steam_tag_names")
+            _ = self.conn.executemany(
+                "INSERT INTO steam_tag_names (tag_id, name, checked_at) VALUES (?, ?, ?)",
+                [(tag_id, name, now) for tag_id, name in sorted(names.items())],
+            )
+
+    def steam_tag_names(self) -> dict[str, str]:
+        return {
+            str(tag_id): str(name)
+            for tag_id, name in _rows(
+                self.conn.execute("SELECT tag_id, name FROM steam_tag_names")
+            )
+        }
+
+    def steam_tag_names_checked_at(self) -> str | None:
+        row = cast(
+            tuple[str | None],
+            self.conn.execute("SELECT MAX(checked_at) FROM steam_tag_names").fetchone(),
+        )
+        return row[0]
 
     def has_dlsite_genres(self) -> bool:
         return (

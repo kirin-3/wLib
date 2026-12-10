@@ -116,13 +116,21 @@ def _services() -> CheckServices:
 
 def test_registry_version_checkers_order_matches_version_providers():
     checkers = version_checkers(_services())
-    assert [checker.site for checker in checkers] == ["lc", "f95", "ryuugames"]
-    version_sites = {
+    assert [checker.site for checker in checkers] == [
+        "lc",
+        "f95",
+        "ryuugames",
+        "vndb",
+        "steam",
+    ]
+    check_sites = {
         provider.id
         for provider in all_providers()
-        if Capability.VERSION in provider.capabilities
+        if provider.capabilities
+        & {Capability.VERSION, Capability.DEV_STATUS, Capability.LIVE_VALUES}
+        and hasattr(provider, "make_checker")
     }
-    assert {checker.site for checker in checkers} == version_sites
+    assert {checker.site for checker in checkers} == check_sites
 
 
 def test_lc_checker_select():
@@ -379,8 +387,11 @@ def test_latest_site_validation_and_unknown_backup_value(tmp_path, monkeypatch):
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path))
     database.init_db()
 
-    for valid in ("", "both", *PROVIDER_IDS):
+    for valid in ("", "both", "f95", "lc", "dlsite", "vndb", "ryuugames"):
         assert lewdcorner.normalize_latest_site(valid) == valid
+    # Sites wLib 1.1.0 does not know never become the latest site.
+    for unknown in sorted(PROVIDER_IDS - {"f95", "lc", "dlsite", "vndb", "ryuugames"}):
+        assert lewdcorner.normalize_latest_site(unknown) == ""
     assert lewdcorner.normalize_latest_site("RYUUGAMES") == "ryuugames"
     assert lewdcorner.normalize_latest_site("unknown_site") == ""
     assert lewdcorner.normalize_latest_site(None) == ""
@@ -410,3 +421,287 @@ def test_latest_site_validation_and_unknown_backup_value(tmp_path, monkeypatch):
     by_title = {g["title"]: g for g in database.get_all_games()}
     assert by_title["From Old Future Backup"]["latest_site"] == ""
     assert by_title["From Ryuu Backup"]["latest_site"] == "ryuugames"
+
+
+# --- Live VNDB reads (vndb-steam-providers, task 4.3) ---
+
+
+class _LiveSink:
+    def __init__(self) -> None:
+        self.progress = _Progress()
+        self.values: dict[tuple[int, str], dict[str, object]] = {}
+        self.statuses: dict[tuple[int, str], str] = {}
+
+    def record_version(self, *_args: object, **_kwargs: object) -> None:
+        raise AssertionError("live checkers never record a version")
+
+    def record_values(
+        self, game_id: int, site: str, external_id: str, values: object
+    ) -> None:
+        self.values[(game_id, f"{site}:{external_id}")] = dict(
+            cast(dict[str, object], values)
+        )
+
+    def record_status(
+        self, game_id: int, site: str, external_id: str, status: str, *, at: str = ""
+    ) -> None:
+        _ = at
+        self.statuses[(game_id, f"{site}:{external_id}")] = status
+
+    def report_error(self, *_args: object) -> None:
+        raise AssertionError("live checkers report no errors")
+
+
+def _vndb_game(title: str, vn_id: str, **columns: object) -> dict[str, object]:
+    database.init_db()
+    game_id = database.add_game(title, "/games/vn.exe")
+    assert game_id is not None
+    url = f"https://vndb.org/{vn_id}"
+    database.replace_game_links(game_id, "user", [{"url": url}])
+    if columns:
+        database.update_game(game_id, dict(columns))
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = database.get_game_links(game_id)
+    return game
+
+
+def _fake_vndb(monkeypatch, status: int = 0) -> list[list[str]]:
+    from core import vndb
+
+    asked: list[list[str]] = []
+
+    def read_vns(ids, *, cancelled=None):  # noqa: ANN001
+        _ = cancelled
+        asked.append(list(ids))
+        return vndb.VnReads(
+            found={
+                vid: vndb.parse_vn(
+                    {
+                        "id": vid,
+                        "title": f"Novel {vid}",
+                        "developers": [{"name": "Studio"}],
+                        "rating": 80,
+                        "votecount": 400,
+                        "devstatus": status,
+                    }
+                )
+                for vid in ids
+            }
+        )
+
+    monkeypatch.setattr(vndb, "read_vns", read_vns)
+    return asked
+
+
+def _vndb_checker():
+    from core.sources.checkers import VndbChecker
+
+    return VndbChecker()
+
+
+def test_vndb_checker_reads_values_and_status_with_the_catalog_off(monkeypatch):
+    asked = _fake_vndb(monkeypatch, status=2)
+    game = _vndb_game("VNDB Only", "v17")
+    database.update_setting("catalog_enabled", "0")
+    checker = _vndb_checker()
+    selected = checker.select([game], catalog_enabled=False)
+    sink = _LiveSink()
+    result = checker.run(selected, sink, _options(catalog=False))
+    assert asked == [["v17"]]
+    values = sink.values[(game["id"], "vndb:v17")]
+    assert values["title"] == "Novel v17" and values["developer"] == "Studio"
+    assert values["rating"] == "4.0/5 (400 reviews)"
+    assert sink.statuses == {(game["id"], "vndb:v17"): "abandoned"}
+    # No rows in the Updates list and no progress count of its own.
+    assert sink.progress.results == [] and sink.progress.checked == 0
+    assert result.game_results == {game["id"]: "v17"}
+    row = database.get_game_source_states([game["id"]])[game["id"]]["vndb"]
+    assert row["live_at"]
+
+
+def test_vndb_checker_sends_nothing_with_vndb_off_or_the_source_ignored(monkeypatch):
+    asked = _fake_vndb(monkeypatch)
+    game = _vndb_game("VNDB Only", "v17")
+    ignored = _vndb_game("Ignored", "v18", ignored_sources=["vndb:v18"])
+    checker = _vndb_checker()
+    assert [g["id"] for g in checker.select([game, ignored])] == [game["id"]]
+    database.update_setting("sources_off", '["vndb"]')
+    assert checker.select([game, ignored]) == []
+    sink = _LiveSink()
+    _ = checker.run([], sink, _options(catalog=True))
+    assert asked == [] and sink.values == {}
+
+
+def test_vndb_checker_reads_a_source_once_in_20_hours(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    asked = _fake_vndb(monkeypatch)
+    fresh = _vndb_game("Fresh", "v1")
+    stale = _vndb_game("Stale", "v2")
+    never = _vndb_game("Never", "v3")
+    now = datetime.now(UTC)
+    for game, hours in ((fresh, 3), (stale, 21)):
+        database.upsert_game_source_state(
+            cast(int, game["id"]),
+            "vndb",
+            str(game["links"][0]["id"]),
+            "own",
+            live_at=(now - timedelta(hours=hours)).isoformat().replace("+00:00", "Z"),
+        )
+    checker = _vndb_checker()
+    selected = checker.select([fresh, stale, never])
+    _ = checker.run(selected, _LiveSink(), _options(catalog=True))
+    assert asked == [["v2", "v3"]]
+    # A single-game check always reads.
+    single = CheckOptions(
+        game_ids=[fresh["id"]],
+        lc_enabled=False,
+        catalog_enabled=True,
+        refresh_info=False,
+        automatic=False,
+        single=True,
+    )
+    _ = checker.run(checker.select([fresh]), _LiveSink(), single)
+    assert asked[-1] == ["v1"]
+
+
+def test_vndb_failure_takes_the_status_from_the_catalog_only_when_on(
+    tmp_path, monkeypatch
+):
+    from core import vndb
+
+    monkeypatch.setattr(
+        vndb, "read_vns", lambda ids, cancelled=None: vndb.VnReads(failed=set(ids))
+    )
+    game = _vndb_game("Unreachable", "v17")
+    conn = sqlite3.connect(tmp_path / "catalog.db")
+    conn.executescript(CATALOG_SCHEMA)
+    if "devstatus" not in {
+        row[1] for row in conn.execute("PRAGMA table_info(vndb_vns)").fetchall()
+    }:
+        conn.execute("ALTER TABLE vndb_vns ADD COLUMN devstatus INTEGER")
+    conn.execute(
+        "INSERT INTO vndb_vns (vn_id, title, url, devstatus, first_seen, last_seen) "
+        + "VALUES ('v17', 'Novel', 'https://vndb.org/v17', 0, '', '')"
+    )
+    conn.commit()
+    conn.close()
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "wlib.db"))
+    database.init_db()
+    checker = _vndb_checker()
+    on = _LiveSink()
+    _ = checker.run(checker.select([game]), on, _options(catalog=True))
+    assert on.statuses == {(game["id"], "vndb:v17"): "completed"}
+    assert on.values == {}
+    off = _LiveSink()
+    _ = _vndb_checker().run(checker.select([game]), off, _options(catalog=False))
+    assert off.statuses == {} and off.values == {}
+
+
+# --- Live Steam reads (task 5.2) ---
+
+
+def _steam_game(title: str, app_id: str, **columns: object) -> dict[str, object]:
+    database.init_db()
+    game_id = database.add_game(title, "/games/steam.exe")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id, "user", [{"url": f"https://store.steampowered.com/app/{app_id}/"}]
+    )
+    if columns:
+        database.update_game(game_id, dict(columns))
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = database.get_game_links(game_id)
+    return game
+
+
+def _fake_steam(monkeypatch) -> list[list[str]]:
+    from core import steam_store
+
+    asked: list[list[str]] = []
+
+    def read_apps(ids, *, cancelled=None):  # noqa: ANN001
+        _ = cancelled
+        asked.append(list(ids))
+        return steam_store.AppReads(
+            found={
+                app_id: steam_store.AppRead(
+                    values={"title": f"App {app_id}", "overview": "Live overview"},
+                    tag_ids=("12095",),
+                )
+                for app_id in ids
+            }
+        )
+
+    monkeypatch.setattr(steam_store, "read_apps", read_apps)
+    return asked
+
+
+def test_steam_checker_sends_nothing_with_steam_off_or_the_link_ignored(monkeypatch):
+    from core.sources.checkers import SteamChecker
+
+    asked = _fake_steam(monkeypatch)
+    game = _steam_game("Steam", "339800")
+    ignored = _steam_game("Ignored", "1", ignored_sources=["steam:1"])
+    checker = SteamChecker()
+    selected = checker.select([game, ignored])
+    assert [g["id"] for g in selected] == [game["id"]]
+    sink = _LiveSink()
+    _ = checker.run(selected, sink, _options(catalog=True))
+    assert asked == [["339800"]]
+    assert sink.values[(game["id"], "steam:339800")]["title"] == "App 339800"
+    assert sink.statuses == {} and sink.progress.results == []
+    database.update_setting("sources_off", '["steam"]')
+    assert checker.select([game, ignored]) == []
+
+
+def test_steam_checker_does_not_read_in_a_single_game_check(monkeypatch):
+    from core.sources.checkers import SteamChecker
+
+    asked = _fake_steam(monkeypatch)
+    game = _steam_game("Steam", "339800")
+    single = CheckOptions(
+        game_ids=[game["id"]],
+        lc_enabled=False,
+        catalog_enabled=True,
+        refresh_info=False,
+        automatic=False,
+        single=True,
+    )
+    checker = SteamChecker()
+    _ = checker.run(checker.select([game]), _LiveSink(), single)
+    assert asked == []
+
+
+def test_steam_values_merge_by_time_with_catalog_values(monkeypatch):
+    from core.api_mixins.base import UpdateCheckSink
+    from core.sources.checkers import SteamChecker
+
+    _ = _fake_steam(monkeypatch)
+    game = _steam_game("Steam", "339800")
+    game_id = cast(int, game["id"])
+    # Catalog values from an older snapshot: a cover and an overview.
+    database.upsert_game_source_state(
+        game_id,
+        "steam",
+        "339800",
+        "own",
+        field_values={
+            "cover_image_path": "https://cdn/cover.jpg",
+            "overview": "Catalog overview",
+        },
+        values_at="2026-01-01T00:00:00Z",
+    )
+    api = Api()
+    sink = UpdateCheckSink(api, _Progress())
+    checker = SteamChecker()
+    _ = checker.run(checker.select([game]), sink, _options(catalog=True))
+    row = database.get_game_source_states([game_id])[game_id]["steam"]
+    values = row["field_values"]
+    # The newer live read wins per field; a field it lacks stays.
+    assert values["overview"] == "Live overview"
+    assert values["title"] == "App 339800"
+    assert values["cover_image_path"] == "https://cdn/cover.jpg"
+    assert row["live_at"]

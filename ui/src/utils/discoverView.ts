@@ -20,6 +20,9 @@ export const DISCOVER_SITES: { key: DiscoverSite; label: string }[] = [
   { key: "dlsite", label: "DLsite" },
   { key: "vndb", label: "VNDB" },
   { key: "ryuugames", label: "Ryuugames" },
+  { key: "steam", label: "Steam" },
+  { key: "itch", label: "itch.io" },
+  { key: "animesharing", label: "Anime-Sharing" },
 ];
 export const DISCOVER_STATUSES: { key: DiscoverStatus; label: string }[] = [
   { key: "ongoing", label: "Ongoing" },

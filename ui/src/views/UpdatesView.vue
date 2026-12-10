@@ -38,7 +38,7 @@ import {useUpdateDownloads} from "../composables/useUpdateDownloads";
 import { gameDownloadStatus, isUnfinished } from "../utils/downloadQueue";
 const updateDownloads = useUpdateDownloads();
 import { downloadSites, latestSiteLabel } from "../utils/lewdcorner";
-import { hasVersionSource, updateCheckDescription } from "../utils/gameSources";
+import { hasCheckSource, updateCheckDescription } from "../utils/gameSources";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import { getSafeNotesLinkUrl, renderedLinkHref } from "../utils/notesLinks";
 import { gamePage, libraryOpenQuery } from "../utils/storeLinks";
@@ -126,6 +126,10 @@ const recheck = async (game: GameRecord) => {
       notifyError(`${game.title}: ${message}${detail ? ` (${detail})` : ""}`);
       return;
     }
+    if (result.no_version) {
+      notify(`${game.title}: ${result.note ?? "Checked; no version to compare."}`, "success");
+      return;
+    }
     if (result.note) notify(result.note, "info");
     if (result.newly_abandoned) notify(`${game.title} was abandoned by its developer`, "info");
     if (result.newly_finished) {
@@ -187,7 +191,7 @@ const lcEnabled = ref(false);
 const catalogEnabled = ref(false);
 const providers = ref<Awaited<ReturnType<typeof api.getSettings>>["providers"]>([]);
 const sitesOff = useSitesOff();
-const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value, sitesOff.value);
+const canCheckGame = (game: GameRecord) => hasCheckSource(game, sitesOff.value);
 const lcPlus = ref(false);
 const hasDownloadSite = (game: GameRecord) => downloadSites(game, {
   lc_plus: lcPlus.value,

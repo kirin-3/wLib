@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { parseMockSiteLinks } from "./siteLinks";
 import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
-import { hasVersionSource, sourceInUse } from "../../utils/gameSources.ts";
+import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion } from "../../utils/libraryGames";
@@ -1467,7 +1467,7 @@ export class MockBackend {
         if (method === "check_all_updates") {
           const refreshInfo = args[1] === true;
           const total = readMockGames().filter((game) =>
-            (refreshInfo ? game.f95_url : hasVersionSource(game, !!readMockSettings().catalog_enabled)) &&
+            (refreshInfo ? game.f95_url : hasCheckSource(game)) &&
             (!Array.isArray(args[0]) || args[0].includes(game.id)),
           ).length;
           // A full check (no id list) runs too, so the Updates page can show
@@ -1539,7 +1539,7 @@ export class MockBackend {
                   { error: "Login is required to access this thread. The wLib browser extension is not connected; keep the browser where it is installed open and try again.", error_code: "login_required", browser_fallback: "unavailable" },
                   { error: "[Errno -3] Temporary failure in name resolution", error_code: "scraper_error" },
                 ];
-                results = readMockGames().filter((game) => hasVersionSource(game, !!readMockSettings().catalog_enabled)).map((game, index) => ({
+                results = readMockGames().filter((game) => hasCheckSource(game)).map((game, index) => ({
                   id: game.id, title: game.title, current_version: game.version || "", latest_version: index < failures.length ? "" : game.latest_version || game.version || "",
                   has_update: index >= failures.length && hasAvailableUpdate(game), error: "", error_code: "",
                   ...(failures[index] ?? {}),
@@ -1945,8 +1945,12 @@ export class MockBackend {
         const games = readMockGames();
         const game = games.find((entry) => entry.id === Number(args[0]));
         if (!game) return { success: false, mock: true, error: "Game not found", error_code: "game_not_found" };
-        if (!hasVersionSource(game, !!readMockSettings().catalog_enabled)) {
+        if (!hasCheckSource(game)) {
           return { success: false, mock: true, error: "This game has no update source", error_code: "no_version_source" };
+        }
+        if (!hasCheckSource({ ...game, links: (game.links ?? []).filter(link => link.source !== "vndb") })) {
+          // Only VNDB: values and a status, no version (check_game_for_updates).
+          return { success: true, mock: true, version: "", has_update: false, no_version: true, note: "Checked VNDB; no version to compare." };
         }
         const url = game.f95_url || "";
         // Mock scraper fallback failures (mirrors _build_scraper_error_payload).

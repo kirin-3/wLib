@@ -1,0 +1,46 @@
+# itch.io tag map. itch.io tags are slugs that creators choose; tags that
+# the map does not list are dropped (the itch `*` row). First rows: genre and
+# content tags common on itch.io's NSFW listing (2026-12-10).
+tag_slug	action	target	note
+dating-sim	tag	dating sim	Dating Sim
+romance	tag	romance	Romance
+horror	tag	horror	Horror
+fantasy	tag	fantasy	Fantasy
+sci-fi	tag	sci-fi	Sci-fi
+comedy	tag	humor	Comedy
+funny	tag	humor	Funny
+rpg	tag	rpg	RPG
+puzzle	tag	puzzle	Puzzle
+strategy	tag	strategy	Strategy
+simulation	tag	simulator	Simulation
+female-protagonist	tag	female protagonist	Female Protagonist
+male-protagonist	tag	male protagonist	Male Protagonist
+management	tag	management	Management
+sandbox	tag	sandbox	Sandbox
+turn-based-combat	tag	turn based combat	Turn-based Combat
+multiple-endings	tag	multiple endings	Multiple Endings
+point-and-click	tag	point & click	Point & Click
+platformer	tag	platformer	Platformer
+text-based	tag	text based	Text based
+3d	tag	3d game	3D
+2d	tag	2d game	2D
+yuri	tag	lesbian	Yuri
+yaoi	tag	gay	Yaoi
+boys-love	tag	gay	Boys' Love
+furry	tag	furry	Furry
+monster-girl	tag	monster girl	Monster Girl
+harem	tag	harem	Harem
+corruption	tag	corruption	Corruption
+netorare	tag	netorare	Netorare
+ntr	tag	netorare	NTR
+bdsm	tag	bdsm	BDSM
+futanari	tag	futa/trans	Futanari
+voice-acting	tag	voiced	Voice Acting
+animated	tag	animated	Animated
+gore	tag	graphic violence	Gore
+visual-novel	keep		Visual Novel
+adult	drop		Adult
+nsfw	drop		NSFW
+erotic	drop		Erotic
+hentai	drop		Hentai
+porn	drop		Porn

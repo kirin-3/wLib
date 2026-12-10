@@ -11,17 +11,27 @@ network access, and checks:
    agree on LC use for games written by this tree, and, after the same mocked
    update check, on the other sources each game uses and its latest site.
    Games that differ only because of an own link turned off for the game or a
-   site turned off in Settings (`sources_off`) are listed, not failed;
+   site turned off in Settings (`sources_off`), or only by Steam, itch.io and
+   Anime-Sharing sources (which 1.1.0 keeps as plain store links), are listed,
+   not failed;
 2. database downgrade: the baseline opens a database used here, edits a game,
    and this tree keeps the edits when it opens the database again, with the
-   per-source state rows following the legacy columns. The baseline also
+   per-source state rows following the legacy columns and the live-read
+   times (`live_at`) of the VNDB and Steam rows kept. The baseline also
    starts on a queue with a DLsite download and a Ryuugames browser row next
    to an F95 download, keeps the F95 download and can remove the other two;
 3. schema diff: every baseline table, column and index exists here with the
    same type, on a new database and on one the baseline made. Objects only
    this tree has are listed;
 4. mixed-version folder sync: a baseline and a current device sync through one
-   folder three times with edits in between and end equal.
+   folder three times with edits in between and end equal;
+5. catalog: a snapshot built here with Steam apps, itch.io games, Anime-Sharing
+   threads, their groups, links and tag map rows and VNDB status gives the
+   baseline the same Discover cards and catalog values of the five older
+   sites as a snapshot without them, and this tree reads it;
+6. link sites: a game's Anime-Sharing and itch.io links go through the
+   baseline (backup and sync, there and back) and come back unchanged,
+   without a duplicate game.
 
 Usage: python scripts/compat_check.py [--baseline v1.1.0] [--only NAME ...]
 """
@@ -30,11 +40,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import logging
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -273,6 +285,31 @@ def _source_choice_reasons(
     return reasons
 
 
+# Sites that became sources after wLib 1.1.0. The baseline keeps their links
+# as plain store links, so a game may use more sources here, never others.
+_LATER_SOURCE_SITES = frozenset({"steam", "itch", "animesharing"})
+
+
+def _only_later_sites(used: object, old: object) -> bool:
+    """True when `used` is `old` plus sources of later sites, same latest site."""
+    if not isinstance(used, Mapping) or not isinstance(old, Mapping):
+        return False
+    here, there = cast(Mapping[str, object], used), cast(Mapping[str, object], old)
+    if here.get("latest_site") != there.get("latest_site"):
+        return False
+    new_sources, old_sources = here.get("sources"), there.get("sources")
+    if not isinstance(new_sources, list) or not isinstance(old_sources, list):
+        return False
+    kept = [
+        str(item)
+        for item in cast(list[object], new_sources)
+        if str(item).partition(":")[0] not in _LATER_SOURCE_SITES
+    ]
+    return kept != new_sources and kept == [
+        str(item) for item in cast(list[object], old_sources)
+    ]
+
+
 def _source_use_problems(
     current_use: Mapping[str, object],
     baseline_use: Mapping[str, object],
@@ -286,6 +323,11 @@ def _source_use_problems(
             continue
         if title in reasons:
             print(f"source use: {title} differs ({reasons[title]})")
+            continue
+        if _only_later_sites(used, old):
+            print(
+                f"source use: {title} differs only by sources wLib 1.1.0 does not use"
+            )
             continue
         if (
             title in untouched
@@ -372,8 +414,23 @@ def check_new_files_into_baseline(
     return problems
 
 
+def _live_reads(dump: object) -> dict[tuple[str, str], object]:
+    """`(title, site) -> live_at` of every state row a live read marked."""
+    found: dict[tuple[str, str], object] = {}
+    for game in _games(dump):
+        state = game.get("source_state")
+        if not isinstance(state, Mapping):
+            continue
+        for site, row in cast(Mapping[str, object], state).items():
+            if isinstance(row, Mapping) and row.get("live_at"):
+                found[(str(game.get("title")), str(site))] = row.get("live_at")
+    return found
+
+
 def check_database_downgrade(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     source = _current_library(scratch, current)
+    # VNDB and Steam rows of the mocked check carry `live_at` (live reads).
+    live_before = _live_reads(probe_json(current, source, "dump"))
     old = new_home(scratch, "downgrade")
     shutil.rmtree(old.data_dir)
     _ = shutil.copytree(source.data_dir, old.data_dir)
@@ -411,6 +468,14 @@ def check_database_downgrade(scratch: Path, baseline: Tree, current: Tree) -> li
                 f"downgrade: {column} is {edited.get(column)!r}, expected {value!r}"
             )
     problems += _queue_downgrade_problems(current, baseline, old)
+    if (current.path / "core" / "vndb.py").is_file():
+        if not live_before:
+            problems.append("downgrade: the mocked check wrote no live_at rows")
+        live_after = _live_reads(probe_json(current, old, "dump"))
+        if live_after != live_before:
+            problems.append(
+                f"downgrade: live_at rows changed: {live_before!r} -> {live_after!r}"
+            )
     if (current.path / "core" / "sources" / "state.py").is_file():
         state = edited.get("source_state")
         f95_row = state.get("f95") if isinstance(state, Mapping) else None
@@ -587,11 +652,291 @@ def check_mixed_sync(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     return problems
 
 
+LINK_SITES_TITLE = "Compat Anime-Sharing And Itch"
+ANIMESHARING_URL = "https://www.anime-sharing.com/threads/2144998/"
+
+
+def _link_sites_game(dump: object) -> Mapping[str, object] | None:
+    games = [g for g in _games(dump) if g.get("title") == LINK_SITES_TITLE]
+    if len(games) > 1:
+        raise CheckFailed(f"{len(games)} games are named {LINK_SITES_TITLE!r}")
+    return games[0] if games else None
+
+
+def check_link_sites_round_trip(
+    scratch: Path, baseline: Tree, current: Tree
+) -> list[str]:
+    """Anime-Sharing and itch.io links survive a trip through the baseline:
+    export here, import there (Anime-Sharing becomes an `other` link with the
+    same URL), export there, import here: Anime-Sharing again, no duplicate."""
+    if not (current.path / "core" / "steam_store.py").is_file():
+        return []
+    problems: list[str] = []
+    here = new_home(scratch, "link-sites")
+    _ = probe(current, here, "seed", "--link-sites-game")
+    original = _link_sites_game(probe_json(current, here, "dump"))
+    if original is None or _links(original) != [
+        ("animesharing", "2144998"),
+        ("itch", "studio/compat-game"),
+    ]:
+        return [f"link sites: the seeded links are {original and _links(original)}"]
+    backup = here.path / "link-sites-backup.json"
+    sync = here.path / "link-sites-sync.json"
+    _ = probe(current, here, "export", str(backup), str(sync))
+    for kind, path in (("backup", backup), ("sync", sync)):
+        there = new_home(scratch, f"link-sites-{kind}")
+        try:
+            _ = probe(baseline, there, "import", str(path), "--mode", kind)
+        except RuntimeError as exc:
+            problems.append(f"link sites: {kind} into {baseline.name}: {exc}")
+            continue
+        old_game = _link_sites_game(probe_json(baseline, there, "dump"))
+        if old_game is None:
+            problems.append(f"link sites: {kind} into {baseline.name}: no game")
+            continue
+        raw = old_game.get("links")
+        urls = {
+            (str(link.get("source")), str(link.get("url")))
+            for link in (raw if isinstance(raw, list) else [])
+            if isinstance(link, Mapping)
+        }
+        if ("other", ANIMESHARING_URL) not in urls:
+            problems.append(
+                f"link sites: {kind} into {baseline.name}: links are {sorted(urls)}"
+            )
+        back = there.path / "back-backup.json"
+        back_sync = there.path / "back-sync.json"
+        _ = probe(baseline, there, "export", str(back), str(back_sync))
+        for back_kind, back_path, home in (
+            ("backup", back, new_home(scratch, f"link-sites-back-{kind}")),
+            ("sync", back_sync, here),
+        ):
+            try:
+                _ = probe(current, home, "import", str(back_path), "--mode", back_kind)
+                game = _link_sites_game(probe_json(current, home, "dump"))
+            except (RuntimeError, CheckFailed) as exc:
+                problems.append(f"link sites: {kind} back as {back_kind}: {exc}")
+                continue
+            if game is None or _links(game) != _links(original):
+                problems.append(
+                    f"link sites: {kind} back as {back_kind}: links are "
+                    + f"{game and _links(game)}"
+                )
+    return problems
+
+
+CATALOG_BUILT_AT = "2026-12-10T00:00:00Z"
+_NEW_CATALOG_TABLES = ("steam_apps", "itch_games", "animesharing_threads")
+
+
+def _fixture_catalog(path: Path, *, new_sites: bool) -> None:
+    """A catalog built by this tree's builder from fixed rows of the five
+    sites; with `new_sites` also Steam apps, itch.io games, Anime-Sharing
+    threads, their groups and links, VNDB status and their tag map rows.
+    Without them it has the tables and columns of an older builder."""
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.links import rebuild_links
+    from catalog_server.store import CatalogStore
+    from catalog_server.tag_map import publish_tag_map
+    from catalog_server.store import StateStore
+    from core.catalog_format import META_BUILT_AT
+
+    work = path.with_name(path.name + ".work")
+    catalog = CatalogStore(str(work))
+    state = StateStore(str(path.with_name(path.name + ".state")))
+    now = CATALOG_BUILT_AT
+    catalog.upsert(
+        "f95_threads",
+        "thread_id",
+        [
+            {"thread_id": 1, "title": "Compat F95 Game", "url": "f", "ts": 1},
+            {"thread_id": 2, "title": "Compat F95 Steam Game", "url": "f", "ts": 2},
+        ],
+        now,
+    )
+    _ = catalog.upsert_f95_details(
+        1,
+        1,
+        now,
+        {
+            "status": "ok",
+            "external_ids": {
+                "dlsite": [{"id": "RJ01000001", "url": "d"}],
+                "itch": [{"id": "studio/compat", "url": "i"}],
+            },
+        },
+    )
+    _ = catalog.upsert_f95_details(
+        2,
+        2,
+        now,
+        {"status": "ok", "external_ids": {"steam": [{"id": "339800", "url": "s"}]}},
+    )
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [
+            {"product_id": code, "title": code, "url": "d", "site": "maniax"}
+            for code in ("RJ01000001", "RJ01000002")
+        ],
+        now,
+    )
+    catalog.upsert(
+        "vndb_vns",
+        "vn_id",
+        [
+            {"vn_id": "v1", "title": "Compat Novel", "url": "v"},
+            {"vn_id": "v2", "title": "Compat Cancelled Novel", "url": "v"},
+        ],
+        now,
+    )
+    catalog.upsert(
+        "vndb_releases",
+        "release_id",
+        [
+            {
+                "release_id": "r1",
+                "title": "r",
+                "vn_ids": ["v1"],
+                "dlsite_ids": ["RJ01000002"],
+                "steam_ids": ["1145360"],
+                "url": "r",
+            }
+        ],
+        now,
+    )
+    catalog.upsert(
+        "ryuu_posts",
+        "post_id",
+        [
+            {
+                "post_id": 10,
+                "title": "Compat Post",
+                "raw_title": "Compat Post",
+                "rj_codes": ["RJ01000002"],
+                "steam_ids": ["1145360"],
+                "url": "p",
+            }
+        ],
+        now,
+    )
+    if new_sites:
+        catalog.upsert(
+            "steam_apps",
+            "app_id",
+            [
+                {
+                    "app_id": app_id,
+                    "title": f"Steam {app_id}",
+                    "url": "s",
+                    "tag_ids": [12095],
+                }
+                for app_id in (339800, 1145360, 42)
+            ],
+            now,
+        )
+        catalog.upsert(
+            "itch_games",
+            "id",
+            [
+                {
+                    "id": "studio/compat",
+                    "title": "Itch",
+                    "url": "i",
+                    "tag_slugs": ["romance"],
+                },
+                {"id": "other/game", "title": "Itch 2", "url": "i", "tag_slugs": []},
+            ],
+            now,
+        )
+        catalog.upsert(
+            "animesharing_threads",
+            "thread_id",
+            [
+                {
+                    "thread_id": 100,
+                    "raw_title": "t",
+                    "title": "Thread",
+                    "dlsite_codes": ["RJ01000001"],
+                    "fanza_codes": [],
+                    "url": "a",
+                },
+                {
+                    "thread_id": 101,
+                    "raw_title": "t",
+                    "title": "Thread 2",
+                    "dlsite_codes": [],
+                    "fanza_codes": ["d_123456"],
+                    "url": "a",
+                },
+            ],
+            now,
+        )
+        _ = catalog.conn.execute("UPDATE vndb_vns SET devstatus = 2 WHERE vn_id = 'v2'")
+        catalog.conn.commit()
+    _ = rebuild_links(catalog)
+    _ = rebuild_groups(catalog)
+    logging.getLogger("catalog_server").setLevel(logging.ERROR)
+    _ = publish_tag_map(catalog, state)
+    if not new_sites:
+        with catalog.conn:
+            for table in _NEW_CATALOG_TABLES:
+                _ = catalog.conn.execute(f"DROP TABLE {table}")
+            _ = catalog.conn.execute("ALTER TABLE vndb_vns DROP COLUMN devstatus")
+            _ = catalog.conn.execute(
+                "DELETE FROM tag_map WHERE site IN ('steam', 'itch')"
+            )
+    catalog.set_meta(META_BUILT_AT, CATALOG_BUILT_AT)
+    _ = catalog.conn.execute("VACUUM INTO ?", (str(path),))
+    catalog.close()
+    state.close()
+
+
+def _catalog_view(tree: Tree, scratch: Path, catalog: Path, name: str) -> object:
+    home = new_home(scratch, name)
+    _ = shutil.copyfile(catalog, home.data_dir / "catalog.db")
+    return probe_json(tree, home, "catalog-view")
+
+
+def check_catalog(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    """The baseline shows the same Discover cards and catalog values whether
+    a snapshot holds the Steam, itch.io and Anime-Sharing data or not."""
+    old = scratch / "catalog-old.sqlite"
+    new = scratch / "catalog-new.sqlite"
+    _fixture_catalog(old, new_sites=False)
+    _fixture_catalog(new, new_sites=True)
+    problems: list[str] = []
+    try:
+        before = _catalog_view(baseline, scratch, old, "catalog-old")
+        after = _catalog_view(baseline, scratch, new, "catalog-new")
+    except RuntimeError as exc:
+        return [f"catalog: {baseline.name} could not read the snapshot: {exc}"]
+    if not isinstance(before, Mapping) or not isinstance(after, Mapping):
+        return ["catalog: the probe gave no catalog view"]
+    for part in ("cards", "entry_ids", "tags", "values"):
+        if not _same(before.get(part), after.get(part)):
+            problems.append(
+                f"catalog: {baseline.name} {part} changed with the new sites: "
+                + f"{json.dumps(before.get(part), ensure_ascii=False)[:600]} -> "
+                + f"{json.dumps(after.get(part), ensure_ascii=False)[:600]}"
+            )
+    try:
+        _ = _catalog_view(current, scratch, new, "catalog-current")
+    except RuntimeError as exc:
+        problems.append(f"catalog: this tree could not read the new snapshot: {exc}")
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
     "schema": check_schema,
     "mixed-sync": check_mixed_sync,
+    "catalog": check_catalog,
+    "link-sites": check_link_sites_round_trip,
 }
 
 

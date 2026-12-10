@@ -4,8 +4,9 @@
 from __future__ import annotations
 
 import re
+from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
-from typing import cast, final
+from typing import cast, final, override
 
 from core import database, extension_bridge, game_lookup, lewdcorner, lewdcorner_updates
 from core.api_mixins.types import GameRecord
@@ -13,12 +14,15 @@ from core.f95zone import extract_thread_id
 from core.sources.base import (
     CheckError,
     CheckOptions,
+    CheckProgress,
     CheckRunResult,
     CheckSink,
     F95Pages,
     F95Scraper,
+    GameSourcesReader,
     LcCheckResultLike,
     SourceRef,
+    SourceValues,
 )
 from core.sources.f95_checks import (
     build_scraper_error,
@@ -624,3 +628,287 @@ def _version_time(modified_gmt: str) -> str:
 def _catalog_version(page_url: str) -> object:
     resolved = game_lookup.resolve_page(page_url)
     return resolved["catalog_entry"].get("version")
+
+
+# A full check reads a live source again only after this many hours, so a
+# daily automatic check reads it each day and hourly checks do not
+# (vndb-steam-providers, design D3).
+LIVE_READ_HOURS = 20
+_LIVE_SOURCE_KEY = "live_source"
+
+
+def _hours_since(moment: str, now: str) -> float | None:
+    from datetime import datetime
+
+    try:
+        then = datetime.fromisoformat(moment.replace("Z", "+00:00"))
+        current = datetime.fromisoformat(now.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if then.tzinfo is None or current.tzinfo is None:
+        return None
+    return (current - then).total_seconds() / 3600
+
+
+class LiveValuesChecker(ABC):
+    """Shared runner of the providers that read values live (VNDB, Steam).
+
+    Selects the games that use a source of `site` (own or from a catalog
+    group), reads each source at most once per `LIVE_READ_HOURS` in a full
+    check (a single-game check reads when `single_reads`), and stores what it
+    read through the sink. Adds no rows to the Updates list and never fails a
+    check: a problem is logged and the game keeps its stored values.
+    """
+
+    site: str = ""
+    check_order: int = 0
+    single_reads: bool = False
+    # No Updates rows and no progress: the games only these checkers select
+    # do not count in the check's total.
+    adds_results: bool = False
+
+    def __init__(self, sources: GameSourcesReader | None = None) -> None:
+        self._sources: GameSourcesReader | None = sources
+
+    def select(
+        self,
+        games: Sequence[Mapping[str, object]],
+        *,
+        lc_enabled: bool = False,
+        catalog_enabled: bool = True,
+        refresh_info: bool = False,
+    ) -> list[dict[str, object]]:
+        from core.sources.identity import sources_in_use
+
+        _ = (lc_enabled, catalog_enabled)
+        if refresh_info:
+            return []
+        candidates = [game for game in games if isinstance(game.get("id"), int)]
+        if not candidates:
+            return []
+        try:
+            sources: Mapping[int, Sequence[SourceRef]] = (
+                self._sources(candidates)
+                if self._sources is not None
+                else {int(str(game["id"])): sources_in_use(game) for game in candidates}
+            )
+        except Exception:
+            return []
+        selected: list[dict[str, object]] = []
+        for game in candidates:
+            ref = next(
+                (
+                    ref
+                    for ref in sources.get(int(str(game["id"])), [])
+                    if ref.site == self.site
+                ),
+                None,
+            )
+            if ref is not None:
+                selected.append({**game, _LIVE_SOURCE_KEY: ref})
+        return selected
+
+    def run(
+        self,
+        selected: Sequence[Mapping[str, object]],
+        sink: CheckSink,
+        options: CheckOptions,
+    ) -> CheckRunResult:
+        progress = sink.progress
+        if not selected or progress.is_cancelled():
+            return CheckRunResult()
+        if options.single and not self.single_reads:
+            return CheckRunResult()
+        try:
+            wanted = self._due(selected, single=options.single)
+            if not wanted:
+                return CheckRunResult()
+            read = self.read([ref.external_id for _, ref in wanted], progress)
+            read_at = database.utc_now_iso()
+            game_results: dict[int, object] = {}
+            for game_id, ref in wanted:
+                try:
+                    if self.store(game_id, ref, read, sink, options, read_at):
+                        game_results[game_id] = ref.external_id
+                except Exception as exc:
+                    print(
+                        f"[wLib] {self.site} read of game {game_id} not stored: {exc}"
+                    )
+            return CheckRunResult(game_results=game_results)
+        except Exception as exc:
+            print(f"[wLib] {self.site} live read failed: {exc}")
+            return CheckRunResult()
+
+    def _due(
+        self, selected: Sequence[Mapping[str, object]], *, single: bool
+    ) -> list[tuple[int, SourceRef]]:
+        pairs: list[tuple[int, SourceRef]] = []
+        for game in selected:
+            ref = game.get(_LIVE_SOURCE_KEY)
+            if isinstance(ref, SourceRef):
+                pairs.append((int(str(game["id"])), ref))
+        if single or not pairs:
+            return pairs
+        now = database.utc_now_iso()
+        states = database.get_game_source_states([game_id for game_id, _ in pairs])
+        due: list[tuple[int, SourceRef]] = []
+        for game_id, ref in pairs:
+            row = states.get(game_id, {}).get(ref.site)
+            live_at = (
+                str(row.get("live_at") or "")
+                if row is not None and row.get("external_id") == ref.external_id
+                else ""
+            )
+            hours = _hours_since(live_at, now) if live_at else None
+            if hours is None or hours >= LIVE_READ_HOURS or hours < 0:
+                due.append((game_id, ref))
+        return due
+
+    @abstractmethod
+    def read(self, external_ids: list[str], progress: CheckProgress) -> object:
+        """Read every ID from the site; never raises for a site problem."""
+
+    @abstractmethod
+    def store(
+        self,
+        game_id: int,
+        ref: SourceRef,
+        read: object,
+        sink: CheckSink,
+        options: CheckOptions,
+        read_at: str,
+    ) -> bool:
+        """Store one source's read; True when the site answered for it."""
+
+    def mark_read(self, game_id: int, ref: SourceRef, read_at: str) -> None:
+        """Keep the read time (device-local `game_source_state.live_at`)."""
+        database.upsert_game_source_state(
+            game_id, ref.site, ref.external_id, ref.origin, live_at=read_at
+        )
+
+
+def _named_tags(site: str, tag_ids: Sequence[str]) -> list[str] | None:
+    """Tag IDs named with the installed catalog's map of `site`; None without one."""
+    site_map = game_lookup.catalog_tag_names().sites.get(site)
+    if site_map is None:
+        return None
+    return game_lookup.mapped_source_tags(site_map, list(tag_ids), [])
+
+
+@final
+class VndbChecker(LiveValuesChecker):
+    """Live VNDB values and development status (design D3, D4).
+
+    A single-game check always reads the game's VNDB source. When VNDB cannot
+    be reached and the catalog is on, the status comes from the catalog.
+    """
+
+    site: str = "vndb"
+    check_order: int = 3
+    single_reads: bool = True
+
+    def __init__(self, sources: GameSourcesReader | None = None) -> None:
+        super().__init__(sources)
+        self._catalog_statuses: dict[str, int] | None = None
+
+    @override
+    def read(self, external_ids: list[str], progress: CheckProgress) -> object:
+        from core import vndb
+
+        try:
+            return vndb.read_vns(external_ids, cancelled=progress.is_cancelled)
+        except Exception:
+            return vndb.VnReads(failed=set(external_ids))
+
+    @override
+    def store(
+        self,
+        game_id: int,
+        ref: SourceRef,
+        read: object,
+        sink: CheckSink,
+        options: CheckOptions,
+        read_at: str,
+    ) -> bool:
+        from core import vndb
+
+        if not isinstance(read, vndb.VnReads):
+            return False
+        vn_id = ref.external_id.lower()
+        found = read.found.get(vn_id)
+        if found is not None:
+            values: SourceValues = {**found.values}
+            tags = _named_tags(self.site, found.tag_ids)
+            if tags is not None:
+                values["tags"] = tags
+            sink.record_values(game_id, self.site, ref.external_id, values)
+            if found.dev_status is not None:
+                sink.record_status(
+                    game_id, self.site, ref.external_id, found.dev_status, at=read_at
+                )
+            self.mark_read(game_id, ref, read_at)
+            return True
+        if vn_id in read.failed:
+            if options.catalog_enabled:
+                if self._catalog_statuses is None:
+                    # One catalog read for every source VNDB did not answer.
+                    self._catalog_statuses = game_lookup.vndb_dev_statuses(
+                        sorted(read.failed)
+                    )
+                status = vndb.dev_status(self._catalog_statuses.get(vn_id))
+                if status is not None:
+                    sink.record_status(
+                        game_id, self.site, ref.external_id, status, at=read_at
+                    )
+            return False
+        # Missing from VNDB's answer (deleted): the stored values stay.
+        self.mark_read(game_id, ref, read_at)
+        return True
+
+
+@final
+class SteamChecker(LiveValuesChecker):
+    """Live Steam store values (design D5).
+
+    Steam is not a status source, so a single-game check does not read it.
+    """
+
+    site: str = "steam"
+    check_order: int = 4
+
+    @override
+    def read(self, external_ids: list[str], progress: CheckProgress) -> object:
+        from core import steam_store
+
+        try:
+            return steam_store.read_apps(external_ids, cancelled=progress.is_cancelled)
+        except Exception:
+            return steam_store.AppReads(failed=set(external_ids))
+
+    @override
+    def store(
+        self,
+        game_id: int,
+        ref: SourceRef,
+        read: object,
+        sink: CheckSink,
+        options: CheckOptions,
+        read_at: str,
+    ) -> bool:
+        from core import steam_store
+
+        _ = options
+        if not isinstance(read, steam_store.AppReads):
+            return False
+        if ref.external_id in read.failed:
+            return False
+        found = read.found.get(ref.external_id)
+        if found is not None:
+            values: SourceValues = {**found.values}
+            tags = _named_tags(self.site, found.tag_ids)
+            if tags is not None:
+                values["tags"] = tags
+            sink.record_values(game_id, self.site, ref.external_id, values)
+        # A delisted or unknown app keeps its stored values until it is read again.
+        self.mark_read(game_id, ref, read_at)
+        return found is not None

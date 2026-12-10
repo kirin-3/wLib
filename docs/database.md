@@ -153,7 +153,7 @@ For F95 and LC the legacy `games` columns (`f95_latest_version`, `f95_latest_at`
 | Column | Type | Description |
 |--------|------|-------------|
 | `game_id` | `INTEGER NOT NULL` | References `games.id` with `ON DELETE CASCADE`. |
-| `source` | `TEXT NOT NULL` | Provider id (`f95`, `lc`, `dlsite`, `vndb`, `ryuugames`). Primary key is `(game_id, source)`. |
+| `source` | `TEXT NOT NULL` | Provider id (`f95`, `lc`, `dlsite`, `vndb`, `ryuugames`, `steam`, `itch`, `animesharing`). Primary key is `(game_id, source)`. |
 | `external_id` | `TEXT NOT NULL` | Stable site identity for this source. |
 | `origin` | `TEXT NOT NULL` | `'own'` (from the game's own thread URL or store link) or `'group'` (added via catalog `game_groups`). |
 | `field_values` | `TEXT NOT NULL DEFAULT '{}'` | JSON object of resolved-candidate field values (`SourceValues`) from this source. |
@@ -162,6 +162,7 @@ For F95 and LC the legacy `games` columns (`f95_latest_version`, `f95_latest_at`
 | `latest_at` | `TEXT NOT NULL DEFAULT ''` | ISO timestamp of `latest_version`, or empty when unknown. |
 | `dev_status` | `TEXT NOT NULL DEFAULT ''` | Added after wLib 1.1.0. `''`, `completed`, `onhold` or `abandoned`. F95: from `thread_completed`, `thread_abandoned`, `thread_onhold` (in that order). LC-only game: from the same thread flags (LC decides them). LC thread of a game on both sites: `completed` when `lc_thread_completed` is 1, else the row keeps its own On Hold or Abandoned status (phase 1 records none: LC reads of such a game write only the legacy columns, which have no LC On Hold or Abandoned flag). |
 | `status_at` | `TEXT NOT NULL DEFAULT ''` | Added after wLib 1.1.0. ISO time of `dev_status` (`thread_states_at`, or `lc_thread_completed_at` for LC Completed). |
+| `live_at` | `TEXT NOT NULL DEFAULT ''` | Added after wLib 1.1.0. ISO time of the last live VNDB or Steam read of `external_id` (`LiveValuesChecker.mark_read()`). A full update check reads the source again only 20 hours later; a row for another `external_id` counts as never read. VNDB rows also get `dev_status` from VNDB (`completed`, `''` in development, `abandoned` cancelled) with its `status_at`. |
 
 `idx_game_source_state_source(source, external_id)` indexes lookups by source identity.
 
@@ -371,7 +372,7 @@ from exports and sync; applying backups or sync preserves existing covers.
 `gamemode_enabled` and `mangohud_enabled` are general boolean settings, both defaulting to `false`. The gamescope settings are general settings (exported and synced) with `INSERT OR IGNORE` defaults: `gamescope_enabled` (`false`), `gamescope_window_mode` (`fullscreen|borderless|windowed`, default `fullscreen`), `gamescope_output_resolution` and `gamescope_game_resolution` (`WxH` or empty for Auto), `gamescope_scaler` (`auto|integer|fit|fill|stretch`, default `auto`), `gamescope_filter` (`linear|nearest|fsr|nis|pixel`, default `linear`), `gamescope_fps_limit` (1–1000 or empty for Off) and `gamescope_args` (empty). `save_settings` refuses an invalid value with `{"success": false, "field": <key>, "error": ...}` and saves nothing; backup import turns an invalid value into the default. `html_builtin_player` ("Play HTML games in the built-in player") is a general boolean setting that is exported and synced; an absent row reads as `true`. `web_player_devtools` ("Web player DevTools (F12)") works the same way: general, boolean, exported and synced, and an absent row reads as `true`. `html_player_notice_shown` is a device-local flag (not exported or synced) set after the one-time built-in player note.
 
 
-`source_tags_enabled` ("Add tags from LC, DLsite and VNDB") is a general boolean setting (exported and synced). It has no stored default: a missing value means on, and only `"false"` (or `"0"`) turns it off. `source_tags_merged_once` is device-local (not exported or synced): `"1"` after the first resolve pass that merged the LC, DLsite and VNDB tags of every game.
+`source_tags_enabled` ("Add tags from LC, DLsite, VNDB, Steam and itch.io") is a general boolean setting (exported and synced). It has no stored default: a missing value means on, and only `"false"` (or `"0"`) turns it off. `source_tags_merged_once` is device-local (not exported or synced): `"1"` after the first resolve pass that merged the LC, DLsite and VNDB tags of every game.
 
 ### F95 thread details
 

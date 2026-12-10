@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Command line: `python -m catalog_server serve|run|status|check-f95-login|check-lc-login`."""
+"""Command line: `python -m catalog_server serve|run|status|check-f95-login|check-lc-login|check-steam-key`."""
 
 import argparse
 import json
@@ -15,6 +15,7 @@ from core.catalog_format import SOURCES
 from .browser import BrowserTransport, f95_login_cookies, lc_login_cookies
 from .config import (
     BROWSER_SITES_ENV,
+    USER_AGENT,
     browser_sites_from_env,
     data_dir,
     discord_webhook_from_env,
@@ -22,6 +23,7 @@ from .config import (
     lc_cookie_from_env,
     r2_config_from_env,
     site_proxies_from_env,
+    steam_key_from_env,
 )
 from .daemon import DAEMON_KEY, RETRY_KEY, SLOT_KEY, Daemon, Watchdog, iso, slot_after
 from .locks import (
@@ -36,6 +38,7 @@ from .notify import build_report, send_report
 from .publish import R2Storage, Storage
 from .runner import RunResult, run
 from .sources import STEPS, get_sources
+from .sources.steam import app_list_url, parse_app_list
 from .store import LANE_BACKGROUND, SOURCE_TABLES, open_stores
 
 log = logging.getLogger("catalog_server")
@@ -139,6 +142,10 @@ def build_parser() -> argparse.ArgumentParser:
         "check-lc-login",
         help="open LewdCorner in the browser with the login cookie and report the account",
     )
+    _ = commands.add_parser(
+        "check-steam-key",
+        help="send one Steam app list request with the Steam Web API key",
+    )
     return parser
 
 
@@ -230,6 +237,8 @@ class NetworkSettings:
         if self.lc_cookie is not None and "lc" not in self.browser_sites:
             # Only the browser keeps the cookie to lewdcorner.com.
             raise ValueError(f"the LC login cookie needs lc in {BROWSER_SITES_ENV}")
+        # Never logged or shown: only `GetAppList` requests carry it.
+        self.steam_key: str | None = steam_key_from_env()
 
     def cookies(self) -> list[dict[str, object]]:
         """Each login cookie is scoped to its own site's domain."""
@@ -332,6 +341,36 @@ def _check_lc_login(
     )
 
 
+def _check_steam_key(settings: NetworkSettings, transport: Transport) -> int:
+    """One `GetAppList` request of one app, outside the Pacer. Prints only
+    whether the key works or the HTTP status, never the key or the URL."""
+    if settings.steam_key is None:
+        log.error(
+            "no Steam key: set WLIB_CATALOG_STEAM_KEY in /etc/wlib-catalog/steam.env"
+        )
+        return 2
+    url = app_list_url(settings.steam_key, limit=1)
+    try:
+        response = transport(
+            Request(
+                "GET", url, {"User-Agent": USER_AGENT, "Accept": "application/json"}
+            )
+        )
+    except ConnectionError as exc:
+        log.error("could not reach Steam: %s", exc)
+        return 1
+    if response.status != 200:
+        log.error("Steam answered HTTP %s", response.status)
+        return 1
+    try:
+        _ = parse_app_list(response.json())
+    except ValueError:
+        log.error("Steam sent an answer that is not an app list")
+        return 1
+    print("Steam key works")
+    return 0
+
+
 def _discord_report(
     webhook: str, skipped: Mapping[str, str], transport: Transport
 ) -> Callable[[RunResult], None]:
@@ -369,6 +408,8 @@ def main(
         return _check_f95_login(folder, settings, browser)
     if args.command == "check-lc-login":
         return _check_lc_login(folder, settings, browser)
+    if args.command == "check-steam-key":
+        return _check_steam_key(settings, transport)
 
     storage: Storage | None = None
     if not args.no_publish:
@@ -445,7 +486,7 @@ def main(
                 catalog,
                 state,
                 pacer,
-                get_sources(),
+                get_sources(steam_key=settings.steam_key),
                 steps,
                 storage=storage,
                 work_dir=folder,
@@ -499,7 +540,7 @@ def _serve(
             catalog,
             state,
             pacer,
-            get_sources(),
+            get_sources(steam_key=settings.steam_key),
             steps,
             storage=storage,
             work_dir=folder,

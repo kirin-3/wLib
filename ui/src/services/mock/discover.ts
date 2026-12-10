@@ -17,9 +17,10 @@ import type {
 } from "../api";
 import { readMockGames } from "./games.ts";
 
-const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames"];
+const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
   f95: "F95Zone", lc: "LewdCorner", dlsite: "DLsite", vndb: "VNDB", ryuugames: "Ryuugames",
+  steam: "Steam", itch: "itch.io", animesharing: "Anime-Sharing",
 };
 const TAGS = [
   "big tits", "sandbox", "male protagonist", "romance", "fantasy", "corruption", "harem", "3dcg",
@@ -66,6 +67,9 @@ const buildCatalog = (): MockEntry[] => {
       dlsite_id: sites.includes("dlsite") ? `RJ0${String(1200000 + i)}` : "",
       vndb_id: sites.includes("vndb") ? `v${7000 + i}` : "",
       ryuu_id: sites.includes("ryuugames") ? 300 + i : null,
+      steam_id: sites.includes("steam") ? 2_000_000 + i : null,
+      itch_id: sites.includes("itch") ? `studio-${i}/game-${i}` : "",
+      animesharing_id: sites.includes("animesharing") ? 2_100_000 + i : null,
       status: thread ? STATUSES[i % STATUSES.length]! : "",
       engine: thread ? ENGINES[i % ENGINES.length]! : "",
       rating,
@@ -135,6 +139,8 @@ const SORTS: Record<string, (a: DiscoverCard, b: DiscoverCard) => number> = {
 const links = (entry: MockEntry): StoreLink[] => [
   ...(entry.dlsite_id ? [{ source: "dlsite", id: entry.dlsite_id, url: `https://www.dlsite.com/maniax/work/=/product_id/${entry.dlsite_id}.html` }] : []),
   ...(entry.vndb_id ? [{ source: "vndb", id: entry.vndb_id, url: `https://vndb.org/${entry.vndb_id}` }] : []),
+  ...(entry.steam_id !== null ? [{ source: "steam", id: String(entry.steam_id), url: `https://store.steampowered.com/app/${entry.steam_id}/` }] : []),
+  ...(entry.animesharing_id !== null ? [{ source: "animesharing", id: String(entry.animesharing_id), url: `https://www.anime-sharing.com/threads/${entry.animesharing_id}/` }] : []),
 ] as StoreLink[];
 
 export class MockDiscover {
@@ -221,7 +227,10 @@ export class MockDiscover {
               : site === "lc" ? `https://lewdcorner.com/threads/${entry.lc_id}/`
                 : site === "dlsite" ? `https://www.dlsite.com/maniax/work/=/product_id/${entry.dlsite_id}.html`
                   : site === "vndb" ? `https://vndb.org/${entry.vndb_id}`
-                    : `https://www.ryuugames.com/?p=${entry.ryuu_id}`,
+                    : site === "steam" ? `https://store.steampowered.com/app/${entry.steam_id}/`
+                      : site === "itch" ? `https://${entry.itch_id.split("/")[0]}.itch.io/${entry.itch_id.split("/")[1]}`
+                        : site === "animesharing" ? `https://www.anime-sharing.com/threads/${entry.animesharing_id}/`
+                          : `https://www.ryuugames.com/?p=${entry.ryuu_id}`,
             ...(site === "lc" ? { tier: entry.lc_tier } : {}),
           })),
           ...(thread ? { overview: CATALOG.indexOf(entry) % 3 === 2 ? LONG_OVERVIEW : "A preview overview from the thread's first post.\nIt can span lines.", languages: ["English"] } : {}),

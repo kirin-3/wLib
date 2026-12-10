@@ -262,6 +262,19 @@ changes. Widgets appear only on work/VN/post pages, offer Open or Add/Wishlist,
 show wishlisted and outdated-app states, and offer Retry when wLib is offline.
 Page data is sent only to the local app; page scripts fetch no other pages.
 
+Extension `1.3.0` adds Steam (`https://store.steampowered.com/*`) as one more
+optional site with its own switch in `options.html`; the update adds no
+required permission and no prompt, and the minimum wLib version stays (wLib
+1.1.0 already handles Steam links). The `wlib-steam` script (`sites/steam.js`)
+runs only on app pages (`/app/<id>`), not on the age check, search, bundle,
+package or other store pages, and not while an in-page age gate hides the app
+name. It sends the page's Steam link with the title (`#appHubAppName`), the
+developers (`#developers_list a`) and the cover (`og:image`). The app fills the
+Add dialog from the catalog's `steam_apps` row when there is one
+(`resolve_page()`), else from these page values; older apps use the page
+values. Adult-only Steam pages need a signed-in Steam account with mature
+content on; the widget works the same there.
+
 ### Download resolution bridge messages
 
 Extensions supporting the user-driven F95 hand-off send

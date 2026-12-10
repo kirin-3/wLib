@@ -1,0 +1,174 @@
+{
+    "response": {
+        "store_items": [
+            {
+                "item_type": 0,
+                "id": 365670,
+                "success": 1,
+                "visible": true,
+                "name": "Blender",
+                "store_url_path": "app/365670/Blender",
+                "store_url_slug": "Blender",
+                "appid": 365670,
+                "type": 6,
+                "is_free": true,
+                "tagids": [
+                    872,
+                    8013,
+                    84,
+                    113,
+                    13906,
+                    4191,
+                    784,
+                    4026,
+                    3978,
+                    87,
+                    3968,
+                    4182,
+                    3810,
+                    3871,
+                    1669,
+                    1643,
+                    9130,
+                    1742,
+                    12095,
+                    19
+                ],
+                "categories": {},
+                "reviews": {
+                    "summary_filtered": {
+                        "review_count": 94751,
+                        "percent_positive": 95,
+                        "review_score": 9,
+                        "review_score_label": "Overwhelmingly Positive"
+                    },
+                    "summary_language_specific": {
+                        "review_count": 43719,
+                        "percent_positive": 96,
+                        "review_score": 9,
+                        "review_score_label": "Overwhelmingly Positive"
+                    },
+                    "counts_all_purchases": true
+                },
+                "basic_info": {
+                    "short_description": "Blender is the free and open source 3D creation suite. Free to use for everyone, for any purpose.",
+                    "publishers": [
+                        {
+                            "name": "Blender Foundation"
+                        }
+                    ],
+                    "developers": [
+                        {
+                            "name": "Blender Foundation"
+                        }
+                    ]
+                },
+                "tags": [
+                    {
+                        "tagid": 872,
+                        "weight": 1494
+                    },
+                    {
+                        "tagid": 8013,
+                        "weight": 1109
+                    },
+                    {
+                        "tagid": 84,
+                        "weight": 997
+                    },
+                    {
+                        "tagid": 113,
+                        "weight": 873
+                    },
+                    {
+                        "tagid": 13906,
+                        "weight": 808
+                    },
+                    {
+                        "tagid": 4191,
+                        "weight": 784
+                    },
+                    {
+                        "tagid": 784,
+                        "weight": 760
+                    },
+                    {
+                        "tagid": 4026,
+                        "weight": 557
+                    },
+                    {
+                        "tagid": 3978,
+                        "weight": 359
+                    },
+                    {
+                        "tagid": 87,
+                        "weight": 325
+                    },
+                    {
+                        "tagid": 3968,
+                        "weight": 307
+                    },
+                    {
+                        "tagid": 4182,
+                        "weight": 276
+                    },
+                    {
+                        "tagid": 3810,
+                        "weight": 240
+                    },
+                    {
+                        "tagid": 3871,
+                        "weight": 235
+                    },
+                    {
+                        "tagid": 1669,
+                        "weight": 221
+                    },
+                    {
+                        "tagid": 1643,
+                        "weight": 197
+                    },
+                    {
+                        "tagid": 9130,
+                        "weight": 180
+                    },
+                    {
+                        "tagid": 1742,
+                        "weight": 123
+                    },
+                    {
+                        "tagid": 12095,
+                        "weight": 79
+                    },
+                    {
+                        "tagid": 19,
+                        "weight": 63
+                    }
+                ],
+                "assets": {
+                    "asset_url_format": "steam/apps/365670/${FILENAME}?t=1794327213",
+                    "main_capsule": "fe57925c71071285517ddb8ec8dc26702917b501/capsule_616x353.jpg",
+                    "main_capsule_2x": "fe57925c71071285517ddb8ec8dc26702917b501/capsule_616x353_2x.jpg",
+                    "small_capsule": "capsule_231x87.jpg",
+                    "header": "fbedd6412dcde3dc204536a601d7145576808888/header.jpg",
+                    "header_2x": "fbedd6412dcde3dc204536a601d7145576808888/header_2x.jpg",
+                    "page_background": "page_bg_generated_v6b.jpg",
+                    "hero_capsule": "0c1b6f119c36f4cd98045910bea5e1585a8f9a49/hero_capsule.jpg",
+                    "hero_capsule_2x": "0c1b6f119c36f4cd98045910bea5e1585a8f9a49/hero_capsule_2x.jpg",
+                    "library_capsule": "e1aa69f72c34256032b974c9bcd8ce0536dbb5d9/library_capsule.jpg",
+                    "library_capsule_2x": "e1aa69f72c34256032b974c9bcd8ce0536dbb5d9/library_capsule_2x.jpg",
+                    "library_hero": "a1985153ce72bb4c13ca9cfc14204c92297a900c/library_hero.jpg",
+                    "library_hero_2x": "a1985153ce72bb4c13ca9cfc14204c92297a900c/library_hero_2x.jpg",
+                    "community_icon": "48733cd333eea6e40711a1b9c6dde32ffe363ced",
+                    "page_background_path": "app/365670?t=1794327213",
+                    "raw_page_background": "page_bg_raw.jpg",
+                    "last_modified": 1794327213
+                },
+                "release": {
+                    "steam_release_date": 1429885020,
+                    "original_release_date": 757497600
+                }
+            }
+        ]
+    }
+}

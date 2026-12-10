@@ -3,7 +3,9 @@
 
 The fixture library is the v1.1.0 backup of `fixtures/`, with additional
 games seeded by the probe. The check uses
-mocked F95, LewdCorner and Ryuugames answers, so it sends no request. The
+mocked F95, LewdCorner, Ryuugames and VNDB answers, so it sends no request.
+The games of `probe.VNDB_STATUS_GAMES` may differ only by the flags VNDB's
+status gives them (listed, not failed). The
 legacy version and status columns and the result list after the check must
 equal `expected/update-check.json`, which was recorded on `master` before the
 update-check sink (decouple-source-core group 4). Each game's legacy columns
@@ -105,6 +107,13 @@ def test_full_check_writes_legacy_columns_as_before(
     expected = json.loads(EXPECTED.read_text(encoding="utf-8"))
     assert actual["results"] == expected["results"]
     for title, columns in expected["games"].items():
+        vndb_flags = probe.VNDB_STATUS_GAMES.get(title)
+        if vndb_flags is not None and actual["games"][title] != columns:
+            # VNDB decides the flags of a game that uses no thread; wLib 1.1.0
+            # left them unset. Listed, not failed; any other change fails.
+            assert actual["games"][title] == {**columns, **vndb_flags}, title
+            print(f"VNDB status decided the flags of {title}: {vndb_flags}")
+            continue
         assert actual["games"][title] == columns, title
 
 

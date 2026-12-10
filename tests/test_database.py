@@ -3095,6 +3095,7 @@ def test_source_state_and_columns_migrate_old_database_preserving_rows(
             "latest_at",
             "dev_status",
             "status_at",
+            "live_at",
         ]
         game_cols = {row[1] for row in conn.execute("PRAGMA table_info(games)")}
         assert {"primary_source", "ignored_sources"}.issubset(game_cols)

@@ -2,15 +2,18 @@
 """Source adapters. Each one writes pages to the catalog as it goes and keeps
 its cursor in state.sqlite, so an interrupted run resumes where it stopped."""
 
+from .animesharing import AnimeSharingSource
 from .base import BackfillSource, Source, SourceContext, Yield
 from .dlsite import DlsiteSource
 from .dlsite_details import DlsiteDetailsSource
 from .f95 import F95Source
 from .f95_threads import F95ThreadsSource
+from .itch import ItchSource
 from .lc import LcSource
 from .lc_plus import LcPlusSource
 from .lc_threads import LcThreadsSource
 from .ryuugames import RyuugamesSource
+from .steam import SteamSource
 from .vndb import VndbSource
 
 __all__ = [
@@ -37,10 +40,14 @@ STEPS: tuple[str, ...] = (
     "dlsite_details",
     "ryuugames",
     "vndb",
+    "steam",
+    "itch",
+    "animesharing",
 )
 
 
-def get_sources() -> dict[str, Source]:
+def get_sources(*, steam_key: str | None = None) -> dict[str, Source]:
+    """Every source; `steam_key` is the server's Steam Web API key, if any."""
     sources: list[Source] = [
         F95Source(),
         F95ThreadsSource(),
@@ -51,5 +58,8 @@ def get_sources() -> dict[str, Source]:
         DlsiteDetailsSource(),
         RyuugamesSource(),
         VndbSource(),
+        SteamSource(steam_key),
+        ItchSource(),
+        AnimeSharingSource(),
     ]
     return {source.name: source for source in sources}

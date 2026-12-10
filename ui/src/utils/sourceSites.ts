@@ -13,8 +13,11 @@ const SITE_HELP: Record<string, string> = {
   f95: "Game threads, versions, On Hold and Abandoned, ratings and tags.",
   lc: "LewdCorner threads, versions and downloads.",
   dlsite: "Titles, circles, covers and tags of DLsite works.",
-  vndb: "Titles, covers and tags of visual novels.",
+  vndb: "Titles, covers, tags and Completed or Cancelled status of visual novels.",
   ryuugames: "Versions of games without an F95 or LC thread.",
+  steam: "Titles, covers, descriptions and ratings of Steam games.",
+  itch: "Titles, covers and tags of itch.io games.",
+  animesharing: "Anime-Sharing release threads of Japanese adult games, opened in your browser.",
 };
 
 /** One switch per provider, in provider order. */

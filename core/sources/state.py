@@ -24,7 +24,8 @@ from collections.abc import Collection, Mapping
 from typing import cast
 
 from core import lewdcorner
-from core.sources.base import BUILTIN_PROVIDER_IDS, THREAD_COLUMNS, DevStatus
+from core.source_choices import normalize_ignored_sources, sites_off
+from core.sources.base import LATEST_SITE_IDS, THREAD_COLUMNS, DevStatus
 from core.sources.identity import sources_in_use, uses_source
 from core.sources.state_storage import get_game_source_states, upsert_game_source_state
 from core.sources.legacy_state import (
@@ -76,6 +77,30 @@ def _pick_ryuugames(
     return (version, "ryuugames") if version.strip() else None
 
 
+def _vndb_status_row(
+    game: Mapping[str, object], rows: Mapping[str, StateRow]
+) -> StateRow | None:
+    """The state row of the VNDB source the game uses, or None.
+
+    Its own VNDB link when it uses one; else the row of a catalog-group VNDB
+    source (rows of sources the game no longer uses are pruned with the
+    catalog on). Never with VNDB turned off in Settings or the source turned
+    off for the game.
+    """
+    row = rows.get("vndb")
+    if row is None or "vndb" in sites_off():
+        return None
+    vn_id = _text(row.get("external_id"))
+    if not vn_id or f"vndb:{vn_id}" in normalize_ignored_sources(
+        game.get("ignored_sources")
+    ):
+        return None
+    own = next((ref for ref in sources_in_use(game) if ref.site == "vndb"), None)
+    if own is not None and own.external_id != vn_id:
+        return None
+    return row
+
+
 def legacy_from_rows(
     game: Mapping[str, object],
     rows: Mapping[str, StateRow],
@@ -88,7 +113,8 @@ def legacy_from_rows(
     version with the tie (`both`) and posted-last rules of `pick_latest()`;
     Ryuugames only for a game without an F95 thread and an active LC thread;
     the F95 status decides the thread flags of a game with an F95 thread,
-    else the LC status. It is the inverse of `legacy_site_state()`: rows the
+    else the LC status, else (a game that uses no thread) the status of the
+    VNDB source it uses. It is the inverse of `legacy_site_state()`: rows the
     reconcile built from the columns give the same columns back. A column
     the rows cannot decide is left out: the versions of a site with no row
     for its thread (the stored ones count), the thread flags when they
@@ -145,7 +171,9 @@ def legacy_from_rows(
         # The source of the stored latest version was turned off.
         result["latest_version"], result["latest_site"] = "", ""
 
-    deciding = f95_row if f95_on else lc_row if lc_on else None
+    # A game that uses no thread takes the status of the VNDB source it uses
+    # (vndb-steam-providers, design D4); F95, then LC, decide otherwise.
+    deciding = f95_row if f95_on else lc_row if lc_on else _vndb_status_row(game, rows)
     if deciding is not None:
         status = coerce_dev_status(deciding.get("dev_status"))
         if status != status_from_flags(game):
@@ -160,7 +188,7 @@ def legacy_from_rows(
     ):
         result["lc_thread_completed"] = 1
     site_value = result.get("latest_site")
-    if site_value not in (None, "", "both") and site_value not in BUILTIN_PROVIDER_IDS:
+    if site_value not in (None, "", "both") and site_value not in LATEST_SITE_IDS:
         raise ValueError(f"latest site {site_value!r} is unknown to older wLib")
     return result
 

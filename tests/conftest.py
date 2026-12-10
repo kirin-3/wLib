@@ -184,3 +184,33 @@ def _no_live_ryuugames(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(ryuugames, "urlopen", offline)
     monkeypatch.setattr(ryuugames, "PACE_SECONDS", 0.0)
+
+
+@pytest.fixture(autouse=True)
+def _no_live_vndb(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never reach api.vndb.org; a test that needs answers patches `urlopen`."""
+    from urllib.error import URLError
+
+    from core import vndb
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise URLError("network is off in tests")
+
+    monkeypatch.setattr(vndb, "urlopen", offline)
+    monkeypatch.setattr(vndb, "PACE_SECONDS", 0.0)
+    monkeypatch.setattr(vndb, "_throttle", vndb._Throttle())  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.fixture(autouse=True)
+def _no_live_steam(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Tests never reach api.steampowered.com; a test that needs answers patches `urlopen`."""
+    from urllib.error import URLError
+
+    from core import steam_store
+
+    def offline(*_args: object, **_kwargs: object) -> object:
+        raise URLError("network is off in tests")
+
+    monkeypatch.setattr(steam_store, "urlopen", offline)
+    monkeypatch.setattr(steam_store, "PACE_SECONDS", 0.0)
+    monkeypatch.setattr(steam_store, "_throttle", steam_store._Throttle())  # pyright: ignore[reportPrivateUsage]

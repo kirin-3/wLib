@@ -8,7 +8,7 @@ import {
   buildSourceRows,
   formatSourcePreview,
   hasSourcesSection,
-  hasVersionSource,
+  hasCheckSource,
   sourceInUse,
   updateCheckDescription,
   PROVIDER_ORDER,
@@ -127,14 +127,14 @@ test("filters provider sites out of otherStoreLinks and keeps link-only stores",
       url: "https://www.dlsite.com/maniax/work/=/product_id/RJ123456.html",
     },
     { source: "patreon", id: "creator", url: "https://www.patreon.com/creator" },
-    { source: "steam", id: "12345", url: "https://store.steampowered.com/app/12345/" },
+    { source: "fanza", id: "d_12345", url: "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_12345/" },
   ];
   const remaining = otherStoreLinks(links, [
     makeSource({ site: "dlsite", external_id: "RJ123456" }),
   ]);
   assert.deepEqual(
     remaining.map((l) => l.source),
-    ["patreon", "steam"],
+    ["patreon", "fanza"],
   );
   assert.equal(hasSourcesSection([], [], remaining), true);
   assert.equal(hasSourcesSection([], [], []), false);
@@ -181,7 +181,7 @@ for (const item of sourceCases) {
   test(`source rule: ${item.name}`, () => {
     const off = item.sources_off ?? [];
     assert.deepEqual(PROVIDER_ORDER.filter((site) => sourceInUse(item.game, site, off)), item.sources);
-    assert.equal(hasVersionSource(item.game, item.catalog_enabled, off), item.has_version_source);
+    assert.equal(hasCheckSource(item.game, off), item.has_check_source);
   });
 }
 
@@ -222,4 +222,21 @@ test("own DLsite, VNDB, Ryuugames and LC rows can be turned off; F95 cannot", ()
   assert.equal(sourceChoiceMessage(rows[2]!, true), "DLsite link turned off for this game.");
   assert.equal(sourceChoiceMessage(rows[1]!, false), "LewdCorner turned on for this game.");
   assert.equal(sourceChoiceMessage(rows[4]!, true), "Ignored Ryuugames from catalog.");
+});
+
+test("the VNDB row names its status and new-site rows can be turned off", () => {
+  const rows = buildSourceRows([
+    makeSource({ site: "vndb", display_name: "VNDB", external_id: "v17", dev_status: "abandoned" }),
+    makeSource({ site: "steam", display_name: "Steam", external_id: "339800" }),
+    makeSource({ site: "itch", display_name: "itch.io", external_id: "studio/game" }),
+    makeSource({ site: "animesharing", display_name: "Anime-Sharing", external_id: "2144998" }),
+  ]);
+  assert.deepEqual(rows.map((row) => [row.site, row.statusLabel, row.canTurnOff]), [
+    ["vndb", "Cancelled", true],
+    ["steam", "", true],
+    ["itch", "", true],
+    ["animesharing", "", true],
+  ]);
+  assert.equal(buildSourceRows([makeSource({ site: "vndb", dev_status: "completed" })])[0]?.statusLabel, "Completed");
+  assert.equal(buildSourceRows([makeSource({ site: "vndb", dev_status: "ongoing" })])[0]?.statusLabel, "In development");
 });

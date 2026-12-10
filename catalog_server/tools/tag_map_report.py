@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Report DLsite genre or VNDB tag use and coverage of the repository tag maps."""
+"""Report DLsite genre, Steam, itch.io or VNDB tag use and coverage of the repository tag maps."""
 
 import argparse
 import csv
@@ -18,6 +18,8 @@ from ..tag_map import (
     SITES,
     TagMapEntry,
     expand_tree,
+    normalize_numeric_tag_id,
+    normalize_tag_slug,
     normalize_vndb_tag_id,
     read_tag_map,
     split_unpublishable,
@@ -203,6 +205,76 @@ def _vndb_report(
     return rows, notes
 
 
+# Sites whose tags the report counts from one JSON column: table, column, normalizer.
+_TAG_COLUMNS = {
+    "steam": ("steam_apps", "tag_ids", normalize_numeric_tag_id),
+    "itch": ("itch_games", "tag_slugs", normalize_tag_slug),
+}
+
+
+def _read_site_tags(conn: sqlite3.Connection, site: str) -> Counter[str]:
+    """How many current entries use each tag; none before the source ran."""
+    table, column, normalize = _TAG_COLUMNS[site]
+    found = cast(
+        tuple[int] | None,
+        conn.execute(
+            "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", (table,)
+        ).fetchone(),
+    )
+    counts: Counter[str] = Counter()
+    if found is None:
+        return counts
+    for (raw_ids,) in cast(
+        Iterable[tuple[object]],
+        conn.execute(f"SELECT {column} FROM {table} WHERE removed_at IS NULL"),
+    ):
+        counts.update({normalize(value) for value in _json_list(raw_ids)} - {""})
+    return counts
+
+
+def _site_report(
+    site: str, catalog: Path, state_path: Path | None, entries: list[TagMapEntry]
+) -> tuple[list[tuple[object, ...]], list[str]]:
+    """Rows and `#` lines of the Steam or itch.io report: unmapped tags first,
+    most used first."""
+    names: dict[str, str] = {}
+    notes: list[str] = []
+    if site == "steam" and state_path is not None:
+        with closing(_read_only(state_path)) as state:
+            names = {
+                str(tag_id): str(name)
+                for tag_id, name in cast(
+                    Iterable[tuple[object, object]],
+                    state.execute("SELECT tag_id, name FROM steam_tag_names"),
+                )
+            }
+    elif site == "steam":
+        notes.append(
+            "# No Steam tag names: use --state with the builder's state.sqlite."
+        )
+    with closing(_read_only(catalog)) as conn:
+        counts = _read_site_tags(conn, site)
+    by_id: dict[str, list[TagMapEntry]] = defaultdict(list)
+    for entry in entries:
+        by_id[entry.tag_id].append(entry)
+
+    def order(tag_id: str) -> tuple[bool, int, str]:
+        return (tag_id in by_id, -counts[tag_id], tag_id.zfill(12))
+
+    rows: list[tuple[object, ...]] = []
+    for tag_id in sorted(counts, key=order):
+        mapped = by_id.get(tag_id, [])
+        name = names.get(tag_id) or (mapped[0].note if mapped else "")
+        action = mapped[0].action if mapped else ""
+        targets = ", ".join(entry.target for entry in mapped if entry.target)
+        rows.append((tag_id, name, counts[tag_id], action, targets))
+    covered = sum(counts[tag_id] for tag_id in counts if tag_id in by_id)
+    total = counts.total()
+    percent = 100 * covered / total if total else 0
+    notes.insert(0, f"# Coverage: {covered}/{total} tag uses ({percent:.1f}%)")
+    return rows, notes
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     _ = parser.add_argument("catalog", type=Path, help="built catalog (catalog.sqlite)")
@@ -221,7 +293,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ = parser.add_argument(
         "--state",
         type=Path,
-        help="read DLsite genre names or the VNDB tag tree from the builder's state.sqlite",
+        help="read DLsite genre names, Steam tag names or the VNDB tag tree from "
+        + "the builder's state.sqlite",
     )
     args = parser.parse_args(argv)
     catalog = cast(Path, args.catalog)
@@ -229,6 +302,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     map_path = cast(Path | None, args.map) or SITES[site].path
     state_path = cast(Path | None, args.state)
     writer = csv.writer(sys.stdout, delimiter="\t", lineterminator="\n")
+    if site in _TAG_COLUMNS:
+        try:
+            entries, dropped = read_tag_map(map_path, site)
+            steam_rows, notes = _site_report(site, catalog, state_path, entries)
+        except (OSError, ValueError, sqlite3.Error) as exc:
+            parser.error(str(exc))
+        for problem in dropped:
+            print(problem, file=sys.stderr)
+        header = (
+            ("tag_id", "name", "apps", "action", "target")
+            if site == "steam"
+            else ("tag_slug", "name", "games", "action", "target")
+        )
+        _ = cast(int, writer.writerow(header))
+        for row in steam_rows:
+            _ = cast(int, writer.writerow(row))
+        for note in notes:
+            print(note)
+        return 0
     if site == "vndb":
         try:
             entries, dropped = read_tag_map(map_path, site)

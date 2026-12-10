@@ -13,12 +13,17 @@ VNDB_HEADER = "tag_id\taction\ttarget\tnote\n"
 DLSITE_HEADER = "genre_id\taction\ttarget\tnote\n"
 
 
-def _paths(tmp_path, dlsite=None, vndb=None):
-    """Map files for both sites; an empty map for each site not given."""
+ITCH_HEADER = "tag_slug\taction\ttarget\tnote\n"
+
+
+def _paths(tmp_path, dlsite=None, vndb=None, steam=None, itch=None):
+    """Map files for every site; an empty map for each site not given."""
     paths = {}
     for site, path, header in (
         ("dlsite", dlsite, DLSITE_HEADER),
         ("vndb", vndb, VNDB_HEADER),
+        ("steam", steam, VNDB_HEADER),
+        ("itch", itch, ITCH_HEADER),
     ):
         if path is None:
             path = tmp_path / f"empty-{site}.tsv"
@@ -129,7 +134,7 @@ def test_publish_checks_targets_and_uses_genre_names(tmp_path):
         encoding="utf-8",
     )
     result = publish_tag_map(ctx.catalog, ctx.state, _paths(tmp_path, dlsite=path))
-    assert result.rows == 6 + 2 and not result.file_problem
+    assert result.rows == 6 + 4 and not result.file_problem
     (changed,) = result.changed
     assert changed.startswith("dlsite line 2 (genre 001)") and "big titts" in changed
     (dropped,) = result.dropped
@@ -142,6 +147,8 @@ def test_publish_checks_targets_and_uses_genre_names(tmp_path):
         ("dlsite", "004", "Large Bust", "tag", "big tits"),
         ("dlsite", "006", "Genre Name", "keep", "Genre Name"),
         ("dlsite", "007", "Product label", "drop", ""),
+        ("itch", "*", "", "drop", ""),
+        ("steam", "*", "", "drop", ""),
         ("vndb", "*", "", "drop", ""),
     ]
 
@@ -152,11 +159,13 @@ def test_missing_map_clears_previous_rows(tmp_path, caplog):
     result = publish_tag_map(
         ctx.catalog, ctx.state, _paths(tmp_path, dlsite=tmp_path / "missing.tsv")
     )
-    assert result.rows == 2 and not result.changed and not result.dropped
+    assert result.rows == 4 and not result.changed and not result.dropped
     assert "Could not read the DLsite tag map" in caplog.text
     assert "Could not read the DLsite tag map" in result.file_problem
     assert rows(ctx.catalog, "SELECT * FROM tag_map ORDER BY site") == [
         ("dlsite", "*", "", "keep", ""),
+        ("itch", "*", "", "drop", ""),
+        ("steam", "*", "", "drop", ""),
         ("vndb", "*", "", "drop", ""),
     ]
 
@@ -232,7 +241,7 @@ def test_a_genre_and_a_vndb_tag_not_in_the_map(tmp_path):
     assert rows(ctx.catalog, "SELECT tag_id FROM tag_map WHERE tag_id = 'g905'") == []
     assert rows(
         ctx.catalog, "SELECT site, action FROM tag_map WHERE tag_id = '*' ORDER BY site"
-    ) == [("dlsite", "keep"), ("vndb", "drop")]
+    ) == [("dlsite", "keep"), ("itch", "drop"), ("steam", "drop"), ("vndb", "drop")]
 
 
 def test_a_broken_file_keeps_the_other_sites_rows(tmp_path):
@@ -241,22 +250,30 @@ def test_a_broken_file_keeps_the_other_sites_rows(tmp_path):
     paths = {
         "dlsite": _write(tmp_path, "d.tsv", DLSITE_HEADER + "1\tkeep\t\tOne\n"),
         "vndb": _write(tmp_path, "v.tsv", "bad header\n"),
+        "steam": _write(tmp_path, "s.tsv", VNDB_HEADER),
+        "itch": _write(tmp_path, "i.tsv", ITCH_HEADER),
     }
     result = publish_tag_map(ctx.catalog, ctx.state, paths)
     assert result.file_problem.startswith("Could not read the VNDB tag map")
     assert rows(ctx.catalog, "SELECT site, tag_id FROM tag_map ORDER BY 1, 2") == [
         ("dlsite", "*"),
         ("dlsite", "001"),
+        ("itch", "*"),
+        ("steam", "*"),
         ("vndb", "*"),
     ]
     paths = {
         "dlsite": _write(tmp_path, "d.tsv", "bad header\n"),
         "vndb": _write(tmp_path, "v.tsv", VNDB_HEADER + "g7\tkeep\t\tJealousy\n"),
+        "steam": _write(tmp_path, "s.tsv", VNDB_HEADER),
+        "itch": _write(tmp_path, "i.tsv", ITCH_HEADER),
     }
     result = publish_tag_map(ctx.catalog, ctx.state, paths)
     assert result.file_problem.startswith("Could not read the DLsite tag map")
     assert rows(ctx.catalog, "SELECT site, tag_id FROM tag_map ORDER BY 1, 2") == [
         ("dlsite", "*"),
+        ("itch", "*"),
+        ("steam", "*"),
         ("vndb", "*"),
         ("vndb", "g7"),
     ]
@@ -438,6 +455,7 @@ def test_repository_vndb_map_has_valid_format_and_f95_targets():
 
 
 def test_the_repository_maps_publish_the_dlsite_rows_and_both_defaults(tmp_path):
+    """Also the Steam default; the Steam rows are tested below."""
     from catalog_server.tag_map import SITES
 
     ctx, _ = make_context(tmp_path, FakeTransport())
@@ -447,7 +465,7 @@ def test_the_repository_maps_publish_the_dlsite_rows_and_both_defaults(tmp_path)
     assert not result.file_problem
     assert rows(
         ctx.catalog, "SELECT site, action FROM tag_map WHERE tag_id = '*' ORDER BY site"
-    ) == [("dlsite", "keep"), ("vndb", "drop")]
+    ) == [("dlsite", "keep"), ("itch", "drop"), ("steam", "drop"), ("vndb", "drop")]
     published = rows(
         ctx.catalog, "SELECT site, tag_id FROM tag_map WHERE tag_id != '*'"
     )
@@ -479,3 +497,53 @@ def test_a_row_on_a_tag_that_is_not_applicable_publishes_and_reaches_children(
         ("g3147", "Single Blowjob", "tag", "oral sex"),
         ("g916", "Blowjob", "tag", "oral sex"),
     ]
+
+
+def test_the_steam_map_publishes_numeric_rows_and_names(tmp_path):
+    from catalog_server.tag_map import SITES
+
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    ctx.catalog.replace_names({1: "dating sim"}, {})
+    ctx.state.replace_steam_tag_names({"9551": "Dating Sim (Steam)"}, "2026-12-10")
+    steam = tmp_path / "steam.tsv"
+    steam.write_text(
+        VNDB_HEADER + "09551\ttag\tdating sim\tDating Sim\n12095\tdrop\t\tSex\n"
+        "g12\tkeep\t\tNot numeric\n",
+        encoding="utf-8",
+    )
+    result = publish_tag_map(ctx.catalog, ctx.state, _paths(tmp_path, steam=steam))
+    assert result.dropped == [
+        "steam line 4 (tag g12): expected a numeric Steam tag ID."
+    ]
+    assert rows(
+        ctx.catalog,
+        "SELECT tag_id, name, action, target FROM tag_map WHERE site = 'steam' "
+        + "ORDER BY tag_id",
+    ) == [
+        ("*", "", "drop", ""),
+        ("12095", "Sex", "drop", ""),
+        ("9551", "Dating Sim (Steam)", "tag", "dating sim"),
+    ]
+    # Every target of the repository's Steam map is an F95 tag.
+    entries, dropped = read_tag_map(SITES["steam"].path, "steam")
+    assert not dropped and entries
+    data = json.loads(F95_TAGS_PATH.read_text(encoding="utf-8"))
+    f95_tags = {str(name).casefold() for name in data["tags"].values()}
+    assert {e.target for e in entries if e.action == "tag"} <= f95_tags
+
+
+def test_the_itch_map_targets_are_f95_tags(tmp_path):
+    from catalog_server.tag_map import SITES
+
+    entries, dropped = read_tag_map(SITES["itch"].path, "itch")
+    assert not dropped and entries
+    data = json.loads(F95_TAGS_PATH.read_text(encoding="utf-8"))
+    f95_tags = {str(name).casefold() for name in data["tags"].values()}
+    assert {e.target for e in entries if e.action == "tag"} <= f95_tags
+    path = _write(
+        tmp_path,
+        "i.tsv",
+        ITCH_HEADER + "Visual-Novel\tkeep\t\tVN\nbad slug\tkeep\t\tX\n",
+    )
+    entries, dropped = read_tag_map(path, "itch")
+    assert [e.tag_id for e in entries] == ["visual-novel"] and len(dropped) == 1

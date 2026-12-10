@@ -77,9 +77,18 @@ class BudgetExhausted(Exception):
         self.site: str = site
 
 
+def loggable_url(url: str) -> str:
+    """`url` without its query string and fragment, for logs and errors.
+
+    A query can hold a secret (the Steam Web API key), and errors end up in
+    the request log, the run report and Discord messages.
+    """
+    return url.split("?", 1)[0].split("#", 1)[0]
+
+
 class HttpStatusError(Exception):
     def __init__(self, site: str, status: int, url: str) -> None:
-        super().__init__(f"{site}: HTTP {status} for {url}")
+        super().__init__(f"{site}: HTTP {status} for {loggable_url(url)}")
         self.status: int = status
 
 
@@ -108,7 +117,7 @@ def urllib_transport(request: Request) -> Response:
     except (TimeoutError, URLError, HTTPException) as exc:
         # HTTPException covers IncompleteRead (a truncated body) and a dropped
         # connection, so they are retried like a timeout.
-        raise ConnectionError(f"{request.url}: {exc}") from exc
+        raise ConnectionError(f"{loggable_url(request.url)}: {exc}") from exc
 
 
 # Pacer keys that stop while another key is paused: thread pages follow

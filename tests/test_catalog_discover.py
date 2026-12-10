@@ -513,3 +513,213 @@ def test_filters_list_tags_engines_and_statuses(index: Path) -> None:
         {"key": "onhold", "count": 0},
         {"key": "abandoned", "count": 1},
     ]
+
+
+# --- Steam, itch.io and Anime-Sharing cards (vndb-steam-providers, D9) ---
+
+NOW = "2026-12-01T00:00:00Z"
+
+
+@pytest.fixture
+def new_sites_index(tmp_path: Path) -> Path:
+    """A catalog built by the builder with the new sites, and its index."""
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.links import rebuild_links
+    from catalog_server.store import CatalogStore
+
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    catalog.upsert(
+        "f95_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": 7,
+                "title": "F95 Title",
+                "url": "https://f95zone.to/threads/7/",
+                "cover_url": "https://attachments.f95zone.to/2026/01/c.jpg",
+                "ts": 1,
+            }
+        ],
+        NOW,
+    )
+    _ = catalog.upsert_f95_details(
+        7,
+        1,
+        NOW,
+        {"status": "ok", "external_ids": {"steam": [{"id": "339800", "url": "s"}]}},
+    )
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [
+            {
+                "product_id": "RJ01748604",
+                "title": "DLsite Title",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01748604.html",
+                "site": "maniax",
+                "cover_url": "https://img.dlsite.jp/c.jpg",
+            }
+        ],
+        NOW,
+    )
+    catalog.upsert(
+        "vndb_vns",
+        "vn_id",
+        [
+            {"vn_id": "v2", "title": "Cancelled Novel", "url": "https://vndb.org/v2"},
+            {"vn_id": "v3", "title": "Finished Novel", "url": "https://vndb.org/v3"},
+        ],
+        NOW,
+    )
+    with catalog.conn:
+        _ = catalog.conn.execute("UPDATE vndb_vns SET devstatus = 2 WHERE vn_id = 'v2'")
+        _ = catalog.conn.execute("UPDATE vndb_vns SET devstatus = 0 WHERE vn_id = 'v3'")
+    catalog.upsert(
+        "steam_apps",
+        "app_id",
+        [
+            {
+                "app_id": app_id,
+                "title": title,
+                "developers": ["HuniePot"],
+                "cover_url": f"https://cdn.steam/{app_id}.jpg",
+                "url": f"https://store.steampowered.com/app/{app_id}/",
+            }
+            for app_id, title in ((339800, "Steam Name"), (1, "HuniePop"))
+        ],
+        NOW,
+    )
+    catalog.upsert(
+        "itch_games",
+        "id",
+        [
+            {
+                "id": "studio/game",
+                "title": "Itch Game",
+                "developers": ["Studio"],
+                "cover_url": "https://img.itch.zone/c.png",
+                "url": "https://studio.itch.io/game",
+            }
+        ],
+        NOW,
+    )
+    catalog.upsert(
+        "animesharing_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": 100,
+                "raw_title": "[261209][OKKSG] Thread [RJ01748604]",
+                "title": "Thread Title",
+                "maker": "OKKSG",
+                "dlsite_codes": ["RJ01748604"],
+                "fanza_codes": [],
+                "url": "https://www.anime-sharing.com/threads/100/",
+            },
+            {
+                "thread_id": 200,
+                "raw_title": "[261127][完堕ワイフ] 妊活リフレ [d 849347]",
+                "title": "妊活リフレ",
+                "maker": "完堕ワイフ",
+                "dlsite_codes": [],
+                "fanza_codes": ["d_849347"],
+                "url": "https://www.anime-sharing.com/threads/200/",
+            },
+        ],
+        NOW,
+    )
+    _ = rebuild_links(catalog)
+    _ = rebuild_groups(catalog)
+    catalog.close()
+    target = tmp_path / "discover-index.db"
+    _ = build_index(tmp_path / "catalog.sqlite", target)
+    return target
+
+
+def test_new_site_only_cards(new_sites_index: Path) -> None:
+    games = _games(new_sites_index)
+    bits = catalog_discover.SITE_BITS
+    steam = games["steam:1"]
+    assert (steam["title"], steam["developer"], steam["version"]) == (
+        "HuniePop",
+        "HuniePot",
+        "",
+    )
+    assert steam["sites"] == bits["steam"] and steam["steam_id"] == 1
+    assert steam["cover_url"] == "https://cdn.steam/1.jpg"
+    itch = games["itch:studio/game"]
+    assert (itch["title"], itch["itch_id"], itch["sites"]) == (
+        "Itch Game",
+        "studio/game",
+        bits["itch"],
+    )
+    thread = games["animesharing:200"]
+    assert (thread["title"], thread["developer"], thread["cover_url"]) == (
+        "妊活リフレ",
+        "完堕ワイフ",
+        "",
+    )
+    assert thread["sites"] == bits["animesharing"] and thread["animesharing_id"] == 200
+
+
+def test_older_sites_keep_title_and_cover_in_a_group(new_sites_index: Path) -> None:
+    games = _games(new_sites_index)
+    bits = catalog_discover.SITE_BITS
+    f95 = games["f95:7"]
+    assert f95["title"] == "F95 Title" and f95["steam_id"] == 339800
+    assert f95["cover_url"] == "https://preview.f95zone.to/2026/01/c.jpg"
+    assert f95["sites"] == bits["f95"] | bits["steam"]
+    work = games["dlsite:RJ01748604"]
+    assert work["title"] == "DLsite Title"
+    assert work["cover_url"] == "https://img.dlsite.jp/c.jpg"
+    assert work["sites"] == bits["dlsite"] | bits["animesharing"]
+    assert "steam:339800" not in games and "animesharing:100" not in games
+
+
+@pytest.mark.parametrize(
+    ("site", "included", "kept_when_excluded"),
+    [
+        ("steam", ["f95:7", "steam:1"], "f95:7"),
+        ("itch", ["itch:studio/game"], None),
+        (
+            "animesharing",
+            ["animesharing:200", "dlsite:RJ01748604"],
+            "dlsite:RJ01748604",
+        ),
+    ],
+)
+def test_pills_include_and_exclude_the_new_sites(
+    new_sites_index: Path,
+    site: str,
+    included: list[str],
+    kept_when_excluded: str | None,
+) -> None:
+    assert sorted(_keys(_search(new_sites_index, include_sites=[site]))) == included
+    excluded = _keys(_search(new_sites_index, exclude_sites=[site]))
+    only_there = [key for key in included if key != kept_when_excluded]
+    assert not set(only_there) & set(excluded)
+    if kept_when_excluded:
+        assert kept_when_excluded in excluded
+
+
+def test_vndb_status_when_no_thread_gives_one(new_sites_index: Path) -> None:
+    games = _games(new_sites_index)
+    assert games["vndb:v2"]["status"] == "abandoned"
+    assert games["vndb:v3"]["status"] == "completed"
+    assert _keys(_search(new_sites_index, statuses=["abandoned"])) == ["vndb:v2"]
+
+
+def test_preview_rows_for_the_new_sites(new_sites_index: Path, tmp_path: Path) -> None:
+    games = _games(new_sites_index)
+    catalog = tmp_path / "catalog.sqlite"
+    rows = {}
+    for key in ("steam:1", "itch:studio/game", "dlsite:RJ01748604"):
+        details = catalog_discover.entry_details(catalog, games[key])
+        for entry in cast(list[dict[str, object]], details["entries"]):
+            rows[entry["site"]] = (entry["name"], entry["url"])
+    assert rows["steam"] == ("Steam", "https://store.steampowered.com/app/1/")
+    assert rows["itch"] == ("itch.io", "https://studio.itch.io/game")
+    assert rows["animesharing"] == (
+        "Anime-Sharing",
+        "https://www.anime-sharing.com/threads/100/",
+    )

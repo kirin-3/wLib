@@ -11,10 +11,23 @@ const providers = [
   { id: "lc", display_name: "LewdCorner" },
   { id: "dlsite", display_name: "DLsite" },
   { id: "itch", display_name: "itch.io" },
+  { id: "steam", display_name: "Steam" },
+  { id: "animesharing", display_name: "Anime-Sharing" },
+  { id: "fanza", display_name: "FANZA" },
 ];
 
 test("one switch per known site in provider order", () => {
-  assert.deepEqual(siteSwitches(providers).map((item) => item.id), ["f95", "lc", "dlsite", "vndb", "ryuugames"]);
+  assert.deepEqual(siteSwitches(providers).map((item) => item.id), [
+    "f95",
+    "lc",
+    "dlsite",
+    "vndb",
+    "ryuugames",
+    "steam",
+    "itch",
+    "animesharing",
+  ]);
+  assert.match(siteSwitches(providers).find((item) => item.id === "vndb")?.help ?? "", /Completed or Cancelled/);
   assert.ok(siteSwitches(providers).every((item) => item.help.length > 0));
 });
 
@@ -31,6 +44,6 @@ test("the summary names the sites turned off", () => {
 });
 
 test("the Library source filter hides sites that are off unless in use", () => {
-  assert.deepEqual(librarySourceOptions(["dlsite"]).map((item) => item.key), ["f95", "lc", "vndb", "ryuugames", "none"]);
-  assert.deepEqual(librarySourceOptions(["dlsite"], ["dlsite"]).map((item) => item.key), ["f95", "lc", "dlsite", "vndb", "ryuugames", "none"]);
+  assert.deepEqual(librarySourceOptions(["dlsite", "itch"]).map((item) => item.key), ["f95", "lc", "vndb", "ryuugames", "steam", "animesharing", "none"]);
+  assert.deepEqual(librarySourceOptions(["dlsite"], ["dlsite"]).map((item) => item.key), ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing", "none"]);
 });

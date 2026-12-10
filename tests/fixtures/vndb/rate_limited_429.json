@@ -1,0 +1,6 @@
+{
+ "_note": "HTTP status and plain-text body that kana documents for throttling (https://api.vndb.org/kana#errors). Not provoked live, to respect VNDB's limits.",
+ "status": 429,
+ "content_type": "text/plain",
+ "body": "Throttled"
+}

@@ -194,6 +194,64 @@ def test_migration_runs_twice_on_a_v110_shaped_database():
     assert rows["f95"]["external_id"] == "100"
 
 
+def test_live_at_migration_is_additive_and_runs_twice():
+    database.init_db()
+    game_id = database.add_game("Live", "/live", "")
+    assert game_id is not None
+    database.upsert_game_source_state(
+        game_id, "vndb", "v17", "own", field_values={"title": "Live"}
+    )
+    with closing(database.get_connection()) as conn:
+        # Before vndb-steam-providers the table had no read time.
+        _ = conn.execute("ALTER TABLE game_source_state DROP COLUMN live_at")
+        _ = conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+    for _round in range(2):
+        database.init_db()
+        with closing(database.get_connection()) as conn:
+            _ = conn.execute("PRAGMA user_version = 0")
+            conn.commit()
+    with closing(database.get_connection()) as conn:
+        columns = [
+            str(row[1])
+            for row in conn.execute("PRAGMA table_info(game_source_state)").fetchall()
+        ]
+    assert columns.count("live_at") == 1
+    row = _rows(game_id)["vndb"]
+    assert row["field_values"] == {"title": "Live"} and row["live_at"] == ""
+    # A write keeps the read time unless it gives one; a new ID clears it.
+    database.upsert_game_source_state(
+        game_id, "vndb", "v17", "own", live_at="2026-12-10T00:00:00Z"
+    )
+    database.upsert_game_source_state(
+        game_id, "vndb", "v17", "own", field_values={"title": "Again"}
+    )
+    assert _rows(game_id)["vndb"]["live_at"] == "2026-12-10T00:00:00Z"
+    database.upsert_game_source_state(game_id, "vndb", "v18", "own")
+    assert _rows(game_id)["vndb"]["live_at"] == ""
+
+
+def test_live_read_time_never_travels_in_backups_or_sync():
+    from core.library_backup import build_library_backup, SUPPORTED_SECTIONS
+
+    database.init_db()
+    game_id = database.add_game("Live", "/live", "")
+    assert game_id is not None
+    database.upsert_game_source_state(
+        game_id,
+        "vndb",
+        "v17",
+        "own",
+        field_values={"title": "Live"},
+        live_at="2026-12-10T01:02:03Z",
+    )
+    backup = build_library_backup({"sections": list(SUPPORTED_SECTIONS)})
+    sync = build_sync_backup("2026-12-10T00:00:00Z", "device")
+    for data in (backup, sync):
+        text = str(data)
+        assert "live_at" not in text and "2026-12-10T01:02:03Z" not in text
+
+
 def test_prune_keeps_the_sites_it_is_given(both_sites: int):
     database.update_game(both_sites, {"lc_mode": "off", "lc_latest_version": "0.4"})
     assert _rows(both_sites)["lc"]["latest_version"] == "0.4"
@@ -564,3 +622,87 @@ def test_refreshing_lc_winners_keeps_a_ryuugames_version():
     _ = database.refresh_latest_versions()
     game = _game(game_id)
     assert (game["latest_version"], game["latest_site"]) == ("V3.0", "ryuugames")
+
+
+# --- VNDB status for games without a thread (vndb-steam-providers, task 4.4) ---
+
+
+def _vndb_only(vn_id: str = "v17", **kwargs: object) -> int:
+    database.init_db()
+    game_id = database.add_game("Novel", "/novel", "", "1.0", **kwargs)
+    assert game_id is not None
+    database.replace_game_links(game_id, "user", [{"url": f"https://vndb.org/{vn_id}"}])
+    return game_id
+
+
+def _flags(game_id: int) -> tuple[object, object, object]:
+    game = _game(game_id)
+    return (
+        game["thread_completed"],
+        game["thread_onhold"],
+        game["thread_abandoned"],
+    )
+
+
+def test_vndb_finished_sets_completed_for_a_game_without_a_thread():
+    game_id = _vndb_only()
+    _status(game_id, "vndb", "v17", "completed")
+    assert _flags(game_id)[0] == 1
+    # In development again clears Completed, as a thread would.
+    _status(game_id, "vndb", "v17", "")
+    assert _flags(game_id)[0] == 0
+    assert _game(game_id)["latest_site"] in V110_LATEST_SITES
+
+
+def test_vndb_cancelled_sets_abandoned():
+    game_id = _vndb_only()
+    _status(game_id, "vndb", "v17", "abandoned")
+    assert _flags(game_id) == (0, 0, 1)
+
+
+def test_vndb_does_not_decide_next_to_an_f95_thread():
+    database.init_db()
+    game_id = database.add_game("F95 And VNDB", "/both", F95, "1.0")
+    assert game_id is not None
+    database.replace_game_links(game_id, "user", [{"url": "https://vndb.org/v17"}])
+    before = _flags(game_id)
+    _status(game_id, "vndb", "v17", "completed")
+    assert _flags(game_id) == before
+    assert _rows(game_id)["vndb"]["dev_status"] == "completed"
+
+
+def test_vndb_decides_when_the_only_lc_thread_is_turned_off():
+    game_id = _vndb_only(lc_url=LC, lc_mode="off")
+    _status(game_id, "vndb", "v17", "completed")
+    assert _flags(game_id)[0] == 1
+    # LC turned on again: LC decides, and its row has no status yet.
+    database.update_game(game_id, {"lc_mode": "on"})
+    _status(game_id, "lc", "200", "")
+    assert _flags(game_id)[0] == 0
+
+
+def test_vndb_turned_off_or_ignored_does_not_decide():
+    game_id = _vndb_only()
+    database.update_setting("sources_off", '["vndb"]')
+    _status(game_id, "vndb", "v17", "completed")
+    assert _flags(game_id)[0] == 0
+    database.update_setting("sources_off", "[]")
+    database.update_game(game_id, {"ignored_sources": ["vndb:v17"]})
+    _status(game_id, "vndb", "v17", "completed")
+    assert _flags(game_id)[0] == 0
+
+
+def test_vndb_status_round_trips_through_the_reconcile():
+    game_id = _vndb_only()
+    _status(game_id, "vndb", "v17", "abandoned")
+    with closing(database.get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        _ = state.reconcile_legacy_state(connection=conn)
+    with closing(database.get_connection()) as conn:
+        assert state.legacy_matches_rows(game_id, connection=conn) == {}
+    assert _flags(game_id) == (0, 0, 1)
+    # A sync from an older wLib that left the flags alone changes nothing.
+    sync = build_sync_backup("2026-12-10T00:00:00Z", "device")
+    _ = apply_library_backup(sync, {"sections": ["metadata", "user_state"]}, sync=True)
+    with closing(database.get_connection()) as conn:
+        assert state.legacy_matches_rows(game_id, connection=conn) == {}

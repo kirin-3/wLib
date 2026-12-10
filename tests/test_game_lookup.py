@@ -914,3 +914,164 @@ def test_manual_ryuugames_permalink_uses_the_catalog_post_id(catalog):
         "id": "42",
         "url": "https://www.ryuugames.com/?p=42",
     }
+
+
+# --- Steam, itch.io and Anime-Sharing values (vndb-steam-providers, task 5.3) ---
+
+_LATER_TABLES = """
+CREATE TABLE steam_apps (
+    app_id INTEGER PRIMARY KEY, title TEXT NOT NULL, developers TEXT NOT NULL DEFAULT '[]',
+    publishers TEXT NOT NULL DEFAULT '[]', released_at TEXT, cover_url TEXT, header_url TEXT,
+    description TEXT, rating REAL, review_count INTEGER, tag_ids TEXT NOT NULL DEFAULT '[]',
+    descriptor_ids TEXT NOT NULL DEFAULT '[]', url TEXT NOT NULL,
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, removed_at TEXT, origin TEXT
+);
+CREATE TABLE itch_games (
+    id TEXT PRIMARY KEY, itch_id INTEGER, title TEXT NOT NULL,
+    developers TEXT NOT NULL DEFAULT '[]', cover_url TEXT, description TEXT,
+    tag_slugs TEXT NOT NULL DEFAULT '[]', platforms TEXT NOT NULL DEFAULT '[]',
+    updated_at TEXT, nsfw INTEGER NOT NULL DEFAULT 0, url TEXT NOT NULL,
+    first_seen TEXT NOT NULL, last_seen TEXT NOT NULL, removed_at TEXT, origin TEXT
+);
+CREATE TABLE animesharing_threads (
+    thread_id INTEGER PRIMARY KEY, raw_title TEXT NOT NULL, title TEXT NOT NULL,
+    maker TEXT, posted_on TEXT, language TEXT, dlsite_codes TEXT NOT NULL DEFAULT '[]',
+    fanza_codes TEXT NOT NULL DEFAULT '[]', version_text TEXT, last_post_at TEXT,
+    url TEXT NOT NULL, first_seen TEXT NOT NULL, last_seen TEXT NOT NULL,
+    removed_at TEXT, origin TEXT
+);
+"""
+
+
+@pytest.fixture
+def later_catalog(catalog):
+    for statement in ("steam_apps", "itch_games", "animesharing_threads"):
+        catalog.execute(f"DROP TABLE IF EXISTS {statement}")
+    catalog.executescript(_LATER_TABLES)
+    catalog.execute(
+        "INSERT INTO steam_apps (app_id, title, developers, cover_url, header_url, "
+        + "description, rating, review_count, tag_ids, url, first_seen, last_seen) "
+        + "VALUES (339800, 'HuniePop', '[\"HuniePot\"]', NULL, "
+        + "'https://cdn/header.jpg', 'Dating sim.', 97, 1200, '[12095, 4085]', "
+        + "'https://store.steampowered.com/app/339800/', '', '')"
+    )
+    catalog.execute(
+        "INSERT INTO itch_games (id, title, developers, cover_url, description, "
+        + "tag_slugs, url, first_seen, last_seen) VALUES ('studio/game', 'Itch Game', "
+        + "'[\"Studio\"]', 'https://img.itch.zone/c.png', 'Short text.', "
+        + "'[\"visual-novel\", \"no-ai\"]', 'https://studio.itch.io/game', '', '')"
+    )
+    catalog.executemany(
+        "INSERT INTO animesharing_threads (thread_id, raw_title, title, maker, url, "
+        + "first_seen, last_seen) VALUES (?, ?, ?, ?, ?, '', '')",
+        [
+            (2144998, "[261209][OKKSG] Title [RJ01748604]", "Title", "OKKSG", "u"),
+            (2100000, "[261101][OKKSG] Older [RJ01748604]", "Older", "OKKSG", "u"),
+        ],
+    )
+    catalog.execute(
+        "INSERT INTO game_groups (group_key, src, id) VALUES "
+        + "('animesharing:2144998', 'animesharing', '2144998')"
+    )
+    catalog.executemany(
+        "INSERT INTO tag_map (site, tag_id, name, action, target) VALUES (?, ?, ?, ?, ?)",
+        [
+            ("steam", "*", "", "drop", ""),
+            ("steam", "12095", "Sexual Content", "tag", "sexual content"),
+            ("itch", "*", "", "drop", ""),
+            ("itch", "visual-novel", "Visual Novel", "tag", "visual novel"),
+        ],
+    )
+    catalog.commit()
+    return catalog
+
+
+def test_steam_values_from_the_catalog(later_catalog):
+    from core.game_lookup import source_catalog_values
+
+    values = source_catalog_values("steam", ["339800", "1"])
+    assert set(values) == {"339800"}
+    app = values["339800"]
+    assert app["title"] == "HuniePop" and app["developer"] == "HuniePot"
+    assert app["cover_image_path"] == "https://cdn/header.jpg"
+    assert app["rating"] == "4.9/5 (1,200 reviews)" and app["rating_count"] == 1200
+    assert app["overview"] == "Dating sim."
+    assert app["tags"] == ["sexual content"]
+
+
+def test_itch_values_from_the_catalog(later_catalog):
+    from core.game_lookup import source_catalog_values
+
+    game = source_catalog_values("itch", ["Studio/Game"])["studio/game"]
+    assert game["title"] == "Itch Game" and game["developer"] == "Studio"
+    assert game["cover_image_path"] == "https://img.itch.zone/c.png"
+    assert game["overview"] == "Short text."
+    # Unmapped slugs (`no-ai`) give no tag.
+    assert game["tags"] == ["visual novel"]
+
+
+def test_animesharing_gives_only_title_and_maker_of_a_placed_thread(later_catalog):
+    from core.game_lookup import source_catalog_values
+
+    values = source_catalog_values("animesharing", ["2144998", "2100000"])
+    assert values == {
+        "2144998": {"title": "Title", "developer": "OKKSG"},
+    }
+
+
+def test_a_catalog_without_the_new_tables_gives_nothing(catalog):
+    from core.game_lookup import source_catalog_values
+
+    for table in ("steam_apps", "itch_games", "animesharing_threads"):
+        catalog.execute(f"DROP TABLE IF EXISTS {table}")
+    catalog.commit()
+    for site, external_id in (
+        ("steam", "339800"),
+        ("itch", "studio/game"),
+        ("animesharing", "2144998"),
+    ):
+        assert source_catalog_values(site, [external_id]) == {}
+
+
+def test_a_steam_page_fills_from_steam_apps(catalog):
+    catalog.execute(
+        "INSERT INTO steam_apps (app_id,title,developers,cover_url,header_url,rating,review_count,tag_ids,url,first_seen,last_seen) "
+        + "VALUES (321,'Steam Game','[\"Studio\"]',NULL,'https://cdn/header.jpg',97,1200,'[]','https://store.steampowered.com/app/321/','','')"
+    )
+    catalog.commit()
+    result = resolve_page("https://store.steampowered.com/app/321/Steam_Game/")
+    assert result["catalog_entry"] == {
+        "title": "Steam Game",
+        "developer": "Studio",
+        "coverImage": "https://cdn/header.jpg",
+        "tags": "",
+        "version": "",
+    }
+    # The VNDB link still expands from the Steam page.
+    assert {link["id"] for link in result["ids"]} >= {"321", "v1"}
+    # An app the catalog does not hold keeps the page values.
+    assert (
+        resolve_page("https://store.steampowered.com/app/999/")["catalog_entry"] == {}
+    )
+    # A removed row is not used.
+    catalog.execute(
+        "UPDATE steam_apps SET removed_at = '2026-12-01' WHERE app_id = 321"
+    )
+    catalog.commit()
+    assert (
+        resolve_page("https://store.steampowered.com/app/321/")["catalog_entry"] == {}
+    )
+
+
+def test_a_dlsite_page_links_only_the_placed_anime_sharing_thread(later_catalog):
+    # Two threads name RJ123; the builder placed only the newer one.
+    later_catalog.executemany(
+        "INSERT INTO links VALUES (?, ?, 'dlsite', 'RJ123', 'animesharing')",
+        [("animesharing", "2144998"), ("animesharing", "2100000")],
+    )
+    later_catalog.commit()
+    ids = resolve_page("https://www.dlsite.com/maniax/work/=/product_id/RJ123.html")[
+        "ids"
+    ]
+    threads = [link["id"] for link in ids if link["source"] == "animesharing"]
+    assert threads == ["2144998"]

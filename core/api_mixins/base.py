@@ -1875,6 +1875,7 @@ class ApiBase:
         from core.database import get_all_games, get_setting
         from core.sources import registry
         from core.sources.base import CheckOptions, CheckServices
+        from core.sources.game_sources import sources_for_games
 
         wanted_ids: set[int] | None = None
         if game_ids is not None:
@@ -1910,16 +1911,23 @@ class ApiBase:
                     refresh_info=bool(refresh_info),
                 ),
             )
-            for checker in registry.version_checkers(
-                CheckServices(scraper=self.scraper, pages=self._f95_pages())
+            for checker in registry.checkers(
+                CheckServices(
+                    scraper=self.scraper,
+                    pages=self._f95_pages(),
+                    sources=sources_for_games,
+                )
             )
         ]
         selected_by_site = {
             checker.site: bucket for checker, bucket in selected_by_checker
         }
+        # Live-values checkers (VNDB, Steam) add no result rows, so a game
+        # only they select would never count as checked.
         distinct_selected_ids = {
             int(str(game["id"]))
-            for _checker, bucket in selected_by_checker
+            for checker, bucket in selected_by_checker
+            if bool(getattr(checker, "adds_results", True))
             for game in bucket
             if isinstance(game.get("id"), int)
         }

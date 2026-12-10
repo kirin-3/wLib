@@ -146,20 +146,27 @@ def uses_thread(
     return any(ref.site in THREAD_COLUMNS for ref in sources_in_use(game, off=off))
 
 
-def has_version_source(
+def has_check_source(
     game: Mapping[str, object],
     *,
-    catalog_enabled: bool,
     off: Collection[str] | None = None,
+    sources: Sequence[SourceRef] | None = None,
 ) -> bool:
-    """Whether the game can be checked for updates.
+    """Whether the game can be checked on its own (a single-game check).
 
-    A Ryuugames link in use counts with the catalog on or off (it is read
-    live, design D6); only for a game that uses no thread does it matter.
+    An F95 or LC thread in use; else, for a game that uses no thread, a
+    Ryuugames link in use (its version is read live, catalog on or off) or a
+    VNDB source in use (its values and status are read live). `sources` are
+    the game's sources with its catalog-group partners
+    (`game_sources.sources_for_game()`); without them only its own count.
     """
-    _ = catalog_enabled
-    sites = {ref.site for ref in sources_in_use(game, off=off)}
-    return bool(sites & THREAD_COLUMNS.keys()) or "ryuugames" in sites
+    refs = sources_in_use(game, off=off) if sources is None else sources
+    sites = {ref.site for ref in refs}
+    if sites & THREAD_COLUMNS.keys():
+        return True
+    return "vndb" in sites or any(
+        ref.site == "ryuugames" and ref.origin == "own" for ref in refs
+    )
 
 
 def game_identities_for(

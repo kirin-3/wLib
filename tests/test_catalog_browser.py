@@ -181,7 +181,7 @@ def test_browser_sites_come_from_the_environment(monkeypatch):
     assert browser_sites_from_env() == frozenset()
 
 
-@pytest.mark.parametrize("value", ["f95,steam", "vndb"])
+@pytest.mark.parametrize("value", ["f95,itch_unknown", "vndb", "steam"])
 def test_browser_sites_refuse_unknown_sites_and_vndb(monkeypatch, value):
     monkeypatch.setenv("WLIB_CATALOG_BROWSER_SITES", value)
     with pytest.raises(ValueError, match="WLIB_CATALOG_BROWSER_SITES"):

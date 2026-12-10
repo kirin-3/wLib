@@ -218,3 +218,127 @@ def test_build_groups_covers_every_current_entry(tmp_path):
         ("ryuugames", "3"),
         ("lc", "4"),
     }
+
+
+# --- Steam, itch.io and Anime-Sharing are placed last (vndb-steam-providers D7) ---
+
+
+def _steam(catalog, *app_ids):
+    catalog.upsert(
+        "steam_apps",
+        "app_id",
+        [{"app_id": app_id, "title": f"S{app_id}", "url": "s"} for app_id in app_ids],
+        NOW,
+    )
+
+
+def _itch(catalog, *ids):
+    catalog.upsert(
+        "itch_games",
+        "id",
+        [{"id": value, "title": value, "url": "i"} for value in ids],
+        NOW,
+    )
+
+
+def _thread(catalog, thread_id, *, dlsite=(), fanza=()):
+    catalog.upsert(
+        "animesharing_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": thread_id,
+                "raw_title": "t",
+                "title": "t",
+                "dlsite_codes": list(dlsite),
+                "fanza_codes": list(fanza),
+                "url": "a",
+            }
+        ],
+        NOW,
+    )
+
+
+def test_steam_joins_the_one_stating_group(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567")
+    _f95(catalog, 7, dlsite=["RJ01234567"], steam=["339800"])
+    _steam(catalog, 339800)
+    groups = _groups(catalog)
+    assert groups[("steam", "339800")] == "f95:7"
+    assert groups[("dlsite", "RJ01234567")] == "f95:7"
+
+
+def test_steam_stated_by_two_groups_is_its_own_group(tmp_path):
+    catalog = _catalog(tmp_path)
+    _f95(catalog, 7, steam=["339800"])
+    _ryuu(catalog, 8, steam=["339800"])
+    _f95(catalog, 9, steam=["339800"])
+    _steam(catalog, 339800)
+    groups = _groups(catalog)
+    assert groups[("steam", "339800")] == "steam:339800"
+    # The five sites keep the groups they had without Steam.
+    assert groups[("f95", "7")] == "f95:7" and groups[("f95", "9")] == "f95:9"
+
+
+def test_steam_only_app_has_a_steam_key(tmp_path):
+    catalog = _catalog(tmp_path)
+    _steam(catalog, 42)
+    assert _groups(catalog) == {("steam", "42"): "steam:42"}
+
+
+def test_groups_of_the_five_sites_do_not_change(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567")
+    _f95(catalog, 7, dlsite=["RJ01234567"], steam=["339800"])
+    _ryuu(catalog, 8, rj=["RJ01234567"], steam=["339800"])
+    before = _groups(catalog)
+    _steam(catalog, 339800, 1)
+    _itch(catalog, "studio/game")
+    _thread(catalog, 100, dlsite=["RJ01234567"])
+    after = _groups(catalog)
+    assert {node: key for node, key in after.items() if node in before} == before
+
+
+def test_itch_joins_the_group_of_the_post_that_links_it(tmp_path):
+    catalog = _catalog(tmp_path)
+    catalog.upsert(
+        "f95_threads",
+        "thread_id",
+        [{"thread_id": 5, "title": "F5", "url": "u", "ts": 1}],
+        NOW,
+    )
+    catalog.upsert_f95_details(
+        5,
+        1,
+        NOW,
+        {"status": "ok", "external_ids": {"itch": [{"id": "studio/game", "url": "x"}]}},
+    )
+    _itch(catalog, "studio/game", "other/game")
+    groups = _groups(catalog)
+    assert groups[("itch", "studio/game")] == "f95:5"
+    assert groups[("itch", "other/game")] == "itch:other/game"
+
+
+def test_a_thread_joins_its_dlsite_works_group(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567")
+    _f95(catalog, 7, dlsite=["RJ01234567"])
+    _thread(catalog, 100, dlsite=["RJ01234567"])
+    assert _groups(catalog)[("animesharing", "100")] == "f95:7"
+
+
+def test_two_threads_with_one_code_place_only_the_newest(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567")
+    _thread(catalog, 100, dlsite=["RJ01234567"])
+    _thread(catalog, 200, dlsite=["RJ01234567"])
+    groups = _groups(catalog)
+    assert groups[("animesharing", "200")] == "dlsite:RJ01234567"
+    assert ("animesharing", "100") not in groups
+
+
+def test_a_fanza_only_thread_is_its_own_group(tmp_path):
+    catalog = _catalog(tmp_path)
+    _thread(catalog, 300, fanza=["d_123456"])
+    assert _groups(catalog) == {("animesharing", "300"): "animesharing:300"}

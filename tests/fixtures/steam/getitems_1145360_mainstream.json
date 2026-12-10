@@ -1,0 +1,209 @@
+{
+    "response": {
+        "store_items": [
+            {
+                "item_type": 0,
+                "id": 1145360,
+                "success": 1,
+                "visible": true,
+                "name": "Hades",
+                "store_url_path": "app/1145360/Hades",
+                "store_url_slug": "Hades",
+                "appid": 1145360,
+                "type": 0,
+                "tagids": [
+                    42804,
+                    3959,
+                    1646,
+                    16094,
+                    492,
+                    19,
+                    1716,
+                    4182,
+                    1756,
+                    1742,
+                    1720,
+                    122,
+                    4711,
+                    5851,
+                    4026,
+                    6815,
+                    4231,
+                    4166,
+                    44868,
+                    1759
+                ],
+                "categories": {
+                    "supported_player_categoryids": [
+                        2
+                    ],
+                    "feature_categoryids": [
+                        22,
+                        29,
+                        13,
+                        23,
+                        41,
+                        42,
+                        43,
+                        62
+                    ],
+                    "controller_categoryids": [
+                        28
+                    ]
+                },
+                "reviews": {
+                    "summary_filtered": {
+                        "review_count": 288958,
+                        "percent_positive": 97,
+                        "review_score": 9,
+                        "review_score_label": "Overwhelmingly Positive"
+                    },
+                    "summary_language_specific": {
+                        "review_count": 143732,
+                        "percent_positive": 98,
+                        "review_score": 9,
+                        "review_score_label": "Overwhelmingly Positive"
+                    }
+                },
+                "basic_info": {
+                    "short_description": "Defy the god of the dead as you hack and slash out of the Underworld in this rogue-like dungeon crawler from the creators of Bastion, Transistor, and Pyre.",
+                    "publishers": [
+                        {
+                            "name": "Supergiant Games",
+                            "creator_clan_account_id": 3584665
+                        }
+                    ],
+                    "developers": [
+                        {
+                            "name": "Supergiant Games",
+                            "creator_clan_account_id": 3584665
+                        }
+                    ],
+                    "franchises": [
+                        {
+                            "name": "Hades"
+                        }
+                    ],
+                    "featured_creator_home_clan_account_ids": [
+                        3584665
+                    ],
+                    "first_franchise_clan_account_id": 3584665
+                },
+                "tags": [
+                    {
+                        "tagid": 42804,
+                        "weight": 1051
+                    },
+                    {
+                        "tagid": 3959,
+                        "weight": 767
+                    },
+                    {
+                        "tagid": 1646,
+                        "weight": 750
+                    },
+                    {
+                        "tagid": 16094,
+                        "weight": 733
+                    },
+                    {
+                        "tagid": 492,
+                        "weight": 733
+                    },
+                    {
+                        "tagid": 19,
+                        "weight": 636
+                    },
+                    {
+                        "tagid": 1716,
+                        "weight": 623
+                    },
+                    {
+                        "tagid": 4182,
+                        "weight": 578
+                    },
+                    {
+                        "tagid": 1756,
+                        "weight": 553
+                    },
+                    {
+                        "tagid": 1742,
+                        "weight": 547
+                    },
+                    {
+                        "tagid": 1720,
+                        "weight": 508
+                    },
+                    {
+                        "tagid": 122,
+                        "weight": 498
+                    },
+                    {
+                        "tagid": 4711,
+                        "weight": 461
+                    },
+                    {
+                        "tagid": 5851,
+                        "weight": 360
+                    },
+                    {
+                        "tagid": 4026,
+                        "weight": 330
+                    },
+                    {
+                        "tagid": 6815,
+                        "weight": 239
+                    },
+                    {
+                        "tagid": 4231,
+                        "weight": 233
+                    },
+                    {
+                        "tagid": 4166,
+                        "weight": 229
+                    },
+                    {
+                        "tagid": 44868,
+                        "weight": 81
+                    },
+                    {
+                        "tagid": 1759,
+                        "weight": 80
+                    }
+                ],
+                "assets": {
+                    "asset_url_format": "steam/apps/1145360/${FILENAME}?t=1758127023",
+                    "main_capsule": "capsule_616x353.jpg",
+                    "small_capsule": "capsule_231x87.jpg",
+                    "header": "header.jpg",
+                    "page_background": "page_bg_generated_v6b.jpg",
+                    "hero_capsule": "hero_capsule.jpg",
+                    "library_capsule": "library_600x900.jpg",
+                    "library_capsule_2x": "library_600x900_2x.jpg",
+                    "library_hero": "library_hero.jpg",
+                    "library_hero_2x": "library_hero_2x.jpg",
+                    "community_icon": "8a3fca36a00883e8066263ad35dd15d77a1f9abc",
+                    "page_background_path": "app/1145360?t=1758127023",
+                    "raw_page_background": "page_bg_raw.jpg",
+                    "last_modified": 1758127023
+                },
+                "release": {
+                    "steam_release_date": 1600353507,
+                    "original_steam_release_date": 1575997560
+                },
+                "best_purchase_option": {
+                    "packageid": 415372,
+                    "purchase_option_name": "Hades",
+                    "final_price_in_cents": "2499",
+                    "formatted_final_price": "$24.99",
+                    "user_can_purchase_as_gift": true,
+                    "hide_discount_pct_for_compliance": false,
+                    "included_game_count": 1,
+                    "must_purchase_as_set": false,
+                    "package_group": "default",
+                    "price_cannot_be_displayed_as_discount": false
+                }
+            }
+        ]
+    }
+}

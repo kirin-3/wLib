@@ -1,0 +1,1934 @@
+{
+ "more": false,
+ "results": [
+  {
+   "alttitle": null,
+   "description": "In the bustling city of Fuyuki, a secret battle rages in the shadows.\nThe Holy Grail War, a brutal battle royale, pits seven mages, known as Masters, against each other. Each Master summons a formidable warrior from various eras as their Servant, all vying for the ultimate prize: the Holy Grail, a wish-granting artifact.\n\nEmiya Shirou, an ordinary high school student driven by an unwavering sense of justice, finds himself unwillingly pulled into this deadly conflict. One evening, Shirou witnesses a fierce battle between Servants. The clang of steel and the crackle of magic fill the air as they clash. Mortally wounded in the chaos, Shirou is saved by the enigmatic Tohsaka Rin and her Servant Archer. In a desperate attempt to protect himself, Shirou accidentally summons his own Servant, Saber—a noble and beautiful knight with a mysterious past.\n\nAs Shirou and Saber navigate the dangerous Holy Grail War, they form alliances and face numerous adversaries, each with their own ambitions and secrets. The bond between Master and Servant deepens as they confront perilous challenges and uncover hidden truths.",
+   "developers": [
+    {
+     "id": "p6",
+     "name": "TYPE-MOON"
+    }
+   ],
+   "devstatus": 0,
+   "id": "v11",
+   "image": {
+    "url": "https://t.vndb.org/cv/71/89071.jpg"
+   },
+   "rating": 86.3,
+   "tags": [
+    {
+     "category": "cont",
+     "id": "g2",
+     "lie": false,
+     "rating": 2.70510601997375,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g4",
+     "lie": false,
+     "rating": 2.96907210350037,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g6",
+     "lie": false,
+     "rating": 2.83333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g9",
+     "lie": false,
+     "rating": 2.08695650100708,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g19",
+     "lie": false,
+     "rating": 1.53846156597137,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g23",
+     "lie": false,
+     "rating": 1.66666662693024,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g32",
+     "lie": false,
+     "rating": 0.628571450710297,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g43",
+     "lie": false,
+     "rating": 2.84195399284363,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g48",
+     "lie": false,
+     "rating": 1.87717938423157,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g56",
+     "lie": false,
+     "rating": 2.6907217502594,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g57",
+     "lie": false,
+     "rating": 1.34735095500946,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g66",
+     "lie": false,
+     "rating": 2.7826087474823,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g70",
+     "lie": false,
+     "rating": 2.18626713752747,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g72",
+     "lie": false,
+     "rating": 1.82620120048523,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g77",
+     "lie": false,
+     "rating": 2.04440951347351,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g78",
+     "lie": false,
+     "rating": 2.28030300140381,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g79",
+     "lie": false,
+     "rating": 1.61986660957336,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g80",
+     "lie": false,
+     "rating": 2.66990733146667,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g82",
+     "lie": false,
+     "rating": 0.124031007289886,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g104",
+     "lie": false,
+     "rating": 1.18814730644226,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g107",
+     "lie": false,
+     "rating": 1.43812704086304,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g108",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g114",
+     "lie": false,
+     "rating": 2.21538472175598,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g118",
+     "lie": false,
+     "rating": 2.72413802146912,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g133",
+     "lie": false,
+     "rating": 2.87804889678955,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g135",
+     "lie": false,
+     "rating": 2.44367098808289,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g138",
+     "lie": false,
+     "rating": 2.81111121177673,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g139",
+     "lie": false,
+     "rating": 2.875,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g142",
+     "lie": false,
+     "rating": 0.131849318742752,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g148",
+     "lie": false,
+     "rating": 2.79999995231628,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g149",
+     "lie": false,
+     "rating": 2.81498742103577,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g152",
+     "lie": false,
+     "rating": 1.01333332061768,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g153",
+     "lie": false,
+     "rating": 0.214285716414452,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g158",
+     "lie": false,
+     "rating": 1.78772234916687,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g159",
+     "lie": false,
+     "rating": 2.69014096260071,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g164",
+     "lie": false,
+     "rating": 1.98692810535431,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g168",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g175",
+     "lie": false,
+     "rating": 1.90527391433716,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g180",
+     "lie": false,
+     "rating": 2.66254854202271,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g192",
+     "lie": false,
+     "rating": 2.19230771064758,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g193",
+     "lie": false,
+     "rating": 2.71764707565308,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g207",
+     "lie": false,
+     "rating": 1.81105172634125,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g222",
+     "lie": false,
+     "rating": 2.74157309532166,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g224",
+     "lie": false,
+     "rating": 1.93023252487183,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g225",
+     "lie": false,
+     "rating": 2.19553136825562,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g229",
+     "lie": false,
+     "rating": 2.07058835029602,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g230",
+     "lie": false,
+     "rating": 2.20779228210449,
+     "spoiler": 2
+    },
+    {
+     "category": "ero",
+     "id": "g236",
+     "lie": false,
+     "rating": 2.09243702888489,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g237",
+     "lie": false,
+     "rating": 2.53749990463257,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g291",
+     "lie": false,
+     "rating": 2.421875,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g292",
+     "lie": false,
+     "rating": 2.29565215110779,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g300",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g309",
+     "lie": false,
+     "rating": 2.01265811920166,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g310",
+     "lie": false,
+     "rating": 2.55172419548035,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g317",
+     "lie": false,
+     "rating": 1.95348834991455,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g318",
+     "lie": false,
+     "rating": 1.91352128982544,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g325",
+     "lie": false,
+     "rating": 1.39259254932404,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g333",
+     "lie": false,
+     "rating": 2.81381583213806,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g334",
+     "lie": false,
+     "rating": 2.94339632987976,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g357",
+     "lie": false,
+     "rating": 1.14017593860626,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g373",
+     "lie": false,
+     "rating": 2.67105269432068,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g407",
+     "lie": false,
+     "rating": 2.64835166931152,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g420",
+     "lie": false,
+     "rating": 2.81818175315857,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g452",
+     "lie": false,
+     "rating": 2.85542178153992,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g459",
+     "lie": false,
+     "rating": 2.75824165344238,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g461",
+     "lie": false,
+     "rating": 2.59925413131714,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g464",
+     "lie": false,
+     "rating": 1.85298156738281,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g476",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g505",
+     "lie": false,
+     "rating": 0.171842649579048,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g519",
+     "lie": false,
+     "rating": 1.45600879192352,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g544",
+     "lie": false,
+     "rating": 2.49322485923767,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g546",
+     "lie": false,
+     "rating": 1.61616158485413,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g553",
+     "lie": false,
+     "rating": 2.17582416534424,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g566",
+     "lie": false,
+     "rating": 1.55913972854614,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g567",
+     "lie": false,
+     "rating": 2.76216220855713,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g570",
+     "lie": false,
+     "rating": 2.84444451332092,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g574",
+     "lie": false,
+     "rating": 2.06374096870422,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g578",
+     "lie": false,
+     "rating": 2.67142868041992,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g599",
+     "lie": false,
+     "rating": 2.55434775352478,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g601",
+     "lie": false,
+     "rating": 2.6462996006012,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g602",
+     "lie": false,
+     "rating": 2.65151524543762,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g606",
+     "lie": false,
+     "rating": 2.90909099578857,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g617",
+     "lie": false,
+     "rating": 2.07341766357422,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g627",
+     "lie": false,
+     "rating": 0.886363625526428,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g631",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g633",
+     "lie": false,
+     "rating": 2.40298509597778,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g653",
+     "lie": false,
+     "rating": 2.40789484977722,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g661",
+     "lie": false,
+     "rating": 1.51946818828583,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g664",
+     "lie": false,
+     "rating": 2.49695110321045,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g672",
+     "lie": false,
+     "rating": 2.83248448371887,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g676",
+     "lie": false,
+     "rating": 2.05405402183533,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g679",
+     "lie": false,
+     "rating": 2.81318688392639,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g683",
+     "lie": false,
+     "rating": 2.43209886550903,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g692",
+     "lie": false,
+     "rating": 1.11408495903015,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g728",
+     "lie": false,
+     "rating": 2.72093033790588,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g733",
+     "lie": false,
+     "rating": 1.20000004768372,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g616",
+     "lie": false,
+     "rating": 2.79999995231628,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g757",
+     "lie": false,
+     "rating": 1.87878787517548,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g775",
+     "lie": false,
+     "rating": 2.60606050491333,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g790",
+     "lie": false,
+     "rating": 2.46428561210632,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g794",
+     "lie": false,
+     "rating": 2.29675316810608,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g820",
+     "lie": false,
+     "rating": 2.75,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g824",
+     "lie": false,
+     "rating": 2.03333330154419,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g839",
+     "lie": false,
+     "rating": 2.71428561210632,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g848",
+     "lie": false,
+     "rating": 2.45734405517578,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g851",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g862",
+     "lie": false,
+     "rating": 2.542405128479,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g868",
+     "lie": false,
+     "rating": 2.5652174949646,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g873",
+     "lie": false,
+     "rating": 2.63636374473572,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g874",
+     "lie": false,
+     "rating": 2.49462366104126,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g875",
+     "lie": false,
+     "rating": 2.39393949508667,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g876",
+     "lie": false,
+     "rating": 2.87654328346252,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g877",
+     "lie": false,
+     "rating": 2.90140843391418,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g878",
+     "lie": false,
+     "rating": 2.08108115196228,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g916",
+     "lie": false,
+     "rating": 1.94491529464722,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g976",
+     "lie": false,
+     "rating": 1.37777781486511,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g979",
+     "lie": false,
+     "rating": 1.54920637607574,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g980",
+     "lie": false,
+     "rating": 2.56338024139404,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g982",
+     "lie": false,
+     "rating": 2.43240308761597,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g991",
+     "lie": false,
+     "rating": 2.20000004768372,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g1005",
+     "lie": false,
+     "rating": 1.90625,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1019",
+     "lie": false,
+     "rating": 2.65217399597168,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1025",
+     "lie": false,
+     "rating": 2.78571438789368,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1053",
+     "lie": false,
+     "rating": 2.39149761199951,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1055",
+     "lie": false,
+     "rating": 1.625,
+     "spoiler": 2
+    },
+    {
+     "category": "ero",
+     "id": "g1087",
+     "lie": false,
+     "rating": 0.333333343267441,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1129",
+     "lie": false,
+     "rating": 2.90000009536743,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1154",
+     "lie": false,
+     "rating": 1.6818687915802,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1190",
+     "lie": false,
+     "rating": 1.51633989810944,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1200",
+     "lie": false,
+     "rating": 2.32608699798584,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1204",
+     "lie": false,
+     "rating": 1.52409899234772,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1234",
+     "lie": false,
+     "rating": 2.45945954322815,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1246",
+     "lie": false,
+     "rating": 2.81538462638855,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1260",
+     "lie": false,
+     "rating": 1.57348346710205,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g1275",
+     "lie": false,
+     "rating": 2.14705872535706,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1297",
+     "lie": false,
+     "rating": 1.97142851352692,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1324",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1467",
+     "lie": false,
+     "rating": 0.150375932455063,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1474",
+     "lie": false,
+     "rating": 2.88235282897949,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1478",
+     "lie": false,
+     "rating": 2.36363625526428,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1486",
+     "lie": false,
+     "rating": 1,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1540",
+     "lie": false,
+     "rating": 1.01999998092651,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g1543",
+     "lie": false,
+     "rating": 0.85526317358017,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1561",
+     "lie": false,
+     "rating": 1.07142853736877,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1581",
+     "lie": false,
+     "rating": 2.08333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1582",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1646",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1678",
+     "lie": false,
+     "rating": 2.36842107772827,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g1695",
+     "lie": false,
+     "rating": 2.46153855323792,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1889",
+     "lie": false,
+     "rating": 2.88095235824585,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1897",
+     "lie": false,
+     "rating": 2.86666655540466,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1903",
+     "lie": false,
+     "rating": 1.50347495079041,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1954",
+     "lie": false,
+     "rating": 2.14705872535706,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g1978",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g2033",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g2086",
+     "lie": false,
+     "rating": 2.14285707473755,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g2149",
+     "lie": false,
+     "rating": 1.75,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2159",
+     "lie": false,
+     "rating": 2.53846144676208,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2411",
+     "lie": false,
+     "rating": 2.26666665077209,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2452",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2461",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2466",
+     "lie": false,
+     "rating": 2.73333334922791,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g2589",
+     "lie": false,
+     "rating": 1.92499995231628,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g2619",
+     "lie": false,
+     "rating": 2.20000004768372,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2635",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g2708",
+     "lie": false,
+     "rating": 2.85714292526245,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g2926",
+     "lie": false,
+     "rating": 2.75,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3005",
+     "lie": false,
+     "rating": 2.875,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3106",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g3127",
+     "lie": false,
+     "rating": 2.71428561210632,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3129",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g3131",
+     "lie": false,
+     "rating": 1.33333337306976,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g3147",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3161",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g3171",
+     "lie": false,
+     "rating": 2.57142853736877,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3204",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3324",
+     "lie": false,
+     "rating": 1.20000004768372,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g3325",
+     "lie": false,
+     "rating": 1.86666667461395,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3349",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 1
+    },
+    {
+     "category": "tech",
+     "id": "g3407",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3415",
+     "lie": false,
+     "rating": 1.79999995231628,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3520",
+     "lie": false,
+     "rating": 1.5,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g250",
+     "lie": false,
+     "rating": 1.28571426868439,
+     "spoiler": 2
+    },
+    {
+     "category": "cont",
+     "id": "g500",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g499",
+     "lie": false,
+     "rating": 2.62222218513489,
+     "spoiler": 2
+    },
+    {
+     "category": "tech",
+     "id": "g964",
+     "lie": false,
+     "rating": 2.90909099578857,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1182",
+     "lie": false,
+     "rating": 2.91025638580322,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g2075",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3137",
+     "lie": false,
+     "rating": 1,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3998",
+     "lie": false,
+     "rating": 1,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g3438",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g454",
+     "lie": false,
+     "rating": 0.321428567171097,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g58",
+     "lie": false,
+     "rating": 2.36263728141785,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g312",
+     "lie": false,
+     "rating": 2.11111116409302,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3464",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    }
+   ],
+   "title": "Fate/stay night",
+   "votecount": 19621
+  },
+  {
+   "alttitle": null,
+   "description": "Haramase Simulator is an open ended visual-novel focused on the impregnation 'fetish'. In it, you are free to roam around and impregnate as many women as you can, provided you know how to manage your stamina, money and other stats. The game is currently being worked on by a bunch of anons, and it's in the very early stages of development, so expect it to be a little rough around the edges. The characters are an ensemble of some of our favourite hentai girls, shamelessly ripped off from commercial Japanese visual novels.",
+   "developers": [
+    {
+     "id": "p27020",
+     "name": "waifu.nl"
+    }
+   ],
+   "devstatus": 2,
+   "id": "v20043",
+   "image": {
+    "url": "https://t.vndb.org/cv/81/130281.jpg"
+   },
+   "rating": 63.7,
+   "tags": [
+    {
+     "category": "ero",
+     "id": "g23",
+     "lie": false,
+     "rating": 2.75,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g40",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g92",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g104",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g208",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g214",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g272",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g396",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g594",
+     "lie": false,
+     "rating": 1.66666662693024,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g743",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g749",
+     "lie": false,
+     "rating": 0.666666686534882,
+     "spoiler": 1
+    },
+    {
+     "category": "ero",
+     "id": "g878",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 1
+    },
+    {
+     "category": "ero",
+     "id": "g916",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g978",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g986",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g992",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1446",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1582",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "ero",
+     "id": "g1735",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "ero",
+     "id": "g2247",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g2564",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "ero",
+     "id": "g2589",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g3076",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g3459",
+     "lie": false,
+     "rating": 2.75,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g32",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1356",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1581",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g133",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3204",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    }
+   ],
+   "title": "Haramase Simulator",
+   "votecount": 144
+  },
+  {
+   "alttitle": null,
+   "description": "You're moving with your best friend to the city of Kredon, home to some of the best schools and universities in the country, to continue your studies. However, in Kredon, there's only one thing everyone talks about: ETERNUM—the virtual, hyper-reality MMORPG game released a few years ago that revolutionized the world of technology.\n\nWith a neural implant that recreates the five senses, it becomes impossible to distinguish between the game and the real world.\nThousands of servers form the network of Eternum: from colorful, magic-filled fantasy worlds to foggy sci-fi cities, no world is beyond reach.\n\nNevertheless, looking beyond the surface, there's a darker side to this pretty facade: black markets, torture, rape, illegal content trafficking, unlawful assemblies, data theft… Eternum follows the rules of no man.\n\nFor some reason, governments turn a blind eye to this; there's no regulation and no control. Some say it's because the game is highly addictive, some say it's because the market moves millions of dollars daily, some say those in power have been bribed, and others say… there's something else going on.\n\nAnd you? What's your role in this story?\n\nWell... That's up to you now.\n\n[From [url=https://caribdis.itch.io/eternum]Itch.io[/url]]",
+   "developers": [
+    {
+     "id": "p12276",
+     "name": "Caribdis"
+    }
+   ],
+   "devstatus": 1,
+   "id": "v31929",
+   "image": {
+    "url": "https://t.vndb.org/cv/83/85883.jpg"
+   },
+   "rating": 87.1,
+   "tags": [
+    {
+     "category": "cont",
+     "id": "g7",
+     "lie": false,
+     "rating": 0.899999976158142,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g23",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g32",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g96",
+     "lie": false,
+     "rating": 2.79999995231628,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g133",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g161",
+     "lie": false,
+     "rating": 0.933333337306976,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g392",
+     "lie": false,
+     "rating": 0.666666686534882,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g422",
+     "lie": false,
+     "rating": 0.833333313465118,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g442",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g464",
+     "lie": false,
+     "rating": 1.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g465",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g530",
+     "lie": false,
+     "rating": 0.833333313465118,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g633",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1080",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g728",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g1276",
+     "lie": false,
+     "rating": 1.60000002384186,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1283",
+     "lie": false,
+     "rating": 0.833333313465118,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1581",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1624",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1648",
+     "lie": false,
+     "rating": 2.71428561210632,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1764",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g2631",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g2693",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g3147",
+     "lie": false,
+     "rating": 2.40000009536743,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3161",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3204",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g3723",
+     "lie": false,
+     "rating": 2.59999990463257,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g201",
+     "lie": false,
+     "rating": 2.66666674613953,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g203",
+     "lie": false,
+     "rating": 2.33333325386047,
+     "spoiler": 0
+    },
+    {
+     "category": "tech",
+     "id": "g297",
+     "lie": false,
+     "rating": 0.75,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g1190",
+     "lie": false,
+     "rating": 2.25,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3171",
+     "lie": false,
+     "rating": 2.14285707473755,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g383",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 1
+    },
+    {
+     "category": "cont",
+     "id": "g462",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g420",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g3151",
+     "lie": false,
+     "rating": 1.5,
+     "spoiler": 0
+    },
+    {
+     "category": "ero",
+     "id": "g2589",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g3415",
+     "lie": false,
+     "rating": 1.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1920",
+     "lie": false,
+     "rating": 2.5,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1656",
+     "lie": false,
+     "rating": 3,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1491",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g2445",
+     "lie": false,
+     "rating": 2,
+     "spoiler": 0
+    },
+    {
+     "category": "cont",
+     "id": "g1312",
+     "lie": false,
+     "rating": 2.28571438789368,
+     "spoiler": 0
+    }
+   ],
+   "title": "Eternum",
+   "votecount": 756
+  }
+ ]
+}

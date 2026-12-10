@@ -89,7 +89,9 @@ test('optional site settings reset a declined request and revoke granted permiss
 test('new sites remain optional and F95 scripts load the shared URL rules first', () => {
     const manifest = JSON.parse(readFileSync(path.join(__dirname,'../extension/manifest.json'),'utf8'));
     assert.ok(manifest.permissions.includes('scripting'));
-    assert.equal(manifest.optional_host_permissions.length,8);
+    assert.equal(manifest.optional_host_permissions.length,9);
+    assert.ok(manifest.optional_host_permissions.includes('https://store.steampowered.com/*'));
+    assert.ok(manifest.web_accessible_resources[0].matches.includes('https://store.steampowered.com/*'));
     for (const origin of manifest.optional_host_permissions) {
         assert.ok(!manifest.host_permissions.includes(origin));
         assert.ok(!manifest.content_scripts.some(script=>script.matches.includes(origin)));
@@ -297,4 +299,52 @@ test('a failed LewdCorner library lookup keeps the badge and checks again', asyn
         assert.equal(badges().length,1);
         assert.equal(card.dataset.wlibChecked,'25455');
     }
+});
+
+test('the Steam widget shows only on app pages with the app name, developers and cover', () => {
+    const source = readFileSync(path.join(__dirname,'../extension/sites/steam.js'),'utf8');
+    const storeLinks = {};
+    vm.runInNewContext(readFileSync(path.join(__dirname,'../extension/store-links.js'),'utf8'),{globalThis:storeLinks,URL});
+    const run = (href, {name = 'Steam Game', developers = ['Studio','Studio','Second'], image = 'https://cdn/header.jpg'} = {}) => {
+        const shown = [];
+        const nodes = {
+            '#appHubAppName': name === null ? null : {textContent:` ${name} `},
+            'meta[property="og:image"]': {content:image},
+        };
+        const document = {
+            querySelector:selector=>nodes[selector] ?? null,
+            querySelectorAll:selector=>selector === '#developers_list a' ? developers.map(textContent=>({textContent})) : [],
+        };
+        vm.runInNewContext(source,{location:{href},document,WLibStoreLinks:storeLinks.WLibStoreLinks,WLibSiteWidget:{show:(...args)=>shown.push(args)}});
+        return shown;
+    };
+    const [[page, extra, metadata]] = run('https://store.steampowered.com/app/339800/Steam_Game/');
+    assert.deepEqual({source:page.source,id:page.id},{source:'steam',id:'339800'});
+    assert.equal(extra.length,0);
+    assert.deepEqual({...metadata},{title:'Steam Game',developer:'Studio, Second',coverImage:'https://cdn/header.jpg'});
+    for (const href of [
+        'https://store.steampowered.com/agecheck/app/339800/',
+        'https://store.steampowered.com/search/?term=game',
+        'https://store.steampowered.com/bundle/123/',
+        'https://store.steampowered.com/sub/456/',
+        'https://store.steampowered.com/',
+    ]) assert.equal(run(href).length,0,href);
+    // An age gate shown inside an app page has no app name yet.
+    assert.equal(run('https://store.steampowered.com/app/339800/',{name:null}).length,0);
+});
+
+test('a Steam permission registers the Steam page script', async () => {
+    const granted = new Set(['https://store.steampowered.com/*']), registered = new Map();
+    const contains = ({origins}, callback) => {const allowed = origins.every(origin=>granted.has(origin)); return callback ? callback(allowed) : Promise.resolve(allowed);};
+    const context = vm.createContext({console,AbortController,setTimeout,clearTimeout,URL,chrome:{
+        runtime:{onMessage:{addListener(){}},onStartup:{addListener(){}},onInstalled:{addListener(){}}},
+        permissions:{contains,onAdded:{addListener(){}},onRemoved:{addListener(){}}},
+        tabs:{query:async()=>[]},
+        scripting:{getRegisteredContentScripts:async()=>[...registered.values()],registerContentScripts:async scripts=>scripts.forEach(script=>registered.set(script.id,script)),unregisterContentScripts:async({ids})=>ids.forEach(id=>registered.delete(id)),insertCSS:async()=>{},executeScript:async()=>{}},
+    }});
+    vm.runInContext(readFileSync(path.join(__dirname,'../extension/background.js'),'utf8'),context);
+    await new Promise(resolve => setTimeout(resolve, 0)); // the first sync starts a tick later
+    await vm.runInContext('siteRegistrationQueue',context);
+    assert.deepEqual(Array.from(registered.get('wlib-steam').matches),['https://store.steampowered.com/*']);
+    assert.equal(registered.get('wlib-steam').js.at(-1),'sites/steam.js');
 });

@@ -14,6 +14,11 @@ from core.source_choices import BUILTIN_PROVIDER_ORDER
 THREAD_COLUMNS: dict[str, str] = {"f95": "f95_url", "lc": "lc_url"}
 
 BUILTIN_PROVIDER_IDS: frozenset[str] = frozenset(BUILTIN_PROVIDER_ORDER)
+# The provider ids `games.latest_site` may hold: the ones wLib 1.1.0 knows
+# (backward-compatibility). A provider added later never writes it.
+LATEST_SITE_IDS: frozenset[str] = frozenset(
+    {"f95", "lc", "dlsite", "vndb", "ryuugames"}
+)
 _BUILTIN_ORDER_INDEX: dict[str, int] = {
     site: index for index, site in enumerate(BUILTIN_PROVIDER_ORDER)
 }
@@ -58,6 +63,17 @@ class Capability(StrEnum):
     THREAD_STATES = "thread_states"
     # The site's threads list game builds the build picker can download.
     BUILDS = "builds"
+    # The provider reads field values from the site during update checks.
+    LIVE_VALUES = "live_values"
+    # The provider reports a development status outside forum thread prefixes.
+    DEV_STATUS = "dev_status"
+
+
+# A provider with one of these capabilities and a `make_checker()` hook takes
+# part in update checks (`registry.checkers()`).
+CHECK_CAPABILITIES: frozenset[Capability] = frozenset(
+    {Capability.VERSION, Capability.DEV_STATUS, Capability.LIVE_VALUES}
+)
 
 
 # A provider id whose builds the build picker offers (`Capability.BUILDS`).
@@ -361,12 +377,26 @@ class F95Pages(Protocol):
     ) -> dict[int, dict[str, object]]: ...
 
 
+class GameSourcesReader(Protocol):
+    """The sources each game uses, catalog-group partners included
+    (`game_sources.sources_for_games()`), by game id."""
+
+    def __call__(
+        self, games: Sequence[Mapping[str, object]]
+    ) -> Mapping[int, Sequence[SourceRef]]: ...
+
+
 @dataclass(frozen=True)
 class CheckServices:
-    """The app services a provider's version checker may use."""
+    """The app services a provider's version checker may use.
+
+    Without `sources`, a checker that needs a game's sources sees only the
+    game's own ones.
+    """
 
     scraper: F95Scraper
     pages: F95Pages
+    sources: GameSourcesReader | None = None
 
 
 class VersionChecker(Protocol):

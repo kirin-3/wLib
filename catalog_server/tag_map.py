@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Read and check the curated tag maps (DLsite genres and VNDB tags)."""
+"""Read and check the curated tag maps (DLsite genres, Steam, itch.io and VNDB tags)."""
 
 import logging
 import re
@@ -26,6 +26,21 @@ def normalize_vndb_tag_id(value: object) -> str:
     `g133`); empty when the value is not a tag ID."""
     match = _VNDB_TAG_ID_RE.fullmatch(str(value).strip().casefold())
     return f"g{int(match.group(1))}" if match else ""
+
+
+def normalize_numeric_tag_id(value: object) -> str:
+    """A numeric tag ID without leading zeros (Steam); empty when it is not one."""
+    text = str(value).strip()
+    return str(int(text)) if text.isdecimal() and len(text) <= 12 else ""
+
+
+_SLUG_RE = re.compile(r"[a-z0-9][a-z0-9-]*")
+
+
+def normalize_tag_slug(value: object) -> str:
+    """An itch.io tag slug in lower case; empty when it is not one."""
+    text = str(value).strip().casefold()
+    return text if _SLUG_RE.fullmatch(text) else ""
 
 
 def _vndb_names(state: StateStore) -> dict[str, str]:
@@ -62,6 +77,29 @@ SITES: dict[str, SiteMap] = {
         normalize=normalize_genre_id,
         default="keep",
         names=lambda state: state.dlsite_genre_names(),
+    ),
+    "steam": SiteMap(
+        site="steam",
+        title="Steam",
+        path=DATA_DIR / "steam_tag_map.tsv",
+        id_column="tag_id",
+        id_label="tag",
+        id_hint="a numeric Steam tag ID",
+        normalize=normalize_numeric_tag_id,
+        default="drop",
+        names=lambda state: state.steam_tag_names(),
+    ),
+    "itch": SiteMap(
+        site="itch",
+        title="itch.io",
+        path=DATA_DIR / "itch_tag_map.tsv",
+        id_column="tag_slug",
+        id_label="tag",
+        id_hint="an itch.io tag slug such as visual-novel",
+        normalize=normalize_tag_slug,
+        default="drop",
+        # itch.io tags are slugs; the map's note column names them.
+        names=lambda _state: {},
     ),
     "vndb": SiteMap(
         site="vndb",

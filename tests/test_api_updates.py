@@ -6290,6 +6290,20 @@ def test_single_game_check_accepts_ryuugames_and_rejects_games_without_a_version
     monkeypatch.setattr(game_lookup, "resolve_page", read)
     assert api.check_game_for_updates(999999)["error_code"] == "game_not_found"
     assert api.check_game_for_updates(dlsite)["error_code"] == "no_version_source"
+    steam = add_game("Steam", "/steam")
+    database.replace_game_links(
+        steam,
+        "user",
+        [
+            {
+                "source": "steam",
+                "id": "339800",
+                "url": "https://store.steampowered.com/app/339800/",
+            }
+        ],
+    )
+    # Steam gives values only, never a version or a status.
+    assert api.check_game_for_updates(steam)["error_code"] == "no_version_source"
     # Catalog off: the post is read live (design D6).
     from core import ryuugames
 
@@ -6318,3 +6332,74 @@ def test_single_game_check_accepts_ryuugames_and_rejects_games_without_a_version
     assert result["success"] and result["has_update"]
     assert (result["version"], result["latest_site"]) == ("2.0", "ryuugames")
     read.assert_called_once_with("https://www.ryuugames.com/?p=42")
+
+
+def test_single_check_of_a_vndb_only_game_reads_vndb(monkeypatch):
+    from core import database, vndb
+
+    asked: list[list[str]] = []
+
+    def read_vns(ids, *, cancelled=None):  # noqa: ANN001
+        _ = cancelled
+        asked.append(list(ids))
+        return vndb.VnReads(
+            found={vid: vndb.parse_vn({"id": vid, "title": "Novel"}) for vid in ids}
+        )
+
+    monkeypatch.setattr(vndb, "read_vns", read_vns)
+    api = Api()
+    game_id = add_game("VN", "/vn")
+    database.replace_game_links(
+        game_id,
+        "user",
+        [{"source": "vndb", "id": "v17", "url": "https://vndb.org/v17"}],
+    )
+    result = api.check_game_for_updates(game_id)
+    assert result["success"] is True and result["no_version"] is True
+    assert result["note"] == "Checked VNDB; no version to compare."
+    assert asked == [["v17"]]
+    # A second single check reads again, whatever the 20-hour rule says.
+    _ = api.check_game_for_updates(game_id)
+    assert asked == [["v17"], ["v17"]]
+
+    monkeypatch.setattr(
+        vndb, "read_vns", lambda ids, cancelled=None: vndb.VnReads(failed=set(ids))
+    )
+    failed = api.check_game_for_updates(game_id)
+    assert failed["success"] is False
+    assert failed["error_code"] == "vndb_unreachable"
+
+
+def test_a_bulk_check_with_a_vndb_only_game_completes(monkeypatch):
+    """Live-values checkers add no result rows, so a game only they select
+    must not count in the total (else the check never runs through)."""
+    import time
+
+    from core import database, vndb
+
+    asked: list[list[str]] = []
+
+    def read_vns(ids, *, cancelled=None):  # noqa: ANN001
+        _ = cancelled
+        asked.append(list(ids))
+        return vndb.VnReads(
+            found={vid: vndb.parse_vn({"id": vid, "title": "Novel"}) for vid in ids}
+        )
+
+    monkeypatch.setattr(vndb, "read_vns", read_vns)
+    api = Api()
+    game_id = add_game("VN", "/vn")
+    database.replace_game_links(
+        game_id,
+        "user",
+        [{"source": "vndb", "id": "v17", "url": "https://vndb.org/v17"}],
+    )
+    assert api.check_all_updates()["success"] is True
+    deadline = time.monotonic() + 10
+    while api.get_update_status()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    status = api.get_update_status()
+    assert asked == [["v17"]]
+    assert (status["total"], status["checked"]) == (0, 0)
+    assert (status["outcome"], status["error"]) == ("completed", "")
+    assert status["results"] == []

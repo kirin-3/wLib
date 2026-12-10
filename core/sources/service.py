@@ -14,7 +14,7 @@ from typing import cast, final
 
 from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
-from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
+from core.sources.base import RESOLVED_FIELDS, Capability, SourceRef, SourceValues
 from core.sources.game_sources import sources_for_games
 from core.sources.identity import (
     game_identities,
@@ -47,14 +47,25 @@ BATCH_SIZE = 200
 _PAGE_SITES = frozenset({"f95", "lc"})
 
 
-def _read_values(ref: SourceRef, owned: frozenset[str]) -> bool:
+def _read_values(
+    ref: SourceRef, owned: frozenset[str], row: Mapping[str, object] | None = None
+) -> bool:
     """Whether the row holds values wLib read itself, kept with the catalog off.
 
-    F95 and LC page reads, and DLsite works the signed-in account owns (the
-    purchase read gives their values, design D3).
+    F95 and LC page reads, DLsite works the signed-in account owns (the
+    purchase read gives their values, design D3), and sources of a provider
+    with `live_values` that an update check read live (`live_at`).
     """
-    return ref.site in _PAGE_SITES or (
+    if ref.site in _PAGE_SITES or (
         ref.site == "dlsite" and ref.external_id.upper() in owned
+    ):
+        return True
+    provider = get_provider(ref.site)
+    return (
+        row is not None
+        and bool(str(row.get("live_at") or ""))
+        and provider is not None
+        and Capability.LIVE_VALUES in provider.capabilities
     )
 
 
@@ -292,7 +303,9 @@ def resolve_games(
                                 stored_at,
                                 cat_vals,
                                 cat_at,
-                                replace_on_newer=not _read_values(ref, owned),
+                                replace_on_newer=not _read_values(
+                                    ref, owned, existing if same_id else None
+                                ),
                             )
                             needs_upsert = (
                                 not same_id
@@ -315,7 +328,9 @@ def resolve_games(
                                 SourceValues,
                                 cast(object, {**merged, "values_at": merged_at}),
                             )
-                        elif stored_vals and _read_values(ref, owned):
+                        elif stored_vals and _read_values(
+                            ref, owned, existing if same_id else None
+                        ):
                             effective_values[ref.site] = cast(
                                 SourceValues,
                                 cast(object, {**stored_vals, "values_at": stored_at}),
@@ -323,7 +338,9 @@ def resolve_games(
                     else:
                         # Spec: when the catalog is off/missing/unreadable,
                         # catalog sources give no values and change nothing.
-                        if stored_vals and _read_values(ref, owned):
+                        if stored_vals and _read_values(
+                            ref, owned, existing if same_id else None
+                        ):
                             effective_values[ref.site] = cast(
                                 SourceValues,
                                 cast(object, {**stored_vals, "values_at": stored_at}),
@@ -434,12 +451,16 @@ def source_values_for_game(
                 stored_at,
                 cat_vals,
                 cat_at,
-                replace_on_newer=not _read_values(ref, owned),
+                replace_on_newer=not _read_values(
+                    ref, owned, existing if same_id else None
+                ),
             )
             effective[ref.site] = cast(
                 SourceValues, cast(object, {**merged, "values_at": merged_at})
             )
-        elif stored_vals and (catalog_on or _read_values(ref, owned)):
+        elif stored_vals and (
+            catalog_on or _read_values(ref, owned, existing if same_id else None)
+        ):
             effective[ref.site] = cast(
                 SourceValues, cast(object, {**stored_vals, "values_at": stored_at})
             )

@@ -93,7 +93,7 @@ GENERAL_SETTINGS_KEYS = (
     "torrent_seed_mode",
     "torrent_seed_ratio",
     "torrent_seed_hours",
-    # "Add tags from LC, DLsite and VNDB" (core.source_tags), on by default.
+    # "Add tags from LC, DLsite, VNDB, Steam and itch.io" (core.source_tags), on by default.
     "source_tags_enabled",
     # True once the F95 account import gave its two list tags default colors.
     "f95_list_tag_colors_seeded",
@@ -732,8 +732,10 @@ def compare_iso_moments(left: str, right: str) -> int | None:
     return _compare_moments(left, right)
 
 
-# Columns `_migrate_schema` adds to `game_source_state` (both TEXT, '' default).
-GAME_SOURCE_STATE_STATUS_COLUMNS = ("dev_status", "status_at")
+# Columns `_migrate_schema` adds to `game_source_state` (all TEXT, '' default).
+# `live_at` is the time of the last live VNDB or Steam read of the source
+# (vndb-steam-providers); like the whole table it is device-local.
+GAME_SOURCE_STATE_STATUS_COLUMNS = ("dev_status", "status_at", "live_at")
 
 
 # `dlsite_purchases` columns (design D2). `genre_ids` holds the work's
@@ -853,6 +855,7 @@ def upsert_game_source_state(
     latest_at: str | None = None,
     dev_status: str | None = None,
     status_at: str | None = None,
+    live_at: str | None = None,
     connection: sqlite3.Connection | None = None,
 ) -> None:
     """Insert or update one device-local `game_source_state` row.
@@ -874,6 +877,7 @@ def upsert_game_source_state(
                 latest_at=latest_at,
                 dev_status=dev_status,
                 status_at=status_at,
+                live_at=live_at,
                 connection=conn,
             )
         return
@@ -891,6 +895,7 @@ def upsert_game_source_state(
         latest_at=latest_at,
         dev_status=dev_status,
         status_at=status_at,
+        live_at=live_at,
         connection=connection,
     )
 

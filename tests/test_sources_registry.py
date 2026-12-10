@@ -21,24 +21,36 @@ from core.sources import (
 
 
 def test_registry_default_order_and_capabilities():
-    assert PROVIDER_ORDER == ("f95", "lc", "dlsite", "vndb", "ryuugames")
-    assert [p.id for p in all_providers()] == [
+    assert PROVIDER_ORDER == (
         "f95",
         "lc",
         "dlsite",
         "vndb",
         "ryuugames",
-    ]
-    assert [p.order for p in all_providers()] == [0, 1, 2, 3, 4]
+        "steam",
+        "itch",
+        "animesharing",
+    )
+    assert [p.id for p in all_providers()] == list(PROVIDER_ORDER)
+    assert [p.order for p in all_providers()] == [0, 1, 2, 3, 4, 5, 6, 7]
     assert Capability.VERSION in get_provider("f95").capabilities
     assert Capability.VERSION in get_provider("lc").capabilities
     assert Capability.VERSION in get_provider("ryuugames").capabilities
     assert Capability.VERSION not in get_provider("dlsite").capabilities
     assert Capability.VERSION not in get_provider("vndb").capabilities
+    steam = get_provider("steam")
+    assert steam.display_name == "Steam"
+    assert steam.capabilities == {
+        Capability.IDENTIFY,
+        Capability.VALUES,
+        Capability.LIVE_VALUES,
+    }
+    for site, name in (("itch", "itch.io"), ("animesharing", "Anime-Sharing")):
+        provider = get_provider(site)
+        assert provider.display_name == name
+        assert provider.capabilities == {Capability.IDENTIFY, Capability.VALUES}
     # Link-only store sites are not providers.
     for non_provider in (
-        "steam",
-        "itch",
         "fanza",
         "patreon",
         "subscribestar",
@@ -623,23 +635,29 @@ class _VersionOnlyProvider:
         return {}
 
 
-def test_version_checkers_come_from_provider_capabilities():
+class _StatusOnlyProvider(_VersionOnlyProvider):
+    """A provider that declares `dev_status` and `live_values` but offers no checker."""
+
+    id = "test-status-site"
+    capabilities = frozenset(
+        {Capability.IDENTIFY, Capability.DEV_STATUS, Capability.LIVE_VALUES}
+    )
+
+
+def test_checkers_come_from_provider_capabilities():
     from core.api import Api
     from core.sources.base import CheckServices
-    from core.sources.registry import PROVIDERS, version_checkers
+    from core.sources.registry import PROVIDERS, checkers, version_checkers
 
     api = Api()
     services = CheckServices(
         scraper=api.scraper,
         pages=api._f95_pages(),  # pyright: ignore[reportPrivateUsage]
     )
-    # F95, LC and Ryuugames declare `version`; DLsite and VNDB do not.
-    assert [checker.site for checker in version_checkers(services)] == [
-        "lc",
-        "f95",
-        "ryuugames",
-    ]
-    # A provider with the capability but no checker is skipped without an error.
-    providers = (*PROVIDERS, _VersionOnlyProvider())
-    sites = [checker.site for checker in version_checkers(services, providers)]
-    assert sites == ["lc", "f95", "ryuugames"]
+    expected = [checker.site for checker in checkers(services)]
+    # The old name stays for callers that still use it.
+    assert [checker.site for checker in version_checkers(services)] == expected
+    # A provider with a check capability but no checker is skipped without an error.
+    providers = (*PROVIDERS, _VersionOnlyProvider(), _StatusOnlyProvider())
+    sites = [checker.site for checker in checkers(services, providers)]
+    assert sites == expected

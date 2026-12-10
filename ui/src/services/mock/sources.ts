@@ -9,14 +9,18 @@ import { readMockGames } from "./games";
 import { readMockSettings } from "./settings";
 import { sourceInUse } from "../../utils/gameSources.ts";
 
-const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
+const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 const DISPLAY_NAMES: Record<string, string> = {
   f95: "F95Zone",
   lc: "LewdCorner",
   dlsite: "DLsite",
   vndb: "VNDB",
   ryuugames: "Ryuugames",
+  steam: "Steam",
+  itch: "itch.io",
+  animesharing: "Anime-Sharing",
 };
+const STEAM_RATING = { rating: "4.8/5 (23,975 reviews)", rating_count: 23975 };
 const DLSITE_RATING = { rating: "4.5/5 (120 reviews)", rating_count: 120 };
 const VNDB_RATING = { rating: "3.9/5 (340 reviews)", rating_count: 340 };
 
@@ -134,6 +138,7 @@ const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
             : `${DISPLAY_NAMES[link.source]} Circle`,
         ...(link.source === "dlsite" ? { original_title: "原題サンプル", ...DLSITE_RATING } : {}),
         ...(link.source === "vndb" ? VNDB_RATING : {}),
+        ...(link.source === "steam" ? STEAM_RATING : {}),
       },
     });
   }
@@ -265,6 +270,8 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     ignored,
     rating: ignored || turnedOff(entry) ? "" : entry.values.rating || "",
     rating_count: ignored ? null : entry.values.rating_count ?? null,
+    // VNDB is the status source; the mock VN is finished.
+    dev_status: !ignored && entry.site === "vndb" ? "completed" : "",
   });
 
   return {

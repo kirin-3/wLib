@@ -153,7 +153,7 @@ const saveNow = (status: ReturnType<typeof useSaveStatus>, payload: SettingsPayl
   const result = await api.saveSettings(payload);
   if (!result || result.success === false) throw new Error(result?.error || "Unknown error");
 });
-// "Add tags from LC, DLsite and VNDB": on by default; a change merges every game's tags again.
+// "Add tags from LC, DLsite, VNDB, Steam and itch.io": on by default; a change merges every game's tags again.
 const sourceTagsEnabled = ref(true);
 const sourceTagsSaving = ref(false);
 const sourceTagsStatus = useSaveStatus();
@@ -2947,10 +2947,10 @@ const browseUrm = async () => {
 
         <SettingsGroup id="source-tags" title="Tags">
           <template #actions><SettingsHelpLink page="Getting-Started" anchor="tags" /></template>
-          <SettingRow data-settings-row="source_tags_enabled" data-settings-bound data-keywords="tags genres dlsite vndb lewdcorner lc merge sources"
+          <SettingRow data-settings-row="source_tags_enabled" data-settings-bound data-keywords="tags genres dlsite vndb steam itch lewdcorner lc merge sources"
             v-show="settingsRowVisible('source_tags_enabled')" data-testid="settings-source-tags"
-            label="Add tags from LC, DLsite and VNDB" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
-            help="Games also get the tags of their LewdCorner thread, DLsite work and VNDB entry, with F95Zone names where they match. Tags you removed stay removed. Off removes the tags that only these sites gave."
+            label="Add tags from LC, DLsite, VNDB, Steam and itch.io" label-id="settings-source_tags_enabled-label" control-id="settings-source_tags_enabled"
+            help="Games also get the tags of their LewdCorner thread, DLsite work, VNDB entry, Steam app and itch.io game, with F95Zone names where they match. Tags you removed stay removed. Off removes the tags that only these sites gave."
             :save-state="sourceTagsStatus.state.value" :save-error="sourceTagsStatus.error.value">
             <label class="relative inline-flex items-center cursor-pointer shrink-0">
               <input

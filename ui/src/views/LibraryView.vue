@@ -209,7 +209,7 @@ interface ModalUpdateState extends UpdateNotice {
 }
 
 import { downloadSites, normalizeLcThreadUrl } from "../utils/lewdcorner";
-import { hasVersionSource } from "../utils/gameSources";
+import { hasCheckSource } from "../utils/gameSources";
 import { extensionGameId, readStoreLinks, gamePage } from "../utils/storeLinks";
 import { copyLink } from "../utils/copyLink";
 import { launchNoticeMessage } from "../utils/webPlayer";
@@ -272,7 +272,7 @@ const customStatusesLoaded = ref(false);
 const catalogEnabled = ref(false);
 // Sites turned off in Settings: no update source, no filter option.
 const sitesOff = useSitesOff();
-const canCheckGame = (game: GameRecord) => hasVersionSource(game, catalogEnabled.value, sitesOff.value);
+const canCheckGame = (game: GameRecord) => hasCheckSource(game, sitesOff.value);
 const sourceOptions = computed(() =>
   librarySourceOptions(sitesOff.value, [...paneFilterSources.value, ...paneFilterExcludedSources.value]),
 );
@@ -2576,6 +2576,12 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
     const result = await api.checkGameForUpdates(game.id);
     if (result && result.success) {
       await loadGames();
+      if (result.no_version) {
+        return {
+          type: "success" as const,
+          message: `${game.title}: ${result.note ?? "Checked; no version to compare."}`,
+        };
+      }
       if (result.note) notify(result.note, "info");
       if (result.newly_abandoned) notify(`${game.title} was abandoned by its developer`, "info");
       if (result.newly_finished) {

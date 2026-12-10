@@ -8,7 +8,7 @@ import pytest
 
 from core.sources.identity import (
     game_identities,
-    has_version_source,
+    has_check_source,
     source_in_use,
     sources_in_use,
 )
@@ -27,10 +27,7 @@ def test_sources_in_use(case: dict) -> None:
     assert [ref.site for ref in sources_in_use(game, off=off)] == case["sources"]
     for ref in game_identities(game):
         assert source_in_use(game, ref, off=off) == (ref.site in case["sources"])
-    assert (
-        has_version_source(game, catalog_enabled=case["catalog_enabled"], off=off)
-        == case["has_version_source"]
-    )
+    assert has_check_source(game, off=off) == case["has_check_source"]
 
 
 def test_sources_off_setting_is_read_and_cached() -> None:
@@ -43,13 +40,18 @@ def test_sources_off_setting_is_read_and_cached() -> None:
         "links": [{"source": "vndb", "id": "v42", "url": "https://vndb.org/v42"}],
     }
     assert [ref.site for ref in sources_in_use(game)] == ["f95", "vndb"]
-    database.update_setting("sources_off", '["vndb", "itch", "F95"]')
+    database.update_setting("sources_off", '["vndb", "fanza", "F95"]')
     assert sites_off() == {"f95", "vndb"}
     assert sources_in_use(game) == []
     database.update_setting("sources_off", "[]")
     assert [ref.site for ref in sources_in_use(game)] == ["f95", "vndb"]
     assert normalize_sources_off("not json") == []
     assert normalize_sources_off(["ryuugames", "dlsite", 3]) == ["dlsite", "ryuugames"]
+    assert normalize_sources_off(["animesharing", "steam", "itch"]) == [
+        "steam",
+        "itch",
+        "animesharing",
+    ]
 
 
 def test_core_uses_only_current_source_rule() -> None:

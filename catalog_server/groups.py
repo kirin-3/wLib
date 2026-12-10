@@ -15,6 +15,18 @@ gets exactly one group. Two entries are joined only on one-to-one evidence:
 The primary entry is the first by site order (F95, LC, DLsite, VNDB,
 Ryuugames), and the group key is `<site>:<id>` of that entry. A missed join is
 accepted; a wrong one is not.
+
+Steam apps, itch.io games and Anime-Sharing threads are placed after those
+groups are built, in that order, so the groups of the five sites keep their
+members, primary entry and key (older apps read only those five sites):
+
+- A Steam app (itch.io game) joins the one group that holds every current
+  entry stating its app ID (itch ID), when that group has no entry of its
+  site yet; otherwise it is a group of its own, `steam:<id>` (`itch:<id>`).
+- An Anime-Sharing thread joins the group of the DLsite work its title
+  names, when that group has no thread yet; otherwise it is a group of its
+  own, `animesharing:<id>`. Of several threads naming one code, only the
+  newest (highest thread ID) is placed; the others get no group.
 """
 
 import json
@@ -24,9 +36,20 @@ from typing import cast
 
 from .store import IMPORT_ORIGIN, CatalogStore
 
-SITE_ORDER: tuple[str, ...] = ("f95", "lc", "dlsite", "vndb", "ryuugames")
+SITE_ORDER: tuple[str, ...] = (
+    "f95",
+    "lc",
+    "dlsite",
+    "vndb",
+    "ryuugames",
+    "steam",
+    "itch",
+    "animesharing",
+)
 TITLE_ORIGIN = "title"
 STEAM = "steam"
+ITCH = "itch"
+ANIMESHARING = "animesharing"
 
 Node = tuple[str, str]
 Edge = tuple[Node, Node]
@@ -51,16 +74,10 @@ def _nodes(catalog: CatalogStore) -> set[Node]:
     return found
 
 
-def _steam_statements(catalog: CatalogStore, nodes: set[Node]) -> dict[str, set[Node]]:
-    """Steam app ID -> the current entries that state it."""
-    stated: dict[str, set[Node]] = defaultdict(set)
-    for src, identity, steam_id in cast(
-        list[tuple[str, str, str]],
-        catalog.conn.execute(
-            "SELECT src_a, id_a, id_b FROM links WHERE src_b = 'steam'"
-        ).fetchall(),
-    ):
-        stated[str(steam_id)].add((src, str(identity)))
+def _post_statements(
+    catalog: CatalogStore, kind: str, stated: dict[str, set[Node]]
+) -> None:
+    """Add the `kind` IDs (steam, itch) that F95 and LC first posts state."""
     for site, table in (("f95", "f95_thread_details"), ("lc", "lc_thread_details")):
         for thread_id, raw in cast(
             list[tuple[int, str | None]],
@@ -76,7 +93,7 @@ def _steam_statements(catalog: CatalogStore, nodes: set[Node]) -> dict[str, set[
                 continue
             if not isinstance(ids, dict):
                 continue
-            entries = cast(dict[str, object], ids).get(STEAM)
+            entries = cast(dict[str, object], ids).get(kind)
             if not isinstance(entries, list):
                 continue
             for entry in cast(list[object], entries):
@@ -84,6 +101,19 @@ def _steam_statements(catalog: CatalogStore, nodes: set[Node]) -> dict[str, set[
                     value = cast(dict[str, object], entry).get("id")
                     if isinstance(value, str) and value:
                         stated[value].add((site, str(thread_id)))
+
+
+def _steam_statements(catalog: CatalogStore, nodes: set[Node]) -> dict[str, set[Node]]:
+    """Steam app ID -> the current entries that state it."""
+    stated: dict[str, set[Node]] = defaultdict(set)
+    for src, identity, steam_id in cast(
+        list[tuple[str, str, str]],
+        catalog.conn.execute(
+            "SELECT src_a, id_a, id_b FROM links WHERE src_b = 'steam'"
+        ).fetchall(),
+    ):
+        stated[str(steam_id)].add((src, str(identity)))
+    _post_statements(catalog, STEAM, stated)
     return {
         steam_id: {node for node in entries if node in nodes}
         for steam_id, entries in stated.items()
@@ -163,7 +193,106 @@ def build_groups(catalog: CatalogStore) -> dict[Node, str]:
         key = f"{primary[0]}:{primary[1]}"
         for node in group:
             keys[node] = key
+    _place_stated(
+        keys,
+        STEAM,
+        _ids(catalog, "steam_apps", "app_id"),
+        _steam_statements(catalog, nodes),
+    )
+    itch_stated: dict[str, set[Node]] = defaultdict(set)
+    _post_statements(catalog, ITCH, itch_stated)
+    _place_stated(keys, ITCH, _ids(catalog, "itch_games", "id"), itch_stated)
+    _place_threads(catalog, keys)
     return keys
+
+
+def _tables(catalog: CatalogStore) -> set[str]:
+    return {
+        str(name)
+        for (name,) in cast(
+            list[tuple[str]],
+            catalog.conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall(),
+        )
+    }
+
+
+def _ids(catalog: CatalogStore, table: str, key: str) -> list[str]:
+    """Current entries of a later site's table, oldest first; none without the table."""
+    if table not in _tables(catalog):
+        return []
+    return [
+        str(identity)
+        for (identity,) in cast(
+            list[tuple[object]],
+            catalog.conn.execute(
+                f"SELECT {key} FROM {table} WHERE removed_at IS NULL ORDER BY {key}"
+            ).fetchall(),
+        )
+    ]
+
+
+def _place_stated(
+    keys: dict[Node, str],
+    site: str,
+    identities: Iterable[str],
+    stated: dict[str, set[Node]],
+) -> None:
+    taken: set[str] = set()
+    for identity in identities:
+        groups = {keys[node] for node in stated.get(identity, ()) if node in keys}
+        if len(groups) == 1 and not groups & taken:
+            (key,) = groups
+            keys[(site, identity)] = key
+            taken.add(key)
+        else:
+            keys[(site, identity)] = f"{site}:{identity}"
+
+
+def _codes(raw: object) -> list[str]:
+    try:
+        value = cast(object, json.loads(str(raw or "[]")))
+    except ValueError:
+        return []
+    if not isinstance(value, list):
+        return []
+    return [
+        item for item in cast(list[object], value) if isinstance(item, str) and item
+    ]
+
+
+def _place_threads(catalog: CatalogStore, keys: dict[Node, str]) -> None:
+    if "animesharing_threads" not in _tables(catalog):
+        return
+    threads = [
+        (int(thread_id), _codes(dlsite), _codes(fanza))
+        for thread_id, dlsite, fanza in cast(
+            list[tuple[int, object, object]],
+            catalog.conn.execute(
+                "SELECT thread_id, dlsite_codes, fanza_codes FROM animesharing_threads "
+                + "WHERE removed_at IS NULL ORDER BY thread_id DESC"
+            ).fetchall(),
+        )
+    ]
+    claimed: set[str] = set()
+    taken: set[str] = set()
+    for thread_id, dlsite, fanza in threads:
+        codes = {f"dlsite:{code}" for code in dlsite} | {
+            f"fanza:{code}" for code in fanza
+        }
+        if codes & claimed:
+            # A newer thread names one of these codes.
+            continue
+        claimed |= codes
+        identity = str(thread_id)
+        groups = {keys[node] for code in dlsite if (node := ("dlsite", code)) in keys}
+        if len(groups) == 1 and not groups & taken:
+            (key,) = groups
+            keys[(ANIMESHARING, identity)] = key
+            taken.add(key)
+        else:
+            keys[(ANIMESHARING, identity)] = f"{ANIMESHARING}:{identity}"
 
 
 def rebuild_groups(catalog: CatalogStore) -> int:

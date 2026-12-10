@@ -20,6 +20,9 @@ EnvironmentFile=-/etc/wlib-catalog/f95.env
 EnvironmentFile=-/etc/wlib-catalog/lc.env
 # Optional publish reports: WLIB_CATALOG_DISCORD_WEBHOOK (root 0600).
 EnvironmentFile=-/etc/wlib-catalog/discord.env
+# Optional Steam Web API key: WLIB_CATALOG_STEAM_KEY (root 0600); without it
+# the Steam source collects only the apps other catalog entries name.
+EnvironmentFile=-/etc/wlib-catalog/steam.env
 ExecStart=/opt/wlib-catalog/.venv/bin/python -m catalog_server serve
 # The builder resumes from its stored cursors after a crash or a hung page.
 Restart=always

@@ -1,0 +1,9 @@
+{
+ "_url": "https://frozit.itch.io/this-game-does-not-exist-wlib/data.json",
+ "_status": 404,
+ "body": {
+  "errors": [
+   "invalid game"
+  ]
+ }
+}

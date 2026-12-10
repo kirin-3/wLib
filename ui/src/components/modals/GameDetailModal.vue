@@ -57,7 +57,7 @@ import {
   resetFieldLabel,
   resetTooltip,
   type SourceRowViewModel,
-  hasVersionSource,
+  hasCheckSource,
 } from "../../utils/gameSources";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -220,7 +220,7 @@ const addSitePage = () => {
 const lcEnabled = ref(false);
 const catalogEnabled = ref(false);
 const sitesOff = useSitesOff();
-const canCheckUpdates = computed(() => !!props.game && hasVersionSource(props.game, catalogEnabled.value, sitesOff.value));
+const canCheckUpdates = computed(() => !!props.game && hasCheckSource(props.game, sitesOff.value));
 const lcPlus = ref(false);
 const showLc = computed(() => showLcFields(props.game ?? {}, lcEnabled.value));
 const lcError = computed(() =>
@@ -2990,6 +2990,7 @@ const removeAttachment = async (name: string) => {
                     <IconStarFilled class="h-3 w-3 shrink-0" aria-hidden="true" />
                     {{ source.rating }}
                   </span>
+                  <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
                   <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
                 </div>
                 <div class="source-row-actions">

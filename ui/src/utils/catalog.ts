@@ -7,6 +7,9 @@ export const CATALOG_SOURCE_LABELS: Record<string, string> = {
   dlsite: "DLsite",
   ryuugames: "Ryuugames",
   vndb: "VNDB",
+  steam: "Steam",
+  itch: "itch.io",
+  animesharing: "Anime-Sharing",
 };
 
 const SOURCE_ORDER = Object.keys(CATALOG_SOURCE_LABELS);

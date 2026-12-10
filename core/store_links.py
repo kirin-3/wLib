@@ -16,7 +16,9 @@ class StoreLink(TypedDict):
     url: str
 
 
-MATCHABLE_SOURCES = frozenset({"dlsite", "steam", "itch", "fanza", "vndb", "ryuugames"})
+MATCHABLE_SOURCES = frozenset(
+    {"dlsite", "steam", "itch", "fanza", "vndb", "ryuugames", "animesharing"}
+)
 LINK_ORIGINS = frozenset({"f95_post", "page", "user", "backup"})
 
 
@@ -34,6 +36,7 @@ def link_from_id(source: str, identity: str) -> StoreLink | None:
         "steam": (r"\d+", "https://store.steampowered.com/app/{}/"),
         "vndb": (r"v\d+", "https://vndb.org/{}"),
         "ryuugames": (r"[1-9]\d*", "https://www.ryuugames.com/?p={}"),
+        "animesharing": (r"[1-9]\d*", "https://www.anime-sharing.com/threads/{}/"),
     }
     rule = templates.get(source)
     if rule is None or not re.fullmatch(rule[0], identity, re.I):
@@ -128,6 +131,13 @@ def parse_store_link(url: str) -> StoreLink | None:
             return None
         source, identity = "ryuugames", post_id
         clean_url = f"https://www.ryuugames.com/?p={post_id}"
+    elif host in {"anime-sharing.com", "www.anime-sharing.com"}:
+        # A thread page, with or without its title slug: `/threads/<slug>.<id>/`
+        # or `/threads/<id>/`. Forum, member and other pages stay `other`.
+        match = re.match(r"/threads/(?:[^/]*\.)?([1-9]\d*)(?:/|$)", path)
+        if match:
+            source, identity = "animesharing", match[1]
+            clean_url = f"https://www.anime-sharing.com/threads/{identity}/"
     elif host in {
         "patreon.com",
         "www.patreon.com",

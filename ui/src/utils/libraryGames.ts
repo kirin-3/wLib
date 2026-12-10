@@ -20,6 +20,9 @@ export const LIBRARY_SOURCES = [
   { key: "dlsite", label: "DLsite" },
   { key: "vndb", label: "VNDB" },
   { key: "ryuugames", label: "Ryuugames" },
+  { key: "steam", label: "Steam" },
+  { key: "itch", label: "itch.io" },
+  { key: "animesharing", label: "Anime-Sharing" },
   { key: "none", label: "No site" },
 ] as const;
 

@@ -181,11 +181,13 @@ def test_source_tags_column_round_trip():
     assert encode_source_tags({"lc": None}) is None
     assert normalize_source_tags(None) is None
     assert normalize_source_tags({"lc": ["big tits"]}) == '{"lc": ["big tits"]}'
-    assert last_lists("3dcg", '{"vndb": ["x"]}') == {
+    assert last_lists("3dcg", '{"vndb": ["x"], "steam": ["y"]}') == {
         "f95": ["3dcg"],
         "lc": None,
         "dlsite": None,
         "vndb": ["x"],
+        "steam": ["y"],
+        "itch": None,
     }
 
 

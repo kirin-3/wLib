@@ -208,8 +208,13 @@ def test_run_publishes_and_records_tag_map_issues(tmp_path, monkeypatch, broken_
     )
     vndb_path = tmp_path / "vndb.tsv"
     vndb_path.write_text("tag_id\taction\ttarget\tnote\n", encoding="utf-8")
+    steam_path = tmp_path / "steam.tsv"
+    steam_path.write_text("tag_id\taction\ttarget\tnote\n", encoding="utf-8")
+    itch_path = tmp_path / "itch.tsv"
+    itch_path.write_text("tag_slug\taction\ttarget\tnote\n", encoding="utf-8")
     monkeypatch.setattr(
-        "catalog_server.runner.MAP_PATHS", {"dlsite": path, "vndb": vndb_path}
+        "catalog_server.runner.MAP_PATHS",
+        {"dlsite": path, "vndb": vndb_path, "steam": steam_path, "itch": itch_path},
     )
     storage = MemoryStorage()
     result = run(
@@ -229,6 +234,8 @@ def test_run_publishes_and_records_tag_map_issues(tmp_path, monkeypatch, broken_
         assert "TSV header" in record["file_problem"]
         assert rows(ctx.catalog, "SELECT site, tag_id FROM tag_map ORDER BY 1") == [
             ("dlsite", "*"),
+            ("itch", "*"),
+            ("steam", "*"),
             ("vndb", "*"),
         ]
     else:

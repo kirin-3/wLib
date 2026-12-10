@@ -190,6 +190,10 @@ def _catalog_page(
                                     conn, target, value
                                 ):
                                     extra.append(link)
+            elif source == "steam":
+                # A Steam store page: the catalog's `steam_apps` row, when the
+                # snapshot has one, fills the Add dialog (else the page values).
+                entry = _steam_page_entry(conn, path, identity)
             # Only expand the page's own ID. IDs discovered here are never
             # recursively expanded, even when several releases share a VN.
             if expand_links:
@@ -200,7 +204,19 @@ def _catalog_page(
                         (source, identity, source, identity),
                     ).fetchall(),
                 )
+                # Several Anime-Sharing threads can name one work; only the
+                # thread the builder placed in a group is the game's thread.
+                placed_threads = _placed_animesharing_ids(
+                    conn,
+                    _sqlite_ids(
+                        [value for target, value in rows if target == "animesharing"]
+                    ),
+                )
                 for target, value in rows:
+                    if target == "animesharing" and (
+                        not str(value).isdecimal() or int(value) not in placed_threads
+                    ):
+                        continue
                     # Older snapshots also hold links to removed rows.
                     if (link := link_from_id(target, value)) and _current(
                         conn, target, value
@@ -209,6 +225,25 @@ def _catalog_page(
     except (sqlite3.Error, OSError, ValueError):
         return {}, []
     return entry, extra
+
+
+def _steam_page_entry(
+    conn: sqlite3.Connection, path: Path, app_id: str
+) -> dict[str, object]:
+    """The Add dialog values of a Steam app from `steam_apps`, or {}."""
+    values = _later_site_values(
+        conn, "steam", [app_id], _catalog_tables(conn), catalog_tag_names(path), ""
+    ).get(app_id.strip())
+    if not values:
+        return {}
+    tags = values.get("tags")
+    return {
+        "title": values.get("title") or "",
+        "developer": values.get("developer") or "",
+        "coverImage": values.get("cover_image_path") or "",
+        "tags": ", ".join(tags) if isinstance(tags, list) else "",
+        "version": "",
+    }
 
 
 # Normalize link orientation, deduplicate rows, and reject ambiguity at either end.
@@ -905,7 +940,7 @@ def _add_catalog_rating(
 # `keep` the English name (or the target) in lower case; `drop` and `hint`
 # give no tag.
 _TAG_MAP_DEFAULT_ID = "*"
-_TAG_MAP_SITES = ("dlsite", "vndb")
+_TAG_MAP_SITES = ("dlsite", "vndb", "steam", "itch")
 
 
 @dataclass(frozen=True)
@@ -1374,8 +1409,160 @@ def source_catalog_values(
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["post_id"])] = values
+
+            elif site_key in _LATER_SITE_TABLES:
+                results.update(
+                    _later_site_values(
+                        conn, site_key, external_ids, tables, tag_names, built_at
+                    )
+                )
     except (sqlite3.Error, OSError, ValueError):
         return {}
+    return results
+
+
+# Sites the catalog added in vndb-steam-providers: table and key column.
+_LATER_SITE_TABLES: dict[str, tuple[str, str]] = {
+    "steam": ("steam_apps", "app_id"),
+    "itch": ("itch_games", "id"),
+    "animesharing": ("animesharing_threads", "thread_id"),
+}
+
+
+def _id_strings(value: object) -> list[str]:
+    """A JSON list of IDs (numbers or text) as text."""
+    try:
+        items = cast(object, json.loads(str(value or "[]")))
+    except ValueError:
+        return []
+    if not isinstance(items, list):
+        return []
+    result: list[str] = []
+    for item in cast(list[object], items):
+        if isinstance(item, bool):
+            continue
+        if isinstance(item, int | str) and (text := str(item).strip()):
+            result.append(text)
+    return result
+
+
+def _placed_animesharing_ids(conn: sqlite3.Connection, ids: Sequence[int]) -> set[int]:
+    """The threads the builder placed in a group (one per DLsite or FANZA code)."""
+    if "game_groups" not in _catalog_tables(conn):
+        return set()
+    placed: set[int] = set()
+    for offset in range(0, len(ids), 500):
+        chunk = [str(value) for value in ids[offset : offset + 500]]
+        marks = ",".join("?" for _ in chunk)
+        for (raw,) in cast(
+            list[tuple[object]],
+            conn.execute(
+                "SELECT id FROM game_groups WHERE src = 'animesharing' "
+                + f"AND id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        ):
+            text = str(raw)
+            if text.isdecimal():
+                placed.add(int(text))
+    return placed
+
+
+def _later_site_values(
+    conn: sqlite3.Connection,
+    site: str,
+    external_ids: Sequence[str],
+    tables: set[str],
+    tag_names: CatalogTagNames,
+    built_at: str,
+) -> dict[str, SourceValues]:
+    """Catalog values of Steam apps, itch.io games and Anime-Sharing threads.
+
+    Steam: title, developers, cover (portrait capsule, else header), rating
+    (percent positive / 20, half up) with the review count, description and
+    mapped tags. itch.io: title, author names, cover, description and mapped
+    tags. Anime-Sharing: title and maker of a thread placed in a group.
+    Columns are checked first, so an older or newer snapshot reads too.
+    """
+    table, key = _LATER_SITE_TABLES[site]
+    if table not in tables:
+        return {}
+    columns = _table_columns(conn, table)
+    if key not in columns or "removed_at" not in columns:
+        return {}
+    wanted = {
+        "steam": (
+            "title",
+            "developers",
+            "cover_url",
+            "header_url",
+            "description",
+            "rating",
+            "review_count",
+            "tag_ids",
+        ),
+        "itch": ("title", "developers", "cover_url", "description", "tag_slugs"),
+        "animesharing": ("title", "maker"),
+    }[site]
+    select = ", ".join([key, *(column for column in wanted if column in columns)])
+    ids: list[object]
+    if site == "itch":
+        ids = [
+            *sorted({str(v).strip().lower() for v in external_ids if str(v).strip()})
+        ]
+    else:
+        numbers = _sqlite_ids([str(v).strip() for v in external_ids])
+        if site == "animesharing":
+            placed = _placed_animesharing_ids(conn, numbers)
+            numbers = [value for value in numbers if value in placed]
+        ids = [*numbers]
+    site_map = tag_names.sites.get(site)
+    results: dict[str, SourceValues] = {}
+    for offset in range(0, len(ids), 500):
+        chunk = ids[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT {select} FROM {table} "
+                + f"WHERE removed_at IS NULL AND {key} IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            values: SourceValues = {}
+            if title := _clean_text(data.get("title")):
+                values["title"] = title
+            developers = [
+                name.strip()
+                for name in _strings(data.get("developers"))
+                if name.strip()
+            ]
+            if site == "animesharing":
+                developers = (
+                    [maker] if (maker := _clean_text(data.get("maker"))) else []
+                )
+            if developers:
+                values["developer"] = ", ".join(dict.fromkeys(developers))
+            cover = _clean_text(data.get("cover_url")) or _clean_text(
+                data.get("header_url")
+            )
+            if cover:
+                values["cover_image_path"] = cover
+            percent = data.get("rating")
+            if isinstance(percent, int | float) and not isinstance(percent, bool):
+                # Half up in tenths: 97 percent shows as 4.9 (core/steam_store.py).
+                tenths = int(float(percent) / 2 + 0.5)
+                _add_catalog_rating(values, tenths / 10, data.get("review_count"))
+            if overview := _clean_text(data.get("description")):
+                values["overview"] = overview
+            tag_ids = _id_strings(data.get("tag_ids") or data.get("tag_slugs"))
+            if site_map is not None and tag_ids:
+                values["tags"] = mapped_source_tags(site_map, tag_ids, [])
+            if built_at:
+                values["values_at"] = built_at
+            results[str(data[key])] = values
     return results
 
 
@@ -1454,3 +1641,41 @@ def catalog_group_partners(
         if group_partners:
             partners[identity] = group_partners
     return partners
+
+
+def vndb_dev_statuses(vn_ids: Sequence[str]) -> dict[str, int]:
+    """VNDB's `devstatus` (0 finished, 1 in development, 2 cancelled) per VN.
+
+    Read from the installed catalog's `vndb_vns.devstatus`. A catalog that
+    is off, missing, unreadable or older than the column gives nothing, as
+    do removed rows and rows without a status.
+    """
+    ids = sorted({str(v).strip().lower() for v in vn_ids if str(v).strip()})
+    if not ids or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+    statuses: dict[str, int] = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            if "vndb_vns" not in _catalog_tables(conn) or "devstatus" not in (
+                _table_columns(conn, "vndb_vns")
+            ):
+                return {}
+            for offset in range(0, len(ids), 500):
+                chunk = ids[offset : offset + 500]
+                marks = ",".join("?" for _ in chunk)
+                for vn_id, status in cast(
+                    list[tuple[str, object]],
+                    conn.execute(
+                        "SELECT vn_id, devstatus FROM vndb_vns "
+                        + f"WHERE removed_at IS NULL AND vn_id IN ({marks})",
+                        chunk,
+                    ).fetchall(),
+                ):
+                    if isinstance(status, int) and not isinstance(status, bool):
+                        statuses[str(vn_id)] = status
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return statuses

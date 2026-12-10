@@ -54,3 +54,58 @@ def test_lc_thread_is_not_stored_as_a_link(tmp_path, monkeypatch):
         ],
     )
     assert [link["source"] for link in database.get_game_links(game)] == ["vndb"]
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.anime-sharing.com/threads/some-title-rj01748604.2144998/",
+        "https://anime-sharing.com/threads/2144998/",
+        "https://www.anime-sharing.com/threads/2144998",
+        "http://www.anime-sharing.com/threads/some-title.2144998/page-3#post-1",
+    ],
+)
+def test_anime_sharing_thread_url_variants_give_one_id(url):
+    assert parse_store_link(url) == {
+        "source": "animesharing",
+        "id": "2144998",
+        "url": "https://www.anime-sharing.com/threads/2144998/",
+    }
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://www.anime-sharing.com/forums/hentai-games.38/",
+        "https://www.anime-sharing.com/members/lazymuffin.183764/",
+        "https://www.anime-sharing.com/",
+    ],
+)
+def test_anime_sharing_forum_and_member_pages_stay_other_links(url):
+    link = parse_store_link(url)
+    assert link is not None and link["source"] == "other"
+
+
+def test_anime_sharing_other_link_from_an_older_backup_becomes_a_thread_link():
+    # wLib 1.1.0 exports an Anime-Sharing thread as an `other` link.
+    links = coerce_store_links(
+        [
+            {
+                "source": "other",
+                "id": "https://www.anime-sharing.com/threads/2144998/",
+                "url": "https://www.anime-sharing.com/threads/2144998/",
+            }
+        ]
+    )
+    assert [(link["source"], link["id"]) for link in links] == [
+        ("animesharing", "2144998")
+    ]
+
+
+def test_anime_sharing_is_matchable_and_buildable_from_its_id():
+    from core.store_links import MATCHABLE_SOURCES, link_from_id
+
+    assert "animesharing" in MATCHABLE_SOURCES
+    link = link_from_id("animesharing", "2144998")
+    assert link is not None and link["url"].endswith("/threads/2144998/")
+    assert link_from_id("animesharing", "abc") is None

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-const origins = {dlsite:'https://www.dlsite.com/*',vndb:'https://vndb.org/*',ryuugames:'https://www.ryuugames.com/*',lewdcorner:'https://lewdcorner.com/*',buzzheavier:['https://bzzhr.to/*','https://www.bzzhr.to/*','https://buzzheavier.com/*','https://www.buzzheavier.com/*']};
+const origins = {dlsite:'https://www.dlsite.com/*',vndb:'https://vndb.org/*',ryuugames:'https://www.ryuugames.com/*',lewdcorner:'https://lewdcorner.com/*',steam:'https://store.steampowered.com/*',buzzheavier:['https://bzzhr.to/*','https://www.bzzhr.to/*','https://buzzheavier.com/*','https://www.buzzheavier.com/*']};
 const lcDownloads = document.getElementById('lc-downloads');
 const lcAccess = {origins:[origins.lewdcorner]};
 const webRequest = {permissions:['webRequest']};

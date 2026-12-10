@@ -8,7 +8,7 @@ from typing import cast
 
 from core import database, lewdcorner
 from core.api_mixins.base import ApiBase
-from core.sources.base import RESOLVED_FIELDS
+from core.sources.base import RESOLVED_FIELDS, Capability, SourceProvider, SourceRef
 from core.sources.game_sources import sources_for_games_detailed
 from core.source_choices import sites_off
 from core.sources.identity import game_identities, source_in_use
@@ -33,6 +33,21 @@ def _coerce_game_id(raw: object) -> int | None:
     except (TypeError, ValueError):
         return None
     return gid if gid > 0 else None
+
+
+def _dev_status(
+    provider: SourceProvider | None, ref: SourceRef, row: Mapping[str, object] | None
+) -> str:
+    """A status source's last status for this ID: `completed`, `abandoned`,
+    `ongoing` (read, neither of them) or "" (never read)."""
+    if provider is None or Capability.DEV_STATUS not in provider.capabilities:
+        return ""
+    if row is None or str(row.get("external_id") or "") != ref.external_id:
+        return ""
+    if not row.get("status_at"):
+        return ""
+    status = str(row.get("dev_status") or "")
+    return status if status in ("completed", "abandoned") else "ongoing"
 
 
 class SourcesMixin(ApiBase):
@@ -61,6 +76,7 @@ class SourcesMixin(ApiBase):
         user_set = user_set_fields(game, chosen)
 
         source_rows: list[dict[str, object]] = []
+        states = database.get_game_source_states([gid]).get(gid, {})
         off = sites_off()
         turned_off = [
             ref
@@ -89,6 +105,7 @@ class SourcesMixin(ApiBase):
                     "rating_count": database.coerce_rating_count(
                         src_vals.get("rating_count")
                     ),
+                    "dev_status": _dev_status(provider, ref, states.get(ref.site)),
                 }
             )
 

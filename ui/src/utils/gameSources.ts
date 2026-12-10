@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord, GameSource, SourceProvider, StoreLink } from "../services/api";
 
-export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames"] as const;
+export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 export const PROVIDER_SITES = new Set<string>(PROVIDER_ORDER);
 
 type OwnSources = Partial<Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "links" | "ignored_sources">>;
@@ -23,23 +23,25 @@ export function sourceInUse(game: OwnSources, site: string, sitesOff: SitesOff =
   return !(game.ignored_sources ?? []).includes(`${site}:${link.id}`);
 }
 
-// Ryuugames versions are read live (catalog on or off), only for a game
-// without a thread in use. `catalogEnabled` stays for older callers.
-function versionSourceSites(game: OwnSources, _catalogEnabled: boolean, sitesOff: SitesOff): string[] {
+// The backend's rule (`core/sources/identity.py` `has_check_source()`): a
+// thread in use; else, for a game that uses no thread, a Ryuugames link (its
+// version is read live, catalog on or off) or a VNDB link (values and status
+// are read live).
+function versionSourceSites(game: OwnSources, sitesOff: SitesOff): string[] {
   const threads = ["f95", "lc"].filter(site => sourceInUse(game, site, sitesOff));
   if (threads.length) return threads;
   return sourceInUse(game, "ryuugames", sitesOff) ? ["ryuugames"] : [];
 }
 
-export function hasVersionSource(game: OwnSources, catalogEnabled: boolean, sitesOff: SitesOff = []): boolean {
-  return versionSourceSites(game, catalogEnabled, sitesOff).length > 0;
+export function hasCheckSource(game: OwnSources, sitesOff: SitesOff = []): boolean {
+  return versionSourceSites(game, sitesOff).length > 0 || sourceInUse(game, "vndb", sitesOff);
 }
 
 export function updateCheckDescription(
   games: readonly OwnSources[], providers: readonly SourceProvider[], catalogEnabled: boolean,
   sitesOff: SitesOff = [],
 ): string {
-  const inUse = new Set(games.flatMap(game => versionSourceSites(game, catalogEnabled, sitesOff)));
+  const inUse = new Set(games.flatMap(game => versionSourceSites(game, sitesOff)));
   const names = providers
     .filter(provider => provider.capabilities.includes("version") && inUse.has(provider.id))
     .map(provider => provider.display_name);
@@ -54,6 +56,9 @@ const SITE_LABELS: Record<string, string> = {
   dlsite: "DLsite",
   vndb: "VNDB",
   ryuugames: "Ryuugames",
+  steam: "Steam",
+  itch: "itch.io",
+  animesharing: "Anime-Sharing",
 };
 
 export const RESET_FIELD_LABELS: Record<string, string> = {
@@ -80,13 +85,24 @@ export interface SourceRowViewModel {
   siteOff: boolean;
   rating: string;
   ratingCount: number | null;
+  /** VNDB's development status ("Completed", "Cancelled", "In development"), or "". */
+  statusLabel: string;
   fromCatalog: boolean;
   canMakePrimary: boolean;
   canIgnore: boolean;
   canStopIgnoring: boolean;
-  /** The game's own LC thread, DLsite, VNDB or Ryuugames link (not F95). */
+  /** The game's own link of any site but F95. */
   canTurnOff: boolean;
 }
+
+const DEV_STATUS_LABELS: Record<string, string> = {
+  completed: "Completed",
+  abandoned: "Cancelled",
+  ongoing: "In development",
+};
+
+/** The label of a status source's last status (VNDB); "" when never read. */
+export const devStatusLabel = (status: string | undefined): string => DEV_STATUS_LABELS[status ?? ""] ?? "";
 
 export const siteLabel = (site: string, fallback = ""): string => {
   const key = site.trim().toLowerCase();
@@ -140,6 +156,7 @@ export const buildSourceRows = (sources: GameSource[]): SourceRowViewModel[] => 
     siteOff: !!item.site_off,
     rating: item.rating || "",
     ratingCount: item.rating_count ?? null,
+    statusLabel: devStatusLabel(item.dev_status),
     fromCatalog: item.origin === "group",
     canMakePrimary: !item.primary && !item.turned_off && canSwitchPrimary,
     canIgnore: item.origin === "group" && !item.site_off,
@@ -165,6 +182,7 @@ export const buildIgnoredSourceRows = (ignored: GameSource[]): SourceRowViewMode
       siteOff: false,
       rating: "",
       ratingCount: null,
+      statusLabel: "",
       fromCatalog: true,
       canMakePrimary: false,
       canIgnore: false,

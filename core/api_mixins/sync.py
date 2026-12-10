@@ -315,7 +315,7 @@ class SyncMixin(ApiBase):
 
     def _game_ids_with_version_source(self, game_ids: Sequence[int]) -> list[int]:
         from core.database import get_all_games
-        from core.sources.identity import has_version_source
+        from core.sources.identity import has_check_source
 
         wanted: set[int] = set()
         for raw_id in game_ids:
@@ -324,13 +324,12 @@ class SyncMixin(ApiBase):
             except (TypeError, ValueError):
                 continue
         checkable_ids: list[int] = []
-        catalog_enabled = self._catalog_enabled()
         for game in get_all_games():
             game_id = game.get("id")
             if (
                 isinstance(game_id, int)
                 and game_id in wanted
-                and has_version_source(game, catalog_enabled=catalog_enabled)
+                and has_check_source(game)
             ):
                 checkable_ids.append(game_id)
         return checkable_ids

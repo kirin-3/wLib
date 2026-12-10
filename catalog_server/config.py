@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+import re
 from urllib.parse import urlsplit
 from dataclasses import dataclass, field
 
@@ -58,6 +59,17 @@ SITE_LIMITS: dict[str, SiteLimits] = {
         min_delay=3.0, budget=60, window=3600.0, background_budget=20
     ),
     "vndb": SiteLimits(min_delay=1.0, budget=150, window=300.0, wait=True),
+    # Steam's Web API and store API. A guess: Valve publishes no limit for
+    # GetItems. A full sweep is about 1,600 requests, a day on the background lane.
+    "steam": SiteLimits(
+        min_delay=2.0, budget=300, window=3600.0, background_budget=200
+    ),
+    # itch.io's NSFW feed (36 games a page) and each new or changed game's data.json.
+    "itch": SiteLimits(min_delay=2.0, budget=600, window=3600.0, background_budget=400),
+    # Anime-Sharing's Hentai Games list pages (55 threads a page, about 7,000 pages).
+    "animesharing": SiteLimits(
+        min_delay=3.0, budget=400, window=3600.0, background_budget=250
+    ),
 }
 
 # A 429, a rate-limit answer or an LC challenge pauses the pacer key this long.
@@ -142,6 +154,12 @@ def browser_sites_from_env() -> frozenset[str]:
     if "vndb" in sites:
         # VNDB is a JSON API that needs POST requests; the browser only sends GET.
         raise ValueError(f"{BROWSER_SITES_ENV} cannot include vndb")
+    if "animesharing" in sites:
+        # The builder never solves a Cloudflare challenge, also not in a browser.
+        raise ValueError(f"{BROWSER_SITES_ENV} cannot include animesharing")
+    if "steam" in sites:
+        # Steam's APIs answer plain requests, and the key must not reach a browser.
+        raise ValueError(f"{BROWSER_SITES_ENV} cannot include steam")
     return sites
 
 
@@ -167,6 +185,25 @@ def f95_cookie_from_env() -> str | None:
 def lc_cookie_from_env() -> str | None:
     """The value of LewdCorner's `xf_user` login cookie, from /etc/wlib-catalog/lc.env."""
     return _xf_user_cookie_from_env(LC_COOKIE_ENV)
+
+
+STEAM_KEY_ENV = "WLIB_CATALOG_STEAM_KEY"
+_STEAM_KEY_RE = re.compile(r"[0-9A-Fa-f]{32}")
+
+
+def steam_key_from_env() -> str | None:
+    """The Steam Web API key, from /etc/wlib-catalog/steam.env; None without one.
+
+    Only `IStoreService/GetAppList` requests carry it. Without a key the Steam
+    source collects only the apps other catalog entries name.
+    """
+    value = os.environ.get(STEAM_KEY_ENV, "").strip()
+    if not value:
+        return None
+    if _STEAM_KEY_RE.fullmatch(value) is None:
+        # The message never shows the value: the key is a secret.
+        raise ValueError(f"{STEAM_KEY_ENV} must be 32 hexadecimal characters")
+    return value
 
 
 DISCORD_WEBHOOK_ENV = "WLIB_CATALOG_DISCORD_WEBHOOK"

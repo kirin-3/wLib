@@ -21,6 +21,9 @@ BUILTIN_PROVIDER_ORDER: tuple[str, ...] = (
     "dlsite",
     "vndb",
     "ryuugames",
+    "steam",
+    "itch",
+    "animesharing",
 )
 
 # General setting: a JSON list of the provider ids the user turned off in

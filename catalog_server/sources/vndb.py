@@ -8,13 +8,17 @@ There is no incremental mode; the whole set is refreshed once a week.
 import gzip
 import json
 import logging
-import re
 from datetime import timedelta
 from typing import cast
 
+from core.vndb_text import MIN_TAG_ID_RATING as MIN_TAG_ID_RATING
+from core.vndb_text import clean_vndb_description as _clean_description
+from core.vndb_text import vndb_tag_ids
+
+from ..config import DESCRIPTION_MAX_CHARS
 from ..net import HttpStatusError
 from ..store import VndbTag
-from .base import SourceContext, cap_description, periodic_sweep_due
+from .base import SourceContext, periodic_sweep_due
 
 API_URL = "https://api.vndb.org/kana/{endpoint}"
 # VNDB's public tags dump; a redirect to the newest dated file.
@@ -25,23 +29,14 @@ log = logging.getLogger(__name__)
 REFRESH_INTERVAL = timedelta(days=7)
 # Tags at or above this score, and without spoilers, are stored by name.
 MIN_TAG_RATING = 1.0
-# Tags at or above this score, without spoilers, without the "lie" flag and
-# not technical, are stored by ID for the tag map (`tag_ids`).
-MIN_TAG_ID_RATING = 2.0
-_DESCRIPTION_MARKUP = re.compile(
-    r"\[(/?)(spoiler|url|quote|code|raw|b|i|u|s)(?:=[^\]\r\n]*)?\]|</?[a-z][^<>]*>",
-    re.IGNORECASE,
-)
-# Removed spoilers and codes can leave doubled spaces and empty paragraphs.
-_SPACE_RUN_RE = re.compile(r"[ \t]{2,}")
-_LINE_EDGE_RE = re.compile(r"[ \t]*\n[ \t]*")
-_BLANK_LINES_RE = re.compile(r"\n{3,}")
-_TAG_ID_RE = re.compile(r"g[0-9]+")
+# `MIN_TAG_ID_RATING`: tags at or above this score, without spoilers, without
+# the "lie" flag and not technical, are stored by ID for the tag map
+# (`tag_ids`). The rule lives in `core/vndb_text.py`, shared with the app.
 
 VN_FIELDS = (
     "id,title,alttitle,released,olang,image.url,developers.name,"
     "tags.id,tags.name,tags.rating,tags.spoiler,tags.category,tags.lie,"
-    "description,rating,votecount"
+    "description,rating,votecount,devstatus"
 )
 RELEASE_FIELDS = "id,title,released,vns.id,extlinks.name,extlinks.id"
 # `tags` reads the tag tree once at the start of each weekly sweep.
@@ -74,44 +69,12 @@ def _dicts(value: object) -> list[dict[str, object]]:
 
 def clean_vndb_description(value: object) -> str | None:
     """Remove formatting and spoiler contents while preserving paragraph breaks."""
-    if not isinstance(value, str):
-        return None
-    text = value.replace("\r\n", "\n").replace("\r", "\n")
-    parts: list[str] = []
-    cursor = 0
-    spoiler_depth = 0
-    for match in _DESCRIPTION_MARKUP.finditer(text):
-        if spoiler_depth == 0:
-            parts.append(text[cursor : match.start()])
-        if (match.group(2) or "").lower() == "spoiler":
-            spoiler_depth = (
-                max(0, spoiler_depth - 1) if match.group(1) else spoiler_depth + 1
-            )
-        cursor = match.end()
-    if spoiler_depth == 0:
-        parts.append(text[cursor:])
-    description = _SPACE_RUN_RE.sub(" ", "".join(parts))
-    description = _BLANK_LINES_RE.sub("\n\n", _LINE_EDGE_RE.sub("\n", description))
-    return cap_description(description) or None
+    return _clean_description(value, DESCRIPTION_MAX_CHARS)
 
 
 def _tag_ids(tags: list[dict[str, object]]) -> list[str]:
     """IDs of the tags that clearly apply, highest level first, then by ID."""
-    kept: list[tuple[float, int, str]] = []
-    for tag in tags:
-        rating = tag.get("rating")
-        tag_id = tag.get("id")
-        if (
-            isinstance(rating, (int, float))
-            and rating >= MIN_TAG_ID_RATING
-            and tag.get("spoiler") == 0
-            and tag.get("lie") is not True
-            and tag.get("category") != "tech"
-            and isinstance(tag_id, str)
-            and _TAG_ID_RE.fullmatch(tag_id)
-        ):
-            kept.append((-float(rating), int(tag_id[1:]), tag_id))
-    return [tag_id for *_, tag_id in sorted(kept)]
+    return vndb_tag_ids(tags)
 
 
 def parse_vn(item: dict[str, object]) -> dict[str, object]:
@@ -144,6 +107,11 @@ def parse_vn(item: dict[str, object]) -> dict[str, object]:
         "description": clean_vndb_description(item.get("description")),
         "rating": item.get("rating"),
         "votecount": item.get("votecount"),
+        "devstatus": item.get("devstatus")
+        if isinstance(item.get("devstatus"), int)
+        and not isinstance(item.get("devstatus"), bool)
+        and item.get("devstatus") in (0, 1, 2)
+        else None,
         "cover_url": cast(dict[str, object], image).get("url")
         if isinstance(image, dict)
         else None,

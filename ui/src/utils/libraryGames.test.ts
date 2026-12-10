@@ -424,7 +424,13 @@ test("game sources derive from F95 and supported store links", () => {
   assert.deepEqual([...gameSources({ f95_url: " https://f95zone.to/thread ", links: [link("dlsite")] })], ["f95", "dlsite"]);
   assert.deepEqual([...gameSources({ links: [link("ryuugames"), link("dlsite"), link("vndb")] })], ["ryuugames", "dlsite", "vndb"]);
   assert.equal(gameSources({ f95_url: "   " }).size, 0);
-  assert.equal(gameSources({ links: [link("patreon"), link("steam")] }).size, 0);
+  assert.equal(gameSources({ links: [link("patreon"), link("fanza")] }).size, 0);
+  // Steam, itch.io and Anime-Sharing are sites: such a game is not "No site".
+  const steamOnly = { links: [link("steam")] };
+  assert.deepEqual([...gameSources({ links: [link("steam"), link("itch"), link("animesharing")] })], ["steam", "itch", "animesharing"]);
+  assert.equal(matchesSourceFilter(steamOnly, ["none"]), false);
+  assert.equal(matchesSourceFilter(steamOnly, ["steam"]), true);
+  assert.equal(matchesSourceFilter({ links: [link("animesharing")] }, [], ["animesharing"]), false);
 });
 
 test("source filters match any selected source or all games when empty", () => {
@@ -836,11 +842,14 @@ test("no-results state names its cause", async () => {
 
 test("No site selects local games and excludes known provider identities", () => {
   const local = {};
+  // A FANZA link is a store link, not a site.
+  const fanza = { links: [{ source: "fanza", id: "d_10", url: "https://www.dmm.co.jp/dc/doujin/-/detail/=/cid=d_10/" }] };
   const steam = { links: [{ source: "steam", id: "10", url: "https://store.steampowered.com/app/10/" }] };
   const f95 = { f95_url: "https://f95zone.to/threads/10/" };
   assert.equal(matchesSourceFilter(local, ["none"]), true);
-  assert.equal(matchesSourceFilter(steam, ["none"]), true);
+  assert.equal(matchesSourceFilter(fanza, ["none"]), true);
+  assert.equal(matchesSourceFilter(steam, ["none"]), false);
   assert.equal(matchesSourceFilter(f95, ["none"]), false);
-  assert.equal(matchesSourceFilter(steam, [], ["none"]), false);
+  assert.equal(matchesSourceFilter(fanza, [], ["none"]), false);
   assert.equal(matchesSourceFilter(f95, [], ["none"]), true);
 });

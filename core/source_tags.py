@@ -26,9 +26,9 @@ from typing import NamedTuple, cast
 
 from core import tag_keys
 
-SITES: tuple[str, ...] = ("f95", "lc", "dlsite", "vndb")
+SITES: tuple[str, ...] = ("f95", "lc", "dlsite", "vndb", "steam", "itch")
 # The sources whose last lists live in `games.source_tags`.
-OTHER_SITES: tuple[str, ...] = ("lc", "dlsite", "vndb")
+OTHER_SITES: tuple[str, ...] = ("lc", "dlsite", "vndb", "steam", "itch")
 SOURCE_TAGS_COLUMN = "source_tags"
 SETTING = "source_tags_enabled"
 MERGED_ONCE_SETTING = "source_tags_merged_once"
@@ -68,7 +68,7 @@ def join_tags(tags: Iterable[str]) -> str:
 
 
 def setting_enabled(value: object) -> bool:
-    """ "Add tags from LC, DLsite and VNDB" is on unless it was turned off."""
+    """ "Add tags from LC, DLsite, VNDB, Steam and itch.io" is on unless it was turned off."""
     return str(value or "").strip().lower() not in {"0", "false", "off", "no"}
 
 

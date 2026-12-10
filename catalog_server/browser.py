@@ -15,7 +15,7 @@ import logging
 from collections.abc import Callable, Mapping, Sequence
 from typing import Protocol, cast
 
-from .net import Request, Response
+from .net import Request, Response, loggable_url
 
 log = logging.getLogger(__name__)
 
@@ -133,10 +133,12 @@ class BrowserTransport:
         except Exception as exc:  # noqa: BLE001 - every browser failure is retried
             # A new browser starts for the next attempt.
             self.close()
-            raise ConnectionError(f"{request.url}: {exc}") from exc
+            raise ConnectionError(f"{loggable_url(request.url)}: {exc}") from exc
         if page.status == 0:
             self.close()
-            raise ConnectionError(f"{request.url}: the browser got no response")
+            raise ConnectionError(
+                f"{loggable_url(request.url)}: the browser got no response"
+            )
         return Response(page.status, bytes(page.body), dict(page.headers))
 
 

@@ -52,6 +52,19 @@ _LINK_QUERIES = (
     FROM vndb_releases r, json_each(r.vn_ids) v, json_each(r.steam_ids) s
     WHERE r.removed_at IS NULL AND v.value IN (SELECT vn_id FROM vndb_vns WHERE removed_at IS NULL)
     """,
+    # The codes in Anime-Sharing thread titles. FANZA is not a catalog
+    # source, so its codes are kept as stated.
+    """
+    SELECT 'animesharing', CAST(t.thread_id AS TEXT), 'dlsite', j.value, 'animesharing'
+    FROM animesharing_threads t, json_each(t.dlsite_codes) j
+    WHERE t.removed_at IS NULL AND j.value IN
+      (SELECT product_id FROM dlsite_works WHERE removed_at IS NULL AND COALESCE(site, '') != 'appx')
+    """,
+    """
+    SELECT 'animesharing', CAST(t.thread_id AS TEXT), 'fanza', j.value, 'animesharing'
+    FROM animesharing_threads t, json_each(t.fanza_codes) j
+    WHERE t.removed_at IS NULL
+    """,
     # DLsite work IDs on the Developer or Store lines of a first post. Circle
     # IDs (`dlsite_circle`) name no work; smartphone editions are never linked.
     """

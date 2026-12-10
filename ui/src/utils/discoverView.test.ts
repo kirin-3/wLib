@@ -14,6 +14,7 @@ import {
   discoverQueryKey,
   discoverResultsView,
   discoverSectionCounts,
+  DISCOVER_SITES,
   discoverSiteNames,
   discoverSourceSummary,
   discoverStatusLabel,
@@ -288,4 +289,12 @@ test("the tag list shows the top tags, keeps chosen tags, and searches every tag
 
   // A short list has no "Show all".
   assert.equal(discoverTagList(tags.slice(0, 12), base, "", false).foldable, false);
+});
+
+test("Steam, itch.io and Anime-Sharing have pills and badge names", () => {
+  assert.deepEqual(
+    DISCOVER_SITES.map((site) => site.key).slice(-3),
+    ["steam", "itch", "animesharing"],
+  );
+  assert.deepEqual(discoverSiteNames(["steam", "itch", "animesharing"]), ["Steam", "itch.io", "Anime-Sharing"]);
 });

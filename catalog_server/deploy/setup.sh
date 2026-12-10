@@ -57,6 +57,10 @@ if [ ! -f "$ETC_DIR/discord.env" ]; then
     # Optional: WLIB_CATALOG_DISCORD_WEBHOOK=<Discord webhook URL for run reports>.
     install -o root -g root -m 0600 /dev/null "$ETC_DIR/discord.env"
 fi
+if [ ! -f "$ETC_DIR/steam.env" ]; then
+    # Optional: WLIB_CATALOG_STEAM_KEY=<Steam Web API key>. Never overwritten.
+    install -o root -g root -m 0600 /dev/null "$ETC_DIR/steam.env"
+fi
 
 if [ -d "$APP_DIR/.git" ]; then
     git -C "$APP_DIR" fetch --depth 1 origin "$BRANCH"

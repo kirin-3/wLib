@@ -40,10 +40,16 @@ def test_all_identities_in_provider_order():
         ],
     }
     refs = game_identities(game)
-    # LC mode Off still lists the LC thread; Patreon and Steam are no providers.
-    assert _keys(refs) == ["f95:100", "lc:200", "dlsite:RJ01", "ryuugames:77"]
+    # LC mode Off still lists the LC thread; Patreon is no provider.
+    assert _keys(refs) == [
+        "f95:100",
+        "lc:200",
+        "dlsite:RJ01",
+        "ryuugames:77",
+        "steam:123",
+    ]
     assert refs[0].url == "https://f95zone.to/threads/game.100/"
-    assert identity_sites(game) == ["f95", "lc", "dlsite", "ryuugames"]
+    assert identity_sites(game) == ["f95", "lc", "dlsite", "ryuugames", "steam"]
     assert has_identity(game, "lc") and not has_identity(game, "vndb")
 
 

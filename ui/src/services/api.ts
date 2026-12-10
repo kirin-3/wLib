@@ -425,6 +425,8 @@ export interface UpdateCheckResponse extends ApiBasicResponse {
   newly_abandoned?: boolean;
   metadata_updated?: number;
   browser_fallback?: "unavailable" | "failed" | "logged_out";
+  // A VNDB-only game: VNDB was read, and it has no version to compare.
+  no_version?: boolean;
 }
 
 export interface BulkUpdateStartResponse extends ApiBasicResponse {
@@ -1776,7 +1778,7 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   catalog_enabled?: boolean;
   /** Provider ids turned off in Settings. In backups and sync. */
   sources_off?: string[];
-  /** "Add tags from LC, DLsite and VNDB". In backups and sync. */
+  /** "Add tags from LC, DLsite, VNDB, Steam and itch.io". In backups and sync. */
   source_tags_enabled?: boolean;
   lc_enabled?: boolean;
   lc_plus_mode?: LcPlusMode;
@@ -2077,7 +2079,7 @@ export interface SettingsResponse extends GamescopeSettings {
   catalog_enabled: boolean;
   /** Provider ids the user turned off in Settings, in provider order. */
   sources_off: string[];
-  /** "Add tags from LC, DLsite and VNDB" (on by default). In backups and sync. */
+  /** "Add tags from LC, DLsite, VNDB, Steam and itch.io" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
   lc_enabled: boolean;
   /** The effective LC Plus state: Yes, or Auto with Plus detected on this device. */
@@ -2279,7 +2281,7 @@ export interface OnboardingReleaseHoldResponse extends ApiBasicResponse {
   started?: boolean;
 }
 
-export type DiscoverSite = "f95" | "lc" | "dlsite" | "vndb" | "ryuugames";
+export type DiscoverSite = "f95" | "lc" | "dlsite" | "vndb" | "ryuugames" | "steam" | "itch" | "animesharing";
 export type DiscoverSort = "updated" | "rating" | "released" | "title";
 export type DiscoverStatus = "ongoing" | "completed" | "onhold" | "abandoned";
 
@@ -2302,6 +2304,8 @@ export interface GameSource {
   site_off?: boolean;
   rating: string;
   rating_count: number | null;
+  /** A status source's last status (VNDB): "" when never read. */
+  dev_status?: "" | "completed" | "abandoned" | "ongoing";
 }
 
 export interface GameSourcesResponse extends ApiBasicResponse {
@@ -2333,6 +2337,10 @@ export interface DiscoverCard {
   dlsite_id: string;
   vndb_id: string;
   ryuu_id: number | null;
+  steam_id: number | null;
+  /** `creator/game`, or "". */
+  itch_id: string;
+  animesharing_id: number | null;
   status: "" | DiscoverStatus;
   engine: string;
   rating: number | null;

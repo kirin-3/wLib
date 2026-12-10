@@ -1,0 +1,38 @@
+{
+ "_url": "https://frozit.itch.io/chu-va-chi/data.json",
+ "_status": 200,
+ "body": {
+  "links": {
+   "comments": "https://frozit.itch.io/chu-va-chi/comments",
+   "self": "https://frozit.itch.io/chu-va-chi"
+  },
+  "price": "$3.00",
+  "title": "Chu-Va-Chi",
+  "tags": [
+   "2d",
+   "dark",
+   "dark-humor",
+   "gore",
+   "indie",
+   "other",
+   "pixel-art",
+   "singleplayer",
+   "story-rich"
+  ],
+  "screenshots": [
+   "https://img.itch.zone/aW1hZ2UvNTQ5NzA1OC8zMzQ4OTAzNC5wbmc=/347x500/Wo%2FbEW.png",
+   "https://img.itch.zone/aW1hZ2UvNTQ5NzA1OC8zMzQ4OTAzNy5wbmc=/347x500/qZThY9.png",
+   "https://img.itch.zone/aW1hZ2UvNTQ5NzA1OC8zMzQ4OTA0NC5wbmc=/347x500/pkLgm8.png",
+   "https://img.itch.zone/aW1hZ2UvNTQ5NzA1OC8zMzQ4OTA0OS5wbmc=/347x500/%2B3kfks.png",
+   "https://img.itch.zone/aW1hZ2UvNTQ5NzA1OC8zMzQ4OTA1Mi5wbmc=/347x500/OShDkF.png"
+  ],
+  "id": 5497058,
+  "cover_image": "https://img.itch.zone/aW1nLzMzMTUzODc0LnBuZw==/315x250%23c/uadbju.png",
+  "authors": [
+   {
+    "name": "frozit",
+    "url": "https://frozit.itch.io"
+   }
+  ]
+ }
+}

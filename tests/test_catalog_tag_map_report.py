@@ -272,3 +272,43 @@ def test_the_vndb_report_is_read_only_and_sends_no_request(
     assert main(args) == 0
     assert set(opened) == {db.as_uri() + "?mode=ro" for db in (path, state_path)}
     assert "g8\tNetorare\t3\ttag\tcheating\tg7" in capsys.readouterr().out
+
+
+def test_the_steam_report_lists_unmapped_tags_by_use(tmp_path, capsys):
+    path = tmp_path / "catalog.sqlite"
+    catalog = CatalogStore(str(path))
+    catalog.upsert(
+        "steam_apps",
+        "app_id",
+        [
+            {"app_id": 1, "title": "A", "url": "s", "tag_ids": [12095, 9551, 77]},
+            {"app_id": 2, "title": "B", "url": "s", "tag_ids": [12095, 77]},
+            {"app_id": 3, "title": "C", "url": "s", "tag_ids": [77]},
+        ],
+        "2026-12-10T00:00:00Z",
+    )
+    catalog.close()
+    state_path = tmp_path / "state.sqlite"
+    state = StateStore(str(state_path))
+    state.replace_steam_tag_names(
+        {"77": "Unmapped Tag", "12095": "Sexual Content"}, "x"
+    )
+    state.close()
+    map_path = tmp_path / "steam.tsv"
+    map_path.write_text(
+        "tag_id\taction\ttarget\tnote\n9551\ttag\tdating sim\tDating Sim\n"
+        "12095\tdrop\t\tSexual Content\n",
+        encoding="utf-8",
+    )
+    code = main(
+        [str(path), str(map_path), "--site", "steam", "--state", str(state_path)]
+    )
+    lines = capsys.readouterr().out.splitlines()
+    assert code == 0
+    assert lines[:4] == [
+        "tag_id\tname\tapps\taction\ttarget",
+        "77\tUnmapped Tag\t3\t\t",
+        "12095\tSexual Content\t2\tdrop\t",
+        "9551\tDating Sim\t1\ttag\tdating sim",
+    ]
+    assert lines[4] == "# Coverage: 3/6 tag uses (50.0%)"

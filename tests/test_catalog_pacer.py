@@ -442,6 +442,9 @@ def test_every_site_has_its_hourly_budgets():
         "dlsite_details": (120, 3600.0, 60),
         "ryuugames": (60, 3600.0, 20),
         "vndb": (150, 300.0, None),
+        "steam": (300, 3600.0, 200),
+        "itch": (600, 3600.0, 400),
+        "animesharing": (400, 3600.0, 250),
     }
 
 

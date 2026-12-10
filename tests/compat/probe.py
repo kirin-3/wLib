@@ -9,7 +9,8 @@ folder, so a run never reads or writes a real library.
 
 Commands (each writes JSON to the path it gets):
 
-- ``seed`` adds the fixed compatibility library.
+- ``seed`` adds the fixed compatibility library (``--link-sites-game``: only
+  the game with Anime-Sharing and itch.io links).
 - ``export BACKUP SYNC`` writes a full backup and a sync file.
 - ``import FILE --mode backup|sync`` applies a backup or sync file.
 - ``dump OUT`` writes every game row (with links) and the settings.
@@ -27,6 +28,9 @@ Commands (each writes JSON to the path it gets):
   Ryuugames browser row, and writes their ids.
 - ``queue OUT [--remove ID ...]`` starts the backend, lists the queue,
   removes the given downloads and lists it again.
+- ``catalog-install OUT`` installs the catalog from ``WLIB_CATALOG_MANIFEST_URL``.
+- ``catalog-view OUT`` writes the Discover cards, identities and tags built
+  from the installed ``catalog.db``, and the catalog values of the five sites.
 
 Only the standard library and the tree's own ``core`` package are imported,
 so the file must stay valid Python 3.12 without third-party imports.
@@ -302,6 +306,55 @@ UPDATE_CHECK_GAMES: list[dict[str, Any]] = [
         ],
         "columns": {},
     },
+    {
+        # VNDB lists it as finished (VNDB_ANSWERS); no thread.
+        "key": "vndb_finished",
+        "title": "Compat VNDB Finished",
+        "exe_path": "/games/vndbfinished/game.exe",
+        "version": "1.0",
+        "links": [{"source": "vndb", "url": "https://vndb.org/v90001"}],
+        "columns": {},
+    },
+    {
+        # VNDB lists it as cancelled; no thread.
+        "key": "vndb_cancelled",
+        "title": "Compat VNDB Cancelled",
+        "exe_path": "/games/vndbcancelled/game.exe",
+        "version": "1.0",
+        "links": [{"source": "vndb", "url": "https://vndb.org/v90002"}],
+        "columns": {},
+    },
+    {
+        # The F95 thread keeps deciding the status next to a finished VNDB entry.
+        "key": "f95_vndb",
+        "title": "Compat F95 And VNDB",
+        "f95_url": "https://f95zone.to/threads/compat-f95-vndb.100012/",
+        "exe_path": "/games/f95vndb/game.exe",
+        "version": "0.5",
+        "links": [{"source": "vndb", "url": "https://vndb.org/v90003"}],
+        "columns": {},
+    },
+    {
+        "key": "steam_only",
+        "title": "Compat Steam Only",
+        "exe_path": "/games/steamonly/game.exe",
+        "version": "1.0",
+        "links": [
+            {"source": "steam", "url": "https://store.steampowered.com/app/9000001/"}
+        ],
+        "columns": {},
+    },
+    {
+        "key": "f95_steam",
+        "title": "Compat F95 And Steam",
+        "f95_url": "https://f95zone.to/threads/compat-f95-steam.100013/",
+        "exe_path": "/games/f95steam/game.exe",
+        "version": "0.5",
+        "links": [
+            {"source": "steam", "url": "https://store.steampowered.com/app/9000002/"}
+        ],
+        "columns": {},
+    },
 ]
 
 
@@ -320,6 +373,8 @@ F95_ANSWERS: dict[str, dict[str, object]] = {
     "100008": {"success": True, "version": "1.1"},
     "100010": {"success": True, "version": "1.1"},
     "100011": {"success": True, "version": "0.9"},
+    "100012": {"success": True, "version": "0.6"},
+    "100013": {"success": True, "version": "0.6"},
 }
 F95_CATALOG: dict[str, dict[str, object]] = {
     "100001": {
@@ -342,6 +397,23 @@ F95_CATALOG: dict[str, dict[str, object]] = {
         "thread_onhold": False,
         "thread_abandoned": False,
         "thread_states_seen_at": "2026-02-20T00:00:00Z",
+    },
+}
+# VNDB development status by VN id (0 finished, 1 in development, 2 cancelled).
+VNDB_ANSWERS: dict[str, int] = {
+    "v90001": 0,
+    "v90002": 2,
+    "v90003": 0,
+    "v4242": 1,
+}
+# Games whose thread flags VNDB decides (no thread in use), with the flags it
+# gives; wLib 1.1.0 leaves them unset (compatibility suite lists them).
+VNDB_STATUS_GAMES: dict[str, dict[str, int]] = {
+    "Compat VNDB Finished": {"thread_completed": 1},
+    "Compat VNDB Cancelled": {
+        "thread_completed": 0,
+        "thread_onhold": 0,
+        "thread_abandoned": 1,
     },
 }
 LC_FEED = [
@@ -443,6 +515,46 @@ def _mock_sources(setattr_: Any, api: object) -> None:
         return ryuugames.PostVersions(found={pid: found for pid in post_ids})
 
     setattr_(ryuugames, "post_versions", post_versions)
+
+    # VNDB values and statuses are read live (vndb-steam-providers); older
+    # trees have no reader.
+    try:
+        from core import vndb
+    except ImportError:
+        return
+
+    def read_vns(ids: list[str], *, cancelled: object = None) -> object:
+        _ = cancelled
+        return vndb.VnReads(
+            found={
+                vid: vndb.parse_vn(
+                    {"id": vid, "title": f"Compat Novel {vid}", "devstatus": status}
+                )
+                for vid in ids
+                if (status := VNDB_ANSWERS.get(vid)) is not None
+            }
+        )
+
+    setattr_(vndb, "read_vns", read_vns)
+
+    try:
+        from core import steam_store
+    except ImportError:
+        return
+
+    def read_apps(ids: list[str], *, cancelled: object = None) -> object:
+        _ = cancelled
+        return steam_store.AppReads(
+            found={
+                app_id: steam_store.AppRead(
+                    values={"title": f"Compat Steam App {app_id}"}, tag_ids=()
+                )
+                for app_id in ids
+                if app_id.startswith("900000")
+            }
+        )
+
+    setattr_(steam_store, "read_apps", read_apps)
 
 
 class _InlineThread:
@@ -575,6 +687,23 @@ def seed(games: list[dict[str, Any]] | None = None) -> dict[str, int]:
         if game.get("links"):
             _add_links(database, int(game_id), game["links"])
     return ids
+
+
+# A game with links to two sites wLib 1.1.0 does not know as providers
+# (Anime-Sharing: an `other` link there; itch.io: a link-only site there).
+LINK_SITES_GAME: dict[str, Any] = {
+    "key": "link_sites",
+    "title": "Compat Anime-Sharing And Itch",
+    "exe_path": "/games/link-sites/game.exe",
+    "links": [
+        {
+            "source": "animesharing",
+            "url": "https://www.anime-sharing.com/threads/compat-thread.2144998/",
+        },
+        {"source": "itch", "url": "https://studio.itch.io/compat-game"},
+    ],
+    "columns": {},
+}
 
 
 def seed_lc_writer() -> None:
@@ -972,6 +1101,64 @@ def folder_sync(folder: str) -> dict[str, object]:
     return {str(key): value for key, value in status.items()}
 
 
+# The five catalog sites every release reads, with their table and key.
+CATALOG_SITES = (
+    ("f95", "f95_threads", "thread_id"),
+    ("lc", "lc_threads", "thread_id"),
+    ("dlsite", "dlsite_works", "product_id"),
+    ("vndb", "vndb_vns", "vn_id"),
+    ("ryuugames", "ryuu_posts", "post_id"),
+)
+
+
+def catalog_view() -> dict[str, object]:
+    """What the tree shows from the installed `catalog.db`: every Discover
+    card and identity, and `source_catalog_values()` of the five sites."""
+    database = _init()
+    data_dir = os.path.dirname(database.DB_PATH)
+    path = os.path.join(data_dir, "catalog.db")
+    target = os.path.join(data_dir, "compat-discover-index.sqlite")
+    from core import catalog_discover
+
+    _ = catalog_discover.build_index(path, target)
+    view: dict[str, object] = {}
+    with closing(sqlite3.connect(target)) as conn:
+        conn.row_factory = sqlite3.Row
+        view["cards"] = [
+            dict(row) for row in conn.execute("SELECT * FROM games ORDER BY key")
+        ]
+        view["entry_ids"] = [
+            list(row)
+            for row in conn.execute(
+                "SELECT kind, value, key FROM entry_ids ORDER BY kind, value, key"
+            )
+        ]
+        view["tags"] = [
+            list(row) for row in conn.execute("SELECT * FROM tags ORDER BY key")
+        ]
+    try:
+        from core.game_lookup import source_catalog_values
+    except ImportError:
+        return view
+    values: dict[str, object] = {}
+    with closing(sqlite3.connect(path)) as conn:
+        for site, table, key in CATALOG_SITES:
+            ids = [str(row[0]) for row in conn.execute(f"SELECT {key} FROM {table}")]
+            values[site] = source_catalog_values(site, ids)
+    view["values"] = values
+    return view
+
+
+def catalog_install() -> dict[str, object]:
+    """Install the catalog from `WLIB_CATALOG_MANIFEST_URL` the way the app does."""
+    database = _init()
+    from core.catalog import CatalogClient
+
+    client = CatalogClient(os.path.dirname(database.DB_PATH), app_version="compat")
+    result = client.check(force=True)
+    return {"check": result, "status": client.status()}
+
+
 def _write(path: str, data: object) -> None:
     with open(path, "w", encoding="utf-8") as handle:
         json.dump(
@@ -985,6 +1172,7 @@ def main(argv: list[str]) -> int:
     seed_cmd = commands.add_parser("seed")
     seed_cmd.add_argument("--out", default="")
     seed_cmd.add_argument("--update-check-games", action="store_true")
+    seed_cmd.add_argument("--link-sites-game", action="store_true")
     _ = commands.add_parser("seed-lc-writer")
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("backup")
@@ -1021,6 +1209,10 @@ def main(argv: list[str]) -> int:
     source_use_cmd.add_argument("--legacy", action="store_true")
     seed_queue_cmd = commands.add_parser("seed-queue")
     seed_queue_cmd.add_argument("out")
+    catalog_cmd = commands.add_parser("catalog-view")
+    catalog_cmd.add_argument("out")
+    install_cmd = commands.add_parser("catalog-install")
+    install_cmd.add_argument("out")
     queue_cmd = commands.add_parser("queue")
     queue_cmd.add_argument("--remove", action="append", default=[])
     queue_cmd.add_argument("out")
@@ -1028,6 +1220,8 @@ def main(argv: list[str]) -> int:
 
     if args.command == "seed":
         games = [*SEED_GAMES, *UPDATE_CHECK_GAMES] if args.update_check_games else None
+        if args.link_sites_game:
+            games = [LINK_SITES_GAME]
         ids = seed(games)
         if args.out:
             _write(args.out, ids)
@@ -1062,6 +1256,10 @@ def main(argv: list[str]) -> int:
         _write(args.out, source_use(legacy=args.legacy))
     elif args.command == "seed-queue":
         _write(args.out, seed_queue())
+    elif args.command == "catalog-view":
+        _write(args.out, catalog_view())
+    elif args.command == "catalog-install":
+        _write(args.out, catalog_install())
     elif args.command == "queue":
         _write(args.out, queue(list(args.remove)))
         # Api() leaves worker threads; end without waiting for them.

@@ -40,8 +40,9 @@ class UpdatesMixin(ApiBase):
         from dataclasses import replace
 
         from core.sources.base import CheckOptions, CheckServices
-        from core.sources.identity import has_version_source
-        from core.sources.registry import version_checkers
+        from core.sources.game_sources import sources_for_game, sources_for_games
+        from core.sources.identity import has_check_source
+        from core.sources.registry import checkers
 
         gid = self._coerce_db_id(game_id)
         if gid is None:
@@ -60,7 +61,8 @@ class UpdatesMixin(ApiBase):
                 }
             game["links"] = database.get_game_links(gid)
             catalog_enabled = self._catalog_enabled()
-            if not has_version_source(game, catalog_enabled=catalog_enabled):
+            sources = sources_for_game(game)
+            if not has_check_source(game, sources=sources):
                 return {
                     "success": False,
                     "error": "This game has no update source",
@@ -78,8 +80,8 @@ class UpdatesMixin(ApiBase):
                 single=True,
             )
             earlier: dict[str, Mapping[int, object]] = {}
-            for checker in version_checkers(
-                CheckServices(self.scraper, self._f95_pages())
+            for checker in checkers(
+                CheckServices(self.scraper, self._f95_pages(), sources_for_games)
             ):
                 selected = checker.select([game], catalog_enabled=catalog_enabled)
                 if selected:
@@ -91,6 +93,22 @@ class UpdatesMixin(ApiBase):
             if result.get("error"):
                 return {"success": False, **result}
             version = str(result.get("latest_version") or "")
+            if not version and any(ref.site == "vndb" for ref in sources):
+                # VNDB gives values and a status, never a version.
+                if not earlier.get("vndb"):
+                    return {
+                        "success": False,
+                        "error": "VNDB could not be reached. Try again later.",
+                        "error_code": "vndb_unreachable",
+                    }
+                self.source_resolver.enqueue([gid])
+                return {
+                    "success": True,
+                    "version": "",
+                    "has_update": False,
+                    "no_version": True,
+                    "note": "Checked VNDB; no version to compare.",
+                }
             if not version:
                 return {
                     "success": False,

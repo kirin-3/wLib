@@ -23,10 +23,10 @@ def get_game_source_states(
         chunk = unique_ids[offset : offset + 500]
         marks = ",".join("?" for _ in chunk)
         rows = cast(
-            list[tuple[int, str, str, str, str, str, str, str, str, str]],
+            list[tuple[int, str, str, str, str, str, str, str, str, str, str]],
             connection.execute(
                 "SELECT game_id, source, external_id, origin, field_values, values_at, "
-                + "latest_version, latest_at, dev_status, status_at "
+                + "latest_version, latest_at, dev_status, status_at, live_at "
                 + f"FROM game_source_state WHERE game_id IN ({marks})",
                 chunk,
             ).fetchall(),
@@ -42,6 +42,7 @@ def get_game_source_states(
             latest_at,
             dev_status,
             status_at,
+            live_at,
         ) in rows:
             parsed: dict[str, object] = {}
             try:
@@ -64,6 +65,7 @@ def get_game_source_states(
                 "latest_at": latest_at or "",
                 "dev_status": dev_status or "",
                 "status_at": status_at or "",
+                "live_at": live_at or "",
             }
     return result
 
@@ -80,6 +82,7 @@ def upsert_game_source_state(
     latest_at: str | None = None,
     dev_status: str | None = None,
     status_at: str | None = None,
+    live_at: str | None = None,
     connection: sqlite3.Connection,
 ) -> None:
     """Insert or update one device-local `game_source_state` row.
@@ -88,10 +91,10 @@ def upsert_game_source_state(
     from empty values.
     """
     existing = cast(
-        tuple[str, str, str, str, str, str, str] | None,
+        tuple[str, str, str, str, str, str, str, str] | None,
         connection.execute(
             "SELECT external_id, field_values, values_at, latest_version, latest_at, "
-            + "dev_status, status_at "
+            + "dev_status, status_at, live_at "
             + "FROM game_source_state WHERE game_id = ? AND source = ?",
             (game_id, source),
         ).fetchone(),
@@ -103,6 +106,7 @@ def upsert_game_source_state(
         stored_latest_at = existing[4]
         stored_dev_status = existing[5]
         stored_status_at = existing[6]
+        stored_live_at = existing[7]
     else:
         stored_values_json = "{}"
         stored_values_at = ""
@@ -110,6 +114,7 @@ def upsert_game_source_state(
         stored_latest_at = ""
         stored_dev_status = ""
         stored_status_at = ""
+        stored_live_at = ""
 
     next_values_json = (
         json.dumps(dict(field_values), ensure_ascii=False)
@@ -123,13 +128,14 @@ def upsert_game_source_state(
     next_latest_at = latest_at if latest_at is not None else stored_latest_at
     next_dev_status = dev_status if dev_status is not None else stored_dev_status
     next_status_at = status_at if status_at is not None else stored_status_at
+    next_live_at = live_at if live_at is not None else stored_live_at
 
     _ = connection.execute(
         """
         INSERT INTO game_source_state
             (game_id, source, external_id, origin, field_values, values_at,
-             latest_version, latest_at, dev_status, status_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             latest_version, latest_at, dev_status, status_at, live_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(game_id, source) DO UPDATE SET
             external_id = excluded.external_id,
             origin = excluded.origin,
@@ -138,7 +144,8 @@ def upsert_game_source_state(
             latest_version = excluded.latest_version,
             latest_at = excluded.latest_at,
             dev_status = excluded.dev_status,
-            status_at = excluded.status_at
+            status_at = excluded.status_at,
+            live_at = excluded.live_at
         """,
         (
             game_id,
@@ -151,5 +158,6 @@ def upsert_game_source_state(
             next_latest_at,
             next_dev_status,
             next_status_at,
+            next_live_at,
         ),
     )

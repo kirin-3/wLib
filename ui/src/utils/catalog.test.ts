@@ -36,3 +36,16 @@ test('source lines keep a fixed order and readable labels', () => {
   assert.equal(lines[3].count, '—');
   assert.equal(formatCatalogTime('not a date'), 'not a date');
 });
+
+test('the new catalog sources follow the older ones with their labels', () => {
+  const lines = catalogSourceLines({
+    success: true,
+    sources: {
+      animesharing: { count: 1, updated_at: null },
+      steam: { count: 2, updated_at: null },
+      f95: { count: 3, updated_at: null },
+      itch: { count: 4, updated_at: null },
+    },
+  });
+  assert.deepEqual(lines.map((line) => line.label), ['F95Zone', 'Steam', 'itch.io', 'Anime-Sharing']);
+});

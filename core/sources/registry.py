@@ -1,8 +1,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Static registry of game metadata source providers in default priority order.
 
-Link-only store sites (`steam`, `itch`, `fanza`, `patreon`, `subscribestar`,
-`gumroad`, `other`) stay in `core/store_links.py` and are not providers.
+Link-only store sites (`fanza`, `patreon`, `subscribestar`, `gumroad`,
+`other`) stay in `core/store_links.py` and are not providers.
 """
 
 from __future__ import annotations
@@ -18,6 +18,7 @@ from core.sources.base import (
     BuildSite,
     build_read_failure,
     build_read_from_thread,
+    CHECK_CAPABILITIES,
     Capability,
     CheckServices,
     DownloadOption,
@@ -61,7 +62,7 @@ class F95Provider:
         ids = [ref.external_id for ref in refs if ref.site == self.id]
         return game_lookup.source_catalog_values(self.id, ids)
 
-    def make_version_checker(self, services: CheckServices) -> VersionChecker:
+    def make_checker(self, services: CheckServices) -> VersionChecker:
         from core.sources.checkers import F95VersionChecker
 
         return F95VersionChecker(services.scraper, services.pages)
@@ -114,7 +115,7 @@ class LcProvider:
         ids = [ref.external_id for ref in refs if ref.site == self.id]
         return game_lookup.source_catalog_values(self.id, ids)
 
-    def make_version_checker(self, services: CheckServices) -> VersionChecker:
+    def make_checker(self, services: CheckServices) -> VersionChecker:
         _ = services
         from core.sources.checkers import LcVersionChecker
 
@@ -396,24 +397,83 @@ class RyuugamesProvider(_StoreLinkProvider):
             "code": "",
         }
 
-    def make_version_checker(self, services: CheckServices) -> VersionChecker:
+    def make_checker(self, services: CheckServices) -> VersionChecker:
         _ = services
         from core.sources.checkers import RyuugamesVersionChecker
 
         return RyuugamesVersionChecker()
 
 
+@final
+class VndbProvider(_StoreLinkProvider):
+    """VNDB visual novels: values from the catalog and VNDB's API, and the
+    development status (Completed or Abandoned for a game without a thread)."""
+
+    def __init__(self) -> None:
+        super().__init__(
+            "vndb",
+            "VNDB",
+            3,
+            frozenset(
+                {
+                    Capability.IDENTIFY,
+                    Capability.VALUES,
+                    Capability.LIVE_VALUES,
+                    Capability.DEV_STATUS,
+                }
+            ),
+        )
+
+    def make_checker(self, services: CheckServices) -> VersionChecker:
+        from core.sources.checkers import VndbChecker
+
+        return VndbChecker(services.sources)
+
+
+@final
+class SteamProvider(_StoreLinkProvider):
+    """Steam store apps: values from the catalog and Steam's store API.
+
+    No versions, builds or thread states: nothing downloads or launches
+    through Steam, and Steam never writes the latest site.
+    """
+
+    def __init__(self) -> None:
+        super().__init__(
+            "steam",
+            "Steam",
+            5,
+            frozenset({Capability.IDENTIFY, Capability.VALUES, Capability.LIVE_VALUES}),
+        )
+
+    def make_checker(self, services: CheckServices) -> VersionChecker:
+        from core.sources.checkers import SteamChecker
+
+        return SteamChecker(services.sources)
+
+
 PROVIDERS: tuple[SourceProvider, ...] = (
     F95Provider(),
     LcProvider(),
     DlsiteProvider(),
+    VndbProvider(),
+    RyuugamesProvider(),
+    SteamProvider(),
+    # Catalog values only: no live reads (itch.io has no batch endpoint and
+    # Anime-Sharing sits behind Cloudflare). Anime-Sharing threads only open
+    # in the browser; wLib never downloads from them.
     _StoreLinkProvider(
-        "vndb",
-        "VNDB",
-        3,
+        "itch",
+        "itch.io",
+        6,
         frozenset({Capability.IDENTIFY, Capability.VALUES}),
     ),
-    RyuugamesProvider(),
+    _StoreLinkProvider(
+        "animesharing",
+        "Anime-Sharing",
+        7,
+        frozenset({Capability.IDENTIFY, Capability.VALUES}),
+    ),
 )
 
 _BY_ID: dict[str, SourceProvider] = {provider.id: provider for provider in PROVIDERS}
@@ -446,27 +506,32 @@ def identify_url(url: str) -> SourceRef | None:
     return None
 
 
-def version_checkers(
+def checkers(
     services: CheckServices,
     providers: Sequence[SourceProvider] | None = None,
 ) -> tuple[VersionChecker, ...]:
-    """Version checkers of the providers with `Capability.VERSION`, in check order.
+    """Update checkers of the providers that check something, in check order.
 
-    Each provider makes its own checker (`make_version_checker()`); a
-    provider that declares the capability without the hook has no checker.
+    A provider with `Capability.VERSION`, `Capability.DEV_STATUS` or
+    `Capability.LIVE_VALUES` makes its own checker (`make_checker()`); a
+    provider that declares one of them without the hook has no checker.
     """
     active: list[VersionChecker] = []
     for provider in PROVIDERS if providers is None else providers:
-        if Capability.VERSION not in provider.capabilities:
+        if not provider.capabilities & CHECK_CAPABILITIES:
             continue
         make = cast(
             Callable[[CheckServices], VersionChecker | None] | None,
-            getattr(provider, "make_version_checker", None),
+            getattr(provider, "make_checker", None),
         )
         checker = make(services) if make is not None else None
         if checker is not None:
             active.append(checker)
     return tuple(sorted(active, key=lambda checker: checker.check_order))
+
+
+# The name before update checkers came from three capabilities.
+version_checkers = checkers
 
 
 def build_providers(

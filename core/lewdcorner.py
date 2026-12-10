@@ -260,13 +260,13 @@ type SiteVersion = tuple[str, str]
 
 
 def normalize_latest_site(value: object) -> LatestSite:
-    """Validate `latest_site` against registered provider ids plus '' and 'both'."""
+    """Validate `latest_site` against the ids wLib 1.1.0 knows plus '' and 'both'."""
     text = str(value or "").strip().lower()
     if text in ("", "both"):
         return text
-    from core.sources.base import BUILTIN_PROVIDER_IDS
+    from core.sources.base import LATEST_SITE_IDS
 
-    return text if text in BUILTIN_PROVIDER_IDS else ""
+    return text if text in LATEST_SITE_IDS else ""
 
 
 def pick_latest(
