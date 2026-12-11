@@ -12,8 +12,11 @@ game's `data.json` (authors, tags, itch ID) is read only when the game is
 new or its update date changed. No price is stored.
 
 The weekly sweep reads every feed page, then the named games it has not
-seen. The fresh lane reads feed pages until it reaches games updated before
-its last run. A game missing from two complete sweeps is marked removed.
+seen, `NAMED_STEP` games per background step; a stored cursor lets it go on
+after a yield. The fresh lane reads feed pages until it reaches games updated
+before its last run, and up to `FRESH_MAX_NAMED` named games that no sweep
+read yet; before the first complete sweep it leaves the named games to the
+sweep. A game missing from two complete sweeps is marked removed.
 """
 
 import html
@@ -33,6 +36,11 @@ FEED_URL = "https://itch.io/games/newest/nsfw.xml?page={page}"
 SWEEP_INTERVAL = timedelta(days=7)
 # The fresh lane never reads more feed pages than this in one check.
 FRESH_MAX_PAGES = 30
+# Named games (data.json) one sweep step reads; small, so the other sources
+# get their turns between steps. Thousands wait for the first sweep.
+NAMED_STEP = 20
+# Newly named games the fresh lane reads in one check; the rest wait an hour.
+FRESH_MAX_NAMED = 20
 _LINK_RE = re.compile(r"^https://([a-z0-9-]+)\.itch\.io/([a-z0-9_-]+)/?$", re.I)
 _ID_RE = re.compile(r"^([a-z0-9-]+)/([a-z0-9_-]+)$")
 _TAG_RE = re.compile(r"<[^>]*>")
@@ -246,7 +254,10 @@ class ItchSource:
                 full["cover_url"] = row["cover_url"] or data["cover_url"]
             ctx.upsert("itch_games", "id", [full])
 
-    def _read_named(self, ctx: SourceContext, ids: Sequence[str]) -> None:
+    def _read_named(
+        self, ctx: SourceContext, ids: Sequence[str], cursor_key: str | None = None
+    ) -> None:
+        """Read each game's data.json; after each game, store it in `cursor_key`."""
         for index, identity in enumerate(ids):
             data = self._data(ctx, identity)
             if data is not None:
@@ -262,6 +273,8 @@ class ItchSource:
                         }
                     ],
                 )
+            if cursor_key is not None:
+                ctx.state.put(SITE, cursor_key, identity)
             if index + 1 < len(ids):
                 ctx.checkpoint()
 
@@ -283,16 +296,30 @@ class ItchSource:
 
     # --- fresh lane ---
 
-    def incremental(self, ctx: SourceContext) -> None:
+    def _fresh_named(self, ctx: SourceContext) -> None:
+        """Read up to `FRESH_MAX_NAMED` named games that no sweep read yet."""
+        read_value = ctx.state.get(SITE, "named_read")
+        if not isinstance(read_value, list):
+            # No complete sweep yet: the sweep reads every named game.
+            return
+        read = {str(v) for v in cast(list[object], read_value)}
         named = named_game_ids(ctx.catalog)
-        read = {
-            str(v) for v in cast(list[object], ctx.state.get(SITE, "named_read", []))
-        }
         stored = set(_stored_updates(ctx.catalog, sorted(named - read)))
-        new = sorted(named - read - stored)
-        if new:
-            self._read_named(ctx, new)
-            ctx.state.put(SITE, "named_read", sorted(read | set(new)))
+        new = sorted(named - read - stored)[:FRESH_MAX_NAMED]
+        if not new:
+            return
+        done: list[str] = []
+        try:
+            for identity in new:
+                self._read_named(ctx, [identity])
+                done.append(identity)
+        finally:
+            # A game itch.io does not know (404) is read again only by the next sweep.
+            if done:
+                ctx.state.put(SITE, "named_read", sorted(read | set(done)))
+
+    def incremental(self, ctx: SourceContext) -> None:
+        self._fresh_named(ctx)
         since = ctx.state.get(SITE, "updated_since")
         if not isinstance(since, str):
             return
@@ -317,17 +344,37 @@ class ItchSource:
         return periodic_sweep_due(ctx, SITE, SWEEP_INTERVAL)
 
     def sweep_step(self, ctx: SourceContext) -> bool:
-        page = ctx.state.get(SITE, "sweep_page", 1)
-        page = page if isinstance(page, int) and page > 0 else 1
-        if page == 1:
-            ctx.state.put(SITE, "sweep_updated_since", ctx.now())
-        rows = self._page(ctx, page)
-        if rows:
-            self._store_page(ctx, rows)
-            ctx.state.put(SITE, "sweep_page", page + 1)
-            ctx.checkpoint()
+        if ctx.state.get(SITE, "sweep_feed_done") is not True:
+            page = ctx.state.get(SITE, "sweep_page", 1)
+            page = page if isinstance(page, int) and page > 0 else 1
+            if page == 1:
+                ctx.state.put(SITE, "sweep_updated_since", ctx.now())
+            rows = self._page(ctx, page)
+            if rows:
+                self._store_page(ctx, rows)
+                ctx.state.put(SITE, "sweep_page", page + 1)
+                ctx.checkpoint()
+                return False
+            ctx.state.put(SITE, "sweep_feed_done", True)
+        # The feed ended: read the named games this sweep has not seen, a few
+        # per step, in ID order after the cursor.
+        named = named_game_ids(ctx.catalog)
+        after = ctx.state.get(SITE, "sweep_named_after")
+        after = after if isinstance(after, str) else ""
+        pending = [
+            identity
+            for identity in sorted(named - self._sweep_seen(ctx))
+            if identity > after
+        ]
+        self._read_named(ctx, pending[:NAMED_STEP], "sweep_named_after")
+        if len(pending) > NAMED_STEP:
             return False
-        # The feed ended: read the named games this sweep has not seen.
+        # Every named game was read in this sweep; the fresh lane reads new ones.
+        ctx.state.put(SITE, "named_read", sorted(named))
+        return True
+
+    def _sweep_seen(self, ctx: SourceContext) -> set[str]:
+        """The games this sweep stored so far."""
         started = ctx.state.get(SITE, "sweep_started_at")
         seen: set[str] = set()
         if isinstance(started, str):
@@ -340,11 +387,12 @@ class ItchSource:
                     ).fetchall(),
                 )
             }
-        self._read_named(ctx, sorted(named_game_ids(ctx.catalog) - seen))
-        return True
+        return seen
 
     def reset_sweep(self, ctx: SourceContext) -> None:
         ctx.state.put(SITE, "sweep_page", None)
+        ctx.state.put(SITE, "sweep_feed_done", None)
+        ctx.state.put(SITE, "sweep_named_after", None)
         since = ctx.state.get(SITE, "sweep_updated_since")
         if isinstance(since, str) and ctx.state.get(SITE, "updated_since") is None:
             ctx.state.put(SITE, "updated_since", since)

@@ -70,10 +70,11 @@ SITE_LIMITS: dict[str, SiteLimits] = {
         min_delay=2.0, budget=300, window=3600.0, background_budget=200
     ),
     # itch.io's NSFW feed (36 games a page) and each new or changed game's data.json.
-    # itch.io sends a single 429 about once in 15 requests, also at a slow pace,
-    # and answers the next one; only three 429s in a row pause it.
+    # itch.io sends a single 429 now and then, also at a slow pace, and answers
+    # the next one; only three 429s in a row pause it. At 2 s apart a long run
+    # of data.json reads got a 429 about once in four requests.
     "itch": SiteLimits(
-        min_delay=2.0,
+        min_delay=4.0,
         budget=600,
         window=3600.0,
         background_budget=400,

@@ -11,6 +11,8 @@ from catalog_server.net import Response
 from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.itch import (
+    FRESH_MAX_NAMED,
+    NAMED_STEP,
     ItchSource,
     data_url,
     game_id,
@@ -82,6 +84,32 @@ def _ids(ctx) -> set[str]:
 
 def _data_reads(transport) -> list[str]:
     return [r.url for r in transport.requests if r.url.endswith("/data.json")]
+
+
+def _name_games(ctx, ids: list[str], thread_id: int = 5) -> None:
+    """An F95 first post that names `ids` as itch games."""
+    ctx.catalog.upsert(
+        "f95_threads",
+        "thread_id",
+        [{"thread_id": thread_id, "title": "T", "url": "u"}],
+        "2026-01-01T00:00:00Z",
+    )
+    ctx.catalog.upsert_f95_details(
+        thread_id,
+        1,
+        "2026-01-01T00:00:00Z",
+        {
+            "status": "ok",
+            "external_ids": {"itch": [{"id": i, "url": "u"} for i in ids]},
+        },
+    )
+
+
+def _named_data(ids: list[str]) -> dict:
+    return {
+        data_url(i): {"_status": 200, "body": {"title": i, "authors": [], "id": 1}}
+        for i in ids
+    }
 
 
 def test_the_step_and_source_are_registered():
@@ -191,7 +219,10 @@ def test_a_named_non_nsfw_game_is_kept(tmp_path):
     )
     assert named_game_ids(ctx.catalog) == {"studio/named", "studio/gone"}
     source = ItchSource()
+    # Before the first sweep the fresh lane leaves named games to the sweep.
     fresh_step(source, ctx)
+    assert not transport.requests
+    _sweep(source, ctx)
     assert _ids(ctx) == {"studio/named"}
     for _ in range(2):
         clock.sleep(8 * 24 * 3600)
@@ -233,3 +264,55 @@ def test_the_fresh_lane_stops_at_games_older_than_its_last_run(tmp_path):
     feed_reads = [r.url for r in transport.requests[before:] if "nsfw.xml" in r.url]
     # Page 1 holds games updated before 21:00, so page 2 is not read.
     assert feed_reads == ["https://itch.io/games/newest/nsfw.xml?page=1"]
+
+
+def test_the_sweep_reads_named_games_a_few_per_step(tmp_path):
+    ids = [f"studio/game-{n:03d}" for n in range(2 * NAMED_STEP + 5)]
+    transport = _transport([], _named_data(ids))
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, ids)
+    source = ItchSource()
+    steps = 0
+    while not background_step(source, ctx):
+        steps += 1
+    # One step ends the feed and reads a batch; then one step per batch.
+    assert steps == 2
+    assert _ids(ctx) == set(ids)
+    assert len(_data_reads(transport)) == len(ids)
+    assert ctx.state.get("itch", "named_read") == sorted(ids)
+    assert ctx.state.get("itch", "sweep_named_after") is None
+
+
+def test_the_sweep_goes_on_after_the_cursor_and_skips_404s(tmp_path):
+    ids = [f"studio/game-{n:03d}" for n in range(NAMED_STEP + 3)]
+    # The first game is unknown to itch.io (404) and never stored.
+    transport = _transport([], _named_data(ids[1:]))
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, ids)
+    source = ItchSource()
+    assert background_step(source, ctx) is False
+    assert ctx.state.get("itch", "sweep_named_after") == ids[NAMED_STEP - 1]
+    assert background_step(source, ctx) is True
+    # The 404 game was read once, not again after the first step.
+    assert _data_reads(transport).count(data_url(ids[0])) == 1
+    assert len(_data_reads(transport)) == len(ids)
+
+
+def test_the_fresh_lane_reads_a_few_new_named_games_after_a_sweep(tmp_path):
+    transport = _transport([])
+    ctx, _ = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    assert ctx.state.get("itch", "named_read") == []
+    new = [f"studio/new-{n:03d}" for n in range(FRESH_MAX_NAMED + 4)]
+    _name_games(ctx, new)
+    before = len(_data_reads(transport))
+    fresh_step(source, ctx)
+    first = _data_reads(transport)[before:]
+    assert first == [data_url(i) for i in new[:FRESH_MAX_NAMED]]
+    # All were 404s; they are kept as read, so the next check reads the rest only.
+    fresh_step(source, ctx)
+    second = _data_reads(transport)[before + len(first) :]
+    assert second == [data_url(i) for i in new[FRESH_MAX_NAMED:]]
+    fresh_step(source, ctx)
+    assert len(_data_reads(transport)) == before + len(new)
