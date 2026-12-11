@@ -6,7 +6,19 @@ import { useSitesOff } from "../composables/useSitesOff";
 // visible area are in the page (utils/libraryWindow.ts), as in the Library.
 import { computed, nextTick, onMounted, onUnmounted, ref, shallowRef, useTemplateRef, watch } from "vue";
 import { useRouter } from "vue-router";
-import { IconChevronDown, IconCompass, IconFilterFilled, IconLoader2, IconRefresh, IconX, IconZoom } from "@tabler/icons-vue";
+import {
+  IconBan,
+  IconChevronDown,
+  IconCircleCheck,
+  IconCompass,
+  IconFilterFilled,
+  IconLoader2,
+  IconPlayerPause,
+  IconProgress,
+  IconRefresh,
+  IconX,
+  IconZoom,
+} from "@tabler/icons-vue";
 import FilterPill from "../components/FilterPill.vue";
 import DiscoverCardView from "../components/discover/DiscoverCard.vue";
 import DiscoverGameModal from "../components/modals/DiscoverGameModal.vue";
@@ -18,7 +30,7 @@ import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
 import { notifyError } from "../utils/toast";
 import { useFiltersPane } from "../composables/useFiltersPane";
-import { api, type DiscoverCard, type DiscoverFiltersResponse, type DiscoverStatusResponse } from "../services/api";
+import { api, type DiscoverCard, type DiscoverFiltersResponse, type DiscoverStatus, type DiscoverStatusResponse } from "../services/api";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { useWindowCssWidth } from "../utils/windowWidth";
@@ -34,6 +46,7 @@ import {
   type WindowView,
 } from "../utils/libraryWindow";
 import {
+  DISCOVER_RATING_STEPS,
   DISCOVER_SITES,
   DISCOVER_SORTS,
   DISCOVER_STATUSES,
@@ -63,6 +76,7 @@ import {
   writeDiscoverView,
   type DiscoverFilterChip,
   type DiscoverFilterSection,
+  type DiscoverRatingStep,
   type DiscoverViewState,
 } from "../utils/discoverView";
 
@@ -117,6 +131,27 @@ const showAllTags = ref(false);
 const tagList = computed(() => discoverTagList(filterOptions.value?.tags ?? [], view.value, tagSearch.value, showAllTags.value));
 const sectionCounts = computed(() => discoverSectionCounts(view.value));
 const toggleSection = (section: DiscoverFilterSection) => { view.value = toggleDiscoverSection(view.value, section); };
+// Status and rating show as pills with the Library's icons, so both filter
+// panes look the same.
+const statusIcons: Record<DiscoverStatus, typeof IconCircleCheck> = {
+  ongoing: IconProgress,
+  completed: IconCircleCheck,
+  onhold: IconPlayerPause,
+  abandoned: IconBan,
+};
+const statusCount = (key: DiscoverStatus) => filterOptions.value?.statuses?.find((item) => item.key === key)?.count;
+const ratingSteps = DISCOVER_RATING_STEPS.filter((step): step is Exclude<DiscoverRatingStep, ""> => step !== "");
+/** A second click on the picked step shows every rating again. */
+const toggleRating = (step: DiscoverRatingStep) => { view.value = { ...view.value, minRating: view.value.minRating === step ? "" : step }; };
+// Each section heading's clear button.
+const clearSection = (section: DiscoverFilterSection) => {
+  const v = view.value;
+  if (section === "sources") view.value = { ...v, includeSites: [], excludeSites: [] };
+  else if (section === "status") view.value = { ...v, statuses: [] };
+  else if (section === "rating") view.value = { ...v, minRating: "" };
+  else if (section === "engines") view.value = { ...v, includeEngines: [] };
+  else view.value = { ...v, includeTags: [], excludeTags: [] };
+};
 /** "No filters on", "1 filter on", "3 filters on". */
 const filtersOnLabel = (count: number) => (count === 0 ? "No filters on" : count === 1 ? "1 filter on" : `${count} filters on`);
 
@@ -510,6 +545,9 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
               @click="clearFilters(false)"
             >Clear all</button>
           </div>
+          <!-- The same section look as the Library's filter pane: the label
+               beside each heading says how the picked values combine, and the
+               X clears the section. -->
           <section>
             <div class="filter-section-head">
               <button
@@ -520,9 +558,18 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                 @click="toggleSection('sources')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-sources-label" class="filter-section-name">Sources</span>
-                <span v-if="sectionCounts.sources" class="filter-section-count" aria-hidden="true">{{ sectionCounts.sources }}</span>
-                <span v-if="sectionCounts.sources" class="sr-only">, {{ filtersOnLabel(sectionCounts.sources) }}</span>
+                <span id="discover-filter-sources-label">Sources</span>
+              </button>
+              <span class="filter-rule" title="Shows games from any included source and from none of the excluded ones">any of</span>
+              <button
+                v-if="sectionCounts.sources"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear source filters"
+                title="Clear source filters"
+                @click="clearSection('sources')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
             <div v-show="view.sections.sources" id="discover-filter-sources" class="discover-pill-list mt-3" role="group" aria-labelledby="discover-filter-sources-label">
@@ -547,19 +594,35 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                 @click="toggleSection('status')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-status-label" class="filter-section-name">Status</span>
-                <span v-if="sectionCounts.status" class="filter-section-count" aria-hidden="true">{{ sectionCounts.status }}</span>
-                <span v-if="sectionCounts.status" class="sr-only">, {{ filtersOnLabel(sectionCounts.status) }}</span>
+                <span id="discover-filter-status-label">Status</span>
+              </button>
+              <span class="filter-rule" title="Shows games with any of the picked statuses">any of</span>
+              <button
+                v-if="sectionCounts.status"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear status filters"
+                title="Clear status filters"
+                @click="clearSection('status')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
-            <div v-show="view.sections.status" id="discover-filter-status">
-              <p id="discover-filter-status-hint" class="discover-filter-hint">Counts are for the whole catalog.</p>
-              <div class="space-y-1 mt-3" role="group" aria-labelledby="discover-filter-status-label" aria-describedby="discover-filter-status-hint">
-                <label v-for="option in DISCOVER_STATUSES" :key="option.key" class="discover-check flex items-center gap-3 px-3 py-1.5 rounded-lg text-sm cursor-pointer ui-hover-surface">
-                  <input type="checkbox" class="rounded" :checked="view.statuses.includes(option.key)" @change="view = toggleStatus(view, option.key)" />
-                  <span>{{ option.label }}</span>
-                  <span class="ml-auto text-xs tabular-nums" style="color: var(--text-muted)">{{ filterOptions?.statuses?.find((item) => item.key === option.key)?.count ?? "" }}</span>
-                </label>
+            <div v-show="view.sections.status" id="discover-filter-status" class="mt-2">
+              <p id="discover-filter-status-hint" class="filter-section-note mb-2.5">Counts are for the whole catalog.</p>
+              <div class="discover-pill-list" role="group" aria-labelledby="discover-filter-status-label" aria-describedby="discover-filter-status-hint">
+                <FilterPill
+                  v-for="option in DISCOVER_STATUSES"
+                  :key="option.key"
+                  :label="option.label"
+                  :count="statusCount(option.key)"
+                  :state="view.statuses.includes(option.key) ? 'include' : 'neutral'"
+                  @activate="view = toggleStatus(view, option.key)"
+                >
+                  <template #icon>
+                    <component :is="statusIcons[option.key]" aria-hidden="true" />
+                  </template>
+                </FilterPill>
               </div>
             </div>
           </section>
@@ -569,29 +632,36 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                 type="button"
                 class="filter-section-toggle ui-hover-surface"
                 :aria-expanded="view.sections.rating"
-                aria-controls="discover-filter-rating-body"
+                aria-controls="discover-filter-rating"
                 @click="toggleSection('rating')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-rating-label" class="filter-section-name">F95 rating</span>
-                <span v-if="sectionCounts.rating" class="filter-section-count" aria-hidden="true">{{ view.minRating }}+</span>
-                <span v-if="sectionCounts.rating" class="sr-only">, {{ view.minRating }} and up</span>
+                <span id="discover-filter-rating-label">F95 rating</span>
+              </button>
+              <span class="filter-rule" title="Shows games with a rating of at least this value. Click the picked value again to show all games">one of</span>
+              <button
+                v-if="sectionCounts.rating"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear rating filter"
+                title="Clear rating filter"
+                @click="clearSection('rating')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
-            <div v-show="view.sections.rating" id="discover-filter-rating-body">
-              <p id="discover-filter-rating-hint" class="discover-filter-hint">The star score on each card. Games with few reviews score closer to average.</p>
-              <select
-                id="discover-filter-rating"
-                v-model="view.minRating"
-                aria-labelledby="discover-filter-rating-label"
-                aria-describedby="discover-filter-rating-hint"
-                class="discover-input mt-3 w-full rounded-lg px-3 py-2 text-sm font-medium"
-              >
-                <option value="">Any rating</option>
-                <option value="3.5">3.5 and up</option>
-                <option value="4.0">4.0 and up</option>
-                <option value="4.5">4.5 and up</option>
-              </select>
+            <div v-show="view.sections.rating" id="discover-filter-rating" class="mt-2">
+              <p id="discover-filter-rating-hint" class="filter-section-note mb-2.5">The star score on each card. Games with few reviews score closer to average.</p>
+              <div class="discover-pill-list" role="group" aria-labelledby="discover-filter-rating-label" aria-describedby="discover-filter-rating-hint">
+                <FilterPill
+                  v-for="step in ratingSteps"
+                  :key="step"
+                  :label="`${step}+`"
+                  :title="`Rating of ${step} or higher`"
+                  :state="view.minRating === step ? 'include' : 'neutral'"
+                  @activate="toggleRating(step)"
+                />
+              </div>
             </div>
           </section>
           <section v-if="filterOptions?.engines?.length">
@@ -604,9 +674,18 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                 @click="toggleSection('engines')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-engine-label" class="filter-section-name">Engine</span>
-                <span v-if="sectionCounts.engines" class="filter-section-count" aria-hidden="true">{{ sectionCounts.engines }}</span>
-                <span v-if="sectionCounts.engines" class="sr-only">, {{ filtersOnLabel(sectionCounts.engines) }}</span>
+                <span id="discover-filter-engine-label">Engines</span>
+              </button>
+              <span class="filter-rule" title="Shows games made with any of the picked engines">any of</span>
+              <button
+                v-if="sectionCounts.engines"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear engine filters"
+                title="Clear engine filters"
+                @click="clearSection('engines')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
             <div v-show="view.sections.engines" id="discover-filter-engines" class="discover-pill-list mt-3" role="group" aria-labelledby="discover-filter-engine-label">
@@ -630,15 +709,24 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
                 @click="toggleSection('tags')"
               >
                 <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
-                <span id="discover-filter-tags-label" class="filter-section-name">Tags</span>
-                <span v-if="sectionCounts.tags" class="filter-section-count" aria-hidden="true">{{ sectionCounts.tags }}</span>
-                <span v-if="sectionCounts.tags" class="sr-only">, {{ filtersOnLabel(sectionCounts.tags) }}</span>
+                <span id="discover-filter-tags-label">Tags</span>
+              </button>
+              <span class="filter-rule" title="Shows games that have every included tag and none of the excluded ones">all of</span>
+              <button
+                v-if="sectionCounts.tags"
+                type="button"
+                class="filter-clear filter-clear--icon"
+                aria-label="Clear tag filters"
+                title="Clear tag filters"
+                @click="clearSection('tags')"
+              >
+                <IconX class="w-3.5 h-3.5" aria-hidden="true" />
               </button>
             </div>
-            <div v-show="view.sections.tags" id="discover-filter-tags">
-              <p id="discover-filter-tags-hint" class="discover-filter-hint">F95Zone and LewdCorner tags. A game must have every included tag and no excluded tag.</p>
-              <input v-model="tagSearch" type="search" aria-label="Search all tags" placeholder="Search all tags…" class="discover-input mt-3 w-full rounded-lg px-3 py-2 text-xs" />
-              <div id="discover-filter-tag-list" class="discover-pill-list mt-3" role="group" aria-labelledby="discover-filter-tags-label" aria-describedby="discover-filter-tags-hint">
+            <div v-show="view.sections.tags" id="discover-filter-tags" class="mt-2">
+              <p id="discover-filter-tags-hint" class="filter-section-note mb-2.5">F95Zone and LewdCorner tags.</p>
+              <input v-model="tagSearch" type="search" aria-label="Search all tags" placeholder="Search all tags…" class="discover-input w-full rounded-lg px-3 py-2 text-xs mb-3" />
+              <div id="discover-filter-tag-list" class="discover-pill-list" role="group" aria-labelledby="discover-filter-tags-label" aria-describedby="discover-filter-tags-hint">
                 <FilterPill
                   v-for="tag in tagList.shown"
                   :key="tag.key"
@@ -890,8 +978,8 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 .discover-filters-body {
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
-  padding: 1.25rem 1.25rem 1.5rem;
+  gap: 1.5rem;
+  padding: 1.25rem 1rem 1.5rem;
 }
 /* Narrow windows: the pane slides in over the cards from the left edge, as
    in the Library (LibraryView.vue has the same rules). */
@@ -950,13 +1038,13 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   border-radius: 0.5rem;
   color: var(--text-secondary);
 }
-/* Section headings fold their section, as in the Library. A folded section
-   with a filter on keeps its count on the heading. */
+/* Section headings fold their section. The same rules as the Library's
+   filter pane (LibraryView.vue): the toggle, the match rule and a Clear button. */
 .filter-section-head {
   display: flex;
   align-items: center;
   gap: 0.375rem;
-  min-height: 1.75rem;
+  min-height: 2.25rem;
 }
 .filter-section-toggle {
   display: flex;
@@ -964,6 +1052,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   align-items: center;
   gap: 0.375rem;
   min-width: 0;
+  min-height: 2.25rem;
   padding: 0.25rem;
   border-radius: 0.375rem;
   color: var(--text-muted);
@@ -974,7 +1063,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   text-transform: uppercase;
   transition: background-color 0.15s ease, color 0.15s ease;
 }
-.filter-section-name {
+.filter-section-toggle > span {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -993,19 +1082,18 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 .filter-section-toggle[aria-expanded="false"] .filter-section-chevron {
   transform: rotate(-90deg);
 }
-.filter-section-count {
+.filter-rule {
   flex-shrink: 0;
-  min-width: 1.25rem;
-  padding: 0 0.375rem;
-  border-radius: 9999px;
-  background: var(--brand-glow);
-  color: var(--brand);
+  color: var(--text-muted);
   font-size: 0.75rem;
-  font-variant-numeric: tabular-nums;
-  letter-spacing: 0;
-  line-height: 1.25rem;
-  text-align: center;
-  text-transform: none;
+  white-space: nowrap;
+  cursor: help;
+}
+.filter-section-note {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  line-height: 1.35;
+  text-wrap: pretty;
 }
 /* "Show all (N)" / "Show fewer" under the tag pills. */
 .discover-tags-more {
@@ -1067,8 +1155,12 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 }
 /* Clear controls, as in the Library's filter pane. */
 .filter-clear {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   flex-shrink: 0;
-  padding: 0.25rem 0.75rem;
+  min-height: 2.25rem;
+  padding: 0.125rem 0.25rem;
   border-radius: 0.3rem;
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -1085,6 +1177,31 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 .filter-clear:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+.filter-clear--icon {
+  display: grid;
+  place-items: center;
+  width: 2.25rem;
+  height: 2.25rem;
+  min-width: 2.25rem;
+  margin-right: -0.375rem;
+  padding: 0;
+}
+.discover-pane-head .filter-clear {
+  padding-inline: 0.75rem;
+}
+/* Touch screens: bigger targets, as in the Library. */
+@media (pointer: coarse) {
+  .filter-section-head,
+  .filter-section-toggle,
+  .filter-clear {
+    min-height: 2.75rem;
+  }
+  .filter-clear--icon {
+    width: 2.75rem;
+    height: 2.75rem;
+    min-width: 2.75rem;
+  }
 }
 /* Active-filter chips, as in the Library. An excluded value keeps the
    pill's red tone, so the row reads the same way as the pane. */
@@ -1124,17 +1241,6 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   min-width: 0;
   overflow-wrap: anywhere;
   text-align: start;
-}
-.discover-filter-hint {
-  margin-top: 0.5rem;
-  padding-inline: 0.25rem;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  line-height: 1.4;
-  text-wrap: pretty;
-}
-.discover-check {
-  color: var(--text-secondary);
 }
 .discover-input {
   background: var(--bg-surface);
