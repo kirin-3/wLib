@@ -42,6 +42,8 @@ const props = withDefaults(defineProps<{
    * so keyboard and screen reader users can find out why.
    */
   mainDisabledReason?: string | undefined;
+  /** ID of visible text that describes the main button (for example a short hint next to it). */
+  mainDescribedby?: string | undefined;
   /** Items are `menuitemradio` with `aria-checked`. */
   radio?: boolean;
   align?: "start" | "end";
@@ -62,6 +64,9 @@ function setItemRef(el: unknown, index: number) {
 }
 const menuId = useId();
 const mainBlocked = computed(() => !!props.mainDisabled && !!props.mainDisabledReason);
+const mainDescription = computed(() =>
+  [mainBlocked.value ? `${menuId}-main-reason` : "", props.mainDescribedby ?? ""].filter(Boolean).join(" ") || undefined,
+);
 function onMain() {
   if (props.mainDisabled) return;
   emit("main");
@@ -192,7 +197,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
       :title="mainTitle"
       :disabled="mainDisabled && !mainBlocked"
       :aria-disabled="mainBlocked || undefined"
-      :aria-describedby="mainBlocked ? `${menuId}-main-reason` : undefined"
+      :aria-describedby="mainDescription"
       @click="onMain"
     >
       <slot name="main" />

@@ -313,6 +313,10 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
 </template>
 
 <style scoped>
+/* 36px targets in the detail dialog (44px on coarse pointers and in TV mode, from --detail-target). */
+.ui-card-btn {
+  min-height: var(--detail-target, 2.25rem);
+}
 .recipe-row {
   background: var(--bg-raised);
   border: 1px solid var(--border);

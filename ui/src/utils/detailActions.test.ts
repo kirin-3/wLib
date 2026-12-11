@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { initialMoreMenuItem, moreMenuItems, type MoreMenuInput } from "./detailActions.ts";
+import { integrationsSummary } from "./launchIntegrations.ts";
+
+const f95 = { url: "https://f95zone.to/threads/1/", site: "f95", label: "F95 thread" };
+const lc = { url: "https://lewdcorner.com/threads/2/", site: "lc", label: "LC thread" };
+const base: MoreMenuInput = {
+  primaryPage: f95,
+  otherPages: [lc],
+  canCheckUpdates: true,
+  checkingUpdates: false,
+  hasFiles: true,
+  deleting: false,
+  moving: false,
+};
+
+test("safe actions come first, then a separator and the file actions", () => {
+  const items = moreMenuItems(base);
+  assert.deepEqual(items.map((item) => item.label), [
+    "Check for updates",
+    "Copy F95 thread link",
+    "Open LC thread",
+    "Copy LC thread link",
+    "Move…",
+    "Uninstall…",
+    "Remove from library",
+  ]);
+  assert.deepEqual(items.filter((item) => item.separatorBefore).map((item) => item.id), ["move"]);
+  assert.deepEqual(items.filter((item) => item.danger).map((item) => item.id), ["uninstall", "remove"]);
+  assert.equal(initialMoreMenuItem(items)?.id, "check-updates");
+});
+
+test("a running check shows progress and is not the first focus", () => {
+  const items = moreMenuItems({ ...base, checkingUpdates: true });
+  assert.equal(items[0]?.label, "Checking for updates…");
+  assert.equal(items[0]?.disabled, true);
+  assert.equal(initialMoreMenuItem(items)?.id, "copy-f95");
+});
+
+test("a wishlisted game has no Move or Uninstall", () => {
+  const items = moreMenuItems({ ...base, hasFiles: false, otherPages: [] });
+  assert.deepEqual(items.map((item) => item.id), ["check-updates", "copy-f95", "remove"]);
+  assert.equal(items[2]?.separatorBefore, true);
+});
+
+test("Uninstall never takes the first focus", () => {
+  const items = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false });
+  assert.equal(items[0]?.id, "move");
+  assert.equal(items[0]?.separatorBefore, false);
+  assert.equal(initialMoreMenuItem(items)?.id, "move");
+  const moving = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, moving: true });
+  assert.equal(initialMoreMenuItem(moving), undefined);
+  assert.equal(moving[0]?.title, "This game is being moved. Wait for the move to finish.");
+  const removeOnly = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, hasFiles: false });
+  assert.equal(initialMoreMenuItem(removeOnly), undefined);
+});
+
+test("the Integrations summary names what is set", () => {
+  const none = { steamShown: null, toolsShown: null, beforeLaunch: "", afterExit: "", commandsUnderReview: false };
+  assert.equal(integrationsSummary(none), "Nothing set");
+  assert.equal(integrationsSummary({ ...none, steamShown: false, toolsShown: 0 }), "Nothing set");
+  assert.equal(integrationsSummary({ ...none, steamShown: true, toolsShown: 1 }), "Shown in Steam · 1 custom tool");
+  assert.equal(integrationsSummary({ ...none, toolsShown: 3, beforeLaunch: "mount" }), "3 custom tools · Before launch command");
+  assert.equal(integrationsSummary({ ...none, afterExit: "sync" }), "After exit command");
+  assert.equal(integrationsSummary({ ...none, beforeLaunch: "a", afterExit: "b" }), "Before launch and after exit commands");
+  assert.equal(integrationsSummary({ ...none, beforeLaunch: "a", commandsUnderReview: true }), "Commands wait for review");
+  assert.equal(integrationsSummary({ ...none, beforeLaunch: "  ", commandsUnderReview: true }), "Nothing set");
+});

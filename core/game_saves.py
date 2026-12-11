@@ -382,10 +382,11 @@ def detect_save_locations(
         # Loose save files (.dat excluded: too many games ship data as .dat)
         found = loose_save_files(game_dir)
         if found:
+            noun = "file" if len(found) == 1 else "files"
             add(
                 game_dir,
                 "Game Folder",
-                f"Found {len(found)} save file(s) in game directory",
+                f"Found {len(found)} save {noun} in the game folder",
             )
 
     # ── 2. Check Ren'Py native save path (~/.renpy/) ──

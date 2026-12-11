@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Copy link actions in the Library menu, the Updates menu, the Game Detail
-// toolbar and the Discover preview. Run against the Vite mock app with
+// More menu and the Discover preview. Run against the Vite mock app with
 // playwright-cli run-code --filename tests/copy_links_ui_check.js.
 async page => {
   const check = (ok, message) => { if (!ok) throw Error(message); };
@@ -56,22 +56,28 @@ async page => {
     await toast('Could not copy the link.').waitFor();
     await page.evaluate(() => { window.__clipboardFails = false; });
 
-    // Game Detail toolbar.
+    // Game Detail: Open stays in the header; Copy link and other thread pages are in More.
     await page.locator('[data-game-id]').filter({ hasText: 'F95 fixture' }).first().click();
     const detail = page.getByRole('dialog').filter({ has: page.getByRole('button', { name: 'Open F95 thread' }) });
-    const copyF95 = detail.getByRole('button', { name: 'Copy F95 thread link', exact: true });
+    await detail.getByRole('button', { name: 'Open F95 thread' }).waitFor();
+    check(await detail.getByRole('button', { name: 'Copy F95 thread link', exact: true }).count() === 0, 'The header has no Copy button');
+    const more = detail.getByRole('button', { name: 'More actions' });
+    await more.click();
+    const copyF95 = detail.getByRole('menuitem', { name: 'Copy F95 thread link', exact: true });
     await copyF95.waitFor();
-    await detail.getByRole('button', { name: 'Open F95 thread' }).focus();
-    await page.keyboard.press('Tab');
-    check(await copyF95.evaluate(el => document.activeElement === el), 'Tab reaches the Detail copy button');
+    await copyF95.focus();
     await resetCopied(); await page.keyboard.press('Enter');
     await page.waitForFunction(() => window.__copied.length === 1);
     check((await copied())[0] === 'https://f95zone.to/threads/223393/', 'Detail F95 copy URL');
-    const copyLc = detail.getByRole('button', { name: 'Copy LC thread link', exact: true });
+    check(await more.evaluate(el => document.activeElement === el), 'Focus goes back to More after a copy');
+    await more.click();
+    const copyLc = detail.getByRole('menuitem', { name: 'Copy LC thread link', exact: true });
     if (await copyLc.count()) {
       await resetCopied(); await copyLc.click();
       await page.waitForFunction(() => window.__copied.length === 1);
       check((await copied())[0] === 'https://lewdcorner.com/threads/1234/', 'Detail LC copy URL');
+    } else {
+      await page.keyboard.press('Escape');
     }
     await page.keyboard.press('Escape');
     await detail.waitFor({ state: 'hidden' });

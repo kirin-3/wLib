@@ -484,10 +484,20 @@ html[data-cover-animation="hover"] .update-entry:focus-visible .cover-anim {
   outline-offset: 2px;
 }
 
-/* A disabled switch is faded and not clickable. The row text keeps its own color. */
+/* A disabled switch is not faded (DESIGN.md): the track loses its fill and gets a
+   dashed edge, and the knob goes muted. The knob position still shows on or off.
+   The row text keeps its own color. Shared with .sandbox-switch below. */
 .peer:disabled + .ui-toggle {
-  opacity: 0.55;
+  border-style: dashed;
+  background: transparent;
   cursor: not-allowed;
+}
+.peer:disabled + .ui-toggle::after {
+  background: var(--bg-overlay);
+}
+.peer:checked:disabled + .ui-toggle {
+  border-color: var(--toggle-active);
+  background: color-mix(in srgb, var(--toggle-active) 22%, transparent);
 }
 label:has(.peer:disabled + .ui-toggle) {
   cursor: not-allowed;
@@ -606,7 +616,8 @@ label:has(.peer:disabled + .ui-toggle) {
 .ui-card-btn--link {
   background: transparent;
   border-color: transparent;
-  color: var(--brand);
+  /* Accent text: --brand-text keeps 4.5:1 on every surface for every accent preset. */
+  color: var(--brand-text);
   padding: 0;
   text-decoration: underline;
   text-underline-offset: 3px;
@@ -635,6 +646,32 @@ label:has(.peer:disabled + .ui-toggle) {
   background: transparent !important;
   outline: none;
   text-decoration: none;
+}
+
+/* Game detail: every disabled button gets the same look as .ui-card-btn:disabled
+   (dashed edge, muted text, no fade), whatever its own class. Buttons with a fill
+   get the flat raised fill; icon and text buttons keep a clear background. */
+.detail-modal button:is(:disabled, [aria-disabled="true"]) {
+  color: var(--text-muted) !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  outline: 1px dashed var(--border-hover);
+  outline-offset: -1px;
+  opacity: 1 !important;
+  filter: none !important;
+  transform: none !important;
+  cursor: not-allowed;
+}
+.detail-modal :is(.modal-btn, .tools-btn, .saves-btn, .modal-toolbar-action, .footer-action, .ui-play-btn, .source-action-btn, .field-reset-btn, .launch-target-action):is(:disabled, [aria-disabled="true"]) {
+  background: var(--bg-raised) !important;
+}
+.detail-modal button:is(:disabled, [aria-disabled="true"]) svg {
+  color: var(--text-muted) !important;
+}
+/* A disabled button that stays focusable (aria-disabled) keeps its focus ring. */
+.detail-modal button[aria-disabled="true"]:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 
 /* The one field style for Settings text fields, number fields and selects. */
@@ -863,7 +900,7 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
 }
 
 /* Native role="switch" checkboxes in Settings and Game Detail. They look the
-   same as .ui-toggle (track, knob, on color and disabled fade). */
+   same as .ui-toggle (track, knob, on color and disabled look). */
 .sandbox-switch {
   appearance: none;
   flex-shrink: 0;
@@ -892,7 +929,9 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
 .sandbox-switch:checked { border-color: var(--toggle-active); background: var(--toggle-active); }
 .sandbox-switch:checked::before { transform: translateX(1.25rem); border-color: rgba(255, 255, 255, 0.28); }
 .sandbox-switch:focus-visible { outline: 2px solid var(--brand); outline-offset: 3px; }
-.sandbox-switch:disabled { opacity: .55; cursor: not-allowed; }
+.sandbox-switch:disabled { border-style: dashed; background: transparent; cursor: not-allowed; }
+.sandbox-switch:disabled::before { background: var(--bg-overlay); }
+.sandbox-switch:checked:disabled { border-color: var(--toggle-active); background: color-mix(in srgb, var(--toggle-active) 22%, transparent); }
 
 /* Controller focus is independent of browser :focus-visible heuristics. */
 html[data-input="controller"] :focus { outline: 3px solid var(--brand) !important; outline-offset: 3px; }

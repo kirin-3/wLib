@@ -10,7 +10,7 @@ export const unityActions = (state: UnityToolsState, selected: BepInExBuild | nu
   return {
     install: { enabled: !busy && !reason, message: reason },
     uninstall: { enabled: !busy && state.platform === "windows" && !!state.installed, message: state.installed ? "" : "BepInEx is not installed." },
-    restore: { enabled: !busy && state.platform === "windows" && state.has_backup },
+    restore: { enabled: !busy && state.platform === "windows" && state.has_backup, message: state.has_backup ? "" : "There is no BepInEx backup to restore." },
   };
 };
 
@@ -21,3 +21,12 @@ export const switchWarning = (state: UnityToolsState, selected: BepInExBuild | n
 export const unityWarnings = (state: UnityToolsState): string[] => state.build.backend === "il2cpp"
   ? ["The first IL2CPP launch can take several minutes.", ...(!state.unity_libs ? ["Unity base libraries are not installed; the first launch needs internet unless they are downloaded during installation. No internet or sandbox mode will prevent setup."] : [])]
   : [];
+
+const BACKEND_LABELS: Record<string, string> = {
+  mono: "Mono (plain .NET game code)",
+  il2cpp: "IL2CPP (game code compiled to native code)",
+};
+
+/** The scripting backend with a short plain explanation; "Unknown" when not detected. */
+export const unityBackendLabel = (backend: string | null | undefined): string =>
+  backend ? BACKEND_LABELS[backend.toLowerCase()] ?? backend : "Unknown";

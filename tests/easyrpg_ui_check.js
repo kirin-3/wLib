@@ -31,12 +31,13 @@ async page => {
   };
   const openLaunch = async title => {
     await page.getByRole('row', { name: title, exact: true }).press('Enter');
-    await dialog.getByRole('tab', { name: 'Launch', exact: true }).click();
+    await dialog.getByRole('tab', { name: 'Compatibility', exact: true }).click();
   };
   const note = () => dialog.getByTestId('auto-launch-runtime-note');
+  // Each choice saves as it changes, and the dialog stays open.
   const save = async () => {
-    await dialog.getByRole('button', { name: 'Save changes', exact: true }).click();
     await page.waitForTimeout(300);
+    check(await dialog.isVisible(), 'A saved choice must keep the dialog open');
   };
   try {
     await page.setViewportSize({ width: 1440, height: 900 });

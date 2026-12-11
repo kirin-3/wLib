@@ -45,6 +45,9 @@ async page => {
     const banner = dialog.getByTestId('launch-commands-review');
     await banner.waitFor();
     check(await dialog.getByRole('tab', { name: 'Launch', exact: true }).getAttribute('aria-selected') === 'true', 'Review opens the Launch tab');
+    const integrations = dialog.getByTestId('launch-integrations');
+    check(await integrations.evaluate(el => el.open), 'Review opens Launch > Integrations');
+    check((await dialog.getByTestId('launch-integrations-state').textContent()) === 'Commands wait for review', 'The Integrations summary names the review');
     const beforeField = dialog.getByTestId('launch-command-pre_launch_command');
     check(await beforeField.inputValue() === 'rclone sync remote:saves %game_dir%/save', 'Before field shows the imported command');
     check((await dialog.getByTestId('game-launch-commands').textContent()).includes('not in the sandbox'), 'Help line says the command runs on the host');

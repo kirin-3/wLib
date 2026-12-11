@@ -62,8 +62,9 @@ async (page) => {
     api.updateGame = async (...args) => { window.__performanceCalls.push(["game", ...args]); return update(...args); };
   });
   await page.waitForTimeout(500);
-  await page.locator(".game-card", { hasText: "Performance test" }).first().click();
-  await page.getByRole("tab", { name: "Launch" }).click();
+  // The library opens in the list layout by default; a card works too.
+  await page.locator(".game-card, [role=row]", { hasText: "Performance test" }).first().click();
+  await page.getByRole("tab", { name: "Compatibility" }).click();
   const gamemode = page.getByRole("combobox", { name: "GameMode" });
   const mangohud = page.getByRole("combobox", { name: "MangoHud" });
   await page.waitForFunction(() => { const el = document.querySelector("#detail-gamemode"); return el && !el.disabled; });
@@ -78,11 +79,18 @@ async (page) => {
   await page.getByRole("checkbox", { name: "Use Custom Wine Prefix" }).locator("..").click();
   check(await page.getByRole("button", { name: "Winecfg" }).count() === 0, "Prefix tools visible without a custom prefix");
   await page.getByRole("checkbox", { name: "Use Custom Wine Prefix" }).locator("..").click();
-  await page.getByRole("button", { name: "Save changes" }).click();
+  // Each field saves on its own: there is no Save changes button.
+  check(await page.getByRole("button", { name: "Save changes" }).count() === 0, "Game Detail still shows Save changes");
+  await page.waitForFunction((path) => {
+    const prefixes = window.__performanceCalls.filter((c) => c[0] === "game" && "custom_prefix" in c[2]).map((c) => c[2].custom_prefix);
+    return prefixes.includes("") && prefixes.at(-1) === path;
+  }, game.custom_prefix);
   const gameCalls = await page.evaluate(() => window.__performanceCalls);
   check(gameCalls.some((c) => c[0] === "prefix" && c[1] === "winecfg" && c[2] === game.custom_prefix && c[3] === game.proton_version), "Game prefix tool used the wrong target");
   check(gameCalls.some((c) => c[0] === "prefix" && c[1] === "winetricks" && c[2] === game.custom_prefix && c[3] === game.proton_version), "Game Winetricks used the wrong target");
-  check(gameCalls.some((c) => c[0] === "game" && c[2].gamemode === "on" && c[2].mangohud === "off"), "Game save lost the performance settings");
+  check(gameCalls.some((c) => c[0] === "game" && c[2].gamemode === "on"), "GameMode did not save on change");
+  check(gameCalls.some((c) => c[0] === "game" && c[2].sandbox_enabled === true), "Run in sandbox did not save on change");
+  check(!gameCalls.some((c) => c[0] === "game" && "mangohud" in c[2]), "An untouched field was saved");
 
   await initialize("windows");
   await page.evaluate(async () => {
@@ -97,8 +105,9 @@ async (page) => {
   check(await page.getByRole("switch", { name: "GameMode" }).count() === 0, "Settings exposed GameMode on Windows");
   await page.getByRole("link", { name: "Library", exact: true }).click();
   await page.waitForTimeout(500);
-  await page.locator(".game-card", { hasText: "Performance test" }).first().click();
-  await page.getByRole("tab", { name: "Launch" }).click();
+  // The library opens in the list layout by default; a card works too.
+  await page.locator(".game-card, [role=row]", { hasText: "Performance test" }).first().click();
+  await page.getByRole("tab", { name: "Compatibility" }).click();
   check(await page.getByRole("combobox", { name: "GameMode" }).count() === 0, "Game exposed GameMode on Windows");
   check(await page.getByRole("button", { name: "Winecfg" }).count() === 0, "Game exposed Winecfg on Windows");
   return "Performance tool component checks passed";

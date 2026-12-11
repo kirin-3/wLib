@@ -13,7 +13,9 @@ import {
   updateCheckDescription,
   PROVIDER_ORDER,
   otherStoreLinks,
+  ratingScore,
   ratingSourceLabel,
+  shownRating,
   resetTooltip,
   siteLabel,
   sourceChoiceMessage,
@@ -239,4 +241,37 @@ test("the VNDB row names its status and new-site rows can be turned off", () => 
   ]);
   assert.equal(buildSourceRows([makeSource({ site: "vndb", dev_status: "completed" })])[0]?.statusLabel, "Completed");
   assert.equal(buildSourceRows([makeSource({ site: "vndb", dev_status: "ongoing" })])[0]?.statusLabel, "In development");
+});
+
+test("the shown rating comes from the same source rows as the Sources list", () => {
+  // The game record has no rating, but the F95 row has one: show the row's rating.
+  const f95 = makeSource({ rating: "4.6/5 (312 reviews)", rating_count: 312, primary: true });
+  const shown = shownRating([f95], { rating: "", rating_count: null, rating_site: "" });
+  assert.deepEqual(shown, {
+    label: "F95 rating",
+    value: "4.6/5",
+    rating: "4.6/5 (312 reviews)",
+    ratingCount: 312,
+    sourceKey: "f95:100",
+  });
+  // The primary source wins over the default order.
+  const lc = makeSource({ site: "lc", display_name: "LewdCorner", external_id: "7", rating: "4.0/5", primary: true });
+  assert.equal(shownRating([{ ...f95, primary: false }, lc], null).sourceKey, "lc:7");
+  // A turned-off or ignored source never gives the rating.
+  assert.equal(shownRating([{ ...f95, turned_off: true }], null).sourceKey, "");
+  // Before the sources load: the game record's rating.
+  assert.deepEqual(shownRating([], { rating: "4.2/5", rating_count: 80, rating_site: "f95" }), {
+    label: "F95 rating",
+    value: "4.2/5",
+    rating: "4.2/5",
+    ratingCount: 80,
+    sourceKey: "",
+  });
+  assert.deepEqual(shownRating([], {}), { label: "Rating", value: "", rating: "", ratingCount: null, sourceKey: "" });
+});
+
+test("the rating score drops the review count", () => {
+  assert.equal(ratingScore("4.6/5 (312 reviews)"), "4.6/5");
+  assert.equal(ratingScore("4.5/5"), "4.5/5");
+  assert.equal(ratingScore(""), "");
 });

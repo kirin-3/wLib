@@ -2,7 +2,7 @@
 <!-- A quiet "Help" link from a Settings section or group to its page in the
      user guide (the GitHub wiki). It opens in the system browser. In a group,
      the accessible name also names the group, so screen readers can tell the
-     links of one section apart. -->
+     links of one section apart. Game Detail reuses it per group with `topic`. -->
 <script setup lang="ts">
 import { computed, inject } from "vue";
 import { IconExternalLink } from "@tabler/icons-vue";
@@ -13,14 +13,17 @@ const props = defineProps<{
   /** The wiki page file name, for example "Launching-Games". */
   page: string;
   /** The heading anchor on that page, without "#". */
-  anchor?: string;
+  anchor?: string | undefined;
+  /** What the link is about, for the accessible name when no Settings group gives it (Game Detail). */
+  topic?: string | undefined;
 }>();
 
 const WIKI_URL = "https://github.com/kirin-3/wLib/wiki";
 const url = computed(() => `${WIKI_URL}/${props.page}${props.anchor ? `#${props.anchor}` : ""}`);
 const title = computed(() => props.page.replace(/-/g, " "));
 const group = inject(settingsGroupTitle, null);
-const label = computed(() => `Help: ${title.value}${group?.value ? `, ${group.value}` : ""}. Opens in your browser.`);
+const context = computed(() => props.topic || group?.value || "");
+const label = computed(() => `Help: ${title.value}${context.value ? `, ${context.value}` : ""}. Opens in your browser.`);
 
 const open = async () => {
   try {

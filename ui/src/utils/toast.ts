@@ -133,6 +133,7 @@ export const errorReason = (error: unknown, fallback = GENERIC_FAILURE): string 
   const raw = error instanceof Error ? error.message : typeof error === "string" ? error : "";
   const text = raw.replace(/^(?:[A-Za-z]*Error:\s*)+/, "").trim();
   if (!text || /^unknown error\.?$/i.test(text) || text === "[object Object]" || text === "undefined") return fallback;
-  const sentence = text.charAt(0).toUpperCase() + text.slice(1);
+  // A word that starts lower case and has a capital later is a name (wLib): keep it.
+  const sentence = /^[a-z]+[A-Z]/.test(text) ? text : text.charAt(0).toUpperCase() + text.slice(1);
   return /[.!?…]$/.test(sentence) ? sentence : `${sentence}.`;
 };

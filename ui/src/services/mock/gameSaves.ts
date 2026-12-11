@@ -5,7 +5,7 @@ import { readMockSettings } from "./settings";
 
 const MOCK_GAME_SAVES_STORAGE_KEY = "wlib-mock-game-saves";
 const MOCK_SAVE_DETECTED: SaveLocation[] = [
-  { path: "/mock/game", type: "Game Folder", description: "Found 2 save file(s) in game directory", eligible: false },
+  { path: "/mock/game", type: "Game Folder", description: "Found 2 save files in the game folder", eligible: false },
   { path: "~/.renpy/MockGame-1234567890", type: "Ren'Py", description: "Ren'Py native save folder", eligible: true },
 ];
 

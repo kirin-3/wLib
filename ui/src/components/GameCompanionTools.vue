@@ -3,7 +3,8 @@
 import { ref, watch } from "vue";
 import { api, type GameCompanionTool } from "../services/api";
 const props = defineProps<{ gameId: number }>();
-const emit = defineEmits<{ settings: [] }>();
+// summary: the number of tools shown for this game, for the Integrations summary line.
+const emit = defineEmits<{ settings: []; summary: [shown: number] }>();
 const tools = ref<GameCompanionTool[]>([]);
 const error = ref("");
 const loading = ref(true);
@@ -18,6 +19,7 @@ const load = async () => {
     if (request !== requestId) return;
     if (!result.success) throw new Error(result.error || "Could not load custom tools");
     tools.value = result.tools || [];
+    emit("summary", tools.value.filter((tool) => tool.visible).length);
   } catch (cause) { if (request === requestId) error.value = String(cause instanceof Error ? cause.message : cause); }
   finally { if (request === requestId) loading.value = false; }
 };

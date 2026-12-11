@@ -115,17 +115,71 @@ export const ratingSiteName = (site: string | undefined): string => (
   site && PROVIDER_SITES.has(site) ? RATING_SITE_NAMES[site] || siteLabel(site) : ""
 );
 
-// The label of the rating that the game shows: the primary source's rating,
-// else the first source in the default order that has one (the resolver's
-// rule). "" when no loaded source has a rating.
-export const ratingSourceLabel = (sources: GameSource[]): string => {
+// The source whose rating the game shows: the primary source's rating, else
+// the first source in the default order that has one (the resolver's rule).
+const ratedSource = (sources: GameSource[]): GameSource | undefined => {
   const rated = sources.filter((source) => !source.ignored && !source.turned_off && source.rating.trim());
-  const chosen =
+  return (
     rated.find((source) => source.primary) ??
-    [...rated].sort((left, right) => siteOrder(left.site) - siteOrder(right.site))[0];
-  if (!chosen) return "";
-  const key = chosen.site.trim().toLowerCase();
-  return `${RATING_SITE_NAMES[key] || siteLabel(key, chosen.display_name)} rating`;
+    [...rated].sort((left, right) => siteOrder(left.site) - siteOrder(right.site))[0]
+  );
+};
+
+const sourceRatingLabel = (site: string, displayName = ""): string => {
+  const key = site.trim().toLowerCase();
+  return `${RATING_SITE_NAMES[key] || siteLabel(key, displayName)} rating`;
+};
+
+// The label of the rating that the game shows. "" when no loaded source has a rating.
+export const ratingSourceLabel = (sources: GameSource[]): string => {
+  const chosen = ratedSource(sources);
+  return chosen ? sourceRatingLabel(chosen.site, chosen.display_name) : "";
+};
+
+export interface ShownRating {
+  /** "F95 rating", "DLsite rating", or "Rating" when the site is not known. */
+  label: string;
+  /** The score without the review count, for example "4.6/5"; "" when there is none. */
+  value: string;
+  /** The full rating text, for the weighted score. */
+  rating: string;
+  ratingCount: number | null;
+  /** `site:externalId` of the source row that gives the rating; "" when it comes from the game record. */
+  sourceKey: string;
+}
+
+/** "4.6/5 (312 reviews)" -> "4.6/5". The count shows in its own line. */
+export const ratingScore = (rating: string): string => rating.replace(/\s*\([^)]*\)\s*$/, "").trim();
+
+/**
+ * The one rating Game Detail shows for the game. It comes from the same
+ * source rows as the Sources list (primary first), so the two never disagree.
+ * Before the sources load, or when no source has a rating, the game record's
+ * rating is used.
+ */
+export const shownRating = (
+  sources: GameSource[],
+  game: Partial<Pick<GameRecord, "rating" | "rating_count" | "rating_site">> | null | undefined,
+): ShownRating => {
+  const chosen = ratedSource(sources);
+  if (chosen) {
+    return {
+      label: sourceRatingLabel(chosen.site, chosen.display_name),
+      value: ratingScore(chosen.rating),
+      rating: chosen.rating,
+      ratingCount: chosen.rating_count ?? null,
+      sourceKey: `${chosen.site}:${chosen.external_id}`,
+    };
+  }
+  const rating = String(game?.rating || "").trim();
+  const site = ratingSiteName(game?.rating_site);
+  return {
+    label: rating && site ? `${site} rating` : "Rating",
+    value: ratingScore(rating),
+    rating,
+    ratingCount: typeof game?.rating_count === "number" ? game.rating_count : null,
+    sourceKey: "",
+  };
 };
 
 export const siteOrder = (site: string): number => {

@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Run with playwright-cli run-code against an isolated Vite mock session.
 async (page) => {
+  // The Vite app the session has open (any host and port).
+  const appOrigin = new URL(page.url()).origin;
   await page.addInitScript(() => {
     if (sessionStorage.getItem("wlib-page-check-seeded")) return;
     sessionStorage.setItem("wlib-page-check-seeded", "1");
@@ -16,7 +18,7 @@ async (page) => {
       { id: 7, title: "LC only", exe_path: "/g", lc_url: "https://lewdcorner.com/threads/201/" },
     ]));
   });
-  await page.goto("http://127.0.0.1:5173/");
+  await page.goto(`${appOrigin}/`);
   for (const [title, label] of [
     ["F95 entry", "F95 thread"], ["LC entry", "LC thread"],
     ["DLsite entry", "DLsite page"], ["Steam entry", "store page"], ["Local entry", ""],
@@ -36,18 +38,20 @@ async (page) => {
   const detail = page.getByRole("dialog");
   const info = detail.getByRole("tab", { name: "Info", exact: true });
   await info.click();
-  await detail.getByLabel("Site links").fill("https://www.dlsite.com/maniax/work/=/product_id/RJ01000000.html");
+  await detail.getByLabel("Other site pages").fill("https://www.dlsite.com/maniax/work/=/product_id/RJ01000000.html");
   await detail.getByRole("button", { name: "Add link", exact: true }).click();
-  await detail.getByRole("button", { name: "Save changes", exact: true }).click();
+  // "Add link" saves the list at once and keeps the dialog open.
+  await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 5).links?.[0]?.id === "RJ01000000", null, { timeout: 5000 })
+    .catch(() => { throw new Error("The new DLsite link was not stored"); });
+  if (!(await detail.isVisible())) throw new Error("Adding a site link must keep the dialog open");
+  await detail.getByRole("button", { name: "Close", exact: true }).click();
   await detail.waitFor({ state: "hidden" });
-  const updated = await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 5));
-  if (updated.links[0]?.id !== "RJ01000000") throw new Error("The new DLsite link was not stored");
 
-  // A typed link is saved also when the user does not click "Add link".
+  // A typed link is saved also when the user does not click "Add link": closing saves it.
   await page.getByRole("button", { name: "Steam entry", exact: true }).click();
   await detail.getByRole("tab", { name: "Info", exact: true }).click();
-  await detail.getByLabel("Site links").fill("https://vndb.org/v17");
-  await detail.getByRole("button", { name: "Save changes", exact: true }).click();
+  await detail.getByLabel("Other site pages").fill("https://vndb.org/v17");
+  await detail.getByRole("button", { name: "Close", exact: true }).click();
   await detail.waitFor({ state: "hidden" });
   const steam = await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 4));
   if (!steam.links.some(link => link.source === "vndb" && link.id === "v17")) throw new Error("A typed link was lost on save");
@@ -63,7 +67,7 @@ async (page) => {
     throw new Error("The page was not saved as a game without an executable");
   }
 
-  await page.goto("http://127.0.0.1:5173/#/updates");
+  await page.goto(`${appOrigin}/#/updates`);
   await page.getByText("Check F95Zone, LewdCorner, and Ryuugames for new game versions.", { exact: true }).waitFor();
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   const tabsBeforeCopy = page.context().pages().length;
@@ -71,7 +75,12 @@ async (page) => {
   await ryuuRow.locator(".menu-button-toggle").click();
   await page.getByRole("menuitem", { name: "Open Ryuugames page", exact: true }).waitFor();
   await page.getByRole("menuitem", { name: "Copy Ryuugames page link", exact: true }).click();
-  await page.waitForFunction(async () => await navigator.clipboard.readText() === "https://www.ryuugames.com/?p=42");
+  // Another check in the same session can replace navigator.clipboard with a stub
+  // that only records writes, so read whichever one the page has.
+  await page.waitForFunction(async () => {
+    if (Array.isArray(window.__copied)) return window.__copied.includes("https://www.ryuugames.com/?p=42");
+    return await navigator.clipboard.readText() === "https://www.ryuugames.com/?p=42";
+  });
   if (page.context().pages().length !== tabsBeforeCopy) throw new Error("Copy opened a new browser tab");
   return "Primary page labels, DLsite add and edit, and the provider-aware Updates header and copy action passed.";
 }

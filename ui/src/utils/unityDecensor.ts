@@ -15,7 +15,7 @@ export interface ReasonLine { text: string; name: string }
 
 export const reasonLine = (reason: DecensorReason): ReasonLine => {
   switch (reason.code) {
-    case "il2cpp": return { text: "IL2CPP", name: "" };
+    case "il2cpp": return { text: "IL2CPP: the game code is compiled to native code", name: "" };
     case "bepinex6_mono": return { text: "BepInEx 6 Mono is installed", name: "" };
     case "live2d": return { text: "Uses Live2D Cubism", name: "" };
     case "romaji": return { text: "Names use romaji or Japanese that UniversalUnityDemosaics does not search for", name: "" };

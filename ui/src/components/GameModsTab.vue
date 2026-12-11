@@ -500,6 +500,10 @@ const cancelJob = () => {
 </template>
 
 <style scoped>
+/* 36px targets in the detail dialog (44px on coarse pointers and in TV mode, from --detail-target). */
+.ui-card-btn {
+  min-height: var(--detail-target, 2.25rem);
+}
 .mods-password,
 .mods-restore {
   background: var(--warning-bg);

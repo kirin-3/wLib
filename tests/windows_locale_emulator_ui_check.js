@@ -74,8 +74,8 @@ async page => {
       await card.press('Enter');
       const dialog = page.getByRole('dialog');
       await dialog.getByRole('heading', { name: new RegExp(`^${title}`) }).waitFor();
-      await dialog.getByRole('tab', { name: 'Launch', exact: true }).click();
-      // The locale toggle is in Launch > Advanced, which is collapsed while every option in it is at its default.
+      await dialog.getByRole('tab', { name: 'Compatibility', exact: true }).click();
+      // The locale toggle is in Compatibility > Advanced, which is collapsed while every option in it is at its default.
       const advanced = dialog.getByTestId('launch-advanced');
       if (!(await advanced.evaluate(el => el.open))) await advanced.locator('summary').click();
       return dialog;
@@ -90,9 +90,8 @@ async page => {
     check(!(await toggle.isChecked()), 'Toggle turned off');
     check(await toggle.isDisabled(), 'After it is off, the toggle is grayed out');
     check(await dialog.getByTestId('japanese-locale-note').getByRole('button', { name: 'Set up' }).count() === 1, 'Set up link shows');
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-games')).find(game => game.title === 'Kana')?.run_japanese_locale === false);
     await page.keyboard.press('Escape');
-    const discard = page.getByRole('button', { name: /^Discard/ });
-    if (await discard.count()) await discard.first().click();
     await dialog.waitFor({ state: 'detached' });
 
     dialog = await open('Romaji');
@@ -115,7 +114,13 @@ async page => {
     await dialog.waitFor({ state: 'detached' });
 
     step = 'launch toast';
-    await page.evaluate(() => localStorage.removeItem('wlib-mock-locale-emulator'));
+    // The toggle autosaves, so the step above left Kana off: turn it on again for the launch.
+    await page.evaluate(() => {
+      localStorage.removeItem('wlib-mock-locale-emulator');
+      const games = JSON.parse(localStorage.getItem('wlib-mock-games'));
+      games.find(game => game.title === 'Kana').run_japanese_locale = 1;
+      localStorage.setItem('wlib-mock-games', JSON.stringify(games));
+    });
     await go('/');
     const kana = page.getByRole('row', { name: /^Kana(?: .*)?$/ });
     await kana.waitFor();

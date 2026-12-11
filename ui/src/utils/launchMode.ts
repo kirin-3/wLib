@@ -80,6 +80,8 @@ export const getAutoWineControlsVisibility = (input: {
   launchMode: unknown;
   targets: readonly string[];
   resolvedToRpgmakerLinux: boolean;
+  /** The game is an RPG Maker game: only those use RPG Maker runtime files (RTP). */
+  rpgMaker: boolean;
 }): AutoWineControlsVisibility => {
   if (!input.wineProtonSupported || !usesWineProtonControls(input.launchMode)) {
     return { showWineControls: false, showRtpInstaller: false };
@@ -94,7 +96,7 @@ export const getAutoWineControlsVisibility = (input: {
   }
   return {
     showWineControls: true,
-    showRtpInstaller: !(mode === "auto" && input.resolvedToRpgmakerLinux),
+    showRtpInstaller: input.rpgMaker && !(mode === "auto" && input.resolvedToRpgmakerLinux),
   };
 };
 

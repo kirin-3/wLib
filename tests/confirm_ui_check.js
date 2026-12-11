@@ -22,11 +22,7 @@ async page => {
       if (!(await dialog.getByRole('button',{name:'Cancel'}).evaluate(el=>document.activeElement===el))) throw Error(`${title}: Cancel not focused`);
       await dialog.getByRole('button',{name:'Cancel'}).click();
     };
-    const name = page.getByLabel('Saved filter name');
-    const savePreset = page.getByRole('button',{name:'Save as preset',exact:true});
-    await savePreset.click(); await name.fill('Fixture filter'); await name.press('Enter');
-    await savePreset.click(); await name.fill('Fixture filter'); await name.press('Enter'); await answer('Replace saved filter');
-    await page.getByRole('button',{name:'Delete the saved filter Fixture filter'}).click(); await answer('Delete saved filter');
+    // Saved filter presets became smart collections; library_smart_collections_ui_check.js covers their dialogs.
     await page.getByRole('tab',{name:/Fixture collection/}).click({button:'right'});
     await page.getByRole('menuitem',{name:'Delete'}).click(); await answer('Delete collection');
     await page.locator('[data-game-id="1"]').click();
@@ -36,10 +32,15 @@ async page => {
     await detail.getByRole('tab',{name:'Notes',exact:true}).click();
     await detail.locator('li').filter({hasText:'guide.txt'}).getByRole('button',{name:'Remove'}).click(); await answer('Remove attachment');
     await detail.getByRole('tab',{name:'Info',exact:true}).click();
-    await detail.locator('#detail-title').fill('Changed title');
-    await detail.getByRole('button',{name:'Close',exact:true}).click(); await answer('Discard changes');
+    // Fields save on their own; only a field that is not valid makes Close ask.
+    await detail.locator('#detail-title').fill('');
+    await detail.getByRole('button',{name:'Close',exact:true}).click();
+    const closePrompt = page.getByRole('dialog',{name:'Close without saving?',exact:true});
+    await closePrompt.waitFor();
+    if (!(await closePrompt.getByRole('button',{name:'Keep editing'}).evaluate(el=>document.activeElement===el))) throw Error('Close without saving?: Keep editing not focused');
+    await closePrompt.getByRole('button',{name:'Keep editing'}).click();
     if (native.length) throw Error(`Native dialogs: ${native.join(', ')}`);
-    return 'PASS: saved filters, collection, launch target, attachment and discard dialogs';
+    return 'PASS: collection, launch target, attachment and close-without-saving dialogs';
   } finally {
     page.off('dialog',listener);
     await page.evaluate(items => { delete window.pywebview; for(const [key,value] of items) value===null ? localStorage.removeItem(key) : localStorage.setItem(key,value); },old);

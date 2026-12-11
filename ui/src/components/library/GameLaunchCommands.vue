@@ -117,7 +117,7 @@ const fields = computed(() => [
     </div>
     <p :id="`${id}-help`" class="text-xs" style="color: var(--text-secondary)">
       {{ LAUNCH_COMMAND_HELP }} Commands for every game are in
-      <button type="button" class="underline" style="color: var(--brand)" @click="emit('settings')">Settings</button>.
+      <button type="button" class="underline" style="color: var(--brand-text)" @click="emit('settings')">Settings</button>.
     </p>
   </div>
 </template>

@@ -343,7 +343,7 @@ const showAddModal = ref(false);
 const showImportModal = ref(false);
 const showDetailModal = ref(false);
 const detailModal = ref<{
-  requestClose: () => Promise<boolean>;
+  requestClose: (options?: { force?: boolean }) => Promise<boolean>;
   showTab: (tab: "Mods", seed?: ModSeed | null) => void;
 } | null>(null);
 const selectedGame = ref<GameRecord | null>(null);
@@ -1651,7 +1651,14 @@ const openMove = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Se
   moveHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   moveOpen.value = true;
 };
-const confirmUninstall = (targets: GameRecord[], options: UninstallOptions) => scheduleUninstall(targets, options);
+// Game Detail stays open under the Uninstall dialog, so Cancel goes back to it.
+// A confirmed uninstall of the shown game closes it.
+const confirmUninstall = (targets: GameRecord[], options: UninstallOptions) => {
+  if (showDetailModal.value && targets.some((game) => game.id === selectedGame.value?.id)) {
+    void detailModal.value?.requestClose({ force: true });
+  }
+  scheduleUninstall(targets, options);
+};
 const moveStarted = (queued: number) => {
   if (queued) notify(queued === 1 ? "The move runs in the background." : `${queued} games move in the background, one at a time.`, "info");
   gameMoves.refresh();
@@ -2759,7 +2766,7 @@ const playRandomPick = (game: GameRecord) => {
 };
 
 // Set just before a dialog opens on a tab other than Overview; cleared on close.
-const detailInitialTab = ref<"Overview" | "Launch">("Overview");
+const detailInitialTab = ref<"Overview" | "Launch" | "Launch commands">("Overview");
 watch(showDetailModal, (open) => { if (!open) detailInitialTab.value = "Overview"; });
 const openDetail = (game: GameRecord) => {
   closeContextMenu(false);
@@ -2774,12 +2781,7 @@ const openSeriesGame = (gameId: number) => {
   if (game) openDetail(game);
 };
 
-const handleGameUpdated = async () => {
-  clearModalUpdateState();
-  showDetailModal.value = false;
-  selectedGame.value = null;
-  await loadGames();
-};
+
 
 
 
@@ -2894,7 +2896,7 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       const commandError = launchCommandLaunchError(result.code || result.error_code, result.error);
       if (commandError) {
         const action = commandError.open === "game"
-          ? { label: "Review commands", run: () => { detailInitialTab.value = "Launch"; openDetail(game); } }
+          ? { label: "Review commands", run: () => { detailInitialTab.value = "Launch commands"; openDetail(game); } }
           : commandError.open === "settings"
             ? { label: "Review commands", run: () => { void router.push("/settings#launch-commands"); } }
             : undefined;
@@ -5310,7 +5312,6 @@ onUnmounted(() => {
         :initial-tab="detailInitialTab"
         :is-running="!!selectedGame && runningGameIds.has(selectedGame.id)"
         :update-check-state="shownModalUpdateState"
-        @updated="handleGameUpdated"
         :moving="!!selectedGame && !!gameMoves.moveStateFor(selectedGame.id).state"
         @remove="scheduleRemoval([$event])"
         @uninstall="openUninstall([$event])"

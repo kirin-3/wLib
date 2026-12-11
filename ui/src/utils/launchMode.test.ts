@@ -122,6 +122,7 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     launchMode: "auto",
     targets: ["/games/mv/Game.exe"],
     resolvedToRpgmakerLinux: true,
+    rpgMaker: true,
   });
   assert.deepEqual(resolved, { showWineControls: true, showRtpInstaller: false });
 
@@ -130,6 +131,7 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     launchMode: "auto",
     targets: ["/games/mv/Game.exe"],
     resolvedToRpgmakerLinux: false,
+    rpgMaker: true,
   });
   assert.deepEqual(wineDefault, { showWineControls: true, showRtpInstaller: true });
 
@@ -138,6 +140,7 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     launchMode: "wine_proton",
     targets: ["/games/mv/Game.exe"],
     resolvedToRpgmakerLinux: true,
+    rpgMaker: true,
   });
   assert.deepEqual(explicitWine, { showWineControls: true, showRtpInstaller: true });
 
@@ -146,6 +149,7 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     launchMode: "auto",
     targets: ["/games/renpy/game.sh"],
     resolvedToRpgmakerLinux: false,
+    rpgMaker: true,
   });
   assert.deepEqual(nativeAuto, { showWineControls: false, showRtpInstaller: false });
 
@@ -156,4 +160,21 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     true,
   );
   assert.equal(options[0]?.label, "Auto Detect → RPGMaker Linux");
+});
+
+test("the RTP installer shows only for RPG Maker games", () => {
+  const base = { wineProtonSupported: true, targets: ["/games/x/Game.exe"], resolvedToRpgmakerLinux: false };
+  // A Unity game under Wine keeps the Wine controls but has no RTP installer.
+  assert.deepEqual(
+    getAutoWineControlsVisibility({ ...base, launchMode: "wine_proton", rpgMaker: false }),
+    { showWineControls: true, showRtpInstaller: false },
+  );
+  assert.deepEqual(
+    getAutoWineControlsVisibility({ ...base, launchMode: "auto", rpgMaker: false }),
+    { showWineControls: true, showRtpInstaller: false },
+  );
+  assert.deepEqual(
+    getAutoWineControlsVisibility({ ...base, launchMode: "wine_proton", rpgMaker: true }),
+    { showWineControls: true, showRtpInstaller: true },
+  );
 });

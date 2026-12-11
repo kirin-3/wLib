@@ -60,7 +60,7 @@ const installed = (fields: Partial<DecensorInstalled> = {}): DecensorInstalled =
 });
 
 test("reason lines", () => {
-  assert.deepEqual(reasonLine({ code: "il2cpp", detail: "" }), { text: "IL2CPP", name: "" });
+  assert.deepEqual(reasonLine({ code: "il2cpp", detail: "" }), { text: "IL2CPP: the game code is compiled to native code", name: "" });
   assert.deepEqual(reasonLine({ code: "name", detail: "FX/Censor" }), { text: "Found", name: "FX/Censor" });
   assert.match(reasonLine({ code: "romaji", detail: "" }).text, /romaji/);
   assert.match(reasonLine({ code: "uud_log", detail: "" }).text, /log shows what it changed/);

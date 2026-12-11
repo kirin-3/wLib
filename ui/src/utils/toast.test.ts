@@ -223,6 +223,7 @@ test("errorReason gives a readable sentence for any thrown value", () => {
   assert.equal(errorReason(new Error("Error: disk is full")), "Disk is full.");
   assert.equal(errorReason(new TypeError("network down")), "Network down.");
   assert.equal(errorReason("TypeError: Failed to fetch"), "Failed to fetch.");
+  assert.equal(errorReason("wLib does not know this site or page"), "wLib does not know this site or page.");
   assert.equal(errorReason(new Error("Unknown error")), "Something went wrong. Try again.");
   assert.equal(errorReason({}), "Something went wrong. Try again.");
   assert.equal(errorReason(undefined, "Try again."), "Try again.");

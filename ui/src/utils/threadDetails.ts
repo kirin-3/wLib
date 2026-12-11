@@ -87,6 +87,18 @@ export const parseLinkLines = (text: string): string[] => [
   ),
 ];
 
+/** Why the developer links text cannot be saved, or "" when every line is a web link. */
+export const linkLinesError = (text: string): string => {
+  const bad = text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/^https?:\/\/\S+$/i.test(line));
+  if (!bad.length) return "";
+  return bad.length === 1
+    ? `"${bad[0]}" is not a web link. Start each line with http:// or https://.`
+    : `${bad.length} lines are not web links. Start each line with http:// or https://.`;
+};
+
 // Tags made from the game's fields; never saved in the game's tag list.
 export const automaticTags = (game: Pick<GameRecord, "developer" | "language">): string[] => {
   const developer = String(game.developer ?? "").trim();

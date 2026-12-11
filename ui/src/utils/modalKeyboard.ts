@@ -75,10 +75,13 @@ const cleanupKeydownListener = () => {
 };
 
 // Esc calls onEscape, Tab cycles inside the dialog, and focus returns to the opener on close.
+// On open the dialog takes focus, or the element that initialFocus gives (for example
+// the selected tab of a dialog with tabs), without a scroll.
 export const useModalKeyboard = (
   container: Readonly<Ref<HTMLElement | null>>,
   isOpen: () => boolean,
   onEscape: () => void,
+  initialFocus?: () => HTMLElement | null | undefined,
 ): void => {
   let entry: ModalStackEntry | null = null;
 
@@ -113,7 +116,9 @@ export const useModalKeyboard = (
         }
         await nextTick();
         if (isOpen()) {
-          container.value?.focus();
+          const start = initialFocus?.();
+          if (start) start.focus({ preventScroll: true });
+          else container.value?.focus();
         }
       } else {
         close();

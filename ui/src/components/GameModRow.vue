@@ -1,9 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- One mod in the Mods tab: switch, name and "Made for" (autosave), notes,
-     shared files, move up and down, drag handle and Remove. -->
+<!-- One mod in the Mods tab: name, switch, move up and down and Remove in one row;
+     a drag handle at the left; "Made for" (autosave), notes and shared files below. -->
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { IconAlertCircle, IconArrowDown, IconArrowUp, IconGripVertical, IconTrash } from "@tabler/icons-vue";
+import { IconAlertCircle, IconArrowDown, IconArrowUp, IconChevronDown, IconGripVertical, IconTrash } from "@tabler/icons-vue";
 import { api, type GameMod } from "../services/api";
 import { useFieldAutosave } from "../composables/useFieldAutosave";
 import { modNotes, modSizeText, shareSummaries, targetText } from "../utils/gameMods";
@@ -90,7 +90,7 @@ const onDrop = (event: DragEvent) => {
   >
     <div class="flex items-start gap-2">
       <span
-        class="mod-grip mt-1.5"
+        class="mod-grip"
         :draggable="!locked"
         :aria-hidden="true"
         title="Drag to change the order"
@@ -104,12 +104,12 @@ const onDrop = (event: DragEvent) => {
           <input
             :id="nameId"
             v-model="name"
-            class="settings-input mod-name-input flex-1 min-w-0 !py-1.5 text-sm font-medium"
+            class="settings-input mod-name-input mod-target flex-1 min-w-0 !py-1.5 text-sm font-medium"
             maxlength="200"
             @blur="nameSave.commit"
             @keydown.enter.prevent="nameSave.commit"
           />
-          <label class="relative inline-flex items-center shrink-0" :class="locked ? 'cursor-not-allowed' : 'cursor-pointer'">
+          <label class="mod-target relative inline-flex items-center shrink-0" :class="locked ? 'cursor-not-allowed' : 'cursor-pointer'">
             <input
               :id="switchId"
               type="checkbox"
@@ -123,6 +123,40 @@ const onDrop = (event: DragEvent) => {
             />
             <span class="ui-toggle"></span>
           </label>
+          <!-- Order and Remove sit in the same row as the name, so each button keeps a
+               full-size target without making the row taller. -->
+          <div class="mod-row-actions" role="group" :aria-label="`Order and remove ${mod.name}`">
+            <button
+              type="button"
+              class="mod-icon-btn"
+              :disabled="locked || index === 0"
+              :aria-label="`Move ${mod.name} up`"
+              title="Move up"
+              @click="emit('move', -1)"
+            >
+              <IconArrowUp class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="mod-icon-btn"
+              :disabled="locked || index === count - 1"
+              :aria-label="`Move ${mod.name} down`"
+              title="Move down"
+              @click="emit('move', 1)"
+            >
+              <IconArrowDown class="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              class="mod-icon-btn mod-icon-btn--danger"
+              :disabled="locked"
+              :aria-label="`Remove ${mod.name}`"
+              title="Remove"
+              @click="emit('remove')"
+            >
+              <IconTrash class="w-4 h-4" />
+            </button>
+          </div>
         </div>
         <FieldSaveFeedback v-if="nameSave.state.value !== 'idle'" :state="nameSave.state.value" :error="nameSave.error.value" />
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style="color: var(--text-muted)">
@@ -131,7 +165,7 @@ const onDrop = (event: DragEvent) => {
             <input
               :id="madeForId"
               v-model="madeFor"
-              class="settings-input !w-24 !py-1 !text-xs"
+              class="settings-input mod-target !w-24 !py-1 !text-xs"
               placeholder="Version"
               maxlength="60"
               @blur="madeForSave.commit"
@@ -143,66 +177,37 @@ const onDrop = (event: DragEvent) => {
           <span v-if="mod.recipe" data-testid="mod-recipe-name">From recipe: {{ mod.recipe.name }}</span>
         </div>
         <FieldSaveFeedback v-if="madeForSave.state.value !== 'idle'" :state="madeForSave.state.value" :error="madeForSave.error.value" />
-        <ul v-if="notes.length" class="space-y-0.5">
-          <li
-            v-for="note in notes"
-            :key="note.kind"
-            class="mod-note text-xs"
-            :class="`mod-note--${note.kind}`"
-          >
-            <details v-if="note.kind === 'changed' && mod.note?.changed.length">
-              <summary class="cursor-pointer">{{ note.text }}</summary>
-              <ul class="mt-1 ml-4 font-mono text-[0.6875rem] break-all">
-                <li v-for="path in mod.note.changed" :key="path">{{ path }}</li>
-              </ul>
-            </details>
-            <span v-else>{{ note.text }}</span>
-          </li>
-        </ul>
-        <details v-for="(share, shareIndex) in mod.shares" :key="share.id" class="mod-share text-xs">
-          <summary class="cursor-pointer">{{ shares[shareIndex] }}</summary>
-          <ul class="mt-1 ml-4 font-mono text-[0.6875rem] break-all" style="color: var(--text-muted)">
-            <li v-for="path in share.paths" :key="path">{{ path }}</li>
-            <li v-if="share.count > share.paths.length">…and {{ share.count - share.paths.length }} more</li>
+        <!-- Notes and shared files in one tight block: the 36px summaries already space the lines. -->
+        <div v-if="notes.length || mod.shares.length" class="mod-extra">
+          <ul v-if="notes.length">
+            <li
+              v-for="note in notes"
+              :key="note.kind"
+              class="mod-note text-xs"
+              :class="`mod-note--${note.kind}`"
+            >
+              <details v-if="note.kind === 'changed' && mod.note?.changed.length">
+                <summary class="mod-summary"><IconChevronDown class="mod-summary-chevron" aria-hidden="true" />{{ note.text }}</summary>
+                <ul class="mt-1 ml-4 font-mono text-[0.6875rem] break-all">
+                  <li v-for="path in mod.note.changed" :key="path">{{ path }}</li>
+                </ul>
+              </details>
+              <span v-else>{{ note.text }}</span>
+            </li>
           </ul>
-        </details>
+          <details v-for="(share, shareIndex) in mod.shares" :key="share.id" class="mod-share text-xs">
+            <summary class="mod-summary"><IconChevronDown class="mod-summary-chevron" aria-hidden="true" />{{ shares[shareIndex] }}</summary>
+            <ul class="mt-1 ml-4 font-mono text-[0.6875rem] break-all" style="color: var(--text-muted)">
+              <li v-for="path in share.paths" :key="path">{{ path }}</li>
+              <li v-if="share.count > share.paths.length">…and {{ share.count - share.paths.length }} more</li>
+            </ul>
+          </details>
+        </div>
         <p v-if="error" class="save-status-error" role="alert">
           <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
           <span>{{ error }}</span>
         </p>
         <p v-else-if="pending" class="text-xs" style="color: var(--text-secondary)" role="status">Working…</p>
-      </div>
-      <div class="flex flex-col gap-1 shrink-0">
-        <button
-          type="button"
-          class="mod-icon-btn"
-          :disabled="locked || index === 0"
-          :aria-label="`Move ${mod.name} up`"
-          title="Move up"
-          @click="emit('move', -1)"
-        >
-          <IconArrowUp class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          class="mod-icon-btn"
-          :disabled="locked || index === count - 1"
-          :aria-label="`Move ${mod.name} down`"
-          title="Move down"
-          @click="emit('move', 1)"
-        >
-          <IconArrowDown class="w-4 h-4" />
-        </button>
-        <button
-          type="button"
-          class="mod-icon-btn mod-icon-btn--danger"
-          :disabled="locked"
-          :aria-label="`Remove ${mod.name}`"
-          title="Remove"
-          @click="emit('remove')"
-        >
-          <IconTrash class="w-4 h-4" />
-        </button>
       </div>
     </div>
   </li>
@@ -219,24 +224,57 @@ const onDrop = (event: DragEvent) => {
   color: var(--text-muted);
   cursor: grab;
 }
-.mod-grip[draggable="false"] { cursor: not-allowed; opacity: 0.5; }
+/* Locked order: the grip is decorative (aria-hidden), so it only steps down to the edge color. */
+.mod-grip[draggable="false"] { cursor: not-allowed; color: var(--border-hover); }
 .mod-note { color: var(--text-secondary); }
 .mod-note--update,
 .mod-note--changed { color: var(--warning-text, var(--text-primary)); }
 .mod-share { color: var(--text-secondary); }
+/* 36px targets, 44px on coarse pointers and in TV mode (from --detail-target). */
+.mod-target { min-height: var(--detail-target, 2.25rem); }
+.mod-grip {
+  display: inline-flex;
+  align-items: center;
+  height: var(--detail-target, 2.25rem);
+}
+.mod-row-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 0.25rem;
+}
+.mod-extra { display: flex; flex-direction: column; }
+.mod-summary {
+  display: flex;
+  align-items: center;
+  min-height: var(--detail-target, 2.25rem);
+  cursor: pointer;
+}
+.mod-summary { gap: 0.375rem; list-style: none; border-radius: 0.375rem; }
+.mod-summary::-webkit-details-marker { display: none; }
+.mod-summary:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+/* The same chevron as the Integrations and Advanced disclosures. */
+.mod-summary-chevron {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  transform: rotate(-90deg);
+  transition: transform 0.15s ease;
+}
+details[open] > .mod-summary .mod-summary-chevron { transform: none; }
+@media (prefers-reduced-motion: reduce) { .mod-summary-chevron { transition: none; } }
 .mod-icon-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: var(--detail-target, 2.25rem);
+  height: var(--detail-target, 2.25rem);
   border-radius: 0.375rem;
   border: 1px solid var(--border);
   background: var(--bg-overlay);
   color: var(--text-secondary);
 }
 .mod-icon-btn:hover:not(:disabled) { color: var(--text-primary); background: var(--border-hover); }
-.mod-icon-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.mod-icon-btn:disabled { background: var(--bg-raised); color: var(--text-muted); outline: 1px dashed var(--border-hover); outline-offset: -1px; cursor: not-allowed; }
 .mod-icon-btn--danger:hover:not(:disabled) { color: var(--danger-text); background: var(--danger-bg); }
 .mod-icon-btn:focus-visible { outline: none; box-shadow: 0 0 0 3px var(--brand-glow); }
 </style>

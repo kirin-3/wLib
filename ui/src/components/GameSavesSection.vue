@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, ref, useId, watch } from "vue";
 import { IconFolderOpenFilled, IconLoader2, IconRefresh } from "@tabler/icons-vue";
 import { api, type GameSavesResponse } from "../services/api";
 import { formatBackupLabel, getSaveActionState } from "../utils/gameSaves";
@@ -81,6 +81,10 @@ const actions = computed(() =>
     busy: busy.value !== "",
   }),
 );
+
+// A blocked button names its reason: the visible message under the buttons.
+const messageId = useId();
+const blockedReason = computed(() => (!busyText.value && actions.value.message ? messageId : undefined));
 
 const keepLabel = computed(() => {
   const keep = saves.value?.keep ?? "all";
@@ -199,7 +203,7 @@ const busyText = computed(() => {
       <h3 class="detail-group-heading">Saves</h3>
       <button
         type="button"
-        class="saves-btn ui-action-btn !py-1 !text-xs disabled:opacity-50"
+        class="saves-btn ui-action-btn !py-1 !text-xs"
         :disabled="loading || busy !== ''"
         @click="load(gameId, true)"
       >
@@ -242,8 +246,8 @@ const busyText = computed(() => {
                 {{ entry.description }}
                 <span
                   v-if="entry.path === saves.effective"
-                  class="ml-1 text-[0.6875rem]"
-                  style="color: var(--brand)"
+                  class="saves-in-use ml-1 text-[0.6875rem]"
+                  style="color: var(--brand-text)"
                   >In use</span
                 >
               </p>
@@ -258,7 +262,7 @@ const busyText = computed(() => {
             >
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs disabled:opacity-50"
+              class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
               @click="open(entry.path)"
             >
@@ -266,7 +270,7 @@ const busyText = computed(() => {
             </button>
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs disabled:opacity-50"
+              class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
               @click="setFolder(entry.path)"
             >
@@ -275,15 +279,16 @@ const busyText = computed(() => {
           </li>
         </ul>
         <p v-if="saves.detected.some((entry) => !entry.eligible)" class="text-xs italic" style="color: var(--text-muted)">
-          The game's own folder is only listed as a lead: choose "Use this" to treat it as the saves folder.
+          wLib does not use the game's own folder on its own, because it may hold other files too. If your saves are there, choose "Use this".
         </p>
       </template>
 
       <div class="flex flex-wrap gap-2">
         <button
           type="button"
-          class="saves-btn ui-action-btn disabled:opacity-50"
+          class="saves-btn ui-action-btn"
           :disabled="!actions.canOpen"
+          :aria-describedby="actions.canOpen ? undefined : blockedReason"
           @click="open(saves.effective)"
         >
           <IconFolderOpenFilled class="ui-action-icon" />
@@ -291,23 +296,25 @@ const busyText = computed(() => {
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn disabled:opacity-50"
+          class="saves-btn ui-action-btn"
           :disabled="!actions.canBackup"
+          :aria-describedby="actions.canBackup ? undefined : blockedReason"
           @click="backup"
         >
           Backup
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn disabled:opacity-50"
+          class="saves-btn ui-action-btn"
           :disabled="!actions.canImport"
+          :aria-describedby="actions.canImport ? undefined : blockedReason"
           @click="importFolder"
         >
           Import…
         </button>
         <button
           type="button"
-          class="saves-btn ui-action-btn disabled:opacity-50"
+          class="saves-btn ui-action-btn"
           :disabled="busy !== ''"
           @click="chooseFolder"
         >
@@ -316,7 +323,7 @@ const busyText = computed(() => {
         <button
           v-if="saves.override"
           type="button"
-          class="saves-btn ui-action-btn disabled:opacity-50"
+          class="saves-btn ui-action-btn"
           :disabled="busy !== ''"
           @click="setFolder('')"
         >
@@ -328,7 +335,7 @@ const busyText = computed(() => {
         <IconLoader2 class="ui-action-icon animate-spin" />
         {{ busyText }}
       </p>
-      <p v-else-if="actions.message" role="status" class="text-xs" style="color: var(--text-muted)">
+      <p v-else-if="actions.message" :id="messageId" role="status" class="text-xs" style="color: var(--text-muted)">
         {{ actions.message }}
       </p>
 
@@ -347,7 +354,7 @@ const busyText = computed(() => {
             </span>
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs disabled:opacity-50"
+              class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
               @click="openBackup(item.name)"
             >
@@ -355,8 +362,9 @@ const busyText = computed(() => {
             </button>
             <button
               type="button"
-              class="saves-btn !py-1 !text-xs disabled:opacity-50"
+              class="saves-btn !py-1 !text-xs"
               :disabled="!actions.canRestore"
+          :aria-describedby="actions.canRestore ? undefined : blockedReason"
               :title="actions.canRestore ? 'Merge this backup into the saves folder' : actions.message"
               @click="restore(item.name)"
             >
@@ -381,7 +389,12 @@ const busyText = computed(() => {
   margin-bottom: 0.25rem;
 }
 
+/* 36px target (44px on coarse pointers and in TV mode, from --detail-target). */
 .saves-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--detail-target, 2.25rem);
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);
   color: var(--text-primary);

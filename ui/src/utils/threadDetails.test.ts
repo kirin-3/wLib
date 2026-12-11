@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { automaticTags, languageNames, linkLabel, parseAliasLines, parseLinkLines } from "./threadDetails.ts";
+import { automaticTags, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "./threadDetails.ts";
 
 test("language names come from the free text", () => {
   const cases: [string, string[]][] = [
@@ -62,4 +62,12 @@ test("automatic tags come from the developer and the language", () => {
     "Language: Japanese",
   ]);
   assert.deepEqual(automaticTags({ developer: "", language: "" }), []);
+});
+
+test("developer links must all be web links before they save", () => {
+  assert.equal(linkLinesError(""), "");
+  assert.equal(linkLinesError(" https://a.test/1 \n\nhttp://b.test"), "");
+  assert.equal(linkLinesError("https://a.test\nfoo"), '"foo" is not a web link. Start each line with http:// or https://.');
+  assert.equal(linkLinesError("foo\nbar baz"), "2 lines are not web links. Start each line with http:// or https://.");
+  assert.equal(linkLinesError("https://a.test/x y"), '"https://a.test/x y" is not a web link. Start each line with http:// or https://.');
 });

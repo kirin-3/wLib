@@ -34,3 +34,18 @@ export const engineSaveFields = (picked: EngineOption, saved: unknown): { engine
 /** True when `engine` already names `option`, ignoring case and spacing. */
 export const isEngine = (engine: string | null | undefined, option: string): boolean =>
   String(engine || "").trim().toLowerCase() === option.trim().toLowerCase();
+
+// Engines the auto-detect pass reports for RPG Maker games (see
+// `core/rpgmaker_runner.py` AutoEngine).
+const RPG_MAKER_DETECTED = new Set(["mv", "mz", "mkxpz", "rm2k"]);
+
+/**
+ * True for an RPG Maker game: the engine name is "RPGM" or names RPG Maker
+ * ("RPG Maker VX Ace", "RPGMaker MV"), or auto detect found an RPG Maker
+ * build. Other engines ("Wolf RPG", "Unity") are false.
+ */
+export const isRpgMakerEngine = (engine: string | null | undefined, detected = ""): boolean => {
+  if (RPG_MAKER_DETECTED.has(detected.trim().toLowerCase())) return true;
+  const compact = String(engine || "").toLowerCase().replace(/[\s_-]+/g, "");
+  return compact === "rpgm" || compact.startsWith("rpgmaker");
+};

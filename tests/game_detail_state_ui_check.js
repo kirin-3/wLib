@@ -45,13 +45,15 @@ async (page) => {
       return dialog;
     };
 
-    // 1. An explicit save must not absorb edits typed while it is in flight.
+    const storedTitle = () => page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 1).title);
+
+    // 1. A field edited again while its save runs saves both edits in order,
+    // and the dialog stays open.
     let dialog = await openAurora();
     const tab = name => dialog.getByRole("tab", { name, exact: true });
-    const save = () => dialog.getByRole("button", { name: "Save changes", exact: true });
-    await tab("Info").click();
     const title = () => dialog.getByLabel("Title", { exact: true });
-    await title().fill("Aurora first edit");
+    check(await dialog.getByRole("button", { name: "Save changes", exact: true }).count() === 0, "The dialog must have no Save changes button");
+    await tab("Info").click();
     await page.evaluate(() => {
       window.pywebview = {
         api: {
@@ -67,109 +69,76 @@ async (page) => {
         },
       };
     });
-    await save().click();
-    await page.waitForFunction(() => document.querySelector(".save-btn")?.textContent.includes("Saving"));
+    await title().fill("Aurora first edit");
+    await title().press("Tab");
+    await dialog.getByText("Saving…", { exact: true }).waitFor();
     await title().fill("Aurora second edit");
+    await title().press("Enter");
     await page.waitForFunction(() => {
       const stored = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
       return stored.find(game => game.id === 1)?.title === "Aurora first edit";
     });
     await page.waitForFunction(() => {
-      const button = document.querySelector(".save-btn");
-      return !!button && button.textContent.includes("Save changes");
-    });
-    check(await dialog.isVisible(), "A save that finishes while the form changed must not close the modal");
-    check(await save().isVisible(), "Edits made during the save must stay available to save");
-    check(
-      await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 1).title) === "Aurora first edit",
-      "The submitted title must be the one stored by the first save",
-    );
+      const stored = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
+      return stored.find(game => game.id === 1)?.title === "Aurora second edit";
+    }, null, { timeout: 5000 }).catch(() => { throw new Error("The edit made during a save must be saved after it"); });
+    check(await dialog.isVisible(), "A field save must not close the dialog");
     check(await title().inputValue() === "Aurora second edit", "The newer title must stay in the form");
     await page.evaluate(() => { delete window.pywebview; });
-    await save().click();
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
-    check(
-      await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 1).title) === "Aurora second edit",
-      "The retry must persist the newer title",
-    );
 
-    // 2. Leaving for Settings from inside the modal must ask before discarding edits.
+    // 2. Leaving for Settings saves the fields first. Only a field that is not
+    // valid stops it, and the question names that field.
     dialog = await openAurora();
-    const secondTab = name => dialog.getByRole("tab", { name, exact: true });
-    const secondTitle = () => dialog.getByLabel("Title", { exact: true });
-    await secondTab("Info").click();
-    const savedTitle = await secondTitle().inputValue();
-    await secondTitle().fill("Aurora unsaved link");
-    await secondTab("Launch").click();
+    await tab("Info").click();
+    await title().fill("");
+    await tab("Compatibility").click();
     await dialog.getByRole("button", { name: "Set up", exact: true }).waitFor();
     await dialog.getByRole("button", { name: "Set up", exact: true }).click();
-    const confirmation = page.getByRole("dialog", { name: "Discard changes", exact: true });
-    await confirmation.getByText("Discard unsaved changes to this game?", { exact: true }).waitFor();
-    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
-    check(await dialog.isVisible(), "Declining the discard prompt must keep the game modal open");
-    check(!page.url().includes("/settings"), "Declining the discard prompt must not navigate away");
-    await secondTab("Info").click();
-    await secondTitle().fill(savedTitle);
-    await secondTab("Launch").click();
+    const confirmation = page.getByRole("dialog", { name: "Close without saving?", exact: true });
+    await confirmation.getByText("Title is not valid. Close without saving it?", { exact: true }).waitFor();
+    await confirmation.getByRole("button", { name: "Keep editing", exact: true }).click();
+    check(await dialog.isVisible(), "Keep editing must keep the game dialog open");
+    check(!page.url().includes("/settings"), "Keep editing must not navigate away");
+    await tab("Info").click();
+    await title().fill("Aurora saved on leave");
+    await tab("Compatibility").click();
     await dialog.getByRole("button", { name: "Set up", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
     await page.getByRole("heading", { name: "Sandbox", exact: true }).waitFor();
     check(page.url().includes("/settings#sandbox"), "Set up must navigate to Sandbox settings");
+    check(await storedTitle() === "Aurora saved on leave", "Leaving must save the edited title");
     await page.goto(new URL("/#/", previousUrl).toString());
 
-    // 3. A failed collection save must keep the modal open for a retry.
+    // 3. A failed collection change shows next to the chips, goes back, and can be tried again.
     await page.evaluate(() => {
       window.pywebview = {
         api: {
-          get_platform_capabilities: () => ({
-            success: true,
-            platform: "linux",
-            wine_proton: true,
-            wayland: true,
-            cheat_engine_injection: false,
-            rpgmaker_linux: false,
-            companion_tools: false,
-            runtime_installers: false,
-            launch_modes: ["auto", "native", "wine_proton", "custom"],
-            extension_dir: "",
-          }),
-          update_game: (id, fields) => {
-            const games = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
-            const game = games.find(entry => entry.id === Number(id));
-            if (game) Object.assign(game, fields);
-            localStorage.setItem("wlib-mock-games", JSON.stringify(games));
-            return { success: true, mock: true };
-          },
           set_game_collections: () => ({ success: false, mock: true, error: "Simulated collection failure" }),
         },
       };
     });
     dialog = await openAurora();
     await dialog.getByRole("button", { name: "+ Collection", exact: true }).click();
-    const chip = dialog.getByRole("menuitemcheckbox", { name: "Race Collection", exact: true });
+    const chip = dialog.getByRole("menuitemcheckbox", { name: /Race Collection$/ });
     await chip.waitFor();
     await chip.click();
-    await dialog.getByRole("button", { name: "Save changes", exact: true }).waitFor();
-    await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
-    await page.getByText("Failed to save collections: Simulated collection failure", { exact: true }).waitFor();
-    check(await dialog.isVisible(), "A failed collection save must keep the modal open");
-    check(
-      await dialog.getByRole("button", { name: "Save changes", exact: true }).isVisible(),
-      "A failed collection save must leave Save available for a retry",
-    );
-    check(await dialog.getByText("Unsaved changes in collections", { exact: true }).isVisible(), "The failed collection change must stay unsaved");
+    await dialog.getByText("Not saved. Simulated collection failure.", { exact: true }).waitFor();
+    check(await dialog.isVisible(), "A failed collection save must keep the dialog open");
+    check(await chip.getAttribute("aria-checked") === "false", "A failed collection change must go back");
     await page.evaluate(() => { delete window.pywebview; });
-    await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
+    await chip.click();
+    await page.waitForFunction(() => {
+      const game = JSON.parse(localStorage.getItem("wlib-mock-games")).find(entry => entry.id === 1);
+      return (game.collections || []).includes("Race Collection");
+    }, null, { timeout: 5000 }).catch(() => { throw new Error("Trying again must save the collection membership"); });
+    check(await dialog.isVisible(), "A collection save must keep the dialog open");
+    await page.keyboard.press("Escape");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
-    check(
-      await page.evaluate(() => {
-        const game = JSON.parse(localStorage.getItem("wlib-mock-games")).find(entry => entry.id === 1);
-        return (game.collections || []).includes("Race Collection");
-      }),
-      "Retrying must persist the collection membership",
-    );
 
-    return "PASS: save-in-flight edits stay unsaved, Settings links respect the discard prompt, and failed collection saves stay retryable";
+    return "PASS: edits made during a save are saved after it, leaving saves fields and names an invalid one, and failed collection changes go back and can be tried again";
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;

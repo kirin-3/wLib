@@ -52,18 +52,18 @@ async (page) => {
     const dialog = page.getByRole("dialog");
     await dialog.getByRole("heading", { name: "Aurora", exact: true }).waitFor();
 
-    // 1. Opening the modal and visiting Launch must not fetch the runner list.
+    // 1. Opening the modal and visiting Compatibility must not fetch the runner list.
     await page.waitForTimeout(400);
     check(
       await page.evaluate(() => window.__runnerCalls) === 0,
       "Opening the game detail modal must not call getAvailableRunners",
     );
-    await dialog.getByRole("tab", { name: "Launch", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Compatibility", exact: true }).click();
     await dialog.getByLabel("Runtime mode").waitFor();
     await page.waitForTimeout(400);
     check(
       await page.evaluate(() => window.__runnerCalls) === 0,
-      "Visiting the Launch tab must not call getAvailableRunners",
+      "Visiting the Compatibility tab must not call getAvailableRunners",
     );
     check(
       await dialog.getByLabel("Runner (Wine / Proton)").isVisible(),
@@ -115,7 +115,7 @@ async (page) => {
     });
     await reloadedCard.click();
     await dialog.getByRole("heading", { name: "Aurora", exact: true }).waitFor();
-    await dialog.getByRole("tab", { name: "Launch", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Compatibility", exact: true }).click();
     await dialog.getByLabel("Runtime mode").waitFor();
     await page.waitForTimeout(400);
     check(

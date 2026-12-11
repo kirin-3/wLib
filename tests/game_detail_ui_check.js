@@ -28,10 +28,11 @@ async (page) => {
         shot(400, 400, "#2a6b4a", "C"),
       ];
       localStorage.setItem("wlib-mock-games", JSON.stringify([
-        { id: 1, title: "Aurora", developer: "Example Studio", exe_path: "/games/aurora/game.exe", f95_url: "https://f95zone.to/threads/123/", cover_image_path: cover, screenshots: auroraShots, version: "1.0", latest_version: "2.0", engine: "Unity", tags: "Adventure, Fantasy", rating: "4.2", playtime_seconds: 7200, last_played: "2026-10-01", launch_targets: targets, custom_prefix: "/prefix/aurora", proton_version: "/runners/custom", launch_mode: "auto", progress: "# Aurora notes\n\nA [guide](https://example.com/guide) for testing." },
+        { id: 1, title: "Aurora", developer: "Example Studio", exe_path: "/games/aurora/game.exe", f95_url: "https://f95zone.to/threads/123/", cover_image_path: cover, screenshots: auroraShots, version: "1.0", latest_version: "2.0", engine: "Unity", tags: "Adventure, Fantasy", rating: "4.2", playtime_seconds: 7200, last_played: "2026-10-01", launch_targets: targets, custom_prefix: "/prefix/aurora", proton_version: "/runners/custom", launch_mode: "auto", overview: "Aurora is a fantasy adventure about a young mapmaker who follows the northern lights across a frozen sea. Each night the lights move, and each night the map changes.\n\nYou travel with three companions. Each one has a past, a goal and a secret. The choices you make at camp decide who stays with you and who leaves before the last island.\n\nThe game has two endings for each companion, a free-roam mode after the story, and a gallery that unlocks as you play.", progress: "# Aurora notes\n\nA [guide](https://example.com/guide) for testing." },
         { id: 2, title: "Vista", developer: "Other Studio", exe_path: "/games/vista/game.exe", f95_url: "https://f95zone.to/threads/456/", cover_image_path: cover, screenshots: vistaShots, version: "1.0", latest_version: "1.0", engine: "Ren'Py" },
         { id: 3, title: "Empty Thread", exe_path: "/games/empty/game.exe", f95_url: "https://f95zone.to/threads/789/", version: "1.0", engine: "Unity" },
         { id: 4, title: "No Cover", exe_path: "/games/other/game.exe", latest_version: "3.0" },
+        { id: 5, title: "Mira", exe_path: "/games/mira/Game.exe", f95_url: "https://f95zone.to/threads/555/", version: "1.0", engine: "RPGM", launch_mode: "wine_proton", custom_prefix: "/prefix/mira", rating: "4.0/5 (50 reviews)", rating_count: 50, rating_site: "f95" },
       ]));
       localStorage.setItem("wlib-mock-platform", "linux");
       localStorage.setItem("wlib-mock-play-sessions", JSON.stringify([
@@ -59,36 +60,89 @@ async (page) => {
     await dialog.getByRole("heading", { name: "Aurora", exact: true }).waitFor();
     check(await dialog.getByRole("img", { name: "Aurora cover" }).isVisible(), "The header must show the cover");
     check(await dialog.getByText("by Example Studio").isVisible(), "The header must show the developer");
-    check(await dialog.getByText("Update: 2.0").isVisible(), "The header must show available updates");
+    const updateBadge = dialog.locator(".update-badge");
+    check((await updateBadge.textContent()).replace(/\s+/g, " ").trim() === "Update 2.0", "The header must show available updates");
+    check((await updateBadge.locator(".update-badge-version").evaluate(el => getComputedStyle(el).fontFamily)).includes("monospace"), "The update version must be monospace");
+    // Play and Update are the two main actions: the update split button sits next to Play, in the same fixed green.
+    const updateGroup = dialog.locator(".footer-update-group");
+    const updateMain = updateGroup.getByRole("button", { name: "Download update", exact: true });
+    check(await updateMain.isVisible(), "The update button must sit in the footer");
+    check(await dialog.locator(".game-actions").getByRole("button", { name: "Download update", exact: true }).count() === 0, "The header must not repeat the update button");
+    const greens = await page.evaluate(() => {
+      const bg = sel => getComputedStyle(document.querySelector(sel)).backgroundColor;
+      return { main: bg(".update-menu--primary .menu-button-main"), toggle: bg(".update-menu--primary .menu-button-toggle"), play: bg(".footer-launch-btn") };
+    });
+    check(greens.main === greens.play && greens.toggle === greens.play, `The update button must use the Play green: ${JSON.stringify(greens)}`);
+    check(await updateMain.evaluate(el => !!el.closest(".footer-update-group")?.nextElementSibling?.classList.contains("footer-launch-btn")), "The update button must sit right before Play");
+    const hintId = await updateMain.getAttribute("aria-describedby");
+    check(hintId === "game-detail-update-hint" && (await page.locator(`#${hintId}`).textContent()) === "Saves are kept", "The update button must say that saves are kept");
     check(await tab("Overview").getAttribute("aria-selected") === "true", "Overview must open by default");
+    // The header row keeps the play status and the primary thread. Copy link and
+    // Check for updates are in More, and the check result shows in the header row.
+    const headerRow = dialog.locator(".game-actions");
+    check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Open F95 thread"]), "The header row must hold only the status and Open F95 thread");
+    await dialog.getByRole("button", { name: "More actions" }).click();
+    const moreItems = (await dialog.getByRole("menu", { name: "Game actions" }).getByRole("menuitem").allInnerTexts()).map(text => text.trim());
+    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Copy F95 thread link", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
+    check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === "Check for updates", "The first safe item must take focus");
+    await dialog.getByRole("menuitem", { name: "Check for updates" }).click();
+    const checkStatus = dialog.getByTestId("update-check-status");
+    await page.waitForFunction(() => /available|up to date|Could not/i.test(document.querySelector('[data-testid="update-check-status"]')?.textContent || ""), null, { timeout: 5000 });
+    check(await checkStatus.isVisible() && !!(await checkStatus.boundingBox()) && (await checkStatus.getAttribute("role")) === "status", "The check result must show in the header row");
+    check(!(await dialog.locator(".detail-footer").innerText()).includes("available"), "The footer must not show the check result");
     check(await dialog.locator(".summary-card").count() === 3, "Timestamps and the rating average must not occupy stat tiles");
+    // The description shows read-only on Overview, right under the summary cards, four lines until Show more.
+    const synopsis = dialog.getByTestId("detail-synopsis");
+    check(await synopsis.isVisible(), "Overview must show the game description");
+    check(await synopsis.evaluate(el => el.previousElementSibling?.querySelector(".summary-card") !== null), "The description must sit right under the summary cards");
+    const synopsisText = synopsis.locator(".detail-synopsis-text");
+    const showMore = synopsis.getByRole("button", { name: "Show more", exact: true });
+    await showMore.waitFor();
+    check(await showMore.getAttribute("aria-expanded") === "false", "Show more must say the text is collapsed");
+    const clampedHeight = await synopsisText.evaluate(el => el.clientHeight);
+    const lineHeight = await synopsisText.evaluate(el => parseFloat(getComputedStyle(el).lineHeight));
+    check(Math.round(clampedHeight / lineHeight) === 4, `The collapsed description must show four lines: ${clampedHeight}/${lineHeight}`);
+    check(await synopsisText.evaluate(el => el.clientWidth <= parseFloat(getComputedStyle(el).fontSize) * 75 * 0.65), "The description line must stay near 75 characters");
+    await showMore.focus();
+    await page.keyboard.press("Enter");
+    const showLess = synopsis.getByRole("button", { name: "Show less", exact: true });
+    await showLess.waitFor();
+    check(await showLess.getAttribute("aria-expanded") === "true" && await synopsisText.evaluate(el => el.clientHeight) > clampedHeight, "Show more must show the full text from the keyboard");
+    await showLess.click();
+    await showMore.waitFor();
+    // One rating: the summary card and the Sources rows read the same source, and the row does not repeat it.
+    const sources = dialog.getByTestId("game-sources-section");
+    await sources.locator(".source-row").first().waitFor();
+    const ratingCard = dialog.locator(".summary-card").first();
+    check((await ratingCard.locator(".summary-label").innerText()).trim() === "F95 rating" && (await ratingCard.locator(".summary-value").innerText()).trim() === "4.2", "The rating card must show the F95 source rating");
+    check(await sources.locator(".source-row").filter({ hasText: "F95Zone" }).locator(".source-rating").count() === 0, "The F95 source row must not repeat the rating the card shows");
+    check(await sources.locator(".source-row").filter({ hasText: "DLsite" }).locator(".source-rating").count() === 1, "Other source rows keep their own rating");
+    check(await dialog.getByTestId("sources-help").isVisible(), "Sources must explain Primary, From catalog, Ignore and Turn off");
     check(await dialog.getByRole("button", { name: "Remove tag Fantasy" }).isVisible(), "Tags must be expanded by default");
-    check(await save.count() === 0, "Save must be hidden without edits");
+    check(await save.count() === 0, "The dialog must have no Save changes button: every field saves on its own");
     check(!await dialog.getByLabel("Executable path", { exact: true }).isVisible(), "Overview must hide launch settings");
+    check(await dialog.getByText("Saved as you change it").count() === 0, "One save model needs no per-section save notes");
+    const stored = () => page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0]);
+    const waitStored = (field, value) => page.waitForFunction(
+      ([field, value]) => JSON.stringify(JSON.parse(localStorage.getItem("wlib-mock-games"))[0][field] ?? "") === JSON.stringify(value),
+      [field, value],
+      { timeout: 5000 },
+    ).catch(() => { throw new Error(`${field} must be saved as ${JSON.stringify(value)}`); });
 
     await dialog.getByRole("radio", { name: "Rate Graphics 4 of 5" }).click();
+    await dialog.getByTestId("ratings-save-status").getByText("Saved", { exact: true }).waitFor();
+    await waitStored("rating_graphics", 4);
     await dialog.getByLabel("New tag").fill("Test tag");
     await dialog.getByLabel("New tag").press("Enter");
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].tags.includes("Test tag"));
-    check(await save.count() === 0, "Immediate ratings and tags must not reveal Save");
 
+    // A failed save shows next to the control and puts back the saved value.
     await page.evaluate(() => {
       window.pywebview = { api: { update_game: () => ({ success: false, error: "Simulated failure" }) } };
     });
     await dialog.getByRole("radio", { name: "Rate Graphics 5 of 5" }).click();
-    await page.getByText("Failed to save: Simulated failure", { exact: true }).waitFor();
-    check(await save.count() === 1, "Failed immediate saves must reveal Save for retry");
-    await dismissError("Failed to save: Simulated failure");
-    await save.click();
-    await page.getByText("Failed to save game: Simulated failure", { exact: true }).waitFor();
-    check(await dialog.isVisible() && await save.isVisible(), "A failed explicit save must retain edits for retry");
-    await dismissError("Failed to save game: Simulated failure");
-    await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    const confirmation = page.getByRole("dialog", { name: "Discard changes", exact: true });
-    await confirmation.getByText("Discard unsaved changes to this game?", { exact: true }).waitFor({ timeout: 5000 })
-      .catch(() => { throw new Error("Closing failed edits must request confirmation"); });
-    await confirmation.getByRole("button", { name: "Cancel", exact: true }).click();
-    check(await dialog.isVisible(), "Failed immediate saves must be protected from accidental close");
+    await dialog.getByTestId("ratings-save-status").getByText("Not saved. Simulated failure.", { exact: true }).waitFor();
+    check(await dialog.getByRole("radio", { name: "Rate Graphics 4 of 5" }).getAttribute("aria-checked") === "true", "A failed rating must go back to the saved value");
     await page.evaluate(() => {
       delete window.pywebview;
     });
@@ -96,12 +150,32 @@ async (page) => {
     const favoriteBefore = await favorite.getAttribute("aria-pressed");
     await favorite.click();
     check(await favorite.getAttribute("aria-pressed") !== favoriteBefore, "The Favorite toggle must show its new pressed state");
-    check(await save.count() === 1, "Saving another quick field must not clear a failed edit");
-    await save.click();
-    await dialog.waitFor({ state: "hidden" });
-    check(await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].rating_graphics === 5), "Retrying must persist the failed rating");
-    await open("Aurora");
-    check(await save.count() === 0, "Retrying a failed immediate save must clear pending edits");
+
+    // Text fields save on blur or Enter, and a save does not close the dialog.
+    await tab("Info").click();
+    const titleInput = dialog.getByLabel("Title", { exact: true });
+    await titleInput.fill("Aurora edited");
+    await titleInput.press("Tab");
+    await waitStored("title", "Aurora edited");
+    check(await dialog.isVisible(), "A field save must not close the dialog");
+    check(await dialog.getByRole("heading", { name: "Aurora edited", exact: true }).isVisible(), "The header must show the saved title");
+    // Invalid input shows at the field and is not saved.
+    await titleInput.fill("");
+    await titleInput.press("Tab");
+    await dialog.getByText("Not saved. Enter a title.", { exact: true }).waitFor();
+    check(await titleInput.getAttribute("aria-invalid") === "true", "An invalid field must be marked invalid");
+    check((await stored()).title === "Aurora edited", "An invalid title must not be saved");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    const closePrompt = page.getByRole("dialog", { name: "Close without saving?", exact: true });
+    await closePrompt.getByText("Title is not valid. Close without saving it?", { exact: true }).waitFor({ timeout: 5000 })
+      .catch(() => { throw new Error("Closing with an invalid field must name the field"); });
+    await closePrompt.getByRole("button", { name: "Keep editing", exact: true }).click();
+    check(await dialog.isVisible(), "Keep editing must keep the dialog open");
+    await titleInput.fill("Aurora");
+    await titleInput.press("Enter");
+    await waitStored("title", "Aurora");
+    await dialog.getByRole("tabpanel", { name: "Info" }).getByText("Not saved.", { exact: false }).waitFor({ state: "detached" });
+    check(await titleInput.getAttribute("aria-invalid") === null, "A corrected field must clear its error");
 
     await tab("Overview").focus();
     await page.keyboard.press("ArrowRight");
@@ -109,7 +183,7 @@ async (page) => {
     const journal = dialog.getByRole("tabpanel", { name: "Journal", exact: true });
     await journal.getByText("Unknown version", { exact: true }).waitFor();
     check(await journal.getByRole("heading").count() === 2, "Normalized versions must share one group");
-    check(await journal.getByText("Before journal", { exact: true }).isVisible(), "Older playtime must be accounted for");
+    check(await journal.getByText("Played before wLib tracked sessions", { exact: true }).isVisible(), "Older playtime must be accounted for");
     check((await journal.textContent()).includes("10m 0s · 2 sessions"), "Groups must total the normalized sessions");
     check(!await journal.getByText("In progress", { exact: true }).count(), "An interrupted session must not appear in progress");
     await page.keyboard.press("ArrowRight");
@@ -122,7 +196,7 @@ async (page) => {
     await page.keyboard.press("ArrowLeft");
     check(await dialog.getByRole("tab").last().getAttribute("aria-selected") === "true", "ArrowLeft must wrap to the last tab");
     const tabOrder = await dialog.getByRole("tab").allTextContents();
-    check(JSON.stringify(tabOrder.slice(0, 5)) === JSON.stringify(["Overview", "Journal", "Launch", "Info", "Notes"]), "Tabs must include Journal after Overview");
+    check(JSON.stringify(tabOrder.slice(0, 6)) === JSON.stringify(["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"]), "Tabs must include Journal after Overview and Compatibility after Launch");
     await tab("Info").focus();
     await page.keyboard.press("ArrowRight");
     check(await tab("Notes").getAttribute("aria-selected") === "true", "ArrowRight from Info must select Notes");
@@ -132,8 +206,22 @@ async (page) => {
     const stableTabHeight = (await dialog.boundingBox()).height;
     await tab("Notes").click();
     check((await dialog.boundingBox()).height === stableTabHeight, "Modal height must remain stable across tabs");
+    // Launch holds what starts; Compatibility holds how it runs.
     await tab("Launch").click();
+    await dialog.getByLabel("Executable path", { exact: true }).waitFor();
+    check(!await dialog.getByLabel("Runtime mode").isVisible(), "Launch must not show the runtime settings");
+    const integrations = dialog.getByTestId("launch-integrations");
+    check(!await integrations.evaluate(el => el.open), "Integrations must start collapsed");
+    check(await integrations.getByTestId("launch-integrations-state").textContent() === "Nothing set", "Integrations must say that nothing in it is set");
+    await integrations.locator("summary").click();
+    await integrations.getByTestId("game-launch-commands").waitFor();
+    await integrations.locator("summary").click();
+    await tab("Compatibility").click();
     await dialog.getByLabel("Runtime mode").waitFor();
+    check(!await dialog.getByLabel("Executable path", { exact: true }).isVisible(), "Compatibility must not show the executable");
+    check(await dialog.locator("#game-runner").isVisible(), "Wine / Proton settings must show for an Auto Detect Windows game");
+    check(await dialog.getByTestId("rtp-installer").count() === 0, "A Unity game must not offer the RPG Maker runtime files");
+    check(await dialog.getByRole("button", { name: "Help: Launching Games, Runtime. Opens in your browser.", exact: true }).isVisible(), "Runtime must link to its user guide page");
     const advanced = dialog.getByTestId("launch-advanced");
     check(!await advanced.evaluate(el => el.open), "Advanced must start collapsed when all its options are at default");
     check(await advanced.getByTestId("launch-advanced-state").textContent() === "All at default", "Collapsed Advanced must say that nothing in it is changed");
@@ -142,21 +230,32 @@ async (page) => {
     await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
     check((await advanced.getByTestId("launch-advanced-state").textContent()).includes("Xwayland fixes"), "The Advanced summary must name a changed option");
     await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
+    await tab("Launch").click();
     check(await dialog.getByRole("button", { name: "Move Part 2 up" }).isDisabled(), "The first target cannot move up");
     await dialog.getByRole("button", { name: "Move Extras up" }).click();
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-launch-targets")).find(target => target.label === "Extras").sort_order === 0);
-    await dialog.getByLabel("Command-line arguments").fill("--fullscreen");
-    await save.waitFor();
+    await waitStored("run_wayland", false);
+    // Closing saves the field that still has focus, without a question.
+    const args = dialog.getByLabel("Command-line arguments");
+    await args.fill("--fullscreen");
+    await page.keyboard.press("Escape");
+    await dialog.waitFor({ state: "hidden" });
+    await waitStored("command_line_args", "--fullscreen");
+    await open("Aurora");
+    await tab("Launch").click();
+    check(await args.inputValue() === "--fullscreen", "A field saved on close must keep its value after reopening");
+    await args.fill("");
+    await args.press("Enter");
+    await waitStored("command_line_args", "");
     await tab("Info").click();
     check(await dialog.getByLabel("Title", { exact: true }).inputValue() === "Aurora", "Info must contain title editing");
+    // One Links section: thread pages, other site pages and developer links.
+    const infoLinks = dialog.getByTestId("info-links");
+    check(await infoLinks.getByRole("heading", { name: "Links", exact: true }).isVisible(), "Info must have one Links section");
+    for (const label of ["F95Zone thread URL", "Other site pages", "Developer links"]) {
+      check(await infoLinks.getByLabel(label, { exact: true }).count() === 1, `Links must hold ${label}`);
+    }
     check(!await dialog.getByLabel("Runtime mode").isVisible(), "Info must hide launch settings");
-    await dialog.getByLabel("Title", { exact: true }).fill("Aurora edited");
-    await tab("Launch").click();
-    check(await dialog.getByLabel("Command-line arguments").inputValue() === "--fullscreen", "Edits must survive tab switches");
-    await dialog.getByLabel("Command-line arguments").fill("");
-    await tab("Info").click();
-    await dialog.getByLabel("Title", { exact: true }).fill("Aurora");
-    check(await save.count() === 0, "Reverting all edits must hide Save");
 
     await tab("Overview").click();
     const overviewHeight = await dialog.evaluate(el => el.getBoundingClientRect().height);
@@ -166,11 +265,16 @@ async (page) => {
     check(Math.abs(notesHeight - overviewHeight) < 2, "Switching to Notes must keep a stable modal height");
     check(await notesPanel.getByRole("heading", { name: "Aurora notes" }).isVisible(), "Notes must render seeded markdown");
     check(await notesPanel.getByRole("link", { name: "guide" }).isVisible(), "Notes must render markdown links");
+    check(await notesPanel.getByRole("heading", { name: "Guides", exact: true }).isVisible() && await notesPanel.getByRole("heading", { name: "Links", exact: true }).count() === 0, "Notes links must be called Guides");
     await notesPanel.getByRole("button", { name: "Edit", exact: true }).click();
     await dialog.getByLabel("Game notes").fill("# Aurora notes\n\nEdited notes.");
-    check(await save.count() === 1, "Editing notes must show Unsaved changes");
+    await notesPanel.getByRole("button", { name: "Preview", exact: true }).click();
+    await waitStored("progress", "# Aurora notes\n\nEdited notes.");
+    check(await notesPanel.getByText("Edited notes.", { exact: true }).isVisible(), "Preview must show the saved notes");
+    await notesPanel.getByRole("button", { name: "Edit", exact: true }).click();
     await dialog.getByLabel("Game notes").fill("# Aurora notes\n\nA [guide](https://example.com/guide) for testing.");
-    check(await save.count() === 0, "Restoring notes text must clear Unsaved changes");
+    await dialog.getByLabel("Game notes").blur();
+    await waitStored("progress", "# Aurora notes\n\nA [guide](https://example.com/guide) for testing.");
 
     await dialog.locator(".footer-launch-btn", { hasText: "Play" }).click();
     await dialog.locator(".footer-launch-btn", { hasText: "Stop" }).waitFor();
@@ -183,12 +287,15 @@ async (page) => {
     await dialog.locator(".footer-launch-btn", { hasText: "Play" }).waitFor();
     await tab("Info").click();
     await dialog.getByLabel("Version", { exact: true }).fill("2.0");
-    await save.click();
+    await dialog.getByLabel("Version", { exact: true }).press("Enter");
+    await waitStored("version", "2.0");
+    check(await dialog.isVisible(), "Saving a field must keep the dialog open");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
-    check(await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].version === "2.0"), "Save must persist edits");
     await open("Aurora");
     check(await tab("Overview").getAttribute("aria-selected") === "true", "Reopening must reset the selected tab");
-    check(await save.count() === 0, "Reopening a saved game must hide Save");
+    await tab("Info").click();
+    check(await dialog.getByLabel("Version", { exact: true }).inputValue() === "2.0", "A saved field must keep its value after reopening");
 
     await tab("Overview").click();
     const lightbox = page.getByRole("dialog", { name: "Screenshot viewer" });
@@ -219,22 +326,43 @@ async (page) => {
     check(await page.evaluate(() => (document.activeElement?.getAttribute("aria-label") || "").includes("View screenshot 2")), "Focus must return to the clicked thumbnail on close");
 
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await open("Vista");
+    await dialog.getByRole("heading", { name: "Vista", exact: true }).waitFor();
+    check(await dialog.locator(".footer-update-group, .update-badge").count() === 0, "A game without an update must not show the update button or badge");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await open("Empty Thread");
     await dialog.getByText("This thread has no screenshots.", { exact: true }).waitFor();
+    // The game record has no rating, but its F95 source has one: the card shows that one, never "No rating" beside it.
+    await dialog.getByTestId("game-sources-section").locator(".source-row").first().waitFor();
+    const emptyRating = dialog.locator(".summary-card").first();
+    await page.waitForFunction(() => document.querySelector(".summary-card .summary-value")?.textContent?.trim() === "4.6/5", null, { timeout: 5000 })
+      .catch(() => { throw new Error("The rating card must show the F95 source rating"); });
+    check((await emptyRating.locator(".summary-label").innerText()).trim() === "F95 rating", "The rating card must name the F95 source");
+    check((await emptyRating.locator(".summary-subtext").innerText()).startsWith("312 reviews"), "The rating card must show the review count");
+    check(await dialog.getByTestId("game-sources-section").locator(".source-row").filter({ hasText: "F95Zone" }).locator(".source-rating").count() === 0, "The F95 row must not repeat the card rating");
+    check(await dialog.getByTestId("detail-synopsis").count() === 0, "A game without a description must not show an empty block");
     check(await dialog.getByText("This thread has no screenshots.", { exact: true }).isVisible(), "Catalog threads without screenshots must show the empty-state hint");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
+    await open("Mira");
+    await tab("Compatibility").click();
+    const rtp = dialog.getByTestId("rtp-installer").getByRole("button", { name: "Install RPG Maker runtime files (RTP)", exact: true });
+    await rtp.waitFor();
+    check(await rtp.evaluate(el => el.classList.contains("ui-card-btn") && !el.style.background), "The RTP installer must be a normal secondary button");
+    check((await page.locator(`#${await rtp.getAttribute("aria-describedby")}`).innerText()).includes("RPG Maker"), "The RTP installer must explain what it installs");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await open("No Cover");
     check(await dialog.locator(".game-cover .cover-placeholder").isVisible(), "Missing covers must have a fallback");
-    check(await dialog.getByText("Update: 3.0").isVisible(), "Updates must be shown when the installed version is unknown");
+    check(await dialog.locator(".update-badge").filter({ hasText: "3.0" }).isVisible(), "Updates must be shown when the installed version is unknown");
+    check(await dialog.locator(".footer-update-group").getByRole("button", { name: "Install update", exact: true }).isVisible(), "A game without a thread must offer Install update next to Play");
     await page.setViewportSize({ width: 375, height: 812 });
     await page.evaluate(() => document.documentElement.classList.add("light"));
-    for (const name of ["Overview", "Journal", "Launch", "Info", "Notes"]) {
+    for (const name of ["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"]) {
       await tab(name).click();
-      const fits = await dialog.getByRole("tabpanel", { name }).evaluate(panel => [...panel.querySelectorAll("div")].every(el => el.scrollWidth <= el.clientWidth + 2));
-      check(fits, `${name} must fit a narrow window`);
+      const wide = await dialog.getByRole("tabpanel", { name }).evaluate(panel => [...panel.querySelectorAll("div")].filter(el => el.scrollWidth > el.clientWidth + 2).map(el => `${el.className || el.tagName} (${el.scrollWidth} > ${el.clientWidth})`));
+      check(!wide.length, `${name} must fit a narrow window: ${wide.join(", ")}`);
     }
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
-    return "PASS: Journal grouping and historical time, header and update badges, keyboard tabs, autosave failure recovery, edit tracking, target ordering, Play/Stop, saving, screenshots lightbox, notes tab and narrow layouts";
+    return "PASS: Journal grouping and historical time, header and update badges, header row and More menu, update check result in the header, Launch and Compatibility split, Info Links, keyboard tabs, field autosave (blur, Enter, close), inline save errors, invalid-field close prompt, target ordering, Play/Stop, screenshots lightbox, notes tab, Overview description, one source rating, RTP installer for RPG Maker only and narrow layouts";
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;

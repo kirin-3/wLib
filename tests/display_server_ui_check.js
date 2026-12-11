@@ -10,7 +10,7 @@ async page => {
   const dialog = page.getByRole("dialog");
   const openLaunch = async () => {
     await page.getByRole("row", { name: "Display fixture", exact: true }).press("Enter");
-    await dialog.getByRole("tab", { name: "Launch", exact: true }).click();
+    await dialog.getByRole("tab", { name: "Compatibility", exact: true }).click();
     const advanced = dialog.getByTestId("launch-advanced");
     if (await advanced.count() && !await advanced.evaluate(element => element.open)) await advanced.locator("summary").click();
   };
@@ -44,11 +44,12 @@ async page => {
     });
     check(await gameSelect.evaluate(el => document.activeElement === el), "Controller Left from Xwayland fixes must reach Display server");
     await gameSelect.selectOption("wayland");
-    await dialog.getByText("Unsaved changes in Launch", { exact: true }).waitFor();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].display_server === "wayland");
     await dialog.locator("#detail-gamescope").selectOption("on");
     await dialog.getByText("Gamescope decides the display server for this game.", { exact: true }).waitFor();
-    await dialog.getByRole("button", { name: "Save changes", exact: true }).click();
-    await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].display_server === "wayland");
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0].gamescope === "on");
+    check(await dialog.isVisible(), "A select save must keep the dialog open");
+    await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await dialog.waitFor({ state: "hidden" });
 
     await page.evaluate(() => localStorage.setItem("wlib-theme", "light"));

@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-// Game Detail's Series and Position fields. Each saves on blur, apart from
-// the Info tab's Save button, and shows its save state next to it.
+// Game Detail's Series and Position fields. Each saves on blur, like every
+// other Game Detail field, and shows its save state next to it.
 import { ref, useId, watch } from "vue";
 import FieldSaveFeedback from "../FieldSaveFeedback.vue";
 import { useFieldAutosave } from "../../composables/useFieldAutosave";
