@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import {
   chooseSortField,
   sortOrderLabel,
+  sortOrderPhrase,
   SORT_FIELD_LABELS,
   VALID_SORT_FIELDS,
   defaultSortDir,
@@ -90,6 +91,8 @@ test("recent activity starts with the newest time and survives in saved views an
   assert.deepEqual(state, { sortBy: "recent_activity", sortDir: "desc" });
   assert.equal(sortOrderLabel("recent_activity", "desc"), "Most recent first");
   assert.equal(sortOrderLabel("recent_activity", "asc"), "Least recent first");
+  assert.equal(sortOrderPhrase("recent_activity", "asc"), "least recent first");
+  assert.equal(sortOrderPhrase("title", "desc"), "Z to A");
 
   const storage = new MemoryStorage();
   saveLibraryViewState(storage, normalizeLibraryViewState(state));

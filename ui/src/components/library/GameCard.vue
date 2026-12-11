@@ -354,7 +354,7 @@ const onUpdateClick = (event: MouseEvent) => {
       </p>
       <!-- One quiet line of facts; the update marker on the cover leads. -->
       <div class="card-meta mb-3">
-        <span class="font-mono" style="color: var(--text-secondary)">{{
+        <span class="card-version font-mono" :title="game.version || undefined">{{
           game.version || "Unknown"
         }}</span>
         <span v-if="wishlisted" class="card-fact">Wishlist</span>
@@ -687,6 +687,14 @@ const onUpdateClick = (event: MouseEvent) => {
   margin-left: -0.8rem;
   text-align: center;
   color: var(--text-muted);
+}
+/* A long version string ends in an ellipsis instead of being cut at the card edge. */
+.card-version {
+  max-width: 100%;
+  overflow: hidden;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .card-fact {
   display: inline-flex;

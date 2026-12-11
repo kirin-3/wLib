@@ -242,6 +242,12 @@ const SORT_ORDER_LABELS: Record<SortField, Record<SortDir, string>> = {
 
 /** The order a sort shows, in words that match the field: "Z to A", "Newest first". */
 export const sortOrderLabel = (field: SortField, dir: SortDir): string => SORT_ORDER_LABELS[field][dir];
+
+/** The order after a comma, as in "Last played, least recent first". "A to Z" keeps its capitals. */
+export const sortOrderPhrase = (field: SortField, dir: SortDir): string => {
+  const label = sortOrderLabel(field, dir);
+  return /^[A-Z] /.test(label) ? label : label.charAt(0).toLowerCase() + label.slice(1);
+};
 const VALID_FILTER_COLLECTIONS = new Set<FilterCollection>([
   "All",
   "Favorites",

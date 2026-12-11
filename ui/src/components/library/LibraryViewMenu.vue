@@ -64,6 +64,16 @@ const currentCardSizeLabel = computed(
 );
 const showCardSize = computed(() => props.layoutMode !== "list");
 
+// "Last played" and ", least recent first": the summary split so the order can hide on its own.
+const sortFieldLabel = computed(
+  () => props.sortOptions.find((option) => option.value === props.sortBy)?.label ?? props.sortSummary,
+);
+const sortOrderSuffix = computed(() =>
+  props.sortSummary.startsWith(`${sortFieldLabel.value}, `)
+    ? props.sortSummary.slice(sortFieldLabel.value.length)
+    : "",
+);
+
 const buttonLabel = computed(() => `View: ${currentLayout.value.label}, sorted by ${props.sortSummary}`);
 const buttonTitle = computed(() => `View options. ${currentLayout.value.label} layout, sorted by ${props.sortSummary}`);
 
@@ -237,7 +247,17 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
     >
       <component :is="currentLayout.icon" class="ui-action-icon" aria-hidden="true" />
       <span class="library-toolbar-label">View</span>
-      <span class="library-view-sort">{{ sortSummary }}</span>
+      <!-- The order words hide in a tight toolbar; the arrow then shows the order. -->
+      <span class="library-view-sort">
+        <span class="library-view-sort-text"
+          >{{ sortFieldLabel }}<span class="library-view-sort-order">{{ sortOrderSuffix }}</span></span
+        >
+        <component
+          :is="sortDir === 'asc' ? IconSortAscending : IconSortDescending"
+          class="library-view-sort-dir"
+          aria-hidden="true"
+        />
+      </span>
       <IconChevronDown class="view-menu-chevron" aria-hidden="true" />
     </button>
 
@@ -355,7 +375,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   position: relative;
   display: inline-flex;
   align-items: stretch;
-  flex-shrink: 0;
+  min-width: 0;
 }
 .view-menu-trigger {
   display: inline-flex;
@@ -363,6 +383,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   justify-content: center;
   gap: 0.4rem;
   min-width: 2.25rem;
+  max-width: 100%;
   min-height: 2.375rem;
   padding: 0.375rem 0.75rem;
   white-space: nowrap;
@@ -397,13 +418,35 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   transform: rotate(180deg);
 }
 .library-view-sort {
-  max-width: 14rem;
-  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-width: 0;
+  max-width: 16rem;
   padding-left: 0.5rem;
   border-left: 1px solid var(--border);
   color: var(--text-secondary);
   font-weight: 400;
+}
+.library-view-sort-text {
+  min-width: 0;
+  overflow: hidden;
   text-overflow: ellipsis;
+}
+.library-view-sort-dir {
+  display: none;
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+}
+/* A medium toolbar keeps room for the search field: field name plus arrow only. */
+@container (max-width: 64rem) {
+  .library-view-sort-order {
+    display: none;
+  }
+  .library-view-sort-dir {
+    display: inline-block;
+  }
 }
 .view-menu-panel {
   position: absolute;

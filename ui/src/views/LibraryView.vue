@@ -147,6 +147,7 @@ import {
   LIST_ONLY_SORT_FIELDS,
   SORT_FIELD_LABELS,
   sortOrderLabel,
+  sortOrderPhrase,
   VALID_SORT_FIELDS,
   type CollectionTabKind,
   type SmartCollection,
@@ -748,8 +749,9 @@ const layoutOptions: Array<{ value: LayoutMode; label: string; icon: typeof Icon
   { value: "compact", label: "Compact", icon: IconColumns2Filled },
   { value: "banner", label: "Banner", icon: IconPanoramaHorizontalFilled },
 ];
-const sortOrderText = computed(() => sortOrderLabel(effectiveSort.value.sortBy, effectiveSort.value.sortDir));
-const sortSummary = computed(() => `${SORT_FIELD_LABELS[effectiveSort.value.sortBy]}, ${sortOrderText.value}`);
+const sortSummary = computed(
+  () => `${SORT_FIELD_LABELS[effectiveSort.value.sortBy]}, ${sortOrderPhrase(effectiveSort.value.sortBy, effectiveSort.value.sortDir)}`,
+);
 const ascSortOrderLabel = computed(() => sortOrderLabel(effectiveSort.value.sortBy, "asc"));
 const descSortOrderLabel = computed(() => sortOrderLabel(effectiveSort.value.sortBy, "desc"));
 // Version, status and engine are list columns; other layouts offer them only while they are the active sort.
@@ -3704,14 +3706,14 @@ onUnmounted(() => {
               <span>{{ collection.label }}</span>
               <span v-if="quickFilterLocked(collection.value)" class="sr-only">, locked by smart collection</span>
               <span
-                v-if="collection.value === 'Updates available'"
+                v-if="collection.value === 'Updates available' && updateCount > 0"
                 class="collection-count ml-auto"
                 >{{ updateCount }}</span
               >
               <IconLock
                 v-if="quickFilterLocked(collection.value)"
                 class="w-3.5 h-3.5 shrink-0"
-                :class="collection.value === 'Updates available' ? '' : 'ml-auto'"
+                :class="collection.value === 'Updates available' && updateCount > 0 ? '' : 'ml-auto'"
                 style="color: var(--text-secondary)"
                 aria-hidden="true"
               />
@@ -4201,7 +4203,7 @@ onUnmounted(() => {
             style="color: var(--text-primary)"
           >
             <IconDeviceGamepad2 class="ui-page-heading-icon" />
-            <span>Your Library</span>
+            <span>Your library</span>
           </h2>
           <p v-if="librarySummary" class="library-subtitle text-sm pl-3">
             {{ librarySummary }}
