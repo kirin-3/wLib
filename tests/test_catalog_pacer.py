@@ -94,6 +94,60 @@ def test_429_pauses_only_that_source(tmp_path):
     assert "f95" in pacer.paused and "ryuugames" not in pacer.paused
 
 
+def _answers_transport(statuses):
+    """Answers with the given HTTP statuses in order, then 200."""
+    answers = list(statuses)
+
+    def transport(request):
+        status = answers.pop(0) if answers else 200
+        return json_response({}, status=status)
+
+    return transport
+
+
+def test_itch_retries_a_single_429_and_does_not_pause(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, _answers_transport([429]), clock=clock, sleep=clock.sleep)
+    start = clock()
+    assert pacer.request("itch", "https://itch.io/games/newest/nsfw.xml").status == 200
+    assert pacer.sent["itch"] == 2
+    assert "itch" not in pacer.paused
+    # The retry waits `rate_limit_wait`, and both requests count in the budget.
+    assert clock() - start >= SITE_LIMITS["itch"].rate_limit_wait
+    assert len(state.request_times("itch", 0)) == 2
+
+
+def test_itch_pauses_after_three_429s_in_a_row(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(
+        state, _answers_transport([429, 429, 429]), clock=clock, sleep=clock.sleep
+    )
+    start = clock()
+    with pytest.raises(RateLimited):
+        pacer.request("itch", "https://itch.io/games/newest/nsfw.xml")
+    assert pacer.sent["itch"] == 3
+    assert "itch" in pacer.paused
+    # Waits of 1x and 2x `rate_limit_wait` between the three requests.
+    assert clock() - start >= 3 * SITE_LIMITS["itch"].rate_limit_wait
+
+
+def test_rate_limit_retries_skip_rate_limit_bodies(tmp_path):
+    clock = FakeClock()
+    limits = {"x": SiteLimits(min_delay=0.0, rate_limit_retries=2)}
+    pacer = Pacer(
+        StateStore(str(tmp_path / "state.sqlite")),
+        _answers_transport([]),
+        clock=clock,
+        sleep=clock.sleep,
+        limits=limits,
+    )
+    with pytest.raises(RateLimited):
+        pacer.request("x", "https://x.invalid/", is_rate_limited=lambda r: True)
+    assert pacer.sent["x"] == 1
+
+
 def test_rate_limit_body_pauses_the_source(tmp_path):
     clock = FakeClock()
     transport = _ok_transport()

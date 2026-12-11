@@ -26,6 +26,11 @@ class SiteLimits:
     # Sweep and backfill requests per hour. They also count against `budget`,
     # and the daemon spreads them over the hour. None: no lane of its own.
     background_budget: int | None = None
+    # Plain HTTP 429s retried before the site pauses for `PAUSE_SECONDS`. The
+    # n-th retry waits n times `rate_limit_wait` seconds. For sites that send
+    # a single 429 now and then and answer the next request.
+    rate_limit_retries: int = 0
+    rate_limit_wait: float = 60.0
 
 
 # The background lane's hard cap counts the requests of the last hour.
@@ -65,7 +70,15 @@ SITE_LIMITS: dict[str, SiteLimits] = {
         min_delay=2.0, budget=300, window=3600.0, background_budget=200
     ),
     # itch.io's NSFW feed (36 games a page) and each new or changed game's data.json.
-    "itch": SiteLimits(min_delay=2.0, budget=600, window=3600.0, background_budget=400),
+    # itch.io sends a single 429 about once in 15 requests, also at a slow pace,
+    # and answers the next one; only three 429s in a row pause it.
+    "itch": SiteLimits(
+        min_delay=2.0,
+        budget=600,
+        window=3600.0,
+        background_budget=400,
+        rate_limit_retries=2,
+    ),
     # Anime-Sharing's Hentai Games list pages (55 threads a page, about 7,000 pages).
     "animesharing": SiteLimits(
         min_delay=3.0, budget=400, window=3600.0, background_budget=250

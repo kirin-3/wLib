@@ -7,7 +7,7 @@ import ssl
 import time
 from collections.abc import Callable, Collection, Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from http.client import HTTPException, HTTPResponse
 from typing import cast
 from urllib.error import HTTPError, URLError
@@ -144,7 +144,8 @@ class Pacer:
     or `background` (sweeps and backfills). Both lanes count against the
     site's total budget; the background lane also has its own hourly cap.
     After a 429, a rate-limit body or an LC challenge the site stays paused
-    for `PAUSE_SECONDS`. The pause is kept in state.sqlite, so a new Pacer
+    for `PAUSE_SECONDS`; a site with `rate_limit_retries` first retries a
+    plain 429 that many times. The pause is kept in state.sqlite, so a new Pacer
     (a restarted builder) sees it too.
     """
 
@@ -315,6 +316,34 @@ class Pacer:
         if json_body is not None:
             headers["Content-Type"] = "application/json"
             body = json.dumps(json_body).encode()
+        limits = self._limits[site]
+        rate_retries = 0
+        while True:
+            response = self._send(site, Request(method, url, headers, body), lane)
+            if response.status != 429 or rate_retries >= limits.rate_limit_retries:
+                break
+            rate_retries += 1
+            wait = limits.rate_limit_wait * rate_retries
+            log.info(
+                "%s: HTTP 429, retry %d of %d in %.0f s",
+                site,
+                rate_retries,
+                limits.rate_limit_retries,
+                wait,
+            )
+            self._sleep(wait)
+        if response.status == 429 or (
+            is_rate_limited is not None and is_rate_limited(response)
+        ):
+            reason = f"rate limited (HTTP {response.status})"
+            self.pause(site, reason)
+            raise RateLimited(site, reason)
+        if response.status >= 400 and response.status not in ok_statuses:
+            raise HttpStatusError(site, response.status, url)
+        return response
+
+    def _send(self, site: str, request: Request, lane: str) -> Response:
+        """Send `request` paced and budgeted; retry timeouts and 5xx answers."""
         attempt = 0
         while True:
             attempt += 1
@@ -322,9 +351,7 @@ class Pacer:
             status: int | None = None
             try:
                 transport = self._transports.get(site, self._transport)
-                response = transport(
-                    Request(method, url, headers, body, self._proxies.get(site))
-                )
+                response = transport(replace(request, proxy=self._proxies.get(site)))
                 status = response.status
             except ConnectionError:
                 if attempt >= RETRY_ATTEMPTS:
@@ -335,14 +362,5 @@ class Pacer:
                 self._state.log_request(site, self._clock(), status, lane)
                 self.sent[site] = self.sent.get(site, 0) + 1
             if response.status < 500 or attempt >= RETRY_ATTEMPTS:
-                break
+                return response
             self._sleep(RETRY_BACKOFF_SECONDS * attempt)
-        if response.status == 429 or (
-            is_rate_limited is not None and is_rate_limited(response)
-        ):
-            reason = f"rate limited (HTTP {response.status})"
-            self.pause(site, reason)
-            raise RateLimited(site, reason)
-        if response.status >= 400 and response.status not in ok_statuses:
-            raise HttpStatusError(site, response.status, url)
-        return response
