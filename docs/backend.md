@@ -136,7 +136,8 @@ catalog is off or the index is not built.
   matches a library game returns that game, except a match by store links
   alone, which gets the F95 thread attached if the existing game has none.
   In `add_game()` and Discover, a store link is ignored as a match when both
-  games have different F95 threads or both have different LC threads. With
+  games have different F95 threads or both have different LC threads. An LC
+  add counts its catalog F95 partner as its F95 thread for this check. With
   no eligible match, Discover calls
   `add_game(..., fetch_metadata=False)` with an empty executable and the
   catalog fields, the store links of every entry, and the LC thread under the

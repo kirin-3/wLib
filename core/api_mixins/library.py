@@ -786,9 +786,10 @@ class LibraryMixin(ApiBase):
             for link in incoming_links
             if (link["source"], link["id"]) not in manual_keys
         ]
+        # An LC add is its catalog F95 partner's game, as resolve_page() reads it.
         linked_ids = find_games_by_links(
             [*incoming_links, *manual_links],
-            f95_url=normalized_url,
+            f95_url=normalized_url or partner_url,
             lc_url=normalized_lc,
         )
         existing_thread = (

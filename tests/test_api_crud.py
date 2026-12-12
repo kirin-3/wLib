@@ -1224,6 +1224,36 @@ def test_rating_site_skips_a_source_whose_rating_differs():
     assert Api().get_games()[0]["rating_site"] == "dlsite"
 
 
+def test_lc_add_is_not_a_duplicate_of_another_f95_thread_with_its_link(monkeypatch):
+    from core import game_lookup
+
+    api = Api()
+    itch = {"source": "itch", "id": "dev/game-a", "url": "https://dev.itch.io/game-a"}
+    first = api.add_game(
+        "First",
+        "",
+        "https://f95zone.to/threads/100/",
+        links=[itch],
+        fetch_metadata=False,
+    )
+    assert first["success"]
+    # LC thread 300 is the catalog partner of F95 thread 200, not 100.
+    monkeypatch.setattr(game_lookup, "f95_for_lc", lambda _lc_id: "200")
+    monkeypatch.setattr(game_lookup, "lc_thread_entries", lambda _ids: {})
+
+    second = api.add_game(
+        "Second",
+        "",
+        lc_url="https://lewdcorner.com/threads/300/",
+        links=[itch],
+        fetch_metadata=False,
+    )
+
+    assert second["success"] and not second["attached"], second
+    assert second["id"] != first["id"]
+    assert len(get_all_games()) == 2
+
+
 def test_hand_entered_link_keeps_the_catalog_links_of_an_lc_add(monkeypatch):
     from core import database, game_lookup
 
