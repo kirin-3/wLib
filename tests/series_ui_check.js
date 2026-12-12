@@ -60,17 +60,18 @@ async page => {
     await dialog.getByTestId('game-series-chip').waitFor();
     check((await dialog.getByTestId('game-series-chip').textContent()).includes('#2'), 'Header chip shows the position');
     const list = dialog.getByTestId('game-series-list');
-    const rows = list.getByRole('button');
+    const rows = list.getByRole('listitem');
     const rowTexts = await rows.allTextContents();
     check(rowTexts.length === 3 && rowTexts[0].includes('Summer One') && rowTexts[1].includes('Summer Two') && rowTexts[2].includes('Summer Extra'), `Series order: ${rowTexts}`);
-    check(await rows.nth(1).getAttribute('aria-current') === 'true', 'Current game is marked');
+    check(await rows.nth(1).locator('[aria-current="true"]').count() === 1 && await rows.nth(1).getByRole('button').count() === 0, 'Current game is marked and is not a button');
+    check(await list.getByRole('button').count() === 2, 'Only the other games are buttons');
     check((await rowTexts[2]).includes('Not installed'), 'Wishlist entry shows Not installed');
     if (shots) await dialog.screenshot({ path: `${shots}/series-detail-dark-100.png` });
-    await rows.nth(0).focus(); await page.keyboard.press('Enter');
+    await rows.nth(0).getByRole('button').focus(); await page.keyboard.press('Enter');
     await dialog.getByRole('heading', { name: 'Summer One' }).first().waitFor();
 
     // Controller: activate on the focused row opens that game.
-    await dialog.getByTestId('game-series-list').getByRole('button').nth(2).focus();
+    await dialog.getByTestId('game-series-list').getByRole('button', { name: /Summer Extra/ }).focus();
     await page.evaluate(async () => {
       const module = await import('/src/utils/controllerActions.ts');
       module.dispatchController({ type: 'activate' }, () => {});

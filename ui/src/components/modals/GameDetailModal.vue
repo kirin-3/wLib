@@ -2746,7 +2746,7 @@ const loadExecutableModifiedTime = async () => {
 };
 
 const executableModifiedDisplay = computed(() => {
-  if (loadingExecutableModifiedAt.value) return "Loading...";
+  if (loadingExecutableModifiedAt.value) return "Loading…";
   if (!executableModifiedKnown.value) return "Unknown";
   if (!executableModifiedAt.value) return "Unavailable";
   return formatTimestamp(executableModifiedAt.value);
@@ -3227,7 +3227,7 @@ const removeAttachment = async (name: string) => {
 
           <!-- Under the summary cards: the cards keep one place, and the text that varies in length comes after them. -->
           <section v-if="synopsisText" class="detail-synopsis" aria-labelledby="detail-synopsis-heading" data-testid="detail-synopsis">
-            <h3 id="detail-synopsis-heading" class="modal-label">About this game</h3>
+            <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">About this game</h3>
             <p
               id="detail-synopsis-text"
               ref="synopsisEl"
@@ -3249,7 +3249,7 @@ const removeAttachment = async (name: string) => {
 
           <div v-if="showSourcesSection" class="space-y-3" data-testid="game-sources-section">
             <div class="detail-heading-row">
-              <h3 class="modal-label !mb-0">Sources</h3>
+              <h3 class="detail-group-heading">Sources</h3>
               <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
             </div>
             <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
@@ -3370,7 +3370,7 @@ const removeAttachment = async (name: string) => {
           </div>
           <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
           <div v-if="game.f95_url || gameScreenshots.length">
-            <h3 class="modal-label mb-3">Screenshots</h3>
+            <h3 class="detail-group-heading mb-3">Screenshots</h3>
             <div v-if="gameScreenshots.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
               <button
                 v-for="(image, index) in gameScreenshots"
@@ -3406,13 +3406,7 @@ const removeAttachment = async (name: string) => {
 
           <div>
             <div class="instant-save-heading mb-3">
-              <h3
-                class="ui-section-heading text-sm font-bold"
-                style="color: var(--text-secondary)"
-              >
-                <IconStarFilled class="ui-section-icon" />
-                Your ratings
-              </h3>
+              <h3 class="detail-group-heading">Your ratings</h3>
               <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" data-testid="ratings-save-status" />
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -3457,7 +3451,7 @@ const removeAttachment = async (name: string) => {
 
           <div>
             <div class="instant-save-heading mb-3">
-              <h3 class="modal-label !mb-0">Tags ({{ tags.length }})</h3>
+              <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
               <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" data-testid="tags-save-status" />
             </div>
             <div>
@@ -3487,7 +3481,7 @@ const removeAttachment = async (name: string) => {
                   v-model="newTag"
                   aria-label="New tag"
                   type="text"
-                  placeholder="Add a tag..."
+                  placeholder="Add a tag…"
                   @keydown.enter.prevent="addTag"
                   class="modal-input flex-1 !py-1.5 !text-xs"
                 />
@@ -3558,7 +3552,7 @@ const removeAttachment = async (name: string) => {
                           :disabled="savingDefaultLabel"
                           class="modal-btn ui-action-btn"
                         >
-                          {{ savingDefaultLabel ? "Saving..." : "Save name" }}
+                          {{ savingDefaultLabel ? "Saving…" : "Save name" }}
                         </button>
                       </div>
                     </div>
@@ -3577,7 +3571,7 @@ const removeAttachment = async (name: string) => {
                 </div>
 
                 <div v-if="loadingLaunchTargets" class="launch-target-empty">
-                  Loading launch targets...
+                  Loading launch targets…
                 </div>
 
                 <div
@@ -3619,7 +3613,7 @@ const removeAttachment = async (name: string) => {
                         :disabled="savingTargetId === target.id"
                         class="modal-btn ui-action-btn"
                       >
-                        {{ savingTargetId === target.id ? "Saving..." : "Save target" }}
+                        {{ savingTargetId === target.id ? "Saving…" : "Save target" }}
                       </button>
                     </div>
                   </div>
@@ -3665,7 +3659,7 @@ const removeAttachment = async (name: string) => {
                         class="launch-target-action"
                         style="color: var(--danger-text)"
                       >
-                        {{ deletingTargetId === target.id ? "Removing..." : "Remove" }}
+                        {{ deletingTargetId === target.id ? "Removing…" : "Remove" }}
                       </button>
                     </div>
                   </div>
@@ -3706,7 +3700,7 @@ const removeAttachment = async (name: string) => {
                         :disabled="addingLaunchTarget"
                         class="modal-btn ui-action-btn"
                       >
-                        {{ addingLaunchTarget ? "Adding..." : "Add target" }}
+                        {{ addingLaunchTarget ? "Adding…" : "Add target" }}
                       </button>
                     </div>
                   </div>
@@ -3915,7 +3909,7 @@ const removeAttachment = async (name: string) => {
                   <FieldSaveFeedback v-bind="statusOf('proton_version')" />
                 </div>
                 <select id="game-runner" v-model="protonVersion" class="modal-input w-full" @focus="loadAvailableRunners" @change="saveInstantField('proton_version')">
-                  <option value="">{{ loadingRunners ? 'Loading runners...' : '(Use Global Default)' }}</option>
+                  <option value="">{{ loadingRunners ? 'Loading runners…' : 'Use global default' }}</option>
                   <option v-for="runner in runnerOptions" :key="runner.path" :value="runner.path">{{ runner.name }}</option>
                 </select>
                 <FieldSaveFeedback v-if="hasError('proton_version')" v-bind="feedbackOf('proton_version')" class="mt-1" />
@@ -4203,7 +4197,7 @@ const removeAttachment = async (name: string) => {
         </section>
 
         <section v-show="activeTab === 'Journal'" id="game-detail-panel-Journal" role="tabpanel" aria-labelledby="game-detail-tab-Journal" tabindex="0" class="journal-panel space-y-6">
-          <p v-if="loadingJournal && !sessions.length" role="status">Loading play sessions...</p>
+          <p v-if="loadingJournal && !sessions.length" role="status">Loading play sessions…</p>
           <div v-else-if="journalError" role="alert">
             <p>Could not load play sessions: {{ journalError }}</p>
             <button class="modal-btn mt-3 min-h-11" @click="loadJournal">Retry</button>
@@ -4580,10 +4574,11 @@ const removeAttachment = async (name: string) => {
         <section v-show="activeTab === 'Notes'" id="game-detail-panel-Notes" role="tabpanel" aria-labelledby="game-detail-tab-Notes" tabindex="0" class="space-y-6">
           <div>
             <div class="flex items-center justify-between mb-3">
-              <h3 class="modal-label !mb-0">Notes</h3>
+              <h3 class="detail-group-heading">Notes</h3>
               <FieldSaveFeedback v-bind="statusOf('progress')" class="ml-auto mr-3" />
+              <!-- With no notes, the empty state's "Start writing" is the only way in. -->
               <button
-                v-if="!notesEditing"
+                v-if="!notesEditing && notes.trim()"
                 type="button"
                 class="modal-btn"
                 @click="notesEditing = true"
@@ -4591,7 +4586,7 @@ const removeAttachment = async (name: string) => {
                 Edit
               </button>
               <button
-                v-else
+                v-else-if="notesEditing"
                 type="button"
                 class="modal-btn"
                 @click="notesEditing = false"
@@ -4636,7 +4631,7 @@ const removeAttachment = async (name: string) => {
 
           <div class="min-w-0">
             <div class="field-label-row">
-              <h3 class="modal-label !mb-0">Guides</h3>
+              <h3 class="detail-group-heading">Guides</h3>
               <FieldSaveFeedback v-bind="statusOf('note_links')" />
             </div>
             <form class="flex flex-wrap gap-2 mb-2" @submit.prevent="addNoteLink">
@@ -4660,14 +4655,14 @@ const removeAttachment = async (name: string) => {
 
           <div>
             <div class="flex items-center justify-between mb-3">
-              <h3 class="modal-label !mb-0">Attachments</h3>
+              <h3 class="detail-group-heading">Attachments</h3>
               <button
                 type="button"
                 class="modal-btn ui-action-btn"
                 :disabled="attachingFile"
                 @click="attachFile"
               >
-                {{ attachingFile ? "Attaching..." : "Attach file" }}
+                {{ attachingFile ? "Attaching…" : "Attach file" }}
               </button>
             </div>
             <div
@@ -4675,7 +4670,7 @@ const removeAttachment = async (name: string) => {
               class="text-xs"
               style="color: var(--text-muted)"
             >
-              Loading attachments...
+              Loading attachments…
             </div>
             <p
               v-else-if="!attachments.length"
@@ -4706,7 +4701,7 @@ const removeAttachment = async (name: string) => {
                   :disabled="removingAttachment === item.name"
                   @click="removeAttachment(item.name)"
                 >
-                  {{ removingAttachment === item.name ? "Removing..." : "Remove" }}
+                  {{ removingAttachment === item.name ? "Removing…" : "Remove" }}
                 </button>
               </li>
             </ul>

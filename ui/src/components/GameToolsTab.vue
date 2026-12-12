@@ -664,7 +664,7 @@ const useExtractedChecked = computed({
           <span class="truncate">{{ formatToolProgress(progressInput) }}</span>
         </p>
         <button type="button" class="tools-btn" :disabled="cancelling" @click="cancel">
-          {{ cancelling ? "Cancelling..." : "Cancel" }}
+          {{ cancelling ? "Cancelling…" : "Cancel" }}
         </button>
       </div>
       <div
@@ -680,7 +680,7 @@ const useExtractedChecked = computed({
     </div>
     <p v-if="loading && !tools" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Looking at the game files...
+      Looking at the game files…
     </p>
     <p v-else-if="loadError" role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
 

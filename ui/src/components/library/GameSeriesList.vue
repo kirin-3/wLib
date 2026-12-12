@@ -22,16 +22,18 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
 
 <template>
   <div v-if="members.length" class="space-y-3" data-testid="game-series-list">
-    <h3 class="modal-label">In this series</h3>
+    <h3 class="detail-group-heading mb-2">In this series</h3>
     <ol class="series-list" :aria-label="`Games in the series ${game.series}`">
       <li v-for="member in members" :key="member.id">
-        <button
-          type="button"
-          class="series-row ui-hover-surface"
-          :class="{ 'series-row--current': member.id === game.id }"
+        <!-- The open game is a plain row, not a disabled button: Game Detail gives
+             disabled buttons a muted, dashed look that hid the "This game" mark. -->
+        <component
+          :is="member.id === game.id ? 'div' : 'button'"
+          :type="member.id === game.id ? undefined : 'button'"
+          class="series-row"
+          :class="member.id === game.id ? 'series-row--current' : 'ui-hover-surface'"
           :aria-current="member.id === game.id ? 'true' : undefined"
-          :disabled="member.id === game.id"
-          @click="emit('open', member.id)"
+          @click="member.id === game.id || emit('open', member.id)"
         >
           <span class="series-position" :title="member.series_order || undefined">{{ member.series_order || "–" }}</span>
           <span class="series-cover">
@@ -49,7 +51,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
             </span>
           </span>
           <span v-if="member.id === game.id" class="series-current">This game</span>
-        </button>
+        </component>
       </li>
     </ol>
   </div>
@@ -72,10 +74,6 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
   background: var(--bg-raised);
   color: var(--text-primary);
   text-align: left;
-}
-.series-row:disabled {
-  cursor: default;
-  opacity: 1;
 }
 .series-row--current {
   border-color: var(--brand);

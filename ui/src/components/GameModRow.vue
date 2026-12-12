@@ -218,7 +218,9 @@ const onDrop = (event: DragEvent) => {
   background: var(--bg-inset);
   border: 1px solid var(--border);
 }
-.mod-row--on { border-color: var(--brand); }
+/* A quiet accent edge: the switch already says "on", and a full accent border
+   on every row read as a focus ring. */
+.mod-row--on { border-color: color-mix(in srgb, var(--brand) 45%, var(--border)); }
 .mod-row--drag { box-shadow: 0 0 0 2px var(--brand-glow); }
 .mod-grip {
   color: var(--text-muted);

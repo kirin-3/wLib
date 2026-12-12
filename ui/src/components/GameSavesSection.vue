@@ -184,13 +184,13 @@ const restore = async (name: string) => {
 const busyText = computed(() => {
   switch (busy.value) {
     case "backup":
-      return "Backing up saves...";
+      return "Backing up saves…";
     case "import":
-      return "Importing saves...";
+      return "Importing saves…";
     case "restore":
-      return "Restoring backup...";
+      return "Restoring backup…";
     case "choose":
-      return "Saving folder...";
+      return "Saving folder…";
     default:
       return "";
   }
@@ -214,7 +214,7 @@ const busyText = computed(() => {
 
     <p v-if="loading && !saves" class="text-xs flex items-center gap-2" style="color: var(--text-secondary)" role="status">
       <IconLoader2 class="ui-action-icon animate-spin" />
-      Looking for saves...
+      Looking for saves…
     </p>
     <p v-else-if="loadError" role="alert" class="text-xs" style="color: var(--danger-text)">{{ loadError }}</p>
 
@@ -368,7 +368,7 @@ const busyText = computed(() => {
               :title="actions.canRestore ? 'Merge this backup into the saves folder' : actions.message"
               @click="restore(item.name)"
             >
-              {{ restoring === item.name ? "Restoring..." : "Restore" }}
+              {{ restoring === item.name ? "Restoring…" : "Restore" }}
             </button>
           </li>
         </ul>

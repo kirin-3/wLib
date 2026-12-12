@@ -373,7 +373,7 @@ def detect_save_locations(
                 is_www = pattern == os.path.join("www", "save")
                 add(
                     candidate,
-                    "RPGMaker MV/MZ" if is_www else "Game Folder",
+                    "RPGMaker MV/MZ" if is_www else "Game folder",
                     "RPGMaker MV/MZ web save folder"
                     if is_www
                     else f'Found "{pattern}/" folder next to executable',
@@ -385,7 +385,7 @@ def detect_save_locations(
             noun = "file" if len(found) == 1 else "files"
             add(
                 game_dir,
-                "Game Folder",
+                "Game folder",
                 f"Found {len(found)} save {noun} in the game folder",
             )
 
