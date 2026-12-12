@@ -327,8 +327,10 @@ async (page) => {
         const section = [...menu.querySelectorAll('[role="group"]')]
           .find(element => document.getElementById(element.getAttribute("aria-labelledby"))?.textContent.trim() === group);
         const items = [...section.querySelectorAll('[role="menuitemradio"]')];
-        return typeof pick === "string" ? items.find(item => item.textContent.trim() === pick) : pick(items);
+        return typeof pick === "string" ? items.find(item => itemName(item) === pick) : pick(items);
       };
+      // Card size buttons show a short text ("L") and keep the full name in aria-label.
+      const itemName = item => (item.getAttribute("aria-label") ?? item.textContent).trim();
       const unchecked = items => items.find(item => item.getAttribute("aria-checked") !== "true");
       const search = document.querySelector('input[aria-label="Search games"]');
       const setSearch = value => { search.value = value; search.dispatchEvent(new Event("input", { bubbles: true })); };
@@ -338,13 +340,14 @@ async (page) => {
         search_clear: () => bench.measure(() => setSearch(""), () => cards().length > args.narrowed),
         reverse_sort: async () => {
           const first = cards()[0]?.getAttribute("data-game-id");
-          const item = await viewItem("Order", unchecked);
+          // The direction switch is the two order buttons at the top of "Sort by".
+          const item = await viewItem("Sort by", items => unchecked(items.filter(entry => entry.matches(".view-menu-seg-btn--order"))));
           return bench.measure(() => item.click(), () => cards()[0]?.getAttribute("data-game-id") !== first);
         },
         card_size: async () => {
           const columns = getComputedStyle(document.querySelector(".library-cards")).gridTemplateColumns;
           // Switch between Medium and Large, as the slider did between 2 and 3.
-          const item = await viewItem("Card size", items => items.find(entry => entry.textContent.trim() === "Large" && entry.getAttribute("aria-checked") !== "true") ?? items.find(entry => entry.textContent.trim() === "Medium"));
+          const item = await viewItem("Card size", items => items.find(entry => itemName(entry) === "Large" && entry.getAttribute("aria-checked") !== "true") ?? items.find(entry => itemName(entry) === "Medium"));
           return bench.measure(
             () => item.click(),
             () => getComputedStyle(document.querySelector(".library-cards")).gridTemplateColumns !== columns,
