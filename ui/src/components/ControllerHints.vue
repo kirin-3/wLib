@@ -1,13 +1,16 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { nextTick, onMounted, ref } from "vue";
 import { useEventListener } from "../composables/useEventListener";
 import { CONTROLLER_HINTS_EVENT, currentHints, defaultHints, type ControllerHint } from "../utils/controllerActions";
 const hints = ref<ControllerHint[]>(defaultHints);
 const update = () => { hints.value = currentHints(); };
 onMounted(update);
 useEventListener(document, "focusin", update);
-useEventListener(window, "wlib-controller-action", update);
+// An action can change what the hints say (a filter pill turns excluded) only
+// once the page updates, so read them again after it.
+const updateAfterAction = () => { update(); void nextTick(update); };
+useEventListener(window, "wlib-controller-action", updateAfterAction);
 useEventListener(window, CONTROLLER_HINTS_EVENT, update);
 </script>
 <template>

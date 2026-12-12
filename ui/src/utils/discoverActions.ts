@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Which actions the Discover game preview offers, and when a game that
 // Discover added only for a download is removed again.
-import type { DiscoverGameDetails } from "../services/api";
+import type { DiscoverGameDetails, GameRecord } from "../services/api";
+import { hasAvailableUpdate, isArchived, isWishlisted } from "./libraryGames.ts";
+import { compareVersions, normalizeVersion, sameVersion } from "./versionOrder.ts";
 
 /** The words for a game's library state, the same as the Library's install filter. */
 export const DISCOVER_LIBRARY_LABELS: Record<string, string> = {
@@ -15,32 +17,91 @@ const DOWNLOAD_REASONS: Record<string, string> = {
     "Needs LC Plus, LewdCorner's paid membership: this thread is for Plus members only. If you have it, set LC Plus to Yes in Settings.",
 };
 
+/** The library row fields that say which version is installed and which is newer. */
+export type DiscoverLibraryRecord = Pick<GameRecord, "exe_path" | "version" | "latest_version" | "skipped_version" | "play_status">;
+
+/**
+ * An installed game's version state in Discover.
+ * - `update`: a newer version is known (the Library's update check, or a newer
+ *   catalog version). `installed` and `latest` are the two ends of "1.0 → 2.0".
+ * - `current`: the installed version is the newest one known.
+ * - `unknown`: wLib cannot tell (no installed version, versions it cannot order,
+ *   or a newer version the user skipped or the game is archived).
+ */
+export interface DiscoverUpdate {
+  state: "update" | "current" | "unknown";
+  /** The installed version; "" when the library row has none. */
+  installed: string;
+  /** The newer version; "" unless `state` is `update`. */
+  latest: string;
+}
+
+/**
+ * Compare an installed game with the newest version known. The Library's own
+ * update state wins (same rule as the Library: skipped versions and archived
+ * games show no update). The catalog version counts only when it is clearly
+ * newer, so a different spelling of the same version is not an update.
+ */
+export const discoverUpdate = (record: DiscoverLibraryRecord | undefined, catalogVersion: string): DiscoverUpdate => {
+  if (!record || isWishlisted(record)) return { state: "unknown", installed: "", latest: "" };
+  const installed = (record.version ?? "").trim();
+  const libraryLatest = (record.latest_version ?? "").trim();
+  const catalog = catalogVersion.trim();
+  if (hasAvailableUpdate(record) && libraryLatest) return { state: "update", installed, latest: libraryLatest };
+  if (!installed) return { state: "unknown", installed, latest: "" };
+  const skipped = normalizeVersion(record.skipped_version);
+  if (catalog && !isArchived(record) && normalizeVersion(catalog) !== skipped && compareVersions(catalog, installed) === 1)
+    return { state: "update", installed, latest: catalog };
+  // Up to date only when every known newest version is the installed one or older.
+  const known = [libraryLatest, catalog].filter(Boolean);
+  const notNewer = (version: string) => sameVersion(version, installed) || compareVersions(version, installed) === -1;
+  if (known.length && known.every(notNewer)) return { state: "current", installed, latest: "" };
+  return { state: "unknown", installed, latest: "" };
+};
+
 export interface DiscoverActions {
   /** "Add to wishlist": the game is not in the library yet. */
   wishlist: boolean;
   /**
    * Shown for a game with an F95 thread or an allowed LC thread. `label` uses
    * the download window's own title; `note` tells what Download also does;
-   * `reason` says why it is disabled.
+   * `reason` says why it is disabled. `kind` sets the button style: `first`
+   * (a game to get) and `update` (a newer version, the fixed update green) are
+   * filled; `again` (an installed game with no known update) is secondary.
    */
-  download: { shown: boolean; enabled: boolean; label: string; note: string; reason: string };
+  download: { shown: boolean; enabled: boolean; kind: "first" | "update" | "again"; label: string; note: string; reason: string };
+  /** An installed game's version state; null for a game that is not installed. */
+  update: DiscoverUpdate | null;
   /** "Open in library": the game is in the library (installed or wishlist). */
   openInLibrary: boolean;
   /** "Installed", "Wishlist" or "". */
   libraryLabel: string;
 }
 
-export const discoverActions = (game: Pick<DiscoverGameDetails, "library" | "download">): DiscoverActions => {
+/**
+ * `record` is the game's row in the library list (by `library.game_id`); it
+ * gives the installed version and the Library's update state.
+ */
+export const discoverActions = (
+  game: Pick<DiscoverGameDetails, "library" | "download"> & { version?: string },
+  record?: DiscoverLibraryRecord,
+): DiscoverActions => {
   const state = game.library?.state;
   const { available } = game.download;
   const shown = available || !!game.download.reason;
+  const update = state === "installed" ? discoverUpdate(record, game.version ?? "") : null;
+  // An installed game gets "Download update" only when a newer version is
+  // known; else "Download again" (another build, or a fresh copy). Any other
+  // game gets its first build.
+  const kind = !update ? "first" : update.state === "update" ? "update" : "again";
   return {
     wishlist: !game.library,
+    update,
     download: {
       shown,
       enabled: available,
-      // An installed game gets a newer build; any other game gets its first one.
-      label: state === "installed" ? "Download update" : "Download game",
+      kind,
+      label: kind === "first" ? "Download game" : kind === "update" ? "Download update" : "Download again",
       // A new game is added on Download and removed again when no download starts.
       note: available && !game.library ? "Adds the game to your library once the download starts." : "",
       reason: available ? "" : (DOWNLOAD_REASONS[game.download.reason] ?? game.download.reason),

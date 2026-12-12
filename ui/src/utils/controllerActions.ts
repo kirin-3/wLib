@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { onBeforeUnmount, type Ref } from "vue";
 import type { ControllerAction, Direction } from "./controllerInput.ts";
+import { excludeFocusedPill, pillExcludeLabel } from "./filterPillController.ts";
 import { modalStack } from "./modalKeyboard.ts";
 import { moveFocus, scopeRoot } from "./spatialFocus.ts";
 
@@ -22,7 +23,17 @@ export function useControllerActions(scope: Readonly<Ref<HTMLElement | null>>, h
 export const handleScopedBack = (entry: ControllerScope | undefined): boolean => entry?.handlers.back?.() === true;
 export const defaultHints: ControllerHint[] = [{ button: "A", label: "Select" }, { button: "B", label: "Back" }];
 export function resolveHints(entry: ControllerScope | undefined): ControllerHint[] { const hints = entry?.handlers.hints; return typeof hints === "function" ? hints() : hints ?? defaultHints; }
-export function currentHints(): ControllerHint[] { return resolveHints(chooseScope(scopes, document.activeElement, scopeRoot())); }
+// X on a focused excludable filter pill excludes it on every page, so its hint
+// takes the X place of the page's own hints, or comes after them.
+export function withPillHint(hints: readonly ControllerHint[], label: string | null): ControllerHint[] {
+  if (!label) return [...hints];
+  const hint = { button: "X", label };
+  return hints.some(item => item.button === "X") ? hints.map(item => (item.button === "X" ? hint : item)) : [...hints, hint];
+}
+export function currentHints(): ControllerHint[] {
+  const active = document.activeElement;
+  return withPillHint(resolveHints(chooseScope(scopes, active, scopeRoot())), pillExcludeLabel(active));
+}
 // Hint lists that depend on layout (for example "RS Scroll" only while a body
 // can scroll) dispatch this so the hints bar reads them again.
 export const CONTROLLER_HINTS_EVENT = "wlib-controller-hints";
@@ -47,6 +58,7 @@ export function controllerFocusText(element: HTMLInputElement | HTMLTextAreaElem
 export function dispatchController(action: ControllerAction, back: () => void): void {
   const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
   const root = scopeRoot();
+  if (action.type === "play" && excludeFocusedPill(active)) return;
   const handler = action.type !== "move" && action.type !== "scroll" && action.type !== "activate" && action.type !== "back" ? chooseScope(scopes, active, root)?.handlers[action.type] : undefined;
   if (handler) { handler(); return; }
   if (action.type === "move") {

@@ -1,18 +1,21 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 // One Discover card: the cover (loaded only near the screen), title, developer,
-// engine and version, the game's status, one source cluster ("F95Zone +3"; the
+// engine and version, the game's status and age ("3d ago": the last update, or
+// the release under "Latest release"), one source cluster ("F95Zone +3"; the
 // preview lists every site) and the library marker. Emits the card on
 // activation, and on a menu request, so the parent can bind one handler for
 // every card.
 import { computed, onUnmounted, ref, watch, type ComponentPublicInstance } from "vue";
-import { IconBookmarkFilled, IconStarFilled } from "@tabler/icons-vue";
+import { IconBookmarkFilled, IconCalendar, IconRefresh, IconStarFilled } from "@tabler/icons-vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
-import type { DiscoverCard } from "../../services/api";
+import type { DiscoverCard, DiscoverSort } from "../../services/api";
 import { discoverCoverUrl, discoverSiteNames, discoverSourceSummary, discoverStatusLabel } from "../../utils/discoverView";
 import { DISCOVER_LIBRARY_LABELS } from "../../utils/discoverActions";
+import { discoverCardDate } from "../../utils/discoverFacts";
 
-const props = defineProps<{ card: DiscoverCard; primary: boolean }>();
+// `sort` is the order the cards are in: it picks the date the card shows.
+const props = defineProps<{ card: DiscoverCard; primary: boolean; sort: DiscoverSort }>();
 const emit = defineEmits<{
   activate: [card: DiscoverCard, element: HTMLElement];
   menu: [card: DiscoverCard, event: MouseEvent | KeyboardEvent];
@@ -52,6 +55,7 @@ const siteList = computed(() => {
 });
 const sources = computed(() => discoverSourceSummary(props.card.sites));
 const status = computed(() => discoverStatusLabel(props.card.status));
+const date = computed(() => discoverCardDate(props.card, props.sort));
 // The Library's words: "Installed" or "Wishlist" (both are library games).
 const marker = computed(() => {
   const state = props.card.library?.state;
@@ -73,6 +77,7 @@ const label = computed(() =>
     props.card.title,
     props.card.developer && `by ${props.card.developer}`,
     status.value,
+    date.value?.spoken,
     props.card.engine,
     markerSpoken.value,
     rating.value.text,
@@ -140,8 +145,13 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
       </div>
       <div class="discover-card-foot mt-auto pt-1.5" aria-hidden="true">
         <span v-if="status" class="discover-status" :data-status="card.status">{{ status }}</span>
+        <span v-if="date" class="discover-age" :title="date.full">
+          <IconCalendar v-if="date.kind === 'released'" class="discover-age-icon" aria-hidden="true" />
+          <IconRefresh v-else class="discover-age-icon" aria-hidden="true" />
+          {{ date.value }}<span class="discover-age-suffix">{{ date.suffix }}</span>
+        </span>
         <span v-if="sources.lead" class="discover-sources" :title="`On ${siteList}`">
-          {{ sources.lead }}<span v-if="sources.more" class="discover-sources-more">+{{ sources.more }}</span>
+          <span class="discover-sources-lead">{{ sources.lead }}</span><span v-if="sources.more" class="discover-sources-more">+{{ sources.more }}</span>
         </span>
       </div>
     </div>
@@ -149,7 +159,9 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
 </template>
 
 <style scoped>
+/* A size container: a narrow card shortens its age ("2mo ago" to "2mo"). */
 .discover-card {
+  container-type: inline-size;
   background: var(--bg-surface);
   border: 1px solid var(--border);
   box-shadow: var(--shadow-card);
@@ -262,6 +274,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   font-weight: 700;
   line-height: 1.2;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .discover-status[data-status="completed"] {
   color: var(--success-text);
@@ -272,8 +285,39 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
 .discover-status[data-status="abandoned"] {
   color: var(--danger-text);
 }
+/* The age: an icon names which date it is (update or release); the title has
+   the full date. It never shrinks; the site name gives way first. */
+.discover-age {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.2rem;
+  flex-shrink: 0;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+/* A flex item drops a leading space; "pre" keeps the one before "ago". */
+.discover-age-suffix {
+  white-space: pre;
+}
+/* Narrow cards (17.5rem and less): "2mo ago" becomes "2mo", so the
+   status, the age and the site name keep one line. The icon still names
+   which date it is. */
+@container (max-width: 17.5rem) {
+  .discover-age-suffix {
+    display: none;
+  }
+}
+.discover-age-icon {
+  width: 0.75rem;
+  height: 0.75rem;
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
 .discover-sources {
   margin-left: auto;
+  min-width: 0;
   display: inline-flex;
   align-items: baseline;
   gap: 0.2rem;
@@ -281,6 +325,11 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
+}
+.discover-sources-lead {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .discover-sources-more {
   color: var(--text-muted);

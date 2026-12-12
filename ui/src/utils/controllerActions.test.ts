@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import test from "node:test";
-import { chooseScope, dispatchController, defaultHints, resolveHints, handleScopedBack, scrollContainer } from "./controllerActions.ts";
+import { chooseScope, dispatchController, defaultHints, resolveHints, handleScopedBack, scrollContainer, withPillHint } from "./controllerActions.ts";
 import { modalStack } from "./modalKeyboard.ts";
 class ElementStub {
   parent: ElementStub | null = null;
@@ -66,4 +66,21 @@ test("scroll falls back to the scope's marked scroll area, not the page behind i
   assert.equal(pick(footerButton, null), page);
   body.scrollHeight = 400;
   assert.equal(pick(footerButton, root), page);
+});
+
+test("a focused filter pill puts its X hint in place of the page's X hint", () => {
+  const page = [{ button: "A", label: "Open" }, { button: "X", label: "Play" }, { button: "Y", label: "Search" }];
+  assert.deepEqual(withPillHint(page, "Exclude"), [{ button: "A", label: "Open" }, { button: "X", label: "Exclude" }, { button: "Y", label: "Search" }]);
+  assert.deepEqual(withPillHint(defaultHints, "Stop excluding"), [...defaultHints, { button: "X", label: "Stop excluding" }]);
+  assert.deepEqual(withPillHint(page, null), page);
+  assert.notEqual(withPillHint(page, null), page);
+});
+test("X on a focused excludable pill presses its exclude button", () => {
+  const clicks: string[] = [];
+  const pill = { getAttribute: () => "none", querySelector: () => ({ click: () => { clicks.push("exclude"); } }) };
+  const main = { closest: (selector: string) => (selector === "[data-filter-excludable]" ? pill : null), contains: () => false };
+  const scopeEl = { contains: (other: unknown) => other === main, matches: () => false };
+  Object.assign(globalThis, { HTMLElement: Object, document: { body: {}, activeElement: main, querySelectorAll: () => [], querySelector: () => scopeEl }, window: { dispatchEvent: () => true } });
+  dispatchController({ type: "play" }, () => {});
+  assert.deepEqual(clicks, ["exclude"]);
 });

@@ -30,8 +30,20 @@ import { f95ThreadUrl, lcThreadUrl } from "../utils/threadLinks";
 import { libraryOpenQuery } from "../utils/storeLinks";
 import { notifyError } from "../utils/toast";
 import { useFiltersPane } from "../composables/useFiltersPane";
-import { api, type DiscoverCard, type DiscoverFiltersResponse, type DiscoverStatus, type DiscoverStatusResponse } from "../services/api";
-import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
+import { useEventListener } from "../composables/useEventListener";
+import { modalStack } from "../utils/modalKeyboard";
+import { isSearchShortcut } from "../utils/searchShortcut";
+import {
+  api,
+  type DiscoverCard,
+  type DiscoverFiltersResponse,
+  type DiscoverSort,
+  type DiscoverStatus,
+  type DiscoverStatusResponse,
+} from "../services/api";
+import { controllerFocusText, refreshControllerHints, useControllerActions } from "../utils/controllerActions";
+import { focusCandidates } from "../utils/spatialFocus";
+import { tvModeActive } from "../utils/tvMode";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import {
@@ -61,6 +73,7 @@ import {
   discoverResultsView,
   discoverSectionCounts,
   discoverSession,
+  discoverShowGamesLabel,
   discoverTagList,
   excludeSite,
   excludeTag,
@@ -90,6 +103,9 @@ watch(search, (text) => { discoverSession.search = text; });
 const status = ref<DiscoverStatusResponse | null>(null);
 const filterOptions = ref<DiscoverFiltersResponse | null>(null);
 const games = shallowRef<DiscoverCard[]>([]);
+// The sort the shown cards are in. It changes with the cards, not with the
+// select, so the old cards keep their dates while a new sort loads.
+const cardsSort = ref<DiscoverSort>(view.value.sort);
 const total = ref(0);
 const nextOffset = ref<number | null>(null);
 const loading = ref(false);
@@ -118,8 +134,9 @@ const subtitle = computed(() => {
 });
 // The full search hint needs about 23rem; a phone-width window gets the short one.
 const windowWidth = useWindowCssWidth();
+// TV mode puts the search and the controls on one row, so the search gets the short hint.
 const searchPlaceholder = computed(() =>
-  windowWidth.value < 480 ? "Search title or developer…" : "Search by title, original title or developer…",
+  windowWidth.value < 480 || tvModeActive.value ? "Search title or developer…" : "Search by title, original title or developer…",
 );
 const filtersButtonLabel = computed(() => (filterCount.value > 0 ? `Filters, ${filterCount.value} active` : "Filters"));
 const query = computed(() => discoverQuery(view.value, search.value));
@@ -177,6 +194,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   loadingFirstPage.value = offset === 0;
   if (!keepError) loadError.value = "";
   const key = queryKey.value;
+  const sort = view.value.sort;
   const result = await api.searchDiscover(discoverQuery(view.value, search.value, offset));
   if (ticket !== request) return false;
   loading.value = false;
@@ -194,6 +212,7 @@ async function loadPage(offset: number, keepError = false): Promise<boolean> {
   loadError.value = "";
   const page = result.games ?? [];
   games.value = offset === 0 ? page : [...games.value.slice(0, offset), ...page];
+  cardsSort.value = sort;
   total.value = result.total ?? games.value.length;
   nextOffset.value = result.next_offset ?? null;
   Object.assign(discoverSession, { queryKey: key, games: games.value, total: total.value, nextOffset: nextOffset.value });
@@ -250,6 +269,7 @@ async function refreshLoaded(): Promise<void> {
   if (!ready.value || loading.value) return;
   const count = Math.max(games.value.length, 1);
   const ticket = ++request;
+  const sort = view.value.sort;
   const fresh: DiscoverCard[] = [];
   let totalCount = total.value;
   let next: number | null = null;
@@ -262,6 +282,7 @@ async function refreshLoaded(): Promise<void> {
     if (next === null) break;
   }
   games.value = fresh;
+  cardsSort.value = sort;
   total.value = totalCount;
   nextOffset.value = next;
   Object.assign(discoverSession, { queryKey: queryKey.value, games: fresh, total: totalCount, nextOffset: next });
@@ -424,14 +445,82 @@ const gridStyle = computed(() => ({
   paddingBottom: `calc(${results.value.moreError ? "1rem" : "3rem"} + ${shownWindow.value.padBottom}px)`,
 }));
 
+// --- Keyboard ------------------------------------------------------------------
+// Ctrl+F, or "/" outside a text field, focuses the search, as in the Library.
+// Not while a dialog, the open filter drawer or a card menu has focus.
+useEventListener(window, "keydown", (event) => {
+  if (modalStack.length || cardMenu.value || event.defaultPrevented || !isSearchShortcut(event)) return;
+  if (!searchInput.value) return;
+  event.preventDefault();
+  searchInput.value.focus();
+  searchInput.value.select();
+});
+
+/** Focus the first card in view. False when no card shows. */
+function focusFirstCard(): boolean {
+  const container = windowContainer.value;
+  const card =
+    container?.querySelector<HTMLElement>("[data-discover-key][data-controller-primary]") ??
+    container?.querySelector<HTMLElement>("[data-discover-key]");
+  card?.focus();
+  return !!card;
+}
+// The skip buttons come before the open filter pane, so Tab does not have to
+// pass every filter to reach the search or the cards.
+const skipLinksShown = computed(() => ready.value && !filtersAsDrawer.value && filtersShown.value);
+const skipToSearch = () => searchInput.value?.focus();
+const skipToGames = () => { if (!focusFirstCard()) searchInput.value?.focus(); };
+
+// The drawer footer: its main button closes the drawer and goes to the cards.
+const countKnown = computed(() => results.value.body !== "error" && !results.value.searching && !results.value.refreshing);
+const showGamesLabel = computed(() => discoverShowGamesLabel(total.value, countKnown.value));
+async function showGames(): Promise<void> {
+  closeFiltersDrawer();
+  // Closing gives focus back to the Filters button; with cards on screen,
+  // the first card in view takes it instead.
+  await nextTick();
+  focusFirstCard();
+}
+
 // --- Controller ----------------------------------------------------------------
 const scope = useTemplateRef<HTMLElement>("scope");
 const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
+/**
+ * Controller X shows or hides the filters. The drawer takes focus itself and
+ * gives it back on close. The pane beside the cards gets focus when it opens,
+ * and gives it to the Filters button when it hides with focus inside.
+ * (X on a focused filter pill excludes it instead: utils/controllerActions.ts.)
+ */
+async function toggleFiltersFromController(): Promise<void> {
+  if (filtersAsDrawer.value) { toggleFilters(); return; }
+  const pane = filtersPane.value;
+  const opening = !filtersShown.value;
+  if (!opening && pane?.contains(document.activeElement)) filtersButton.value?.focus();
+  toggleFilters();
+  await nextTick();
+  if (opening && pane) focusCandidates(pane)[0]?.focus();
+  refreshControllerHints();
+}
 useControllerActions(scope, {
   search: () => { if (searchInput.value) { controllerFocusText(searchInput.value); searchInput.value.select(); } },
+  play: () => { void toggleFiltersFromController(); },
   // Menu opens the focused card's actions menu, as in the Library.
   menu: () => (document.activeElement as HTMLElement | null)?.dispatchEvent(new KeyboardEvent("keydown", { key: "ContextMenu", bubbles: true, cancelable: true })),
-  hints: () => [{ button: "A", label: "Preview" }, { button: "Menu", label: "Actions" }, { button: "B", label: "Back" }, { button: "Y", label: "Search" }, { button: "LT/RT", label: "Page" }],
+  hints: () => [
+    { button: "A", label: (document.activeElement as HTMLElement | null)?.closest("[data-discover-key]") ? "Preview" : "Select" },
+    { button: "X", label: filtersShown.value ? "Hide filters" : "Filters" },
+    { button: "Menu", label: "Actions" },
+    { button: "B", label: "Back" },
+    { button: "Y", label: "Search" },
+    { button: "LT/RT", label: "Page" },
+  ],
+});
+// The open drawer is a dialog, so the page's scope does not reach into it.
+// There X goes back to the cards, as the drawer's "Show N games" button does.
+const filtersDrawerScope = computed(() => (filtersAsDrawer.value && filtersDrawerOpen.value ? filtersPane.value : null));
+useControllerActions(filtersDrawerScope, {
+  play: () => { void showGames(); },
+  hints: () => [{ button: "A", label: "Select" }, { button: "X", label: "Show games" }, { button: "B", label: "Close filters" }],
 });
 
 const onLibraryChanged = () => { void refreshLoaded(); };
@@ -508,7 +597,13 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 </script>
 
 <template>
-  <div ref="scope" class="h-full flex overflow-hidden">
+  <div ref="scope" class="h-full flex overflow-hidden relative">
+    <!-- Keyboard: skip past the open filter pane. Hidden until Tab focuses
+         them; controller moves skip them (data-controller-skip). -->
+    <div v-if="skipLinksShown" class="discover-skip-links">
+      <button type="button" class="discover-skip" data-controller-skip @click="skipToSearch">Skip to search</button>
+      <button v-if="results.body === 'cards' && games.length" type="button" class="discover-skip" data-controller-skip @click="skipToGames">Skip to games</button>
+    </div>
     <!-- Filters: a pane beside the cards in wide windows, a drawer over them in narrow ones. -->
     <div v-if="ready && filtersAsDrawer && filtersDrawerOpen" class="filters-backdrop" aria-hidden="true" @click="closeFiltersDrawer"></div>
     <aside
@@ -517,7 +612,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
       :inert="!filtersShown"
       :aria-hidden="!filtersShown"
       :role="filtersAsDrawer ? 'dialog' : undefined"
-      :aria-modal="filtersAsDrawer ? 'true' : undefined"
+      :aria-modal="filtersAsDrawer && filtersShown ? 'true' : undefined"
       :aria-labelledby="filtersAsDrawer ? 'discover-filters-title' : undefined"
       :aria-label="filtersAsDrawer ? undefined : 'Discover filters'"
       :tabindex="filtersAsDrawer ? -1 : undefined"
@@ -527,7 +622,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
           : ['discover-filters shrink-0 h-full collapse-width-transition', view.filtersOpen ? 'w-64' : 'w-0 discover-filters-collapsed']
       "
     >
-      <div class="h-full overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
+      <div class="discover-filters-scroll h-full flex flex-col overflow-y-auto overflow-x-hidden" :class="filtersAsDrawer ? 'w-full' : 'w-64'">
         <div v-if="filtersAsDrawer" class="filters-drawer-head">
           <h2 id="discover-filters-title" class="filters-drawer-title">Filters</h2>
           <button type="button" class="ui-icon-btn filters-drawer-close" aria-label="Close filters" title="Close filters" @click="closeFiltersDrawer">
@@ -537,8 +632,10 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
         <div class="discover-filters-body">
           <div class="discover-pane-head">
             <span class="discover-pane-count">{{ filtersOnLabel(filterCount) }}</span>
-            <!-- aria-disabled, not disabled: the button keeps focus after a clear. -->
+            <!-- aria-disabled, not disabled: the button keeps focus after a clear.
+                 The drawer has its Clear all in the footer. -->
             <button
+              v-if="!filtersAsDrawer"
               type="button"
               class="filter-clear ui-action-btn"
               :aria-disabled="filterCount === 0"
@@ -753,10 +850,30 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             </div>
           </section>
         </div>
+        <!-- The drawer covers the count, so its footer shows it on the main button. -->
+        <div v-if="filtersAsDrawer" class="filters-drawer-foot">
+          <button
+            type="button"
+            class="ui-card-btn filters-drawer-foot-btn"
+            :aria-disabled="filterCount === 0"
+            @click="clearFilters(false)"
+          >Clear all</button>
+          <button
+            type="button"
+            class="ui-card-btn ui-card-btn--primary filters-drawer-foot-btn filters-drawer-show"
+            @click="showGames"
+          >{{ showGamesLabel }}</button>
+        </div>
       </div>
     </aside>
 
-    <div ref="scroller" class="flex-1 min-w-0 p-5 overflow-y-auto flex flex-col relative" @scroll.passive="onScroll" @focusin="trackFocus">
+    <div
+      ref="scroller"
+      class="discover-scroller flex-1 min-w-0 p-5 overflow-y-auto flex flex-col relative"
+      :class="{ 'is-tv-mode': tvModeActive }"
+      @scroll.passive="onScroll"
+      @focusin="trackFocus"
+    >
       <header class="discover-header mb-4 shrink-0">
         <div class="discover-header-row">
           <h2 class="ui-page-heading text-3xl font-bold tracking-tight shrink-0" style="color: var(--text-primary)">
@@ -923,6 +1040,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             :key="card.key"
             :card="card"
             :primary="shownWindow.start + index === shownWindow.primary"
+            :sort="cardsSort"
             @activate="openPreview"
             @menu="openCardMenu"
           />
@@ -1029,6 +1147,68 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   color: var(--text-primary);
   font-size: 1rem;
   font-weight: 700;
+}
+/* Controller and TV mode: the drawer ends above the fixed controller hints
+   bar (2.5rem, the same room the app shell keeps for it), so the footer shows. */
+:global(html[data-input="controller"] .discover-filters.filters-drawer),
+:global(html.tv-mode .discover-filters.filters-drawer) {
+  height: calc(var(--app-vh) - 2.5rem);
+}
+/* The drawer footer stays at the bottom edge while the filters scroll. The
+   scroll padding keeps a focused filter clear of the sticky head and footer. */
+.filters-drawer .discover-filters-scroll {
+  scroll-padding-block: 4.5rem 5.5rem;
+}
+.filters-drawer .discover-filters-body {
+  flex: 1 0 auto;
+}
+.filters-drawer-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: flex;
+  gap: 0.5rem;
+  padding: 0.75rem 1rem;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+}
+.filters-drawer-foot-btn {
+  min-height: 2.5rem;
+  font-size: 0.875rem;
+}
+.filters-drawer-show {
+  flex: 1 1 auto;
+  font-variant-numeric: tabular-nums;
+}
+@media (pointer: coarse) {
+  .filters-drawer-foot-btn {
+    min-height: 2.75rem;
+  }
+}
+/* Skip buttons: out of sight until Tab reaches them, then over the pane's
+   top corner. data-controller-skip keeps controller moves off them. */
+.discover-skip {
+  position: absolute;
+  top: 0.75rem;
+  left: 0.75rem;
+  z-index: 30;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--border-hover);
+  border-radius: 0.5rem;
+  background: var(--bg-raised);
+  box-shadow: var(--shadow-card);
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.discover-skip:not(:focus) {
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
 }
 .filters-drawer-close {
   display: grid;
@@ -1216,6 +1396,8 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   align-items: center;
   gap: 0.375rem;
   max-width: 100%;
+  /* A 36px target (44px on touch screens), as in the Library. */
+  min-height: 2.25rem;
   padding: 0.25rem 0.75rem;
   border: 1px solid var(--border);
   border-radius: 9999px;
@@ -1242,21 +1424,34 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   overflow-wrap: anywhere;
   text-align: start;
 }
+/* The same fill, edge and focus ring as .settings-input: a raised fill, an
+   edge of 3:1 or more, and a 1px accent ring (no glow) on focus. Controller
+   and TV mode add their bigger ring from style.css. */
 .discover-input {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+  /* The height of the toolbar buttons beside it, so the row lines up. */
+  min-height: 2.375rem;
+  background: var(--bg-raised);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
-  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+  transition: border-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease;
 }
-/* The global placeholder is half the text color (3.3:1 on white); the muted
-   token keeps 4.5:1 or more on the input in both themes. */
+/* The global placeholder is half the text color (3.3:1 on white); the
+   placeholder token keeps 4.5:1 or more on the raised fill in both themes. */
 .discover-input::placeholder {
-  color: var(--text-muted);
+  color: var(--text-placeholder);
   opacity: 1;
 }
 .discover-input:focus {
+  outline: none;
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 1px var(--brand);
+}
+/* Touch screens: after the base rules, so the bigger targets win. */
+@media (pointer: coarse) {
+  .filter-chip,
+  .discover-input {
+    min-height: 2.75rem;
+  }
 }
 .discover-header {
   container-type: inline-size;
@@ -1323,6 +1518,36 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 .discover-filter-count {
   background: var(--brand);
   color: var(--on-brand);
+}
+/* TV mode: a compact header, as in the Library, so more of the first card row
+   shows on a TV or Steam Deck screen. The subtitle hides (its screen reader
+   copy stays) and the search shares one row with the controls when they fit. */
+.discover-scroller.is-tv-mode {
+  padding: 0.75rem 1rem;
+}
+.is-tv-mode .discover-header {
+  margin-bottom: 0.5rem;
+}
+.is-tv-mode .discover-header .ui-page-heading {
+  font-size: 1.375rem;
+  line-height: 1.75rem;
+}
+.is-tv-mode .discover-header .ui-page-heading-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+}
+.is-tv-mode .discover-subtitle {
+  display: none;
+}
+.is-tv-mode .discover-toolbar {
+  margin-bottom: 0.625rem;
+}
+.is-tv-mode .discover-toolbar-search {
+  flex: 1 1 12rem;
+  min-width: min(100%, 12rem);
+}
+.is-tv-mode .discover-count-row {
+  margin-bottom: 0.5rem;
 }
 .discover-count-row {
   display: flex;

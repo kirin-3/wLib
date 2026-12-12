@@ -751,7 +751,7 @@ const onAccentColorInput = (event: Event, save: boolean): void => {
 };
 
 const shortcuts = [
-  { keys: ["/", "Ctrl+F"], action: "Search the library or settings" },
+  { keys: ["/", "Ctrl+F"], action: "Search the library, Discover or settings" },
   { keys: ["Ctrl+N"], action: "Add a game" },
   { keys: ["Enter"], action: "Open the focused game" },
   { keys: ["Shift+F10"], action: "Game actions menu" },

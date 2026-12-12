@@ -34,3 +34,11 @@ test("visible toast controls are directional focus candidates", () => {
   Object.assign(globalThis, { getComputedStyle: () => ({ visibility: "visible" }) });
   assert.deepEqual(focusCandidates(root as unknown as HTMLElement), [button]);
 });
+
+test("keyboard-only skip controls are no directional focus candidates", () => {
+  const button = { getClientRects: () => [1], matches: () => false, closest: () => null };
+  const skip = { getClientRects: () => [1], matches: (selector: string) => selector.includes("[data-controller-skip]"), closest: () => null };
+  const root = { querySelectorAll: () => [skip, button] };
+  Object.assign(globalThis, { getComputedStyle: () => ({ visibility: "visible" }) });
+  assert.deepEqual(focusCandidates(root as unknown as HTMLElement), [button]);
+});

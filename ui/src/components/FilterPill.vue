@@ -3,10 +3,12 @@
 // One filter pill. A click emits `activate`; the parent decides what it does
 // (the Library and Discover toggle include).
 // With `excludable`, a "−" button shows on hover and keyboard focus, and
-// Alt+click or the minus key on the pill emit `exclude` too.
+// Alt+click or the minus key on the pill emit `exclude` too. Controller X
+// presses that button (utils/filterPillController.ts reads the data-filter-*
+// marks).
 // Other listeners and attributes, such as `data-tag` and the tag pill's
 // contextmenu and Shift+F10 handlers, go to the main button, not the wrapper.
-import { computed, useAttrs } from "vue";
+import { computed, nextTick, useAttrs, useTemplateRef } from "vue";
 import { IconBan, IconCheck, IconLock, IconMinus } from "@tabler/icons-vue";
 import type { FilterValueState } from "../utils/libraryGames";
 
@@ -32,21 +34,37 @@ const mainTitle = computed(() =>
       : undefined,
 );
 
+const pill = useTemplateRef<HTMLElement>("pill");
+// A chosen value can move its pill (chosen tags go first), and moving a
+// focused element drops its focus. The pill then takes focus back, so
+// keyboard and controller users stay where they were.
+// Call it after the emit, so nextTick waits for the update the emit started.
+function keepFocus(previous: Element | null): void {
+  if (!(previous instanceof HTMLElement) || !pill.value?.contains(previous)) return;
+  void nextTick(() => {
+    const now = document.activeElement;
+    if (previous.isConnected && (now === null || now === document.body)) previous.focus();
+  });
+}
+function emitActivate(): void { const previous = document.activeElement; emit("activate"); keepFocus(previous); }
+function emitExclude(): void { const previous = document.activeElement; emit("exclude"); keepFocus(previous); }
+
 function onClick(event: MouseEvent): void {
   if (props.locked) return;
-  if (props.excludable && event.altKey) emit("exclude");
-  else emit("activate");
+  if (props.excludable && event.altKey) emitExclude();
+  else emitActivate();
 }
 
 function onKeydown(event: KeyboardEvent): void {
   if (props.locked || !props.excludable || event.key !== "-" || event.ctrlKey || event.metaKey) return;
   event.preventDefault();
-  emit("exclude");
+  emitExclude();
 }
 </script>
 
 <template>
   <span
+    ref="pill"
     class="filter-pill"
     :class="[
       `filter-pill--${props.state}`,
@@ -58,6 +76,7 @@ function onKeydown(event: KeyboardEvent): void {
     :data-tag-color="props.color || undefined"
     :data-filter-state="props.state"
     :data-filter-locked="props.locked ? 'true' : undefined"
+    :data-filter-excludable="props.excludable && !props.locked ? 'true' : undefined"
   >
     <button
       type="button"
@@ -85,10 +104,11 @@ function onKeydown(event: KeyboardEvent): void {
       v-if="props.excludable && !props.locked"
       type="button"
       class="filter-pill-exclude"
+      data-filter-exclude
       :aria-label="`Exclude ${props.label}`"
       :aria-pressed="props.state === 'exclude'"
       :title="props.state === 'exclude' ? `Stop excluding ${props.label}` : `Exclude ${props.label} (Alt+click the pill, or press −)`"
-      @click="emit('exclude')"
+      @click="emitExclude"
     >
       <IconMinus class="w-3 h-3" aria-hidden="true" stroke-width="2.5" />
     </button>

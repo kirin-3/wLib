@@ -382,6 +382,13 @@ export const discoverQueryKey = (query: DiscoverQuery): string => JSON.stringify
 export const discoverCountLabel = (total: number): string =>
   `${total.toLocaleString("en-US")} ${total === 1 ? "game" : "games"}`;
 
+/**
+ * The filter drawer's main button: "Show 1 game", "Show 12,345 games". While
+ * the count is not known (a search runs or failed) it is "Show games".
+ */
+export const discoverShowGamesLabel = (total: number, known: boolean): string =>
+  known ? `Show ${discoverCountLabel(total)}` : "Show games";
+
 export interface DiscoverResultsInput {
   /** A page request is running. */
   loading: boolean;

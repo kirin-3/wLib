@@ -197,6 +197,7 @@ import { useGameMoves } from "../composables/useGameMoves";
 import type { UninstallOptions } from "../services/api";
 import { useLibrarySelection } from "../composables/useLibrarySelection";
 import { modalStack, useModalKeyboard } from "../utils/modalKeyboard";
+import { isSearchShortcut } from "../utils/searchShortcut";
 import { sandboxLaunchError } from "../utils/sandbox";
 import { localeEmulatorLaunchError } from "../utils/localeEmulator";
 import { launchCommandLaunchError } from "../utils/launchCommands";
@@ -3445,17 +3446,7 @@ const handleLibraryKeyboard = (event: KeyboardEvent) => {
   if (event.key === "Escape" && (selectedIds.value.size || selecting.value)) {
     clearSelection(); event.preventDefault(); return;
   }
-  const typing =
-    event.target instanceof Element &&
-    event.target.closest("input, textarea, select, [contenteditable='true']");
-  if (
-    ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "f") ||
-    (event.key === "/" &&
-      !typing &&
-      !event.ctrlKey &&
-      !event.metaKey &&
-      !event.altKey)
-  ) {
+  if (isSearchShortcut(event)) {
     if (!searchInput.value) return;
     event.preventDefault();
     searchInput.value.focus();

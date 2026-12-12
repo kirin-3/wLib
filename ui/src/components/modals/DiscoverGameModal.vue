@@ -42,6 +42,7 @@ import {
   discoverRatingNote,
 } from "../../utils/discoverActions";
 import { DISCOVER_SITES, discoverCoverUrl } from "../../utils/discoverView";
+import { discoverFactLine } from "../../utils/discoverFacts";
 
 const props = defineProps<{ gameKey: string | null }>();
 const emit = defineEmits<{ close: []; changed: [] }>();
@@ -105,7 +106,31 @@ watch(() => props.gameKey, (key) => {
   if (key) void load(key);
 }, { immediate: true });
 
-const actions = computed(() => (game.value ? discoverActions(game.value) : null));
+// The game's library row: its installed version and the Library's update state.
+const libraryRecord = computed<GameRecord | undefined>(() => {
+  const id = game.value?.library?.game_id;
+  return id === undefined ? undefined : gamesStore.games.value.find((item) => item.id === id);
+});
+const actions = computed(() => (game.value ? discoverActions(game.value, libraryRecord.value) : null));
+// The installed version line: "1.0 → 2.0" for an update, "Up to date 2.0", or
+// "Installed 1.0" when wLib cannot tell.
+const versionLine = computed(() => {
+  const update = actions.value?.update;
+  return update && (update.state === "update" || update.installed) ? update : null;
+});
+// Status, version, last update and engine under the title. The version is
+// left out when the version line under the actions already has the newest one.
+const factLine = computed(() =>
+  game.value ? discoverFactLine(game.value, versionLine.value?.state === "update" || versionLine.value?.state === "current") : [],
+);
+// Download reads the version line and the note under it.
+const downloadDescribedBy = computed(() => {
+  const ids = [
+    versionLine.value ? "discover-version" : "",
+    actions.value?.download.reason || actions.value?.download.note ? "discover-download-note" : "",
+  ].filter(Boolean);
+  return ids.length ? ids.join(" ") : undefined;
+});
 const cover = computed(() => (game.value && !coverFailed.value ? discoverCoverUrl(game.value.cover_url) : ""));
 const shownShots = computed(() => screenshots.value.filter((image) => !failedShots.value.has(image.full)));
 // The wide image at the top: the cover, else the first screenshot. A cover
@@ -344,6 +369,18 @@ const retryLoad = () => {
             <div class="discover-heading">
               <h2 id="discover-game-title" class="discover-title" :title="game.title">{{ game.title }}</h2>
               <p v-if="originalTitle" class="discover-subtitle" :title="originalTitle">{{ originalTitle }}</p>
+              <!-- What decides "is it alive, what is it" at a glance; the
+                   Details section below keeps every fact. -->
+              <p v-if="factLine.length" class="discover-factline" data-testid="discover-factline">
+                <span class="discover-factline-list">
+                  <span
+                    v-for="fact in factLine"
+                    :key="fact.kind"
+                    :class="`discover-factline-${fact.kind}`"
+                    :data-status="fact.kind === 'status' ? game.status : undefined"
+                  >{{ fact.text }}</span>
+                </span>
+              </p>
             </div>
             <div class="discover-actions">
               <!-- Busy and unavailable actions use aria-disabled, not disabled: the
@@ -365,12 +402,16 @@ const retryLoad = () => {
               <button
                 v-if="actions?.download.shown"
                 type="button"
-                class="modal-toolbar-action modal-toolbar-action--primary ui-action-btn"
-                :class="{ 'modal-toolbar-action--unavailable': !actions.download.enabled }"
+                class="modal-toolbar-action ui-action-btn"
+                :class="{
+                  'modal-toolbar-action--primary': actions.download.kind === 'first',
+                  'modal-toolbar-action--update': actions.download.kind === 'update',
+                }"
                 data-discover-action="download"
+                :data-download-kind="actions.download.kind"
                 :aria-disabled="busy !== '' || !actions.download.enabled ? 'true' : undefined"
                 :aria-busy="busy === 'download' ? 'true' : undefined"
-                :aria-describedby="actions.download.reason || actions.download.note ? 'discover-download-note' : undefined"
+                :aria-describedby="downloadDescribedBy"
                 @click="download"
               >
                 <IconLoader2 v-if="busy === 'download'" class="ui-action-icon animate-spin" aria-hidden="true" />
@@ -382,6 +423,34 @@ const retryLoad = () => {
                 Open in library
               </button>
             </div>
+            <!-- An installed game: the versions, as in the Updates list and the
+                 Library game dialog (old muted, new in the update green). -->
+            <p v-if="versionLine" id="discover-version" class="discover-version text-xs" data-testid="discover-version">
+              <template v-if="versionLine.state === 'update'">
+                <span class="discover-version-change">
+                  <span v-if="!versionLine.installed">New version </span>
+                  <span class="font-mono">
+                    <span v-if="versionLine.installed" class="whitespace-nowrap">{{ versionLine.installed }}<span class="mx-1" aria-hidden="true">→</span><span class="sr-only"> to </span></span>
+                    <span class="discover-version-new">{{ versionLine.latest }}</span>
+                  </span>
+                </span>
+                <span class="sr-only">. </span>
+                <span>Saves are kept</span>
+              </template>
+              <template v-else-if="versionLine.state === 'current'">
+                <span class="discover-version-state">
+                  <IconCheck class="discover-version-icon" aria-hidden="true" />
+                  Up to date
+                </span>
+                <span class="sr-only">: </span>
+                <span class="discover-version-current font-mono">{{ versionLine.installed }}</span>
+              </template>
+              <template v-else>
+                <span>Installed</span>
+                <span class="sr-only">: </span>
+                <span class="discover-version-current font-mono">{{ versionLine.installed }}</span>
+              </template>
+            </p>
             <!-- Why Download is off, or what it also does for a new game. -->
             <p
               v-if="actions?.download.shown && (actions.download.reason || actions.download.note)"
@@ -508,13 +577,15 @@ const retryLoad = () => {
                       <span v-if="entry.site === 'lc' && entry.tier?.toLowerCase() === 'premium'" class="discover-plus">LC Plus members only</span>
                       <span v-if="discoverEntryTitle(entry.title, game.title)" class="discover-site-title">{{ discoverEntryTitle(entry.title, game.title) }}</span>
                     </div>
-                    <button v-if="entry.url" type="button" class="modal-toolbar-action ui-action-btn shrink-0" :aria-label="`Open the ${entry.name} page in your browser`" @click="openSite(entry.url)">
-                      <IconExternalLink class="ui-action-icon" aria-hidden="true" />
-                      Open
-                    </button>
-                    <button v-if="entry.url" type="button" class="modal-toolbar-action ui-action-btn shrink-0" :title="`Copy the ${entry.name} page link`" :aria-label="`Copy the ${entry.name} page link`" @click="copyLink(entry.url)">
-                      <IconCopy class="ui-action-icon" aria-hidden="true" />
-                    </button>
+                    <div v-if="entry.url" class="discover-site-links">
+                      <button type="button" class="modal-toolbar-action ui-action-btn" :aria-label="`Open the ${entry.name} page in your browser`" @click="openSite(entry.url)">
+                        <IconExternalLink class="ui-action-icon" aria-hidden="true" />
+                        Open
+                      </button>
+                      <button type="button" class="modal-toolbar-action ui-action-btn" :title="`Copy the ${entry.name} page link`" :aria-label="`Copy the ${entry.name} page link`" @click="copyLink(entry.url)">
+                        <IconCopy class="ui-action-icon" aria-hidden="true" />
+                      </button>
+                    </div>
                   </li>
                 </ul>
               </section>
@@ -567,11 +638,7 @@ const retryLoad = () => {
   background: var(--bg-overlay);
   border-color: var(--border-hover);
 }
-.modal-toolbar-action:is(:disabled, [aria-disabled="true"]) {
-  opacity: 0.6;
-  cursor: not-allowed;
-}
-/* Download is the one filled action. */
+/* Download game is the one filled accent action. */
 .modal-toolbar-action--primary {
   background: var(--brand);
   border-color: var(--brand);
@@ -583,20 +650,34 @@ const retryLoad = () => {
   border-color: var(--brand);
   filter: brightness(1.08);
 }
-/* A Download that cannot run turns grey, as a disabled filled button does
-   elsewhere in the app (.ui-btn-solid in style.css): a faded brand color still
-   looks clickable. The note under the actions says why. */
-.modal-toolbar-action--unavailable[aria-disabled="true"] {
-  background: var(--bg-overlay);
-  border-color: transparent;
-  color: var(--text-muted);
-  opacity: 0.55;
-  filter: none;
+/* Download update: the fixed update green (Fixed Green Rule), never the accent. */
+.modal-toolbar-action--update {
+  background: var(--play);
+  border-color: var(--play);
+  color: var(--on-play);
+  font-weight: 600;
 }
-/* Opacity would fade the focus ring too: a focused unavailable or busy action
-   drops it and keeps its grey colors, so the ring shows at full strength. */
-.modal-toolbar-action[aria-disabled="true"]:focus-visible {
-  opacity: 1;
+.modal-toolbar-action--update:hover:not(:disabled, [aria-disabled="true"]) {
+  background: var(--play);
+  border-color: var(--play);
+  filter: brightness(1.15);
+}
+/* A busy or unavailable action (aria-disabled) looks like every disabled
+   button in the app (.ui-card-btn:disabled in style.css): a flat raised fill,
+   muted text and a dashed edge, never faded. A filled Download loses its
+   accent or green too, because a faded fill still looks clickable. The note
+   under the actions says why Download is off. It stays focusable, and its
+   focus ring keeps full strength. Declared after the filled kinds so it wins. */
+.modal-toolbar-action[aria-disabled="true"] {
+  background: var(--bg-raised);
+  border-style: dashed;
+  border-color: var(--border-hover);
+  color: var(--text-muted);
+  filter: none;
+  cursor: not-allowed;
+}
+.modal-toolbar-action[aria-busy="true"] {
+  cursor: progress;
 }
 .modal-toolbar-action:focus-visible,
 .discover-thumb:focus-visible,
@@ -662,6 +743,55 @@ const retryLoad = () => {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* One line under the title; it wraps between facts in narrow windows. The
+   status takes the Library's thread-status colors. Every fact has a
+   separator in front; the list starts one separator to the left and the line
+   clips it, so no line starts with a dot after a wrap. */
+.discover-factline {
+  margin-top: 0.375rem;
+  overflow: hidden;
+  color: var(--text-secondary);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+}
+.discover-factline-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  margin-left: -1rem;
+}
+.discover-factline-list > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discover-factline-list > *::before {
+  content: "·";
+  content: "·" / "";
+  display: inline-block;
+  width: 1rem;
+  color: var(--text-muted);
+  text-align: center;
+}
+.discover-factline-status {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+.discover-factline-status[data-status="completed"] {
+  color: var(--success-text);
+}
+.discover-factline-status[data-status="onhold"] {
+  color: var(--warning-text);
+}
+.discover-factline-status[data-status="abandoned"] {
+  color: var(--danger-text);
+}
+.discover-factline-version {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+}
+.discover-factline-updated {
+  font-variant-numeric: tabular-nums;
+}
 /* The header's side padding matches the sections below it. */
 @media (min-width: 641px) {
   .discover-header {
@@ -702,6 +832,39 @@ const retryLoad = () => {
 .discover-error {
   grid-column: 1 / -1;
   color: var(--danger-text);
+}
+.discover-version {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.75rem;
+  min-width: 0;
+  color: var(--text-secondary);
+}
+.discover-version-change {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.discover-version-new {
+  color: var(--success-text);
+  font-weight: 600;
+}
+.discover-version-current {
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.discover-version-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  align-self: center;
+}
+.discover-version-icon {
+  width: 0.875rem;
+  height: 0.875rem;
+  flex-shrink: 0;
+  color: var(--success-text);
 }
 .discover-note {
   grid-column: 1 / -1;
@@ -916,11 +1079,12 @@ const retryLoad = () => {
   font-size: 0.75rem;
   font-weight: 500;
 }
-/* A plain list with rules between the rows, not a stack of cards. */
+/* A plain list with rules between the rows, not a stack of cards. The name
+   is on the left; Open and Copy stay together on the right, so they line up
+   from row to row. */
 .discover-site {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   gap: 0.75rem;
   min-height: 3rem;
   padding: 0.375rem 0;
@@ -941,6 +1105,12 @@ const retryLoad = () => {
   align-items: baseline;
   gap: 0.125rem 0.5rem;
   min-width: 0;
+}
+.discover-site-links {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.5rem;
+  margin-left: auto;
 }
 .discover-site-name {
   font-size: 0.875rem;

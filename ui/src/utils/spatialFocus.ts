@@ -26,8 +26,10 @@ export function scopeRoot(): HTMLElement {
   const overlays = [...document.querySelectorAll<HTMLElement>('[role="menu"], [data-controller-select]')].filter(el => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden" && !el.closest('[inert], [aria-hidden="true"]') && (!modal || modal.contains(el) || el.hasAttribute("data-controller-select")));
   return overlays[overlays.length - 1] ?? modal ?? document.querySelector<HTMLElement>("#app") ?? document.body;
 }
+// data-controller-skip marks keyboard-only controls (skip buttons that show on
+// Tab focus): a controller moves by position and never lands on them.
 export function focusCandidates(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !el.matches(':disabled, [aria-disabled="true"]') && !el.closest('[inert], [aria-hidden="true"]'));
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !el.matches(':disabled, [aria-disabled="true"], [data-controller-skip]') && !el.closest('[inert], [aria-hidden="true"]'));
 }
 export function primaryCandidate<T extends { primary: boolean }>(candidates: readonly T[]): T | null {
   return candidates.find(candidate => candidate.primary) ?? candidates[0] ?? null;

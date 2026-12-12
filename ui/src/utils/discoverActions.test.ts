@@ -9,7 +9,18 @@ import {
   discoverFocusAfterWishlist,
   discoverLoadError,
   discoverRatingNote,
+  discoverUpdate,
+  type DiscoverLibraryRecord,
 } from "./discoverActions.ts";
+
+const installedRow = (fields: Partial<DiscoverLibraryRecord> = {}): DiscoverLibraryRecord => ({
+  exe_path: "/games/echo/game.exe",
+  version: "0.4",
+  latest_version: "",
+  skipped_version: "",
+  play_status: "Playing",
+  ...fields,
+});
 
 test("the rating note names F95, the review count and the thread's own rating, in short words", () => {
   assert.equal(discoverRatingNote({ wrating: 4.1, rating: 4.3, rating_count: 1234 }), "F95, adjusted for 1,234 reviews (thread: 4.3)");
@@ -31,6 +42,7 @@ test("a game not in the library offers Add to wishlist and Download game, and sa
   assert.deepEqual(actions.download, {
     shown: true,
     enabled: true,
+    kind: "first",
     label: "Download game",
     note: "Adds the game to your library once the download starts.",
     reason: "",
@@ -57,17 +69,60 @@ test("an LC Plus thread without LC Plus shows a disabled Download that explains 
   assert.equal(discoverActions({ library: null, download: { available: false, reason: "Other" } }).download.reason, "Other");
 });
 
-test("a library game uses the Library's words: Wishlist or Installed, with Download game or Download update", () => {
+test("a library game uses the Library's words: Wishlist or Installed", () => {
   const wishlisted = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: true, reason: "" } });
   assert.equal(wishlisted.wishlist, false);
   assert.equal(wishlisted.openInLibrary, true);
   assert.equal(wishlisted.libraryLabel, "Wishlist");
   assert.equal(wishlisted.download.label, "Download game");
+  assert.equal(wishlisted.download.kind, "first");
   assert.equal(wishlisted.download.note, "");
+  assert.equal(wishlisted.update, null);
   const installed = discoverActions({ library: { game_id: 4, state: "installed" }, download: { available: true, reason: "" } });
   assert.equal(installed.libraryLabel, "Installed");
-  assert.equal(installed.download.label, "Download update");
   assert.equal(installed.download.note, "");
+});
+
+test("an installed game offers Download update only when a newer version is known", () => {
+  const library = { game_id: 4, state: "installed" } as const;
+  const download = { available: true, reason: "" };
+
+  const newerInCatalog = discoverActions({ library, download, version: "v0.5" }, installedRow());
+  assert.equal(newerInCatalog.download.label, "Download update");
+  assert.equal(newerInCatalog.download.kind, "update");
+  assert.deepEqual(newerInCatalog.update, { state: "update", installed: "0.4", latest: "v0.5" });
+
+  const same = discoverActions({ library, download, version: "v0.4" }, installedRow());
+  assert.equal(same.download.label, "Download again");
+  assert.equal(same.download.kind, "again");
+  assert.deepEqual(same.update, { state: "current", installed: "0.4", latest: "" });
+
+  // Without the library row wLib cannot compare: no update is claimed.
+  const noRow = discoverActions({ library, download, version: "v0.5" });
+  assert.equal(noRow.download.label, "Download again");
+  assert.equal(noRow.update?.state, "unknown");
+});
+
+test("the Library's own update state wins over the catalog version", () => {
+  // The Library's update check found 0.6 while the catalog still lists 0.4.
+  assert.deepEqual(discoverUpdate(installedRow({ latest_version: "0.6" }), "0.4"), { state: "update", installed: "0.4", latest: "0.6" });
+  // The Library knows 0.4 is the newest; an older catalog version is no update.
+  assert.deepEqual(discoverUpdate(installedRow({ latest_version: "0.4" }), "0.3"), { state: "current", installed: "0.4", latest: "" });
+  // A spelling of the same version is not an update.
+  assert.equal(discoverUpdate(installedRow({ version: "v0.4 Final" }), "0.4").state, "current");
+});
+
+test("skipped versions, archived games and versions wLib cannot order show no update", () => {
+  assert.equal(discoverUpdate(installedRow({ latest_version: "0.5", skipped_version: "0.5" }), "0.5").state, "unknown");
+  assert.equal(discoverUpdate(installedRow({ play_status: "Archived" }), "0.5").state, "unknown");
+  assert.equal(discoverUpdate(installedRow({ play_status: "Archived", latest_version: "0.5" }), "").state, "unknown");
+  assert.equal(discoverUpdate(installedRow(), "Season 2").state, "unknown");
+  // No installed version and no newer one known.
+  assert.deepEqual(discoverUpdate(installedRow({ version: "" }), "0.5"), { state: "unknown", installed: "", latest: "" });
+  // No newest version known at all.
+  assert.equal(discoverUpdate(installedRow(), "").state, "unknown");
+  // A wishlist row has nothing installed.
+  assert.equal(discoverUpdate(installedRow({ exe_path: "" }), "0.5").state, "unknown");
 });
 
 test("a load error says what failed and why", () => {

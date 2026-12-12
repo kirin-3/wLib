@@ -14,6 +14,7 @@ import {
   discoverQueryKey,
   discoverResultsView,
   discoverSectionCounts,
+  discoverShowGamesLabel,
   DISCOVER_SITES,
   discoverSiteNames,
   discoverSourceSummary,
@@ -204,6 +205,13 @@ test("cover URLs use the F95 preview host and never LewdCorner", () => {
 test("count labels", () => {
   assert.equal(discoverCountLabel(1), "1 game");
   assert.equal(discoverCountLabel(12345), "12,345 games");
+});
+
+test("the filter drawer's show button", () => {
+  assert.equal(discoverShowGamesLabel(1, true), "Show 1 game");
+  assert.equal(discoverShowGamesLabel(0, true), "Show 0 games");
+  assert.equal(discoverShowGamesLabel(12345, true), "Show 12,345 games");
+  assert.equal(discoverShowGamesLabel(12345, false), "Show games");
 });
 
 test("the results area: cards, refresh, empty and error states", () => {
