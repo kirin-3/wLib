@@ -214,3 +214,24 @@ def _no_live_steam(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(steam_store, "urlopen", offline)
     monkeypatch.setattr(steam_store, "PACE_SECONDS", 0.0)
     monkeypatch.setattr(steam_store, "_throttle", steam_store._Throttle())  # pyright: ignore[reportPrivateUsage]
+
+
+@pytest.fixture(autouse=True)
+def _no_exit_watchdog(request: pytest.FixtureRequest, monkeypatch: pytest.MonkeyPatch):
+    """main() arms a timer that ends the process; tests record the call instead.
+
+    A test of main() also leaves the single-instance lock held, as the real
+    process does until exit. Release it so the next test can take it.
+    """
+    if request.module.__name__.endswith("test_exit_watchdog"):
+        yield
+        return
+    from core import exit_watchdog
+
+    monkeypatch.setattr(exit_watchdog, "arm", lambda *_a, **_k: False)
+    yield
+    main_module = sys.modules.get("main")
+    lock = getattr(main_module, "_instance_lock", None)
+    if lock is not None:
+        lock.close()
+        setattr(main_module, "_instance_lock", None)

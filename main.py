@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
 from collections.abc import Buffer, Callable
 from urllib.parse import quote
@@ -103,6 +104,9 @@ if __name__ == "__main__" and "--apply-update" in sys.argv:
 from core.api import APP_VERSION, Api  # noqa: E402
 from core.app_log import setup_app_log  # noqa: E402
 from core.diagnostics import record_renderer_stage  # noqa: E402
+from core import exit_watchdog  # noqa: E402
+from core.page_server import install_page_server_adapter  # noqa: E402
+from core.webview_threads import install_daemon_bridge_threads  # noqa: E402
 from core.webview_permissions import install_qt_feature_permission_handler  # noqa: E402
 from core import extension_server as extension_server_module  # noqa: E402
 from core.extension_server import (  # noqa: E402
@@ -900,7 +904,10 @@ def wait_for_port_free(port: int, timeout: float = 10.0) -> bool:
     while True:
         probe = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
-            probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            # POSIX: let a port in TIME_WAIT count as free. Windows: the option
+            # would let the probe bind a port that another socket listens on.
+            if sys.platform != "win32":
+                probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             probe.bind(("127.0.0.1", port))
             return True
         except OSError:
@@ -957,6 +964,16 @@ def point_qt_backend_at_storage(storage_path: str) -> None:
         setattr(qt_backend, "_profile_storage_path", storage_path)
 
 
+class PageServerPortBusyError(RuntimeError):
+    """The fixed page server port is still taken; wLib must not open its window."""
+
+
+PAGE_SERVER_PORT_BUSY_MESSAGE = (
+    f"Port {PYWEBVIEW_HTTP_PORT} is in use. An earlier wLib may still be closing, "
+    + "or another program uses this port. Close it and start wLib again."
+)
+
+
 def start_webview(
     webview_module: WebviewModule, *, dev_mode: bool, icon_path: str | None
 ) -> None:
@@ -966,6 +983,10 @@ def start_webview(
     # pywebview's own handler raises on PyQt6, so clipboard writes hang.
     if not install_qt_feature_permission_handler():
         print("[wLib] Could not replace the WebView permission handler.")
+    # An open connection to the page server, or a bridge call that ends after
+    # the window closed, must not keep wLib alive.
+    _ = install_page_server_adapter(sys.modules.get("webview.http"))
+    _ = install_daemon_bridge_threads(sys.modules.get("webview.util"))
 
     if dev_mode:
         webview_module.start(
@@ -980,19 +1001,17 @@ def start_webview(
         return
 
     # The fixed port keeps the page origin, and so its saved UI state, the
-    # same across runs. If the old process never lets go, a free port still
-    # gives a working window.
-    port: int | None = (
-        PYWEBVIEW_HTTP_PORT if wait_for_port_free(PYWEBVIEW_HTTP_PORT) else None
-    )
-    if port is None:
-        print(f"[wLib] Port {PYWEBVIEW_HTTP_PORT} is still in use; using a free port.")
+    # same across runs. pywebview turns a missing port into this same port, so
+    # there is no fallback: a window on another process's server cannot read
+    # or keep its UI state.
+    if not wait_for_port_free(PYWEBVIEW_HTTP_PORT):
+        raise PageServerPortBusyError(PAGE_SERVER_PORT_BUSY_MESSAGE)
     webview_module.start(
         func=start_runtime_renderer_diagnostics,
         gui="qt",
         debug=False,
         http_server=True,
-        http_port=port,
+        http_port=PYWEBVIEW_HTTP_PORT,
         private_mode=False,
         storage_path=storage_path,
         icon=icon_path,
@@ -1479,29 +1498,92 @@ def wait_for_previous_instance(argv: list[str]) -> None:
         print("[wLib] The previous wLib is still running; starting anyway.")
 
 
+class InstanceWait(Enum):
+    FOCUSED = "focused"
+    TIMED_OUT = "timed_out"
+
+
+INSTANCE_WAIT_SECONDS = 45.0
+STILL_CLOSING_MESSAGE = (
+    "Another wLib for this data folder is still running or closing. "
+    + "If no wLib window is open, wait a moment and start wLib again."
+)
+
+# The single-instance lock. It stays open until the process ends, so a wLib
+# that is still closing keeps blocking a second copy; the OS frees it on exit.
+_instance_lock: IO[bytes] | None = None
+
+
+def wait_for_instance_lock(
+    path: str,
+    timeout: float = INSTANCE_WAIT_SECONDS,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+    lock_interval: float = 0.25,
+    focus_interval: float = 2.0,
+) -> IO[bytes] | InstanceWait:
+    """Wait for another wLib to let go of the data folder.
+
+    Asks it to show its window first, and again about every two seconds: a
+    copy that is still starting answers once its extension server runs.
+    Returns the lock, FOCUSED when the other copy showed its window, or
+    TIMED_OUT.
+    """
+    deadline = clock() + timeout
+    next_focus = clock()
+    told = False
+    while True:
+        if clock() >= next_focus:
+            if focus_running_instance():
+                return InstanceWait.FOCUSED
+            next_focus = clock() + focus_interval
+        lock = acquire_instance_lock(path)
+        if lock is not None:
+            return lock
+        if clock() >= deadline:
+            return InstanceWait.TIMED_OUT
+        if not told:
+            print("[wLib] Waiting for the other wLib to close...")
+            told = True
+        sleep(lock_interval)
+
+
 def main() -> None:
+    global _instance_lock
+
     restore_ctrl_c()
     ssl_summary = configure_ssl_certificates()
     wait_for_previous_instance(sys.argv)
 
     try:
         instance_lock = acquire_instance_lock(APP_DATA_DIR)
+        if instance_lock is None:
+            print("[wLib] wLib is already running for this data folder.")
+            waited = wait_for_instance_lock(APP_DATA_DIR)
+            if waited is InstanceWait.FOCUSED:
+                return
+            if waited is InstanceWait.TIMED_OUT:
+                show_fatal_startup_error(STILL_CLOSING_MESSAGE)
+                raise SystemExit(1)
+            instance_lock = waited
     except OSError as exc:
         show_fatal_startup_error(
             f"wLib cannot lock its data folder {APP_DATA_DIR}: {exc.strerror or exc}. "
             + "Make the folder writable, or set WLIB_DATA_DIR to another folder."
         )
         raise SystemExit(1) from exc
-    if instance_lock is None:
-        print("[wLib] wLib is already running for this data folder.")
-        _ = focus_running_instance()
-        return
+    _instance_lock = instance_lock
 
-    with instance_lock:
+    try:
         finish_update = start_desktop(ssl_summary)
-    # A staged Windows update runs after the final sync and the lock release.
-    if finish_update is not None:
-        finish_update()
+        # A staged Windows update runs after the final sync. The lock stays
+        # held: the update helper waits for this process to end.
+        if finish_update is not None:
+            finish_update()
+    finally:
+        # Only Python and Qt teardown and atexit work remain; bound them.
+        _ = exit_watchdog.arm(os.path.join(APP_DATA_DIR, "logs", "wlib.log"))
 
 
 def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
@@ -1637,11 +1719,15 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         # Start the PyWebView UI loop
         # We set debug=False so it doesn't open the Web Inspector automatically
         icon_path = os.path.join(script_dir, "wlib.png")
-        start_webview(
-            webview_module,
-            dev_mode=DEV_MODE,
-            icon_path=icon_path if os.path.exists(icon_path) else None,
-        )
+        try:
+            start_webview(
+                webview_module,
+                dev_mode=DEV_MODE,
+                icon_path=icon_path if os.path.exists(icon_path) else None,
+            )
+        except PageServerPortBusyError as exc:
+            show_fatal_startup_error(str(exc))
+            raise SystemExit(1) from exc
     finally:
         if api.steam_sync is not None:
             api.steam_sync.stop()

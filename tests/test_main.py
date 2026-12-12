@@ -17,6 +17,7 @@ import main
 
 _real_install_shutdown_signals = main.install_shutdown_signals
 _real_data_dir_problem = main.data_dir_problem
+_real_install_page_server_adapter = main.install_page_server_adapter
 
 
 @pytest.fixture(autouse=True)
@@ -24,6 +25,9 @@ def _no_process_wide_startup_effects(monkeypatch):
     """main() must not replace pytest's signal handlers or probe the real data dir."""
     monkeypatch.setattr(main, "install_shutdown_signals", lambda close: False)
     monkeypatch.setattr(main, "data_dir_problem", lambda path: None)
+    # The page server patch changes pywebview for the whole test process.
+    monkeypatch.setattr(main, "install_page_server_adapter", lambda _module: True)
+    monkeypatch.setattr(main, "install_daemon_bridge_threads", lambda _module: True)
 
 
 def _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path):
@@ -1766,3 +1770,254 @@ def test_watch_resizes_reports_resize_and_state_change():
         assert resize_filter.eventFilter(target, QEvent(kind)) is False
 
     assert calls == [False, True]
+
+
+def _free_port() -> int:
+    import socket as socket_module
+
+    with socket_module.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        return probe.getsockname()[1]
+
+
+def test_start_webview_installs_the_daemon_page_server(monkeypatch, tmp_path):
+    import webview.http as webview_http
+
+    from core import page_server
+
+    original = webview_http.ThreadedAdapter
+    monkeypatch.setattr(webview_http, "ThreadedAdapter", original)
+    monkeypatch.setattr(
+        main, "install_page_server_adapter", _real_install_page_server_adapter
+    )
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "adopt_legacy_webview_storage", lambda _p: False)
+    monkeypatch.setattr(main, "wait_for_port_free", lambda _port: True)
+    webview_module = MagicMock()
+
+    main.start_webview(webview_module, dev_mode=False, icon_path=None)
+
+    installed = webview_http.ThreadedAdapter
+    assert installed is not original
+    assert issubclass(installed, original)
+    webview_module.start.assert_called_once()
+    # Installing twice keeps the same adapter.
+    assert page_server.install_page_server_adapter(webview_http) is True
+    assert webview_http.ThreadedAdapter is installed
+
+    made: list[dict[str, object]] = []
+
+    def fake_make_server(host, port, app, **kwargs):
+        made.append({"host": host, "port": port, **kwargs})
+        return MagicMock()
+
+    monkeypatch.setattr(page_server, "make_server", fake_make_server)
+    adapter = installed(host="127.0.0.1", port=4321)
+    adapter.quiet = True
+    adapter.run(lambda _environ, _start: [])
+
+    assert made[0]["server_class"] is page_server.PageServer
+    assert made[0]["handler_class"] is page_server.QuietPageRequestHandler
+    assert page_server.PageServer.daemon_threads is True
+    assert page_server.PageServer.block_on_close is False
+    assert page_server.PageServer.allow_reuse_address is (sys.platform != "win32")
+    assert page_server.PageRequestHandler.timeout == page_server.REQUEST_TIMEOUT
+
+
+def test_missing_page_server_patch_point_logs_and_continues(capsys):
+    from types import ModuleType
+
+    from core import page_server
+
+    assert page_server.install_page_server_adapter(None) is False
+    assert page_server.install_page_server_adapter(ModuleType("webview.http")) is False
+    lines = capsys.readouterr().out.strip().splitlines()
+    assert len(lines) == 2
+    assert all("ThreadedAdapter" in line for line in lines)
+
+
+def test_pywebview_still_reads_its_threaded_adapter_slot(monkeypatch, tmp_path):
+    """Fails when a pywebview update moves the slot wLib patches."""
+    import webview.http as webview_http
+
+    assert isinstance(getattr(webview_http, "ThreadedAdapter", None), type)
+
+    class Marker(webview_http.ThreadedAdapter):
+        pass
+
+    used = threading.Event()
+    servers: list[object] = []
+
+    def fake_run(**kwargs):
+        servers.append(kwargs.get("server"))
+        used.set()
+
+    monkeypatch.setattr(webview_http, "ThreadedAdapter", Marker)
+    monkeypatch.setattr(webview_http.bottle, "run", fake_run)
+    page = tmp_path / "index.html"
+    page.write_text("<html></html>")
+
+    _ = webview_http.BottleServer.start_server([str(page)], _free_port())
+
+    assert used.wait(5)
+    assert servers == [Marker]
+
+
+_IDLE_CONNECTION_SCRIPT = """
+import socket, sys, threading, time
+import webview.http as http
+from core.page_server import install_page_server_adapter
+
+if sys.argv[2] == "patched":
+    assert install_page_server_adapter(http)
+port = int(sys.argv[1])
+adapter = http.ThreadedAdapter(host="127.0.0.1", port=port)
+adapter.quiet = True
+threading.Thread(
+    target=adapter.run, args=(lambda environ, start: [],), daemon=True
+).start()
+deadline = time.monotonic() + 10
+while True:
+    try:
+        idle = socket.create_connection(("127.0.0.1", port), timeout=1)
+        break
+    except OSError:
+        if time.monotonic() > deadline:
+            raise
+        time.sleep(0.05)
+# main thread + server thread + the request thread reading the idle connection
+while threading.active_count() < 3:
+    if time.monotonic() > deadline:
+        raise SystemExit("no request thread")
+    time.sleep(0.05)
+print("ready", flush=True)
+"""
+
+
+@pytest.mark.parametrize("variant", ["patched", "unpatched"])
+def test_idle_page_server_connection_does_not_keep_the_process_alive(variant):
+    import subprocess
+    import time
+
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    env = {**os.environ, "PYTHONPATH": root}
+    process = subprocess.Popen(
+        [sys.executable, "-c", _IDLE_CONNECTION_SCRIPT, str(_free_port()), variant],
+        cwd=root,
+        env=env,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    try:
+        assert process.stdout is not None
+        assert process.stdout.readline().strip() == "ready"
+        started = time.monotonic()
+        if variant == "patched":
+            assert process.wait(timeout=5) == 0
+            assert time.monotonic() - started < 5
+        else:
+            # pywebview's own adapter: the idle connection holds the exit.
+            with pytest.raises(subprocess.TimeoutExpired):
+                process.wait(timeout=1.5)
+    finally:
+        if process.poll() is None:
+            process.kill()
+        _ = process.communicate(timeout=10)
+
+
+def test_wait_for_port_free_sees_a_listener_that_allows_address_reuse():
+    import socket as socket_module
+
+    # wsgiref, and so old wLib page servers, listen with SO_REUSEADDR.
+    holder = socket_module.socket()
+    holder.setsockopt(socket_module.SOL_SOCKET, socket_module.SO_REUSEADDR, 1)
+    holder.bind(("127.0.0.1", 0))
+    holder.listen()
+    try:
+        assert main.wait_for_port_free(holder.getsockname()[1], timeout=0.3) is False
+    finally:
+        holder.close()
+
+
+def test_start_webview_refuses_a_busy_page_server_port(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "adopt_legacy_webview_storage", lambda _p: False)
+    monkeypatch.setattr(main, "wait_for_port_free", lambda _port: False)
+    webview_module = MagicMock()
+
+    with pytest.raises(main.PageServerPortBusyError, match="42001"):
+        main.start_webview(webview_module, dev_mode=False, icon_path=None)
+
+    webview_module.start.assert_not_called()
+
+
+def test_main_shows_an_error_when_the_page_server_port_stays_busy(
+    monkeypatch, tmp_path
+):
+    shown: list[str] = []
+    extension_server = MagicMock()
+    library_sync = MagicMock()
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "configure_ssl_certificates", lambda: None)
+    monkeypatch.setattr(main, "setup_app_log", lambda *_args, **_kwargs: None)
+    monkeypatch.setattr(main, "configure_qt_runtime_environment", lambda: {})
+    monkeypatch.setattr(main, "ensure_packaged_webview_cache_fresh", lambda: None)
+    monkeypatch.setattr(main, "log_renderer_diagnostics", lambda *_a, **_k: None)
+    monkeypatch.setattr(
+        main, "collect_renderer_environment_snapshot", lambda dev_mode: {}
+    )
+    monkeypatch.setattr(main, "collect_pywebview_module_snapshot", lambda _m: {})
+    monkeypatch.setattr(main, "bind_extension_server", lambda: extension_server)
+    fake_webview = MagicMock()
+    fake_webview.create_window.return_value = MagicMock()
+    monkeypatch.setattr(main, "load_webview_module", lambda: fake_webview)
+    monkeypatch.setattr(main, "cleanup_legacy_browser_data_async", lambda: None)
+    monkeypatch.setattr(main, "adopt_legacy_webview_storage", lambda _p: False)
+    monkeypatch.setattr(main, "wait_for_port_free", lambda _port: False)
+    monkeypatch.setattr(main, "show_fatal_startup_error", shown.append)
+    monkeypatch.setattr(main, "DEV_MODE", False)
+    monkeypatch.setattr(main.sys, "argv", ["main.py"])
+
+    class FakeApi:
+        steam_sync = None
+        _start_steam_sync = MagicMock()
+        cover_cache = MagicMock()
+        controller_watcher = MagicMock()
+        cover_cards = MagicMock()
+        launcher = MagicMock()
+        prepare_app_update_on_start = MagicMock()
+        finish_app_update_on_exit = MagicMock()
+
+        def __init__(self):
+            self.library_sync = library_sync
+
+        def sync_extension_files(self):
+            return {"success": True}
+
+        def set_startup_extension_sync_status(self, _s):
+            return None
+
+        def set_window(self, _w):
+            return None
+
+    monkeypatch.setattr(main, "Api", FakeApi)
+
+    class FakeThread:
+        def __init__(self, *, target, daemon):
+            self.target = target
+
+        def start(self):
+            return None
+
+    monkeypatch.setattr(main.threading, "Thread", FakeThread)
+
+    with pytest.raises(SystemExit) as exit_info:
+        main.main()
+
+    assert exit_info.value.code == 1
+    fake_webview.start.assert_not_called()
+    assert len(shown) == 1 and "42001" in shown[0]
+    # The normal shutdown work still ran.
+    extension_server.shutdown.assert_called_once()
+    library_sync.finish.assert_called_once_with(timeout=10)
