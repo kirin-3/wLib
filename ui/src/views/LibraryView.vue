@@ -5875,20 +5875,23 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
+/* The shared field look (.settings-input): raised fill, a control edge of
+   3:1 or more, and a 1px accent ring on focus with no glow. */
 .library-search-input {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-control);
   color: var(--text-primary);
   transition: border-color 0.15s ease, box-shadow 0.15s ease, background-color 0.15s ease, color 0.15s ease;
 }
 .library-search-input:focus {
+  outline: none;
   border-color: var(--brand);
-  box-shadow: 0 0 0 3px var(--brand-glow);
+  box-shadow: 0 0 0 1px var(--brand);
 }
-/* The browser default placeholder is too faint (3.3:1 on white); the muted
-   token keeps 4.5:1 or more in both themes. */
+/* The browser default placeholder is too faint (3.3:1 on white); the
+   placeholder token keeps 4.5:1 or more on the raised fill in both themes. */
 .library-search-input::placeholder {
-  color: var(--text-muted);
+  color: var(--text-placeholder);
   opacity: 1;
 }
 .library-load-cause {

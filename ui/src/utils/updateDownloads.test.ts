@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {DOWNLOAD_SITE_NAMES,inAppMirror,isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
+import {DOWNLOAD_SITE_NAMES,inAppMirror,isModBuild,pickerBuilds,mirrorSubtitle,pickerVersionLine,pickerTitle,orderBuilds,preselect,settlePickerStart,downloadFailureMessage,needsExtensionSwitch,bulkDownloadDecision,pickerTargetVersion,platformLabel,selectableBuild,siteUnavailable,visibleArchivePassword} from './updateDownloads.ts';
 import type {UpdateBuild} from '../services/api.ts';
 const build = (platform: string, kind = 'full'): UpdateBuild => ({label:platform,section:'',platform,kind,mirrors:[{link_id:platform,host:'mega',label:'MEGA',part:'',split:false,in_app:true}]});
 test('prefers native full builds and separates unsuitable platforms',()=>{
@@ -197,4 +197,11 @@ test("in-app comes from the backend's flag alone", () => {
 
 test("the site switch names every download site", () => {
   assert.deepEqual(Object.values(DOWNLOAD_SITE_NAMES),['F95Zone','LewdCorner','DLsite','Ryuugames']);
+});
+test('picker title says update only when a newer version is known',()=>{
+  assert.equal(pickerTitle('mod',false,null),'Get mod from thread');
+  assert.equal(pickerTitle('game',true,{label:'Version',from:'',to:'1.0'}),'Download game');
+  assert.equal(pickerTitle('game',false,{label:'Installed',from:'1.0',to:'2.0'}),'Download update');
+  assert.equal(pickerTitle('game',false,{label:'Installed',from:'',to:'1.0'}),'Download again');
+  assert.equal(pickerTitle('game',false,null),'Download again');
 });

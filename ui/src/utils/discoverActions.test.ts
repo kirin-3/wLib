@@ -10,6 +10,7 @@ import {
   discoverLoadError,
   discoverRatingNote,
   discoverUpdate,
+  pickerRecord,
   type DiscoverLibraryRecord,
 } from "./discoverActions.ts";
 
@@ -165,4 +166,13 @@ test("after Add to wishlist, focus goes to Download, else Open in library, else 
   const noThread = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: false, reason: "" } });
   assert.equal(discoverFocusAfterWishlist(noThread), "openInLibrary");
   assert.equal(discoverFocusAfterWishlist(null), "dialog");
+});
+
+test("the build picker gets the newer catalog version as its target only for an update", () => {
+  const row = { id: 1, latest_version: "" };
+  assert.deepEqual(pickerRecord(row, { state: "update", installed: "v0.2.1", latest: "v0.2.2" }), { id: 1, latest_version: "v0.2.2" });
+  assert.equal(pickerRecord(row, { state: "current", installed: "v0.2.2", latest: "" }), row);
+  assert.equal(pickerRecord(row, null), row);
+  const known = { id: 2, latest_version: "v0.7.0" };
+  assert.equal(pickerRecord(known, { state: "update", installed: "v0.6.0", latest: "v0.7.0" }), known);
 });

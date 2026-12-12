@@ -40,6 +40,7 @@ import {
   discoverFocusAfterWishlist,
   discoverLoadError,
   discoverRatingNote,
+  pickerRecord,
 } from "../../utils/discoverActions";
 import { DISCOVER_SITES, discoverCoverUrl } from "../../utils/discoverView";
 import { discoverFactLine } from "../../utils/discoverFacts";
@@ -289,7 +290,7 @@ async function download(): Promise<void> {
       if (props.gameKey) void load(props.gameKey);
     });
   }
-  downloads.open(record);
+  downloads.open(pickerRecord(record, actions.value?.update));
   if (shown()) void load(key);
 }
 

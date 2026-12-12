@@ -59,6 +59,16 @@ export const discoverUpdate = (record: DiscoverLibraryRecord | undefined, catalo
   return { state: "unknown", installed, latest: "" };
 };
 
+/**
+ * The library row the build picker opens with. When Discover found a newer
+ * catalog version, it becomes the picker's target, so the picker says
+ * "Download update" too and looks for that version.
+ */
+export const pickerRecord = <T extends Pick<GameRecord, "latest_version">>(record: T, update: DiscoverUpdate | null | undefined): T =>
+  update?.state === "update" && update.latest && update.latest !== (record.latest_version ?? "").trim()
+    ? { ...record, latest_version: update.latest }
+    : record;
+
 export interface DiscoverActions {
   /** "Add to wishlist": the game is not in the library yet. */
   wishlist: boolean;

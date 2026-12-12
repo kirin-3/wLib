@@ -5,7 +5,7 @@ import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCop
 import {useRouter} from 'vue-router';
 import {api, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
-import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
+import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import {isWishlisted} from '../../utils/libraryGames';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
@@ -60,6 +60,7 @@ const wishlisted = computed(() => !!game.value && isWishlisted(game.value));
 const updateVersion = computed(() => game.value ? pickerTargetVersion(game.value) : '');
 // "Installed 1.0 → 2.0" under the title; the loaded thread's version once known.
 const versionLine = computed(() => game.value ? pickerVersionLine(game.value, version.value) : null);
+const title = computed(() => pickerTitle(downloads.pickerMode.value, wishlisted.value, versionLine.value));
 const canSelect = (build: UpdateBuild) => modMode.value || selectableBuild(build, wishlisted.value);
 const rpdlNoteText = computed(() => rpdlNote(rpdl.value));
 // Signed out, the torrents show as information only; the file-host choice stays.
@@ -331,7 +332,7 @@ async function copyArchivePassword() {
     >
       <header class="px-6 py-5 flex items-start justify-between gap-4" style="border-bottom: 1px solid var(--border)">
         <div class="min-w-0">
-          <h3 id="download-title" class="text-xl font-bold" style="color: var(--text-primary)">{{ modMode ? 'Get mod from thread' : wishlisted ? 'Download game' : 'Download update' }}</h3>
+          <h3 id="download-title" class="text-xl font-bold" style="color: var(--text-primary)">{{ title }}</h3>
           <p class="text-sm mt-1 truncate" style="color: var(--text-secondary)">{{ game.title }}</p>
           <p v-if="versionLine" class="text-xs mt-1 version-line" data-testid="picker-version">
             <span>{{ versionLine.label }}</span>

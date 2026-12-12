@@ -166,6 +166,16 @@ export function pickerVersionLine(
   return { label: "Installed", from: installed, to: target };
 }
 
+/**
+ * The picker's title. An installed game gets "Download update" only when its
+ * version line shows a newer version; otherwise it is a reinstall.
+ */
+export function pickerTitle(mode: PickerMode, wishlisted: boolean, line: PickerVersionLine | null): string {
+  if (mode === "mod") return "Get mod from thread";
+  if (wishlisted) return "Download game";
+  return line?.from ? "Download update" : "Download again";
+}
+
 /** The line under a mirror's name: whether wLib can download it or only the browser can. */
 export function mirrorSubtitle(mirror: UpdateMirror, build: UpdateBuild, host: HostPlatform): string {
   if (mirror.split) return `Part ${mirror.part} · browser only`;
