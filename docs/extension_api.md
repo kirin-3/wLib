@@ -311,11 +311,18 @@ The LewdCorner downloads switch requests the optional `webRequest` permission an
 is available while LewdCorner site access is enabled. The extension reports
 `can_resolve_lc` in `hello` and `status` when it holds both permissions. LC resolves
 share the two-second LC request gap when they start. The accepted URL is
-`https://lewdcorner.com/masked/out?…`. LC resolve windows open minimized and time out after 30 seconds. A window
-that comes forward for a human check gives the user five minutes. After the user completes it, the extension can
-press the page's own Continue button. It reads the redirect from
-`/masked/continue` in the resolve tab, or the page's continue link if verification
-is unnecessary. The Buzzheavier share page continues in that same resolve with
+`https://lewdcorner.com/masked/out?…`. LC resolve windows open minimized. The
+extension reads redirects to a mirror from `/masked/out` and `/masked/continue`
+in the resolve tab, and reads the exit page's continue link when verification is
+unnecessary. A direct redirect from `/masked/out` is also taken when it arrives
+before the extension has recorded the resolve tab, or in another tab the browser
+created for the window (Zen, Firefox), as long as that tab was created while the
+resolve opened and loaded the requested masked URL. The window comes forward immediately for LC's hCaptcha. After ten
+seconds it also comes forward if the page shows a Cloudflare challenge or an LC
+sign-in form. The user then has five minutes to complete the check. After the
+user answers hCaptcha, the extension can press the page's Continue button.
+Other pages stay minimized, and the resolve times out after 30 seconds if no
+hand-off occurs. A Buzzheavier share page continues in that same resolve with
 its own optional site permission.
 
 For thread parsing, wLib reads the visible link's `href`. The parser never reads

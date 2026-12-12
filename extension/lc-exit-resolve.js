@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 (async () => {
+    function lcPageNeedsUser(page) {
+        return page.title.startsWith('Just a moment')
+            || !!page.querySelector('#challenge-form, .cf-turnstile, #cf-challenge-running, form[action*="/login/login"] input[type="password"]')
+            || Array.from(page.scripts).some(script => /\b_cf_chl_opt\s*=(?!=|>)/.test(script.textContent));
+    }
+
     const send = message => chrome.runtime.sendMessage(message);
     let owned = false;
     // The background records the tab after the browser creates the window.
@@ -16,14 +22,20 @@
     const report = message => { void send(message).catch(() => {}); };
     let reportedUser = false;
     let submitted = false;
+    let fallbackReady = false;
+    function reportNeedsUser() {
+        if (reportedUser) return;
+        reportedUser = true;
+        report({type:'dl-progress',stage:'needs_user'});
+    }
     function check() {
         const exit = document.querySelector('[data-lc-exit]');
-        if (!exit) return;
+        if (!exit) {
+            if (fallbackReady && !reportedUser && lcPageNeedsUser(document)) reportNeedsUser();
+            return;
+        }
         if (exit.dataset.captchaRequired === '1') {
-            if (!reportedUser) {
-                reportedUser = true;
-                report({type:'dl-progress',stage:'needs_user'});
-            }
+            reportNeedsUser();
             const response = exit.querySelector('textarea[name="h-captcha-response"]');
             if (!response?.value) submitted = false;
             const button = exit.querySelector('form[action="/masked/continue"] button[type="submit"]');
@@ -49,10 +61,8 @@
     // The verification field's value can change without a DOM mutation.
     const poll = setInterval(check, 250);
     const fallback = setTimeout(() => {
-        if (!reportedUser && !document.querySelector('[data-lc-exit]')) {
-            reportedUser = true;
-            report({type:'dl-progress',stage:'needs_user'});
-        }
+        fallbackReady = true;
+        check();
     }, 10000);
     function stop() {
         observer.disconnect();

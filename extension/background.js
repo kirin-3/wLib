@@ -1373,11 +1373,50 @@ function finishLcHandoff(entry, value, navigate) {
         }
     }
 }
+// LC can redirect /masked/out straight to the mirror. That redirect can come
+// before the resolve records its tab, or (Zen, Firefox) in another tab the
+// browser created for the window. Only tabs created while a resolve opened or
+// ran, that loaded the requested masked URL, are taken. Early ones wait here
+// in memory until the resolve records its entry.
+const lcEarlyRedirects = new Map();
+function adoptLcTab(entry, tabId) {
+    if (entry.tabId === tabId) return;
+    resolveWindows.delete(entry.tabId);
+    entry.tabId = tabId;
+    entry.bound = true;
+    // Its window is unknown here, so the tab itself is closed when the resolve ends.
+    entry.duplicates.add(tabId);
+    resolveWindows.set(tabId, entry);
+    saveResolveWindows();
+}
 function onLcRedirect(details) {
+    if (details.type !== 'main_frame'
+        || !/^https:\/\/lewdcorner\.com\/masked\/(?:out|continue)(?:\?|$)/.test(details.url)) return;
     const entry = resolveWindows.get(details.tabId);
-    if (!entry || entry.site !== 'lc' || details.type !== 'main_frame'
-        || !/^https:\/\/lewdcorner\.com\/masked\/continue(?:\?|$)/.test(details.url)) return;
-    finishLcHandoff(entry, details.redirectUrl, false);
+    if (entry) {
+        if (entry.site === 'lc') finishLcHandoff(entry, details.redirectUrl, false);
+        return;
+    }
+    if (!resolveSpawnedTabs.has(details.tabId) || !/^https:\/\/lewdcorner\.com\/masked\/out\?/.test(details.url)
+        || !lcMirror(details.redirectUrl)) return;
+    const waiting = [...new Set(resolveWindows.values())].find(candidate =>
+        candidate.site === 'lc' && !candidate.finished && !candidate.bound && sameUrl(candidate.url, details.url));
+    if (waiting) {
+        adoptLcTab(waiting, details.tabId);
+        finishLcHandoff(waiting, details.redirectUrl, false);
+    } else if (resolveOpening.size) {
+        lcEarlyRedirects.set(details.tabId, {url:details.url, redirectUrl:details.redirectUrl});
+    }
+}
+function takeEarlyLcRedirect(entry) {
+    for (const [tabId, early] of lcEarlyRedirects) {
+        if (!sameUrl(early.url, entry.url)) continue;
+        lcEarlyRedirects.delete(tabId);
+        adoptLcTab(entry, tabId);
+        // The share page may have asked for ownership before the entry existed.
+        finishLcHandoff(entry, early.redirectUrl, true);
+        return;
+    }
 }
 let lcRedirectEvent;
 function syncLcRedirectListener(allowed = true) {
@@ -1387,7 +1426,7 @@ function syncLcRedirectListener(allowed = true) {
         lcRedirectEvent?.removeListener(onLcRedirect);
         lcRedirectEvent = event;
         event?.addListener(onLcRedirect, {
-            urls:['https://lewdcorner.com/masked/continue*'], types:['main_frame'],
+            urls:['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*'], types:['main_frame'],
         });
     } catch (_) { lcRedirectEvent = undefined; }
 }
@@ -1508,12 +1547,14 @@ async function bridgeHandleResolve(message) {
         entry.timer = setTimeout(()=>finishResolve(entry,{ok:false,error:'timed out'}),needsUser ? 300000 : 30000);
         saveResolveWindows();
         sendResolveMessage({type:'resolve_progress',id,stage:needsUser ? 'needs_user' : 'opened'});
+        if (site === 'lc') takeEarlyLcRedirect(entry);
         if (needsUser) await focusF95Window(win.id);
     } catch (_) {
         if (win?.id != null) { try { await chrome.windows.remove(win.id); } catch (_) {} }
         sendResolveMessage({type:'resolve_result',id,ok:false,error:'could not open resolve window'});
     } finally {
         resolveOpening.delete(id);
+        if (!resolveOpening.size) lcEarlyRedirects.clear();
         forgetSpawnedTabsWhenIdle();
     }
 }

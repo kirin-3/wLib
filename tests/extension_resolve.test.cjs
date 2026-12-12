@@ -310,36 +310,63 @@ test('a tab that loaded the requested URL is claimed even if the window reported
     }
 });
 
-test('LC resolve accepts only masked links with permission and captures a redirect in its own tab', async () => {
-    const messages = [], created = [], removed = [];
-    let redirect, ownedMessage, permission = false;
+const lcMasked = 'https://lewdcorner.com/masked/out?t=fake&r=fake';
+
+function lcResolveBrowser({permission = true, buzzAllowed = false, spawnedTabs = [9], onWindowCreate} = {}) {
+    const clock = fakeClock();
+    const messages = [], created = [], removed = [], navigations = [], windowUpdates = [], closedTabs = [];
+    let redirect, ownedMessage, redirectFilter, tabCreated;
     const chrome = {
         runtime:{onMessage:{addListener(fn){ownedMessage = fn;}}},
-        permissions:{contains:async ({origins}) => origins ? origins[0] === 'https://lewdcorner.com/*' : permission},
+        permissions:{contains:async ({origins}) => {
+            if (!origins) return permission;
+            return origins[0] === 'https://lewdcorner.com/*' || (buzzAllowed && origins[0] === 'https://bzzhr.to/*');
+        }},
         webRequest:{onBeforeRedirect:{addListener(fn, filter){
-            assert.equal(filter.urls[0], 'https://lewdcorner.com/masked/continue*');
-            assert.equal(filter.types[0], 'main_frame');
             redirect = fn;
+            redirectFilter = filter;
         }}},
-        windows:{create:async options=>{created.push({...options});return {id:7,state:'minimized',tabs:[{id:9}]};},
-            remove:async id=>{removed.push(id);}},
+        tabs:{update:async (...args)=>{navigations.push(args);},remove:async id=>{closedTabs.push(id);},
+            onCreated:{addListener(fn){tabCreated = fn;}}},
+        windows:{create:async options=>{
+            created.push({...options});
+            // The browser creates the window's tabs before create() returns.
+            for (const id of spawnedTabs) tabCreated?.({id,windowId:7});
+            onWindowCreate?.(sendRedirect);
+            return {id:7,state:'minimized',tabs:[{id:9}]};
+        },
+            remove:async id=>{removed.push(id);},update:async (...args)=>{windowUpdates.push(args);}},
     };
-    const context = vm.createContext({chrome,console,URL,AbortController,setTimeout,clearTimeout,output:messages});
+    const sendRedirect = details=>redirect({tabId:9,type:'main_frame',url:lcMasked,...details});
+    const socket = {readyState:1,send:value=>messages.push(JSON.parse(value))};
+    const context = vm.createContext({chrome,console,URL,AbortController,setTimeout:clock.setTimeout,clearTimeout:clock.clear,socket});
     vm.runInContext(source('background.js'), context);
-    vm.runInContext('bridgeSocket = {readyState:1,send:value=>output.push(JSON.parse(value))}', context);
-    const masked = 'https://lewdcorner.com/masked/out?t=fake&r=fake';
-    const run = url => vm.runInContext(`bridgeHandleResolve({id:"lc",url:${JSON.stringify(url)},host:"mega"})`, context);
+    vm.runInContext('bridgeSocket = socket', context);
+    return {
+        clock, messages, created, removed, navigations, windowUpdates, closedTabs, redirectFilter, ownedMessage,
+        redirect:sendRedirect,
+        allowDownloads:()=>{permission = true;},
+        run:(url = lcMasked, host = 'mega')=>vm.runInContext(`bridgeHandleResolve(${JSON.stringify({id:'lc',url,host})})`, context),
+        entry:(tabId = 9)=>vm.runInContext(`resolveWindows.get(${tabId})`, context),
+        earlyRedirects:()=>vm.runInContext('lcEarlyRedirects.size', context),
+    };
+}
+
+test('LC resolve accepts only masked links with permission and captures a redirect in its own tab', async () => {
+    const {messages, created, removed, redirect, redirectFilter, ownedMessage, allowDownloads, run} = lcResolveBrowser({permission:false});
+    assert.deepEqual([...redirectFilter.urls], ['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*']);
+    assert.deepEqual([...redirectFilter.types], ['main_frame']);
     await run('https://lewdcorner.com/proxy.php?link=fake');
-    await run(masked + '#fragment');
-    await run(masked);
+    await run(lcMasked + '#fragment');
+    await run();
     assert.deepEqual(created, []);
     assert.match(messages.at(-1).error, /Turn on LewdCorner downloads/);
-    permission = true;
-    await run(masked);
-    assert.deepEqual(created, [{url:masked,state:'minimized',focused:false}]);
+    allowDownloads();
+    await run();
+    assert.deepEqual(created, [{url:lcMasked,state:'minimized',focused:false}]);
     assert.deepEqual({...messages.at(-1)}, {type:'resolve_progress',id:'lc',stage:'opened'});
     let ownership;
-    ownedMessage({type:'dl-owned?',url:masked}, {tab:{id:12,windowId:5},frameId:0}, reply=>ownership=reply);
+    ownedMessage({type:'dl-owned?',url:lcMasked}, {tab:{id:12,windowId:5},frameId:0}, reply=>ownership=reply);
     assert.equal(ownership.owned, false);
     const event = {tabId:9,type:'main_frame',url:'https://lewdcorner.com/masked/continue',redirectUrl:'https://mega.nz/file/abc#key'};
     for (const changes of [
@@ -352,67 +379,233 @@ test('LC resolve accepts only masked links with permission and captures a redire
     assert.equal(messages.at(-1).url, event.redirectUrl);
 });
 
-test('LC hands Buzzheavier redirects to the owned share tab or asks for permission', () => {
-    const messages = [], removed = [];
-    const chrome = {runtime:{onMessage:{addListener(){}}},windows:{remove:async id=>{removed.push(id);}}};
-    const context = vm.createContext({chrome,console,URL,AbortController,setTimeout,clearTimeout,output:messages});
-    vm.runInContext(source('background.js'), context);
-    vm.runInContext(`
-        bridgeSocket = {readyState:1,send:value=>output.push(JSON.parse(value))};
-        const lcEntry = {id:'lc',site:'lc',url:'https://lewdcorner.com/masked/out?t=fake',buzzAllowed:['https://bzzhr.to/*'],
-            windowId:7,tabId:9,bound:true,duplicates:new Set()};
-        const event = {tabId:9,type:'main_frame',url:'https://lewdcorner.com/masked/continue',redirectUrl:'https://bzzhr.to/fixture'};
-        resolveWindows.set(9,lcEntry);
-        onLcRedirect(event);
-    `, context);
-    assert.equal(vm.runInContext('resolveEntryFor({tab:{id:9}}, event.redirectUrl) === lcEntry', context), true);
-    assert.equal(vm.runInContext('lcEntry.url === event.redirectUrl', context), true);
+test('LC masked out ignores redirects within LC and redirects from an unrelated tab', async () => {
+    const {run, redirect, messages, removed} = lcResolveBrowser();
+    await run();
+    redirect({redirectUrl:'https://lewdcorner.com/login/'});
+    redirect({redirectUrl:'https://www.lewdcorner.com/masked/out?t=fake'});
+    redirect({tabId:12,redirectUrl:'https://pixeldrain.com/u/abc'});
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
     assert.deepEqual(removed, []);
-    vm.runInContext(`
-        const denied = {...lcEntry,lcHandoff:false,buzzAllowed:[],id:'denied',tabId:10,windowId:8};
-        resolveWindows.set(10,denied);
-        onLcRedirect({...event,tabId:10});
-    `, context);
-    assert.deepEqual(removed, [8]);
-    assert.equal(messages.at(-1).needs_permission, 'buzzheavier');
-    assert.equal(messages.at(-1).url, 'https://bzzhr.to/fixture');
 });
 
-test('LC exit waits for the user and presses Continue once per answer', async () => {
-    const html = readFileSync(join(__dirname,'fixtures/lc_exit_page.html'),'utf8');
+for (const chained of [false, true]) {
+    test(`LC reports the mirror once ${chained ? 'via masked continue' : 'directly from masked out'}`, async () => {
+        const {run, redirect, messages, removed, windowUpdates} = lcResolveBrowser();
+        const continueUrl = 'https://lewdcorner.com/masked/continue';
+        const mirror = 'https://pixeldrain.com/u/abc';
+        await run(lcMasked, 'pixeldrain');
+        if (chained) {
+            redirect({redirectUrl:continueUrl});
+            assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+        }
+        const handoff = {url:chained ? continueUrl : lcMasked,redirectUrl:mirror};
+        redirect(handoff);
+        redirect(handoff);
+        assert.deepEqual(messages, [
+            {type:'resolve_progress',id:'lc',stage:'opened'},
+            {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'},
+        ]);
+        assert.deepEqual(windowUpdates, []);
+        assert.deepEqual(removed, [7]);
+    });
+}
+
+test('LC masked out hands Buzzheavier redirects to the same tab or asks for permission', async () => {
+    const redirectUrl = 'https://bzzhr.to/fixture';
+    const allowed = lcResolveBrowser({buzzAllowed:true});
+    await allowed.run();
+    allowed.redirect({redirectUrl});
+    assert.equal(allowed.entry().lcHandoff, true);
+    assert.equal(allowed.entry().url, redirectUrl);
+    assert.equal(allowed.entry().host, 'buzzheavier');
+    assert.deepEqual(allowed.messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+    assert.deepEqual(allowed.navigations, []);
+    assert.deepEqual(allowed.removed, []);
+
+    const denied = lcResolveBrowser();
+    await denied.run();
+    denied.redirect({redirectUrl});
+    assert.deepEqual(denied.messages.at(-1), {
+        type:'resolve_result',id:'lc',ok:true,url:redirectUrl,host:'buzzheavier',needs_permission:'buzzheavier',
+    });
+    assert.deepEqual(denied.navigations, []);
+    assert.deepEqual(denied.removed, [7]);
+});
+
+test('LC takes a masked out redirect that arrives before the resolve records its tab', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, messages, removed, closedTabs, earlyRedirects} = lcResolveBrowser({
+        onWindowCreate:redirect=>redirect({redirectUrl:mirror}),
+    });
+    await run(lcMasked, 'pixeldrain');
+    assert.deepEqual(messages, [
+        {type:'resolve_progress',id:'lc',stage:'opened'},
+        {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'},
+    ]);
+    assert.deepEqual(removed, [7]);
+    assert.deepEqual(closedTabs, []);
+    assert.equal(earlyRedirects(), 0);
+});
+
+test('LC takes a masked out redirect from another tab the browser created for the window', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, redirect, messages, removed, closedTabs} = lcResolveBrowser({spawnedTabs:[9, 11]});
+    await run(lcMasked, 'pixeldrain');
+    redirect({tabId:11,url:'https://lewdcorner.com/masked/out?t=other&r=fake',redirectUrl:mirror});
+    redirect({tabId:11,redirectUrl:'https://lewdcorner.com/login/'});
+    assert.equal(messages.length, 1);
+    redirect({tabId:11,redirectUrl:mirror});
+    assert.deepEqual(messages.at(-1), {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'});
+    assert.deepEqual(closedTabs, [11]);
+    assert.deepEqual(removed, [7]);
+});
+
+test('LC reloads an early Buzzheavier redirect in the adopted tab so its page can claim it', async () => {
+    const redirectUrl = 'https://bzzhr.to/fixture';
+    const {run, entry, messages, navigations, removed} = lcResolveBrowser({
+        buzzAllowed:true, spawnedTabs:[9, 11],
+        onWindowCreate:redirect=>redirect({tabId:11,redirectUrl}),
+    });
+    await run();
+    assert.equal(entry(9), undefined);
+    assert.equal(entry(11).lcHandoff, true);
+    assert.equal(entry(11).url, redirectUrl);
+    assert.deepEqual(navigations.map(([tabId, change])=>[tabId, {...change}]), [[11, {url:redirectUrl}]]);
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+    assert.deepEqual(removed, []);
+});
+
+test('LC drops early redirects that no resolve takes', async () => {
+    const {run, messages, earlyRedirects} = lcResolveBrowser({
+        spawnedTabs:[9, 11],
+        onWindowCreate:redirect=>redirect({tabId:11,url:'https://lewdcorner.com/masked/out?t=other&r=fake',redirectUrl:'https://pixeldrain.com/u/abc'}),
+    });
+    await run();
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+    assert.equal(earlyRedirects(), 0);
+});
+
+test('LC resolve times out and closes its minimized window at 30 seconds', async () => {
+    const {clock, run, messages, removed, windowUpdates} = lcResolveBrowser();
+    await run();
+    await clock.advance(29999);
+    const opened = {type:'resolve_progress',id:'lc',stage:'opened'};
+    assert.deepEqual(messages, [opened]);
+    assert.deepEqual(removed, []);
+    await clock.advance(30000);
+    assert.deepEqual(messages, [opened, {type:'resolve_result',id:'lc',ok:false,error:'timed out'}]);
+    assert.deepEqual(removed, [7]);
+    assert.deepEqual(windowUpdates, []);
+});
+
+const lcExitFixture = name => readFileSync(join(__dirname,`fixtures/lc_exit_${name}.html`),'utf8');
+
+async function runLcExit(html) {
+    const clock = fakeClock();
     const response = {value:''};
     const sent = [];
-    let clickCount = 0, poll, submit;
+    let clickCount = 0, mutation, submit;
     const button = {disabled:false,click(){clickCount++;}};
-    const exit = {dataset:{captchaRequired:/data-captcha-required="([^"]+)"/.exec(html)[1]},
+    const exit = {
+        get dataset() { return {captchaRequired:/data-captcha-required="([^"]+)"/.exec(html)?.[1]}; },
         querySelector(selector){
             if (selector === 'textarea[name="h-captcha-response"]' && html.includes('name="h-captcha-response"')) return response;
             if (selector === 'form[action="/masked/continue"] button[type="submit"]'
                 && html.includes('action="/masked/continue"') && html.includes('type="submit"')) return button;
             return null;
-        }};
-    const document = {readyState:'complete',querySelector:()=>exit,addEventListener:(_, listener)=>{submit=listener;}};
-    class Observer {observe(){}}
+        },
+    };
+    const selectorMatches = {
+        '#challenge-form': () => html.includes('id="challenge-form"'),
+        '.cf-turnstile': () => html.includes('class="cf-turnstile"'),
+        '#cf-challenge-running': () => html.includes('id="cf-challenge-running"'),
+        'form[action*="/login/login"] input[type="password"]': () => /<form[^>]+action="[^"]*\/login\/login[^"]*"[^>]*>(?:(?!<\/form>)[\s\S])*<input[^>]+type="password"/.test(html),
+    };
+    const document = {
+        readyState:'complete',
+        get title() { return /<title>(.*?)<\/title>/.exec(html)?.[1] ?? ''; },
+        get scripts() { return Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g), match => ({textContent:match[1]})); },
+        querySelector(selector) {
+            if (selector === '[data-lc-exit]') return html.includes('data-lc-exit') ? exit : null;
+            return selector.split(',').some(part => selectorMatches[part.trim()]?.()) ? {} : null;
+        },
+        addEventListener:(_, listener)=>{submit=listener;},
+    };
+    class Observer {
+        constructor(callback) { mutation = callback; }
+        observe() {}
+    }
     vm.runInNewContext(source('lc-exit-resolve.js'),{
-        document,location:{href:'https://lewdcorner.com/masked/out?t=fake'},MutationObserver:Observer,
-        setTimeout:()=>0,setInterval:callback=>{poll=callback;},
+        document,location:{href:lcMasked},MutationObserver:Observer,
+        setTimeout:clock.setTimeout,clearTimeout:clock.clear,setInterval:clock.setInterval,clearInterval:clock.clear,
         chrome:{runtime:{sendMessage:async message=>{sent.push(message);return {owned:true,site:'lc'};}}},
     });
     await flush();
-    assert.equal(sent.filter(message=>message.stage==='needs_user').length, 1);
-    poll();
-    assert.equal(clickCount, 0);
+    return {
+        clock, response, sent,
+        clicks:()=>clickCount,
+        userPrompts:()=>sent.filter(message=>message.type==='dl-progress' && message.stage==='needs_user').length,
+        replacePage(page) { html = page; },
+        mutate:()=>mutation(),
+        submit:()=>submit({target:{matches:()=>true,querySelector:()=>response}}),
+    };
+}
+
+test('LC exit waits for the user and presses Continue once per answer', async () => {
+    const {clock, response, sent, clicks, userPrompts, submit} = await runLcExit(lcExitFixture('page'));
+    assert.equal(userPrompts(), 1);
+    await clock.advance(250);
+    assert.equal(clicks(), 0);
     response.value = 'form-owned-fixture';
-    poll();
-    poll();
-    assert.equal(clickCount, 1);
+    await clock.advance(750);
+    assert.equal(clicks(), 1);
     response.value = '';
-    poll();
+    await clock.advance(1000);
     response.value = 'second-fixture';
-    submit({target:{matches:()=>true,querySelector:()=>response}});
-    poll();
-    assert.equal(clickCount, 1);
+    submit();
+    await clock.advance(1250);
+    assert.equal(clicks(), 1);
     assert.equal(sent.some(message=>JSON.stringify(message).includes('form-owned-fixture')), false);
+});
+
+for (const page of ['cloudflare', 'login', 'unknown']) {
+    test(`LC exit handles the ${page} page after the ten-second grace period`, async () => {
+        const {clock, userPrompts, mutate} = await runLcExit(lcExitFixture(page));
+        await clock.advance(9999);
+        assert.equal(userPrompts(), 0);
+        await clock.advance(10000);
+        const expectedPrompts = page === 'unknown' ? 0 : 1;
+        assert.equal(userPrompts(), expectedPrompts);
+        mutate();
+        await clock.advance(30000);
+        assert.equal(userPrompts(), expectedPrompts);
+    });
+}
+
+test('LC exit detects a challenge added after the grace period on a mutation or a poll', async () => {
+    for (const notify of [true, false]) {
+        const {clock, userPrompts, replacePage, mutate} = await runLcExit(lcExitFixture('unknown'));
+        await clock.advance(10001);
+        assert.equal(userPrompts(), 0);
+        replacePage(lcExitFixture('cloudflare').replace('<title>Just a moment...</title>', '').replace('<form id="challenge-form"></form>', ''));
+        if (notify) mutate();
+        else await clock.advance(10250);
+        assert.equal(userPrompts(), 1);
+    }
+});
+
+test('LC exit continues to hCaptcha after a Cloudflare challenge', async () => {
+    const {clock, userPrompts, replacePage, mutate, response, clicks} = await runLcExit(lcExitFixture('cloudflare'));
+    await clock.advance(10000);
+    assert.equal(userPrompts(), 1);
+    replacePage(lcExitFixture('page'));
+    mutate();
+    assert.equal(clicks(), 0);
+    response.value = 'form-owned-fixture';
+    await clock.advance(10500);
+    assert.equal(clicks(), 1);
+    assert.equal(userPrompts(), 1);
 });
 
 test('finishResolve includes navigator.userAgent only on successful results', () => {
