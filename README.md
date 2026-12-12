@@ -246,19 +246,19 @@ Other apps have things wLib doesn't yet, such as machine translation, keeping ol
   </tr>
   <tr>
     <td align="center"><b>Appearance</b></td>
-    <td align="center"><b>Wine, Proton and gamescope</b></td>
+    <td align="center"><b>Running games: Wine and Proton</b></td>
   </tr>
   <tr>
     <td><img src="docs/screenshots/settings-appearance.png" alt="Appearance" /></td>
-    <td><img src="docs/screenshots/settings-wine.png" alt="Wine, Proton and gamescope" /></td>
+    <td><img src="docs/screenshots/settings-wine.png" alt="Running games: Wine and Proton" /></td>
   </tr>
   <tr>
-    <td align="center"><b>Steam and custom tools</b></td>
-    <td align="center"><b>Library folders and LewdCorner</b></td>
+    <td align="center"><b>Steam and advanced</b></td>
+    <td align="center"><b>Library folders and collections</b></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/settings-steam.png" alt="Steam and custom tools" /></td>
-    <td><img src="docs/screenshots/settings-library.png" alt="Library folders and LewdCorner" /></td>
+    <td><img src="docs/screenshots/settings-steam.png" alt="Steam and advanced" /></td>
+    <td><img src="docs/screenshots/settings-library.png" alt="Library folders and collections" /></td>
   </tr>
 </table>
 
