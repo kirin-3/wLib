@@ -39,21 +39,62 @@ export function platformLabel(value: string): string {
 }
 export const visibleArchivePassword = (password: string | null | undefined): string =>
   (password ?? "").trim();
-/** Old builds (from an older-version spoiler) are kept apart from the others, whatever their platform. */
-export function orderBuilds(builds: UpdateBuild[], host: HostPlatform): { suitable: UpdateBuild[]; other: UpdateBuild[]; old: UpdateBuild[] } {
+/** The picker's groups: see `orderBuilds()`. */
+export interface OrderedBuilds {
+  /** Full, compressed and patch builds for this computer; the preselection comes from here. */
+  suitable: UpdateBuild[];
+  /** Full, compressed and patch builds for other platforms ("Other platforms"). */
+  other: UpdateBuild[];
+  /** Editions and other episodes, any platform ("Other builds and episodes"). */
+  variants: UpdateBuild[];
+  /** Older versions, any platform. */
+  old: UpdateBuild[];
+  /** Extras, for an installed game in game mode only ("Additional files"). */
+  extras: UpdateBuild[];
+}
+export interface OrderOptions {
+  mode?: PickerMode | undefined;
+  /** The game is installed (not wishlisted), so it can take mods. */
+  installed?: boolean | undefined;
+}
+const VARIANT_KINDS = ["edition", "episode"];
+// Inside a platform: the full build, then the compressed one, then patches.
+const KIND_ORDER = ["full", "compressed", "patch"];
+const kindRank = (build: UpdateBuild): number => {
+  const index = KIND_ORDER.indexOf(build.kind);
+  return index < 0 ? KIND_ORDER.length : index;
+};
+/**
+ * Groups the thread's builds for the picker. Old builds are kept apart whatever
+ * their platform. In game mode, editions and episodes get their own group and
+ * extras show only for an installed game; mod mode lists every current build
+ * by platform, as `pickerBuilds()` already chose them.
+ */
+export function orderBuilds(builds: UpdateBuild[], host: HostPlatform, options: OrderOptions = {}): OrderedBuilds {
   const order = host === "linux" ? ["linux", "windows/linux", "windows", "all", "unknown"] : ["windows", "windows/linux", "all", "unknown"];
-  const current = builds.filter(build => build.kind !== "old");
+  const game = (options.mode ?? "game") === "game";
+  const current = builds.filter(build => build.kind !== "old"
+    && (!game || (!VARIANT_KINDS.includes(build.kind) && build.kind !== "extra")));
+  const byKind = (list: UpdateBuild[]) => list.slice().sort((a, b) => kindRank(a) - kindRank(b));
   return {
-    suitable: current.filter(build => suitable(build, host)).slice().sort((a,b) => order.indexOf(a.platform) - order.indexOf(b.platform)),
-    other: current.filter(build => !suitable(build, host)),
+    suitable: byKind(current.filter(build => suitable(build, host))).sort((a,b) => order.indexOf(a.platform) - order.indexOf(b.platform)),
+    other: byKind(current.filter(build => !suitable(build, host))),
+    variants: game ? builds.filter(build => VARIANT_KINDS.includes(build.kind)) : [],
     old: builds.filter(build => build.kind === "old"),
+    extras: game && options.installed ? builds.filter(build => build.kind === "extra") : [],
   };
 }
+const firstInAppMirror = (build: UpdateBuild): UpdateMirror | undefined =>
+  build.mirrors.filter(inAppMirror).sort((a,b) => hostRank(a) - hostRank(b))[0];
+/** A suitable full build with an in-app mirror; else a suitable compressed one. Never an edition, episode, extra, old build or patch. */
 export function preselect(builds: UpdateBuild[], host: HostPlatform): { build: UpdateBuild; mirror: UpdateMirror } | null {
-  for (const build of orderBuilds(builds, host).suitable) {
-    if (build.kind !== "full") continue;
-    const mirror = build.mirrors.filter(inAppMirror).sort((a,b) => hostRank(a) - hostRank(b))[0];
-    if (mirror) return {build, mirror};
+  const ordered = orderBuilds(builds, host).suitable;
+  for (const kind of ["full", "compressed"]) {
+    for (const build of ordered) {
+      if (build.kind !== kind) continue;
+      const mirror = firstInAppMirror(build);
+      if (mirror) return {build, mirror};
+    }
   }
   return null;
 }
@@ -74,7 +115,7 @@ export function bulkDownloadDecision(
   if (!builds.length) return { kind: "needs-choice", reason: "No builds were found in the thread" };
   if (!usable.length && ordered.old.some(build => suitable(build, host))) return { kind: "needs-choice", reason: "Only older versions were found" };
   if (!usable.length) return { kind: "needs-choice", reason: "No build for this platform was found" };
-  if (!usable.some(build => build.kind === "full")) return { kind: "needs-choice", reason: "Only patch builds were found" };
+  if (!usable.some(build => build.kind !== "patch")) return { kind: "needs-choice", reason: "Only patch builds were found" };
   return { kind: "needs-choice", reason: "No full build has an in-app mirror" };
 }
 const LC_DOWNLOAD_SWITCH_HINT = "Turn on LewdCorner downloads in the wLib extension settings";

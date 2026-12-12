@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from html.parser import HTMLParser
 from urllib.parse import SplitResult, urlsplit
 
@@ -335,6 +335,55 @@ def spoiler_title_kind(title: str, thread_version: str) -> str:
     return "ignore"
 
 
+# Kind words, checked in this order; the first match wins. "old" is not here:
+# it comes from where a build sits (an old spoiler or an old heading line).
+_ADDON_PATCH = re.compile(r"\b(?:un|de)censor(?:ed|ing)?\b|\btranslations?\b")
+_PATCH = re.compile(
+    r"\bpatch(?:es|ed)?\b(?!\s*notes?\b)|\bhot[ -]?fix(?:es)?\b|\bbug[ -]?fix(?:es)?\b"
+    + r"|\bcrash[ -]?fix(?:es)?\b|\bincremental\b|\bupdate[ -]?only\b"
+)
+_ADDON = re.compile(
+    r"\b(?:extras?|bonus(?:es)?|mod(?:s|ded)?|cheats?(?:\s+tables?)?|walkthroughs?"
+    + r"|guides?|galler(?:y|ies)|unlockers?|save\s*files?|saves|ost|soundtracks?"
+    + r"|art\s*books?|dlcs?)\b"
+)
+# A heading with these words names the game itself ("Modded version").
+_NOT_ADDON = re.compile(
+    r"\b(?:versions?|builds?|editions?|releases?|ports?|update[ -]?only|incremental)\b"
+)
+_COMPRESSED = re.compile(r"\b(?:compressed|compression|lite|light\s+version)\b")
+_EDITION = re.compile(
+    r"\b(?:[248]k|uhd|full\s*hd|hd|720p|1080p|1440p|2160p|editions?|remastered|definitive)\b"
+)
+_EPISODE_NUMBER = re.compile(
+    r"\b(?:season|episode|ep|chapter|ch|part)\.?\s*(\d+)", re.I
+)
+_EPISODE = re.compile(
+    r"\b(?:season|episode|ep|chapter|ch)\.?\s*\d+|\bside[ -]?stor(?:y|ies)\b|\bprologue\b"
+)
+_KIND_RULES: tuple[tuple[str, Callable[[str], bool]], ...] = (
+    ("extra", lambda t: bool(_ADDON_PATCH.search(t) and not _NOT_ADDON.search(t))),
+    ("patch", lambda t: bool(_PATCH.search(t))),
+    ("extra", lambda t: bool(_ADDON.search(t) and not _NOT_ADDON.search(t))),
+    ("compressed", lambda t: bool(_COMPRESSED.search(t))),
+    ("edition", lambda t: bool(_EDITION.search(t))),
+    ("episode", lambda t: bool(_EPISODE.search(t))),
+)
+
+
+def _is_old_heading(line: str) -> bool:
+    """A heading line that names older builds: "Old versions", "Legacy"."""
+    text = line.strip(" :-").lower()
+    if not text or len(text) > 40:
+        return False
+    if text == "legacy" or re.fullmatch(r"beta\s+(?:versions|builds|releases)", text):
+        return True
+    return bool(
+        _OLD_WORDS.search(text)
+        and re.search(r"\b(?:versions?|builds?|releases?)\b", text)
+    )
+
+
 def classify_build(label: str) -> tuple[str, str]:
     """Return the platform and kind described by a build heading."""
     text = label.lower()
@@ -360,12 +409,7 @@ def classify_build(label: str) -> tuple[str, str]:
         platform = "all"
     else:
         platform = "unknown"
-    if has(r"\b(patch|hotfix|incremental|update[ -]?only)\b"):
-        kind = "patch"
-    elif has(r"\b(extra|extras|bonus|walkthrough|cheat)\b"):
-        kind = "extra"
-    else:
-        kind = "full"
+    kind = next((kind for kind, matches in _KIND_RULES if matches(text)), "full")
     return platform, kind
 
 
@@ -561,16 +605,30 @@ class _Elements(HTMLParser):
         if line:
             self._lines.append(line)
 
+    def _break_event(self) -> None:
+        # A block tag ends the line for the heading tracker, as <br> does.
+        if self.anchor is None and not self.bold:
+            self.events.append(("break", "", {}))
+
     @property
     def lines(self) -> list[str]:
         tail = " ".join("".join(self._line_parts).split())
         return [*self._lines, tail] if tail else list(self._lines)
 
     def _flush_bold(self) -> None:
-        text = "".join(self.bold_parts).strip()
+        raw = "".join(self.bold_parts)
+        text = raw.strip()
         self.bold_parts = []
-        if text:
-            self.events.append(("b", text, {}))
+        if not text:
+            if "\n" in raw:
+                self.events.append(("break", "", {}))
+            return
+        # A line break at the edge of a bold ends the line, as one outside it does.
+        if raw.lstrip(" \t").startswith("\n"):
+            self.events.append(("break", "", {}))
+        self.events.append(("b", text, {}))
+        if raw.rstrip(" \t").endswith("\n"):
+            self.events.append(("break", "", {}))
 
     @override
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
@@ -632,6 +690,7 @@ class _Elements(HTMLParser):
             return
         if tag in _LINE_BREAK_START_TAGS:
             self._break_line()
+            self._break_event()
         if tag == "pre":
             self.pre += 1
         if "messageHide--link" in classes:
@@ -678,6 +737,7 @@ class _Elements(HTMLParser):
                     self.pre -= 1
                 if tag in _LINE_BREAK_END_TAGS:
                     self._break_line()
+                    self._break_event()
                 if tag == "a" and self.anchor is not None:
                     if self.anchor.get("tabindex", "").strip() != "-1":
                         self.events.append(
@@ -730,6 +790,100 @@ def _heading_lines(value: str) -> list[str]:
     return [line for line in lines if re.search(r"[A-Za-z0-9]", line)]
 
 
+@dataclass
+class _Heading:
+    """What a heading gives the lines below it."""
+
+    section: str = ""
+    label: str = ""
+    # The kind of the section heading's own words ("episode" for "Season 2").
+    section_kind: str = "full"
+    # Under an Extras, Bonus, Mods or Translations heading.
+    divider: bool = False
+    # Under an "Old versions" heading line.
+    old_line: bool = False
+
+
+@dataclass
+class _BuildNote:
+    """Parser-only facts about a build for the post-pass; never returned."""
+
+    old: bool
+    # A full build came before this one in the post.
+    after_main: bool
+    # The kind came from a heading on its own line, not from the build's line.
+    from_heading: bool
+    heading: str
+    # The heading text with the episode word, when the kind is episode.
+    episode_text: str
+    promoted: bool = False
+
+
+def _episode_numbers(text: str) -> set[int]:
+    return {int(m.group(1)) for m in _EPISODE_NUMBER.finditer(text)}
+
+
+def _names_version(text: str, version: str) -> bool:
+    """True when an episode heading names the thread's version."""
+    numbers = _episode_numbers(version)
+    if numbers & _episode_numbers(text):
+        return True
+    return bool(_versions_in(version) & _versions_in(text))
+
+
+def _episode_key(text: str) -> str:
+    numbers = sorted(_episode_numbers(text))
+    return ",".join(map(str, numbers)) if numbers else text.strip().lower()
+
+
+def _settle_kinds(builds: list[Build], notes: list[_BuildNote], version: str) -> None:
+    """Keep the main download from hiding behind a heading guess."""
+    pairs = list(zip(builds, notes, strict=True))
+    # 1. An edition or episode before the first full build is the main game.
+    for build, note in pairs:
+        if not (note.old or note.after_main) and build["kind"] in (
+            "edition",
+            "episode",
+        ):
+            build["kind"], note.promoted = "full", True
+    # 2. A first extra or patch block that only its heading named, with links
+    # to file hosts, is the game ("Bonus content included" above "Win:").
+    first = next((pair for pair in pairs if not pair[1].old), None)
+    if (
+        first is not None
+        and first[1].from_heading
+        and not first[1].after_main
+        and first[0]["kind"] in ("extra", "patch")
+    ):
+        for build, note in pairs:
+            if (
+                note.from_heading
+                and not (note.old or note.after_main)
+                and note.heading == first[1].heading
+                and build["kind"] in ("extra", "patch")
+                and any(m["host"] in HOST_DOMAINS for m in build["mirrors"])
+            ):
+                build["kind"] = "full"
+    # 3. Among the episodes that step 1 made the main build, the one that
+    # names the thread's version stays it, else the first. Episodes after a
+    # full build stay episodes: that build is the main one ("Ch. 1-4" in the
+    # title does not make an older "Chapter 1" block the main build).
+    episodes = [(build, note) for build, note in pairs if note.episode_text]
+    leading = [note for _, note in episodes if note.promoted]
+    if not leading:
+        return
+    main = next(
+        (
+            _episode_key(note.episode_text)
+            for note in leading
+            if _names_version(note.episode_text, version)
+        ),
+        _episode_key(leading[0].episode_text),
+    )
+    for build, note in episodes:
+        build["kind"] = "full" if _episode_key(note.episode_text) == main else "episode"
+
+
 def parse_download_links(
     html: str,
     site: lewdcorner.Site = "f95",
@@ -767,21 +921,34 @@ def parse_download_links(
     )
     active = not heading_present
     started = False
-    section = ""
-    label = ""
-    divider = False
+    h = _Heading()
     pending_part = ""
     # A part line that already labelled links is a fragment marker, not a build.
     part_linked = False
     glue = False
     # Builds inside a spoiler that names an older version are kind "old".
     old = False
-    saved: list[tuple[str, str, bool, str, bool, bool, bool]] = []
+    # A section heading on a line with links applies to that line only: at the
+    # line's end the heading state goes back to `line_start`.
+    line_start = replace(h)
+    line_section = False
+    line_scoped = False
+    # A spoiler under an episode, edition or compressed heading belongs to it:
+    # a plain heading inside ("Sandbox" under "Chapter 2") keeps that kind.
+    scope_kind = "full"
+    saved: list[tuple[_Heading, str, bool, bool, bool, str]] = []
     builds: list[Build] = []
+    notes: list[_BuildNote] = []
 
     def hold_part(line: str) -> None:
         nonlocal pending_part, part_linked, glue
         pending_part, part_linked, glue = line, False, False
+
+    def end_line() -> None:
+        nonlocal h, line_start, line_section, line_scoped
+        if line_scoped:
+            h = replace(line_start)
+        line_start, line_section, line_scoped = replace(h), False, False
 
     for index, (typ, value, attrs) in enumerate(events):
         if typ == "hidden_link" and active and site == "lc":
@@ -793,29 +960,35 @@ def parse_download_links(
             }
         if typ == "spoiler_open":
             # A spoiler is its own scope: what it sets ends where it ends.
-            saved.append((section, label, divider, pending_part, glue, old, active))
+            end_line()
+            saved.append((replace(h), pending_part, glue, old, active, scope_kind))
             glue = False
             spoiler_kind = spoiler_kinds[index]
+            if h.section_kind in ("compressed", "edition", "episode"):
+                scope_kind = h.section_kind
+            if spoiler_kind != "download":
+                # A spoiler right under an "Old versions" line holds old
+                # builds, whatever headings it has.
+                old = old or h.old_line
             if spoiler_kind == "download":
-                active, started, divider = True, True, False
-                section = label = pending_part = ""
+                active, started, scope_kind = True, True, "full"
+                h, pending_part = _Heading(), ""
             elif spoiler_kind == "part":
                 hold_part(value.strip().rstrip(" :"))
             elif spoiler_kind == "old":
-                section, label, divider, pending_part, old = (
-                    value.strip().rstrip(" :"),
-                    "",
-                    False,
-                    "",
-                    True,
-                )
+                h = _Heading(section=value.strip().rstrip(" :"))
+                pending_part, old = "", True
+            line_start = replace(h)
         elif typ == "spoiler_close":
+            end_line()
             if saved:
                 # In a headingless post, a known mirror can start the fallback
                 # download list even when that mirror was inside a spoiler.
-                section, label, divider, pending_part, glue, old, active = saved.pop()
+                h, pending_part, glue, old, active, scope_kind = saved.pop()
+                line_start = replace(h)
         elif typ == "break":
             glue = False
+            end_line()
         elif typ == "text":
             line = value.rstrip(" :")
             if _PART.fullmatch(line):
@@ -823,45 +996,68 @@ def parse_download_links(
             elif (
                 value.endswith(":")
                 and len(value) <= 60
-                and classify_build(line)[0] != "unknown"
+                and (
+                    classify_build(line) != ("unknown", "full")
+                    or (h.old_line and bool(_versions_in(line)))
+                )
             ):
-                # A plain "Win:" row label works like a bold platform heading.
-                label, pending_part, glue = line, "", False
+                # A plain "Win:" or "Compressed:" row label works like a bold
+                # build heading, so its links do not join the row above.
+                h.label, pending_part, glue = line, "", False
             else:
                 glue = bool(re.fullmatch(r"\s*[/&+|\-:,]\s*", value)) and glue
         elif typ == "b":
-            for line in _heading_lines(value):
+            for line_index, line in enumerate(_heading_lines(value)):
+                if line_index:
+                    # A line break inside the bold.
+                    end_line()
                 heading = _DOWNLOAD_HEADING.fullmatch(line)
                 if heading:
-                    active, started, divider, glue = True, True, False, False
-                    section = label = pending_part = ""
+                    active, started, glue = True, True, False
+                    h, pending_part = _Heading(), ""
                     line = heading.group(1).strip(" :")
                     if not line:
                         continue
                 if _DIVIDER.fullmatch(line):
-                    divider, section, label, pending_part, glue = (
-                        True,
-                        line,
-                        "",
-                        "",
-                        False,
-                    )
+                    h = _Heading(section=line, divider=True)
+                    pending_part, glue = "", False
                     continue
                 if _PART.fullmatch(line):
                     hold_part(line)
                     continue
+                if _is_old_heading(line):
+                    h = _Heading(section=line, old_line=True)
+                    pending_part, glue, line_section = "", False, True
+                    continue
                 platform, kind = classify_build(line)
-                if platform != "unknown" or kind != "full":
+                if h.old_line and not (
+                    platform != "unknown"
+                    or kind in ("compressed", "edition", "patch")
+                    or _versions_in(line)
+                    or _DATE_IN_TEXT.search(line)
+                ):
+                    # A heading that names no build ends the old section.
+                    h.old_line = False
+                if platform != "unknown" or h.old_line:
                     # A platform right after an unused part line makes that part a build name.
                     if pending_part:
                         if not part_linked:
-                            section = pending_part
+                            h.section, h.section_kind = pending_part, scope_kind
                         pending_part = ""
-                    label = f"{label}/{line}" if glue and label else line
+                    h.label = f"{h.label}/{line}" if glue and h.label else line
                 else:
                     pending_part = ""
-                    section = line
-                    label = ""
+                    h = replace(
+                        h,
+                        section=line,
+                        label="",
+                        section_kind=kind if kind != "full" else scope_kind,
+                        # An episode, edition or compressed heading ends an
+                        # Extras heading: it names builds of the game.
+                        divider=h.divider
+                        and kind not in ("compressed", "edition", "episode"),
+                    )
+                    line_section = True
                 glue = True
         elif typ == "a" and active:
             url = attrs.get("href", "")
@@ -895,11 +1091,19 @@ def parse_download_links(
                 )
             else:
                 host = known or domain.removeprefix("www.")
-            platform, kind = classify_build(label)
-            if old:
-                kind = "old"
-            elif divider and kind == "full":
+            line_scoped = line_scoped or line_section
+            platform, own_kind = classify_build(h.label)
+            # The build's own words win over the words of the heading above it.
+            kind = own_kind if own_kind != "full" else h.section_kind
+            if h.divider and kind != "patch":
                 kind = "extra"
+            from_heading = own_kind == "full" and kind != "full" and not line_scoped
+            in_old = old or h.old_line
+            episode_text = ""
+            if kind == "episode" and not in_old:
+                episode_text = h.label if own_kind == "episode" else h.section
+            if in_old:
+                kind = "old"
             anchor_part = _PART.search(value)
             if re.search(r"\b(full|complete|single)\b", value, re.I):
                 part = ""
@@ -910,8 +1114,8 @@ def parse_download_links(
                 part = f"Part {int(anchor_part.group(1))}"
             else:
                 part = ""
-            build_label = label or section or "Unknown"
-            key = (build_label, section, platform, kind)
+            build_label = h.label or h.section or "Unknown"
+            key = (build_label, h.section, platform, kind)
             build = next(
                 (
                     b
@@ -921,9 +1125,18 @@ def parse_download_links(
                 None,
             )
             if build is None:
+                notes.append(
+                    _BuildNote(
+                        old=in_old,
+                        after_main=any(b["kind"] == "full" for b in builds),
+                        from_heading=from_heading,
+                        heading=h.section,
+                        episode_text=episode_text,
+                    )
+                )
                 build = Build(
                     label=build_label,
-                    section=section,
+                    section=h.section,
                     platform=platform,
                     kind=kind,
                     mirrors=[],
@@ -939,6 +1152,7 @@ def parse_download_links(
                 }
             )
             glue = False
+    _settle_kinds(builds, notes, version)
     return {
         "version": version,
         "signed_in": signed_in,

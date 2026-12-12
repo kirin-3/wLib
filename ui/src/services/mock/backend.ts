@@ -3,7 +3,7 @@ import { parseMockSiteLinks } from "./siteLinks";
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
-import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateStatusResponse } from "../api";
+import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
@@ -148,6 +148,28 @@ const mockLocaleEmulatorStatus = (saved: string): LocaleEmulatorStatus => {
   }
   return { status: "missing", path: "", reason: "Locale Emulator is not installed, or LEProc.exe could not be found." };
 };
+
+// The "wlib-mock-thread-sections" thread: full, compressed, two episodes, a 4K
+// edition, an "Old versions" line with two builds and three extras.
+const MOCK_EXTRA_LABELS: Array<[string, string]> = [["walkthrough", "Walkthrough mod"], ["save", "Save file"], ["ost", "OST"]];
+function mockSectionBuilds(prefix: string): UpdateBuild[] {
+  const mirror = (id: string, host: string, label: string, inApp: boolean) =>
+    ({link_id:`${prefix}-${id}-${host}`, host, label, part:"", split:false, in_app:inApp});
+  const build = (label: string, section: string, platform: string, kind: string, mirrors: UpdateBuild["mirrors"]): UpdateBuild =>
+    ({label, section, platform, kind, mirrors});
+  return [
+    build("Win/Linux", "", "windows/linux", "full", [mirror("full", "pixeldrain", "Pixeldrain", true), mirror("full", "gofile", "Gofile", false)]),
+    build("Compressed", "Compressed", "unknown", "compressed", [mirror("compressed", "pixeldrain", "Pixeldrain", true)]),
+    build("Win", "Episode 1", "windows", "episode", [mirror("ep1", "mega", "MEGA", true)]),
+    build("Win", "Episode 2", "windows", "episode", [mirror("ep2", "mega", "MEGA", true)]),
+    build("4K Edition", "4K Edition", "unknown", "edition", [mirror("4k", "pixeldrain", "Pixeldrain", true)]),
+    build("v0.5", "Old versions", "unknown", "old", [mirror("old05", "mega", "MEGA", true)]),
+    build("v0.4", "Old versions", "unknown", "old", [mirror("old04", "mega", "MEGA", true)]),
+    build("Walkthrough mod", "", "unknown", "extra", [mirror("extra-walkthrough", "pixeldrain", "Pixeldrain", true)]),
+    build("Save file", "", "unknown", "extra", [mirror("extra-save", "mega", "MEGA", true)]),
+    build("OST", "", "unknown", "extra", [mirror("extra-ost", "gofile", "Gofile", false)]),
+  ];
+}
 
 function mockScreenshotUrls(url: string): { thumb: string; full: string } {
   if (/^https:\/\/(?:[^/]+\.)?lewdcorner\.com\//.test(url)) {
@@ -1781,6 +1803,12 @@ export class MockBackend {
         const option = sites.find(item => item.site === site);
         if (!option) return {success:false, sites, error:"This game has no available thread for downloads"};
         const prefix = site === "lc" ? "mock-lc" : "mock";
+        // "wlib-mock-thread-sections" = "on": a thread with every picker group.
+        // Use it with a wishlisted game in "wlib-mock-games" (no exe_path) to see
+        // the "Install the game first" line instead of Additional files.
+        if (localStorage.getItem("wlib-mock-thread-sections") === "on") {
+          return {success:true, site, sites, version:option.version || "v1.2", archive_password:"", builds:mockSectionBuilds(prefix)};
+        }
         return {success:true, site, sites, version:option.version || "v1.2", archive_password:"f95zone", builds:[{
           // Listed first, as a post with an "Old Versions" spoiler above the current links would be.
           label:"Win", section:"Old Versions", platform:"windows", kind:"old",
@@ -1818,7 +1846,8 @@ export class MockBackend {
         const gameId = Number(args[0]);
         const link = String(args[1]);
         const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
-        const label = link.includes("-mod-walkthrough-") ? "Walkthrough Mod" : "Uncensor Patch";
+        const label = MOCK_EXTRA_LABELS.find(([key]) => link.includes(`-extra-${key}-`))?.[1]
+          ?? (link.includes("-mod-walkthrough-") ? "Walkthrough Mod" : "Uncensor Patch");
         const host = link.split("-").at(-1) || "pixeldrain";
         const game = readMockGames().find((entry) => entry.id === gameId);
         return this._mockDownloads.add(method === "start_mod_download" ? "host" : "browser", gameId, game?.latest_version || game?.version || "v1.2",

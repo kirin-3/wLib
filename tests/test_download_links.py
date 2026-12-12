@@ -608,3 +608,481 @@ def test_fetch_thread_download_links_passes_password_without_logging_it(
     assert lc_res["success"] is True
     assert lc_res["archive_password"] == secret
     assert all(secret not in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("label", "kind"),
+    [
+        # Patch words.
+        ("Patch", "patch"),
+        ("Hotfix", "patch"),
+        ("Hot fix", "patch"),
+        ("Bug fix", "patch"),
+        ("Bugfix", "patch"),
+        ("Crash fix", "patch"),
+        ("Incremental", "patch"),
+        ("Win - Update Only", "patch"),
+        ("Patch notes", "full"),
+        # Add-on words.
+        ("Extra", "extra"),
+        ("Extras", "extra"),
+        ("Bonus", "extra"),
+        ("Mod", "extra"),
+        ("Modded", "extra"),
+        ("Cheat", "extra"),
+        ("Cheat table", "extra"),
+        ("Walkthrough", "extra"),
+        ("Guide", "extra"),
+        ("Gallery", "extra"),
+        ("Gallery unlocker", "extra"),
+        ("Unlocker", "extra"),
+        ("Save file", "extra"),
+        ("Saves", "extra"),
+        ("OST", "extra"),
+        ("Soundtrack", "extra"),
+        ("Artbook", "extra"),
+        ("Art book", "extra"),
+        ("DLC", "extra"),
+        ("Uncensor", "extra"),
+        ("Decensor", "extra"),
+        ("Translation", "extra"),
+        ("Spanish translation", "extra"),
+        # Uncensor, decensor and translation patches are add-ons, not patches.
+        ("Uncensor patch", "extra"),
+        ("Decensor patch", "extra"),
+        ("Translation patch", "extra"),
+        # Other patches with add-on words are patches.
+        ("Walkthrough mod patch", "patch"),
+        # These words name the game itself.
+        ("Translated version", "full"),
+        ("Modded version", "full"),
+        ("Mod build", "full"),
+        ("Bonus edition", "edition"),
+        ("Android port", "full"),
+        ("Translation - Update Only", "patch"),
+        ("Mod release", "full"),
+        ("Translation incremental", "patch"),
+        # Compressed words.
+        ("Compressed", "compressed"),
+        ("Compression", "compressed"),
+        ("Lite", "compressed"),
+        ("Light version", "compressed"),
+        # Edition words.
+        ("4K", "edition"),
+        ("2K", "edition"),
+        ("8K", "edition"),
+        ("UHD", "edition"),
+        ("Full HD", "edition"),
+        ("HD", "edition"),
+        ("720p", "edition"),
+        ("1080p", "edition"),
+        ("1440p", "edition"),
+        ("2160p", "edition"),
+        ("4K Edition", "edition"),
+        ("Remastered", "edition"),
+        ("Definitive", "edition"),
+        # Episode words.
+        ("Season 2", "episode"),
+        ("Episode 1", "episode"),
+        ("Ep. 3", "episode"),
+        ("Chapter 3", "episode"),
+        ("Ch.3", "episode"),
+        ("Side story", "episode"),
+        ("Prologue", "episode"),
+        ("Chapter", "full"),
+        # Rule order: patch, extra, compressed, edition, episode.
+        ("Compressed patch", "patch"),
+        ("Compressed OST", "extra"),
+        ("Compressed 4K", "compressed"),
+        ("HD Episode 2", "edition"),
+        ("Hotfix for Episode 2", "patch"),
+    ],
+)
+def test_classify_kind_words(label, kind):
+    assert classify_build(label)[1] == kind
+
+
+def test_compressed_build_that_names_its_platform():
+    assert classify_build("Compressed Win/Linux") == ("windows/linux", "compressed")
+
+
+def _kinds(html):
+    return [
+        (b["label"], b["section"], b["platform"], b["kind"])
+        for b in parse_download_links(html)["builds"]
+    ]
+
+
+def _row(label, key, host="https://mega.nz/file/"):
+    return f'<b>{label}</b>: <a href="{host}{key}#k">MEGA</a><br>'
+
+
+def test_add_ons_in_the_download_area():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + _row("Save file", "s")
+        + _row("Spanish translation", "t")
+        + _row("Uncensor patch", "u")
+        + _row("OST", "o")
+    )
+    assert [k[3] for k in _kinds(html)] == ["full", "extra", "extra", "extra", "extra"]
+
+
+def test_crash_fix_and_patch_notes():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + _row("Crash fix", "c")
+        + "<b>Patch notes</b><br>Fixed things.<br>"
+        + _row("Linux", "l")
+    )
+    assert [(k[0], k[3]) for k in _kinds(html)] == [
+        ("Win", "full"),
+        ("Crash fix", "patch"),
+        ("Linux", "full"),
+    ]
+
+
+def test_compressed_build_and_mac_after_it():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win/Linux", "wl")
+        + _row("Compressed", "c")
+        + _row("Mac", "m")
+    )
+    assert _kinds(html) == [
+        ("Win/Linux", "", "windows/linux", "full"),
+        ("Compressed", "Compressed", "unknown", "compressed"),
+        ("Mac", "", "mac", "full"),
+    ]
+
+
+def test_plain_text_kind_labels_start_their_own_build():
+    # Row labels without bold: "Compressed:" and "Walkthrough mod:" must not
+    # join the "Win" build above them.
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        'Win: <a href="https://mega.nz/file/w">MEGA</a><br>'
+        'Compressed: <a href="https://mega.nz/file/c">MEGA</a><br>'
+        'Walkthrough mod: <a href="https://mega.nz/file/x">MEGA</a><br>'
+        'Linux: <a href="https://mega.nz/file/l">MEGA</a>'
+    )
+    assert _kinds(html) == [
+        ("Win", "", "windows", "full"),
+        ("Compressed", "", "unknown", "compressed"),
+        ("Walkthrough mod", "", "unknown", "extra"),
+        ("Linux", "", "linux", "full"),
+    ]
+
+
+def test_section_on_its_own_line_covers_the_lines_below():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Compressed</b><br>"
+        + _row("Win", "cw")
+        + _row("Linux", "cl")
+    )
+    assert _kinds(html) == [
+        ("Win", "", "windows", "full"),
+        ("Win", "Compressed", "windows", "compressed"),
+        ("Linux", "Compressed", "linux", "compressed"),
+    ]
+
+
+def test_bold_with_trailing_line_break_is_its_own_line():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Compressed<br></b>"
+        + _row("Win", "cw")
+        + _row("Linux", "cl")
+    )
+    assert [k[3] for k in _kinds(html)] == ["full", "compressed", "compressed"]
+
+
+def test_hd_edition_beside_the_full_build():
+    html = _post("<b>DOWNLOAD</b><br>" + _row("Win", "w") + _row("4K Edition", "4k"))
+    assert _kinds(html) == [
+        ("Win", "", "windows", "full"),
+        ("4K Edition", "4K Edition", "unknown", "edition"),
+    ]
+
+
+def test_old_compressed_build_in_spoiler():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + _spoiler("Old versions", _row("Compressed", "oc"))
+    )
+    assert [k[3] for k in _kinds(html)] == ["full", "old"]
+
+
+def test_season_heading_gives_episode_kind_to_platform_lines():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Season 2</b><br>"
+        + _row("Linux", "s2")
+    )
+    assert _kinds(html)[1] == ("Linux", "Season 2", "linux", "episode")
+
+
+def test_own_patch_words_win_over_the_episode_heading():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Episode 2</b><br>"
+        + _row("Win - Update Only", "e2")
+    )
+    assert _kinds(html)[1] == ("Win - Update Only", "Episode 2", "windows", "patch")
+
+
+def test_old_versions_listed_by_line():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Old versions</b><br>"
+        + _row("v0.5", "5")
+        + _row("v0.4", "4")
+    )
+    assert _kinds(html) == [
+        ("Win", "", "windows", "full"),
+        ("v0.5", "Old versions", "unknown", "old"),
+        ("v0.4", "Old versions", "unknown", "old"),
+    ]
+
+
+@pytest.mark.parametrize(
+    "heading",
+    [
+        "Older versions",
+        "Previous versions",
+        "Archived versions",
+        "Beta versions",
+        "Old builds",
+        "Legacy",
+    ],
+)
+def test_other_old_line_headings(heading):
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + f"<b>{heading}</b><br>"
+        + _row("Win", "o")
+    )
+    assert [k[3] for k in _kinds(html)] == ["full", "old"]
+
+
+def test_old_section_ends_at_the_next_section_heading():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + "<b>Old versions</b><br>"
+        + _row("v0.5", "5")
+        + _row("v0.4 Win", "4")
+        + "<b>Extras</b><br>"
+        + _row("Walkthrough mod", "wm")
+    )
+    assert [(k[0], k[3]) for k in _kinds(html)] == [
+        ("Win", "full"),
+        ("v0.5", "old"),
+        ("v0.4 Win", "old"),
+        ("Walkthrough mod", "extra"),
+    ]
+
+
+def test_old_section_ends_at_a_download_heading_and_spoiler_end():
+    html = _post(
+        "<b>Old versions</b><br>"
+        + _row("v0.5", "5")
+        + "<b>DOWNLOAD</b><br>"
+        + _row("Win", "w")
+        + _spoiler("Changelog", "<b>Old builds</b><br>" + _row("v0.3", "3"))
+        + _row("Linux", "l")
+    )
+    assert [(k[0], k[3]) for k in _kinds(html)] == [
+        ("Win", "full"),
+        ("v0.3", "old"),
+        ("Linux", "full"),
+    ]
+
+
+def test_current_build_line_with_a_version_stays_full():
+    html = _post("<b>DOWNLOAD</b><br>" + _row("v0.6 Win", "w"), version="v0.6")
+    assert [k[3] for k in _kinds(html)] == ["full"]
+
+
+def test_thread_that_starts_with_an_hd_heading():
+    html = _post("<b>DOWNLOAD</b><br>" + _row("HD Version", "hd"))
+    assert [k[3] for k in _kinds(html)] == ["full"]
+
+
+def test_extras_heading_above_the_only_game_links():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Bonus content included</b><br>"
+        '<b>Win</b>: <a href="https://mega.nz/file/w#k">MEGA</a> - '
+        '<a href="https://pixeldrain.com/u/w">Pixeldrain</a>'
+    )
+    assert _kinds(html) == [("Win", "Bonus content included", "windows", "full")]
+
+
+def test_leading_add_on_line_stays_an_extra():
+    html = _post(
+        "<b>DOWNLOAD</b><br>" + _row("Walkthrough mod", "wm") + _row("Win", "w")
+    )
+    assert [(k[0], k[3]) for k in _kinds(html)] == [
+        ("Walkthrough mod", "extra"),
+        ("Win", "full"),
+    ]
+
+
+def test_leading_heading_block_without_file_hosts_stays_an_extra():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Bonus content</b><br>"
+        '<b>Win</b>: <a href="https://example.com/w">Site</a>'
+    )
+    assert [k[3] for k in _kinds(html)] == ["extra"]
+
+
+def test_no_promotion_inside_an_old_scope():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _spoiler("Old versions", "<b>4K</b><br>" + _row("Win", "o"))
+        + "<b>Old builds</b><br>"
+        + _row("HD", "h")
+    )
+    assert [k[3] for k in _kinds(html)] == ["old", "old"]
+
+
+def _episodes(version, first="Episode 1", second="Episode 2"):
+    return _post(
+        "<b>DOWNLOAD</b><br>"
+        + f"<b>{first}</b><br>"
+        + _row("Win", "e1")
+        + _row("Linux", "e1l")
+        + f"<b>{second}</b><br>"
+        + _row("Win", "e2"),
+        version=version,
+    )
+
+
+def test_thread_title_names_the_second_episode():
+    assert [(k[1], k[3]) for k in _kinds(_episodes("Ep. 2"))] == [
+        ("Episode 1", "episode"),
+        ("Episode 1", "episode"),
+        ("Episode 2", "full"),
+    ]
+
+
+def test_no_episode_matches():
+    assert [(k[1], k[3]) for k in _kinds(_episodes("v0.6"))] == [
+        ("Episode 1", "full"),
+        ("Episode 1", "full"),
+        ("Episode 2", "episode"),
+    ]
+
+
+def test_chapter_number_matches_another_format():
+    html = _episodes("Ch.3", "Chapter 2", "[Chapter 3]")
+    assert [k[3] for k in _kinds(html)] == ["episode", "episode", "full"]
+
+
+def test_episode_version_matches_the_thread_version():
+    html = _episodes("v0.21", "Episode 1 (v0.12)", "Episode 2 (v0.21)")
+    assert [k[3] for k in _kinds(html)] == ["episode", "episode", "full"]
+
+
+def test_lc_compressed_build_and_extra():
+    html = (FIXTURES.parent / "lc_thread_downloads.html").read_text()
+    html = html.replace(
+        "<b>DOWNLOAD</b><br>",
+        "<b>DOWNLOAD</b><br>"
+        + _row("Compressed", "lc-c")
+        + _row("Walkthrough mod", "lc-w"),
+        1,
+    )
+    builds = parse_download_links(html, "lc")["builds"]
+    assert [(b["label"], b["kind"]) for b in builds] == [
+        ("Compressed", "compressed"),
+        ("Walkthrough mod", "extra"),
+        ("Win", "full"),
+        ("Linux", "full"),
+    ]
+
+
+def test_spoiler_under_an_old_line_holds_old_builds():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win/Linux", "w")
+        + "<b>OLD VERSION</b><br>(2024-06-15)<br>"
+        + _spoiler(
+            "",
+            "<b>Act II</b><br>"
+            + _spoiler("", _row("Win/Linux", "a2"))
+            + "<b>Extras</b><br>"
+            + _row("Walkthrough", "a2w"),
+        )
+        + _row("Mac", "m")
+    )
+    assert [(k[0], k[3]) for k in _kinds(html)] == [
+        ("Win/Linux", "full"),
+        ("Win/Linux", "old"),
+        ("Walkthrough", "old"),
+        ("Mac", "old"),
+    ]
+
+
+def test_spoiler_under_an_episode_heading_keeps_the_episode_kind():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Chapter 3</b><br>"
+        + _row("Win/Linux", "c3")
+        + "<b>Chapter 2</b><br>"
+        + _spoiler(
+            "",
+            "<b>Sandbox<br>Win/Linux</b>: "
+            '<a href="https://mega.nz/file/sb#k">MEGA</a><br>'
+            + "<b>VN</b><br>"
+            + _row("Win/Linux", "vn"),
+        ),
+        version="Ch.3",
+    )
+    assert [(k[1], k[3]) for k in _kinds(html)] == [
+        ("Chapter 3", "full"),
+        ("Sandbox", "episode"),
+        ("VN", "episode"),
+    ]
+
+
+def test_episode_heading_ends_an_extras_heading():
+    html = _post(
+        "<b>DOWNLOAD</b><br><b>Episode 5</b><br>"
+        + _row("Win/Linux", "e5")
+        + _row("Extras", "x")
+        + "<b>Episode 4</b><br>"
+        + _row("Win/Linux", "e4"),
+        version="Ep.5",
+    )
+    assert [(k[0], k[1], k[3]) for k in _kinds(html)] == [
+        ("Win/Linux", "Episode 5", "full"),
+        ("Extras", "Extras", "extra"),
+        ("Win/Linux", "Episode 4", "episode"),
+    ]
+
+
+def test_title_chapter_range_does_not_promote_an_older_chapter():
+    html = _post(
+        "<b>DOWNLOAD</b><br>"
+        + _row("Win/Linux", "main")
+        + "<b>Chapter 1</b><br>"
+        + _row("Win/Linux", "c1")
+        + "<b>Chapter 2</b><br>"
+        + _row("Win/Linux", "c2"),
+        version="Ch. 1-4 v1.01",
+    )
+    assert [(k[1], k[3]) for k in _kinds(html)] == [
+        ("", "full"),
+        ("Chapter 1", "episode"),
+        ("Chapter 2", "episode"),
+    ]

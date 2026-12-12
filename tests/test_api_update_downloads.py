@@ -1476,3 +1476,123 @@ def test_mod_label_match_rules():
     assert not _mod_label_matches("Uncensor Patch", "Wanted-1.1-pc.zip")
     assert not _mod_label_matches("Mod", "WT_mod.zip")
     assert not _mod_label_matches("PC Patch (all)", "patch.zip")
+
+
+def _saved_full_job(label, host, mirror, kind="full", section=""):
+    from core.downloads.queue import QueueJob
+
+    return QueueJob(
+        id="saved",
+        kind="host",
+        game_id=1,
+        state="queued",
+        version="v2",
+        source={
+            "site": "f95",
+            "label": label,
+            "section": section,
+            "platform": "unknown" if label == "Compressed" else "windows",
+            "kind": kind,
+            "host": host,
+            "part": "",
+            "mirror": mirror,
+            "copy": 0,
+        },
+    )
+
+
+def _read_builds(monkeypatch, builds):
+    monkeypatch.setattr(
+        update_downloads.database,
+        "get_game",
+        lambda _: {"f95_url": "https://f95zone.to/threads/1/"},
+    )
+    monkeypatch.setattr(
+        update_downloads.scraper,
+        "fetch_thread_download_links",
+        lambda _: {"success": True, "version": "v2", "builds": builds},
+    )
+
+
+def _build(label, section, platform, kind, url, host="buzzheavier", mirror="BZZHR"):
+    return {
+        "label": label,
+        "section": section,
+        "platform": platform,
+        "kind": kind,
+        "mirrors": [
+            {"url": url, "host": host, "label": mirror, "part": "", "split": False}
+        ],
+    }
+
+
+def test_saved_job_finds_its_build_after_the_kind_changed(monkeypatch):
+    _read_builds(
+        monkeypatch,
+        [
+            _build("Win", "", "windows", "full", "https://buzzheavier.com/full"),
+            _build(
+                "Compressed",
+                "Compressed",
+                "unknown",
+                "compressed",
+                "https://buzzheavier.com/small",
+            ),
+        ],
+    )
+    service = UpdateDownloads(DownloadManager())
+    resolve = service.relink(
+        _saved_full_job("Compressed", "buzzheavier", "BZZHR", section="Compressed"),
+        user_action=True,
+    )
+    assert resolve(lambda _stage: None, None)["url"] == "https://buzzheavier.com/small"
+    # Saved before the section was read the same way, too.
+    resolve = service.relink(
+        _saved_full_job("Compressed", "buzzheavier", "BZZHR"), user_action=True
+    )
+    assert resolve(lambda _stage: None, None)["url"] == "https://buzzheavier.com/small"
+
+
+def test_saved_job_does_not_fall_back_to_an_old_build(monkeypatch):
+    from core.downloads.transfer import DownloadError
+
+    _read_builds(
+        monkeypatch,
+        [
+            _build(
+                "Win", "Old versions", "windows", "old", "https://buzzheavier.com/old"
+            )
+        ],
+    )
+    service = UpdateDownloads(DownloadManager())
+    with pytest.raises(DownloadError, match="Mirror no longer available"):
+        _ = service.relink(
+            _saved_full_job("Win", "buzzheavier", "BZZHR"), user_action=True
+        )
+    # A job that saved an old build may still find it in its new section.
+    resolve = service.relink(
+        _saved_full_job("Win", "buzzheavier", "BZZHR", kind="old", section="v0.4"),
+        user_action=True,
+    )
+    assert resolve(lambda _stage: None, None)["url"] == "https://buzzheavier.com/old"
+
+
+def test_saved_job_fallback_does_not_guess_between_two_candidates(monkeypatch):
+    from core.downloads.transfer import DownloadError
+
+    _read_builds(
+        monkeypatch,
+        [
+            _build(
+                "Win", "Season 1", "windows", "episode", "https://buzzheavier.com/s1"
+            ),
+            _build(
+                "Win", "Season 2", "windows", "episode", "https://buzzheavier.com/s2"
+            ),
+        ],
+    )
+    service = UpdateDownloads(DownloadManager())
+    with pytest.raises(DownloadError, match="more than one such mirror"):
+        _ = service.relink(
+            _saved_full_job("Win", "buzzheavier", "BZZHR"), user_action=True
+        )

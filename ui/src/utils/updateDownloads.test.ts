@@ -205,3 +205,69 @@ test('picker title says update only when a newer version is known',()=>{
   assert.equal(pickerTitle('game',false,{label:'Installed',from:'',to:'1.0'}),'Download again');
   assert.equal(pickerTitle('game',false,null),'Download again');
 });
+
+const kindBuild = (label: string, platform: string, kind: string, hosts: Array<[string, boolean]> = [['pixeldrain', true]]): UpdateBuild =>
+  ({label, section: '', platform, kind, mirrors: hosts.map(([host, inApp]) => ({link_id: `${label}-${host}`, host, label: host, part: '', split: false, in_app: inApp}))});
+
+test('picker groups: suitable, other, variants, old and extras', () => {
+  const builds = [
+    kindBuild('Compressed', 'windows/linux', 'compressed'),
+    kindBuild('Win/Linux', 'windows/linux', 'full'),
+    kindBuild('Patch', 'windows/linux', 'patch'),
+    kindBuild('Mac', 'mac', 'full'),
+    kindBuild('Mac compressed', 'mac', 'compressed'),
+    kindBuild('Episode 1', 'windows', 'episode'),
+    kindBuild('4K Edition', 'unknown', 'edition'),
+    kindBuild('v0.5', 'unknown', 'old'),
+    kindBuild('Walkthrough mod', 'unknown', 'extra'),
+  ];
+  const labels = (list: UpdateBuild[]) => list.map(build => build.label);
+  const installed = orderBuilds(builds, 'linux', {installed: true});
+  assert.deepEqual(labels(installed.suitable), ['Win/Linux', 'Compressed', 'Patch']);
+  assert.deepEqual(labels(installed.other), ['Mac', 'Mac compressed']);
+  assert.deepEqual(labels(installed.variants), ['Episode 1', '4K Edition']);
+  assert.deepEqual(labels(installed.old), ['v0.5']);
+  assert.deepEqual(labels(installed.extras), ['Walkthrough mod']);
+  // A wishlisted game lists no extras anywhere.
+  const wishlisted = orderBuilds(builds, 'linux', {installed: false});
+  assert.deepEqual(wishlisted.extras, []);
+  assert.ok(![...wishlisted.suitable, ...wishlisted.other, ...wishlisted.variants].some(build => build.kind === 'extra'));
+  // Mod mode lists what pickerBuilds chose, by platform, as before.
+  const mod = orderBuilds(pickerBuilds(builds, 'mod'), 'linux', {mode: 'mod', installed: true});
+  assert.deepEqual(labels(mod.suitable), ['Patch', 'Walkthrough mod']);
+  assert.deepEqual([mod.variants, mod.extras], [[], []]);
+});
+
+test('compressed build listed first: the full build is preselected', () => {
+  const builds = [kindBuild('Compressed', 'windows/linux', 'compressed'), kindBuild('Win/Linux', 'windows/linux', 'full')];
+  assert.equal(preselect(builds, 'linux')?.build.label, 'Win/Linux');
+});
+
+test('only a compressed build fits: it and its in-app mirror are preselected', () => {
+  const builds = [
+    kindBuild('Win/Linux', 'windows/linux', 'full', [['gofile', false]]),
+    kindBuild('Compressed', 'windows/linux', 'compressed', [['gofile', false], ['mega', true], ['pixeldrain', true]]),
+  ];
+  const choice = preselect(builds, 'linux');
+  assert.equal(choice?.build.label, 'Compressed');
+  assert.equal(choice?.mirror.host, 'pixeldrain');
+});
+
+test('editions, episodes, extras and old builds are never preselected', () => {
+  assert.equal(preselect([kindBuild('Win', 'windows', 'full'), kindBuild('4K Edition', 'windows', 'edition')], 'linux')?.build.label, 'Win');
+  for (const kind of ['edition', 'episode', 'extra', 'old', 'patch']) {
+    assert.equal(preselect([kindBuild(kind, 'windows', kind)], 'linux'), null, kind);
+  }
+});
+
+test('bulk download: a compressed-only build is queued, extras never', () => {
+  const compressed = bulkDownloadDecision({success: true, builds: [kindBuild('Compressed', 'windows/linux', 'compressed')]}, 'linux');
+  assert.equal(compressed.kind === 'start' && compressed.mirror.host, 'pixeldrain');
+  const withExtra = bulkDownloadDecision({success: true, builds: [kindBuild('Walkthrough mod', 'unknown', 'extra'), kindBuild('Win', 'windows', 'full')]}, 'linux');
+  assert.equal(withExtra.kind === 'start' && withExtra.build.label, 'Win');
+  for (const kind of ['edition', 'episode', 'extra']) {
+    assert.equal(bulkDownloadDecision({success: true, builds: [kindBuild(kind, 'windows', kind)]}, 'linux').kind, 'needs-choice', kind);
+  }
+  const browserOnly = bulkDownloadDecision({success: true, builds: [kindBuild('Compressed', 'windows', 'compressed', [['gofile', false]])]}, 'linux');
+  assert.equal(browserOnly.kind === 'needs-choice' && browserOnly.reason, 'No full build has an in-app mirror');
+});

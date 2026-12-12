@@ -632,6 +632,29 @@ class UpdateDownloads:
             with self.lock:
                 links = self._matches(job.game_id, same, job.version)
         if not links:
+            # A newer parser can give the same build another kind or section.
+            # Match without them, but never let an old build stand in for a
+            # current one, and never guess between two candidates.
+            saved_kind = str(source.get("kind") or "")
+            loose = {
+                name: fields[name]
+                for name in ("site", "label", "platform", "host", "part")
+            }
+            if "mirror" in source:
+                loose["mirror"] = str(source.get("mirror") or "")
+
+            def similar(key: _LinkKey) -> bool:
+                return (key.kind != "old" or saved_kind == "old") and all(
+                    getattr(key, name) == value for name, value in loose.items()
+                )
+
+            with self.lock:
+                links = self._matches(job.game_id, similar, job.version)
+            if len({link.key for link in links}) > 1:
+                raise DownloadError(
+                    "Mirror no longer available: the thread has more than one such mirror; choose another mirror"
+                )
+        if not links:
             raise DownloadError(_gone(job.version))
         if len({link.key for link in links}) > 1:
             if (

@@ -7,6 +7,7 @@ import {api, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
+import {IDLE_ROW, INSTALL_FIRST_NOTE, settleExtraStart, type ExtraRowStatus} from '../../utils/additionalFiles';
 import {isWishlisted} from '../../utils/libraryGames';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
 import {formatSize, formatUploadDate, keepTorrentChoice, RPDL_SETTINGS_ROUTE, rpdlCanChoose, rpdlMarks, rpdlNote, rpdlOpenByDefault, rpdlPreselected, rpdlPrimaryAction, rpdlPrimaryLabel, rpdlSummary, torrentSentMessage} from '../../utils/torrentDownloads';
@@ -65,8 +66,14 @@ const canSelect = (build: UpdateBuild) => modMode.value || selectableBuild(build
 const rpdlNoteText = computed(() => rpdlNote(rpdl.value));
 // Signed out, the torrents show as information only; the file-host choice stays.
 const torrentsChoosable = computed(() => rpdlCanChoose(rpdl.value));
-const ordered = computed(()=>orderBuilds(pickerBuilds(builds.value, downloads.pickerMode.value),platform.value));
-const listedCount = computed(()=>ordered.value.suitable.length + ordered.value.other.length + ordered.value.old.length);
+const ordered = computed(()=>orderBuilds(pickerBuilds(builds.value, downloads.pickerMode.value), platform.value, {mode: downloads.pickerMode.value, installed: !wishlisted.value}));
+const listedCount = computed(()=>ordered.value.suitable.length + ordered.value.other.length + ordered.value.variants.length + ordered.value.old.length + ordered.value.extras.length);
+// A wishlisted game cannot take mods: its thread's extras are not listed, one line says why.
+const extrasNeedInstall = computed(() => !modMode.value && wishlisted.value && builds.value.some(build => build.kind === 'extra'));
+// "Additional files": each row's own download state, by build.
+const extraStatus = ref<Record<string, ExtraRowStatus>>({});
+const buildKey = (build: UpdateBuild) => `${build.section}\u0000${build.label}\u0000${build.platform}`;
+const setExtraStatus = (build: UpdateBuild, status: ExtraRowStatus) => { extraStatus.value = {...extraStatus.value, [buildKey(build)]: status}; };
 // The RPDL section starts closed and opens by itself only when RPDL is the best
 // source (utils/torrentDownloads.ts rpdlOpenByDefault). It never closes by
 // itself, so the layout does not jump under the user; after the user opens or
@@ -105,7 +112,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
   if (!game.value) return;
   const current = ++generation;
   activeSite.value = site;
-  loading.value = true; error.value = ''; version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = [];
+  loading.value = true; error.value = ''; version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = []; extraStatus.value = {};
   chosenBuild.value = null; chosenMirror.value = null;
   // A selected torrent remains selected when changing thread sites.
   userChose = !!chosenTorrent.value;
@@ -261,6 +268,24 @@ async function start(inApp = false) {
       showError: message => { error.value = message; },
     });
   } finally { if (stillOpen()) busy.value=false; }
+}
+// An additional file starts a mod download; the picker stays open with its choice.
+async function startExtra(build: UpdateBuild, mirror: UpdateMirror, browser: boolean) {
+  const current = game.value;
+  if (!current || (extraStatus.value[buildKey(build)] ?? IDLE_ROW).state === 'busy') return;
+  const session = pickerSession;
+  setExtraStatus(build, {state: 'busy'});
+  const status = await settleExtraStart(browser
+    ? api.openModDownloadInBrowser(current.id, mirror.link_id)
+    : api.startModDownload(current.id, mirror.link_id));
+  if (status.state === 'added') {
+    downloads.refresh();
+    const message = browser
+      ? `wLib will look for the mod ${build.label} for ${current.title} when you return.`
+      : addedNotice(current.title, !!downloads.queue.value?.settings?.download_pause_while_playing && downloads.runningGames.value.includes(current.id));
+    notify(message, 'success', '', {label: 'Open Downloads', run: () => { void router.push('/downloads'); }});
+  }
+  if (session === pickerSession) setExtraStatus(build, status);
 }
 async function openBrowser() {
   const current = game.value;
@@ -430,6 +455,25 @@ async function copyArchivePassword() {
             </div>
           </details>
 
+          <details v-if="ordered.variants.length" class="other" data-testid="other-builds">
+            <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
+              <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
+              Other builds and episodes ({{ ordered.variants.length }})
+            </summary>
+            <div class="space-y-4 mt-3">
+              <UpdateBuildGroup
+                v-for="(build, buildIndex) in ordered.variants"
+                :key="build.label + build.section"
+                :build="build"
+                :group-id="buildGroupId('variants', buildIndex)"
+                :selectable="canSelect(build)"
+                :chosen-link-id="chosenMirror?.link_id ?? null"
+                :platform="platform"
+                @choose="choose(build, $event)"
+              />
+            </div>
+          </details>
+
           <details v-if="ordered.old.length" class="other" data-testid="older-versions">
             <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
               <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
@@ -448,6 +492,29 @@ async function copyArchivePassword() {
               />
             </div>
           </details>
+
+          <details v-if="ordered.extras.length" class="other" data-testid="additional-files">
+            <summary class="flex items-center gap-1.5 text-sm cursor-pointer select-none" style="color: var(--text-secondary)">
+              <IconChevronRight class="chevron w-4 h-4" aria-hidden="true" />
+              Additional files ({{ ordered.extras.length }})
+            </summary>
+            <div class="space-y-4 mt-3">
+              <UpdateBuildGroup
+                v-for="(build, buildIndex) in ordered.extras"
+                :key="build.label + build.section"
+                :build="build"
+                :group-id="buildGroupId('extras', buildIndex)"
+                :selectable="true"
+                :chosen-link-id="null"
+                :platform="platform"
+                extra
+                :extra-status="extraStatus[buildKey(build)]"
+                @download="startExtra(build, $event, false)"
+                @browser="startExtra(build, $event, true)"
+              />
+            </div>
+          </details>
+          <p v-else-if="extrasNeedInstall" class="text-sm" style="color: var(--text-muted)" data-testid="extras-install-first">{{ INSTALL_FIRST_NOTE }}</p>
 
           <div v-if="chosenBuild?.kind === 'old'" class="callout callout-warn" data-testid="older-version-note">
             <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
