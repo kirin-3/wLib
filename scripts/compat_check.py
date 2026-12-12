@@ -26,19 +26,21 @@ network access, and checks:
 4. mixed-version folder sync: a baseline and a current device sync through one
    folder three times with edits in between and end equal;
 5. catalog: a snapshot built here with Steam apps, itch.io games, Anime-Sharing
-   threads, their groups, links and tag map rows and VNDB status gives the
-   baseline the same Discover cards and catalog values of the five older
-   sites as a snapshot without them, and this tree reads it;
+   threads, their groups, links and tag map rows and VNDB status gives a
+   baseline without those sites (v1.1.0) the same Discover cards and catalog
+   values of the five older sites as a snapshot without them; a baseline
+   with them only has to read it. This tree reads it too;
 6. link sites: a game's Anime-Sharing and itch.io links go through the
    baseline (backup and sync, there and back) and come back unchanged,
-   without a duplicate game.
+   without a duplicate game. A baseline without the new sites keeps the
+   Anime-Sharing link as an `other` link, a newer one as `animesharing`.
 7. library features: games with series, launch commands and an EasyRPG
    choice go through the baseline (backup and sync, there and back) and keep
    those values here without a duplicate game; the sync file holds no launch
    command; the baseline opens and edits that database without changing a
    launch mode; a mixed-version folder sync keeps the series here.
 
-Usage: python scripts/compat_check.py [--baseline v1.1.0] [--only NAME ...]
+Usage: python scripts/compat_check.py [--baseline v1.2.0] [--only NAME ...]
 """
 
 from __future__ import annotations
@@ -661,6 +663,11 @@ LINK_SITES_TITLE = "Compat Anime-Sharing And Itch"
 ANIMESHARING_URL = "https://www.anime-sharing.com/threads/2144998/"
 
 
+def _knows_new_sites(tree: Tree) -> bool:
+    """The tree has the Steam, itch.io and Anime-Sharing providers (wLib 1.2.0)."""
+    return (tree.path / "core" / "steam_store.py").is_file()
+
+
 def _link_sites_game(dump: object) -> Mapping[str, object] | None:
     games = [g for g in _games(dump) if g.get("title") == LINK_SITES_TITLE]
     if len(games) > 1:
@@ -672,10 +679,12 @@ def check_link_sites_round_trip(
     scratch: Path, baseline: Tree, current: Tree
 ) -> list[str]:
     """Anime-Sharing and itch.io links survive a trip through the baseline:
-    export here, import there (Anime-Sharing becomes an `other` link with the
-    same URL), export there, import here: Anime-Sharing again, no duplicate."""
-    if not (current.path / "core" / "steam_store.py").is_file():
+    export here, import there (a baseline without the new sites keeps
+    Anime-Sharing as an `other` link with the same URL), export there, import
+    here: Anime-Sharing again, no duplicate."""
+    if not _knows_new_sites(current):
         return []
+    baseline_source = "animesharing" if _knows_new_sites(baseline) else "other"
     problems: list[str] = []
     here = new_home(scratch, "link-sites")
     _ = probe(current, here, "seed", "--link-sites-game")
@@ -705,7 +714,7 @@ def check_link_sites_round_trip(
             for link in (raw if isinstance(raw, list) else [])
             if isinstance(link, Mapping)
         }
-        if ("other", ANIMESHARING_URL) not in urls:
+        if (baseline_source, ANIMESHARING_URL) not in urls:
             problems.append(
                 f"link sites: {kind} into {baseline.name}: links are {sorted(urls)}"
             )
@@ -1115,8 +1124,9 @@ def _catalog_view(tree: Tree, scratch: Path, catalog: Path, name: str) -> object
 
 
 def check_catalog(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
-    """The baseline shows the same Discover cards and catalog values whether
-    a snapshot holds the Steam, itch.io and Anime-Sharing data or not."""
+    """A baseline without the new sites shows the same Discover cards and
+    catalog values whether a snapshot holds the Steam, itch.io and
+    Anime-Sharing data or not. A baseline with them only has to read it."""
     old = scratch / "catalog-old.sqlite"
     new = scratch / "catalog-new.sqlite"
     _fixture_catalog(old, new_sites=False)
@@ -1129,7 +1139,10 @@ def check_catalog(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
         return [f"catalog: {baseline.name} could not read the snapshot: {exc}"]
     if not isinstance(before, Mapping) or not isinstance(after, Mapping):
         return ["catalog: the probe gave no catalog view"]
-    for part in ("cards", "entry_ids", "tags", "values"):
+    parts = (
+        () if _knows_new_sites(baseline) else ("cards", "entry_ids", "tags", "values")
+    )
+    for part in parts:
         if not _same(before.get(part), after.get(part)):
             problems.append(
                 f"catalog: {baseline.name} {part} changed with the new sites: "

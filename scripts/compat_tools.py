@@ -26,7 +26,7 @@ PROBE = ROOT_DIR / "tests" / "compat" / "probe.py"
 FIXTURES_DIR = ROOT_DIR / "tests" / "compat" / "fixtures"
 EXPECTED_DIR = ROOT_DIR / "tests" / "compat" / "expected"
 # The newest stable release. Move it at each release.
-BASELINE_TAG = "v1.1.0"
+BASELINE_TAG = "v1.2.0"
 OLDEST_TAG = "v0.4.0"
 
 _STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
