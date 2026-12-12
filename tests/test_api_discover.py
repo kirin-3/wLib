@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
-from discover_catalog import make_catalog
+from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
 
 from core import database
 from core.api import Api
@@ -287,6 +287,29 @@ def test_store_link_match_gets_the_f95_thread_attached(tmp_path, monkeypatch) ->
     game = cast(dict[str, object], get_game(cast(int, existing["id"])))
     assert game["f95_url"] == "https://f95zone.to/threads/100/"
     assert _game_count() == 1
+
+
+def test_wishlist_creates_a_separate_f95_game_with_a_shared_itch_link(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path, monkeypatch, sql=SHARED_ITCH_LINK_SQL)
+    first = database.add_game("First", "", "https://f95zone.to/threads/100/")
+    database.replace_game_links(
+        first, "f95_post", [{"url": "https://dev.itch.io/game-a"}]
+    )
+    card = cast(dict[str, object], api.get_discover_game("f95:200")["game"])
+    assert card["library"] is None
+
+    result = api.add_discover_game("f95:200")
+    assert result["success"] and result["created"] is True
+    second = cast(int, result["game_id"])
+    assert second != first and _game_count() == 2
+    game = get_game(second)
+    assert game is not None and game["f95_url"] == "https://f95zone.to/threads/200/"
+    assert _links(first) == _links(second) == {("itch", "dev/game-a")}
+    for thread, game_id in ((100, first), (200, second)):
+        card = cast(dict[str, object], api.get_discover_game(f"f95:{thread}")["game"])
+        assert card["library"] == {"game_id": game_id, "state": "wishlisted"}
 
 
 def test_failed_add_leaves_the_library_unchanged(tmp_path, monkeypatch) -> None:

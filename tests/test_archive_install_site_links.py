@@ -110,3 +110,34 @@ def test_archive_install_checks_duplicates_for_typed_site_pages(archive_install,
     assert result["error_code"] == "duplicate_url"
     assert result["game_id"] == existing["id"]
     assert list(library.iterdir()) == []
+
+
+@pytest.mark.parametrize(
+    ("field", "host"), [("f95_url", "f95zone.to"), ("lc_url", "lewdcorner.com")]
+)
+def test_archive_install_allows_a_different_thread_with_a_shared_link(
+    archive_install, field, host
+):
+    api, library, options = archive_install
+    site = f"https://{host}/threads/"
+    links = ["https://dev.itch.io/game-a"]
+    existing = api.add_game(
+        "Existing", "", links=[site + "100/", *links], fetch_metadata=False
+    )
+    assert existing["success"]
+    options = {**options, "links": links}
+
+    duplicate = api.install_archive(options)
+    assert duplicate["error_code"] == "duplicate_url"
+    assert duplicate["game_id"] == existing["id"]
+    assert list(library.iterdir()) == []
+
+    result = api.install_archive({**options, field: site + "200/"})
+    assert result["success"], result
+    assert result["game_id"] != existing["id"]
+    game = database.get_game(result["game_id"])
+    assert game is not None and game[field] == site + "200/"
+    assert Path(game["exe_path"]).is_file()
+    assert database.get_game_links(result["game_id"]) == database.get_game_links(
+        existing["id"]
+    )

@@ -1118,6 +1118,12 @@ def _library_marks(
     conn: sqlite3.Connection, identities: Iterable[LibraryIdentity]
 ) -> dict[str, LibraryMark]:
     """Group key -> the library game it matches; an installed game wins."""
+    identities = list(identities)
+    threads = {
+        (game_id, kind): value
+        for kind, value, game_id, _installed in identities
+        if kind in ("f95", "lc")
+    }
     _ = conn.execute(
         "CREATE TEMP TABLE IF NOT EXISTS library_ids "
         + "(kind TEXT, value TEXT, game_id INTEGER, installed INTEGER)"
@@ -1125,14 +1131,25 @@ def _library_marks(
     _ = conn.execute("DELETE FROM temp.library_ids")
     _ = conn.executemany("INSERT INTO temp.library_ids VALUES (?, ?, ?, ?)", identities)
     marks: dict[str, LibraryMark] = {}
-    for key, game_id, installed in cast(
-        list[tuple[str, int, int]],
+    for key, game_id, installed, kind, card_f95, card_lc in cast(
+        list[tuple[str, int, int, str, int | None, int | None]],
         conn.execute(
-            "SELECT e.key, l.game_id, l.installed FROM temp.library_ids l "
+            "SELECT e.key, l.game_id, l.installed, l.kind, g.f95_id, g.lc_id "
+            + "FROM temp.library_ids l "
             + "JOIN entry_ids e ON e.kind = l.kind AND e.value = l.value "
+            + "JOIN games g ON g.key = e.key "
             + "ORDER BY l.installed DESC, l.game_id"
         ).fetchall(),
     ):
+        # The games row holds the group's own threads. entry_ids also holds
+        # identities stated in those threads' posts.
+        if kind not in ("f95", "lc"):
+            local_f95 = threads.get((game_id, "f95"))
+            local_lc = threads.get((game_id, "lc"))
+            if (card_f95 is not None and local_f95 and str(card_f95) != local_f95) or (
+                card_lc is not None and local_lc and str(card_lc) != local_lc
+            ):
+                continue
         _ = marks.setdefault(
             key, LibraryMark(game_id, "installed" if installed else "wishlisted")
         )

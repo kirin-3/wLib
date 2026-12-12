@@ -7,7 +7,7 @@ from typing import cast
 
 import pytest
 
-from discover_catalog import make_catalog
+from discover_catalog import SHARED_ITCH_LINK_SQL, make_catalog
 from core import catalog_discover
 from core.catalog_discover import (
     INDEX_FORMAT,
@@ -480,6 +480,54 @@ def test_library_markers_and_hide_my_games(index: Path, tmp_path: Path) -> None:
     )
     assert sorted(_keys(hidden)) == ["f95:200", "ryuugames:5", "vndb:v88"]
     assert hidden["total"] == 3
+
+
+def test_library_markers_skip_store_matches_with_conflicting_threads(
+    tmp_path: Path,
+) -> None:
+    catalog = make_catalog(tmp_path)
+    with closing(sqlite3.connect(catalog)) as conn, conn:
+        _ = conn.executescript(
+            SHARED_ITCH_LINK_SQL
+            + """
+            DELETE FROM game_groups WHERE src = 'vndb' AND id = 'v77';
+            UPDATE lc_thread_details SET external_ids = '{"steam": [{"id": "943700"}]}'
+            WHERE thread_id = 400;
+            """
+        )
+    index = tmp_path / "discover-index.db"
+    _ = build_index(catalog, index)
+    identities = [
+        ("f95", "100", 1, True),
+        ("lc", "300", 1, True),
+        ("itch", "dev/game-a", 1, True),
+        ("dlsite", "RJ01234567", 1, True),
+        ("steam", "943700", 1, True),
+    ]
+    result = catalog_discover.search(
+        index, catalog_discover.parse_query({}), identities
+    )
+    marks = {
+        game["key"]: game["library"]
+        for game in cast(list[dict[str, object]], result["games"])
+    }
+    assert marks["f95:200"] is None
+    assert marks["lc:400"] is None
+    assert (
+        marks["f95:100"]
+        == marks["dlsite:RJ01234567"]
+        == {
+            "game_id": 1,
+            "state": "installed",
+        }
+    )
+    for key in ("f95:200", "lc:400"):
+        card = catalog_discover.game_card(index, key, identities[2:])
+        assert card is not None and card["library"] == marks["f95:100"]
+    hidden = catalog_discover.search(
+        index, catalog_discover.parse_query({"hide_library": True}), identities
+    )
+    assert {"f95:200", "lc:400"} <= set(_keys(hidden))
 
 
 def test_wishlisted_marker_from_an_f95_thread(index: Path) -> None:

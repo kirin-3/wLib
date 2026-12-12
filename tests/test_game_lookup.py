@@ -111,6 +111,16 @@ def test_f95_page_ids_match_other_supported_work_sites(catalog, source, identity
     ] == [game_id]
 
 
+def test_shared_itch_link_matches_store_page_but_not_a_different_f95_thread(catalog):
+    f95 = "https://f95zone.to/threads/"
+    itch = "https://dev.itch.io/game-a"
+    game_id = database.add_game("First", "", f95 + "100/")
+    database.replace_game_links(game_id, "f95_post", [{"url": itch}])
+
+    assert resolve_page(f95 + "200/", ["itch:dev/game-a"])["matches"] == []
+    assert resolve_page(itch)["matches"] == [game_id]
+
+
 def test_removed_catalog_rows_do_not_expand_stale_links(catalog):
     game_id = database.add_game("Steam work", "")
     database.replace_game_links(
@@ -372,8 +382,18 @@ def test_lc_metadata_and_matching(lc_catalog):
         exact, "user", [{"url": "https://store.steampowered.com/app/987/"}]
     )
     by_store = resolve_page("https://lewdcorner.com/threads/23/")
-    assert by_store["matches"] == [exact]
+    assert by_store["matches"] == []
     assert not by_store["attach_lc_available"]
+
+
+def test_lc_page_checks_the_partners_f95_thread_when_matching_store_links(lc_catalog):
+    game_id = database.add_game("Other", "", "https://f95zone.to/threads/200/")
+    database.replace_game_links(
+        game_id, "page", [{"url": "https://store.steampowered.com/app/987/"}]
+    )
+
+    result = resolve_page("https://lewdcorner.com/threads/21/", ["steam:987"])
+    assert result["matches"] == []
 
 
 def test_lc_thread_tiers_match_the_full_entries(lc_catalog):

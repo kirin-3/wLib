@@ -906,6 +906,68 @@ def test_store_page_wishlist_check_open_and_thread_links(
         connection.close()
 
 
+def test_wishlist_second_f95_thread_with_a_shared_itch_link(
+    monkeypatch, extension_server
+):
+    from core import database
+
+    api = Api()
+    monkeypatch.setattr(api, "_fetch_added_game_metadata", lambda *_: None)
+    monkeypatch.setattr(server_module, "api_ref", api)
+    first = database.add_game("First", "", "https://f95zone.to/threads/100/")
+    links = [{"url": "https://dev.itch.io/game-a"}]
+    database.replace_game_links(first, "f95_post", links)
+    thread = "https://f95zone.to/threads/200/"
+    headers = {
+        "Host": "localhost:8183",
+        "Origin": "chrome-extension://wlib",
+        "X-wLib-Extension": PAIRED_EXTENSION_TOKEN,
+    }
+    payload = {"title": "Second", "url": thread, "links": links}
+    with closing(HTTPConnection(*extension_server.server_address, timeout=3)) as conn:
+        conn.request("POST", "/api/wishlist", json.dumps(payload), headers)
+        response = conn.getresponse()
+        result = json.loads(response.read())
+
+    assert response.status == 200 and result["success"], result
+    assert result["id"] != first
+    assert database.get_game(result["id"])["f95_url"] == thread
+    assert database.get_game_links(result["id"]) == database.get_game_links(first)
+    assert len(database.get_all_games()) == 2
+
+
+def test_check_shared_itch_page_and_distinct_f95_threads(extension_server):
+    from urllib.parse import urlencode
+
+    from core import database
+
+    f95 = "https://f95zone.to/threads/"
+    itch = "https://dev.itch.io/game-a"
+    links = [{"url": itch}]
+    first = database.add_game("First", "", f95 + "100/")
+    database.replace_game_links(first, "f95_post", links)
+    headers = {
+        "Host": "localhost:8183",
+        "Origin": "chrome-extension://wlib",
+        "X-wLib-Extension": PAIRED_EXTENSION_TOKEN,
+    }
+    with closing(HTTPConnection(*extension_server.server_address, timeout=3)) as conn:
+        params = urlencode({"url": f95 + "200/", "id": "itch:dev/game-a"})
+        conn.request("GET", "/api/check?" + params, headers=headers)
+        response = conn.getresponse()
+        assert response.status == 200
+        result = json.loads(response.read())
+        assert result["exists"] is False and "gameId" not in result
+
+        second = database.add_game("Second", "", f95 + "200/")
+        database.replace_game_links(second, "f95_post", links)
+        conn.request("GET", "/api/check?" + urlencode({"url": itch}), headers=headers)
+        response = conn.getresponse()
+        assert response.status == 200
+        result = json.loads(response.read())
+        assert result["exists"] is True and result["gameId"] in (first, second)
+
+
 def test_dlsite_wishlist_uses_english_catalog_and_keeps_japanese_original_title(
     monkeypatch, tmp_path, extension_server
 ):

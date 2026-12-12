@@ -53,6 +53,7 @@ from core.database import (
     set_sandbox_for_all_games,
     _coerce_sort_order,
     _read_collections,
+    link_match_allowed,
     find_games_by_links,
     get_game_links,
     replace_game_links,
@@ -110,6 +111,36 @@ def test_game_links_replace_only_origin_and_preserve_unchanged_rows():
     assert get_setting("sync_local_modified_at") != "2000-01-01T00:00:00Z"
 
 
+@pytest.mark.parametrize(
+    ("local_f95", "local_lc", "incoming_f95", "incoming_lc", "allowed"),
+    [
+        ("100/", "10/", "100/", "10/", True),
+        ("100/", "", "200/", "", False),
+        ("100/", "10/", "100/", "20/", False),
+        ("", "", "100/", "10/", True),
+        ("100/", "10/", "", "", True),
+        ("game-a.100/page-2", "", "100/", "", True),
+    ],
+)
+def test_link_match_allowed_by_thread(
+    local_f95, local_lc, incoming_f95, incoming_lc, allowed
+):
+    f95 = "https://f95zone.to/threads/"
+    lc = "https://lewdcorner.com/threads/"
+    local = {
+        "f95_url": f95 + local_f95 if local_f95 else "",
+        "lc_url": lc + local_lc if local_lc else "",
+    }
+    assert (
+        link_match_allowed(
+            local,
+            f95 + incoming_f95 if incoming_f95 else "",
+            lc + incoming_lc if incoming_lc else "",
+        )
+        is allowed
+    )
+
+
 def test_game_links_match_exact_work_ids_and_report_ambiguity():
     first = add_game("First", "")
     second = add_game("Second", "")
@@ -128,6 +159,19 @@ def test_game_links_match_exact_work_ids_and_report_ambiguity():
     ]
     replace_game_links(first, "user", creator_links)
     assert find_games_by_links(creator_links) == []
+
+
+def test_game_links_filter_conflicting_threads():
+    f95 = "https://f95zone.to/threads/"
+    first = add_game("First", "", f95 + "100/")
+    second = add_game("Second", "", f95 + "200/")
+    links = [{"url": "https://dev.itch.io/game-a"}]
+    for game_id in (first, second):
+        replace_game_links(game_id, "f95_post", links)
+
+    assert find_games_by_links(links, f95_url=f95 + "300/") == []
+    assert find_games_by_links(links, f95_url=f95 + "100/") == [first]
+    assert find_games_by_links(links) == [first, second]
 
 
 def test_game_links_full_replace_keeps_identical_links_from_any_origin():

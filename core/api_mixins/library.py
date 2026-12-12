@@ -786,7 +786,11 @@ class LibraryMixin(ApiBase):
             for link in incoming_links
             if (link["source"], link["id"]) not in manual_keys
         ]
-        linked_ids = find_games_by_links([*incoming_links, *manual_links])
+        linked_ids = find_games_by_links(
+            [*incoming_links, *manual_links],
+            f95_url=normalized_url,
+            lc_url=normalized_lc,
+        )
         existing_thread = (
             find_game_by_f95_url(normalized_url) if normalized_url else None
         )

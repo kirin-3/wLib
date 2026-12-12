@@ -6,6 +6,13 @@ from pathlib import Path
 from catalog_server.store import CatalogStore
 
 SEEN = "'2026-01-01', '2026-01-01'"
+SHARED_ITCH_LINK_SQL = """
+    UPDATE f95_thread_details
+    SET external_ids = json_set(external_ids, '$.itch', json('[{"id": "dev/game-a"}]'))
+    WHERE thread_id = 100;
+    INSERT INTO f95_thread_details (thread_id, fetched_at, status, external_ids)
+    VALUES (200, '2026-01-01', 'ok', '{"itch": [{"id": "dev/game-a"}]}');
+"""
 
 
 def make_catalog(tmp_path: Path, *, groups: bool = True) -> Path:

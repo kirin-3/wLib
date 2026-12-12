@@ -594,20 +594,21 @@ def resolve_page(url: str, ids: Sequence[str] = ()) -> PageResolution:
         if separator and (link := link_from_id(source, identity)):
             supplied.append(link)
     lc_id = lewdcorner.extract_thread_id(url)
+    lc_url = url if lc_id else ""
     attach_lc = False
     if lc_id:
         partner = f95_for_lc(lc_id)
+        f95_url = f"https://f95zone.to/threads/{partner}/" if partner else ""
         entry = lc_thread_entries([lc_id]).get(lc_id, {})
         expanded = cast(list[StoreLink], entry.get("links", []))
         thread_game = database.find_game_by_lc_url(url)
-        if thread_game is None and partner:
-            thread_game = database.find_game_by_f95_url(
-                f"https://f95zone.to/threads/{partner}/"
-            )
+        if thread_game is None and f95_url:
+            thread_game = database.find_game_by_f95_url(f95_url)
             if thread_game:
                 matched = database.get_game(int(str(thread_game["id"])))
                 attach_lc = matched is not None and not matched.get("lc_url")
     else:
+        f95_url = url if f95zone.is_thread_url(url) else ""
         page = parse_store_link(url)
         if page is not None:
             supplied.insert(0, page)
@@ -619,7 +620,7 @@ def resolve_page(url: str, ids: Sequence[str] = ()) -> PageResolution:
     matches = (
         [int(str(thread_game["id"]))]
         if thread_game
-        else database.find_games_by_links(links)
+        else database.find_games_by_links(links, f95_url=f95_url, lc_url=lc_url)
     )
     return {
         "ids": links,

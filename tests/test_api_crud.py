@@ -541,13 +541,61 @@ def test_add_links_duplicate_attach_and_conflicting_thread(monkeypatch):
     assert attached["success"] and attached["attached"]
     assert attached["id"] == first["id"]
     assert get_game(first["id"])["f95_url"] == "https://f95zone.to/threads/123/"
-    assert (
-        api.add_game(
-            "Other thread", "", "https://f95zone.to/threads/456/", links=links
-        )["error_code"]
-        == "duplicate_url"
-    )
     assert len(get_all_games()) == 1
+    assert api.add_game("Duplicate", "", links=links)["error_code"] == "duplicate_url"
+
+    other = api.add_game(
+        "Other thread", "", "https://f95zone.to/threads/456/", links=links
+    )
+    assert other["success"] and not other["attached"]
+    assert other["id"] != first["id"]
+    assert len(get_all_games()) == 2
+
+
+@pytest.mark.parametrize(("first_thread", "second_thread"), [(100, 200), (200, 100)])
+def test_add_f95_games_in_either_order_with_a_shared_itch_link(
+    first_thread, second_thread
+):
+    from core.database import get_game, get_game_links
+
+    api = Api()
+    link = {"source": "itch", "id": "dev/game-a", "url": "https://dev.itch.io/game-a"}
+    f95 = "https://f95zone.to/threads/"
+    first = api.add_game(
+        "First", "", f"{f95}{first_thread}/", links=[link], fetch_metadata=False
+    )
+    assert first["success"]
+    before = get_game(first["id"])
+    second = api.add_game(
+        "Second", "", f"{f95}{second_thread}/", links=[link], fetch_metadata=False
+    )
+
+    assert second["success"] and not second["attached"]
+    assert second["id"] != first["id"]
+    assert get_game(second["id"])["f95_url"] == f"{f95}{second_thread}/"
+    assert get_game(first["id"]) == before
+    assert get_game_links(first["id"]) == get_game_links(second["id"]) == [link]
+    assert len(get_all_games()) == 2
+
+
+def test_add_attaches_to_threadless_game_when_another_thread_shares_its_link():
+    from core.database import get_game, replace_game_links
+
+    api = Api()
+    links = [{"url": "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html"}]
+    threadless = add_game("DLsite work", "")
+    other = add_game("Other thread", "", "https://f95zone.to/threads/100/")
+    for game_id in (threadless, other):
+        replace_game_links(game_id, "page", links)
+    before = get_game(other)
+    thread = "https://f95zone.to/threads/200/"
+
+    result = api.add_game("New thread", "", thread, links=links, fetch_metadata=False)
+
+    assert result["success"] and result["attached"] and result["id"] == threadless
+    assert get_game(threadless)["f95_url"] == thread
+    assert get_game(other) == before
+    assert len(get_all_games()) == 2
 
 
 def test_attaching_with_an_executable_installs_the_wishlisted_match(monkeypatch):

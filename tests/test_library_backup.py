@@ -4754,15 +4754,27 @@ def test_equal_identities_store_link_matches_before_title(local_f95):
     assert result["match_type"] == ("f95_url" if local_f95 else "link:dlsite")
 
 
-def test_equal_identities_store_link_on_game_with_another_f95_thread():
+@pytest.mark.parametrize(
+    ("local_f95", "allowed"),
+    [
+        ("https://f95zone.to/threads/local.100/", True),
+        ("https://f95zone.to/threads/local.200/", False),
+        ("", True),
+    ],
+)
+def test_import_store_link_matching_agrees_with_add_for_f95(local_f95, allowed):
+    from core.database import link_match_allowed
     from core.library_backup import _match_imported_game
 
-    _local("Other", "https://f95zone.to/threads/other.200/", (DLSITE_RJ01,))
+    game_id = _local("Local", local_f95, (DLSITE_RJ01,))
+    games = get_all_games()
+    incoming = "https://f95zone.to/threads/incoming.100/"
     result = _match_imported_game(
-        _imported("New", "https://f95zone.to/threads/new.100/", (DLSITE_RJ01,)),
-        get_all_games(),
+        _imported("Incoming", incoming, (DLSITE_RJ01,)), games
     )
-    assert result["status"] == "new"
+    assert link_match_allowed(games[0], incoming, "") is allowed
+    assert result["status"] == ("matched" if allowed else "new")
+    assert result.get("local_id") == (game_id if allowed else None)
 
 
 def test_equal_identities_pointing_at_different_games_are_ambiguous(tmp_path):

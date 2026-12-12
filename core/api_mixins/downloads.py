@@ -1267,7 +1267,11 @@ class DownloadsMixin(ApiBase):
 
         incoming_links = [*_existing_site_links(payload.get("links")), *manual_links]
         linked_ids = [
-            value for value in find_games_by_links(incoming_links) if value != game_id
+            value
+            for value in find_games_by_links(
+                incoming_links, f95_url=f95_url, lc_url=lc_url
+            )
+            if value != game_id
         ]
         if linked_ids:
             return {

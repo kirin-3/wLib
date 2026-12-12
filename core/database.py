@@ -2353,8 +2353,21 @@ def replace_game_links(
             )
 
 
-def find_games_by_links(links: Sequence[Mapping[str, object]]) -> list[int]:
-    """Return every exact match, including ambiguous matches, never creators."""
+def link_match_allowed(
+    local_game: Mapping[str, object], f95_url: str, lc_url: str
+) -> bool:
+    """A store link cannot identify two different threads on the same site."""
+    local_f95 = local_game.get("f95_url")
+    local_lc = local_game.get("lc_url")
+    return (not f95_url or not local_f95 or thread_urls_match(local_f95, f95_url)) and (
+        not lc_url or not local_lc or lewdcorner.thread_urls_match(local_lc, lc_url)
+    )
+
+
+def find_games_by_links(
+    links: Sequence[Mapping[str, object]], *, f95_url: str = "", lc_url: str = ""
+) -> list[int]:
+    """Return exact store-link matches that agree with the incoming threads."""
     identities = {
         (link["source"], link["id"])
         for link in normalize_store_links(links)
@@ -2364,13 +2377,21 @@ def find_games_by_links(links: Sequence[Mapping[str, object]]) -> list[int]:
     with closing(get_connection()) as conn:
         for source, identity in identities:
             rows = cast(
-                list[tuple[int]],
+                list[tuple[int, str | None, str | None]],
                 conn.execute(
-                    "SELECT game_id FROM game_links WHERE source = ? AND external_id = ?",
+                    """SELECT games.id, games.f95_url, games.lc_url
+                       FROM game_links JOIN games ON games.id = game_links.game_id
+                       WHERE game_links.source = ? AND game_links.external_id = ?""",
                     (source, identity),
                 ).fetchall(),
             )
-            matches.update(row[0] for row in rows)
+            matches.update(
+                game_id
+                for game_id, local_f95, local_lc in rows
+                if link_match_allowed(
+                    {"f95_url": local_f95, "lc_url": local_lc}, f95_url, lc_url
+                )
+            )
     return sorted(matches)
 
 
