@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { IconArchive, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } from "@tabler/icons-vue";
 import {
@@ -616,6 +616,15 @@ const previewStates = computed(() => threadStateFacts({
   onhold: threadOnhold.value,
   abandoned: threadAbandoned.value,
 }));
+// Opening "Launch options" at the end of a scrolled form brings its fields into view.
+const launchOptions = useTemplateRef<HTMLElement>("launchOptions");
+const toggleLaunchOptions = async () => {
+  launchOpen.value = !launchOpen.value;
+  if (!launchOpen.value) return;
+  await nextTick();
+  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  launchOptions.value?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+};
 const argsPlaceholder = computed(() => commandLineArgsPlaceholder(launchMode.value, platformCapabilities.value.platform));
 
 const dismissedLc = computed(() => {
@@ -700,6 +709,7 @@ const save = () => {
       aria-modal="true"
       aria-labelledby="add-game-title-heading"
       tabindex="-1"
+      spellcheck="false"
       class="add-game-dialog w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col"
     >
       <div
@@ -744,6 +754,7 @@ const save = () => {
               @change="f95Touched = true; lookupPartner('f95')"
               @blur="f95Touched = true"
               type="text"
+              autocomplete="off"
               placeholder="https://f95zone.to/threads/..."
               class="settings-input w-full"
               :aria-invalid="!!(shownF95Error || fieldError('f95'))"
@@ -764,6 +775,7 @@ const save = () => {
               ref="lcInput"
               v-model="lcUrl"
               type="text"
+              autocomplete="off"
               placeholder="https://lewdcorner.com/threads/..."
               class="settings-input w-full"
               :aria-invalid="!!(shownLcError || fieldError('lc'))"
@@ -788,6 +800,7 @@ const save = () => {
             <textarea
               id="add-game-site-page"
               v-model="otherSitePages"
+              autocomplete="off"
               class="settings-input w-full"
               rows="2"
               placeholder="One URL per line"
@@ -835,6 +848,7 @@ const save = () => {
               ref="titleInput"
               v-model="title"
               type="text"
+              autocomplete="off"
               class="settings-input w-full"
               aria-required="true"
               :aria-describedby="saveBlock?.field === 'title' ? 'add-game-save-reason' : undefined"
@@ -852,6 +866,7 @@ const save = () => {
                 ref="exeInput"
                 v-model="exePath"
                 type="text"
+                autocomplete="off"
                 placeholder="/path/to/game.exe"
                 class="settings-input flex-1 font-mono"
                 :aria-required="required.exe ? 'true' : undefined"
@@ -882,6 +897,7 @@ const save = () => {
               id="add-game-developer"
               v-model="developer"
               type="text"
+              autocomplete="off"
               class="settings-input w-full"
               :aria-describedby="f95Url.trim() && !developer.trim() ? 'add-game-developer-hint' : undefined"
               @keydown.enter.prevent="attemptSave"
@@ -897,6 +913,7 @@ const save = () => {
                 id="add-game-version"
                 v-model="version"
                 type="text"
+                autocomplete="off"
                 class="settings-input w-full font-mono"
                 aria-describedby="add-game-version-hint"
                 @keydown.enter.prevent="attemptSave"
@@ -905,11 +922,11 @@ const save = () => {
             </div>
             <div>
               <label for="add-game-tags" class="add-game-label settings-field-label">Tags</label>
-              <input id="add-game-tags" v-model="tags" type="text" class="settings-input w-full" placeholder="Comma-separated tags" @keydown.enter.prevent="attemptSave" />
+              <input id="add-game-tags" v-model="tags" type="text" autocomplete="off" class="settings-input w-full" placeholder="Comma-separated tags" @keydown.enter.prevent="attemptSave" />
             </div>
             <div>
               <label for="add-game-cover" class="add-game-label settings-field-label">Cover image URL</label>
-              <input id="add-game-cover" v-model="coverImage" type="url" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
+              <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
             </div>
           </template>
         </section>
@@ -920,13 +937,13 @@ const save = () => {
             class="add-game-disclosure"
             :aria-expanded="launchOpen"
             aria-controls="add-game-launch-options"
-            @click="launchOpen = !launchOpen"
+            @click="toggleLaunchOptions"
           >
             <IconChevronDown class="add-game-disclosure-chevron" aria-hidden="true" />
             <span class="detail-group-heading">Launch options</span>
             <span class="add-game-hint">{{ launchSummary }}</span>
           </button>
-          <div id="add-game-launch-options" :hidden="!launchOpen">
+          <div id="add-game-launch-options" ref="launchOptions" :hidden="!launchOpen">
             <div class="add-game-section pt-3">
               <!-- Hidden when the platform offers one mode only (Windows: Auto detect). -->
               <div v-if="launchModeOptions.length > 1">
@@ -948,6 +965,7 @@ const save = () => {
                   id="add-command"
                   v-model="commandLineArgs"
                   type="text"
+                  autocomplete="off"
                   class="settings-input w-full font-mono"
                   :placeholder="argsPlaceholder"
                   :aria-describedby="launchMode === 'custom' ? 'add-command-help' : undefined"
@@ -1050,7 +1068,7 @@ html.tv-mode .add-game-dialog {
   }
 }
 
-/* Body rhythm: 1.5rem between sections, 0.75rem between the fields of a section,
+/* Body rhythm: 1.5rem between sections, 1rem between the fields of a section,
    0.375rem from a label to its field, 0.5rem from a field to its hint or error. */
 .add-game-body {
   display: flex;
@@ -1068,7 +1086,7 @@ html.tv-mode .add-game-dialog {
 .add-game-section {
   display: flex;
   flex-direction: column;
-  gap: 0.75rem;
+  gap: 1rem;
 }
 /* Field labels use the shared .settings-field-label type; here only the gap to the field. */
 .add-game-label {
@@ -1088,7 +1106,7 @@ html.tv-mode .add-game-dialog {
 }
 /* The lookup line stays in the page for screen readers; empty, it takes no room. */
 .add-game-lookup {
-  margin-top: -0.25rem;
+  margin-top: -0.5rem;
 }
 .add-game-lookup:empty {
   position: absolute;
