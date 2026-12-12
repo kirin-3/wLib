@@ -122,6 +122,13 @@ import {
 import { api, onWebviewReady } from "../services/api";
 import type { CompanionTool, GameRecord, LaunchMode, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
+import {
+  ADD_GAME_FAILED,
+  addedGameMessage,
+  addGameErrorFromResult,
+  type AddedGameHiddenBy,
+  type AddGameError,
+} from "../utils/addGameForm";
 import ImportFolderModal from "../components/modals/ImportFolderModal.vue";
 import GameDetailModal from "../components/modals/GameDetailModal.vue";
 import type { ModSeed } from "../components/GameModsTab.vue";
@@ -3102,13 +3109,14 @@ watch(
 );
 
 const addingGame = ref(false);
-const addGameSiteLinkError = ref("");
-watch(showAddModal, () => { addGameSiteLinkError.value = ""; });
+// The last failed add; the dialog shows it at the field it belongs to.
+const addGameError = ref<AddGameError | null>(null);
+watch(showAddModal, () => { addGameError.value = null; });
 
 const handleAddGame = async (gameData: AddGamePayload) => {
   if (addingGame.value) return;
   addingGame.value = true;
-  addGameSiteLinkError.value = "";
+  addGameError.value = null;
   try {
     const result = await api.addGame(
       gameData.title,
@@ -3139,11 +3147,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.original_title || "",
     );
     if (result && result.success === false) {
-      if (result.error_code === "unknown_site" || result.error_code === "thread_conflict") {
-        addGameSiteLinkError.value = result.error || "Could not add this site page.";
-        return;
-      }
-      notifyError(`Failed to add game:\n\n${result.error || "Unknown error"}`);
+      addGameError.value = addGameErrorFromResult(result, gameData, games.value);
       return;
     }
 
@@ -3151,12 +3155,53 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       showAddModal.value = false;
       router.replace({ path: "/", query: {} });
       await loadGames();
+      announceAddedGame(result.id, !!result.attached, result.title || gameData.title);
     }
   } catch (e) {
     console.error("Failed to add game", e);
+    addGameError.value = { field: "form", message: ADD_GAME_FAILED };
   } finally {
     addingGame.value = false;
   }
+};
+
+// What keeps a game off the grid, checked in the order filteredGames applies them.
+const addedGameHiddenBy = (game: GameRecord): AddedGameHiddenBy => {
+  if (filteredGames.value.some((entry) => entry.id === game.id)) return "";
+  if (activeCollection.value && !smartEdit.value) {
+    const inTab = activeCollectionKind.value === "smart"
+      ? !activeSmartCollection.value || gameMatchesFilterSet(game, activeSmartCollection.value.rules)
+      : gameInCollection(game, activeCollection.value);
+    if (!inTab) return "collection";
+  }
+  if (appliedSearch.value.trim() && !matchesGameSearch(game, appliedSearch.value)) return "search";
+  return "filters";
+};
+
+// A successful add says so, names what hides the new card, and offers to open it.
+const announceAddedGame = (gameId: number, attached: boolean, fallbackTitle: string) => {
+  const game = games.value.find((entry) => entry.id === gameId);
+  const message = addedGameMessage(game?.title || fallbackTitle, {
+    wishlisted: game ? isWishlisted(game) : false,
+    attached,
+    hiddenBy: game ? addedGameHiddenBy(game) : "",
+    collection: activeCollection.value,
+  });
+  // Open reads the game again: its F95 details can arrive after the toast shows.
+  const open = () => {
+    const current = games.value.find((entry) => entry.id === gameId);
+    if (current) openDetail(current);
+  };
+  notify(message, "success", "", game ? { label: "Open", run: open } : undefined);
+};
+
+// "Open the game" on a duplicate: the add is dropped and the existing game opens.
+const openExistingFromAdd = (gameId: number) => {
+  const game = games.value.find((entry) => entry.id === gameId);
+  if (!game) return;
+  showAddModal.value = false;
+  void router.replace({ path: "/", query: {} });
+  openDetail(game);
 };
 
 const canDownloadGameUpdate = (game: GameRecord): boolean =>
@@ -3642,7 +3687,7 @@ onUnmounted(() => {
       :inert="!filtersPaneShown"
       :aria-hidden="!filtersPaneShown"
       :role="filtersAsDrawer ? 'dialog' : undefined"
-      :aria-modal="filtersAsDrawer ? 'true' : undefined"
+      :aria-modal="filtersAsDrawer && filtersPaneShown ? 'true' : undefined"
       :aria-labelledby="filtersAsDrawer ? 'library-filters-title' : undefined"
       :tabindex="filtersAsDrawer ? -1 : undefined"
       :class="
@@ -5295,8 +5340,9 @@ onUnmounted(() => {
       <AddGameModal
         v-model="showAddModal"
         :saving="addingGame"
-        :site-link-error="addGameSiteLinkError"
+        :error="addGameError"
         @save="handleAddGame"
+        @open-game="openExistingFromAdd"
       />
       <RandomPickDialog
         v-model="randomPickOpen"
@@ -6007,8 +6053,8 @@ onUnmounted(() => {
     transform: none;
   }
 }
-:global(.motion-off) .library-first-run-primary:active,
-:global(.motion-off) .library-no-results-btn:active {
+.motion-off .library-first-run-primary:active,
+.motion-off .library-no-results-btn:active {
   transform: none;
 }
 

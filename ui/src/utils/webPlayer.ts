@@ -17,7 +17,7 @@ export const isHtmlTarget = (target: string): boolean => /\.html?$/i.test((targe
 const isFlashTarget = (target: string): boolean => /\.swf$/i.test((target || "").trim());
 
 // Mirrors core/web_launch.py: which player a launch target opens in, or null
-// when the launch is not a web launch (other files, Wine/Proton, Custom Command).
+// when the launch is not a web launch (other files, Wine/Proton, Custom command).
 export const resolveWebPlayer = (
   target: string,
   launchMode: unknown,

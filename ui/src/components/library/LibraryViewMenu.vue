@@ -651,10 +651,10 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
     transition: none;
   }
 }
-:global(.motion-off) .view-menu-trigger,
-:global(.motion-off) .view-menu-chevron,
-:global(.motion-off) .view-menu-seg-btn,
-:global(.motion-off) .view-menu-sort-item {
+.motion-off .view-menu-trigger,
+.motion-off .view-menu-chevron,
+.motion-off .view-menu-seg-btn,
+.motion-off .view-menu-sort-item {
   transition: none;
 }
 </style>

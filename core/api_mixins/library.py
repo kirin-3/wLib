@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, cast
 from urllib.parse import urlsplit
 
 from core import database, display_server, game_lookup, lewdcorner
-from core.f95zone import extract_thread_id, thread_urls_match
+from core.f95zone import extract_thread_id, is_thread_url, thread_urls_match
 from core.database import (
     normalize_launch_mode,
 )
@@ -683,6 +683,13 @@ class LibraryMixin(ApiBase):
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
+        # Text that is not an F95 thread would be stored as the game's thread URL.
+        if str(f95_url or "").strip() and not is_thread_url(f95_url):
+            return {
+                "success": False,
+                "error": "The URL is not an F95Zone thread",
+                "error_code": "invalid_f95_url",
+            }
         lc_id = lewdcorner.extract_thread_id(normalized_lc)
         if normalized_lc and find_game_by_lc_url(normalized_lc):
             return self._integrity_error_response(

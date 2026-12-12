@@ -535,15 +535,15 @@ button:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }
-:global(html[data-input="controller"]) .update-marker:focus-visible .update-marker-body {
+html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   outline: none;
 }
 @media (prefers-reduced-motion: reduce) {
   .update-marker-body { transition: none; }
   .update-marker:active .update-marker-body { transform: none; }
 }
-:global(.motion-off) .update-marker-body { transition: none; }
-:global(.motion-off) .update-marker:active .update-marker-body { transform: none; }
+.motion-off .update-marker-body { transition: none; }
+.motion-off .update-marker:active .update-marker-body { transform: none; }
 .update-marker-icon {
   width: 0.85rem;
   height: 0.85rem;

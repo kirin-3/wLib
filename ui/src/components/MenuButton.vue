@@ -324,6 +324,6 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 @media (prefers-reduced-motion: reduce) {
   .menu-button-trigger, .menu-button-chevron { transition: none; }
 }
-:global(.motion-off) .menu-button-trigger,
-:global(.motion-off) .menu-button-chevron { transition: none; }
+.motion-off .menu-button-trigger,
+.motion-off .menu-button-chevron { transition: none; }
 </style>

@@ -2,11 +2,11 @@
 export const DEFAULT_LAUNCH_MODE = "auto";
 
 export const LAUNCH_MODE_OPTIONS = [
-  { value: "auto", label: "Auto Detect" },
-  { value: "native", label: "Linux Native" },
+  { value: "auto", label: "Auto detect" },
+  { value: "native", label: "Linux native" },
   { value: "wine_proton", label: "Wine / Proton" },
-  { value: "rpgmaker_linux", label: "RPGMaker Linux" },
-  { value: "custom", label: "Custom Command" },
+  { value: "rpgmaker_linux", label: "RPGMaker Linux runner" },
+  { value: "custom", label: "Custom command" },
 ] as const;
 
 export type LaunchMode = (typeof LAUNCH_MODE_OPTIONS)[number]["value"];
@@ -121,7 +121,25 @@ export const getLaunchModeOptions = (
       option.value === current && !supported.has(option.value)
         ? `${option.label} (Unavailable on this platform)`
         : option.value === "auto" && autoResolvedToRpgmakerLinux
-          ? "Auto Detect → RPGMaker Linux"
+          ? "Auto detect → RPGMaker Linux runner"
           : option.label,
   }));
+};
+
+const LAUNCH_MODE_HELP: Record<LaunchMode, string> = {
+  auto: "Auto detect picks how to run the game.",
+  native: "Linux native runs a Linux build directly.",
+  wine_proton: "Wine / Proton runs a Windows build.",
+  rpgmaker_linux: "RPGMaker Linux runner runs an RPG Maker MV or MZ game natively.",
+  custom: "Custom command runs your command in the game folder.",
+};
+
+/** One sentence for each launch mode the select offers, in the select's order. */
+export const launchModeHelp = (options: readonly { value: LaunchMode }[]): string =>
+  options.map((option) => LAUNCH_MODE_HELP[option.value]).join(" ");
+
+/** An example for the command-line arguments field; `gamemoderun` exists only on Linux. */
+export const commandLineArgsPlaceholder = (mode: LaunchMode, platform: string): string => {
+  if (mode === "custom") return "e.g. onscripter %command% or xsystem35";
+  return platform === "windows" ? "e.g. --fullscreen" : "e.g. gamemoderun %command% --fullscreen";
 };

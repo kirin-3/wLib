@@ -187,6 +187,8 @@ export interface AddGameResponse extends ApiBasicResponse {
   id?: number | null;
   title?: string;
   metadata_pending?: boolean;
+  /** The add joined a game already in the library (for example a wishlisted store match). */
+  attached?: boolean;
 }
 
 // finished_version is present only when the backend auto-filled it by

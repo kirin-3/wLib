@@ -117,6 +117,20 @@ def normalize_thread_url(url: object) -> str:
     return urlunparse((scheme, netloc, path, "", "", ""))
 
 
+def is_thread_url(url: object) -> bool:
+    """True for an http(s) F95Zone thread URL; False for other sites and plain text."""
+    normalized = normalize_thread_url(url)
+    try:
+        parsed = urlparse(normalized)
+    except ValueError:
+        return False
+    return (
+        parsed.scheme in ("http", "https")
+        and parsed.hostname in F95_HOSTS
+        and bool(extract_thread_id(normalized))
+    )
+
+
 def thread_match_key(url: object) -> str:
     """Key that is equal for two URLs exactly when thread_urls_match is true.
 

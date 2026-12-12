@@ -58,7 +58,7 @@ async (page) => {
 
   await page.getByRole("button", { name: "Add game", exact: true }).click();
   const add = page.getByRole("dialog");
-  await add.getByPlaceholder("e.g. My Awesome RPG").fill("DLsite wishlist");
+  await add.getByLabel("Game title").fill("DLsite wishlist");
   await add.getByLabel("Other site page").fill("https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html");
   await add.getByRole("button", { name: "Save to library", exact: true }).click();
   await add.waitFor({ state: "hidden" });

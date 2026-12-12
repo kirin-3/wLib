@@ -1,0 +1,326 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Checks and error routing for the Add game dialog.
+import type { GameRecord, StoreLink } from "../services/api";
+import { normalizeLcThreadUrl } from "./lewdcorner.ts";
+import type { ControllerHint } from "./controllerActions.ts";
+
+const F95_HOSTS = ["f95zone.to", "www.f95zone.to"];
+const F95_THREAD_PATH = /^\/threads\/(?:.+\.)?([0-9]+)(?:\/.*)?$/i;
+
+export const F95_URL_ERROR = "Enter an F95Zone thread URL: https://f95zone.to/threads/…";
+export const ADD_GAME_FAILED = "Could not add the game. Try again.";
+export const DUPLICATE_GAME = "This game is already in your library.";
+
+/**
+ * The thread ID of an F95Zone thread URL, as the backend reads it
+ * (`core/f95zone.py` `is_thread_url`); "" for any other text.
+ */
+export function f95ThreadId(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const text = value.trim();
+  if (!text) return "";
+  const input = /^(www\.)?f95zone\.to\//i.test(text) ? `https://${text}` : text;
+  try {
+    const url = new URL(input);
+    if (!["https:", "http:"].includes(url.protocol) || !F95_HOSTS.includes(url.hostname)) return "";
+    const id = F95_THREAD_PATH.exec(url.pathname.replace(/\/+/g, "/"))?.[1] ?? "";
+    return id.replace(/^0+(?=[0-9])/, "");
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * The F95 field's error, or "". An LC thread URL pasted here moves to the LC
+ * field on change, so it is no error while the LC field is empty.
+ */
+export function f95UrlError(f95Url: string, lcUrl: string): string {
+  const text = f95Url.trim();
+  if (!text || f95ThreadId(text)) return "";
+  if (normalizeLcThreadUrl(text) && !lcUrl.trim()) return "";
+  return F95_URL_ERROR;
+}
+
+export interface WishlistSources {
+  links: readonly StoreLink[];
+  sitePages: readonly string[];
+  f95Url: string;
+  lcUrl: string;
+}
+
+/** A game without an executable goes to the wishlist when a site names it. */
+export function canAddToWishlist(sources: WishlistSources): boolean {
+  return sources.links.length > 0
+    || sources.sitePages.length > 0
+    || !!f95ThreadId(sources.f95Url)
+    || !!normalizeLcThreadUrl(sources.lcUrl);
+}
+
+/**
+ * A key for the values the user can enter. The dialog compares it with the
+ * key from when it opened (or took an extension import) to find unsaved input.
+ */
+export function addGameDraftKey(draft: Readonly<Record<string, string | readonly StoreLink[]>>): string {
+  return JSON.stringify(
+    Object.keys(draft).sort().map((key) => {
+      const value = draft[key];
+      return [key, typeof value === "string" ? value.trim() : (value ?? []).map((link) => `${link.source}:${link.id}`)];
+    }),
+  );
+}
+
+export type AddGameErrorField = "f95" | "lc" | "site" | "form";
+
+/** A failed add, shown at the field it belongs to ("form": the dialog footer). */
+export interface AddGameError {
+  field: AddGameErrorField;
+  message: string;
+  /** The game that already has this thread or link, for "Open the game". */
+  gameId?: number | undefined;
+  /** The field value that failed; the error hides when the user changes it. */
+  value?: string | undefined;
+}
+
+export interface AddGameAttempt {
+  f95_url?: string | undefined;
+  lc_url?: string | undefined;
+  links?: readonly (StoreLink | string)[] | undefined;
+}
+
+type LibraryGame = Pick<GameRecord, "id" | "f95_url" | "lc_url" | "links">;
+
+/** The library game that already has the attempt's LC thread, F95 thread or store link. */
+export function findExistingGame(
+  games: readonly LibraryGame[],
+  attempt: AddGameAttempt,
+): { game: LibraryGame; field: "f95" | "lc" | "form" } | null {
+  const lc = normalizeLcThreadUrl(attempt.lc_url);
+  const lcGame = lc ? games.find((game) => normalizeLcThreadUrl(game.lc_url) === lc) : undefined;
+  if (lcGame) return { game: lcGame, field: "lc" };
+  const f95 = f95ThreadId(attempt.f95_url);
+  const f95Game = f95 ? games.find((game) => f95ThreadId(game.f95_url) === f95) : undefined;
+  if (f95Game) return { game: f95Game, field: "f95" };
+  const links = (attempt.links ?? []).filter((link): link is StoreLink => typeof link === "object" && link !== null);
+  const linkGame = links.length
+    ? games.find((game) => (game.links ?? []).some((stored) =>
+      links.some((link) => link.source === stored.source && link.id === stored.id)))
+    : undefined;
+  return linkGame ? { game: linkGame, field: "form" } : null;
+}
+
+/** Where and how to show a failed `add_game` result. */
+export function addGameErrorFromResult(
+  result: { error?: string | undefined; error_code?: string | undefined },
+  attempt: AddGameAttempt,
+  games: readonly LibraryGame[],
+): AddGameError {
+  const code = result.error_code ?? "";
+  if (code === "unknown_site" || code === "thread_conflict") {
+    return { field: "site", message: result.error || "Could not add this site page." };
+  }
+  if (code === "invalid_f95_url") {
+    return { field: "f95", message: F95_URL_ERROR, value: (attempt.f95_url ?? "").trim() };
+  }
+  if (code === "duplicate_url") {
+    const existing = findExistingGame(games, attempt);
+    const field = existing?.field ?? "form";
+    return {
+      field,
+      message: DUPLICATE_GAME,
+      gameId: existing?.game.id,
+      value: field === "f95" ? (attempt.f95_url ?? "").trim() : field === "lc" ? normalizeLcThreadUrl(attempt.lc_url) : undefined,
+    };
+  }
+  return { field: "form", message: result.error ? `Could not add the game: ${result.error}` : ADD_GAME_FAILED };
+}
+
+/** The field Save points to when it is blocked ("": nothing to fix there yet). */
+export type AddGameBlockField = "title" | "exe" | "f95" | "lc" | "";
+
+export interface AddGameSaveBlock {
+  /** Shown beside Save; "" while the add runs (the button says "Adding…"). */
+  reason: string;
+  field: AddGameBlockField;
+}
+
+export interface AddGameSaveState {
+  title: string;
+  exePath: string;
+  canWishlist: boolean;
+  f95Error: string;
+  lcError: string;
+  lookingUp: boolean;
+  saving: boolean;
+}
+
+/**
+ * Why Save cannot add the game yet, or null when it can. The order is the
+ * order the user meets the fields, so Save focuses the first one to fix.
+ */
+export function addGameSaveBlock(state: AddGameSaveState): AddGameSaveBlock | null {
+  if (state.saving) return { reason: "", field: "" };
+  if (state.lookingUp) return { reason: "Waiting for the thread lookup…", field: "" };
+  if (!state.title.trim()) return { reason: "Add a title.", field: "title" };
+  if (state.f95Error) return { reason: "Fix the F95Zone thread link.", field: "f95" };
+  if (state.lcError) return { reason: "Fix the LewdCorner thread link.", field: "lc" };
+  if (!state.exePath.trim() && !state.canWishlist) {
+    return { reason: "Choose the executable or add a thread link.", field: "exe" };
+  }
+  return null;
+}
+
+/**
+ * The fields Save needs, as the labels show them ("Required") and the fields
+ * announce them (aria-required). Same rule as addGameSaveBlock(): the
+ * executable is needed only when the game cannot go to the wishlist.
+ */
+export function addGameRequired(canWishlist: boolean): { title: true; exe: boolean } {
+  return { title: true, exe: !canWishlist };
+}
+
+/** The controller hints bar while the Add game dialog has focus. Menu saves, as the Save button does. */
+export const ADD_GAME_CONTROLLER_HINTS: ControllerHint[] = [
+  { button: "A", label: "Select" },
+  { button: "B", label: "Back" },
+  { button: "Menu", label: "Save" },
+];
+
+/** "a", "a and b", "a, b and c". */
+export function joinNames(names: readonly string[]): string {
+  if (names.length <= 1) return names[0] ?? "";
+  return `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/** A version for display: "1.07" -> "v1.07"; other text stays as it is. */
+export function displayVersion(version: string): string {
+  const text = version.trim();
+  return /^[0-9]/.test(text) ? `v${text}` : text;
+}
+
+/** The result of the catalog lookup for a pasted thread link. */
+export type AddGameLookup =
+  | { state: "looking" }
+  | {
+    state: "found";
+    /** The names of the fields the lookup filled, in form order. */
+    filled: readonly string[];
+    /** Catalog facts with no field of their own. */
+    engine: string;
+    version: string;
+  }
+  | { state: "not-found"; source: "f95" | "lc"; filled: readonly string[] }
+  | { state: "failed" };
+
+/**
+ * The status line under the thread links. `previewShown`: the game preview shows
+ * the engine and version, so a found lookup does not repeat them.
+ */
+export function addGameLookupText(lookup: AddGameLookup | null, previewShown = false): string {
+  if (!lookup) return "";
+  if (lookup.state === "looking") return "Looking up the thread…";
+  if (lookup.state === "failed") return "Could not look up this thread in the catalog. You can still save the game.";
+  if (lookup.state === "not-found") {
+    const filled = lookup.filled.length ? `Filled ${joinNames(lookup.filled)}. ` : "";
+    const next = lookup.source === "f95"
+      ? "wLib reads the thread after you save."
+      : "Fill in the details you want.";
+    return `${filled}Not in the catalog. ${next}`;
+  }
+  const facts = previewShown
+    ? []
+    : [lookup.engine.trim(), lookup.version.trim() && `latest ${displayVersion(lookup.version)}`].filter(Boolean);
+  const detail = facts.length ? ` (${facts.join(", ")})` : "";
+  return lookup.filled.length
+    ? `Filled ${joinNames(lookup.filled)} from the catalog${detail}.`
+    : `Found in the catalog${detail}. Kept what you entered.`;
+}
+
+export interface CatalogFillable {
+  title: string;
+  developer: string;
+  tags: string;
+  coverImage: string;
+  links: readonly StoreLink[];
+}
+
+/** The names of the fields a catalog entry filled, comparing the form before and after. */
+export function catalogFilledNames(before: CatalogFillable, after: CatalogFillable): string[] {
+  const names: string[] = [];
+  if (after.title !== before.title) names.push("title");
+  if (after.developer !== before.developer) names.push("developer");
+  if (after.tags !== before.tags) names.push("tags");
+  if (after.coverImage !== before.coverImage) names.push("cover");
+  if (!before.links.length && after.links.length) names.push("store links");
+  return names;
+}
+
+/**
+ * The version field's hint. `wishlist`: Save adds the game without an
+ * executable, so an empty field saves the catalog version (`versionToSave`).
+ */
+export function addGameVersionHint(version: string, catalogVersion: string, wishlist: boolean): string {
+  const latest = catalogVersion.trim() ? displayVersion(catalogVersion) : "";
+  if (wishlist && latest && !version.trim()) return `Leave empty to save ${latest}, the latest on the thread.`;
+  return latest
+    ? `Leave empty if you don't know. Latest on the thread: ${latest}.`
+    : "Leave empty if you don't know.";
+}
+
+/** What keeps a new game off the Library grid ("": it shows). */
+export type AddedGameHiddenBy = "" | "collection" | "search" | "filters";
+
+/** The toast after a successful add. */
+export function addedGameMessage(
+  title: string,
+  options: { wishlisted: boolean; attached: boolean; hiddenBy: AddedGameHiddenBy; collection?: string | undefined },
+): string {
+  const name = `“${title.trim() || "the game"}”`;
+  const added = options.attached
+    ? `Added the thread to ${name}, which was already in your library.`
+    : options.wishlisted ? `Added ${name} to your wishlist.` : `Added ${name}.`;
+  const hidden = {
+    "": "",
+    collection: options.collection ? ` The “${options.collection}” tab hides it.` : " The open collection tab hides it.",
+    search: " Your search hides it.",
+    filters: " Your filters hide it.",
+  }[options.hiddenBy];
+  return added + hidden;
+}
+
+/** A thread state for the game preview, with the Library card's words and colors. */
+export interface ThreadStateFact {
+  label: "Finished" | "On hold" | "Abandoned";
+  tone: "finished" | "onhold" | "abandoned";
+}
+
+/** The thread's states (from the catalog or the extension), in Library card order. */
+export function threadStateFacts(states: {
+  completed?: boolean | undefined;
+  onhold?: boolean | undefined;
+  abandoned?: boolean | undefined;
+}): ThreadStateFact[] {
+  const facts: ThreadStateFact[] = [];
+  if (states.completed) facts.push({ label: "Finished", tone: "finished" });
+  if (states.onhold) facts.push({ label: "On hold", tone: "onhold" });
+  if (states.abandoned) facts.push({ label: "Abandoned", tone: "abandoned" });
+  return facts;
+}
+
+/** Launch options open by themselves only when they hold a change from the default. */
+export function launchOptionsChanged(launchMode: string, commandLineArgs: string): boolean {
+  return launchMode !== "auto" || !!commandLineArgs.trim();
+}
+
+/** The short state beside the closed "Launch options" toggle. */
+export function launchOptionsSummary(
+  launchMode: string,
+  modeLabel: string,
+  commandLineArgs: string,
+): string {
+  const parts: string[] = [];
+  if (launchMode !== "auto" && modeLabel) parts.push(modeLabel);
+  if (commandLineArgs.trim()) parts.push(launchMode === "custom" ? "command set" : "arguments set");
+  if (!parts.length) return "All at default";
+  const text = parts.join(", ");
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

@@ -78,6 +78,8 @@ html { zoom: var(--ui-scale, 1); }
   --border: #2a2a34;
   --border-hover: #3a3a48;
   --border-active: var(--brand);
+  /* The edge of a text field or select: 3:1 or more on surface, raised, overlay and inset fills (WCAG 1.4.11). */
+  --border-control: #757588;
 
   --text-primary: #e8ecf0;
   --text-secondary: #9ca3af;
@@ -202,6 +204,7 @@ html { zoom: var(--ui-scale, 1); }
   --border: #dcdce4;
   --border-hover: #c4c4d0;
   --border-active: var(--brand);
+  --border-control: #808090;
 
   --text-primary: #1a1a2e;
   --text-secondary: #4b5563;
@@ -630,7 +633,8 @@ label:has(.peer:disabled + .ui-toggle) {
    focusable (aria-disabled, with its reason described) looks the same. */
 .ui-card-btn:disabled,
 .ui-card-btn[aria-disabled="true"],
-.ui-btn-solid:disabled {
+.ui-btn-solid:disabled,
+.ui-btn-solid[aria-disabled="true"] {
   background: var(--bg-raised) !important;
   color: var(--text-muted) !important;
   border-color: transparent !important;
@@ -679,7 +683,7 @@ label:has(.peer:disabled + .ui-toggle) {
   /* A field beside a button in a flex row may shrink in a narrow window instead of pushing the button out. */
   min-width: 0;
   background: var(--bg-raised);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-control);
   border-radius: 0.5rem;
   padding: 0.5rem 0.875rem;
   font-size: 0.875rem;

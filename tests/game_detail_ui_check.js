@@ -219,7 +219,7 @@ async (page) => {
     await tab("Compatibility").click();
     await dialog.getByLabel("Runtime mode").waitFor();
     check(!await dialog.getByLabel("Executable path", { exact: true }).isVisible(), "Compatibility must not show the executable");
-    check(await dialog.locator("#game-runner").isVisible(), "Wine / Proton settings must show for an Auto Detect Windows game");
+    check(await dialog.locator("#game-runner").isVisible(), "Wine / Proton settings must show for an Auto detect Windows game");
     check(await dialog.getByTestId("rtp-installer").count() === 0, "A Unity game must not offer the RPG Maker runtime files");
     check(await dialog.getByRole("button", { name: "Help: Launching Games, Runtime. Opens in your browser.", exact: true }).isVisible(), "Runtime must link to its user guide page");
     const advanced = dialog.getByTestId("launch-advanced");

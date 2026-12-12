@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import type { CatalogThreadEntry } from "../services/api";
-import { applyCatalogEntry, versionToSave, type AddGamePrefillForm } from "./addGamePrefill.ts";
+import { applyCatalogEntry, catalogFill, clearCatalogFill, versionToSave, type AddGamePrefillForm } from "./addGamePrefill.ts";
 
 const emptyForm = (): AddGamePrefillForm => ({
   title: "",
@@ -125,4 +125,34 @@ test("versionToSave uses catalogVersion only for wishlist saves with an empty ve
   assert.equal(versionToSave("1.05", "/games/ambrosia/Game.exe", "v1.07"), "1.05");
   // Installed game with empty version -> saves empty, never catalog version.
   assert.equal(versionToSave("", "/games/ambrosia/Game.exe", "v1.07"), "");
+});
+
+test("a second lookup replaces what the first lookup filled, but not what the user typed", () => {
+  const before = { ...emptyForm(), tags: "my tags" };
+  const first = applyCatalogEntry(before, sampleEntry);
+  const fill = catalogFill(before, first);
+  assert.equal(fill.title, "Ambrosia");
+  assert.equal(fill.tags, undefined);
+  assert.equal(fill.threadCompleted, true);
+  assert.equal(fill.links?.length, 1);
+
+  // The user then changes the developer and pastes another thread link.
+  const edited = { ...first, developer: "Typed developer" };
+  const cleared = clearCatalogFill(edited, fill);
+  assert.equal(cleared.title, "");
+  assert.equal(cleared.coverImage, "");
+  assert.equal(cleared.developer, "Typed developer");
+  assert.equal(cleared.tags, "my tags");
+  assert.equal(cleared.threadCompleted, undefined);
+  assert.deepEqual(cleared.links, []);
+
+  const second = applyCatalogEntry(cleared, { title: "Other game", developer: "Other dev", thread_completed: false });
+  assert.equal(second.title, "Other game");
+  assert.equal(second.developer, "Typed developer");
+  assert.equal(second.threadCompleted, false);
+});
+
+test("clearCatalogFill keeps a form with no earlier fill as it is", () => {
+  const form = { ...emptyForm(), title: "Typed", links: [{ source: "dlsite", id: "RJ1", url: "" }] };
+  assert.deepEqual(clearCatalogFill(form, {}), form);
 });

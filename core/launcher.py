@@ -1702,7 +1702,7 @@ class Launcher:
                 "success": False,
                 "error": (
                     f"Launch mode '{launch_mode}' is only available on Linux. "
-                    "Choose Auto Detect to launch this game directly on Windows."
+                    "Choose Auto detect to launch this game directly on Windows."
                 ),
                 "code": "unsupported_platform",
             }
@@ -2867,15 +2867,15 @@ class Launcher:
                     return {
                         "success": False,
                         "error": (
-                            "Linux Native launch mode cannot run Windows "
-                            "executables directly. Choose Auto Detect or "
+                            "Linux native launch mode cannot run Windows "
+                            "executables directly. Choose Auto detect or "
                             "Wine/Proton for this game."
                         ),
                     }
                 return {
                     "success": False,
                     "error": (
-                        "Linux Native launch mode requires an executable "
+                        "Linux native launch mode requires an executable "
                         f"host-native file: {exe_path}"
                     ),
                 }
@@ -2964,7 +2964,7 @@ class Launcher:
             if not args:
                 return {
                     "success": False,
-                    "error": "Custom Command mode needs a command",
+                    "error": "Custom command mode needs a command",
                 }
             command = build_command([exe_path], args) if "%command%" in args else args
             return execute_process(command, build_host_tool_env())

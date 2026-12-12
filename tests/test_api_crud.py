@@ -59,6 +59,34 @@ def test_add_game_rejects_invalid_title(title):
     assert result["error_code"] == "invalid_title"
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "not a url",
+        "threads/123",
+        "https://f95zone.to/forums/games.2/",
+        "https://example.com/threads/123/",
+    ],
+)
+def test_add_game_rejects_text_that_is_not_an_f95_thread(url):
+    result = Api().add_game("Typed URL", "", url)
+    assert result["success"] is False
+    assert result["error_code"] == "invalid_f95_url"
+    assert get_all_games() == []
+
+
+@pytest.mark.parametrize(
+    "url",
+    ["https://f95zone.to/threads/a-game.123/", "f95zone.to/threads/123", "  "],
+)
+def test_add_game_accepts_f95_thread_urls_and_blank(url, monkeypatch):
+    from threading import Thread
+
+    monkeypatch.setattr(Thread, "start", lambda self: None)
+    result = Api().add_game("Wishlist game", "", url)
+    assert result["success"] is True
+
+
 @pytest.mark.parametrize("default", ["false", "true"])
 def test_manual_add_uses_sandbox_default(default):
     update_setting("sandbox_new_games", default)

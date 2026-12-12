@@ -202,9 +202,9 @@ const seriesReason = computed(() => {
 });
 
 const launchModes = [
-  { value: "auto", label: "Auto Detect" },
-  { value: "native", label: "Linux Native" },
-  { value: "wine_proton", label: "Wine/Proton" },
+  { value: "auto", label: "Auto detect" },
+  { value: "native", label: "Linux native" },
+  { value: "wine_proton", label: "Wine / Proton" },
 ];
 const launchModeDisabled = (mode: string) => !props.games.some((game) => launchModeApplicable(game, mode, props.runningIds));
 

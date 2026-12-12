@@ -244,7 +244,11 @@ def test_malformed_f95_url_does_not_raise(api, tmp_path):
     assert extract_thread_id("http://[invalid") == ""
     exe = tmp_path / "game.exe"
     exe.write_text("x")
-    res = api.add_game(title="T", exe_path=str(exe), f95_url="http://[invalid")
+    # add_game refuses text that is not an F95 thread with an error, not an exception.
+    rejected = api.add_game(title="T", exe_path=str(exe), f95_url="http://[invalid")
+    assert rejected["success"] is False
+    assert rejected["error_code"] == "invalid_f95_url"
+    res = api.add_game(title="T", exe_path=str(exe))
     assert res["success"] is True
     assert api.update_game(res["id"], {"f95_url": "http://[invalid"})["success"] is True
 

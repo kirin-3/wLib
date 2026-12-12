@@ -323,7 +323,7 @@ async function checkAddGameModal(scenario: "save" | "archive") {
 
     const reopenedNodes = walkNodes(container);
     const titleInput = reopenedNodes.find(
-      (node) => node.type === "input" && node.props.placeholder === "e.g. My Awesome RPG",
+      (node) => node.type === "input" && node.props.id === "add-game-title",
     );
     const exeInput = reopenedNodes.find(
       (node) => node.type === "input" && node.props.placeholder === "/path/to/game.exe",

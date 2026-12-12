@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// EasyRPG Player choice per game and the Auto Detect reasons (core/easyrpg.py).
+// EasyRPG Player choice per game and the Auto detect reasons (core/easyrpg.py).
 
 export type EasyRpgMode = "" | "on" | "off";
 
@@ -8,7 +8,7 @@ export const normalizeEasyrpgMode = (value: unknown): EasyRpgMode => {
   return text === "on" || text === "off" ? text : "";
 };
 
-/** Why Auto Detect keeps an RPG Maker 2000/2003 game on Wine, or "". */
+/** Why Auto detect keeps an RPG Maker 2000/2003 game on Wine, or "". */
 export const easyrpgReasonText = (engine: string | undefined, reason: string | undefined): string => {
   if (engine !== "rm2k") return "";
   switch (reason) {

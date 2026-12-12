@@ -265,7 +265,9 @@ watch([title, version, creator, engine, libraryFolder], updatePreview);
 
 const lookupDetails = async () => {
   const url = f95Url.value.trim();
-  if (isUpdate.value || requestSeed.value || !url || url === lastLookupUrl || phase.value === "installing") return;
+  // A seed with a title carries the thread's details already. One without (a manual
+  // Add game form whose link is not in the catalog) still reads the thread.
+  if (isUpdate.value || requestSeed.value?.title.trim() || !url || url === lastLookupUrl || phase.value === "installing") return;
   lastLookupUrl = url;
   const requestId = ++lookupRequestId;
   lookupLoading.value = true;

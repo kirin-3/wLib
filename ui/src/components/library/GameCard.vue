@@ -636,7 +636,7 @@ const onUpdateClick = (event: MouseEvent) => {
   outline-offset: 2px;
   box-shadow: 0 0 0 2px var(--bg-surface), 0 2px 6px rgba(0, 0, 0, 0.35);
 }
-:global(html[data-input="controller"]) .update-marker:focus-visible .update-marker-body {
+html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   outline: none;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
@@ -644,8 +644,8 @@ const onUpdateClick = (event: MouseEvent) => {
   .update-marker-body { transition: none; }
   .update-marker:active .update-marker-body { transform: none; }
 }
-:global(.motion-off) .update-marker-body { transition: none; }
-:global(.motion-off) .update-marker:active .update-marker-body { transform: none; }
+.motion-off .update-marker-body { transition: none; }
+.motion-off .update-marker:active .update-marker-body { transform: none; }
 .update-marker-icon {
   width: 0.9rem;
   height: 0.9rem;
@@ -748,10 +748,10 @@ const onUpdateClick = (event: MouseEvent) => {
   transform: translateY(-2px);
 }
 
-:global(.motion-off) .game-card {
+.motion-off .game-card {
   transition: none;
 }
-:global(.motion-off) .game-card:hover {
+.motion-off .game-card:hover {
   transform: none;
 }
 @media (prefers-reduced-motion: reduce) {

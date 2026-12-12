@@ -4,9 +4,11 @@ import assert from "node:assert/strict";
 
 import {
   LAUNCH_MODE_OPTIONS,
+  commandLineArgsPlaceholder,
   getAutoWineControlsVisibility,
   getLaunchModeOptions,
   isClearlyNativeTarget,
+  launchModeHelp,
   normalizeLaunchMode,
   resolveLaunchRuntimeOverrides,
   usesWineProtonControls,
@@ -116,7 +118,7 @@ test("unsupported hosts preserve stored Wine and Proton overrides", () => {
   });
 });
 
-test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and labels the option", () => {
+test("Auto detect resolved to the RPGMaker Linux runner hides only the RTP installer and labels the option", () => {
   const resolved = getAutoWineControlsVisibility({
     wineProtonSupported: true,
     launchMode: "auto",
@@ -159,7 +161,7 @@ test("Auto Detect resolved to RPGMaker Linux hides only the RTP installer and la
     "auto",
     true,
   );
-  assert.equal(options[0]?.label, "Auto Detect → RPGMaker Linux");
+  assert.equal(options[0]?.label, "Auto detect → RPGMaker Linux runner");
 });
 
 test("the RTP installer shows only for RPG Maker games", () => {
@@ -177,4 +179,23 @@ test("the RTP installer shows only for RPG Maker games", () => {
     getAutoWineControlsVisibility({ ...base, launchMode: "wine_proton", rpgMaker: true }),
     { showWineControls: true, showRtpInstaller: true },
   );
+});
+
+test("launch mode help names only the offered modes", () => {
+  const linux = getLaunchModeOptions(
+    { launch_modes: ["auto", "native", "wine_proton", "custom"], rpgmaker_linux: true },
+    false,
+  );
+  const help = launchModeHelp(linux);
+  assert.match(help, /^Auto detect/);
+  assert.match(help, /Linux native/);
+  assert.match(help, /Custom command/);
+  assert.doesNotMatch(help, /RPGMaker Linux/);
+  assert.equal(launchModeHelp([{ value: "auto" }]), "Auto detect picks how to run the game.");
+});
+
+test("the arguments example fits the platform and mode", () => {
+  assert.match(commandLineArgsPlaceholder("auto", "linux"), /gamemoderun/);
+  assert.doesNotMatch(commandLineArgsPlaceholder("auto", "windows"), /gamemoderun/);
+  assert.match(commandLineArgsPlaceholder("custom", "linux"), /onscripter/);
 });

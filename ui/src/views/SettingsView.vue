@@ -2371,7 +2371,7 @@ const browseUrm = async () => {
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="runtime-installers" /></template>
           <SettingRow data-settings-row="wine-proton-static-5" data-settings-bound v-show="settingsRowVisible('wine-proton-static-5')" v-if="platformCapabilities.rpgmaker_linux"
             layout="stacked" label="RPGMaker Linux Runner" label-id="settings-rpgm-label" help-id="settings-rpgm-help"
-            help="Optional. Runs RPG Maker XP, VX, VX Ace, MV and MZ games natively on Linux, often better than Wine. When installed, Auto Detect uses it unless a game sets its own Wine or Proton options."
+            help="Optional. Runs RPG Maker XP, VX, VX Ace, MV and MZ games natively on Linux, often better than Wine. When installed, Auto detect uses it unless a game sets its own Wine or Proton options."
             :save-state="runnerSave.state.value" :save-error="runnerSave.error.value">
             <template #actions>
               <button type="button" @click="openRpgmakerLinuxRepo" class="ui-card-btn shrink-0">

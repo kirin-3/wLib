@@ -748,9 +748,9 @@ const showCheatEngineRow = computed(
 // Help for the selected runtime mode only; the warnings below the select stay as they are.
 const runtimeModeHint = computed(() => {
   if (platformCapabilities.value.platform === "windows")
-    return launchMode.value === "auto" ? "Auto Detect launches Windows games directly without Wine or Proton." : "";
-  if (launchMode.value === "native") return "Linux Native runs the selected file directly.";
-  if (launchMode.value === "rpgmaker_linux") return "RPGMaker Linux uses the external native-port runner when installed.";
+    return launchMode.value === "auto" ? "Auto detect launches Windows games directly without Wine or Proton." : "";
+  if (launchMode.value === "native") return "Linux native runs the selected file directly.";
+  if (launchMode.value === "rpgmaker_linux") return "RPGMaker Linux runner plays the game with the runner set in Settings.";
   return "";
 });
 // Launch > Advanced is collapsed by default. It lists the options in it that
@@ -1603,7 +1603,7 @@ watch(
           path: "",
           source: "",
           configured_path: "",
-          error: "RPGMaker Linux is unavailable on this platform.",
+          error: "RPGMaker Linux runner is unavailable on this platform.",
         });
       }
     } else {
@@ -3831,7 +3831,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2 font-medium"
                 style="color: var(--success-text)"
               >
-                Auto Detect → RPGMaker Linux
+                Auto detect → RPGMaker Linux runner
               </p>
               <p
                 v-else-if="launchMode === 'auto' && autoLaunchRuntime?.runtime === 'easyrpg'"
@@ -3839,7 +3839,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2 font-medium"
                 style="color: var(--success-text)"
               >
-                Auto Detect → EasyRPG Player
+                Auto detect → EasyRPG Player
               </p>
               <p
                 v-else-if="launchMode === 'auto' && easyrpgReasonNote"
@@ -3847,7 +3847,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--text-secondary)"
               >
-                Auto Detect → Wine / Proton ({{ easyrpgReasonNote }})
+                Auto detect → Wine / Proton ({{ easyrpgReasonNote }})
                 <button v-if="autoLaunchRuntime?.reason === 'easyrpg_missing'" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#easyrpg')">Install</button>
               </p>
               <p
@@ -3856,7 +3856,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--text-secondary)"
               >
-                Auto Detect → Wine / Proton (Wine/Proton settings are active on this game).
+                Auto detect → Wine / Proton (Wine/Proton settings are active on this game).
               </p>
               <p v-if="runtimeModeHint" class="text-xs mt-2" style="color: var(--text-muted)">{{ runtimeModeHint }}</p>
               <p
@@ -3865,7 +3865,7 @@ const removeAttachment = async (name: string) => {
                 style="color: var(--warning-text)"
               >
                 This stored launch mode is unavailable on
-                {{ platformCapabilities.platform }}. Choose Auto Detect to
+                {{ platformCapabilities.platform }}. Choose Auto detect to
                 launch on this platform. The stored value stays until you choose another mode.
               </p>
               <p
@@ -3873,7 +3873,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--warning-text)"
               >
-                This game is set to RPGMaker Linux, but the runner is not detected.
+                This game is set to the RPGMaker Linux runner, but wLib cannot find the runner.
                 Install it or set the runner path in Settings before launching.
                 {{ rpgmakerLinuxRunnerError }}
               </p>
@@ -3899,7 +3899,7 @@ const removeAttachment = async (name: string) => {
                   <option value="on">On</option>
                   <option value="off">Off (use Wine / Proton)</option>
                 </select>
-                <p class="text-xs mt-1" style="color: var(--text-secondary)">Used by Auto Detect for this RPG Maker 2000/2003 game.</p>
+                <p class="text-xs mt-1" style="color: var(--text-secondary)">Used by Auto detect for this RPG Maker 2000/2003 game.</p>
               </template>
               <FieldSaveFeedback v-if="hasError('easyrpg_mode')" v-bind="feedbackOf('easyrpg_mode')" class="mt-1" />
               <p v-if="easyrpgStatus && !easyrpgStatus.available && easyrpgMode !== 'off'" class="text-xs mt-1" style="color: var(--warning-text)">
@@ -5364,10 +5364,18 @@ const removeAttachment = async (name: string) => {
   border-radius: 0.375rem;
 }
 /* Controller focus (thicker ring) also stays inside the tab; TV mode gives the label room for it. */
-:global(html[data-input="controller"]) .detail-tab:focus {
+html[data-input="controller"] .detail-tab:focus {
   outline-offset: -4px;
   border-radius: 0.375rem;
   box-shadow: none !important;
+}
+/* Controller focus outside TV mode: the 3px ring needs room beside the label too.
+   A smaller gap keeps the labels where they were (1rem + 2 x 0.5rem = the 2rem of 1.5rem + 2 x 0.25rem). */
+html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tab {
+  padding-inline: 0.5rem;
+}
+html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs {
+  gap: 1rem;
 }
 .detail-modal--tv .detail-tab {
   padding-inline: 0.625rem;

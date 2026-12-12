@@ -2062,7 +2062,7 @@ def test_launch_cmd_file_not_treated_as_linux_native(monkeypatch):
         # In strict native mode, .cmd must be rejected
         res_native = Launcher().launch("/opt/game/setup.cmd", launch_mode="native")
         assert res_native["success"] is False
-        assert "Linux Native launch mode cannot run Windows executables" in str(
+        assert "Linux native launch mode cannot run Windows executables" in str(
             res_native["error"]
         )
 

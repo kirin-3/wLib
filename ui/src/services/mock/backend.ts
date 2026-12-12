@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { parseMockSiteLinks } from "./siteLinks";
+import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateStatusResponse } from "../api";
@@ -49,6 +50,49 @@ import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
 import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
+
+// Add game checks: "wlib-mock-add-game" = "no-store-links": the catalog entry of an
+// F95 thread has no store links (an F95-only add); "not-in-catalog": the lookup finds no
+// catalog entry; "slow-lookup": the lookup answers after 3 s; "throw": add_game,
+// lookup_lc_partner, browse_file and inspect_game_path fail with an exception, as a
+// broken bridge call does.
+const mockAddGameCase = (): string => {
+  try {
+    return localStorage.getItem("wlib-mock-add-game") || "";
+  } catch {
+    return "";
+  }
+};
+const ADD_GAME_THROWING = new Set(["add_game", "lookup_lc_partner", "browse_file", "inspect_game_path"]);
+
+// The catalog answer for an Add game thread lookup.
+const mockLcPartnerLookup = (url: string): Record<string, unknown> => {
+  if (/^https?:\/\/(?:www\.)?f95zone\.to\/threads\/(?:[^/]+\.)?\d+(?:\/|$)/i.test(url)) {
+    return {
+      catalog_entry: {
+        title: "Ambrosia",
+        developer: "Shimobashira Workshop / Kagura Games",
+        version: "v1.07",
+        coverImage: "https://attachments.f95zone.to/2023/01/ambrosia-cover.jpg",
+        tags: "2d game, adventure, fantasy, rpg",
+        rating: 4.5,
+        engine: "RPGM",
+        thread_completed: true,
+        thread_onhold: false,
+        thread_abandoned: false,
+        thread_states_seen_at: "2026-11-01T12:00:00Z",
+        links: mockAddGameCase() === "no-store-links" ? [] : [
+          {
+            source: "dlsite",
+            id: "RJ256962",
+            url: "https://www.dlsite.com/maniax/work/=/product_id/RJ256962.html",
+          },
+        ],
+      },
+    };
+  }
+  return {};
+};
 
 // Browser preview: gamescope reads as missing unless this key is "installed".
 // "wlib-mock-umu" = "ready": umu-launcher is installed and the Steam Linux Runtime is prepared.
@@ -366,6 +410,10 @@ export class MockBackend {
       error: `Backend method '${method}' is unavailable outside PyWebView`,
     };
 
+    if (ADD_GAME_THROWING.has(method) && mockAddGameCase() === "throw") {
+      throw new Error(`Mock failure: ${method}`);
+    }
+
     switch (method) {
       case "plan_game_uninstall":
       case "uninstall_games":
@@ -564,13 +612,16 @@ export class MockBackend {
         const games = readMockGames();
         const lcInput = normalizeLcThreadUrl(args[17]);
         if (args[17] && !lcInput) return { success: false, error: "The URL is not a LewdCorner thread" };
+        if (String(args[2] || "").trim() && !f95ThreadId(args[2])) {
+          return { success: false, error_code: "invalid_f95_url", error: "The URL is not an F95Zone thread" };
+        }
         const pages = parseMockSiteLinks(args[16], String(args[2] || ""), lcInput);
         if (!pages.success) return pages;
         const { links, f95Url, lcUrl } = pages;
         if (lcUrl && games.some(game => normalizeLcThreadUrl(game.lc_url) === lcUrl)) {
           return { success: false, error_code: "duplicate_url", error: "LewdCorner thread is already in your library" };
         }
-        const matches = games.filter((game) => (game.f95_url && game.f95_url === f95Url) ||
+        const matches = games.filter((game) => (game.f95_url && f95ThreadId(game.f95_url) === f95ThreadId(f95Url)) ||
           (game.links || []).some((stored) => !["other", "patreon", "subscribestar", "gumroad"].includes(stored.source) &&
             links.some((link) => link.source === stored.source && link.id === stored.id)));
         if (matches.length) {
@@ -1688,31 +1739,11 @@ export class MockBackend {
       }
       case "lookup_lc_partner": {
         const rawUrl = String(args[0] || "").trim();
-        if (/^https?:\/\/(?:www\.)?f95zone\.to\/threads\/(?:[^/]+\.)?\d+(?:\/|$)/i.test(rawUrl)) {
-          return {
-            catalog_entry: {
-              title: "Ambrosia",
-              developer: "Shimobashira Workshop / Kagura Games",
-              version: "v1.07",
-              coverImage: "https://attachments.f95zone.to/2023/01/ambrosia-cover.jpg",
-              tags: "2d game, adventure, fantasy, rpg",
-              rating: 4.5,
-              engine: "RPGM",
-              thread_completed: true,
-              thread_onhold: false,
-              thread_abandoned: false,
-              thread_states_seen_at: "2026-11-01T12:00:00Z",
-              links: [
-                {
-                  source: "dlsite",
-                  id: "RJ256962",
-                  url: "https://www.dlsite.com/maniax/work/=/product_id/RJ256962.html",
-                },
-              ],
-            },
-          };
-        }
-        return {};
+        if (mockAddGameCase() === "not-in-catalog") return {};
+        const answer = mockLcPartnerLookup(rawUrl);
+        return mockAddGameCase() === "slow-lookup"
+          ? new Promise((resolve) => setTimeout(() => resolve(answer), 3000))
+          : answer;
       }
       case "lookup_thread_details": {
         if (!/^https?:\/\/(?:www\.)?f95zone\.to\/threads\/(?:[^/]+\.)?\d+(?:\/|$)/i.test(String(args[0] || ""))) {
@@ -1960,7 +1991,10 @@ export class MockBackend {
           return { success: false, mock: true, error: "File not found" };
         }
         const folder = String(args[0]).split(/[\/]/).slice(-2, -1)[0] || "";
-        return { success: true, mock: true, title: folder, version: "", engine: "", exe_path: String(args[0]) };
+        // A folder named like "Game-1.2-renpy" reads as a Ren'Py game, version 1.2.
+        const engine = /renpy/i.test(folder) ? "Ren'Py" : "";
+        const version = /-([0-9][0-9.]*)(?:-|$)/.exec(folder)?.[1] ?? "";
+        return { success: true, mock: true, title: folder, version, engine, exe_path: String(args[0]) };
       }
       case "scan_games_folder": {
         if (!String(args[0] || "").trim()) {

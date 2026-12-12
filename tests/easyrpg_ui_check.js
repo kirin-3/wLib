@@ -51,14 +51,14 @@ async page => {
     await page.keyboard.press('Escape');
     await dialog.waitFor({ state: 'hidden' });
 
-    // Install from Settings, then Auto Detect uses EasyRPG.
+    // Install from Settings, then Auto detect uses EasyRPG.
     await goto('/settings'); await page.reload();
     await page.locator('#easyrpg').scrollIntoViewIfNeeded();
     await page.getByTestId('easyrpg-install').click();
     await page.getByTestId('easyrpg-status').getByText('Uses the copy wLib installed').waitFor();
     await goto('/'); await page.reload();
     await openLaunch('Old RM Game');
-    await dialog.getByText('Auto Detect → EasyRPG Player').waitFor();
+    await dialog.getByText('Auto detect → EasyRPG Player').waitFor();
     if (shots) await dialog.getByTestId('easyrpg-choice').locator('xpath=..').screenshot({ path: `${shots}/easyrpg-detail-linux.png` });
 
     // Off keeps the game on Wine and saves the choice.
