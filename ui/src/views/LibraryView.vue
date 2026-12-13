@@ -3852,8 +3852,8 @@ onUnmounted(() => {
           </div>
           <div v-show="filterSections.collections" id="library-filter-collections" class="space-y-1 mt-3">
             <button
-              v-for="(collection, index) in collections"
-              :aria-describedby="collection.description ? `quick-filter-help-${index}` : undefined"
+              v-for="collection in collections"
+              :aria-description="collection.description"
               :key="collection.value"
               @click="selectCollection(collection.value)"
               :aria-pressed="paneFilterCollection === collection.value || quickFilterLocked(collection.value)"
@@ -3868,16 +3868,7 @@ onUnmounted(() => {
               "
             >
               <component :is="collection.icon" class="w-4 h-4 shrink-0" aria-hidden="true" />
-              <span class="text-left">
-                {{ collection.label }}
-                <span
-                  v-if="collection.description"
-                  :id="`quick-filter-help-${index}`"
-                  aria-hidden="true"
-                  class="block text-xs font-normal"
-                  style="color: var(--text-secondary)"
-                >{{ collection.description }}</span>
-              </span>
+              <span class="text-left">{{ collection.label }}</span>
               <span v-if="quickFilterLocked(collection.value)" class="sr-only">, locked by smart collection</span>
               <span
                 v-if="collection.value === 'Updates available' && updateCount > 0"

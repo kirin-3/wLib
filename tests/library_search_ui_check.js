@@ -24,8 +24,8 @@ async page => {
     for (const name of ["Updates available", "New since finished", "Unplayed update"]) {
       const filter = button(name);
       await filter.waitFor();
-      if (!await filter.evaluate(el => document.getElementById(el.getAttribute("aria-describedby"))?.innerText))
-        throw Error("Missing quick filter explanation for " + name);
+      if ((await filter.innerText()).trim() !== name)
+        throw Error("Unexpected text under quick filter " + name);
     }
     await button("Unplayed update").click();
     await page.locator('[data-collection-tab][data-collection="Backlog"]').click();
