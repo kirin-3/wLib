@@ -108,6 +108,43 @@ def test_cards_are_parsed():
     assert second.last_page == 2
 
 
+def test_grid_cards_are_parsed():
+    listing = parse_listing(_page("lc_plus_119_grid.html"))
+    assert listing.last_page == 37 and listing.skipped == 0
+    milk, persona, dude = listing.cards
+    assert (milk.thread_id, milk.title, milk.creator) == (
+        20604,
+        "Milk Time",
+        "tasty tasty",
+    )
+    assert milk.labels == ("Complete", "Unity", "Hand Drawn")
+    assert milk.ts == _day("Dec 13, 2026")
+    assert (
+        milk.cover_url
+        == "https://lewdcorner.com/attachments/rj01384294_img_main-jpg.751216/"
+    )
+    assert persona.labels == ("VN", "Ren'Py", "[Koikatsu]")
+    assert (dude.thread_id, dude.creator) == (22420, "Rebel 357")
+
+
+def test_thread_rows_without_known_cards_are_an_error(tmp_path):
+    page = re.sub(
+        r'<div class="lcstGrid">.*?</div>\s*<div class="structItemContainer-group',
+        '<div class="structItemContainer-group',
+        _page("lc_plus_119_grid.html"),
+        flags=re.S,
+    )
+    assert "lcstGrid-card" not in page and "js-threadListItem-" in page
+    with pytest.raises(ValueError, match="card layout"):
+        parse_listing(page)
+    transport = _listing_transport({(119, 1): page})
+    ctx, _ = _context(tmp_path, transport)
+    ctx.state.mark_sweep_completed("lc_plus", NOW)
+    with pytest.raises(ValueError, match="card layout"):
+        fresh_step(LcPlusSource(), ctx)
+    assert _stored(ctx.catalog) == {}
+
+
 @pytest.mark.parametrize(
     ("text", "title", "creator"),
     [

@@ -42,17 +42,26 @@ _LABEL_NAMES = {"complete": "completed"}
 _HTML_TAG_RE = re.compile(r"<html\b[^>]*>", re.S)
 _FORUM_VIEW_RE = re.compile(r'\sdata-template="forum_view"')
 _GUEST_RE = re.compile(r'\sdata-logged-in="false"')
-_CARD_SPLIT = '<div class="lcForumCard">'
+# LC renamed its card classes on 2026-12-13 ("lcForumCard*" to "lcstGrid-*").
+# Both names are read, so a rollback on LC's side does not break the step.
+_CARD_SPLIT_RE = re.compile(r'<div class="(?:lcForumCard|lcstGrid-card)">')
 _TITLE_RE = re.compile(
-    r'<h3 class="lcForumCardTitle"><a href="/threads/[^"]*?\.(\d+)/">(.*?)</a></h3>',
+    r'<h3 class="(?:lcForumCardTitle|lcstGrid-title)">'
+    + r'<a href="/threads/[^"]*?\.(\d+)/">(.*?)</a></h3>',
     re.S,
 )
 _LABEL_RE = re.compile(r'<span class="label\b[^"]*"[^>]*>(.*?)</span>', re.S)
 _LABEL_APPEND_RE = re.compile(r'<span class="label-append">.*?</span>', re.S)
 _TAG_RE = re.compile(r"<[^>]+>")
-_META_RE = re.compile(r'<div class="lcForumCardMeta">(.*?)</div>', re.S)
+_META_RE = re.compile(
+    r'<div class="(?:lcForumCardMeta|lcstGrid-meta)">(.*?)</div>', re.S
+)
 _DATE_RE = re.compile(r"<span>([A-Z][a-z]{2} \d{1,2}, \d{4})</span>")
-_COVER_RE = re.compile(r'<a class="lcForumCardMedia"[^>]*>.*?<img src="([^"]+)"', re.S)
+_COVER_RE = re.compile(
+    r'<a class="(?:lcForumCardMedia|lcstGrid-media)"[^>]*>.*?<img src="([^"]+)"', re.S
+)
+# A row of XenForo's plain thread list, which LC also sends beside the cards.
+_THREAD_ROW_RE = re.compile(r"\bjs-threadListItem-\d+")
 _PAGE_LINK_RE = re.compile(r'href="/forums/[^"]*?/page-(\d+)')
 _TRAILING_GROUP_RE = re.compile(r"\s*\[([^\[\]]*)\]\s*$")
 
@@ -152,9 +161,14 @@ def check_page(page: str) -> None:
 
 def parse_listing(page: str) -> ListingPage:
     check_page(page)
+    blocks = _CARD_SPLIT_RE.split(page)[1:]
+    if not blocks and _THREAD_ROW_RE.search(page) is not None:
+        # The page lists threads, but not as cards this parser knows. Fail
+        # loudly: an empty result would let the fresh check report "ok".
+        raise ValueError("LC listed threads without a card layout this parser reads")
     cards: list[Card] = []
     skipped = 0
-    for block in page.split(_CARD_SPLIT)[1:]:
+    for block in blocks:
         card = _card(block)
         if card is None:
             skipped += 1
