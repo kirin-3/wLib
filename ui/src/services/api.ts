@@ -1283,7 +1283,8 @@ export type ExternalLibrarySource =
   | "f69"
   | "playnite"
   | "gamelist"
-  | "f95zone_library";
+  | "f95zone_library"
+  | "lewdcorner_launcher";
 export type ExternalLibraryMergeMode = "overwrite" | "fill_missing";
 
 export interface ExternalLibraryDetectResponse extends ApiBasicResponse {

@@ -345,14 +345,18 @@ test("ExternalImportPanel lists F95zone Library, scopes wishlist switch, sends o
           path:
             source === "f95zone_library"
               ? "/home/user/Downloads/f95zone-library.json"
-              : "/mock/f95checker.db",
+              : source === "lewdcorner_launcher"
+                ? "/home/user/.local/share/com.lewdcorner.checker/library.json"
+                : "/mock/f95checker.db",
           checked:
             source === "f95zone_library"
               ? [
                   "/home/user/Downloads/f95zone-library.json",
                   "/home/user/Documents/f95zone-library.json",
                 ]
-              : ["/mock/f95checker.db"],
+              : source === "lewdcorner_launcher"
+                ? ["/home/user/.local/share/com.lewdcorner.checker/library.json"]
+                : ["/mock/f95checker.db"],
         }),
         check_path: async () => ({ ok: true, reason: "" }),
         inspect_external_library: async (source: string) => ({
@@ -499,6 +503,43 @@ test("ExternalImportPanel lists F95zone Library, scopes wishlist switch, sends o
     await flush();
     assert.equal(importCalls.length, 2);
     assert.equal((importCalls[1]?.options as Record<string, unknown>).include_not_installed, true);
+
+    // Select LewdCorner Launcher -> option listed, placeholder set, wishlist switch shown and sent.
+    inspectCounts = {
+      ...inspectCounts,
+      total_games: 6,
+      matched_games: 1,
+      new_games: 5,
+      wishlist_games: 3,
+      unusable_folders: 1,
+    };
+    const lcBtn = findButton("LewdCorner Launcher");
+    assert.ok(lcBtn, "LewdCorner Launcher source button should be listed");
+    lcBtn.dispatch("click", {});
+    await flush();
+    const pathInput = walkNodes(container).find(
+      (node) => node.type === "input" && node.props.type === "text",
+    );
+    assert.equal(pathInput?.props.placeholder, "Path to library.json");
+    const lcToggle = findSwitch();
+    assert.ok(lcToggle, "wishlist switch should render for LewdCorner Launcher");
+    assert.equal(lcToggle.props.checked, true, "wishlist switch should start on for LewdCorner Launcher");
+
+    findButton("Inspect Library")?.dispatch("click", {});
+    await flush();
+    const lcPreviewText = textOf(container);
+    assert.ok(lcPreviewText.includes("3") && lcPreviewText.includes("would be added as wishlist games"));
+    assert.ok(lcPreviewText.includes("1") && lcPreviewText.includes("folder could not be used"));
+
+    lcToggle.dispatch("change", {});
+    await nextTick();
+    assert.ok(textOf(container).includes("3") && textOf(container).includes("not on this PC (will be skipped)"));
+
+    findButton("Import Selected")?.dispatch("click", {});
+    await flush();
+    assert.equal(importCalls.length, 3);
+    assert.equal(importCalls[2]?.source, "lewdcorner_launcher");
+    assert.equal((importCalls[2]?.options as Record<string, unknown>).include_not_installed, false);
 
     app.unmount();
   } finally {

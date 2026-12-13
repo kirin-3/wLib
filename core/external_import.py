@@ -47,8 +47,10 @@ from core.f95zone import (
     thread_match_key,
 )
 from core.database import CANONICAL_PLAY_STATUSES
+from core import lewdcorner, source_tags
 from core.gamelist_hyperfile import GameListRecord, read_gamelist_table
 from core.litedb import LiteDBReader
+from core.sources.base import format_rating
 from core.store_links import StoreLink, coerce_store_links, link_from_id
 from core.game_scan import find_launcher
 from core.host_platform import is_windows
@@ -69,6 +71,7 @@ EXTERNAL_SOURCES = (
     "playnite",
     "gamelist",
     "f95zone_library",
+    "lewdcorner_launcher",
 )
 
 SOURCE_LABELS = {
@@ -79,6 +82,7 @@ SOURCE_LABELS = {
     "playnite": "Playnite",
     "gamelist": "Game-List",
     "f95zone_library": "F95zone Library",
+    "lewdcorner_launcher": "LewdCorner Launcher",
 }
 
 # pywebview rejects a filter whose patterns are not all "*.ext" (see
@@ -106,6 +110,10 @@ EXTERNAL_IMPORT_FILE_FILTERS = {
     ),
     "f95zone_library": (
         "F95zone Library Exports (*.json)",
+        "All files (*.*)",
+    ),
+    "lewdcorner_launcher": (
+        "LewdCorner Launcher Libraries (*.json)",
         "All files (*.*)",
     ),
 }
@@ -165,6 +173,26 @@ F95ZONE_LIBRARY_STATUS_MAP = {
     "hold": "On Hold",
 }
 
+LEWDCORNER_LAUNCHER_STATUS_MAP = {
+    "playing": "Playing",
+    "plan": "Plan to Play",
+    "onhold": "On Hold",
+    "completed": "Completed",
+    "dropped": "Archived",
+}
+
+LEWDCORNER_LAUNCHER_ENGINE_MAP = {
+    "renpy": "Ren'Py",
+    "rpgm-mv": "RPGM",
+    "rpgm-mz": "RPGM",
+    "rpgm": "RPGM",
+    "unity": "Unity",
+    "unreal": "Unreal Engine",
+    "godot": "Godot",
+    "html": "HTML",
+    "other": "Others",
+}
+
 # f69 engine enum names mapped to the F95 thread prefix labels wLib stores.
 F69_ENGINE_MAP = {
     "renpy": "Ren'Py",
@@ -195,7 +223,7 @@ def normalize_source(source: object) -> str:
     key = str(source or "").strip().lower()
     if key not in EXTERNAL_SOURCES:
         raise _validation_error(
-            f"Unknown library source: {source}. Choose F95Checker, Atlas, XLibrary, f69, Playnite, Game-List, or F95zone Library.",
+            f"Unknown library source: {source}. Choose F95Checker, Atlas, XLibrary, f69, Playnite, Game-List, F95zone Library, or LewdCorner Launcher.",
             "unknown_source",
         )
     return key
@@ -2033,6 +2061,321 @@ def read_f95zone_library_library(
     }
 
 
+# ---------------------------------------------------------------------------
+# LewdCorner Launcher reader
+# ---------------------------------------------------------------------------
+
+
+def _strict_str(value: object) -> str:
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _translate_lewdcorner_launcher_game(
+    entry: Mapping[str, object],
+) -> tuple[dict[str, object] | None, int, int]:
+    """Translate one LewdCorner Launcher game entry into the backup shape.
+
+    Returns ``(game, dropped_paths, unusable_folders)``.
+    """
+    raw_lc = entry.get("lc")
+    lc: Mapping[str, object] = (
+        cast(Mapping[str, object], raw_lc) if isinstance(raw_lc, Mapping) else {}
+    )
+
+    raw_thread_id = entry.get("thread_id")
+    lc_url = (
+        lewdcorner.normalize_thread_url(
+            f"https://lewdcorner.com/threads/{raw_thread_id}/"
+        )
+        if isinstance(raw_thread_id, int)
+        and not isinstance(raw_thread_id, bool)
+        and raw_thread_id > 0
+        else ""
+    )
+
+    title = _strict_str(lc.get("title")) or _strict_str(entry.get("name"))
+    metadata = _title_metadata(title, lc_url)
+    if lc_url:
+        metadata["lc_url"] = lc_url
+
+    raw_folder = _strict_str(entry.get("folder"))
+    if raw_folder:
+        version = _strict_str(entry.get("installed_version")) or _strict_str(
+            entry.get("guess_version")
+        )
+    else:
+        version = _strict_str(entry.get("seen_version"))
+    if version:
+        metadata["version"] = version
+
+    developer = _strict_str(lc.get("developer"))
+    if developer:
+        metadata["developer"] = developer
+
+    raw_overview = _strict_str(lc.get("overview"))
+    if raw_overview:
+        overview = re.sub(
+            r"^overview:\s*", "", raw_overview, flags=re.IGNORECASE
+        ).strip()
+        if overview:
+            metadata["overview"] = overview
+
+    raw_prefixes = lc.get("prefixes")
+    if isinstance(raw_prefixes, list):
+        prefix_labels = [
+            item.strip()
+            for item in cast(list[object], raw_prefixes)
+            if isinstance(item, str) and item.strip()
+        ]
+        prefix_engine, flags = lewdcorner.prefix_details(prefix_labels)
+        if prefix_engine:
+            metadata["engine"] = prefix_engine
+        metadata["thread_completed"] = 1 if flags.completed else 0
+        metadata["thread_onhold"] = 1 if flags.onhold else 0
+        metadata["thread_abandoned"] = 1 if flags.abandoned else 0
+
+    if "engine" not in metadata:
+        fallback_engine = LEWDCORNER_LAUNCHER_ENGINE_MAP.get(
+            _strict_str(entry.get("engine")).lower(), ""
+        )
+        if fallback_engine:
+            metadata["engine"] = fallback_engine
+
+    lc_version = _strict_str(lc.get("version"))
+    if lc_version:
+        metadata["lc_latest_version"] = lc_version
+
+    raw_fetched_at = lc.get("fetched_at")
+    if isinstance(raw_fetched_at, (int, float, str)) and not isinstance(
+        raw_fetched_at, bool
+    ):
+        lc_latest_at = parse_timestamp(raw_fetched_at)
+        if lc_latest_at:
+            metadata["lc_latest_at"] = lc_latest_at
+
+    lc_source_tags: list[str] = []
+    raw_tags = lc.get("tags")
+    if isinstance(raw_tags, list):
+        lc_source_tags = source_tags.clean_tags(
+            item for item in cast(list[object], raw_tags) if isinstance(item, str)
+        )
+
+    user_state: dict[str, object] = {}
+    raw_rating = lc.get("rating")
+    if (
+        isinstance(raw_rating, (int, float))
+        and not isinstance(raw_rating, bool)
+        and math.isfinite(raw_rating)
+        and 0 < raw_rating <= 5
+    ):
+        raw_count = lc.get("rating_count")
+        rating_count = (
+            raw_count
+            if isinstance(raw_count, int)
+            and not isinstance(raw_count, bool)
+            and 0 < raw_count <= SQLITE_INTEGER_MAX
+            else None
+        )
+        user_state["rating"] = format_rating(float(raw_rating), rating_count)
+        if rating_count is not None:
+            user_state["rating_count"] = rating_count
+
+    play_status = LEWDCORNER_LAUNCHER_STATUS_MAP.get(
+        _strict_str(entry.get("status")).lower(), ""
+    )
+    if play_status:
+        user_state["play_status"] = play_status
+
+    if entry.get("favorite") is True:
+        user_state["is_favorite"] = 1
+
+    notes = _strict_str(entry.get("notes"))
+    if notes:
+        user_state["progress"] = notes
+
+    collections: list[str] = []
+    seen_collections: set[str] = set()
+    raw_collections = entry.get("collections")
+    if isinstance(raw_collections, list):
+        for raw_col in cast(list[object], raw_collections):
+            if not isinstance(raw_col, str):
+                continue
+            col_name = raw_col.strip()
+            if not col_name:
+                continue
+            col_key = col_name.casefold()
+            if col_key in seen_collections:
+                continue
+            seen_collections.add(col_key)
+            collections.append(col_name)
+    if collections:
+        user_state["collections"] = collections
+
+    raw_my_rating = entry.get("my_rating")
+    if (
+        isinstance(raw_my_rating, int)
+        and not isinstance(raw_my_rating, bool)
+        and 1 <= raw_my_rating <= 5
+    ):
+        for rating_key in ("story", "graphics", "gameplay", "fappability"):
+            user_state[f"rating_{rating_key}"] = float(raw_my_rating)
+
+    raw_playtime = entry.get("playtime_secs")
+    if isinstance(raw_playtime, (int, float)) and not isinstance(raw_playtime, bool):
+        playtime_seconds = _coerce_playtime_seconds(raw_playtime)
+        if playtime_seconds is not None:
+            user_state["playtime_seconds"] = playtime_seconds
+
+    for source_key, target_key in (
+        ("last_played", "last_played"),
+        ("added_at", "date_added"),
+    ):
+        raw_ts = entry.get(source_key)
+        if isinstance(raw_ts, (int, float, str)) and not isinstance(raw_ts, bool):
+            timestamp = parse_timestamp(raw_ts)
+            if timestamp:
+                user_state[target_key] = timestamp
+
+    launch_config: dict[str, object] = {}
+    args = _strict_str(entry.get("args"))
+    if args:
+        launch_config["command_line_args"] = args
+
+    dropped = 0
+    unusable_folders = 0
+    exe_path = ""
+    raw_exe = _strict_str(entry.get("exe"))
+    if raw_folder:
+        candidate_folder = apply_path_rule(raw_folder)
+        if not candidate_folder:
+            unusable_folders += 1
+        else:
+            folder_path = os.path.expanduser(candidate_folder)
+            if not os.path.isdir(folder_path):
+                unusable_folders += 1
+            else:
+                if raw_exe:
+                    raw_exe_candidate = (
+                        raw_exe
+                        if _is_abs_any(raw_exe)
+                        else resolve_relative_path(raw_exe, folder_path)
+                    )
+                    exe_candidate = apply_path_rule(raw_exe_candidate)
+                    if exe_candidate:
+                        expanded_exe = os.path.expanduser(exe_candidate)
+                        if os.path.isfile(expanded_exe):
+                            exe_path = expanded_exe
+                if not exe_path:
+                    launcher = apply_path_rule(
+                        find_launcher(folder_path, preferred_title=title)
+                    )
+                    if launcher:
+                        exe_path = launcher
+                    else:
+                        unusable_folders += 1
+
+    if not _has_import_identity(lc_url, [], exe_path):
+        return None, dropped, unusable_folders
+
+    game: dict[str, object] = {"metadata": metadata}
+    if user_state:
+        game["user_state"] = user_state
+    if launch_config:
+        game["launch_config"] = launch_config
+    if exe_path:
+        game["executable_paths"] = {"exe_path": exe_path}
+    if lc_source_tags:
+        game["_lc_source_tags"] = lc_source_tags
+    return game, dropped, unusable_folders
+
+
+def read_lewdcorner_launcher_library(
+    path: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    if not os.path.isfile(path):
+        raise _validation_error(
+            "LewdCorner Launcher library was not found.", "file_not_found"
+        )
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            payload = cast(object, json.load(handle))
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise _validation_error(
+            "The file is not a LewdCorner Launcher library.", "invalid_source"
+        ) from exc
+    except OSError as exc:
+        raise _validation_error(
+            "Could not read LewdCorner Launcher library.", "read_failed"
+        ) from exc
+
+    if not isinstance(payload, Mapping):
+        raise _validation_error(
+            "The file is not a LewdCorner Launcher library.", "invalid_source"
+        )
+    mapping = cast(Mapping[object, object], payload)
+    version = mapping.get("version")
+    raw_games = mapping.get("games")
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or not isinstance(raw_games, list)
+    ):
+        raise _validation_error(
+            "The file is not a LewdCorner Launcher library.", "invalid_source"
+        )
+    if version != 1:
+        raise _validation_error(
+            "The file is not a LewdCorner Launcher library wLib can read.",
+            "invalid_source",
+        )
+    # Only pass the game list onward so `settings` (API key, device secret) is
+    # never retained, forwarded, or logged.
+    raw_games_list: list[object] = list(cast(list[object], raw_games))
+    del payload, mapping, raw_games
+
+    games: list[dict[str, object]] = []
+    thread_index: dict[str, int] = {}
+    skipped_no_identity = 0
+    skipped_unreadable = 0
+    dropped_paths = 0
+    unusable_folders = 0
+
+    for raw_entry in raw_games_list:
+        if not isinstance(raw_entry, Mapping):
+            skipped_unreadable += 1
+            continue
+        entry = cast(Mapping[str, object], raw_entry)
+        game, game_dropped, game_unusable = _translate_lewdcorner_launcher_game(entry)
+        dropped_paths += game_dropped
+        unusable_folders += game_unusable
+        if game is None:
+            skipped_no_identity += 1
+            continue
+        metadata = _as_dict(game.get("metadata"))
+        lc_url = _as_str(metadata.get("lc_url"))
+        if lc_url:
+            key = lewdcorner.extract_thread_id(lc_url)
+            if key in thread_index:
+                skipped_unreadable += 1
+                prev_idx = thread_index[key]
+                if (
+                    "executable_paths" not in games[prev_idx]
+                    and "executable_paths" in game
+                ):
+                    games[prev_idx] = game
+                continue
+            thread_index[key] = len(games)
+        games.append(game)
+
+    return _external_backup("lewdcorner_launcher", games), {
+        "skipped_no_identity": skipped_no_identity,
+        "skipped_unreadable": skipped_unreadable,
+        "unusable_folders": unusable_folders,
+        "dropped_paths": dropped_paths,
+        "schema_version": "1",
+    }
+
+
 def _external_backup(source: str, games: list[dict[str, object]]) -> dict[str, object]:
     from datetime import datetime as _datetime
 
@@ -2070,6 +2413,8 @@ def read_external_library(
         return read_gamelist_library(library_path)
     if key == "f95zone_library":
         return read_f95zone_library_library(library_path)
+    if key == "lewdcorner_launcher":
+        return read_lewdcorner_launcher_library(library_path)
     return read_xlibrary_library(library_path)
 
 
@@ -2148,6 +2493,11 @@ def locate_external_library(source: object) -> dict[str, object]:
                 checked.append(
                     os.path.join(userprofile, "Documents", "f95zone-library.json")
                 )
+        elif key == "lewdcorner_launcher":
+            if appdata:
+                checked.append(
+                    os.path.join(appdata, "com.lewdcorner.checker", "library.json")
+                )
     else:
         home = _home_dir()
         config_base = _config_base()
@@ -2168,6 +2518,10 @@ def locate_external_library(source: object) -> dict[str, object]:
         elif key == "f95zone_library":
             checked.append(os.path.join(home, "Downloads", "f95zone-library.json"))
             checked.append(os.path.join(home, "Documents", "f95zone-library.json"))
+        elif key == "lewdcorner_launcher":
+            checked.append(
+                os.path.join(_data_base(), "com.lewdcorner.checker", "library.json")
+            )
     found = ""
     for candidate in checked:
         if candidate and os.path.isfile(candidate):

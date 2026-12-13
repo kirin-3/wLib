@@ -62,7 +62,11 @@ const externalSources: { id: ExternalLibrarySource; label: string }[] = [
   { id: "playnite", label: "Playnite" },
   { id: "gamelist", label: "Game-List" },
   { id: "f95zone_library", label: "F95zone Library" },
+  { id: "lewdcorner_launcher", label: "LewdCorner Launcher" },
 ];
+
+const sourceHasWishlistOption = (source: ExternalLibrarySource): boolean =>
+  source === "f95zone_library" || source === "lewdcorner_launcher";
 
 const externalImportSectionIds: LibraryBackupSection[] = [
   "covers",
@@ -145,12 +149,18 @@ const canImportExternal = computed(() => {
   // Identity and versions always import, so an empty section list is valid.
   return Boolean(externalPreview.value);
 });
+const externalPathPlaceholder = computed(() => {
+  if (externalSource.value === "gamelist") return "Path to Games.fic";
+  if (externalSource.value === "f95zone_library") return "Path to f95zone-library.json";
+  if (externalSource.value === "lewdcorner_launcher") return "Path to library.json";
+  return "Path to the source library file";
+});
 // Games the import adds or updates. Ambiguous and skipped games stay out.
 const externalImportCount = computed(() => {
   const counts = externalCounts.value;
   if (!externalPreview.value || !counts) return 0;
   const newGames =
-    externalSource.value === "f95zone_library" && !includeNotInstalled.value
+    sourceHasWishlistOption(externalSource.value) && !includeNotInstalled.value
       ? Math.max(0, (counts.new_games ?? 0) - (counts.wishlist_games ?? 0))
       : (counts.new_games ?? 0);
   return Math.max(0, newGames + (counts.matched_games ?? 0));
@@ -273,7 +283,7 @@ const runExternalImport = async (): Promise<boolean> => {
     const result = await api.importExternalLibrary(externalSource.value, externalPath.value, {
       sections: externalSections.value,
       merge_mode: externalMergeMode.value,
-      ...(externalSource.value === "f95zone_library"
+      ...(sourceHasWishlistOption(externalSource.value)
         ? { include_not_installed: includeNotInstalled.value }
         : {}),
     });
@@ -392,7 +402,7 @@ onMounted(() => {
           <input
             v-model="externalPath"
             type="text"
-            :placeholder="externalSource === 'gamelist' ? 'Path to Games.fic' : externalSource === 'f95zone_library' ? 'Path to f95zone-library.json' : 'Path to the source library file'"
+            :placeholder="externalPathPlaceholder"
             class="backup-input"
             :disabled="externalImporting"
           />
@@ -410,7 +420,7 @@ onMounted(() => {
       </div>
 
       <label
-        v-if="externalSource === 'f95zone_library'"
+        v-if="sourceHasWishlistOption(externalSource)"
         class="backup-check-row backup-switch-row"
         data-testid="external-include-not-installed-row"
       >
@@ -451,7 +461,7 @@ onMounted(() => {
           <span v-if="(externalCounts?.wishlist_games ?? 0) > 0">
             {{ externalCounts?.wishlist_games }}
             {{
-              externalSource === "f95zone_library" && !includeNotInstalled
+              sourceHasWishlistOption(externalSource) && !includeNotInstalled
                 ? "not on this PC (will be skipped)"
                 : externalCounts?.wishlist_games === 1
                   ? "would be added as wishlist game"

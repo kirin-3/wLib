@@ -2579,3 +2579,807 @@ def test_f95zone_library_import_reports_unusable_folders(tmp_path):
     assert result["created"] == 1
     assert result["wishlist_games"] == 1
     assert result["unusable_folders"] == 1
+
+
+# ---------------------------------------------------------------------------
+# LewdCorner Launcher import
+# ---------------------------------------------------------------------------
+
+LEWDCORNER_LAUNCHER_FIXTURES = Path(__file__).parent / "fixtures/lewdcorner_launcher"
+
+
+def _write_lewdcorner_launcher_library(
+    path: Path,
+    games: list[object],
+    *,
+    version: object = 1,
+    settings: dict[str, object] | None = None,
+) -> Path:
+    payload: dict[str, object] = {
+        "version": version,
+        "settings": settings
+        if settings is not None
+        else {
+            "base_url": "https://lewdcorner.com",
+            "api_key": "FAKE-LC-API-KEY-99999",
+            "device_id": "FAKE-LC-DEVICE-ID-88888",
+            "device_secret": "FAKE-LC-DEVICE-SECRET-77777",
+        },
+        "games": games,
+    }
+    path.write_text(json.dumps(payload), encoding="utf-8")
+    return path
+
+
+def test_lewdcorner_launcher_normalize_source_and_metadata():
+    from core.external_import import (
+        EXTERNAL_IMPORT_FILE_FILTERS,
+        EXTERNAL_SOURCES,
+        SOURCE_LABELS,
+        normalize_source,
+    )
+
+    assert normalize_source("lewdcorner_launcher") == "lewdcorner_launcher"
+    assert normalize_source("  LewdCorner_Launcher ") == "lewdcorner_launcher"
+    assert "lewdcorner_launcher" in EXTERNAL_SOURCES
+    assert SOURCE_LABELS["lewdcorner_launcher"] == "LewdCorner Launcher"
+    filters = EXTERNAL_IMPORT_FILE_FILTERS["lewdcorner_launcher"]
+    assert any("*.json" in item for item in filters)
+
+
+def test_lewdcorner_launcher_locate_found_and_not_found(tmp_path, monkeypatch):
+    # Linux default (~/.local/share)
+    monkeypatch.setattr("core.external_import.is_windows", lambda: False)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("APPDATA", raising=False)
+
+    linux_default = (
+        tmp_path / ".local" / "share" / "com.lewdcorner.checker" / "library.json"
+    )
+    assert locate_external_library("lewdcorner_launcher") == {
+        "source": "lewdcorner_launcher",
+        "path": "",
+        "checked": [str(linux_default)],
+    }
+    linux_default.parent.mkdir(parents=True)
+    linux_default.write_text("{}", encoding="utf-8")
+    assert locate_external_library("lewdcorner_launcher") == {
+        "source": "lewdcorner_launcher",
+        "path": str(linux_default),
+        "checked": [str(linux_default)],
+    }
+
+    # Linux with XDG_DATA_HOME
+    xdg_dir = tmp_path / "custom-data"
+    monkeypatch.setenv("XDG_DATA_HOME", str(xdg_dir))
+    linux_xdg = xdg_dir / "com.lewdcorner.checker" / "library.json"
+    assert locate_external_library("lewdcorner_launcher") == {
+        "source": "lewdcorner_launcher",
+        "path": "",
+        "checked": [str(linux_xdg)],
+    }
+    linux_xdg.parent.mkdir(parents=True)
+    linux_xdg.write_text("{}", encoding="utf-8")
+    assert locate_external_library("lewdcorner_launcher")["path"] == str(linux_xdg)
+
+    # Windows (%APPDATA%)
+    appdata_dir = tmp_path / "AppData" / "Roaming"
+    monkeypatch.setattr("core.external_import.is_windows", lambda: True)
+    monkeypatch.setenv("APPDATA", str(appdata_dir))
+    win_expected = os.path.join(
+        str(appdata_dir), "com.lewdcorner.checker", "library.json"
+    )
+    assert locate_external_library("lewdcorner_launcher") == {
+        "source": "lewdcorner_launcher",
+        "path": "",
+        "checked": [win_expected],
+    }
+    Path(win_expected).parent.mkdir(parents=True)
+    Path(win_expected).write_text("{}", encoding="utf-8")
+    assert locate_external_library("lewdcorner_launcher")["path"] == win_expected
+
+
+def test_lewdcorner_launcher_reader_validation_dedup_and_file_unchanged(
+    tmp_path, monkeypatch
+):
+    import hashlib
+
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+
+    source = LEWDCORNER_LAUNCHER_FIXTURES / "library.json"
+    before_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    backup, stats = read_external_library("lewdcorner_launcher", str(source))
+    after_hash = hashlib.sha256(source.read_bytes()).hexdigest()
+    assert before_hash == after_hash
+
+    assert stats["schema_version"] == "1"
+    assert stats["skipped_no_identity"] == 1
+    # 1 non-object entry + 1 duplicate thread_id
+    assert stats["skipped_unreadable"] == 2
+    assert len(backup["games"]) == 7
+
+    # Version 2 refused
+    v2_path = LEWDCORNER_LAUNCHER_FIXTURES / "library_v2.json"
+    with pytest.raises(BackupValidationError) as exc_info:
+        read_external_library("lewdcorner_launcher", str(v2_path))
+    assert exc_info.value.error_code == "invalid_source"
+    assert "can read" in str(exc_info.value)
+
+    # F95zone Library export refused
+    f95_export = F95ZONE_LIBRARY_FIXTURES / "export.json"
+    with pytest.raises(BackupValidationError) as exc_info:
+        read_external_library("lewdcorner_launcher", str(f95_export))
+    assert exc_info.value.error_code == "invalid_source"
+
+    # Broken JSON refused
+    broken = tmp_path / "broken.json"
+    broken.write_text("{not valid json", encoding="utf-8")
+    with pytest.raises(BackupValidationError) as exc_info:
+        read_external_library("lewdcorner_launcher", str(broken))
+    assert exc_info.value.error_code == "invalid_source"
+
+    # Missing file
+    with pytest.raises(BackupValidationError) as exc_info:
+        read_external_library("lewdcorner_launcher", str(tmp_path / "missing.json"))
+    assert exc_info.value.error_code == "file_not_found"
+
+    # Duplicate thread_id prefers entry with an executable
+    game_dir = tmp_path / "dup-game"
+    game_dir.mkdir()
+    exe = game_dir / "Dup.exe"
+    exe.write_bytes(b"MZ")
+    dup_file = _write_lewdcorner_launcher_library(
+        tmp_path / "dup.json",
+        [
+            {"thread_id": 55555, "name": "Tracked Copy", "folder": None},
+            {
+                "thread_id": 55555,
+                "name": "Installed Copy",
+                "folder": str(game_dir),
+                "exe": "Dup.exe",
+                "installed_version": "2.0",
+            },
+        ],
+    )
+    dup_backup, dup_stats = read_external_library("lewdcorner_launcher", str(dup_file))
+    assert dup_stats["skipped_unreadable"] == 1
+    assert len(dup_backup["games"]) == 1
+    assert dup_backup["games"][0]["metadata"]["title"] == "Installed Copy"
+    assert dup_backup["games"][0]["executable_paths"]["exe_path"] == str(exe)
+
+
+def test_lewdcorner_launcher_field_translation_statuses_ratings_lc_and_no_images(
+    tmp_path, monkeypatch
+):
+    from core import database
+
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+
+    game_dir = tmp_path / "CelSector_v1.2.1"
+    game_dir.mkdir()
+    exe = game_dir / "CelSector.exe"
+    exe.write_bytes(b"MZ")
+
+    source = _write_lewdcorner_launcher_library(
+        tmp_path / "library.json",
+        [
+            {
+                "name": "Fallback Name",
+                "folder": str(game_dir),
+                "exe": "CelSector.exe",
+                "args": "--fullscreen",
+                "engine": "godot",
+                "added_at": 1797171654,
+                "last_played": 1797172000,
+                "playtime_secs": 1800,
+                "installed_version": "1.2.1 Itch",
+                "guess_version": "1.2.0",
+                "seen_version": "1.1.0",
+                "status": "playing",
+                "favorite": True,
+                "notes": "Boss room",
+                "collections": ["Short", "short", 123, "Action"],
+                "my_rating": 4,
+                "hidden": True,
+                "thread_id": 20888,
+                "lc": {
+                    "title": "CelSector",
+                    "developer": "YumamiSoft",
+                    "cover": "https://lewdcorner.com/data/attachments/1/cover.jpg",
+                    "previews": [
+                        "https://lewdcorner.com/data/attachments/1/p1.jpg",
+                    ],
+                    "tags": ["big-tits", "female-protagonist"],
+                    "prefixes": ["Unity", "Completed"],
+                    "overview": "Overview: A 2D action game.",
+                    "rating": 4.7,
+                    "rating_count": 3,
+                    "version": "1.2.1 Itch",
+                    "fetched_at": 1797171900,
+                },
+            },
+            # Installed with empty installed_version -> guess_version; status plan; no rating
+            {
+                "name": "Plan Game",
+                "folder": str(game_dir),
+                "exe": "CelSector.exe",
+                "installed_version": "",
+                "guess_version": "0.8.2",
+                "status": "plan",
+                "my_rating": None,
+                "engine": "tyrano",
+                "thread_id": 20889,
+                "lc": {
+                    "prefixes": ["On Hold"],
+                    "overview": "Overview:   ",
+                },
+            },
+            # Tracked (folder null) -> seen_version; status onhold; Abandoned prefix
+            {
+                "name": "Tracked Game",
+                "folder": None,
+                "seen_version": "0.9",
+                "status": "onhold",
+                "engine": "rpgm-mv",
+                "thread_id": 20890,
+                "lc": {"prefixes": ["Abandoned"]},
+            },
+            # Completed status, no lc object, engine fallback
+            {
+                "name": "Completed No LC",
+                "folder": None,
+                "seen_version": "1.0",
+                "status": "completed",
+                "engine": "unreal",
+                "thread_id": 20891,
+            },
+            # Dropped status -> Archived, engine other -> Others
+            {
+                "name": "Dropped Game",
+                "folder": None,
+                "status": "dropped",
+                "engine": "other",
+                "thread_id": 20892,
+            },
+            # Empty status and unknown status do not set play_status; invalid types omitted
+            {
+                "name": "No Status",
+                "folder": None,
+                "status": "",
+                "my_rating": 6,
+                "playtime_secs": "bad",
+                "favorite": "yes",
+                "thread_id": 20893,
+            },
+            {
+                "name": "Unknown Status",
+                "folder": None,
+                "status": "mystery",
+                "thread_id": 20894,
+            },
+            # No thread_id and no folder -> skipped
+            {
+                "name": "Ghost",
+                "folder": None,
+                "thread_id": 0,
+            },
+        ],
+    )
+
+    preview = inspect_external_library("lewdcorner_launcher", str(source))
+    assert preview["counts"]["covers_to_copy"] == 0
+    assert preview["counts"]["covers_to_fill"] == 0
+    assert preview["counts"]["skipped_no_identity"] == 1
+
+    # Import with the same sections list the UI sends to verify command_line_args still imports
+    result = import_external_library(
+        "lewdcorner_launcher",
+        str(source),
+        {"sections": ["user_state", "executable_paths", "launch_targets"]},
+    )
+    assert result["created"] == 7
+    assert result["skipped_no_identity"] == 1
+    assert "Short" in database.get_collections()
+    assert "Action" in database.get_collections()
+
+    by_lc = {g["lc_url"]: g for g in get_all_games()}
+
+    g1 = by_lc["https://lewdcorner.com/threads/20888/"]
+    assert g1["title"] == "CelSector"
+    assert g1["developer"] == "YumamiSoft"
+    assert g1["version"] == "1.2.1 Itch"
+    assert g1["lc_latest_version"] == "1.2.1 Itch"
+    assert g1["lc_latest_at"].startswith("2026-12-13")
+    assert g1["engine"] == "Unity"
+    assert g1["thread_completed"] == 1
+    assert g1["thread_onhold"] == 0
+    assert g1["thread_abandoned"] == 0
+    assert g1["overview"] == "A 2D action game."
+    assert g1["rating"] == "4.7/5 (3 reviews)"
+    assert g1["rating_count"] == 3
+    assert g1["play_status"] == "Playing"
+    assert g1["is_favorite"] == 1
+    assert g1["progress"] == "Boss room"
+    assert g1["collections"] == ["Short", "Action"]
+    assert g1["rating_story"] == 4.0
+    assert g1["rating_graphics"] == 4.0
+    assert g1["rating_gameplay"] == 4.0
+    assert g1["rating_fappability"] == 4.0
+    assert g1["playtime_seconds"] == 1800
+    assert g1["last_played"].startswith("2026-12-13")
+    assert g1["date_added"].startswith("2026-12-13")
+    assert g1["command_line_args"] == "--fullscreen"
+    assert g1["exe_path"] == str(exe)
+    assert not g1["cover_image_path"]
+    assert not g1["cover_local"]
+    assert g1["screenshots"] in ("", "[]", [])
+
+    g2 = by_lc["https://lewdcorner.com/threads/20889/"]
+    assert g2["version"] == "0.8.2"
+    assert g2["play_status"] == "Plan to Play"
+    assert g2["engine"] == ""  # tyrano maps to no engine
+    assert g2["thread_onhold"] == 1
+    assert g2["thread_completed"] == 0
+    assert g2["overview"] == ""
+    assert g2["rating_story"] == 0
+
+    g3 = by_lc["https://lewdcorner.com/threads/20890/"]
+    assert g3["version"] == "0.9"
+    assert g3["play_status"] == "On Hold"
+    assert g3["engine"] == "RPGM"
+    assert g3["thread_abandoned"] == 1
+
+    g4 = by_lc["https://lewdcorner.com/threads/20891/"]
+    assert g4["play_status"] == "Completed"
+    assert g4["engine"] == "Unreal Engine"
+    assert g4["thread_onhold"] is None
+    assert g4["thread_abandoned"] is None
+
+    g5 = by_lc["https://lewdcorner.com/threads/20892/"]
+    assert g5["play_status"] == "Archived"
+    assert g5["engine"] == "Others"
+
+    g6 = by_lc["https://lewdcorner.com/threads/20893/"]
+    assert g6["play_status"] == "Not Started"
+    assert g6["rating_story"] == 0
+    assert g6["playtime_seconds"] == 0
+    assert g6["is_favorite"] == 0
+
+    g7 = by_lc["https://lewdcorner.com/threads/20894/"]
+    assert g7["play_status"] == "Not Started"
+
+
+def test_lewdcorner_launcher_picks_latest_version_from_lc():
+    from core import database
+
+    database.update_setting("lc_enabled", "true")
+    source = str(LEWDCORNER_LAUNCHER_FIXTURES / "library.json")
+    _ = import_external_library("lewdcorner_launcher", source)
+
+    by_lc = {g["lc_url"]: g for g in get_all_games()}
+    game = by_lc["https://lewdcorner.com/threads/20888/"]
+    assert game["lc_latest_version"] == "1.2.1 Itch"
+    assert game["latest_version"] == "1.2.1 Itch"
+    assert game["latest_site"] == "lc"
+
+
+def test_lewdcorner_launcher_launch_args_follow_executable_section():
+    source = str(LEWDCORNER_LAUNCHER_FIXTURES / "library.json")
+    result = import_external_library(
+        "lewdcorner_launcher", source, {"sections": ["user_state"]}
+    )
+    assert result["created"] > 0
+    for game in get_all_games():
+        assert not game["exe_path"]
+        assert not game["command_line_args"]
+
+
+def test_lewdcorner_launcher_matches_lc_slug_and_keeps_local_on_empty_overwrite(
+    tmp_path,
+):
+    from core import database
+
+    game_id = add_game("Local Title", "/games/local/Game.sh", "")
+    database.update_game(
+        game_id,
+        {
+            "lc_url": "https://lewdcorner.com/threads/some-game.20888/",
+            "progress": "Keep my notes",
+            "rating_story": 5.0,
+            "is_favorite": 1,
+        },
+    )
+    conn = database.get_connection()
+    try:
+        conn.execute(
+            "UPDATE games SET playtime_seconds = 7200 WHERE id = ?", (game_id,)
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    source = _write_lewdcorner_launcher_library(
+        tmp_path / "library.json",
+        [
+            {
+                "thread_id": 20888,
+                "name": "Launcher Title",
+                "folder": None,
+                "notes": "",
+                "playtime_secs": 0,
+                "my_rating": None,
+                "favorite": False,
+                "status": "",
+                "lc": {"developer": "Matched Dev"},
+            }
+        ],
+    )
+    result = import_external_library(
+        "lewdcorner_launcher", str(source), {"merge_mode": "overwrite"}
+    )
+    assert result["updated"] == 1
+    assert result["created"] == 0
+    game = database.get_game(game_id)
+    assert game is not None
+    assert game["developer"] == "Matched Dev"
+    assert game["progress"] == "Keep my notes"
+    assert game["playtime_seconds"] == 7200
+    assert game["rating_story"] == 5.0
+    assert game["is_favorite"] == 1
+
+
+def test_lewdcorner_launcher_executable_resolution_and_unusable_folders(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+
+    # 1. Relative exe exists
+    rel_dir = tmp_path / "rel_game"
+    rel_dir.mkdir()
+    rel_exe = rel_dir / "Game.exe"
+    rel_exe.write_bytes(b"MZ")
+
+    # 2. Absolute exe exists
+    abs_dir = tmp_path / "abs_game"
+    abs_dir.mkdir()
+    abs_exe = abs_dir / "Absolute.exe"
+    abs_exe.write_bytes(b"MZ")
+
+    # 3. Missing exe, detectable launcher found (and extra binary NOT imported as launch target)
+    scan_dir = tmp_path / "scan_game"
+    scan_dir.mkdir()
+    detected = scan_dir / "DetectedGame.exe"
+    detected.write_bytes(b"MZ")
+    extra = scan_dir / "ExtraTool.exe"
+    extra.write_bytes(b"MZ")
+
+    # 4. Existing folder with no launcher
+    empty_dir = tmp_path / "empty_game"
+    empty_dir.mkdir()
+    (empty_dir / "readme.txt").write_text("hi", encoding="utf-8")
+
+    # 5. Cross-OS folder
+    cross_os_folder = "/games/linux_only" if os.name == "nt" else r"C:\Games\WinOnly"
+
+    source = _write_lewdcorner_launcher_library(
+        tmp_path / "library.json",
+        [
+            {
+                "thread_id": 30001,
+                "name": "Rel",
+                "folder": str(rel_dir),
+                "exe": "Game.exe",
+            },
+            {
+                "thread_id": 30002,
+                "name": "Abs",
+                "folder": str(abs_dir),
+                "exe": str(abs_exe),
+            },
+            {
+                "thread_id": 30003,
+                "name": "DetectedGame",
+                "folder": str(scan_dir),
+                "exe": "Gone.exe",
+            },
+            {
+                "thread_id": 30004,
+                "name": "NoLauncher",
+                "folder": str(empty_dir),
+                "exe": "Gone.exe",
+            },
+            {
+                "thread_id": 30005,
+                "name": "CrossOS",
+                "folder": cross_os_folder,
+                "exe": "Game.exe",
+            },
+            {
+                "thread_id": 30006,
+                "name": "MissingDir",
+                "folder": str(tmp_path / "does_not_exist"),
+                "exe": "Game.exe",
+            },
+        ],
+    )
+    backup, stats = read_external_library("lewdcorner_launcher", str(source))
+    assert stats["unusable_folders"] == 3
+    assert stats["dropped_paths"] == 0
+    by_url = {g["metadata"]["lc_url"]: g for g in backup["games"]}
+    assert by_url["https://lewdcorner.com/threads/30001/"]["executable_paths"][
+        "exe_path"
+    ] == str(rel_exe)
+    assert by_url["https://lewdcorner.com/threads/30002/"]["executable_paths"][
+        "exe_path"
+    ] == str(abs_exe)
+    assert by_url["https://lewdcorner.com/threads/30003/"]["executable_paths"][
+        "exe_path"
+    ] == str(detected)
+    assert "launch_targets" not in by_url["https://lewdcorner.com/threads/30003/"]
+    assert "executable_paths" not in by_url["https://lewdcorner.com/threads/30004/"]
+    assert "executable_paths" not in by_url["https://lewdcorner.com/threads/30005/"]
+    assert "executable_paths" not in by_url["https://lewdcorner.com/threads/30006/"]
+
+
+def test_lewdcorner_launcher_secrets_never_leak(caplog):
+    import logging
+    from core import database
+
+    secrets = (
+        "FAKE-LC-API-KEY-99999",
+        "FAKE-LC-DEVICE-ID-88888",
+        "FAKE-LC-DEVICE-SECRET-77777",
+    )
+    source = str(LEWDCORNER_LAUNCHER_FIXTURES / "library.json")
+    with caplog.at_level(logging.DEBUG):
+        preview = inspect_external_library("lewdcorner_launcher", source)
+        result = import_external_library("lewdcorner_launcher", source)
+
+    preview_text = json.dumps(preview)
+    result_text = json.dumps(result)
+    log_text = caplog.text
+    # WAL mode: rows can sit in the -wal file before a checkpoint.
+    db_bytes = b"".join(
+        Path(database.DB_PATH + suffix).read_bytes()
+        for suffix in ("", "-wal")
+        if Path(database.DB_PATH + suffix).exists()
+    )
+
+    for secret in secrets:
+        assert secret not in preview_text
+        assert secret not in result_text
+        assert secret not in log_text
+        assert secret.encode("utf-8") not in db_bytes
+
+
+def test_lewdcorner_launcher_tag_merge_and_rollback(tmp_path, monkeypatch):
+    from core import database, source_tags
+    from core.library_backup import apply_library_backup
+
+    # 1. New game gets LC tags in both tags and source_tags
+    source_new = _write_lewdcorner_launcher_library(
+        tmp_path / "new.json",
+        [
+            {
+                "thread_id": 40001,
+                "name": "Tagged New",
+                "folder": None,
+                "lc": {"tags": ["big-tits", "female-protagonist"]},
+            }
+        ],
+    )
+    import_external_library("lewdcorner_launcher", str(source_new))
+    (new_game,) = get_all_games()
+    assert new_game["tags"] == "big-tits, female-protagonist"
+    assert json.loads(new_game["source_tags"]) == {
+        "lc": ["big-tits", "female-protagonist"]
+    }
+
+    # 2. User removed "horror" stays removed, user-added "my-custom" stays, new "rpg" added
+    matched_id = add_game("Matched Game", "", "")
+    database.update_game(
+        matched_id,
+        {
+            "lc_url": "https://lewdcorner.com/threads/40002/",
+            "tags": "action, my-custom",
+            "source_tags": json.dumps({"lc": ["horror", "action"]}),
+            "tags_user_edited": 1,
+        },
+    )
+    source_match = _write_lewdcorner_launcher_library(
+        tmp_path / "match.json",
+        [
+            {
+                "thread_id": 40002,
+                "name": "Matched Game",
+                "folder": None,
+                "lc": {"tags": ["horror", "action", "rpg"]},
+            }
+        ],
+    )
+    import_external_library("lewdcorner_launcher", str(source_match))
+    matched = database.get_game(matched_id)
+    assert matched is not None
+    assert matched["tags"] == "action, rpg, my-custom"
+    assert json.loads(matched["source_tags"]) == {"lc": ["horror", "action", "rpg"]}
+
+    # 3. With source_tags_enabled off, tags and source_tags stay unchanged
+    database.update_setting(source_tags.SETTING, "false")
+    source_off = _write_lewdcorner_launcher_library(
+        tmp_path / "off.json",
+        [
+            {
+                "thread_id": 40003,
+                "name": "Tags Off New",
+                "folder": None,
+                "lc": {"tags": ["sci-fi"]},
+            }
+        ],
+    )
+    import_external_library("lewdcorner_launcher", str(source_off))
+    off_game = next(
+        g
+        for g in get_all_games()
+        if g["lc_url"] == "https://lewdcorner.com/threads/40003/"
+    )
+    assert off_game["tags"] == ""
+    assert off_game["source_tags"] is None
+    database.update_setting(source_tags.SETTING, "true")
+
+    # 4. Failed import rolls back tag changes
+    fail_id = add_game("Rollback Game", "", "")
+    database.update_game(
+        fail_id,
+        {
+            "lc_url": "https://lewdcorner.com/threads/40004/",
+            "tags": "keep-me",
+            "source_tags": json.dumps({"lc": ["keep-me"]}),
+        },
+    )
+    source_fail = _write_lewdcorner_launcher_library(
+        tmp_path / "fail.json",
+        [
+            {
+                "thread_id": 40004,
+                "name": "Rollback Game",
+                "folder": None,
+                "lc": {"tags": ["keep-me", "should-rollback"]},
+            }
+        ],
+    )
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            "core.library_backup._import_setting_groups",
+            lambda *_args, **_kwargs: (_ for _ in ()).throw(RuntimeError("boom")),
+        )
+        with pytest.raises(RuntimeError, match="boom"):
+            import_external_library("lewdcorner_launcher", str(source_fail))
+    after_fail = database.get_game(fail_id)
+    assert after_fail is not None
+    assert after_fail["tags"] == "keep-me"
+    assert json.loads(after_fail["source_tags"]) == {"lc": ["keep-me"]}
+
+    # 5. Private field is ignored by regular backup apply (never reaches other sources)
+    from core.backup_format import BACKUP_FORMAT, BACKUP_FORMAT_VERSION
+
+    regular_backup = {
+        "format": BACKUP_FORMAT,
+        "format_version": BACKUP_FORMAT_VERSION,
+        "games": [
+            {
+                "metadata": {
+                    "title": "Regular Backup Game",
+                    "lc_url": "https://lewdcorner.com/threads/40005/",
+                },
+                "_lc_source_tags": ["should-not-apply"],
+            }
+        ],
+    }
+    apply_library_backup(regular_backup)
+    reg_game = next(
+        g
+        for g in get_all_games()
+        if g["lc_url"] == "https://lewdcorner.com/threads/40005/"
+    )
+    assert reg_game["tags"] == ""
+    assert reg_game["source_tags"] is None
+
+
+def test_api_import_lewdcorner_launcher_starts_check_and_respects_wishlist_option(
+    tmp_path, monkeypatch
+):
+    from core import database
+    from core.api_mixins.base import (
+        SOURCES_RESOLVED_ONCE_SETTING,
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+    )
+
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+
+    game_dir = tmp_path / "installed_lc"
+    game_dir.mkdir()
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(b"MZ")
+
+    existing_id = add_game("Matched Tracked", "", "")
+    database.update_game(
+        existing_id, {"lc_url": "https://lewdcorner.com/threads/50002/"}
+    )
+    add_game("Unrelated", "/unrelated.sh", "https://f95zone.to/threads/99999/")
+
+    source = _write_lewdcorner_launcher_library(
+        tmp_path / "library.json",
+        [
+            {
+                "thread_id": 50001,
+                "name": "LC Installed",
+                "folder": str(game_dir),
+                "exe": "Game.exe",
+            },
+            {
+                "thread_id": 50002,
+                "name": "Matched Tracked",
+                "folder": None,
+                "notes": "updated note",
+            },
+            {
+                "thread_id": 50003,
+                "name": "New Tracked",
+                "folder": None,
+                "seen_version": "0.5",
+            },
+        ],
+    )
+
+    api = Api()
+    checked_calls: list[list[int]] = []
+
+    def fake_check_all_updates(
+        game_ids=None, *, skip_archived=False
+    ) -> dict[str, object]:
+        checked_calls.append(list(game_ids or []))
+        return {"success": True}
+
+    monkeypatch.setattr(api, "check_all_updates", fake_check_all_updates)
+    try:
+        # With include_not_installed=False: new tracked skipped, matched tracked updated
+        result_off = api.import_external_library(
+            "lewdcorner_launcher",
+            str(source),
+            {"include_not_installed": False},
+        )
+        assert result_off["success"] is True
+        assert result_off["created"] == 1
+        assert result_off["updated"] == 1
+        assert result_off["skipped_not_installed"] == 1
+        assert result_off["metadata_check"] == "started"
+        expected_ids = sorted([*result_off["created_ids"], *result_off["updated_ids"]])
+        assert len(checked_calls) == 1
+        assert sorted(checked_calls[0]) == expected_ids
+        assert len(expected_ids) == 2
+
+        matched = database.get_game(existing_id)
+        assert matched is not None
+        assert matched["progress"] == "updated note"
+
+        # With include_not_installed=True: new tracked added as wishlist and included in check
+        checked_calls.clear()
+        result_on = api.import_external_library(
+            "lewdcorner_launcher",
+            str(source),
+            {"include_not_installed": True},
+        )
+        assert result_on["success"] is True
+        assert result_on["created"] == 1
+        assert result_on["wishlist_games"] == 1
+        assert result_on["metadata_check"] == "started"
+        assert len(checked_calls) == 1
+        assert sorted(checked_calls[0]) == sorted(
+            [*result_on["created_ids"], *result_on["updated_ids"]]
+        )
+    finally:
+        api.cover_cache.stop()

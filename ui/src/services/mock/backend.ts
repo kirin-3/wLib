@@ -1538,6 +1538,8 @@ export class MockBackend {
       case "browse_external_library_file":
         if (args[0] === "gamelist") return "/mock/game-list/tid/Games.fic";
         if (args[0] === "f95zone_library") return "/home/user/Downloads/f95zone-library.json";
+        if (args[0] === "lewdcorner_launcher")
+          return "/home/user/.local/share/com.lewdcorner.checker/library.json";
         return "";
       case "browse_directory":
         // Preview helper: set localStorage "wlib-mock-browse-directory" to pick a folder.
@@ -1706,6 +1708,20 @@ export class MockBackend {
             checked,
           };
         }
+        if (source === "lewdcorner_launcher") {
+          const checked = [
+            "/home/user/.local/share/com.lewdcorner.checker/library.json",
+          ];
+          const notFound =
+            localStorage.getItem("wlib-mock-lewdcorner-launcher") === "not-found";
+          return {
+            success: true,
+            mock: true,
+            source,
+            path: notFound ? "" : checked[0],
+            checked,
+          };
+        }
         return { success: true, mock: true, source, path: "", checked: [] };
       }
       case "inspect_external_library": {
@@ -1729,6 +1745,31 @@ export class MockBackend {
               skipped_no_identity: 0,
               skipped_unreadable: 0,
               unusable_folders: unusable,
+              dropped_paths: 0,
+              warnings: 0,
+            },
+            warnings: [],
+            ambiguous_games: [],
+          };
+        }
+        if (source === "lewdcorner_launcher") {
+          return {
+            success: true,
+            mock: true,
+            source,
+            schema_version: "1",
+            available_sections: ["metadata", "user_state", "executable_paths"],
+            counts: {
+              total_games: 6,
+              matched_games: 1,
+              new_games: 5,
+              wishlist_games: 3,
+              ambiguous_games: 0,
+              covers_to_copy: 0,
+              covers_to_fill: 0,
+              skipped_no_identity: 0,
+              skipped_unreadable: 0,
+              unusable_folders: 1,
               dropped_paths: 0,
               warnings: 0,
             },
@@ -1800,6 +1841,36 @@ export class MockBackend {
             metadata_check: "started" as const,
             source,
             schema_version: "1.9.17",
+          };
+        }
+        if (source === "lewdcorner_launcher") {
+          const includeNotInstalled = options.include_not_installed !== false;
+          const created = includeNotInstalled ? 5 : 2;
+          const wishlistGames = includeNotInstalled ? 3 : 0;
+          const skippedNotInstalled = includeNotInstalled ? 0 : 3;
+          return {
+            success: true,
+            mock: true,
+            created,
+            deleted: 0,
+            updated: 1,
+            skipped: skippedNotInstalled,
+            ambiguous: 0,
+            warnings: 0,
+            warning_records: [],
+            settings_updated: 0,
+            selected_sections: sections,
+            created_ids: Array.from({ length: created }, (_, index) => 9500 + index),
+            updated_ids: [1],
+            skipped_no_identity: 0,
+            skipped_unreadable: 0,
+            skipped_not_installed: skippedNotInstalled,
+            wishlist_games: wishlistGames,
+            unusable_folders: 1,
+            dropped_paths: 0,
+            metadata_check: "started" as const,
+            source,
+            schema_version: "1",
           };
         }
         if (sections.length === 0) {

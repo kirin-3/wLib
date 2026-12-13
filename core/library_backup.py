@@ -26,7 +26,7 @@ from core.backup_format import (
     SQLITE_INTEGER_MAX,
     BackupValidationError,
 )
-from core import database, display_server, gamescope, lewdcorner
+from core import database, display_server, gamescope, lewdcorner, source_tags
 from core.database import (
     DEFAULT_PLAY_STATUS,
     GENERAL_SETTINGS_KEYS,
@@ -2637,6 +2637,56 @@ def _setting_values(cursor: sqlite3.Cursor, keys: Sequence[str]) -> dict[str, st
     return values
 
 
+def _merge_imported_lc_tags(
+    cursor: sqlite3.Cursor,
+    game_id: int,
+    imported_game: Mapping[str, object],
+) -> None:
+    """Merge private LC source tags from an external import into the game row."""
+    raw_tags = imported_game.get("_lc_source_tags")
+    if not isinstance(raw_tags, list):
+        return
+    lc_tags = source_tags.clean_tags(
+        item for item in cast(list[object], raw_tags) if isinstance(item, str)
+    )
+    if not lc_tags:
+        return
+    row = cast(
+        sqlite3.Row | None,
+        cursor.execute(
+            "SELECT tags, f95_tags, source_tags, user_f95_tags, tags_user_edited "
+            + "FROM games WHERE id = ?",
+            (game_id,),
+        ).fetchone(),
+    )
+    if row is None:
+        return
+    last = source_tags.last_lists(
+        cast(object, row["f95_tags"]), cast(object, row["source_tags"])
+    )
+    stored_tags = source_tags.split_tags(cast(object, row["tags"])) or []
+    stored_kept = source_tags.split_tags(cast(object, row["user_f95_tags"])) or []
+    merged = source_tags.merge_source_tags(
+        stored_tags,
+        last,
+        {"lc": lc_tags},
+        bool(cast(object, row["tags_user_edited"])),
+        stored_kept,
+    )
+    tag_updates: dict[str, object] = {}
+    if source_tags.join_tags(merged.tags) != source_tags.join_tags(stored_tags):
+        tag_updates["tags"] = source_tags.join_tags(merged.tags)
+    lists = source_tags.encode_source_tags(
+        {site: merged.last[site] for site in source_tags.OTHER_SITES}
+    )
+    if lists != normalize_source_tags(cast(object, row["source_tags"])):
+        tag_updates[source_tags.SOURCE_TAGS_COLUMN] = lists
+    if source_tags.join_tags(merged.kept) != source_tags.join_tags(stored_kept):
+        tag_updates["user_f95_tags"] = source_tags.join_tags(merged.kept)
+    if tag_updates:
+        _update_game_row(cursor, game_id, tag_updates)
+
+
 def apply_library_backup(
     backup: Mapping[str, object],
     options: Mapping[str, object] | None = None,
@@ -2648,6 +2698,7 @@ def apply_library_backup(
     merge_mode: str = "overwrite",
     source_covers: bool = False,
     snapshot_empty: bool = False,
+    merge_imported_source_tags: bool = False,
 ) -> dict[str, object]:
     backup = validate_library_backup(backup)
     merge_mode = _resolve_merge_mode(options, merge_mode)
@@ -2719,6 +2770,18 @@ def apply_library_backup(
                 column: _ThreadOwners(cursor, column)
                 for column in ("f95_url", "lc_url")
             }
+            tags_enabled = False
+            if merge_imported_source_tags:
+                setting_row = cast(
+                    sqlite3.Row | None,
+                    cursor.execute(
+                        "SELECT value FROM settings WHERE key = ?",
+                        (source_tags.SETTING,),
+                    ).fetchone(),
+                )
+                tags_enabled = source_tags.setting_enabled(
+                    cast(object, setting_row["value"]) if setting_row else None
+                )
             # A game split off a UID-matched row goes last, so that row first
             # gives up the thread the split game now holds.
             for item in sorted(plan, key=lambda entry: bool(entry.get("separate"))):
@@ -2892,6 +2955,13 @@ def apply_library_backup(
                             connection=conn,
                             replace_all=True,
                         )
+
+                if (
+                    merge_imported_source_tags
+                    and tags_enabled
+                    and (local_id is None or SECTION_METADATA in sections)
+                ):
+                    _merge_imported_lc_tags(cursor, game_id, imported_game)
 
                 if SECTION_LAUNCH_CONFIG in sections:
                     _import_companion_overrides(
@@ -3093,6 +3163,9 @@ def _external_import_options(
     else:
         selected.update(str(section) for section in _coerce_sequence(raw_sections))
     selected.add(SECTION_METADATA)
+    # Launch arguments belong with the executable they run.
+    if SECTION_EXECUTABLE_PATHS in selected:
+        selected.add(SECTION_LAUNCH_CONFIG)
     normalized["sections"] = sorted(selected)
     return normalized
 
@@ -3179,6 +3252,33 @@ def _register_imported_collections(backup: Mapping[str, object]) -> None:
             known.add(name.casefold())
 
 
+def _pick_imported_latest(game_ids: Sequence[int]) -> None:
+    """Pick the shown latest version from the imported LC latest version.
+
+    The import writes `lc_latest_version` and the LC state row follows it;
+    `latest_version` and `latest_site` are then picked by the normal site
+    rules, the same as after an update check.
+    """
+    if not game_ids:
+        return
+    from core.sources.state import resolve_latest
+
+    try:
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            for game_id in game_ids:
+                _ = resolve_latest(
+                    game_id,
+                    connection=conn,
+                    columns=("latest_version", "latest_site"),
+                )
+    except sqlite3.Error as exc:
+        # The import is saved; the update check after it picks again.
+        print(
+            "[wLib] Picking the imported latest version failed: " + type(exc).__name__
+        )
+
+
 def import_external_library(
     source: object, path: object, options: Mapping[str, object] | None = None
 ) -> dict[str, object]:
@@ -3206,7 +3306,10 @@ def import_external_library(
         backup["games"] = kept_games
 
     result = apply_library_backup(
-        backup, _external_import_options(options), source_covers=True
+        backup,
+        _external_import_options(options),
+        source_covers=True,
+        merge_imported_source_tags=True,
     )
     if SECTION_USER_STATE in _coerce_sequence(result.get("selected_sections")):
         try:
@@ -3219,6 +3322,16 @@ def import_external_library(
     created_ids = {
         int(str(game_id)) for game_id in _coerce_sequence(result.get("created_ids"))
     }
+    if str(source or "").strip().lower() == "lewdcorner_launcher":
+        _pick_imported_latest(
+            [
+                *created_ids,
+                *(
+                    int(str(game_id))
+                    for game_id in _coerce_sequence(result.get("updated_ids"))
+                ),
+            ]
+        )
     wishlist_games = (
         sum(
             1
