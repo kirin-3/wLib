@@ -296,7 +296,7 @@ The **Random** toolbar button (`data-testid="random-game-button"`) and, in TV mo
 
 ## Install recipes
 
-- `components/GameRecipes.vue` is the Recipes section of the Mods tab: Import recipe, Make a recipe, and per recipe Apply, Export, Delete and (after an update touched its mods, `needsCheckAgain()`) Check again. Recipes that added mods to the game come first (`sortRecipes()`).
+- `components/GameRecipes.vue` is the Recipes section of the Mods tab: Import recipe, Make a recipe (off, with a hint below it, while the game has no mods), and per recipe Apply, Export, Delete and (after an update touched its mods, `needsCheckAgain()`) Check again. Recipes that added mods to the game come first (`sortRecipes()`).
 - Checks, previews and applies are mod jobs: `GameModsTab.vue` polls them and calls back through the `runJob` prop (job context `recipe`).
 - `components/RecipeApplyDialog.vue` shows the check: warnings with "Apply it anyway", required files, and one row per piece with the found file or **Choose file** / **Choose folder** and **Open page**. "Check again" shows the same checks and **Turn the mods on again** (the restore step).
 - `ModPreviewDialog.vue` with the `recipe` prop shows one block per staged piece and a checkbox per launch option, then **Apply recipe**. `components/RecipeMakeDialog.vue` picks mods (the ones that are on are ticked), name, notes and "Require the game files these mods replace". Mod rows show "From recipe: <name>".

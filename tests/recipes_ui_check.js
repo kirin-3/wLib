@@ -52,6 +52,12 @@ async (page) => {
     step = "Apply: warnings, found and missing pieces, pick, preview, apply";
     await start();
     await openMods();
+    check(await section().getByTestId("recipe-make").isDisabled(), "Make a recipe works without mods");
+    check(await section().getByTestId("recipe-make-hint").isVisible(), "No hint while the game has no mods");
+    check(
+      (await section().getByTestId("recipe-make").getAttribute("aria-describedby")) === "recipe-make-hint",
+      "The disabled button does not point to the hint",
+    );
     await section().getByTestId("recipe-apply-start").click();
     await applyDialog().waitFor();
     check((await applyDialog().getByTestId("recipe-warnings").textContent()).includes("made for version 0.5"), "No version warning");
@@ -75,6 +81,8 @@ async (page) => {
     await idle();
     check(await page.getByTestId("mod-recipe-name").count() === 2, "Mod rows do not name the recipe");
     check((await section().textContent()).includes("applied here"), "Recipe row does not say it is applied");
+    check(await section().getByTestId("recipe-make-hint").count() === 0, "The hint stays after mods were added");
+    check(!(await section().getByTestId("recipe-make").isDisabled()), "Make a recipe stays off with mods");
     await shot("recipe-applied");
     await closeDetail();
 

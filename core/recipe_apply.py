@@ -248,7 +248,9 @@ def make_recipe(
     """
     from core.game_mods import mod_paths, originals_rel
     from core.recipes import (
+        MAX_NAME,
         MAX_PIECES,
+        MAX_VERSION,
         RecipeFile,
         RecipeGame,
         RecipePiece,
@@ -311,13 +313,18 @@ def make_recipe(
                 else:
                     continue
                 requires.append(RequiredFile(game_path, file_sha256(source)))
+    # Game details come from the library, not the dialog: clip the title to
+    # the format limit and leave out a version longer than one allows, so
+    # long library data does not block the recipe.
     clean_version = version.strip()
+    if len(clean_version) > MAX_VERSION:
+        clean_version = ""
     return Recipe(
         id=new_recipe_id(),
         name=name.strip(),
         notes=notes.strip(),
         game=RecipeGame(
-            title=title,
+            title=title.strip()[:MAX_NAME].rstrip(),
             sources=[source.lower() for source in sources],
             versions=[clean_version] if clean_version else [],
         ),

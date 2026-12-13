@@ -135,7 +135,7 @@ class RecipesMixin(ModsMixin):
         """
         from core.game_mods import ModError
         from core.recipe_apply import make_recipe
-        from core.recipes import RecipeError, recipe_to_json, save_recipe
+        from core.recipes import RecipeError, parse_recipe, recipe_to_json, save_recipe
         from core.sources.identity import game_identities
 
         found = self._mod_root(game_id)
@@ -163,6 +163,9 @@ class RecipesMixin(ModsMixin):
                 version=str(row.get("version") or ""),
                 require_replaced=payload.get("require_replaced") is True,
             )
+            # Check it with the reader's rules: list_recipes() silently leaves
+            # out a stored file that parse_recipe() refuses.
+            recipe = parse_recipe(recipe_to_json(recipe))
             _ = save_recipe(recipe)
         except (ModError, RecipeError, OSError) as exc:
             return {"success": False, "error": str(exc)}

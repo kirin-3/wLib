@@ -30,6 +30,7 @@ MAX_RECIPE_BYTES = 256 * 1024
 MAX_REQUIRES = 200
 MAX_PIECES = 20
 MAX_NAME = 200
+MAX_VERSION = 100
 MAX_NOTES = 4000
 MAX_PATH = 400
 _SHA256 = re.compile(r"^[0-9a-f]{64}$")
@@ -212,7 +213,10 @@ def parse_recipe(raw: object) -> Recipe:
             if re.match(r"^[a-z0-9_]+:[^\s]+$", source, re.IGNORECASE)
         ],
         versions=_string_list(
-            game_data.get("versions"), "The game versions", limit=100, item_limit=100
+            game_data.get("versions"),
+            "The game versions",
+            limit=100,
+            item_limit=MAX_VERSION,
         ),
     )
 

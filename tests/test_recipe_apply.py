@@ -17,6 +17,7 @@ import core.game_mods as gm
 from core import recipe_apply, recipes
 from core.api import Api
 from core.database import add_game, get_game, init_db, update_game, update_setting
+from core.host_platform import get_recipes_dir
 
 RECIPE_ID = "0b6a9f4e-3c1d-4b8a-9e2f-6d5c4b3a2190"
 
@@ -409,6 +410,50 @@ def test_make_export_delete_import_and_apply_round_trip(env, tmp_path):
     assert _wait(api, game_id)["success"]
     assert (root / "www/js/plugins.js").read_text() == "english plugins"
     assert (root / "www/img/a.png").read_text() == "uncensored"
+
+
+def _apply_two_piece(api: Api, game_id: int, downloads: Path) -> list[str]:
+    _store(_two_piece_recipe(downloads))
+    files = [str(downloads / "Example_EN.zip"), str(downloads / "Uncensor.zip")]
+    assert api.apply_recipe(game_id, RECIPE_ID, {"step": "preview", "files": files})[
+        "success"
+    ]
+    assert _wait(api, game_id)["success"]
+    assert api.apply_recipe(game_id, RECIPE_ID, {"step": "apply", "launch": {}})[
+        "success"
+    ]
+    assert _wait(api, game_id)["success"]
+    return [m["id"] for m in api.get_game_mods(game_id)["mods"]]  # type: ignore[index]
+
+
+def _made(api: Api, game_id: int, mod_ids: list[str], name: str) -> dict[str, object]:
+    return api.make_recipe_from_mods(
+        game_id,
+        {"mod_ids": mod_ids, "name": name, "notes": "", "require_replaced": False},
+    )
+
+
+def test_make_recipe_clips_long_game_details_and_lists_the_recipe(env):
+    api, game_id, _root, downloads, _running = env
+    mod_ids = _apply_two_piece(api, game_id, downloads)
+    _ = update_game(game_id, {"title": "T" * 250, "version": "v" * 150})
+    made = _made(api, game_id, mod_ids, "Long game")
+    assert made["success"], made
+    recipe = made["recipe"]
+    assert recipe["game"]["title"] == "T" * recipes.MAX_NAME  # type: ignore[index]
+    assert recipe["game"]["versions"] == []  # type: ignore[index]
+    listed = api.list_recipes()["recipes"]
+    assert any(r["id"] == recipe["id"] for r in listed)  # type: ignore[index,union-attr]
+
+
+def test_make_recipe_refuses_what_the_list_could_not_read(env):
+    api, game_id, _root, downloads, _running = env
+    mod_ids = _apply_two_piece(api, game_id, downloads)
+    assert api.update_game_mod(game_id, mod_ids[0], {"name": "N" * 250})["success"]
+    before = sorted(os.listdir(get_recipes_dir()))
+    made = _made(api, game_id, mod_ids, "Long mod name")
+    assert made == {"success": False, "error": "The name of piece 1 is too long."}
+    assert sorted(os.listdir(get_recipes_dir())) == before
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="Needs case-sensitive paths")

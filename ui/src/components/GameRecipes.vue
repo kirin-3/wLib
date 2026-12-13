@@ -219,6 +219,7 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
           type="button"
           class="ui-card-btn !text-xs"
           :disabled="running || !mods.length"
+          :aria-describedby="mods.length ? undefined : 'recipe-make-hint'"
           data-testid="recipe-make"
           @click="makeError = ''; makeOpen = true"
         >
@@ -229,6 +230,9 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
     </div>
     <p class="text-xs" style="color: var(--text-muted)">
       A recipe lists mod files and where they go. Apply one to add its mods in one step.
+    </p>
+    <p v-if="!mods.length" id="recipe-make-hint" class="text-xs" style="color: var(--text-muted)" data-testid="recipe-make-hint">
+      To make a recipe, add a mod first: a recipe is made from this game's mods.
     </p>
     <p v-if="listError" class="save-status-error" role="alert" data-testid="recipe-error">{{ listError }}</p>
     <p v-if="!sorted.length" class="text-sm" style="color: var(--text-muted)">No recipes yet.</p>
