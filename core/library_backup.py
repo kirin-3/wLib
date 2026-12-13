@@ -3097,6 +3097,11 @@ def _external_import_options(
     return normalized
 
 
+def _has_source_executable(game: Mapping[str, object]) -> bool:
+    executable_paths = _game_section(game, SECTION_EXECUTABLE_PATHS)
+    return bool(_coerce_text(executable_paths.get("exe_path")).strip())
+
+
 def inspect_external_library(source: object, path: object) -> dict[str, object]:
     from core.external_import import read_external_library
 
@@ -3108,6 +3113,12 @@ def inspect_external_library(source: object, path: object) -> dict[str, object]:
     # are the same as the overwrite pass, so they are not collected twice.
     fill_cover_files = _plan_cover_files(plan, {SECTION_COVERS}, "fill_missing", [])
     ambiguous_games = [item for item in plan if item.get("status") == "ambiguous"]
+    wishlist_games = sum(
+        1
+        for item in plan
+        if item.get("status") == "new"
+        and not _has_source_executable(_coerce_mapping(item.get("game")))
+    )
 
     return {
         "source": str(source or "").strip().lower(),
@@ -3117,11 +3128,13 @@ def inspect_external_library(source: object, path: object) -> dict[str, object]:
             "total_games": len(plan) + int(str(stats.get("skipped_no_identity", 0))),
             "matched_games": sum(1 for item in plan if item.get("status") == "matched"),
             "new_games": sum(1 for item in plan if item.get("status") == "new"),
+            "wishlist_games": wishlist_games,
             "ambiguous_games": len(ambiguous_games),
             "covers_to_copy": len(cover_files),
             "covers_to_fill": len(fill_cover_files),
             "skipped_no_identity": int(str(stats.get("skipped_no_identity", 0))),
             "skipped_unreadable": int(str(stats.get("skipped_unreadable", 0))),
+            "unusable_folders": int(str(stats.get("unusable_folders", 0))),
             "dropped_paths": int(str(stats.get("dropped_paths", 0))),
             "warnings": len(warnings),
         },
@@ -3172,6 +3185,26 @@ def import_external_library(
     from core.external_import import read_external_library
 
     backup, stats = read_external_library(source, path)
+    raw_options = dict(options or {})
+    include_not_installed = (
+        _coerce_bool(raw_options["include_not_installed"])
+        if "include_not_installed" in raw_options
+        and raw_options["include_not_installed"] is not None
+        else True
+    )
+    skipped_not_installed = 0
+    if not include_not_installed:
+        plan = _build_import_plan(backup)
+        kept_games: list[dict[str, object]] = []
+        for item in plan:
+            source_game = _coerce_mapping(item.get("game"))
+            if item.get("status") == "new" and not _has_source_executable(source_game):
+                skipped_not_installed += 1
+                continue
+            kept_games.append(dict(source_game))
+        backup = dict(backup)
+        backup["games"] = kept_games
+
     result = apply_library_backup(
         backup, _external_import_options(options), source_covers=True
     )
@@ -3183,10 +3216,28 @@ def import_external_library(
             # report an import that happened as failed. A later import retries
             # the registry, and membership stays stored in the meantime.
             print(f"[wLib] Failed to register imported collections: {exc}")
+    created_ids = {
+        int(str(game_id)) for game_id in _coerce_sequence(result.get("created_ids"))
+    }
+    wishlist_games = (
+        sum(
+            1
+            for row in _local_games()
+            if int(str(row.get("id", 0))) in created_ids
+            and not _coerce_text(row.get("exe_path")).strip()
+        )
+        if created_ids
+        else 0
+    )
     skipped_no_identity = int(str(stats.get("skipped_no_identity", 0)))
-    result["skipped"] = int(str(result.get("skipped", 0))) + skipped_no_identity
+    result["skipped"] = (
+        int(str(result.get("skipped", 0))) + skipped_no_identity + skipped_not_installed
+    )
     result["skipped_no_identity"] = skipped_no_identity
     result["skipped_unreadable"] = int(str(stats.get("skipped_unreadable", 0)))
+    result["skipped_not_installed"] = skipped_not_installed
+    result["wishlist_games"] = wishlist_games
+    result["unusable_folders"] = int(str(stats.get("unusable_folders", 0)))
     result["dropped_paths"] = int(str(stats.get("dropped_paths", 0)))
     result["schema_version"] = stats.get("schema_version", "")
     result["source"] = str(source or "").strip().lower()

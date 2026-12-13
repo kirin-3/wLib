@@ -1536,7 +1536,9 @@ export class MockBackend {
         // Preview helper: set localStorage "wlib-mock-browse-archive" to pick a file.
         return localStorage.getItem("wlib-mock-browse-archive") || "";
       case "browse_external_library_file":
-        return args[0] === "gamelist" ? "/mock/game-list/tid/Games.fic" : "";
+        if (args[0] === "gamelist") return "/mock/game-list/tid/Games.fic";
+        if (args[0] === "f95zone_library") return "/home/user/Downloads/f95zone-library.json";
+        return "";
       case "browse_directory":
         // Preview helper: set localStorage "wlib-mock-browse-directory" to pick a folder.
         return localStorage.getItem("wlib-mock-browse-directory") || "";
@@ -1690,11 +1692,50 @@ export class MockBackend {
       }
       case "detect_external_library": {
         const source = typeof args[0] === "string" ? args[0] : "";
+        if (source === "f95zone_library") {
+          const checked = [
+            "/home/user/Downloads/f95zone-library.json",
+            "/home/user/Documents/f95zone-library.json",
+          ];
+          const notFound = localStorage.getItem("wlib-mock-f95zone-library") === "not-found";
+          return {
+            success: true,
+            mock: true,
+            source,
+            path: notFound ? "" : checked[0],
+            checked,
+          };
+        }
         return { success: true, mock: true, source, path: "", checked: [] };
       }
       case "inspect_external_library": {
         const source = typeof args[0] === "string" ? args[0] : "";
         const gameList = source === "gamelist";
+        if (source === "f95zone_library") {
+          const unusable =
+            localStorage.getItem("wlib-mock-f95zone-library") === "unusable-folder" ? 1 : 0;
+          return {
+            success: true,
+            mock: true,
+            source,
+            schema_version: "1.9.17",
+            available_sections: ["metadata", "user_state", "executable_paths"],
+            counts: {
+              total_games: 26,
+              matched_games: 0,
+              new_games: 26,
+              wishlist_games: 25,
+              ambiguous_games: 0,
+              skipped_no_identity: 0,
+              skipped_unreadable: 0,
+              unusable_folders: unusable,
+              dropped_paths: 0,
+              warnings: 0,
+            },
+            warnings: [],
+            ambiguous_games: [],
+          };
+        }
         return {
           success: true,
           mock: true,
@@ -1729,6 +1770,38 @@ export class MockBackend {
         const sections = Array.isArray(options.sections)
           ? (options.sections as LibraryBackupSection[])
           : [];
+        if (source === "f95zone_library") {
+          const includeNotInstalled = options.include_not_installed !== false;
+          const created = includeNotInstalled ? 26 : 1;
+          const wishlistGames = includeNotInstalled ? 25 : 0;
+          const skippedNotInstalled = includeNotInstalled ? 0 : 25;
+          const unusable =
+            localStorage.getItem("wlib-mock-f95zone-library") === "unusable-folder" ? 1 : 0;
+          return {
+            success: true,
+            mock: true,
+            created,
+            deleted: 0,
+            updated: 0,
+            skipped: skippedNotInstalled,
+            ambiguous: 0,
+            warnings: 0,
+            warning_records: [],
+            settings_updated: 0,
+            selected_sections: sections,
+            created_ids: Array.from({ length: created }, (_, index) => 9000 + index),
+            updated_ids: [],
+            skipped_no_identity: 0,
+            skipped_unreadable: 0,
+            skipped_not_installed: skippedNotInstalled,
+            wishlist_games: wishlistGames,
+            unusable_folders: unusable,
+            dropped_paths: 0,
+            metadata_check: "started" as const,
+            source,
+            schema_version: "1.9.17",
+          };
+        }
         if (sections.length === 0) {
           return {
             success: false,
@@ -1753,6 +1826,9 @@ export class MockBackend {
           updated_ids: [],
           skipped_no_identity: 0,
           skipped_unreadable: source === "gamelist" ? 1 : 0,
+          skipped_not_installed: 0,
+          wishlist_games: 0,
+          unusable_folders: 0,
           dropped_paths: 0,
           metadata_check: "none" as const,
           source,

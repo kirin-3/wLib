@@ -2050,3 +2050,532 @@ def test_atlas_import_keeps_lc_and_matches_lc_only(tmp_path):
     add_game("Different name", "", lc_url=lc_only["lc_url"])
     preview = inspect_external_library("atlas", str(source))
     assert preview["counts"]["matched_games"] == 1
+
+
+# ---------------------------------------------------------------------------
+# F95zone Library reader and locator
+# ---------------------------------------------------------------------------
+
+F95ZONE_LIBRARY_FIXTURES = Path(__file__).parent / "fixtures/f95zone_library"
+
+
+def _write_f95zone_library_export(
+    path: Path, games: list[object], version: str = "1.9.17"
+) -> Path:
+    path.write_text(
+        json.dumps(
+            {
+                "app": "F95zone Library",
+                "version": version,
+                "exported_at": 1797166641,
+                "games": games,
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_f95zone_library_accepts_export_fixture():
+    source = F95ZONE_LIBRARY_FIXTURES / "export.json"
+    backup, stats = read_external_library("f95zone_library", str(source))
+    assert len(backup["games"]) == 26
+    assert stats["schema_version"] == "1.9.17"
+    assert stats["skipped_no_identity"] == 0
+    assert stats["skipped_unreadable"] == 0
+    # /games/Game 1 does not exist on disk in the fixture
+    assert stats["unusable_folders"] == 1
+    assert stats["dropped_paths"] == 0
+    last = backup["games"][-1]
+    assert last["metadata"] == {
+        "title": "Game 26",
+        "f95_url": "https://f95zone.to/threads/320862/",
+    }
+    assert last["user_state"] == {"progress": "test notes"}
+    assert "executable_paths" not in last
+    assert "launch_targets" not in last
+
+
+def test_f95zone_library_refuses_binary_and_other_json(tmp_path):
+    binary_file = tmp_path / "library.dat"
+    binary_file.write_bytes(b"\x89\x00\xff\xfeencrypted-payload\x01\x02")
+    with pytest.raises(
+        BackupValidationError, match="not an F95zone Library export"
+    ) as exc:
+        read_external_library("f95zone_library", str(binary_file))
+    assert exc.value.error_code == "invalid_source"
+
+    xlib_file = tmp_path / "xlibrary.json"
+    _write_xlibrary_live(xlib_file, [_xgame("Other App")])
+    with pytest.raises(
+        BackupValidationError, match="not an F95zone Library export"
+    ) as exc:
+        read_external_library("f95zone_library", str(xlib_file))
+    assert exc.value.error_code == "invalid_source"
+
+    missing = tmp_path / "missing.json"
+    with pytest.raises(BackupValidationError) as exc:
+        read_external_library("f95zone_library", str(missing))
+    assert exc.value.error_code == "file_not_found"
+
+
+def test_f95zone_library_filled_fixture_mapping_statuses_shelves_and_skips():
+    source = F95ZONE_LIBRARY_FIXTURES / "export_filled.json"
+    backup, stats = read_external_library("f95zone_library", str(source))
+    by_title = {game["metadata"]["title"]: game for game in backup["games"]}
+
+    assert len(backup["games"]) == 7
+    assert stats == {
+        "skipped_no_identity": 1,
+        "skipped_unreadable": 2,  # 1 duplicate thread_id + 1 non-object entry
+        "unusable_folders": 1,  # C:\Games\X: another OS on Linux, missing on Windows
+        "dropped_paths": 0,
+        "schema_version": "1.9.17",
+    }
+
+    playing = by_title["Status Playing"]
+    assert playing["metadata"] == {
+        "title": "Status Playing",
+        "f95_url": "https://f95zone.to/threads/100001/",
+        "version": "0.5",
+    }
+    assert playing["user_state"] == {
+        "play_status": "Playing",
+        "progress": "Chapter 2",
+        "playtime_seconds": 3600,
+        "collections": ["Favourites"],
+    }
+    assert "executable_paths" not in playing
+    assert "launch_targets" not in playing
+
+    assert by_title["Status Wait"]["user_state"] == {
+        "play_status": "Waiting For Update"
+    }
+    assert by_title["Status Next"]["user_state"] == {"play_status": "Plan to Play"}
+    assert by_title["Status Done"]["user_state"] == {
+        "play_status": "Completed",
+        "collections": ["Finished", "RPG"],
+    }
+    assert by_title["Status Hold"]["user_state"] == {"play_status": "On Hold"}
+
+    # Empty and unknown statuses and empty fields are omitted (not written)
+    assert "user_state" not in by_title["Status Empty"]
+    assert "version" not in by_title["Status Empty"]["metadata"]
+    assert "user_state" not in by_title["Status Unknown"]
+    assert "executable_paths" not in by_title["Status Unknown"]
+
+
+def test_f95zone_library_empty_fields_keep_local_values_on_overwrite(tmp_path):
+    from core import database
+
+    game_id = add_game(
+        "Local Title", "/games/local/game.sh", "https://f95zone.to/threads/320862/"
+    )
+    database.update_game(
+        game_id,
+        {
+            "progress": "Keep these notes",
+            "play_status": "Completed",
+            "version": "1.0",
+        },
+    )
+    with database.get_connection() as conn:
+        conn.execute(
+            "UPDATE games SET playtime_seconds = 7200 WHERE id = ?", (game_id,)
+        )
+        conn.commit()
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 320862,
+                "name": "Local Title",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": [],
+            }
+        ],
+    )
+    result = import_external_library(
+        "f95zone_library", str(source), {"merge_mode": "overwrite"}
+    )
+    assert result["updated"] == 1
+    game = database.get_game(game_id)
+    assert game is not None
+    assert game["progress"] == "Keep these notes"
+    assert game["playtime_seconds"] == 7200
+    assert game["play_status"] == "Completed"
+    assert game["version"] == "1.0"
+    assert game["exe_path"] == "/games/local/game.sh"
+
+
+def test_f95zone_library_folder_resolution_and_unusable_folders(tmp_path, monkeypatch):
+    # Use host path rules for real tmp_path folders so Windows CI also passes.
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+
+    rpgm_dir = tmp_path / "ErodedTwins"
+    rpgm_dir.mkdir()
+    (rpgm_dir / "Game.exe").write_bytes(b"MZ")
+    (rpgm_dir / "index.html").write_text("<html></html>", encoding="utf-8")
+
+    empty_dir = tmp_path / "EmptyGame"
+    empty_dir.mkdir()
+    (empty_dir / "readme.txt").write_text("notes", encoding="utf-8")
+
+    missing_dir = tmp_path / "DoesNotExist"
+    other_os_path = "/opt/games/linux_only" if os.name == "nt" else "C:\\Games\\WinOnly"
+
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 320862,
+                "name": "RPGM Game",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": str(rpgm_dir),
+                "shelves": [],
+            },
+            {
+                "thread_id": 320863,
+                "name": "No Launcher",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": str(empty_dir),
+                "shelves": [],
+            },
+            {
+                "thread_id": 320864,
+                "name": "Missing Folder",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": str(missing_dir),
+                "shelves": [],
+            },
+            {
+                "thread_id": 320865,
+                "name": "Other OS Path",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": other_os_path,
+                "shelves": [],
+            },
+            {
+                "thread_id": 320866,
+                "name": "Watched Only",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": [],
+            },
+        ],
+    )
+
+    backup, stats = read_external_library("f95zone_library", str(source))
+    by_title = {game["metadata"]["title"]: game for game in backup["games"]}
+
+    assert by_title["RPGM Game"]["executable_paths"] == {
+        "exe_path": str(rpgm_dir / "Game.exe")
+    }
+    assert "launch_targets" not in by_title["RPGM Game"]
+    for title in ("No Launcher", "Missing Folder", "Other OS Path", "Watched Only"):
+        assert "executable_paths" not in by_title[title]
+        assert "launch_targets" not in by_title[title]
+    assert stats["unusable_folders"] == 3
+    assert stats["dropped_paths"] == 0
+
+
+def test_f95zone_library_duplicate_thread_prefers_first_with_executable(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+
+    dir_a = tmp_path / "PartA"
+    dir_a.mkdir()
+    (dir_a / "Game.exe").write_bytes(b"MZ")
+    dir_b = tmp_path / "PartB"
+    dir_b.mkdir()
+    (dir_b / "Game.exe").write_bytes(b"MZ")
+
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 500001,
+                "name": "Watched First",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": [],
+            },
+            {
+                "thread_id": 500001,
+                "name": "Installed First",
+                "installed_version": "1.0",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": str(dir_a),
+                "shelves": [],
+            },
+            {
+                "thread_id": 500001,
+                "name": "Installed Second",
+                "installed_version": "2.0",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": str(dir_b),
+                "shelves": [],
+            },
+        ],
+    )
+    backup, stats = read_external_library("f95zone_library", str(source))
+    assert len(backup["games"]) == 1
+    kept = backup["games"][0]
+    assert kept["metadata"]["title"] == "Installed First"
+    assert kept["executable_paths"]["exe_path"] == str(dir_a / "Game.exe")
+    assert stats["skipped_unreadable"] == 2
+
+
+def test_f95zone_library_shelves_create_collections_on_import(tmp_path):
+    from core import database
+
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 600001,
+                "name": "Shelf Game",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": ["Favourites", 3],
+            }
+        ],
+    )
+    result = import_external_library("f95zone_library", str(source))
+    assert result["created"] == 1
+    assert "Favourites" in database.get_collections()
+    (game,) = get_all_games()
+    assert game["collections"] == ["Favourites"]
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_f95zone_library_locate_found_and_not_found(tmp_path, monkeypatch, windows):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: windows)
+    monkeypatch.setenv("HOME", str(tmp_path))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    downloads = tmp_path / "Downloads"
+    documents = tmp_path / "Documents"
+    expected_downloads = str(downloads / "f95zone-library.json")
+    expected_documents = str(documents / "f95zone-library.json")
+
+    not_found = locate_external_library("f95zone_library")
+    assert not_found == {
+        "source": "f95zone_library",
+        "path": "",
+        "checked": [expected_downloads, expected_documents],
+    }
+
+    documents.mkdir()
+    doc_file = documents / "f95zone-library.json"
+    doc_file.write_text("{}", encoding="utf-8")
+    in_docs = locate_external_library("f95zone_library")
+    assert in_docs["path"] == expected_documents
+
+    downloads.mkdir()
+    dl_file = downloads / "f95zone-library.json"
+    dl_file.write_text("{}", encoding="utf-8")
+    in_downloads = locate_external_library("f95zone_library")
+    assert in_downloads["path"] == expected_downloads
+
+
+def _f95zone_library_export_with_real_folder(tmp_path: Path) -> tuple[Path, Path]:
+    game_dir = tmp_path / "Game1"
+    game_dir.mkdir()
+    exe = game_dir / "Game.exe"
+    exe.write_bytes(b"MZ")
+    data = json.loads(
+        (F95ZONE_LIBRARY_FIXTURES / "export.json").read_text(encoding="utf-8")
+    )
+    for item in data["games"]:
+        if item.get("folder"):
+            item["folder"] = str(game_dir)
+    export_path = tmp_path / "f95zone-library.json"
+    export_path.write_text(json.dumps(data), encoding="utf-8")
+    return export_path, exe
+
+
+def test_f95zone_library_inspect_counts_wishlist_and_unusable_folders(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+    export_path, _ = _f95zone_library_export_with_real_folder(tmp_path)
+
+    preview = inspect_external_library("f95zone_library", str(export_path))
+    assert preview["counts"]["new_games"] == 26
+    assert preview["counts"]["wishlist_games"] == 25
+    assert preview["counts"]["unusable_folders"] == 0
+
+    # With the unmodified fixture, /games/Game 1 is missing so all 26 are wishlist.
+    unusable_preview = inspect_external_library(
+        "f95zone_library", str(F95ZONE_LIBRARY_FIXTURES / "export.json")
+    )
+    assert unusable_preview["counts"]["new_games"] == 26
+    assert unusable_preview["counts"]["wishlist_games"] == 26
+    assert unusable_preview["counts"]["unusable_folders"] == 1
+
+
+def test_f95zone_library_import_include_not_installed_on_and_off(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+    export_path, exe = _f95zone_library_export_with_real_folder(tmp_path)
+
+    result_on = import_external_library(
+        "f95zone_library", str(export_path), {"include_not_installed": True}
+    )
+    assert result_on["created"] == 26
+    assert result_on["wishlist_games"] == 25
+    assert result_on["skipped_not_installed"] == 0
+    assert result_on["unusable_folders"] == 0
+    all_games = get_all_games()
+    assert len(all_games) == 26
+    assert sum(1 for g in all_games if not (g["exe_path"] or "").strip()) == 25
+    assert [g["exe_path"] for g in all_games if g["exe_path"]] == [str(exe)]
+
+
+def test_f95zone_library_import_option_off_skips_new_wishlist_only(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+    export_path, exe = _f95zone_library_export_with_real_folder(tmp_path)
+
+    result = import_external_library(
+        "f95zone_library", str(export_path), {"include_not_installed": False}
+    )
+    assert result["created"] == 1
+    assert result["wishlist_games"] == 0
+    assert result["skipped_not_installed"] == 25
+    assert result["unusable_folders"] == 0
+    (game,) = get_all_games()
+    assert game["exe_path"] == str(exe)
+    assert game["progress"] == "test notes"
+
+
+def test_f95zone_library_import_option_off_still_updates_matched_folder_null_game(
+    tmp_path,
+):
+    from core import database
+
+    game_id = add_game(
+        "Existing Game", "/games/existing/game.sh", "https://f95zone.to/threads/205057/"
+    )
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 205057,
+                "name": "Existing Game",
+                "installed_version": "",
+                "status": "playing",
+                "notes": "matched note",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": [],
+            },
+            {
+                "thread_id": 205574,
+                "name": "Uninstalled New",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": None,
+                "shelves": [],
+            },
+        ],
+    )
+    result = import_external_library(
+        "f95zone_library", str(source), {"include_not_installed": False}
+    )
+    assert result["updated"] == 1
+    assert result["created"] == 0
+    assert result["skipped_not_installed"] == 1
+    game = database.get_game(game_id)
+    assert game is not None
+    assert game["progress"] == "matched note"
+    assert game["play_status"] == "Playing"
+
+
+def test_f95zone_library_import_option_off_with_executable_paths_unchecked(
+    tmp_path, monkeypatch
+):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: os.name == "nt")
+    export_path, _ = _f95zone_library_export_with_real_folder(tmp_path)
+
+    result = import_external_library(
+        "f95zone_library",
+        str(export_path),
+        {
+            "include_not_installed": False,
+            "sections": ["user_state"],
+        },
+    )
+    assert result["created"] == 1
+    assert result["skipped_not_installed"] == 25
+    (game,) = get_all_games()
+    assert game["f95_url"] == "https://f95zone.to/threads/320862/"
+    assert game["exe_path"] == ""
+
+
+def test_f95zone_library_import_reports_unusable_folders(tmp_path):
+    source = _write_f95zone_library_export(
+        tmp_path / "export.json",
+        [
+            {
+                "thread_id": 700001,
+                "name": "Missing Dir",
+                "installed_version": "",
+                "status": "",
+                "notes": "",
+                "played_secs": 0,
+                "hidden": False,
+                "folder": "/no/such/folder/here",
+                "shelves": [],
+            }
+        ],
+    )
+    result = import_external_library("f95zone_library", str(source))
+    assert result["created"] == 1
+    assert result["wishlist_games"] == 1
+    assert result["unusable_folders"] == 1

@@ -61,6 +61,7 @@ const externalSources: { id: ExternalLibrarySource; label: string }[] = [
   { id: "f69", label: "f69" },
   { id: "playnite", label: "Playnite" },
   { id: "gamelist", label: "Game-List" },
+  { id: "f95zone_library", label: "F95zone Library" },
 ];
 
 const externalImportSectionIds: LibraryBackupSection[] = [
@@ -106,6 +107,7 @@ const externalDetectedSources = new Set<ExternalLibrarySource>();
 const externalPreview = ref<ExternalLibraryInspectResponse | null>(null);
 const externalSections = ref<LibraryBackupSection[]>([]);
 const externalMergeMode = ref<ExternalLibraryMergeMode>("fill_missing");
+const includeNotInstalled = ref(true);
 const externalMessage = ref("");
 const externalError = ref("");
 const externalInspecting = ref(false);
@@ -147,7 +149,11 @@ const canImportExternal = computed(() => {
 const externalImportCount = computed(() => {
   const counts = externalCounts.value;
   if (!externalPreview.value || !counts) return 0;
-  return Math.max(0, (counts.new_games ?? 0) + (counts.matched_games ?? 0));
+  const newGames =
+    externalSource.value === "f95zone_library" && !includeNotInstalled.value
+      ? Math.max(0, (counts.new_games ?? 0) - (counts.wishlist_games ?? 0))
+      : (counts.new_games ?? 0);
+  return Math.max(0, newGames + (counts.matched_games ?? 0));
 });
 
 const isSelected = (id: LibraryBackupSection) => externalSections.value.includes(id);
@@ -267,6 +273,9 @@ const runExternalImport = async (): Promise<boolean> => {
     const result = await api.importExternalLibrary(externalSource.value, externalPath.value, {
       sections: externalSections.value,
       merge_mode: externalMergeMode.value,
+      ...(externalSource.value === "f95zone_library"
+        ? { include_not_installed: includeNotInstalled.value }
+        : {}),
     });
     if (!result || result.success === false) {
       externalError.value = result?.error || "Import failed.";
@@ -317,6 +326,7 @@ watch(externalSource, () => {
   externalPreview.value = null;
   externalResult.value = null;
   externalSections.value = [];
+  includeNotInstalled.value = true;
   externalMessage.value = "";
   externalError.value = "";
   void detectExternal();
@@ -382,7 +392,7 @@ onMounted(() => {
           <input
             v-model="externalPath"
             type="text"
-            :placeholder="externalSource === 'gamelist' ? 'Path to Games.fic' : 'Path to the source library file'"
+            :placeholder="externalSource === 'gamelist' ? 'Path to Games.fic' : externalSource === 'f95zone_library' ? 'Path to f95zone-library.json' : 'Path to the source library file'"
             class="backup-input"
             :disabled="externalImporting"
           />
@@ -399,6 +409,30 @@ onMounted(() => {
         <PathStatus :path="externalPath" kind="file" />
       </div>
 
+      <label
+        v-if="externalSource === 'f95zone_library'"
+        class="backup-check-row backup-switch-row"
+        data-testid="external-include-not-installed-row"
+      >
+        <span class="backup-option-copy">
+          <strong>Also add games not on this PC (as wishlist)</strong>
+          <em>
+            Includes watched threads and games without a usable folder. Games
+            already in wLib still update when this is off.
+          </em>
+        </span>
+        <input
+          type="checkbox"
+          role="switch"
+          class="sandbox-switch"
+          data-controller-focusable
+          data-testid="external-include-not-installed"
+          :checked="includeNotInstalled"
+          :disabled="externalImporting"
+          @change="includeNotInstalled = !includeNotInstalled"
+        />
+      </label>
+
       <button
         type="button"
         class="backup-secondary backup-inspect"
@@ -414,10 +448,24 @@ onMounted(() => {
       <div v-if="externalPreview" class="backup-preview">
         <div class="backup-counts">
           <span>New: {{ externalCounts?.new_games ?? 0 }}</span>
+          <span v-if="(externalCounts?.wishlist_games ?? 0) > 0">
+            {{ externalCounts?.wishlist_games }}
+            {{
+              externalSource === "f95zone_library" && !includeNotInstalled
+                ? "not on this PC (will be skipped)"
+                : externalCounts?.wishlist_games === 1
+                  ? "would be added as wishlist game"
+                  : "would be added as wishlist games"
+            }}
+          </span>
           <span>Matched: {{ externalCounts?.matched_games ?? 0 }}</span>
           <span>Ambiguous: {{ externalCounts?.ambiguous_games ?? 0 }}</span>
           <span>Skipped: {{ externalCounts?.skipped_no_identity ?? 0 }}</span>
           <span v-if="(externalCounts?.skipped_unreadable ?? 0) > 0">Unreadable: {{ externalCounts?.skipped_unreadable }}</span>
+          <span v-if="(externalCounts?.unusable_folders ?? 0) > 0">
+            {{ externalCounts?.unusable_folders }}
+            {{ externalCounts?.unusable_folders === 1 ? "folder could not be used" : "folders could not be used" }}
+          </span>
           <span>Paths dropped: {{ externalCounts?.dropped_paths ?? 0 }}</span>
           <span v-if="externalAvailableSections.includes('covers')">Covers to copy: {{ externalCoversToCopy }}</span>
         </div>
@@ -513,6 +561,16 @@ onMounted(() => {
         </p>
         <div v-else-if="externalResult" class="backup-success" role="status">
           <p>{{ externalMessage }}</p>
+          <p v-if="(externalResult.wishlist_games ?? 0) > 0">
+            Added as wishlist: {{ externalResult.wishlist_games }}
+          </p>
+          <p v-if="(externalResult.skipped_not_installed ?? 0) > 0">
+            Skipped (not on this PC): {{ externalResult.skipped_not_installed }}
+          </p>
+          <p v-if="(externalResult.unusable_folders ?? 0) > 0">
+            {{ externalResult.unusable_folders }}
+            {{ externalResult.unusable_folders === 1 ? "folder could not be used" : "folders could not be used" }}
+          </p>
           <p v-if="(externalResult.skipped_unreadable ?? 0) > 0">
             Unreadable: {{ externalResult.skipped_unreadable }}
           </p>
@@ -672,6 +730,10 @@ onMounted(() => {
   border: 1px solid var(--border);
   border-radius: 0.625rem;
   background: var(--bg-inset);
+}
+
+.backup-switch-row {
+  cursor: pointer;
 }
 
 .backup-check-row input {

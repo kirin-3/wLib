@@ -319,3 +319,189 @@ test("ExternalImportPanel emits busy true/false and imported result, and hides p
     await server.close();
   }
 });
+
+test("ExternalImportPanel lists F95zone Library, scopes wishlist switch, sends option, and toggles counts", async () => {
+  let inspectCounts = {
+    total_games: 26,
+    matched_games: 0,
+    new_games: 26,
+    wishlist_games: 25,
+    ambiguous_games: 0,
+    skipped_no_identity: 0,
+    skipped_unreadable: 0,
+    unusable_folders: 2,
+    dropped_paths: 0,
+    warnings: 0,
+  };
+  const importCalls: Array<{ source: unknown; path: unknown; options: unknown }> = [];
+  globalThis.Document = class {} as unknown as typeof Document;
+  globalThis.ShadowRoot = class {} as unknown as typeof ShadowRoot;
+  globalThis.window = {
+    pywebview: {
+      api: {
+        detect_external_library: async (source: string) => ({
+          success: true,
+          source,
+          path:
+            source === "f95zone_library"
+              ? "/home/user/Downloads/f95zone-library.json"
+              : "/mock/f95checker.db",
+          checked:
+            source === "f95zone_library"
+              ? [
+                  "/home/user/Downloads/f95zone-library.json",
+                  "/home/user/Documents/f95zone-library.json",
+                ]
+              : ["/mock/f95checker.db"],
+        }),
+        check_path: async () => ({ ok: true, reason: "" }),
+        inspect_external_library: async (source: string) => ({
+          success: true,
+          source,
+          available_sections: ["metadata", "user_state", "executable_paths"],
+          counts: { ...inspectCounts },
+          warnings: [],
+        }),
+        import_external_library: async (source: string, path: string, options: Record<string, unknown>) => {
+          importCalls.push({ source, path, options });
+          const include = options.include_not_installed !== false;
+          return {
+            success: true,
+            created: include ? 26 : 1,
+            updated: 0,
+            skipped: include ? 0 : 25,
+            wishlist_games: include ? 25 : 0,
+            skipped_not_installed: include ? 0 : 25,
+            unusable_folders: inspectCounts.unusable_folders,
+            metadata_check: "none",
+          };
+        },
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  } as unknown as Window & typeof globalThis;
+
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    plugins: [makeClientVuePlugin()],
+    server: { middlewareMode: true, hmr: false },
+    appType: "custom",
+  });
+
+  const flush = async () => {
+    for (let i = 0; i < 6; i++) {
+      await new Promise((r) => setTimeout(r, 10));
+      await nextTick();
+    }
+  };
+
+  try {
+    const ExternalImportPanel = (
+      await server.ssrLoadModule("/src/components/ExternalImportPanel.vue")
+    ).default;
+
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [
+        { path: "/", component: defineComponent({ render: () => h("div") }) },
+        { path: "/updates", component: defineComponent({ render: () => h("div") }) },
+      ],
+    });
+    await router.push("/");
+    await router.isReady();
+
+    const renderer = makeNoopRenderer();
+    const app = renderer.createApp(
+      defineComponent({
+        render: () => h(ExternalImportPanel, { variant: "page" }),
+      }),
+    );
+    app.use(router);
+    const container: NodeStub = {
+      type: "div",
+      tagName: "DIV",
+      props: {},
+      children: [],
+      parent: null,
+      value: "",
+      listeners: {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatch() {},
+      getRootNode: () => ({ activeElement: null }),
+    };
+    app.mount(container);
+    await flush();
+
+    const findButton = (label: string) =>
+      walkNodes(container).find((node) => node.type === "button" && textOf(node).includes(label));
+    const findSwitch = () =>
+      walkNodes(container).find(
+        (node) => node.type === "input" && node.props["data-testid"] === "external-include-not-installed",
+      );
+
+    // Source is listed, switch is hidden for default source (f95checker).
+    const f95LibBtn = findButton("F95zone Library");
+    assert.ok(f95LibBtn, "F95zone Library source button should be listed");
+    assert.equal(findSwitch(), undefined, "wishlist switch must not render for other sources");
+
+    // Select F95zone Library -> switch appears and is on by default.
+    f95LibBtn.dispatch("click", {});
+    await flush();
+    const toggle = findSwitch();
+    assert.ok(toggle, "wishlist switch should render for F95zone Library");
+    assert.equal(toggle.props.checked, true, "wishlist switch should be on by default");
+
+    // Inspect -> wishlist and unusable folder counts show when > 0.
+    const inspectBtn = findButton("Inspect Library");
+    assert.ok(inspectBtn);
+    inspectBtn.dispatch("click", {});
+    await flush();
+    const previewText = textOf(container);
+    assert.ok(previewText.includes("25") && previewText.includes("would be added as wishlist games"));
+    assert.ok(previewText.includes("2") && previewText.includes("folders could not be used"));
+
+    // Turn switch off, import -> include_not_installed: false is sent and result shows skipped count.
+    toggle.dispatch("change", {});
+    await nextTick();
+    assert.equal(findSwitch()?.props.checked, false);
+
+    const importBtn = findButton("Import Selected");
+    assert.ok(importBtn);
+    importBtn.dispatch("click", {});
+    await flush();
+    assert.equal(importCalls.length, 1);
+    assert.equal(importCalls[0]?.source, "f95zone_library");
+    assert.equal((importCalls[0]?.options as Record<string, unknown>).include_not_installed, false);
+    const resultText = textOf(container);
+    assert.ok(resultText.includes("Skipped (not on this PC): 25"));
+    assert.ok(resultText.includes("2") && resultText.includes("folders could not be used"));
+
+    // Zero counts stay hidden.
+    inspectCounts = {
+      ...inspectCounts,
+      wishlist_games: 0,
+      unusable_folders: 0,
+    };
+    findSwitch()?.dispatch("change", {});
+    await nextTick();
+    findButton("Inspect Library")?.dispatch("click", {});
+    await flush();
+    const zeroPreviewText = textOf(container);
+    assert.equal(zeroPreviewText.includes("would be added as wishlist"), false);
+    assert.equal(zeroPreviewText.includes("could not be used"), false);
+
+    // Import with switch back on -> include_not_installed: true is sent.
+    findButton("Import Selected")?.dispatch("click", {});
+    await flush();
+    assert.equal(importCalls.length, 2);
+    assert.equal((importCalls[1]?.options as Record<string, unknown>).include_not_installed, true);
+
+    app.unmount();
+  } finally {
+    await server.close();
+  }
+});

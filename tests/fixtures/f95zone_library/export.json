@@ -1,0 +1,293 @@
+{
+  "app": "F95zone Library",
+  "version": "1.9.17",
+  "exported_at": 1797166336,
+  "games": [
+    {
+      "thread_id": 205057,
+      "name": "Game 1",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 205574,
+      "name": "Game 2",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 234500,
+      "name": "Game 3",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 270845,
+      "name": "Game 4",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320136,
+      "name": "Game 5",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320261,
+      "name": "Game 6",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320280,
+      "name": "Game 7",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320291,
+      "name": "Game 8",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320664,
+      "name": "Game 9",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320940,
+      "name": "Game 10",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321003,
+      "name": "Game 11",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321093,
+      "name": "Game 12",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321139,
+      "name": "Game 13",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321198,
+      "name": "Game 14",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321267,
+      "name": "Game 15",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321289,
+      "name": "Game 16",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321420,
+      "name": "Game 17",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321733,
+      "name": "Game 18",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 321765,
+      "name": "Game 19",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 322258,
+      "name": "Game 20",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 323227,
+      "name": "Game 21",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 323542,
+      "name": "Game 22",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 324646,
+      "name": "Game 23",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 325205,
+      "name": "Game 24",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 326234,
+      "name": "Game 25",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 320862,
+      "name": "Game 26",
+      "installed_version": "",
+      "status": "",
+      "notes": "test notes",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": "/games/Game 1",
+      "shelves": []
+    }
+  ]
+}

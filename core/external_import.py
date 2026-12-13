@@ -61,7 +61,15 @@ def _validation_error(
     return BackupValidationError(message, error_code)
 
 
-EXTERNAL_SOURCES = ("f95checker", "atlas", "xlibrary", "f69", "playnite", "gamelist")
+EXTERNAL_SOURCES = (
+    "f95checker",
+    "atlas",
+    "xlibrary",
+    "f69",
+    "playnite",
+    "gamelist",
+    "f95zone_library",
+)
 
 SOURCE_LABELS = {
     "f95checker": "F95Checker",
@@ -70,6 +78,7 @@ SOURCE_LABELS = {
     "f69": "f69",
     "playnite": "Playnite",
     "gamelist": "Game-List",
+    "f95zone_library": "F95zone Library",
 }
 
 # pywebview rejects a filter whose patterns are not all "*.ext" (see
@@ -93,6 +102,10 @@ EXTERNAL_IMPORT_FILE_FILTERS = {
     ),
     "f69": (
         "f69 Databases (*.db)",
+        "All files (*.*)",
+    ),
+    "f95zone_library": (
+        "F95zone Library Exports (*.json)",
         "All files (*.*)",
     ),
 }
@@ -144,6 +157,14 @@ F69_COMPLETION_MAP = {
     "abandoned": "Archived",
 }
 
+F95ZONE_LIBRARY_STATUS_MAP = {
+    "playing": "Playing",
+    "wait": "Waiting For Update",
+    "next": "Plan to Play",
+    "done": "Completed",
+    "hold": "On Hold",
+}
+
 # f69 engine enum names mapped to the F95 thread prefix labels wLib stores.
 F69_ENGINE_MAP = {
     "renpy": "Ren'Py",
@@ -174,7 +195,7 @@ def normalize_source(source: object) -> str:
     key = str(source or "").strip().lower()
     if key not in EXTERNAL_SOURCES:
         raise _validation_error(
-            f"Unknown library source: {source}. Choose F95Checker, Atlas, XLibrary, f69, Playnite, or Game-List.",
+            f"Unknown library source: {source}. Choose F95Checker, Atlas, XLibrary, f69, Playnite, Game-List, or F95zone Library.",
             "unknown_source",
         )
     return key
@@ -1854,6 +1875,164 @@ def read_gamelist_library(path: str) -> tuple[dict[str, object], dict[str, objec
     }
 
 
+# ---------------------------------------------------------------------------
+# F95zone Library reader
+# ---------------------------------------------------------------------------
+
+
+def _translate_f95zone_library_game(
+    entry: Mapping[str, object],
+) -> tuple[dict[str, object] | None, int, int]:
+    """Translate one F95zone Library export entry into the backup shape.
+
+    Returns ``(game, dropped_paths, unusable_folders)``.
+    """
+    raw_thread_id = entry.get("thread_id")
+    f95_url = (
+        build_thread_url_from_id(raw_thread_id)
+        if isinstance(raw_thread_id, int) and not isinstance(raw_thread_id, bool)
+        else ""
+    )
+    title = _as_str(entry.get("name"))
+    metadata = _title_metadata(title, f95_url)
+    if f95_url:
+        metadata["f95_url"] = f95_url
+    installed_version = _as_str(entry.get("installed_version"))
+    if installed_version:
+        metadata["version"] = installed_version
+
+    user_state: dict[str, object] = {}
+    play_status = F95ZONE_LIBRARY_STATUS_MAP.get(
+        _as_str(entry.get("status")).lower(), ""
+    )
+    if play_status:
+        user_state["play_status"] = play_status
+    notes = _as_str(entry.get("notes"))
+    if notes:
+        user_state["progress"] = notes
+    playtime_seconds = _coerce_playtime_seconds(entry.get("played_secs"))
+    if playtime_seconds is not None:
+        user_state["playtime_seconds"] = playtime_seconds
+
+    shelves: list[str] = []
+    seen_shelves: set[str] = set()
+    for raw_shelf in _as_list(entry.get("shelves")):
+        if not isinstance(raw_shelf, str):
+            continue
+        shelf_name = raw_shelf.strip()
+        if not shelf_name:
+            continue
+        shelf_key = shelf_name.casefold()
+        if shelf_key in seen_shelves:
+            continue
+        seen_shelves.add(shelf_key)
+        shelves.append(shelf_name)
+    if shelves:
+        user_state["collections"] = shelves
+
+    # A folder for another OS counts only as an unusable folder: it is not an
+    # executable path, so it is not reported again as a dropped path.
+    dropped = 0
+    unusable_folders = 0
+    exe_path = ""
+    raw_folder = _as_str(entry.get("folder"))
+    if raw_folder:
+        candidate = apply_path_rule(raw_folder)
+        if not candidate:
+            unusable_folders += 1
+        else:
+            folder_path = os.path.expanduser(candidate)
+            if not os.path.isdir(folder_path):
+                unusable_folders += 1
+            else:
+                launcher = apply_path_rule(
+                    find_launcher(folder_path, preferred_title=title)
+                )
+                if launcher:
+                    exe_path = launcher
+                else:
+                    unusable_folders += 1
+
+    if not _has_import_identity(f95_url, [], exe_path):
+        return None, dropped, unusable_folders
+
+    game: dict[str, object] = {"metadata": metadata}
+    if user_state:
+        game["user_state"] = user_state
+    if exe_path:
+        game["executable_paths"] = {"exe_path": exe_path}
+    return game, dropped, unusable_folders
+
+
+def read_f95zone_library_library(
+    path: str,
+) -> tuple[dict[str, object], dict[str, object]]:
+    if not os.path.isfile(path):
+        raise _validation_error(
+            "F95zone Library export was not found.", "file_not_found"
+        )
+    try:
+        with open(path, encoding="utf-8-sig") as handle:
+            payload = cast(object, json.load(handle))
+    except (json.JSONDecodeError, UnicodeDecodeError, RecursionError) as exc:
+        raise _validation_error(
+            "The file is not an F95zone Library export.", "invalid_source"
+        ) from exc
+    except OSError as exc:
+        raise _validation_error(
+            f"Could not read F95zone Library export: {exc}", "read_failed"
+        ) from exc
+
+    mapping = _as_dict(payload)
+    raw_games = mapping.get("games")
+    if mapping.get("app") != "F95zone Library" or not isinstance(raw_games, list):
+        raise _validation_error(
+            "The file is not an F95zone Library export.", "invalid_source"
+        )
+
+    games: list[dict[str, object]] = []
+    thread_index: dict[str, int] = {}
+    skipped_no_identity = 0
+    skipped_unreadable = 0
+    dropped_paths = 0
+    unusable_folders = 0
+
+    for raw_entry in _as_list(cast(list[object], raw_games)):
+        if not isinstance(raw_entry, Mapping):
+            skipped_unreadable += 1
+            continue
+        entry = cast(Mapping[str, object], raw_entry)
+        game, game_dropped, game_unusable = _translate_f95zone_library_game(entry)
+        dropped_paths += game_dropped
+        unusable_folders += game_unusable
+        if game is None:
+            skipped_no_identity += 1
+            continue
+        metadata = _as_dict(game.get("metadata"))
+        f95_url = _as_str(metadata.get("f95_url"))
+        if f95_url:
+            key = thread_match_key(f95_url)
+            if key in thread_index:
+                skipped_unreadable += 1
+                prev_idx = thread_index[key]
+                if (
+                    "executable_paths" not in games[prev_idx]
+                    and "executable_paths" in game
+                ):
+                    games[prev_idx] = game
+                continue
+            thread_index[key] = len(games)
+        games.append(game)
+
+    return _external_backup("f95zone_library", games), {
+        "skipped_no_identity": skipped_no_identity,
+        "skipped_unreadable": skipped_unreadable,
+        "unusable_folders": unusable_folders,
+        "dropped_paths": dropped_paths,
+        "schema_version": _as_str(mapping.get("version")),
+    }
+
+
 def _external_backup(source: str, games: list[dict[str, object]]) -> dict[str, object]:
     from datetime import datetime as _datetime
 
@@ -1889,6 +2068,8 @@ def read_external_library(
         return read_playnite_library(library_path)
     if key == "gamelist":
         return read_gamelist_library(library_path)
+    if key == "f95zone_library":
+        return read_f95zone_library_library(library_path)
     return read_xlibrary_library(library_path)
 
 
@@ -1958,6 +2139,15 @@ def locate_external_library(source: object) -> dict[str, object]:
                 checked.append(os.path.join(program_files, "Atlas", "data", "data.db"))
             if appdata:
                 checked.append(os.path.join(appdata, "Atlas", "data", "data.db"))
+        elif key == "f95zone_library":
+            userprofile = os.environ.get("USERPROFILE", "").strip()
+            if userprofile:
+                checked.append(
+                    os.path.join(userprofile, "Downloads", "f95zone-library.json")
+                )
+                checked.append(
+                    os.path.join(userprofile, "Documents", "f95zone-library.json")
+                )
     else:
         home = _home_dir()
         config_base = _config_base()
@@ -1975,6 +2165,9 @@ def locate_external_library(source: object) -> dict[str, object]:
             # System installs keep data under XDG_DATA_HOME; portable bundles
             # keep it beside the binary, which the user picks by hand.
             checked.append(os.path.join(_data_base(), "f69", "f69.db"))
+        elif key == "f95zone_library":
+            checked.append(os.path.join(home, "Downloads", "f95zone-library.json"))
+            checked.append(os.path.join(home, "Documents", "f95zone-library.json"))
     found = ""
     for candidate in checked:
         if candidate and os.path.isfile(candidate):

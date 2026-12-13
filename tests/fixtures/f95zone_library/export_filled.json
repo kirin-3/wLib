@@ -1,0 +1,107 @@
+{
+  "app": "F95zone Library",
+  "version": "1.9.17",
+  "exported_at": 1797166641,
+  "games": [
+    {
+      "thread_id": 100001,
+      "name": "Status Playing",
+      "installed_version": "0.5",
+      "status": "playing",
+      "notes": "Chapter 2",
+      "played_secs": 3600,
+      "hidden": false,
+      "folder": null,
+      "shelves": ["Favourites", 3]
+    },
+    {
+      "thread_id": 100002,
+      "name": "Status Wait",
+      "installed_version": "",
+      "status": "wait",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": true,
+      "folder": null,
+      "shelves": [1, 2]
+    },
+    {
+      "thread_id": 100003,
+      "name": "Status Next",
+      "installed_version": "",
+      "status": "next",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 100004,
+      "name": "Status Done",
+      "installed_version": "",
+      "status": "done",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": ["Finished", "RPG"]
+    },
+    {
+      "thread_id": 100005,
+      "name": "Status Hold",
+      "installed_version": "",
+      "status": "hold",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 100006,
+      "name": "Status Empty",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 100007,
+      "name": "Status Unknown",
+      "installed_version": "",
+      "status": "archived",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": "C:\\Games\\X",
+      "shelves": []
+    },
+    {
+      "thread_id": 100001,
+      "name": "Status Playing Duplicate",
+      "installed_version": "0.6",
+      "status": "done",
+      "notes": "dup",
+      "played_secs": 100,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    {
+      "thread_id": 0,
+      "name": "No Identity",
+      "installed_version": "",
+      "status": "",
+      "notes": "",
+      "played_secs": 0,
+      "hidden": false,
+      "folder": null,
+      "shelves": []
+    },
+    "not-an-object"
+  ]
+}

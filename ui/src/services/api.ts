@@ -1276,7 +1276,14 @@ export interface LibraryBackupImportResponse extends ApiBasicResponse {
   updated_ids?: number[];
 }
 
-export type ExternalLibrarySource = "f95checker" | "atlas" | "xlibrary" | "f69" | "playnite" | "gamelist";
+export type ExternalLibrarySource =
+  | "f95checker"
+  | "atlas"
+  | "xlibrary"
+  | "f69"
+  | "playnite"
+  | "gamelist"
+  | "f95zone_library";
 export type ExternalLibraryMergeMode = "overwrite" | "fill_missing";
 
 export interface ExternalLibraryDetectResponse extends ApiBasicResponse {
@@ -1292,9 +1299,12 @@ export interface ExternalLibraryCounts {
   total_games: number;
   matched_games: number;
   new_games: number;
+  wishlist_games?: number | undefined;
   ambiguous_games: number;
   skipped_no_identity: number;
   skipped_unreadable?: number;
+  skipped_not_installed?: number | undefined;
+  unusable_folders?: number | undefined;
   dropped_paths: number;
   warnings: number;
 }
@@ -1312,6 +1322,7 @@ export interface ExternalLibraryInspectResponse extends ApiBasicResponse {
 export interface ExternalLibraryImportOptions {
   sections?: LibraryBackupSection[];
   merge_mode?: ExternalLibraryMergeMode;
+  include_not_installed?: boolean | undefined;
 }
 
 // The external reader always applies metadata to matches and reports the
@@ -1321,6 +1332,9 @@ export interface ExternalLibraryImportResponse extends LibraryBackupImportRespon
   schema_version?: string | number;
   skipped_no_identity?: number;
   skipped_unreadable?: number;
+  skipped_not_installed?: number | undefined;
+  wishlist_games?: number | undefined;
+  unusable_folders?: number | undefined;
   dropped_paths?: number;
   metadata_check?: "started" | "busy" | "none";
 }
