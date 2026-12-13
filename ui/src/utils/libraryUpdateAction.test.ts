@@ -131,41 +131,35 @@ test("resolveLibraryUpdateAction installs directly when a download is ready", ()
 test("updateTagPresentation reflects idle, active download, ready and selection mode states", () => {
   const idle = updateTagPresentation({
     version: "1.02",
-    gameTitle: "Alpha",
     canDownload: true,
     running: false,
     downloadStatus: "",
     downloadRunning: false,
     downloadReady: false,
     selectionMode: false,
-    selected: false,
   });
   assert.equal(idle.ariaLabel, "Download update 1.02");
   assert.equal(idle.showStatus, false);
 
   const blankVersion = updateTagPresentation({
     version: "   ",
-    gameTitle: "Alpha",
     canDownload: true,
     running: false,
     downloadStatus: "",
     downloadRunning: false,
     downloadReady: false,
     selectionMode: false,
-    selected: false,
   });
   assert.equal(blankVersion.ariaLabel, "Download update");
 
   const active = updateTagPresentation({
     version: "1.02",
-    gameTitle: "Alpha",
     canDownload: true,
     running: false,
     downloadStatus: "Downloading 42%",
     downloadRunning: true,
     downloadReady: false,
     selectionMode: false,
-    selected: false,
   });
   assert.equal(active.showStatus, true);
   assert.equal(active.downloading, true);
@@ -173,29 +167,13 @@ test("updateTagPresentation reflects idle, active download, ready and selection 
 
   const selecting = updateTagPresentation({
     version: "1.02",
-    gameTitle: "Alpha",
     canDownload: true,
     running: false,
     downloadStatus: "",
     downloadRunning: false,
     downloadReady: false,
     selectionMode: true,
-    selected: false,
   });
-  assert.equal(selecting.ariaLabel, "Update 1.02, select Alpha");
-  assert.equal(selecting.title, "Select Alpha");
-
-  const selected = updateTagPresentation({
-    version: "1.02",
-    gameTitle: "Alpha",
-    canDownload: true,
-    running: false,
-    downloadStatus: "",
-    downloadRunning: false,
-    downloadReady: false,
-    selectionMode: true,
-    selected: true,
-  });
-  assert.equal(selected.ariaLabel, "Update 1.02, deselect Alpha");
-  assert.equal(selected.title, "Deselect Alpha");
+  assert.equal(selecting.ariaLabel, "Update 1.02");
+  assert.equal(selecting.title, "Update 1.02");
 });

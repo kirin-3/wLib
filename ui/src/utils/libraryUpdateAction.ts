@@ -97,14 +97,12 @@ export function resolveLibraryUpdateAction(input: LibraryUpdateActionInput): Lib
 
 export interface UpdateTagPresentationInput {
   version?: string | undefined;
-  gameTitle: string;
   canDownload: boolean;
   running: boolean;
   downloadStatus: string;
   downloadRunning: boolean;
   downloadReady: boolean;
   selectionMode: boolean;
-  selected: boolean;
 }
 
 export interface UpdateTagPresentation {
@@ -125,11 +123,10 @@ export function updateTagPresentation(input: UpdateTagPresentationInput): Update
   const showStatus = statusText.length > 0;
 
   if (input.selectionMode) {
-    const selectVerb = input.selected ? "Deselect" : "Select";
     const updatePart = showStatus ? statusText : withVersion("Update", version);
     return {
-      ariaLabel: `${updatePart}, ${selectVerb.toLowerCase()} ${input.gameTitle}`,
-      title: `${selectVerb} ${input.gameTitle}`,
+      ariaLabel: updatePart,
+      title: updatePart,
       showStatus,
       statusText,
       downloading: input.downloadRunning,

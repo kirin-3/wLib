@@ -44,6 +44,7 @@ import { getSafeNotesLinkUrl, renderedLinkHref } from "../utils/notesLinks";
 import { gamePage, libraryOpenQuery } from "../utils/storeLinks";
 import { isNewerVersion } from "../utils/appVersion";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
+import { downloadReviewIds, takeDownloadReview } from "../utils/downloadReview";
 import { bulkDownloadDecision, type HostPlatform } from "../utils/updateDownloads";
 import {
   autoCheckText,
@@ -237,9 +238,7 @@ const appUpdate = ref<AppUpdateState | null>(null);
 const appUpdateLoading = ref(true);
 const currentVersion = ref("");
 
-const loadGames = async () => {
-  await gamesStore.refresh();
-};
+const loadGames = () => gamesStore.refresh();
 
 const loadAutoCheckSetting = async () => {
   try {
@@ -449,12 +448,33 @@ const persistedUpdates = computed(() => {
   return games.value.filter((game) => !isPendingRemoval(game.id) && hasAvailableUpdate(game));
 });
 
+let review = takeDownloadReview(router.currentRoute.value);
+const cancelReview = () => { review = undefined; };
+const downloadSelectedButton = useTemplateRef<HTMLButtonElement>("downloadSelectedButton");
 const selectedUpdateIds = ref(new Set<number>());
 const bulkBusy = ref(false);
 watch(() => persistedUpdates.value.map((game) => game.id), (ids) => {
   const visible = new Set(ids);
   selectedUpdateIds.value = new Set([...selectedUpdateIds.value].filter((id) => visible.has(id)));
 });
+const applyDownloadReview = async () => {
+  if (!review || disposed) return;
+  const ids = downloadReviewIds(persistedUpdates.value, game => ({
+    canDownload: hasDownloadSite(game),
+    running: updateDownloads.runningGames.value.includes(game.id),
+    downloadJob: updateDownloads.jobFor(game.id),
+  }), review);
+  review = undefined;
+  if (!ids.size) {
+    notify("None of the selected updates are still available to download.", "info");
+    return;
+  }
+  selectedUpdateIds.value = ids;
+  await nextTick();
+  downloadSelectedButton.value?.focus({ preventScroll: true });
+  downloadSelectedButton.value?.scrollIntoView({ block: "center" });
+  announce(`${ids.size} ${ids.size === 1 ? "update" : "updates"} selected from Library.`);
+};
 const toggleAllUpdates = (event: Event) => {
   selectedUpdateIds.value = (event.target as HTMLInputElement).checked ? new Set(persistedUpdates.value.map((game) => game.id)) : new Set();
 };
@@ -869,9 +889,14 @@ onMounted(() => {
     const capabilities = await loadPlatformCapabilities();
     if (disposed) return;
     notificationsAvailable.value = capabilities.platform === "linux";
-    void loadUpdateSettings();
+    const settings = loadUpdateSettings();
     void loadAppUpdate();
-    await loadGames();
+    const loaded = await loadGames();
+    if (review) {
+      await settings;
+      if (!loaded && !disposed) notifyError("Could not refresh the library to review downloads.");
+      else await applyDownloadReview();
+    }
     await loadAutoCheckSetting();
     await loadDownloadOffers();
     let s: UpdateStatusResponse | null;
@@ -1252,7 +1277,7 @@ onUnmounted(() => {
 
         <!-- Select all, then the bulk actions for the selected rows. The actions
              wrap as one group; in a narrow window each row of them fills the width. -->
-        <div class="bulk-bar mb-4" data-testid="updates-bulk-bar">
+        <div class="bulk-bar mb-4" data-testid="updates-bulk-bar" @change="cancelReview">
           <label class="bulk-select">
             <input
               type="checkbox"
@@ -1263,7 +1288,7 @@ onUnmounted(() => {
             <span>Select all <span class="bulk-count">({{ selectedUpdateIds.size }} selected)</span></span>
           </label>
           <div v-if="selectedUpdateIds.size" class="bulk-actions">
-            <button type="button" class="ui-card-btn ui-card-btn--primary" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkDownload">
+            <button ref="downloadSelectedButton" type="button" class="ui-card-btn ui-card-btn--primary" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkDownload">
               <IconDownload class="ui-action-icon" aria-hidden="true" />Download selected
             </button>
             <button type="button" class="ui-card-btn" :aria-disabled="!!bulkDisabledReason || undefined" :aria-describedby="bulkDisabledReason ? 'bulk-disabled-reason' : undefined" @click="bulkUpdate('updated')">Mark updated</button>
@@ -1282,7 +1307,7 @@ onUnmounted(() => {
             :data-update-row="game.id"
             class="update-row flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-3"
           >
-            <label class="flex items-center"><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
+            <label class="flex items-center"><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
             <span v-if="gameCoverSrc(game)" class="cover-thumb w-10 h-10 shrink-0">
               <CoverImage :game="game" img-class="w-10 h-10 rounded-lg object-cover" />
             </span>

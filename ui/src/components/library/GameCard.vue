@@ -88,20 +88,15 @@ const playTitle = computed(() => (props.moveState ? "This game is being moved. W
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
-  gameTitle: props.game.title,
   canDownload: props.canDownloadUpdate,
   running: props.running,
   downloadStatus: props.downloadStatus,
   downloadRunning: props.downloadRunning,
   downloadReady: props.downloadReady,
   selectionMode: props.selectionMode,
-  selected: props.selected,
 }));
 const onUpdateClick = (event: MouseEvent) => {
-  if (props.selectionMode) {
-    emit("activate", props.game, event);
-    return;
-  }
+  event.stopPropagation();
   emit("download-update", props.game);
 };
 </script>
@@ -120,7 +115,7 @@ const onUpdateClick = (event: MouseEvent) => {
     :aria-rowindex="rowIndex"
     :aria-label="game.title"
     :aria-selected="selectionMode ? selected : undefined"
-    aria-describedby="library-item-hint"
+    :aria-describedby="updateAvailable ? `versions-${game.id} library-item-hint` : 'library-item-hint'"
     @mousedown.shift.prevent
     class="game-card group rounded-xl cursor-pointer relative"
     :class="[
@@ -161,6 +156,7 @@ const onUpdateClick = (event: MouseEvent) => {
         );
       "
     >
+      <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>Installed {{ game.version || "Unknown" }}. Update {{ game.latest_version }}.</span>
       <div v-if="moveState" class="card-move" role="status">
         <span class="card-move-label">{{ moveState === "moving" ? `Moving ${movePercent ?? 0}%` : "Waiting" }}</span>
         <span class="card-move-track" aria-hidden="true"><span class="card-move-fill" :style="{ width: `${moveState === 'moving' ? (movePercent ?? 0) : 0}%` }"></span></span>
@@ -198,13 +194,14 @@ const onUpdateClick = (event: MouseEvent) => {
           title="Game is running"
           ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />Running</span
         >
-        <button
+        <component
           v-if="updateAvailable"
-          type="button"
+          :is="selectionMode ? 'span' : 'button'"
+          :type="selectionMode ? undefined : 'button'"
           class="update-marker"
-          :aria-label="updateTag.ariaLabel"
+          :aria-label="selectionMode ? undefined : updateTag.ariaLabel"
           :title="updateTag.title"
-          @click.stop="onUpdateClick"
+          :onClick="selectionMode ? undefined : onUpdateClick"
         ><span class="update-marker-body"><IconLoader2
             v-if="updateTag.showStatus && updateTag.downloading"
             class="update-marker-icon animate-spin"
@@ -218,7 +215,7 @@ const onUpdateClick = (event: MouseEvent) => {
             class="update-marker-icon"
             aria-hidden="true"
           /><span v-if="updateTag.showStatus" class="update-marker-status">{{ updateTag.statusText }}</span
-          ><template v-else><span>Update</span><span class="update-marker-version">{{ game.latest_version }}</span></template></span></button>
+          ><template v-else><span>Update</span><span class="update-marker-version" dir="rtl"><bdi dir="ltr">{{ game.latest_version }}</bdi></span></template></span></component>
         <span
           v-if="game.is_favorite"
           class="card-indicator"
@@ -354,9 +351,7 @@ const onUpdateClick = (event: MouseEvent) => {
       </p>
       <!-- One quiet line of facts; the update marker on the cover leads. -->
       <div class="card-meta mb-3">
-        <span class="card-version font-mono" :title="game.version || undefined">{{
-          game.version || "Unknown"
-        }}</span>
+        <span class="card-version font-mono" dir="rtl" :title="game.version || undefined"><bdi dir="ltr">{{ game.version || "Unknown" }}</bdi></span>
         <span v-if="wishlisted" class="card-fact">Wishlist</span>
         <span v-if="game.thread_completed" class="card-fact card-fact--finished">Finished</span>
         <span v-if="game.thread_onhold === 1" class="card-fact card-fact--onhold">On hold</span>
@@ -621,10 +616,15 @@ const onUpdateClick = (event: MouseEvent) => {
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
   transition: filter var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
-.update-marker:hover .update-marker-body {
+span.update-marker .update-marker-body {
+  color: var(--success-text);
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--success-border);
+}
+button.update-marker:hover .update-marker-body {
   filter: brightness(1.08);
 }
-.update-marker:active .update-marker-body {
+button.update-marker:active .update-marker-body {
   transform: scale(0.97);
 }
 .update-marker:focus-visible {
@@ -688,7 +688,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   text-align: center;
   color: var(--text-muted);
 }
-/* A long version string ends in an ellipsis instead of being cut at the card edge. */
+/* Clip the shared prefix. The inner bdi keeps numbers and punctuation in order. */
 .card-version {
   max-width: 100%;
   overflow: hidden;

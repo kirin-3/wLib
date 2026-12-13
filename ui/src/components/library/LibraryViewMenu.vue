@@ -633,7 +633,12 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
     display: none;
   }
 }
-@container (max-width: 20rem) {
+@container (max-width: 34rem) {
+  .view-menu-trigger {
+    padding-inline: 0.375rem;
+  }
+}
+@container (max-width: 26rem) {
   .library-toolbar-label {
     position: absolute;
     width: 1px;

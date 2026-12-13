@@ -26,6 +26,7 @@ async page => {
   };
   const status = page.getByTestId('update-check-status');
   const notChecked = page.getByTestId('updates-not-checked');
+  const paceHint = /spaces out F95Zone requests by 2 seconds/;
   const upToDate = page.getByText('Your games are up to date.');
   try {
     // Never checked, no updates: one "Not checked yet" state, no green mark.
@@ -33,7 +34,7 @@ async page => {
     await notChecked.waitFor();
     check(await page.getByTestId('updates-last-checked').innerText().then(text => text.includes('Last check: never') && text.includes('Automatic check: ')), 'never: header says never and names the automatic check');
     check(await notChecked.getByRole('heading', {name: 'Not checked yet'}).isVisible(), 'never: heading');
-    check(await notChecked.getByText(/one game every 2 seconds/).isVisible(), 'never: card explains the delay');
+    check(await notChecked.getByText(paceHint).isVisible(), 'never: card explains the delay');
     check(await notChecked.getByRole('button', {name: 'Check all games'}).isEnabled(), 'never: card has the check button');
     check(await page.getByRole('button', {name: 'Check all games'}).count() === 1, 'never: one check button, not a second in the header');
     check(await upToDate.count() === 0, 'never: no up-to-date claim');
@@ -60,7 +61,7 @@ async page => {
     await open([current, outdated], '');
     await page.getByRole('heading', {name: /^Updates available \(1\)/}).waitFor();
     check(await notChecked.count() === 0, 'never + updates: no first-run card');
-    check(await page.getByText(/one game every 2 seconds/).count() === 0, 'never + updates: no hint above the list');
+    check(await page.getByText(paceHint).count() === 0, 'never + updates: no hint above the list');
     check((await status.innerText()).trim() === '', 'never + updates: status block stays empty');
     check(await page.locator('[data-check-action]').getByText('Check all games').isVisible(), 'never + updates: header check button');
 

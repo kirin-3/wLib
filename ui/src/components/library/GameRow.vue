@@ -75,20 +75,15 @@ const effectiveTargets = computed(() => (additionalTargets.value ? getEffectiveL
 const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`);
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
-  gameTitle: props.game.title,
   canDownload: props.canDownloadUpdate,
   running: props.running,
   downloadStatus: props.downloadStatus,
   downloadRunning: props.downloadRunning,
   downloadReady: props.downloadReady,
   selectionMode: props.selectionMode,
-  selected: props.selected,
 }));
 const onUpdateClick = (event: MouseEvent) => {
-  if (props.selectionMode) {
-    emit("activate", props.game, event);
-    return;
-  }
+  event.stopPropagation();
   emit("download-update", props.game);
 };
 </script>
@@ -101,7 +96,7 @@ const onUpdateClick = (event: MouseEvent) => {
       role="row"
       :aria-rowindex="rowIndex"
       :aria-label="game.title"
-      aria-describedby="library-item-hint"
+      :aria-describedby="updateAvailable ? `versions-${game.id} library-item-hint` : 'library-item-hint'"
       @keydown.enter.self.prevent="emit('activate', game, $event)"
       @keydown.space.self.prevent="emit('activate', game, $event)"
       class="game-row"
@@ -154,17 +149,17 @@ const onUpdateClick = (event: MouseEvent) => {
         </div>
       </td>
       <td class="col-version">
-        <div class="flex items-center gap-1">
-          <span class="row-version-text font-mono text-xs" :title="game.version || 'Unknown'">{{
-            game.version || "Unknown"
-          }}</span>
-          <button
+        <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>Installed {{ game.version || "Unknown" }}. Update {{ game.latest_version }}.</span>
+        <div class="row-versions flex items-center gap-1">
+          <span class="row-version-text font-mono text-xs" dir="rtl" :title="game.version || 'Unknown'"><bdi dir="ltr">{{ game.version || "Unknown" }}</bdi></span>
+          <component
             v-if="updateAvailable"
-            type="button"
+            :is="selectionMode ? 'span' : 'button'"
+            :type="selectionMode ? undefined : 'button'"
             class="update-marker"
-            :aria-label="updateTag.ariaLabel"
+            :aria-label="selectionMode ? undefined : updateTag.ariaLabel"
             :title="updateTag.title"
-            @click.stop="onUpdateClick"
+            :onClick="selectionMode ? undefined : onUpdateClick"
           ><span class="update-marker-body"><IconLoader2
               v-if="updateTag.showStatus && updateTag.downloading"
               class="update-marker-icon animate-spin"
@@ -178,16 +173,17 @@ const onUpdateClick = (event: MouseEvent) => {
               class="update-marker-icon"
               aria-hidden="true"
             /><span v-if="updateTag.showStatus" class="update-marker-status">{{ updateTag.statusText }}</span
-            ><template v-else><span>Update</span><span class="update-marker-version">{{ game.latest_version }}</span></template></span></button>
+            ><template v-else><span>Update</span><span class="update-marker-version" dir="rtl"><bdi dir="ltr">{{ game.latest_version }}</bdi></span></template></span></component>
           <span v-if="unplayed" class="unplayed-label">Unplayed</span>
         </div>
-        <div v-if="moveState" class="row-move mt-1" role="status">
+      </td>
+      <td class="col-status library-table-clip" :title="playStatus.label">
+        <div v-if="moveState" class="row-move" role="status">
           <span class="row-move-label">{{ moveState === "moving" ? `Moving ${movePercent ?? 0}%` : "Waiting" }}</span>
           <span v-if="moveState === 'moving'" class="row-move-track" aria-hidden="true"><span class="row-move-fill" :style="{ width: `${movePercent ?? 0}%` }"></span></span>
         </div>
-      </td>
-      <td class="library-table-clip" :title="playStatus.label">
         <span
+          v-else
           class="ui-status-inline whitespace-nowrap"
           :class="playStatus.toneClass"
           ><component
@@ -223,8 +219,8 @@ const onUpdateClick = (event: MouseEvent) => {
         <template v-if="lastPlayedText">{{ lastPlayedText }}</template>
         <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">Not played yet</span></span>
       </td>
-      <td>
-        <div class="flex items-center gap-1">
+      <td class="col-actions">
+        <div class="flex items-center justify-end gap-1">
           <button
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState"
@@ -326,9 +322,8 @@ const onUpdateClick = (event: MouseEvent) => {
   color: var(--danger-text);
 }
 td {
-  width: 1%;
-  padding: 0.4rem 0.5rem;
-  border-bottom: 1px solid var(--border);
+  min-width: 0;
+  padding: 0 0.5rem;
   white-space: nowrap;
 }
 td:first-child {
@@ -337,8 +332,10 @@ td:first-child {
 td:last-child {
   padding-right: 0.75rem;
 }
-.game-row:last-child td {
-  border-bottom: 0;
+.game-row {
+  border-bottom: 1px solid var(--border);
+  min-height: 3.25rem;
+  cursor: pointer;
 }
 .row-tabular {
   font-variant-numeric: tabular-nums;
@@ -354,42 +351,36 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 .library-table-title {
-  width: 100%;
-  max-width: 0;
-  overflow: hidden;
   color: var(--text-primary);
 }
 .row-version-text {
   display: inline-block;
-  max-width: 9rem;
+  max-width: min(100%, 9rem);
   overflow: hidden;
   text-overflow: ellipsis;
   vertical-align: bottom;
 }
-/* Same thresholds as the header cells in LibraryView (the container is .library-table-wrap). */
-@container (max-width: 58.75rem) {
-  .col-engine {
-    display: none;
-  }
+
+.col-state > div {
+  flex-wrap: wrap;
 }
-@container (max-width: 55rem) {
-  .col-last-played {
-    display: none;
+@container (max-width: 46rem) {
+  .game-row {
+    min-height: 4.25rem;
+    grid-template-rows: 2.25rem 1.5rem;
+    align-content: center;
   }
+  .col-status { grid-area: 2 / 1; padding-left: 0.75rem; }
+  .col-actions { grid-area: 1 / -2 / 3; }
+  .col-version { grid-area: 1 / 2 / 3; }
 }
-@container (max-width: 50rem) {
-  .col-state {
-    display: none;
+@container (max-width: 34rem) {
+  .game-row {
+    min-height: 5.375rem;
+    grid-template-rows: 2.25rem 1.25rem 1.375rem;
   }
-}
-@container (max-width: 36rem) {
-  .col-playtime {
-    display: none;
-  }
-}
-.game-row {
-  height: 48px;
-  cursor: pointer;
+  .col-version { grid-area: 3 / 1 / 4 / -1; padding-left: 0.75rem; }
+  .col-actions { grid-area: 1 / 2 / 3; }
 }
 .game-row:hover {
   background: var(--bg-raised);
@@ -489,7 +480,8 @@ button:focus-visible {
   position: relative;
   display: inline-flex;
   align-items: center;
-  min-width: 2.25rem;
+  flex-shrink: 0;
+  max-width: 100%;
   min-height: 2.25rem;
   padding: 0.45rem 0;
   margin: -0.45rem 0;
@@ -508,6 +500,8 @@ button:focus-visible {
   }
 }
 .update-marker-body {
+  min-width: 0;
+  max-width: 100%;
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
@@ -521,10 +515,15 @@ button:focus-visible {
   white-space: nowrap;
   transition: filter var(--motion-fast) ease, transform var(--motion-fast) ease;
 }
-.update-marker:hover .update-marker-body {
+span.update-marker .update-marker-body {
+  color: var(--success-text);
+  background: var(--bg-surface);
+  box-shadow: inset 0 0 0 1px var(--success-border);
+}
+button.update-marker:hover .update-marker-body {
   filter: brightness(1.08);
 }
-.update-marker:active .update-marker-body {
+button.update-marker:active .update-marker-body {
   transform: scale(0.97);
 }
 .update-marker:focus-visible {
@@ -550,14 +549,15 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   flex-shrink: 0;
 }
 .update-marker-version {
-  max-width: 7rem;
+  min-width: 0;
+  max-width: 4rem;
   overflow: hidden;
   text-overflow: ellipsis;
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-weight: 600;
 }
 .update-marker-status {
-  max-width: 11rem;
+  max-width: 6rem;
   overflow: hidden;
   text-overflow: ellipsis;
   font-variant-numeric: tabular-nums;
@@ -571,6 +571,27 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   font-size: 0.75rem;
   font-weight: 600;
   white-space: nowrap;
+}
+/* Give each version room for the part number, even beside Unplayed. */
+@container (34rem < width <= 46rem) {
+  .row-versions {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) max-content;
+    justify-items: start;
+  }
+  .update-marker {
+    grid-area: 2 / 1 / 3 / -1;
+    justify-self: start;
+    margin-top: 0;
+    padding-block: 0;
+  }
+  .update-marker-version { max-width: 7rem; }
+}
+@container (min-width: 46rem) {
+  .row-versions:not(:has(.unplayed-label)) .update-marker-version { max-width: 6rem; }
+}
+@container (max-width: 34rem) {
+  .update-marker-version { max-width: clamp(3rem, 100cqi - 15rem, 6rem); }
 }
 .row-move { display: flex; align-items: center; gap: 0.5rem; }
 .row-move-label { font-size: 0.75rem; font-weight: 600; color: var(--brand); white-space: nowrap; font-variant-numeric: tabular-nums; }

@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { useSitesOff } from "../composables/useSitesOff";
-import { computed, nextTick, ref, useId, useTemplateRef } from "vue";
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { useWindowCssWidth } from "../utils/windowWidth";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from "@tabler/icons-vue";
 import type { GameRecord } from "../services/api";
@@ -14,7 +15,7 @@ import { normalizePlayStatus } from "../utils/playStatus";
 import { seriesKey, seriesNameError } from "../utils/series";
 import BulkMenuItem from "./BulkMenuItem.vue";
 
-type MenuId = "status" | "collections" | "updates" | "runtime" | "metadata" | "maintenance";
+type MenuId = "actions" | "status" | "collections" | "updates" | "runtime" | "metadata" | "maintenance";
 type SubView = "" | "launch-mode" | "add-tag" | "remove-tag" | "engine" | "series" | "collection";
 
 const props = defineProps<{
@@ -33,6 +34,7 @@ const props = defineProps<{
   eligibleChecks: number;
   eligibleF95Refreshes: number;
   eligibleUpdates: number;
+  eligibleDownloads: number;
 }>();
 
 const emit = defineEmits<{
@@ -43,6 +45,7 @@ const emit = defineEmits<{
 }>();
 
 const root = useTemplateRef<HTMLElement>("root");
+const markHintId = useId();
 const removeHintId = useId();
 const openMenu = ref<MenuId | null>(null);
 const panelStyle = ref<Record<string, string>>({});
@@ -63,6 +66,15 @@ const menus = computed<{ id: MenuId; label: string }[]>(() => [
   { id: "maintenance", label: "Maintenance" },
 ]);
 
+// Use the scaled viewport so TV mode and large interface scales get the same
+// space for the game list as a small window.
+const viewportHeight = ref(window.innerHeight);
+const windowWidth = useWindowCssWidth();
+const compact = computed(() => toCssPx(viewportHeight.value) < 700 || windowWidth.value < 1100);
+const menuButtons = computed(() => compact.value ? [{ id: "actions" as const, label: "Actions" }] : menus.value);
+const triggerId = (id: MenuId) => compact.value ? "actions" : id;
+const menuTitle = computed(() => menus.value.find(menu => menu.id === openMenu.value)?.label ?? "Bulk");
+
 const installedCount = computed(() => props.games.filter((game) => !isWishlisted(game)).length);
 const hiddenCountValue = computed(() => props.hiddenCount ?? 0);
 const selectionSummaryText = computed(() => formatSelectionSummary(props.games.length, hiddenCountValue.value));
@@ -79,7 +91,7 @@ const closeMenu = (restoreFocus = true): boolean => {
   if (!id) return false;
   openMenu.value = null;
   subView.value = "";
-  if (restoreFocus) triggers.get(id)?.focus();
+  if (restoreFocus) triggers.get(triggerId(id))?.focus();
   return true;
 };
 
@@ -94,7 +106,7 @@ const focusFirstItem = async () => {
 // pixels (the interface scale zooms the root).
 const EDGE = 8;
 const placePanel = async (id: MenuId) => {
-  const rect = triggers.get(id)?.getBoundingClientRect();
+  const rect = triggers.get(triggerId(id))?.getBoundingClientRect();
   if (!rect) return;
   panelStyle.value = { left: `${toCssPx(rect.left)}px`, bottom: `${toCssPx(window.innerHeight - rect.top + 6)}px`, visibility: "hidden" };
   await nextTick();
@@ -123,13 +135,24 @@ const enterSubView = (view: SubView) => {
   void focusFirstItem();
 };
 
+const backToActions = () => {
+  const previous = openMenu.value;
+  openMenu.value = "actions";
+  void nextTick(() => root.value?.querySelector<HTMLElement>(`[data-bulk-group="${previous}"]`)?.focus());
+};
+
 const run = (action: string, value?: string) => {
   closeMenu(false);
   emit("action", action, value);
 };
 
 const onMenuKeydown = (event: KeyboardEvent) => {
-  if (event.key === "Escape") { event.stopPropagation(); closeMenu(); return; }
+  if (event.key === "Escape" && openMenu.value) {
+    event.stopPropagation();
+    closeMenu();
+    return;
+  }
+  if (event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement) return;
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   // Unavailable items stay in the arrow-key order, so their reason is read too.
   const items = [...(root.value?.querySelectorAll<HTMLElement>("[role='menu'] [role='menuitem']") ?? [])];
@@ -143,11 +166,15 @@ const onMenuKeydown = (event: KeyboardEvent) => {
 const onOutside = (event: MouseEvent) => {
   if (openMenu.value && !root.value?.contains(event.target as Node)) closeMenu(false);
 };
-const onResize = () => { closeMenu(false); };
+const onResize = () => {
+  viewportHeight.value = window.innerHeight;
+  closeMenu(false);
+};
+watch(compact, () => closeMenu(false));
 useEventListener(document, "mousedown", onOutside);
 useEventListener(window, "resize", onResize);
 
-defineExpose({ closeMenu, focusFirst: () => root.value?.querySelector<HTMLElement>("button, select")?.focus() });
+defineExpose({ closeMenu, focusFirst: () => root.value?.querySelector<HTMLElement>(compact.value ? "[data-bulk-menu]" : "button:not(:disabled)")?.focus() });
 
 // Each unavailable item shows its reason under its label (see BulkMenuItem).
 const BUSY_REASON = "Wait for the running bulk action to finish";
@@ -221,34 +248,50 @@ const sitesOff = useSitesOff();
 </script>
 
 <template>
-  <div ref="root" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" aria-label="Bulk actions" @keydown="onMenuKeydown">
+  <div ref="root" :class="{ 'bulk-bar--compact': compact }" class="bulk-bar flex flex-wrap items-center gap-2 p-3 rounded-xl" role="region" aria-label="Bulk actions" @keydown="onMenuKeydown">
     <strong class="bulk-count text-sm" :aria-label="selectionSummaryText">
       <span>{{ games.length }} selected</span>
       <span v-if="hiddenCountValue > 0" class="bulk-hidden-note"> ({{ hiddenCountValue }} hidden by filters)</span>
     </strong>
     <button
       class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface"
+      v-if="!compact"
       :disabled="!canSelectAll"
       :title="canSelectAll ? undefined : 'No visible games to select'"
       @click="emit('select-all')"
     >Select all</button>
     <button class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface" @click="emit('done')">Done</button>
 
-    <span class="bulk-divider" aria-hidden="true"></span>
+    <span v-if="!compact" class="bulk-divider" aria-hidden="true"></span>
 
-    <div v-for="menu in menus" :key="menu.id" class="bulk-menu">
+    <div v-for="menu in menuButtons" :key="menu.id" class="bulk-menu">
       <button
         :ref="(el) => setTrigger(menu.id, el)"
         class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface"
         aria-haspopup="menu"
-        :aria-expanded="openMenu === menu.id"
+        :aria-expanded="openMenu !== null && triggerId(openMenu) === menu.id"
         :data-bulk-menu="menu.id"
         @click="toggleMenu(menu.id)"
       ><span>{{ menu.label }}</span><IconChevronDown class="ui-action-icon" aria-hidden="true" /></button>
 
-      <div v-if="openMenu === menu.id" class="bulk-menu-panel" :style="panelStyle" role="menu" :aria-label="`${menu.label} actions`">
+      <div v-if="openMenu !== null && triggerId(openMenu) === menu.id" class="bulk-menu-panel" :style="panelStyle" role="menu" :aria-label="`${menuTitle} actions`">
+        <template v-if="openMenu === 'actions'">
+          <BulkMenuItem :reason="canSelectAll ? '' : 'No visible games to select'" @select="closeMenu(); emit('select-all')">Select all</BulkMenuItem>
+          <hr />
+          <BulkMenuItem v-for="group in menus" :key="group.id" :data-bulk-group="group.id" @select="toggleMenu(group.id)">
+            {{ group.label }}<IconChevronRight class="ui-action-icon" aria-hidden="true" />
+          </BulkMenuItem>
+          <hr />
+          <BulkMenuItem danger :reason="unavailable()" :aria-describedby="busy ? undefined : removeHintId" @select="run('remove')">
+            <span>Remove from library<span :id="removeHintId" class="bulk-remove-note block" aria-hidden="true">Files stay on disk</span></span>
+          </BulkMenuItem>
+        </template>
+        <button v-else-if="compact && !subView" role="menuitem" class="bulk-back" @click="backToActions">
+          <IconChevronLeft class="ui-action-icon" aria-hidden="true" />All actions
+        </button>
+
         <!-- Status -->
-        <template v-if="menu.id === 'status'">
+        <template v-if="openMenu === 'status'">
           <BulkMenuItem v-for="item in statuses" :key="item.value" :reason="unavailable(statusSetNothing(item.value) && 'Every selected game already has this status')" @select="run('status', item.value)">Set status: {{ item.label }}</BulkMenuItem>
           <hr />
           <BulkMenuItem :reason="unavailable(allFavorite && 'All selected games are already favorites')" @select="run('favorite')">Favorite</BulkMenuItem>
@@ -256,7 +299,7 @@ const sitesOff = useSitesOff();
         </template>
 
         <!-- Collections -->
-        <template v-else-if="menu.id === 'collections'">
+        <template v-else-if="openMenu === 'collections'">
           <label class="bulk-field">Collection
             <select v-model="collectionChoice" aria-label="Collection">
               <option value="">Choose collection</option>
@@ -268,14 +311,17 @@ const sitesOff = useSitesOff();
         </template>
 
         <!-- Updates -->
-        <template v-else-if="menu.id === 'updates'">
+        <template v-else-if="openMenu === 'updates'">
+          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update', !eligibleDownloads && 'No selected update is available to download right now')" @select="run('review-downloads')">Review downloads in Updates</BulkMenuItem>
           <BulkMenuItem :reason="unavailable(checkReason)" @select="run('check')">Check for updates</BulkMenuItem>
-          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" @select="run('updated')">Mark as updated</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" :aria-describedby="!busy && eligibleUpdates ? markHintId : undefined" @select="run('updated')">
+            <span>Mark as updated<span :id="markHintId" class="bulk-note block" aria-hidden="true">Only changes the recorded version</span></span>
+          </BulkMenuItem>
           <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" @select="run('skip')">Skip version</BulkMenuItem>
         </template>
 
         <!-- Runtime (Linux only) -->
-        <template v-else-if="menu.id === 'runtime'">
+        <template v-else-if="openMenu === 'runtime'">
           <template v-if="subView === 'launch-mode'">
             <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
             <BulkMenuItem v-for="mode in launchModes" :key="mode.value" :reason="unavailable(launchModeDisabled(mode.value) && 'Selected games are already in this mode or running')" @select="run('launch-mode', mode.value)">{{ mode.label }}</BulkMenuItem>
@@ -289,7 +335,7 @@ const sitesOff = useSitesOff();
         </template>
 
         <!-- Metadata -->
-        <template v-else-if="menu.id === 'metadata'">
+        <template v-else-if="openMenu === 'metadata'">
           <template v-if="subView === 'add-tag'">
             <button role="menuitem" class="bulk-back" @click="subView = ''"><IconChevronLeft class="ui-action-icon" aria-hidden="true" />Back</button>
             <label class="bulk-field">Tag
@@ -334,7 +380,7 @@ const sitesOff = useSitesOff();
         </template>
 
         <!-- Maintenance -->
-        <template v-else-if="menu.id === 'maintenance'">
+        <template v-else-if="openMenu === 'maintenance'">
           <BulkMenuItem :reason="unavailable(savesDisabledReason)" :title="savesDisabledReason || busy ? undefined : 'Back up the saves of each selected game that has a saves folder'" @select="run('backup-saves')">Back up saves</BulkMenuItem>
           <BulkMenuItem v-if="!sitesOff.includes('f95')" :reason="unavailable(infoReason)" :title="infoReason || busy ? undefined : 'Reads each selected game’s F95 thread, one paced request per game, and refreshes its cover, rating and F95 tags. Your own tag changes stay.'" @select="run('refresh-info')">Refresh F95 info</BulkMenuItem>
           <BulkMenuItem :reason="unavailable(!installedCount && 'No selected game is installed')" :title="!installedCount || busy ? undefined : 'Move the folder of each selected installed game'" @select="closeMenu(false); emit('action', 'move')">Move…</BulkMenuItem>
@@ -344,7 +390,7 @@ const sitesOff = useSitesOff();
       </div>
     </div>
 
-    <div class="bulk-remove-group">
+    <div v-if="!compact" class="bulk-remove-group">
       <button
         class="ui-action-btn bulk-btn px-2.5 py-1.5 rounded-lg text-xs font-semibold ui-hover-surface bulk-danger"
         :disabled="busy"
@@ -358,6 +404,9 @@ const sitesOff = useSitesOff();
 
 <style scoped>
 .bulk-bar { position: sticky; bottom: 0; z-index: 40; background: var(--bg-surface); border: 1px solid var(--border-hover); box-shadow: var(--shadow-modal); }
+.bulk-bar--compact { padding: 0.5rem; }
+.bulk-bar--compact .bulk-count { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 0.375rem; }
+.bulk-bar--compact .bulk-hidden-note { font-size: 0.75rem; }
 .bulk-count { margin-right: 0.25rem; color: var(--text-primary); font-variant-numeric: tabular-nums; }
 .bulk-divider { width: 1px; height: 1.375rem; margin-inline: 0.125rem; background: var(--border); flex-shrink: 0; }
 .bulk-hidden-note { font-weight: 500; color: var(--text-secondary); }
@@ -368,7 +417,7 @@ const sitesOff = useSitesOff();
 .bulk-danger { background: transparent; color: var(--danger-text); border-color: var(--danger-border); }
 .bulk-danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger-text); }
 .bulk-remove-group { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin-left: auto; }
-.bulk-remove-note { color: var(--text-muted); font-size: 0.75rem; line-height: 1.3; }
+.bulk-remove-note, .bulk-note { color: var(--text-muted); font-size: 0.75rem; line-height: 1.3; }
 .bulk-menu { position: relative; }
 .bulk-menu-panel {
   position: fixed; z-index: 100;
@@ -378,7 +427,7 @@ const sitesOff = useSitesOff();
   border: 1px solid var(--border-hover); border-radius: 0.625rem; box-shadow: var(--shadow-modal);
 }
 .bulk-menu-panel [role="menuitem"] {
-  display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+  flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
   width: 100%; min-height: 2.25rem; padding: 0.45rem 0.5rem; border-radius: 0.3rem; text-align: left; font-size: 0.8rem;
   background: transparent; color: inherit;
 }
