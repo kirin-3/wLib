@@ -4,6 +4,7 @@ import codecs
 import io
 import os
 import pickle
+import sys
 import zlib
 from collections import namedtuple
 from pathlib import Path
@@ -531,3 +532,86 @@ def test_no_archives_is_an_error(tmp_path):
     build_rpa(game / "game" / "0x52_URM.rpa", {"a": b"1"})
     with pytest.raises(GameToolError):
         _ = extract_archives(str(game), "in_place", "", no_progress, never)
+
+
+def test_folder_export_maps_drive_unsafe_names_and_numbers_collisions(
+    tmp_path, monkeypatch
+):
+    probed: list[str] = []
+
+    def fake_probe(folder: str) -> bool:
+        probed.append(folder)
+        return True
+
+    monkeypatch.setattr(renpy_tools, "drive_limits_names", fake_probe)
+    game = make_game(tmp_path)
+    build_rpa(
+        game / "game" / "images.rpa",
+        {
+            "bg/room?.png": b"room-bytes",
+            "bg/day: 1.png": b"0123456789",
+            "bg/a?.png": b"first-a",
+            "bg/a*.png": b"second-a",
+        },
+    )
+    out = tmp_path / "rip"
+    out.mkdir()
+
+    result = extract_archives(str(game), "folder", str(out), no_progress, never)
+
+    assert probed == [os.path.realpath(out)]
+    assert result["files"] == 4
+    assert result["skipped"] == 0
+    assert tree(out) == {
+        "images/bg/room_.png": b"room-bytes",
+        "images/bg/day_ 1.png": b"0123456789",
+        "images/bg/a_.png": b"first-a",
+        "images/bg/a_ (2).png": b"second-a",
+    }
+    assert not (out / "images" / "bg" / "day").exists()
+
+
+def test_in_place_skips_drive_unsafe_names_as_invalid(tmp_path, monkeypatch):
+    probed: list[str] = []
+
+    def fake_probe(folder: str) -> bool:
+        probed.append(folder)
+        return True
+
+    monkeypatch.setattr(renpy_tools, "drive_limits_names", fake_probe)
+    game = make_game(tmp_path)
+    build_rpa(
+        game / "game" / "images.rpa",
+        {
+            "bg/room?.png": b"bad",
+            "bg/hall.png": b"good",
+        },
+    )
+
+    result = extract_archives(str(game), "in_place", "", no_progress, never)
+
+    assert probed == [str(game)]
+    assert result["files"] == 1
+    assert result["skipped"] == 1
+    assert result["skipped_invalid"] == 1
+    assert result["skipped_unsafe"] == 0
+    assert (game / "game" / "bg" / "hall.png").read_bytes() == b"good"
+    assert not (game / "game" / "bg" / "room_.png").exists()
+    assert not (game / "game" / "bg" / "room?.png").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows forbids ? in filenames")
+def test_drive_limit_off_writes_original_rpa_names(tmp_path, monkeypatch):
+    monkeypatch.setattr(renpy_tools, "drive_limits_names", lambda _folder: False)
+    game = make_game(tmp_path)
+    build_rpa(game / "game" / "images.rpa", {"bg/room?.png": b"kept"})
+    out = tmp_path / "rip"
+    out.mkdir()
+
+    result = extract_archives(str(game), "folder", str(out), no_progress, never)
+    assert result["files"] == 1
+    assert (out / "images" / "bg" / "room?.png").read_bytes() == b"kept"
+
+    in_place = extract_archives(str(game), "in_place", "", no_progress, never)
+    assert in_place["files"] == 1
+    assert (game / "game" / "bg" / "room?.png").read_bytes() == b"kept"

@@ -20,8 +20,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import BinaryIO, cast, override
 
+from core.drive_names import NameMapper, drive_limits_names, windows_safe_part
 from core.game_tools import (
     CHUNK_SIZE,
+    INVALID_DRIVE_NAME,
     CancelFn,
     GameToolError,
     ProgressFn,
@@ -412,6 +414,8 @@ def extract_archives(
         raise GameToolError("There are no archives to extract")
     game_root = _game_dir(game_folder)
     game_real = os.path.realpath(game_folder)
+    limit_names = drive_limits_names(output_real if mode == "folder" else game_folder)
+    reject_drive_unsafe = mode == "in_place" and limit_names
 
     unsupported: list[str] = []
     skipped_scripts = skipped_existing = skipped_unsafe = skipped_invalid = 0
@@ -440,17 +444,30 @@ def extract_archives(
         skipped_invalid += index.skipped_invalid
         if mode == "folder":
             stem = os.path.basename(name)[: -len(".rpa")] or "archive"
+            if limit_names:
+                stem = windows_safe_part(stem)
             root = export_root(output_real, game_real, stem, used_targets)
+            mapper: NameMapper | None = NameMapper() if limit_names else None
         else:
             # Ren'Py resolves archive entries against `game/`, wherever under
             # it the archive sits (`game/patch/x.rpa` holds `images/a.png`
             # for `game/images/a.png`).
             root = game_root
+            mapper = None
         root_real = os.path.realpath(root)
         for entry in index.entries:
-            destination = resolve_destination(root, root_real, entry.name)
+            destination = resolve_destination(
+                root,
+                root_real,
+                entry.name,
+                mapper=mapper,
+                reject_drive_unsafe=reject_drive_unsafe,
+            )
             if destination is None:
                 skipped_unsafe += 1
+                continue
+            if destination == INVALID_DRIVE_NAME:
+                skipped_invalid += 1
                 continue
             if mode == "in_place":
                 if entry.name.lower().endswith(SCRIPT_EXTENSIONS):

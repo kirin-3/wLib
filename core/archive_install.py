@@ -40,6 +40,13 @@ from core.archive_volumes import ZIP_SPAN_RE as _ZIP_SPAN_RE
 from core.archive_volumes import VolumeSet as VolumeSet
 from core.archive_volumes import volume_set as volume_set
 from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN
+from core.drive_names import (
+    WINDOWS_RESERVED_NAMES as _WINDOWS_RESERVED_NAMES,
+    NameMapper,
+    drive_limits_names,
+    path_needs_drive_mapping,
+    windows_safe_link_target,
+)
 from core.game_mods import (
     ModError,
     UpdateCarry,
@@ -68,15 +75,6 @@ from core.versions import compare_versions, has_update
 
 if TYPE_CHECKING:
     from core.downloads.queue import QueueJob
-
-_WINDOWS_RESERVED_NAMES = {
-    "CON",
-    "PRN",
-    "AUX",
-    "NUL",
-    *(f"COM{i}" for i in range(1, 10)),
-    *(f"LPT{i}" for i in range(1, 10)),
-}
 
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 _JUNK_NAMES = (".ds_store", "thumbs.db", "desktop.ini", "__macosx")
@@ -567,7 +565,7 @@ def _is_absolute_entry(entry: str) -> bool:
     return False
 
 
-def check_archive_entry_safe(entry: str) -> None:
+def check_archive_entry_safe(entry: str, *, allow_reserved: bool = False) -> None:
     """Raise ArchiveSafetyError for absolute paths, `..` components, or device names."""
     if not entry or entry.strip() == "":
         raise ArchiveSafetyError(f"Archive entry has an empty name: {entry!r}")
@@ -586,14 +584,15 @@ def check_archive_entry_safe(entry: str) -> None:
     # just like "..". Reject components made only of dots and spaces.
     if any(not p.strip(". ") for p in parts):
         raise ArchiveSafetyError(f"Archive entry is unsafe: {entry!r}")
-    for part in parts:
-        # A colon starts a device stream on Windows (CON:foo, COM1:data), so
-        # the reserved-name check must look at the part before it as well.
-        base = part.split(".")[0].split(":")[0].rstrip(" ").upper()
-        if base in _WINDOWS_RESERVED_NAMES:
-            raise ArchiveSafetyError(
-                f"Archive entry uses reserved device name: {entry!r}"
-            )
+    if not allow_reserved:
+        for part in parts:
+            # A colon starts a device stream on Windows (CON:foo, COM1:data), so
+            # the reserved-name check must look at the part before it as well.
+            base = part.split(".")[0].split(":")[0].rstrip(" ").upper()
+            if base in _WINDOWS_RESERVED_NAMES:
+                raise ArchiveSafetyError(
+                    f"Archive entry uses reserved device name: {entry!r}"
+                )
 
 
 def _target_inside_staging(staging: str, entry: str) -> str:
@@ -1210,6 +1209,22 @@ def _zip_entry_name(info: zipfile.ZipInfo, encoding: str = "utf-8") -> str:
     return name.replace("\\", "/")
 
 
+def _log_renamed_entries(archive_path: str, changes: Sequence[tuple[str, str]]) -> None:
+    """Log one summary line when drive limits caused archive entries to be renamed."""
+    if not changes:
+        return
+    examples = ", ".join(f"{old} -> {new}" for old, new in changes[:5])
+    more = "…" if len(changes) > 5 else ""
+    _log.info(
+        "Renamed %d archive %s for drive limits in %s: %s%s",
+        len(changes),
+        "entry" if len(changes) == 1 else "entries",
+        os.path.basename(archive_path),
+        examples,
+        more,
+    )
+
+
 def extract_zip(
     archive_path: str,
     staging_dir: str,
@@ -1218,6 +1233,7 @@ def extract_zip(
     exec_bits: bool = False,
     cancel: threading.Event | None = None,
     password: str = "",
+    limit_names: bool = False,
 ) -> int:
     """Extract a zip into staging with per-entry validation.
 
@@ -1235,6 +1251,7 @@ def extract_zip(
     count = 0
     encrypted = False
     pwd_bytes = password.encode("utf-8") if password else None
+    logged_changes: list[tuple[str, str]] = []
     try:
         with zipfile.ZipFile(archive_path, "r") as zf:
             infos = zf.infolist()
@@ -1249,31 +1266,48 @@ def extract_zip(
                 name = _zip_entry_name(info, name_encoding)
                 if name == "" or (name.endswith("/") and name.strip("/") == ""):
                     raise ArchiveSafetyError(f"Archive entry is unsafe: {name!r}")
-                check_archive_entry_safe(name)
+                check_archive_entry_safe(name, allow_reserved=limit_names)
                 _ = _target_inside_staging(staging_dir, name)
                 names.append(name)
             check_archive_entries_no_collisions(names)
+            junk = junk_paths(names)
+            mapper = NameMapper() if limit_names else None
+            mapped_names: list[str] = []
+            for name in names:
+                if mapper is not None:
+                    mapped = mapper.map(name, is_dir=name.endswith("/"))
+                    check_archive_entry_safe(mapped)
+                    orig_norm = "/".join(
+                        p
+                        for p in name.replace("\\", "/").split("/")
+                        if p not in ("", ".")
+                    )
+                    if mapped != orig_norm and name not in junk:
+                        logged_changes.append((orig_norm, mapped))
+                    mapped_names.append(mapped)
+                else:
+                    mapped_names.append(name)
             # Folders first (sorted, so parents precede children), then files.
             folders: set[str] = set()
-            files: list[tuple[zipfile.ZipInfo, str]] = []
-            for info, name in zip(infos, names, strict=True):
-                target = _target_inside_staging(staging_dir, name)
-                if name.endswith("/"):
+            all_files: list[tuple[zipfile.ZipInfo, str, str]] = []
+            for info, orig_name, mapped in zip(infos, names, mapped_names, strict=True):
+                target = _target_inside_staging(staging_dir, mapped)
+                if orig_name.endswith("/"):
                     folders.add(target)
                     continue
                 folders.add(os.path.dirname(target) or staging_dir)
-                files.append((info, target))
+                all_files.append((info, orig_name, target))
             folder_keys = {os.path.normcase(folder).casefold() for folder in folders}
-            for _info, target in files:
+            for _info, _orig_name, target in all_files:
                 if os.path.normcase(target).casefold() in folder_keys:
                     name = os.path.relpath(target, staging_dir)
                     raise ArchiveSafetyError(
                         f"Archive has a file and a folder with the same name: {name!r}"
                     )
-            junk = junk_paths(names)
-            junk_targets = {_target_inside_staging(staging_dir, name) for name in junk}
-            files = [
-                (info, target) for info, target in files if target not in junk_targets
+            files: list[tuple[zipfile.ZipInfo, str]] = [
+                (info, target)
+                for info, orig_name, target in all_files
+                if orig_name not in junk
             ]
             count = sum(name.endswith("/") and name not in junk for name in names)
             for folder in sorted(folders):
@@ -1362,6 +1396,7 @@ def extract_zip(
             f"Archive is corrupt or incomplete: {detail}"
         ) from exc
     check_symlinks_inside_staging(staging_dir)
+    _log_renamed_entries(archive_path, logged_changes)
     return count
 
 
@@ -1492,6 +1527,7 @@ def extract_tar(
     *,
     progress: Callable[[int, int], None] | None = None,
     cancel: threading.Event | None = None,
+    limit_names: bool = False,
 ) -> int:
     """Extract a tar archive (plain, gzip, bzip2 or xz) into staging.
 
@@ -1518,13 +1554,16 @@ def extract_tar(
         parent = os.path.realpath(os.path.dirname(target))
         landed = os.path.join(parent, os.path.basename(target))
         rel = os.path.relpath(landed, real_staging).replace(os.sep, "/")
-        return _windows_name_key(rel) if windows else rel
+        return _windows_name_key(rel) if (windows or limit_names) else rel
 
     # Key -> True for a folder, False for anything else.
     seen: dict[str, bool] = {}
+    seen_raw: dict[str, bool] = {}
     files: set[str] = set()
     # Symlinks Windows refused, made as copies once every member is out.
     copies: list[tuple[str, str]] = []
+    mapper = NameMapper() if limit_names else None
+    logged_changes: list[tuple[str, str]] = []
     count = 0
     try:
         size = os.path.getsize(archive_path)
@@ -1549,39 +1588,77 @@ def extract_tar(
                         if p not in ("", ".")
                     ]:
                         continue
-                    check_archive_entry_safe(name)
+                    check_archive_entry_safe(name, allow_reserved=limit_names)
                     _ = _target_inside_staging(staging_dir, name)
                     path = posixpath.normpath(name.replace("\\", "/"))
-                    key = _resolved_key(path)
                     is_dir = member.isdir()
-                    earlier = seen.get(key)
-                    if earlier is not None and not (earlier and is_dir):
-                        raise ArchiveSafetyError(
-                            f"Archive has duplicate or colliding entry: {name!r}"
-                        )
-                    seen[key] = is_dir
+                    if mapper is not None:
+                        raw_key = path.casefold()
+                        earlier_raw = seen_raw.get(raw_key)
+                        if earlier_raw is not None and not (earlier_raw and is_dir):
+                            raise ArchiveSafetyError(
+                                f"Archive has duplicate or colliding entry: {name!r}"
+                            )
+                        seen_raw[raw_key] = is_dir
                     if not (
                         is_dir or member.isreg() or member.issym() or member.islnk()
                     ):
                         raise ArchiveSafetyError(
                             f"Archive entry is a device or special file: {name!r}"
                         )
+                    mapped_linkname = member.linkname
                     if member.islnk():
                         link = member.linkname
-                        check_archive_entry_safe(link)
+                        check_archive_entry_safe(link, allow_reserved=limit_names)
                         link_path = posixpath.normpath(link.replace("\\", "/"))
-                        link_key = _resolved_key(link_path)
+                        if mapper is not None:
+                            earlier_mapped = mapper.lookup(link_path)
+                            resolved_link = (
+                                earlier_mapped
+                                if earlier_mapped is not None
+                                else windows_safe_link_target(link_path)
+                            )
+                            link_key = _resolved_key(resolved_link)
+                            mapped_linkname = resolved_link
+                        else:
+                            link_key = _resolved_key(link_path)
                         if link_key not in files:
                             raise ArchiveSafetyError(
                                 f"Archive hard link does not point to an earlier file in the archive: {name!r}"
                             )
+                    if mapper is not None:
+                        mapped_path = mapper.map(path, is_dir=is_dir)
+                        check_archive_entry_safe(mapped_path)
+                        _ = _target_inside_staging(staging_dir, mapped_path)
+                        key = _resolved_key(mapped_path)
+                    else:
+                        mapped_path = path
+                        key = _resolved_key(path)
+                    earlier = seen.get(key)
+                    if earlier is not None and not (earlier and is_dir):
+                        raise ArchiveSafetyError(
+                            f"Archive has duplicate or colliding entry: {name!r}"
+                        )
+                    seen[key] = is_dir
                     if member.isreg() or member.islnk():
                         files.add(key)
+                    if mapper is not None:
+                        if member.issym():
+                            mapped_linkname = windows_safe_link_target(member.linkname)
+                        if (
+                            mapped_path != member.name
+                            or mapped_linkname != member.linkname
+                        ):
+                            member = member.replace(
+                                name=mapped_path, linkname=mapped_linkname
+                            )
                     if _fixed_junk_path(path) or _fixed_junk_path(key):
                         # The data filter normally runs inside extract(). Check
                         # even skipped links for escapes and other unsafe targets.
                         _ = tarfile.data_filter(member, staging_dir)
                         continue
+                    if mapper is not None and mapped_path != path:
+                        logged_changes.append((path, mapped_path))
                     if windows and member.issym():
                         _extract_windows_symlink(member, staging_dir, copies)
                     else:
@@ -1613,6 +1690,7 @@ def extract_tar(
             raise ArchiveInstallError(f"Extraction failed: {exc}") from exc
         raise
     check_symlinks_inside_staging(staging_dir)
+    _log_renamed_entries(archive_path, logged_changes)
     return count
 
 
@@ -2174,6 +2252,8 @@ def extract_with_tool(
     cancel: threading.Event | None = None,
     *,
     password: str = "",
+    limit_names: bool = False,
+    target_folder: str = "",
 ) -> int:
     """Extract via an external tool after a listing-based safety pre-check."""
     base = _tool_basename(tool)
@@ -2186,6 +2266,9 @@ def extract_with_tool(
             "Install 7-Zip (7z) to extract password-protected .7z or .rar archives."
         )
     os.makedirs(staging_dir, exist_ok=True)
+    is_windows = _is_windows()
+    is_seven_zip = "unrar" not in base and "bsdtar" not in base and base != "tar"
+    allow_reserved = limit_names and (not is_windows or is_seven_zip)
     links: list[tuple[str, str, bool]] = []
     entries = list_tool_entries(tool, archive_path, links, password=password)
     meaningful: list[str] = []
@@ -2193,10 +2276,21 @@ def extract_with_tool(
         # 7z lists the archive itself as "." or empty in some outputs; skip those.
         if entry.strip() in ("", ".", "./"):
             continue
-        check_archive_entry_safe(entry)
+        check_archive_entry_safe(entry, allow_reserved=allow_reserved)
         meaningful.append(entry)
     check_archive_entries_no_collisions(meaningful)
     check_archive_links_safe(links, meaningful)
+    if limit_names and not is_windows:
+        for entry in meaningful:
+            if _fixed_junk_path(entry.replace("\\", "/")):
+                continue
+            if path_needs_drive_mapping(entry):
+                folder_label = target_folder or staging_dir
+                raise ArchiveInstallError(
+                    f"This archive has file names that the drive of {folder_label} "
+                    + f"does not allow (for example {entry}). "
+                    + "Install it to a folder on a different drive."
+                )
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
     if "unrar" in base:
         pw_arg = f"-p{password}" if password else "-p-"
@@ -2234,6 +2328,7 @@ def extract_with_tool(
             archive_path,
             f"-o{staging_dir}",
             "-y",
+            *(("-aou",) if is_windows else ()),
             f"-p{password}",
             "-ssc-",
             *(f"-xr!{name}" for name in _JUNK_NAMES),
@@ -3683,6 +3778,8 @@ def extract_archive(
     _check_cancel(cancel)
     network = is_network_filesystem(library_folder)
     workers = zip_extract_workers(network) if network else 1
+    os.makedirs(staging, exist_ok=True)
+    limit_names = drive_limits_names(staging)
     with _ExtractMeter(staging, required_bytes, None if fmt == "tar" else bytes_cb):
         if fmt == "zip":
             try:
@@ -3693,6 +3790,7 @@ def extract_archive(
                     exec_bits=True,
                     cancel=cancel,
                     password=password,
+                    limit_names=limit_names,
                 )
                 tool = None
             except ZipMethodUnsupportedError as exc:
@@ -3707,11 +3805,21 @@ def extract_archive(
             def _extract(folder: str, stop: threading.Event | None) -> int:
                 if fmt == "tar":
                     return extract_tar(
-                        archive_path, folder, progress=bytes_cb, cancel=stop
+                        archive_path,
+                        folder,
+                        progress=bytes_cb,
+                        cancel=stop,
+                        limit_names=limit_names,
                     )
                 assert tool is not None
                 return extract_with_tool(
-                    tool, archive_path, folder, stop, password=password
+                    tool,
+                    archive_path,
+                    folder,
+                    stop,
+                    password=password,
+                    limit_names=limit_names,
+                    target_folder=library_folder,
                 )
 
             if not network or not _extract_tool_via_local_scratch(
@@ -4008,6 +4116,7 @@ def install_archive(
     try:
         if not folder_source:
             _progress("extracting")
+        limit_names = False if folder_source else drive_limits_names(staging)
         # tar reports progress itself, as the part of the archive read so far.
         with _ExtractMeter(staging, required_bytes, None if fmt == "tar" else bytes_cb):
             if folder_source:
@@ -4035,6 +4144,7 @@ def install_archive(
                         exec_bits=True,
                         cancel=cancel,
                         password=password,
+                        limit_names=limit_names,
                     )
                 except ZipMethodUnsupportedError as exc:
                     # Deflate64 (Windows Explorer's choice for large files), AES
@@ -4049,7 +4159,13 @@ def install_archive(
                     _empty_dir(staging)
                     if not network or not _extract_tool_via_local_scratch(
                         lambda folder, stop: extract_with_tool(
-                            fallback, archive_path, folder, stop, password=password
+                            fallback,
+                            archive_path,
+                            folder,
+                            stop,
+                            password=password,
+                            limit_names=limit_names,
+                            target_folder=library_folder,
                         ),
                         archive_path,
                         staging,
@@ -4058,7 +4174,13 @@ def install_archive(
                         cancel,
                     ):
                         _ = extract_with_tool(
-                            fallback, archive_path, staging, cancel, password=password
+                            fallback,
+                            archive_path,
+                            staging,
+                            cancel,
+                            password=password,
+                            limit_names=limit_names,
+                            target_folder=library_folder,
                         )
                         _progress("fixing permissions")
                         with contextlib.suppress(OSError):
@@ -4068,7 +4190,11 @@ def install_archive(
                 and network
                 and _extract_tool_via_local_scratch(
                     lambda folder, stop: extract_tar(
-                        archive_path, folder, progress=bytes_cb, cancel=stop
+                        archive_path,
+                        folder,
+                        progress=bytes_cb,
+                        cancel=stop,
+                        limit_names=limit_names,
                     ),
                     archive_path,
                     staging,
@@ -4080,7 +4206,13 @@ def install_archive(
                 # tarfile writes one file at a time, like 7-Zip and unrar below.
                 pass
             elif fmt == "tar":
-                _ = extract_tar(archive_path, staging, progress=bytes_cb, cancel=cancel)
+                _ = extract_tar(
+                    archive_path,
+                    staging,
+                    progress=bytes_cb,
+                    cancel=cancel,
+                    limit_names=limit_names,
+                )
                 _progress("fixing permissions")
                 try:
                     _ = apply_execute_bits(staging)
@@ -4088,7 +4220,13 @@ def install_archive(
                     pass
             elif network and _extract_tool_via_local_scratch(
                 lambda folder, stop: extract_with_tool(
-                    cast(str, tool), archive_path, folder, stop, password=password
+                    cast(str, tool),
+                    archive_path,
+                    folder,
+                    stop,
+                    password=password,
+                    limit_names=limit_names,
+                    target_folder=library_folder,
                 ),
                 archive_path,
                 staging,
@@ -4103,7 +4241,13 @@ def install_archive(
             else:
                 assert tool is not None
                 _ = extract_with_tool(
-                    tool, archive_path, staging, cancel, password=password
+                    tool,
+                    archive_path,
+                    staging,
+                    cancel,
+                    password=password,
+                    limit_names=limit_names,
+                    target_folder=library_folder,
                 )
                 _progress("fixing permissions")
                 try:

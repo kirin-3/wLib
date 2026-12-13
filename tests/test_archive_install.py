@@ -1684,7 +1684,7 @@ def test_install_checks_destination_when_selecting_tool(monkeypatch, tmp_path):
         checked_folders.append(library_folder)
         return "/usr/bin/7z", None
 
-    def extract(tool, path, staging, cancel=None, *, password=""):
+    def extract(tool, path, staging, cancel=None, *, password="", **_kwargs):
         from pathlib import Path
 
         (Path(staging) / "Game.exe").write_bytes(b"game")
@@ -3019,7 +3019,7 @@ def test_install_of_a_set_starts_at_part_one_and_deletes_every_part(
     lib.mkdir()
     seen = []
 
-    def extract(tool, path, staging, cancel=None, *, password=""):
+    def extract(tool, path, staging, cancel=None, *, password="", **_kwargs):
         seen.append(path)
         os.makedirs(staging, exist_ok=True)
         with open(os.path.join(staging, "Game.exe"), "wb") as handle:

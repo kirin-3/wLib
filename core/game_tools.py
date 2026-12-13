@@ -14,7 +14,9 @@ import re
 import secrets
 import shutil
 from collections.abc import Callable, Iterable, Mapping
-from typing import Protocol
+from typing import Final, Protocol
+
+from core.drive_names import NameMapper, has_unsafe_drive_part
 
 ENGINE_RENPY = "renpy"
 ENGINE_RPGM = "rpgm"
@@ -188,10 +190,37 @@ def safe_relative_parts(name: str) -> list[str] | None:
     return parts
 
 
-def resolve_destination(root: str, root_real: str, name: str) -> str | None:
+INVALID_DRIVE_NAME: Final[str] = ""
+
+
+def resolve_destination(
+    root: str,
+    root_real: str,
+    name: str,
+    *,
+    mapper: NameMapper | None = None,
+    reject_drive_unsafe: bool = False,
+) -> str | None:
+    """Resolve an archive entry path inside `root`.
+
+    Returns ``None`` when the path is unsafe (escape, absolute, symlink out),
+    ``INVALID_DRIVE_NAME`` (``""``) when ``reject_drive_unsafe`` is set and any
+    part is not allowed by the target drive, or the destination path otherwise.
+    When ``mapper`` is given, the path is mapped for drive limits first.
+    """
     parts = safe_relative_parts(name)
     if parts is None:
         return None
+    if mapper is not None:
+        mapped = mapper.map("/".join(parts), is_dir=False)
+        parts = [part for part in mapped.split("/") if part]
+        if not parts:
+            return None
+    elif reject_drive_unsafe and has_unsafe_drive_part(parts):
+        destination = os.path.join(root, *parts)
+        if not is_inside(root_real, os.path.realpath(os.path.dirname(destination))):
+            return None
+        return INVALID_DRIVE_NAME
     destination = os.path.join(root, *parts)
     # Resolves a symlink planted in the target as well as `..` tricks.
     if not is_inside(root_real, os.path.realpath(os.path.dirname(destination))):

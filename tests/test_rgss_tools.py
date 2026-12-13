@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import struct
+import sys
 import time
 from collections import namedtuple
 from collections.abc import Sequence
@@ -795,3 +796,88 @@ def test_read_entry_hit_miss_cap_and_backup(tmp_path: Path) -> None:
     assert (
         read_entry(str(backup_game), "data/system.rxdata", 1024) == b"xp-system-bytes"
     )
+
+
+def test_folder_export_maps_drive_unsafe_names_and_numbers_collisions(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probed: list[str] = []
+
+    def fake_probe(folder: str) -> bool:
+        probed.append(folder)
+        return True
+
+    monkeypatch.setattr(rgss_tools, "drive_limits_names", fake_probe)
+    game = make_rgss_game(tmp_path)
+    build_rgss_v3(
+        game / "Game.rgss3a",
+        [
+            ("bg\\room?.png", b"room-bytes"),
+            ("bg\\day: 1.png", b"0123456789"),
+            ("Graphics\\a?.png", b"first-a"),
+            ("Graphics\\a*.png", b"second-a"),
+        ],
+    )
+    out = tmp_path / "rip"
+    out.mkdir()
+
+    result = extract_archives(str(game), "folder", str(out), _no_progress, _never)
+
+    assert probed == [os.path.realpath(out)]
+    assert result["files"] == 4
+    assert result["skipped"] == 0
+    assert (out / "Game" / "bg" / "room_.png").read_bytes() == b"room-bytes"
+    assert (out / "Game" / "bg" / "day_ 1.png").read_bytes() == b"0123456789"
+    assert not (out / "Game" / "bg" / "day").exists()
+    assert (out / "Game" / "Graphics" / "a_.png").read_bytes() == b"first-a"
+    assert (out / "Game" / "Graphics" / "a_ (2).png").read_bytes() == b"second-a"
+
+
+def test_in_place_skips_drive_unsafe_names_as_invalid(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    probed: list[str] = []
+
+    def fake_probe(folder: str) -> bool:
+        probed.append(folder)
+        return True
+
+    monkeypatch.setattr(rgss_tools, "drive_limits_names", fake_probe)
+    game = make_rgss_game(tmp_path)
+    build_rgss_v3(
+        game / "Game.rgss3a",
+        [
+            ("bg\\room?.png", b"bad"),
+            ("bg\\hall.png", b"good"),
+        ],
+    )
+
+    result = extract_archives(str(game), "in_place", "", _no_progress, _never)
+
+    assert probed == [str(game)]
+    assert result["files"] == 1
+    assert result["skipped"] == 1
+    assert result["skipped_invalid"] == 1
+    assert result["skipped_unsafe"] == 0
+    assert (game / "bg" / "hall.png").read_bytes() == b"good"
+    assert not (game / "bg" / "room_.png").exists()
+    assert not (game / "bg" / "room?.png").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows forbids ? in filenames")
+def test_drive_limit_off_writes_original_rgss_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(rgss_tools, "drive_limits_names", lambda _folder: False)
+    game = make_rgss_game(tmp_path)
+    build_rgss_v3(game / "Game.rgss3a", [("bg\\room?.png", b"kept")])
+    out = tmp_path / "rip"
+    out.mkdir()
+
+    result = extract_archives(str(game), "folder", str(out), _no_progress, _never)
+    assert result["files"] == 1
+    assert (out / "Game" / "bg" / "room?.png").read_bytes() == b"kept"
+
+    in_place = extract_archives(str(game), "in_place", "", _no_progress, _never)
+    assert in_place["files"] == 1
+    assert (game / "bg" / "room?.png").read_bytes() == b"kept"
