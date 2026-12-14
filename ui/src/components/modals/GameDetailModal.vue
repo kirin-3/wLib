@@ -82,7 +82,7 @@ const updateDownloads = useUpdateDownloads();
 import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, screenshotUrls, type ScreenshotUrls } from "../../utils/screenshots";
-import { defaultTargetLabel, hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion, weightedRating } from "../../utils/libraryGames";
+import { defaultTargetLabel, gameFolder, hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion, weightedRating } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
 import type {
@@ -675,6 +675,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   canCheckUpdates: canCheckUpdates.value,
   checkingUpdates: props.updateCheckState.running,
   hasFiles: !!props.game && !isWishlisted(props.game),
+  folder: props.game ? gameFolder(props.game.exe_path || "") : "",
   deleting: deleting.value,
   moving: !!props.moving,
 }));
@@ -682,8 +683,9 @@ const runMoreItem = (item: MoreMenuItem) => {
   if (item.disabled) return;
   const action = item.action;
   // Move, Uninstall and Remove close the menu themselves; the others give focus back to More.
-  if (action.kind === "check-updates" || action.kind === "open" || action.kind === "copy") closePopover("actions");
+  if (action.kind === "check-updates" || action.kind === "open" || action.kind === "copy" || action.kind === "open-folder") closePopover("actions");
   if (action.kind === "check-updates") requestUpdateCheck();
+  else if (action.kind === "open-folder") void openGameFolder(action.path);
   else if (action.kind === "open") openInBrowser(action.url);
   else if (action.kind === "copy") void copyLink(action.url);
   else if (action.kind === "move") fileAction("move");
@@ -1797,6 +1799,15 @@ watch(
     scheduleAutoLaunchRuntimeCheck(false);
   },
 );
+
+const openGameFolder = async (path: string) => {
+  try {
+    const result = await api.openFolder(path);
+    if (!result.success) notifyError(result.error || "Could not open the game folder.");
+  } catch (error) {
+    notifyError(String(error));
+  }
+};
 
 const openSandboxFolder = async () => {
   if (!props.game) return;

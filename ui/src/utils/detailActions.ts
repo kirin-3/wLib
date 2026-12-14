@@ -16,8 +16,10 @@ export interface MoreMenuInput {
   otherPages: readonly DetailPage[];
   canCheckUpdates: boolean;
   checkingUpdates: boolean;
-  /** A wishlisted game has no folder: no Move and no Uninstall. */
+  /** A wishlisted game has no folder: no Open folder, Move or Uninstall. */
   hasFiles: boolean;
+  /** The folder of the default executable; empty when the game has none. */
+  folder: string;
   deleting: boolean;
   moving: boolean;
 }
@@ -26,6 +28,7 @@ export type MoreMenuAction =
   | { kind: "check-updates" }
   | { kind: "open"; url: string }
   | { kind: "copy"; url: string }
+  | { kind: "open-folder"; path: string }
   | { kind: "move" }
   | { kind: "uninstall" }
   | { kind: "remove" };
@@ -61,6 +64,9 @@ export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
   for (const page of input.otherPages) {
     safe.push({ id: `open-${page.site}`, label: `Open ${page.label}`, action: { kind: "open", url: page.url } });
     safe.push({ id: `copy-${page.site}`, label: `Copy ${page.label} link`, action: { kind: "copy", url: page.url } });
+  }
+  if (input.hasFiles && input.folder) {
+    safe.push({ id: "open-folder", label: "Open folder", action: { kind: "open-folder", path: input.folder } });
   }
 
   const files: MoreMenuItem[] = [];

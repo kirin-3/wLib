@@ -12,6 +12,7 @@ const base: MoreMenuInput = {
   canCheckUpdates: true,
   checkingUpdates: false,
   hasFiles: true,
+  folder: "/games/demo/",
   deleting: false,
   moving: false,
 };
@@ -23,6 +24,7 @@ test("safe actions come first, then a separator and the file actions", () => {
     "Copy F95 thread link",
     "Open LC thread",
     "Copy LC thread link",
+    "Open folder",
     "Move…",
     "Uninstall…",
     "Remove from library",
@@ -39,18 +41,26 @@ test("a running check shows progress and is not the first focus", () => {
   assert.equal(initialMoreMenuItem(items)?.id, "copy-f95");
 });
 
-test("a wishlisted game has no Move or Uninstall", () => {
+test("Open folder opens the game folder and needs a folder", () => {
+  const item = moreMenuItems(base).find((entry) => entry.id === "open-folder");
+  assert.deepEqual(item?.action, { kind: "open-folder", path: "/games/demo/" });
+  assert.equal(item?.danger, undefined);
+  assert.equal(moreMenuItems({ ...base, folder: "" }).some((entry) => entry.id === "open-folder"), false);
+  assert.equal(moreMenuItems({ ...base, hasFiles: false }).some((entry) => entry.id === "open-folder"), false);
+});
+
+test("a wishlisted game has no Open folder, Move or Uninstall", () => {
   const items = moreMenuItems({ ...base, hasFiles: false, otherPages: [] });
   assert.deepEqual(items.map((item) => item.id), ["check-updates", "copy-f95", "remove"]);
   assert.equal(items[2]?.separatorBefore, true);
 });
 
 test("Uninstall never takes the first focus", () => {
-  const items = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false });
+  const items = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, folder: "" });
   assert.equal(items[0]?.id, "move");
   assert.equal(items[0]?.separatorBefore, false);
   assert.equal(initialMoreMenuItem(items)?.id, "move");
-  const moving = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, moving: true });
+  const moving = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, folder: "", moving: true });
   assert.equal(initialMoreMenuItem(moving), undefined);
   assert.equal(moving[0]?.title, "This game is being moved. Wait for the move to finish.");
   const removeOnly = moreMenuItems({ ...base, primaryPage: undefined, otherPages: [], canCheckUpdates: false, hasFiles: false });
