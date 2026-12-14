@@ -77,6 +77,58 @@ def test_all_empty_pattern_falls_back():
     assert dest == _join(os.path.abspath("/games"), "game")
 
 
+def test_token_separators_stay_in_one_segment():
+    base = os.path.abspath("/games")
+    assert build_destination(
+        "/games", "[{creator}] {title}", "One/Two", "Sample", "", ""
+    ) == _join(base, "[One_Two] Sample")
+    assert build_destination(
+        "/games", "{creator}/{title}/{version}", "Band", r"AC\DC", "1.0", ""
+    ) == _join(base, "Band", "AC_DC", "1.0")
+    assert build_destination(
+        "/games", "{creator}/{title}", "Caribdis", "Eternum", "", ""
+    ) == _join(base, "Caribdis", "Eternum")
+    assert build_destination(
+        "/games",
+        "[{creator}] {title}",
+        "One/Two",
+        "Sample",
+        "",
+        "",
+        split_values=True,
+    ) == _join(base, "[One", "Two] Sample")
+
+
+def test_destination_forms_includes_legacy_only_when_different():
+    from core.archive_install import destination_forms
+
+    base = os.path.abspath("/games")
+    assert destination_forms(
+        "/games", "[{creator}] {title}", "Caribdis", "Eternum", "", ""
+    ) == [_join(base, "[Caribdis] Eternum")]
+    assert destination_forms(
+        "/games", "[{creator}] {title}", "One/Two", "Sample", "", ""
+    ) == [
+        _join(base, "[One_Two] Sample"),
+        _join(base, "[One", "Two] Sample"),
+    ]
+
+
+def test_suggest_library_folder_matches_new_and_legacy_split_forms(tmp_path):
+    from core.archive_install import suggest_library_folder
+
+    root = tmp_path / "data"
+    pattern = "[{creator}] {title}/{version}"
+    legacy_exe = root / "[One" / "Two] Sample" / "0.1" / "Game.exe"
+    new_exe = root / "[One_Two] Sample" / "0.1" / "Game.exe"
+    assert suggest_library_folder(
+        str(legacy_exe), pattern, "One/Two", "Sample", "0.1", ""
+    ) == str(root)
+    assert suggest_library_folder(
+        str(new_exe), pattern, "One/Two", "Sample", "0.1", ""
+    ) == str(root)
+
+
 def _which_stub(mapping):
     def _which(name):
         return mapping.get(name)
@@ -2487,6 +2539,54 @@ def test_update_removes_whole_old_install_when_exe_is_nested(tmp_path, monkeypat
     assert (lib / "Game" / "2.0" / "Game" / "Game.exe").read_bytes() == b"2.0"
 
 
+def test_update_finds_and_removes_legacy_split_install_root(tmp_path, monkeypatch):
+    from core.archive_install import install_archive, old_install_root
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    pattern = "[{creator}] {title}/{version}"
+    old_root = lib / "[One" / "Two] Sample" / "0.1"
+    old_exe = old_root / "Game" / "Game.exe"
+    old_exe.parent.mkdir(parents=True)
+    old_exe.write_bytes(b"0.1")
+    (old_root / "DLC").mkdir()
+    game_id = db.add_game("Sample", str(old_exe), version="0.1", developer="One/Two")
+    assert game_id is not None
+
+    old_game = db.get_all_games()[0]
+    detected = old_install_root(
+        str(old_exe),
+        old_game,
+        [str(lib)],
+        pattern,
+        [("One/Two", "Sample")],
+        "",
+        int(game_id),
+    )
+    assert detected == str(old_root)
+
+    archive = tmp_path / "Sample-0.2.zip"
+    _write_game_zip(archive, {"Game/Game.exe": b"0.2", "DLC/pack.txt": b"x"})
+    result = install_archive(
+        str(archive),
+        library_folder=str(lib),
+        pattern=pattern,
+        creator="One/Two",
+        title="Sample",
+        version="0.2",
+        game_id=int(game_id),
+        remove_old=True,
+    )
+
+    new_root = lib / "[One_Two] Sample" / "0.2"
+    assert result["success"] is True, result
+    assert result["old_folder"] == str(old_root)
+    assert result["destination"] == str(new_root)
+    assert result["removed_old"] is True
+    assert not old_root.exists()
+    assert (new_root / "Game" / "Game.exe").read_bytes() == b"0.2"
+
+
 def test_update_carries_saves_beside_a_nested_exe(tmp_path, monkeypatch):
     db = _isolated_db(tmp_path, monkeypatch)
     first = _install_nested(tmp_path, "{title}/{version}", "1.0")
@@ -3304,6 +3404,58 @@ def test_list_launch_candidates_filters_and_limits(tmp_path):
     for index in range(60):
         (tmp_path / f"run{index:02d}.sh").write_text("x")
     assert len(list_launch_candidates(str(tmp_path))) == 50
+
+
+def test_list_launch_candidates_keeps_updater_scripts(tmp_path):
+    from core.archive_install import list_launch_candidates
+
+    (tmp_path / "Game.exe").write_text("x")
+    (tmp_path / "Game Update_linux.sh").write_text("#!/bin/sh\n")
+    assert list_launch_candidates(str(tmp_path)) == [
+        "Game Update_linux.sh",
+        "Game.exe",
+    ]
+
+
+def test_update_picks_exe_over_updater_script_when_previous_relpath_is_gone(
+    tmp_path, monkeypatch
+):
+    import core.game_scan as game_scan
+    from core.archive_install import install_archive
+
+    monkeypatch.setattr(game_scan, "is_linux", lambda: True)
+    db = _isolated_db(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    pattern = "{title}/{version}"
+    old_root = lib / "Sample" / "1.0"
+    old_exe = old_root / "Old" / "Game.exe"
+    old_exe.parent.mkdir(parents=True)
+    old_exe.write_bytes(b"old")
+    game_id = db.add_game("Sample", str(old_exe), version="1.0")
+    assert game_id is not None
+
+    archive = tmp_path / "Sample-2.0.zip"
+    _write_game_zip(
+        archive,
+        {
+            "Game.exe": b"new",
+            "Game Update_linux.sh": b"#!/bin/sh\n",
+        },
+    )
+    result = install_archive(
+        str(archive),
+        library_folder=str(lib),
+        pattern=pattern,
+        title="Sample",
+        version="2.0",
+        game_id=int(game_id),
+        remove_old=True,
+    )
+
+    expected_exe = str(lib / "Sample" / "2.0" / "Game.exe")
+    assert result["success"] is True, result
+    assert result["exe_path"] == expected_exe
+    assert db.get_all_games()[0]["exe_path"] == expected_exe
 
 
 def test_update_without_pick_lists_candidates_and_changes_nothing(

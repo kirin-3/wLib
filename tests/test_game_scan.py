@@ -520,6 +520,94 @@ def test_scan_games_folder_finds_launcher_next_to_extra_folder(tmp_path):
 
 
 @pytest.mark.parametrize(
+    ("name", "title", "expected"),
+    [
+        ("Game Update_linux.sh", "", True),
+        ("Updater.exe", "", True),
+        ("update.bat", "", True),
+        ("AutoUpdate.exe", "", True),
+        ("GameUpdater.exe", "", True),
+        ("Patcher.exe", "", True),
+        ("UpDater.exe", "", True),
+        ("Game.exe", "", False),
+        ("Updated.exe", "", False),
+        ("Outdated.sh", "", False),
+        ("Patch.exe", "", False),
+        ("ReUpdated.exe", "", False),
+        ("Last Update.exe", "Last Update", False),
+    ],
+)
+def test_is_updater_name(name, title, expected):
+    from core.game_scan import is_updater_name
+
+    assert is_updater_name(name, title) is expected
+
+
+@pytest.mark.parametrize("linux", [True, False])
+def test_find_launcher_demotes_updater_files(tmp_path, monkeypatch, linux):
+    import core.game_scan as game_scan
+
+    monkeypatch.setattr(game_scan, "is_linux", lambda: linux)
+
+    # Updater script beside Windows exe: exe wins on both Linux and Windows,
+    # while list_launcher_files still keeps the updater for manual choice.
+    script_dir = tmp_path / "script_case" / "0.1"
+    _touch(script_dir / "Game.exe")
+    _touch(script_dir / "Game Update_linux.sh")
+    assert game_scan.find_launcher(str(script_dir)) == str(script_dir / "Game.exe")
+    assert "Game Update_linux.sh" in game_scan.list_launcher_files(str(script_dir))
+
+    # Native launcher still wins on Linux; Windows prefers .exe.
+    native_dir = tmp_path / "native_case" / "0.1"
+    _touch(native_dir / "Game.exe")
+    _touch(native_dir / "Game.sh")
+    _touch(native_dir / "Game Update_linux.sh")
+    expected_native = "Game.sh" if linux else "Game.exe"
+    assert game_scan.find_launcher(str(native_dir)) == str(native_dir / expected_native)
+
+    # Updater exe next to game exe with no title: regular exe wins.
+    win_dir = tmp_path / "win_case" / "0.1"
+    _touch(win_dir / "Game.exe")
+    _touch(win_dir / "Game Update.exe")
+    assert game_scan.find_launcher(str(win_dir)) == str(win_dir / "Game.exe")
+
+    # Folder with only an updater still picks it.
+    only_dir = tmp_path / "only_case" / "0.1"
+    _touch(only_dir / "Updater.exe")
+    assert game_scan.find_launcher(str(only_dir)) == str(only_dir / "Updater.exe")
+
+    # Subfolder holding only an updater loses to subfolder holding a regular launcher.
+    sub_dir = tmp_path / "sub_case" / "0.1"
+    _touch(sub_dir / "Game" / "Game.exe")
+    _touch(sub_dir / "Updater" / "Updater.exe")
+    assert game_scan.find_launcher(str(sub_dir)) == str(sub_dir / "Game" / "Game.exe")
+
+    # Updater at the root loses to a regular launcher in a subfolder.
+    root_dir = tmp_path / "root_case" / "0.1"
+    _touch(root_dir / "Update.bat")
+    _touch(root_dir / "Game" / "Game.exe")
+    assert game_scan.find_launcher(str(root_dir), depth=4) == str(
+        root_dir / "Game" / "Game.exe"
+    )
+
+    # Root updater stays the pick when subfolders hold only updaters.
+    root_only_dir = tmp_path / "root_only_case" / "0.1"
+    _touch(root_only_dir / "Update.bat")
+    _touch(root_only_dir / "Tools" / "Patcher.exe")
+    assert game_scan.find_launcher(str(root_only_dir), depth=4) == str(
+        root_only_dir / "Update.bat"
+    )
+
+    # Game title containing the updater word exempts the matching launcher.
+    title_dir = tmp_path / "title_case" / "0.1"
+    _touch(title_dir / "Last Update.exe")
+    _touch(title_dir / "Game.exe")
+    assert game_scan.find_launcher(
+        str(title_dir), preferred_title="Last Update"
+    ) == str(title_dir / "Last Update.exe")
+
+
+@pytest.mark.parametrize(
     ("names", "engine"),
     [
         (["RPG_RT.exe", "RPG_RT.ldb", "RPG_RT.lmt"], "RPGM"),

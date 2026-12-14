@@ -55,6 +55,11 @@ _DOCUMENT_HTML_RE = re.compile(
 # `<Game>-32.exe` is the 32-bit twin of `<Game>.exe` when both exist, but it
 # is the only launcher some builds ship; it loses only to its `<Game>.exe`.
 _SKIPPED_32BIT_EXECUTABLE_RE = re.compile(r"^(.*)-32\.exe$", re.I)
+# Updater and patcher tools: demoted below regular launchers, kept for manual choice.
+_UPDATER_NAME_RE = re.compile(
+    r"(?<![a-z])(auto[-_ ]?)?(update[rs]?|patcher)(?![a-z])",
+    re.I,
+)
 # `rpg_rt`: RPG Maker 2000/2003 games (other .exe files there are tools).
 _GENERIC_LAUNCHER_STEMS = ("game", "start", "launcher", "main", "run", "rpg_rt")
 # Archive installs keep their temporary and backup trees next to the game.
@@ -227,6 +232,20 @@ def _squash(text: str) -> str:
     return "".join(ch for ch in text.lower() if ch.isalnum())
 
 
+def is_updater_name(name: str, title: str = "") -> bool:
+    """True when `name` looks like an updater or patcher, unless `title` uses the same word."""
+    stem = os.path.splitext(os.path.basename(name))[0]
+    # CamelCase splitting finds `GameUpdater`; the plain stem keeps `UpDater` whole.
+    spaced = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", stem)
+    squashed_title = _squash(title)
+    matches = [*_UPDATER_NAME_RE.finditer(spaced), *_UPDATER_NAME_RE.finditer(stem)]
+    for match in matches:
+        word = _squash(match.group(0))
+        if not squashed_title or word not in squashed_title:
+            return True
+    return False
+
+
 def _launcher_names(entries: list[os.DirEntry[str]]) -> list[str]:
     """Names of the files in `entries` that can launch a game."""
     return [
@@ -286,7 +305,11 @@ def find_launcher(game_dir: str, depth: int = 2, preferred_title: str = "") -> s
     folder (archive installs) keep the guessed-title preference that way.
     """
     budget = _ScanBudget(_MAX_SCANNED_DIRS)
-    return _find_launcher(game_dir, depth, preferred_title, budget)
+    updater_title = (
+        preferred_title
+        or guess_title_and_version(os.path.basename(os.path.normpath(game_dir)))[0]
+    )
+    return _find_launcher(game_dir, depth, preferred_title, budget, updater_title)[0]
 
 
 class _ScanBudget:
@@ -298,16 +321,20 @@ class _ScanBudget:
 
 
 def _find_launcher(
-    game_dir: str, depth: int, preferred_title: str, budget: _ScanBudget
-) -> str:
+    game_dir: str,
+    depth: int,
+    preferred_title: str,
+    budget: _ScanBudget,
+    updater_title: str = "",
+) -> tuple[str, bool]:
     if budget.remaining <= 0:
         budget.skipped = True
-        return ""
+        return "", False
     budget.remaining -= 1
     try:
         entries = sorted(os.scandir(game_dir), key=lambda entry: entry.name.lower())
     except OSError:
-        return ""
+        return "", False
     candidates = _launcher_names(entries)
     # Prefer the 64-bit build; a -32.exe without its `<Game>.exe` twin stays.
     lowered = {name.lower() for name in candidates}
@@ -317,6 +344,18 @@ def _find_launcher(
         return bool(match) and f"{match.group(1)}.exe".lower() in lowered
 
     files = [name for name in candidates if not has_64bit_twin(name)]
+    # Demote updaters and patchers below any regular launch file, on every OS.
+    regular = [name for name in files if not is_updater_name(name, updater_title)]
+    only_updaters = bool(files) and not regular
+    files = regular or files
+    if only_updaters and depth > 1:
+        # An updater beside the game's folder (`Update.bat`, `Game/Game.exe`)
+        # loses to a regular launcher in a subfolder.
+        launcher, sub_is_updater = _find_in_subfolders(
+            game_dir, entries, depth, preferred_title, budget, updater_title
+        )
+        if launcher and not sub_is_updater:
+            return launcher, False
     # Native Ren'Py/NW.js scripts run without Wine on Linux; elsewhere prefer the .exe.
     native = [
         name
@@ -326,49 +365,80 @@ def _find_launcher(
     ]
     if is_linux() and native:
         scripts = [name for name in native if name.lower().endswith(".sh")]
-        return os.path.join(
-            game_dir, _best_launcher(game_dir, scripts or native, preferred_title)
+        return (
+            os.path.join(
+                game_dir, _best_launcher(game_dir, scripts or native, preferred_title)
+            ),
+            only_updaters,
         )
     preferred = (".exe", ".bat", ".cmd", ".sh", ".x86", ".x86_64")
     for ext in (*preferred, ".jar"):
         matches = [name for name in files if name.lower().endswith(ext)]
         if matches:
-            return os.path.join(
-                game_dir, _best_launcher(game_dir, matches, preferred_title)
+            return (
+                os.path.join(
+                    game_dir, _best_launcher(game_dir, matches, preferred_title)
+                ),
+                only_updaters,
             )
     for name in ("index.html", "index.htm"):
         if name in (f.lower() for f in files):
-            return os.path.join(game_dir, next(f for f in files if f.lower() == name))
+            return (
+                os.path.join(game_dir, next(f for f in files if f.lower() == name)),
+                only_updaters,
+            )
     if files:
         # A Flash file is the last resort, after any other web page.
         files = [name for name in files if not name.lower().endswith(".swf")] + [
             name for name in files if name.lower().endswith(".swf")
         ]
-        return os.path.join(game_dir, files[0])
+        return os.path.join(game_dir, files[0]), only_updaters
     if depth > 1:
-        subdirs = [
-            entry.path
-            for entry in entries
-            if not entry.is_symlink()
-            and entry.is_dir(follow_symlinks=False)
-            and entry.name.lower() not in ("__macosx", ".git")
-            and not _is_internal_dir(entry.name)
+        return _find_in_subfolders(
+            game_dir, entries, depth, preferred_title, budget, updater_title
+        )
+    return "", False
+
+
+def _find_in_subfolders(
+    game_dir: str,
+    entries: list[os.DirEntry[str]],
+    depth: int,
+    preferred_title: str,
+    budget: _ScanBudget,
+    updater_title: str,
+) -> tuple[str, bool]:
+    """Launcher from `game_dir`'s subfolders, and whether it is an updater."""
+    subdirs = [
+        entry.path
+        for entry in entries
+        if not entry.is_symlink()
+        and entry.is_dir(follow_symlinks=False)
+        and entry.name.lower() not in ("__macosx", ".git")
+        and not _is_internal_dir(entry.name)
+    ]
+    found: list[tuple[str, str, bool]] = []
+    for sub in subdirs:
+        launcher, is_updater = _find_launcher(
+            sub, depth - 1, preferred_title, budget, updater_title
+        )
+        if launcher:
+            found.append((os.path.basename(sub), launcher, is_updater))
+    # An unread folder may hold another launcher, so the pick is unsure.
+    if budget.skipped and len(subdirs) > 1:
+        return "", False
+    if found:
+        regular_found = [
+            (folder, path) for folder, path, is_updater in found if not is_updater
         ]
-        found: list[tuple[str, str]] = []
-        for sub in subdirs:
-            launcher = _find_launcher(sub, depth - 1, preferred_title, budget)
-            if launcher:
-                found.append((os.path.basename(sub), launcher))
-        # An unread folder may hold another launcher, so the pick is unsure.
-        if budget.skipped and len(subdirs) > 1:
-            return ""
-        if found:
-            title = (
-                preferred_title
-                or guess_title_and_version(os.path.basename(game_dir))[0]
-            )
-            return _pick_subfolder_launcher(found, title) or ""
-    return ""
+        only_updater_found = not regular_found
+        pairs = regular_found or [(folder, path) for folder, path, _ in found]
+        title = (
+            preferred_title or guess_title_and_version(os.path.basename(game_dir))[0]
+        )
+        picked = _pick_subfolder_launcher(pairs, title) or ""
+        return picked, bool(picked) and only_updater_found
+    return "", False
 
 
 def scan_games_folder(root: str) -> list[GameGuess]:

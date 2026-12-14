@@ -34,7 +34,7 @@ from typing import Literal, TypedDict, cast, final
 from core import power
 from core.archive_install import (
     absolute_game_path,
-    build_destination,
+    destination_forms,
     is_within_real,
     real_path,
 )
@@ -783,16 +783,18 @@ def _pattern_root(
     for folder in library_folders:
         if not folder:
             continue
-        candidate = build_destination(folder, pattern, creator, title, version, engine)
-        cand_real = real_path(candidate)
-        if not is_within_real(exe_real, cand_real):
-            continue
-        if _guard_reason(
-            candidate, exe_real, library_reals, home_real, other_exe_reals
+        for candidate in destination_forms(
+            folder, pattern, creator, title, version, engine
         ):
-            continue
-        if len(cand_real) > len(best_real):
-            best, best_real = candidate, cand_real
+            cand_real = real_path(candidate)
+            if not is_within_real(exe_real, cand_real):
+                continue
+            if _guard_reason(
+                candidate, exe_real, library_reals, home_real, other_exe_reals
+            ):
+                continue
+            if len(cand_real) > len(best_real):
+                best, best_real = candidate, cand_real
     return best
 
 

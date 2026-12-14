@@ -365,6 +365,53 @@ def test_storage_root_pattern_and_library_climb(tmp_path: Path):
     assert not res_multi_a.uncertain and not res_multi_a.unsafe
 
 
+def test_storage_root_pattern_matches_legacy_split_folders(tmp_path: Path):
+    from core.storage_usage import build_root_context, storage_root
+
+    lib = tmp_path / "Library"
+    home = tmp_path / "Home"
+    home.mkdir()
+    pattern = "[{creator}] {title}/{version}"
+
+    legacy_root = lib / "[One" / "Two] Sample" / "0.1"
+    legacy_exe = legacy_root / "bin" / "Game.exe"
+    legacy_exe.parent.mkdir(parents=True)
+    _ = legacy_exe.write_bytes(b"exe")
+
+    new_root = lib / "[One_Two] Sample" / "0.2"
+    new_exe = new_root / "bin" / "Game.exe"
+    new_exe.parent.mkdir(parents=True)
+    _ = new_exe.write_bytes(b"exe")
+
+    games = [
+        {
+            "id": 1,
+            "title": "Sample",
+            "developer": "One/Two",
+            "version": "0.1",
+            "exe_path": str(legacy_exe),
+        },
+        {
+            "id": 2,
+            "title": "Sample",
+            "developer": "One/Two",
+            "version": "0.2",
+            "exe_path": str(new_exe),
+        },
+    ]
+    ctx = build_root_context(games, [str(lib)], pattern, {}, home_dir=str(home))
+
+    res_legacy = storage_root(games[0], ctx)
+    assert res_legacy.source == "pattern"
+    assert Path(res_legacy.root).resolve() == legacy_root.resolve()
+    assert not res_legacy.uncertain and not res_legacy.unsafe
+
+    res_new = storage_root(games[1], ctx)
+    assert res_new.source == "pattern"
+    assert Path(res_new.root).resolve() == new_root.resolve()
+    assert not res_new.uncertain and not res_new.unsafe
+
+
 def test_storage_root_outside_library_markers_and_uncertain(tmp_path: Path):
     from core.storage_usage import build_root_context, storage_root
 
