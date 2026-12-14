@@ -117,6 +117,7 @@ F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing a
 | Cache root | `~/.cache` | `%LOCALAPPDATA%\wLib\cache` |
 | WebView page cache (packaged builds, device-local) and the `.webview-cache-version` marker beside it | `~/.cache/wlib-bin/QtWebEngine/pywebview/` + `../.webview-cache-version` | `%LOCALAPPDATA%\wLib\cache\QtWebEngine\pywebview\` + `..\.webview-cache-version` |
 | Renderer diagnostics | `~/.local/share/wLib/renderer-diagnostics.log` | `%LOCALAPPDATA%\wLib\renderer-diagnostics.log` |
+| GPU crash guard (device-local; written by wLib only while its window renders with the GPU) | `~/.local/share/wLib/.gpu_crash_guard` | `%LOCALAPPDATA%\wLib\.gpu_crash_guard` |
 | App log | `~/.local/share/wLib/logs/wlib.log` | `%LOCALAPPDATA%\wLib\logs\wlib.log` |
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |
 | Local covers | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
@@ -184,12 +185,24 @@ wLib operates across two distinct contexts that never directly share memory:
    - Binds the extension server from `core/extension_server.py` and serves it on a daemon thread for the browser extension.
    - Starts the library sync watcher and allows a final sync push on exit.
    - Instantiates the `pywebview` window and maps a Python class object (`Api`) to the JavaScript runtime.
-   - Logs Qt and browser renderer diagnostics on both platforms; Linux release launchers handle GPU detection and the crash guard.
+   - Decides GPU or software rendering before Qt starts and keeps the GPU crash guard (`core/render_mode.py`), on both platforms and in runs from source; Linux release launchers add GPU detection.
+   - Logs Qt and browser renderer diagnostics on both platforms.
 
 2. **TypeScript UI Context (Vue / Vite)**:
    - Runs purely inside the WebView constraint and lacks direct Node.js or native filesystem access.
    - Interacts with Python backend purely through async calls routed strictly via `window.pywebview.api`.
-   - Python can also spontaneously send data to the frontend by executing JavaScript snippets inside the webview using `webview.evaluate_js()`. This is how background events like "Playtime Updated" or "Extension Add Request" are propagated into Vue's reactivity system.
+   - Python also sends events to the page on its own: `post_event(name, detail)` (`core/ui_events.py`; in `Api` code `self._post_ui_event()`) dispatches a window `Event` or `CustomEvent` (JSON `detail`) such as `wlib-playtime-tick` or `wlib-extension-add`, which the Vue code listens for.
+
+### UI event flow
+
+1. A sender on any thread (game monitor, extension server request, background job) calls `post_event()`. It returns at once: it never waits for the page.
+2. Before the page has loaded, the script waits in a queue (at most 200, the oldest is dropped first). The window's `shown` event creates a `UiEventDispatcher` (a `QObject` moved to the Qt GUI thread); its `loaded` event sends the queue in order.
+3. After that, `post_event()` emits a queued Qt signal. The dispatcher's slot runs on the GUI thread and calls `page.runJavaScript(script)` with no result callback.
+4. After the window's `closed` event, events are dropped.
+
+`window.evaluate_js()` is not used for events: it waits without a time limit until the page has run the script, so a busy, hidden or closed page stopped the sender (a game monitor missed its exit check). Only the renderer diagnostics probe in `main.py` still calls it, because it needs the result.
+
+The same dispatcher keeps the page's visibility in step with minimize. KDE Wayland reports a minimized window only as not exposed (the Qt window state stays normal), and Chromium then keeps the page `visible`, so animations and timers ran on. An event filter on the native window and its `QWindow` checks each `WindowStateChange` and `Expose` and calls `page.setVisible(False)` while the window is minimized or (on Wayland only) not exposed, and `setVisible(True)` first on restore. On X11 the page was already hidden; the call changes nothing there. After 60 s hidden, and only while the UI reports no running user work, the page is frozen (`setLifecycleState(Frozen)`; about 30-36 MiB less renderer memory, design D6). Events posted to a frozen page are held and sent as soon as the page is Active again (wLib sets it Active before visible on restore; on Windows Qt does it first).
 
 ## Process Lifetime
 
@@ -214,9 +227,12 @@ PowerShell sets this with `$env:DEV_MODE = "1"`. `main.py` starts `npm` on Linux
 wLib logs Qt backend selection and WebGL renderer details on both platforms. Windows uses Qt's native platform selection and writes to `%LOCALAPPDATA%\wLib\renderer-diagnostics.log`. Linux release launchers add the following GPU compatibility behavior:
 
 - **GPU Detection**: Probes GPU capabilities using `glxinfo`, `/sys/class/drm/`, and environment variables to determine hardware acceleration availability
-- **Crash Guard**: Maintains `<data dir>/.gpu_crash_guard` to automatically fall back to software rendering after a GPU crash
 - **Diagnostic Logging**: Logs Qt backend selection, GPU detection reason, renderer details, and WebGL probe results to `<data dir>/renderer-diagnostics.log`
 - **Browser Renderer Probe**: Executes WebGL detector scripts in the PyWebView to capture the browser's GPU renderer information
 - **AppImage Integration**: The AppRun script performs parallel GPU detection and logs launch context to `<data dir>/appimage-launch.log`
 
 This system ensures wLib works reliably across diverse Linux configurations with varying GPU drivers and display servers.
+
+### Rendering decision (all builds)
+
+`main.py` (`prepare_render_mode()`, `core/render_mode.py`) chooses GPU or software rendering after `Api()` opened the database and before `webview.start()`: the user's environment, then the Linux launcher's choice (`WLIB_GPU_REASON`), then the device-local Graphics rendering setting (`graphics_rendering`, `graphics_fallback`), else the GPU. wLib itself owns `<data dir>/.gpu_crash_guard` on Linux and Windows: it writes the guard right before the window renderer starts in GPU mode, a Qt message handler adds GPU failure messages to it, and it removes it after the window closed unless it holds a message. After the page has loaded and run for 60 s, the guard is marked stable; a stable guard without a message (power cut, hard reset, killed process) does not count. A start that finds any other guard switches the setting to Software until the user chooses Automatic. The decision is stored in the `startup` renderer stage and shown on the Diagnostics page ("Rendering", "Rendering reason"). Details: `docs/build.md` "Rendering decision and GPU crash guard".

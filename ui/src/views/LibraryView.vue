@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 import {
   activeFilterChips as buildFilterChips,
@@ -2817,9 +2818,10 @@ const toggleLaunchTargetMenu = (game: GameRecord) => {
     openLaunchTargetMenuId.value === game.id ? null : game.id;
 };
 
-const loadGames = async () => {
+// `ids`: load only these games (a partial refresh event); otherwise the whole list.
+const loadGames = async (ids: number[] | null = null) => {
   if (!gamesLoaded.value) loadError.value = null;
-  if (!(await gamesStore.refresh())) {
+  if (!(await (ids ? gamesStore.refreshGames(ids) : gamesStore.refresh()))) {
     if (!gamesLoaded.value) loadError.value = "Your library could not be loaded.";
     return;
   }
@@ -2873,10 +2875,13 @@ const loadLibrarySettings = async () => {
   }
 };
 
-const handleLibraryRefresh = () => {
-  void loadGames();
+const handleLibraryRefresh = (event: Event) => {
+  // A change that named its games reloads only them; a change to one game
+  // does not change the collections or presets, so their settings stay.
+  const ids = refreshEventGameIds(event);
+  void loadGames(ids);
   void loadRunningGames();
-  void loadLibrarySettings();
+  if (!ids) void loadLibrarySettings();
 };
 
 // --- Random game -------------------------------------------------------------
@@ -4912,7 +4917,7 @@ onUnmounted(() => {
         <p class="empty-state-subtext">Retry, or restart wLib if this keeps happening.</p>
         <button
           class="library-no-results-btn ui-action-btn"
-          @click="loadGames"
+          @click="loadGames()"
         >
           <IconRefresh class="ui-action-icon" aria-hidden="true" />
           Retry

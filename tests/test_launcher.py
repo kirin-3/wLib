@@ -6016,3 +6016,35 @@ def test_sandboxed_nwjs_bundle_keeps_the_tunable_and_a_private_cache(
     cache_home = command.index("XDG_CACHE_HOME")
     assert command[cache_home - 1] == "--setenv"
     assert command[cache_home + 1].endswith("/.cache")
+
+
+@pytest.mark.parametrize("windows", [False, True])
+def test_game_env_has_no_wlib_software_rendering_after_a_fallback(monkeypatch, windows):
+    # wLib chose software for its own window (core/render_mode.py); a game
+    # must not inherit that value, on Linux and on Windows.
+    from core.render_mode import RenderDecision, apply_render_decision
+
+    monkeypatch.setattr("core.launcher.is_windows", lambda: windows)
+    for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV", "WLIB_GPU_REASON"):
+        monkeypatch.delenv(name, raising=False)
+    apply_render_decision(os.environ, RenderDecision("software", "fallback"))
+    monkeypatch.setenv("WLIB_GPU_REASON", "fallback:software")
+    assert os.environ["QT_QUICK_BACKEND"] == "software"
+    target = r"C:\Games\game.exe" if windows else "/opt/game/game.sh"
+    try:
+        with (
+            patch("os.path.exists", return_value=True),
+            patch("os.access", return_value=True),
+            patch("core.launcher.get_setting", return_value="false"),
+            patch("subprocess.Popen") as popen,
+            patch("threading.Thread"),
+        ):
+            popen.return_value = MagicMock()
+            result = Launcher().launch(target)
+    finally:
+        for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV"):
+            monkeypatch.delenv(name, raising=False)
+    assert result["success"] is True
+    env = popen.call_args.kwargs["env"]
+    for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV", "WLIB_GPU_REASON"):
+        assert name not in env

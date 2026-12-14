@@ -11,6 +11,7 @@ import { EXTENSION_PAIRING_EVENT } from "../../utils/extensionPairing";
 import { loadPlatformCapabilities } from "../../utils/platformCapabilities";
 import { gamingMode } from "../../utils/tvMode";
 import { notifyError } from "../../utils/toast";
+import { startPoller, type Poller } from "../../utils/polling";
 import { useEventListener } from "../../composables/useEventListener";
 import { useOnboarding } from "../../composables/useOnboarding";
 import ExtensionInstallSteps from "../ExtensionInstallSteps.vue";
@@ -37,7 +38,7 @@ const pairedLabel = computed(() => {
   return unique.length > 0 ? `Paired with ${unique.join(", ")}` : "";
 });
 
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let poller: Poller | null = null;
 let disposed = false;
 
 const checkPairing = async () => {
@@ -68,17 +69,15 @@ onMounted(() => {
   void loadPlatformCapabilities().then((caps) => {
     if (!disposed) platformCapabilities.value = caps;
   });
-  pollTimer = setInterval(() => {
-    void checkPairing();
-  }, 2000);
+  // Reads the pairing list only: slows while the window is inactive and runs
+  // at once when it becomes active, e.g. back from the browser (utils/polling.ts).
+  poller = startPoller(checkPairing, () => 2000);
 });
 
 onUnmounted(() => {
   disposed = true;
-  if (pollTimer) {
-    clearInterval(pollTimer);
-    pollTimer = null;
-  }
+  poller?.stop();
+  poller = null;
 });
 </script>
 

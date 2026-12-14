@@ -48,6 +48,7 @@ import { formatLabel } from "../utils/rpgmSaveEditor";
 import { notify, notifyError } from "../utils/toast";
 import RpgmSaveEditor from "./modals/RpgmSaveEditor.vue";
 import RpgmPluginsCard from "./RpgmPluginsCard.vue";
+import { startPoller, type Poller } from "../utils/polling";
 
 const props = defineProps<{
   gameId: number;
@@ -98,11 +99,11 @@ const resumedRun = ref(false);
 
 let loadedFor: number | null = null;
 let requestId = 0;
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let poller: Poller | null = null;
 
 const stopPolling = () => {
-  if (pollTimer !== null) clearInterval(pollTimer);
-  pollTimer = null;
+  poller?.stop();
+  poller = null;
 };
 
 const startPolling = (gameId: number, watchCompletion = false) => {
@@ -110,10 +111,11 @@ const startPolling = (gameId: number, watchCompletion = false) => {
   progress.value = null;
   cancelling.value = false;
   resumedRun.value = watchCompletion;
-  pollTimer = setInterval(async () => {
+  // Reads status only: slows while the window is inactive (utils/polling.ts).
+  poller = startPoller(async () => {
     try {
       const status = await api.getGameToolStatus(gameId);
-      if (props.gameId !== gameId || pollTimer === null) return;
+      if (props.gameId !== gameId || poller === null) return;
       if (status.running) {
         progress.value = status;
         return;
@@ -130,7 +132,7 @@ const startPolling = (gameId: number, watchCompletion = false) => {
     } catch {
       // the run's own response reports failures
     }
-  }, POLL_MS);
+  }, () => POLL_MS);
 };
 
 onBeforeUnmount(() => {

@@ -70,6 +70,24 @@ def packaging_label() -> str:
     return "tar.gz"
 
 
+def rendering_summary(stages: dict[str, dict[str, object]]) -> dict[str, object]:
+    """The rendering mode and its reason, from the startup renderer stage.
+
+    Empty when the startup stage has no rendering decision (an older start
+    path, or a test that did not record one).
+    """
+    startup = stages.get("startup") or {}
+    mode = startup.get("render_mode")
+    if not mode:
+        return {}
+    return {
+        "mode": str(mode),
+        "reason": str(startup.get("render_mode_reason") or ""),
+        "detail": str(startup.get("render_mode_detail") or ""),
+        "fallback_at": str(startup.get("render_fallback_at") or ""),
+    }
+
+
 def collect_basic(app_version: str, extension_version: str) -> dict[str, object]:
     os_name = platform.platform()
     if is_linux():
@@ -108,6 +126,7 @@ def collect_basic(app_version: str, extension_version: str) -> dict[str, object]
         "python": platform.python_version(),
         "qt": qt_version,
         "webengine": webengine_version,
+        "rendering": rendering_summary(stages),
         "renderer_stages": stages,
         "data_path": get_data_dir(),
         "database_path": database.DB_PATH,
@@ -171,6 +190,7 @@ def build_report(
         "python",
         "qt",
         "webengine",
+        "rendering",
         "renderer_stages",
         "data_path",
         "database_path",

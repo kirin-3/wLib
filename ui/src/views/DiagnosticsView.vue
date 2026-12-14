@@ -4,6 +4,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } f
 import { IconAlertTriangle, IconAppWindow, IconArrowLeft, IconClipboardText, IconCopy, IconCpu, IconDatabase, IconFolderOpen, IconLoader2, IconPuzzle, IconRefresh, IconStethoscope, IconTools } from "@tabler/icons-vue";
 import { api, onWebviewReady, type DiagnosticsBasic, type DiagnosticsTools } from "../services/api";
 import { copyText } from "../utils/copyText";
+import { renderingRows } from "../utils/renderingMode";
 import { notify, notifyError } from "../utils/toast";
 
 const basic = ref<DiagnosticsBasic | null>(null);
@@ -21,7 +22,11 @@ const busy = computed(() => basicLoading.value || toolsLoading.value);
 const unavailable = (value: unknown): string => value == null || value === "" ? "Not available"
   : typeof value === "object" ? JSON.stringify(value) : String(value);
 const rendererRows = computed(() => {
-  const rows: [string, string][] = [["Qt", unavailable(basic.value?.qt)], ["WebEngine", unavailable(basic.value?.webengine)]];
+  const rows: [string, string][] = [
+    ...renderingRows(basic.value?.rendering),
+    ["Qt", unavailable(basic.value?.qt)],
+    ["WebEngine", unavailable(basic.value?.webengine)],
+  ];
   for (const stage of ["startup", "runtime"]) {
     const values = basic.value?.renderer_stages[stage];
     if (!values || !Object.keys(values).length) rows.push([`${stage === "startup" ? "Startup" : "Runtime"} probe`, "Not available"]);

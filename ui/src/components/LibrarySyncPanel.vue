@@ -4,6 +4,7 @@ import { computed, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
 import { IconAlertTriangle, IconArrowsExchange, IconCloud, IconEye, IconEyeOff, IconHistory, IconLock, IconLockOpen, IconRefresh } from "@tabler/icons-vue";
 import { api, type LibrarySyncChoice, type LibrarySyncStatus, type SyncSnapshot } from "../services/api";
 import { useModalKeyboard } from "../utils/modalKeyboard";
+import { startPoller, type Poller } from "../utils/polling";
 
 const status = ref<LibrarySyncStatus>({ state: "off" });
 const loading = ref(true);
@@ -23,7 +24,7 @@ const showPassphrase = ref(false);
 // Live check of the two encrypt fields; the submit check stays as the last guard.
 const passphraseMismatch = computed(() => dialog.value === "encrypt" && confirmation.value !== "" && passphrase.value !== confirmation.value);
 const canSubmitPassphrase = computed(() => passphrase.value !== "" && (dialog.value !== "encrypt" || passphrase.value === confirmation.value));
-let timer: ReturnType<typeof setInterval> | undefined;
+let poller: Poller | undefined;
 let requestVersion = 0;
 let previousState = "";
 let pollRunning = false;
@@ -188,11 +189,12 @@ onMounted(async () => {
   await Promise.all([refreshStatus(), loadSnapshots()]);
   // The view can unmount while the first status read is still in flight.
   if (disposed) return;
-  timer = setInterval(() => void refreshStatus(), 1500);
+  // Reads status only: slows while the window is inactive (utils/polling.ts).
+  poller = startPoller(refreshStatus, () => 1500);
 });
 onBeforeUnmount(() => {
   disposed = true;
-  if (timer) clearInterval(timer);
+  poller?.stop();
   requestVersion++;
 });
 </script>
@@ -249,7 +251,7 @@ onBeforeUnmount(() => {
     <footer class="sync-footer"><button type="button" class="sync-link" @click="openPrivacy">Privacy policy</button></footer>
     <Teleport to="body">
       <div v-if="dialog" class="fixed inset-0 z-[100] flex items-center justify-center p-4">
-        <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="closeDialog"></div>
+        <div class="absolute inset-0 bg-black/85" @click="closeDialog"></div>
         <section ref="dialogElement" class="sync-dialog relative w-full max-w-lg rounded-2xl overflow-hidden flex flex-col outline-none" role="dialog" aria-modal="true" aria-labelledby="sync-dialog-title" tabindex="-1">
           <div class="sync-dialog-body">
             <div class="sync-dialog-head">

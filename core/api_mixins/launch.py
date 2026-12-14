@@ -3,8 +3,6 @@
 
 from __future__ import annotations
 
-import json
-from contextlib import suppress
 import os
 import subprocess
 import sys
@@ -12,7 +10,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from typing import TYPE_CHECKING, cast
 
-from core import database
+from core import database, ui_events
 from core.host_platform import (
     host_command,
     host_which,
@@ -573,19 +571,17 @@ class LaunchMixin(ApiBase):
                 return {"success": False, "code": _busy_code(busy), "error": busy}
 
         def on_tick(detail: dict[str, object]) -> None:
-            # evaluate_js can block forever once the window is gone at exit.
-            if self.window and not self.launcher.shutting_down:
-                self.window.evaluate_js(
-                    f"window.dispatchEvent(new CustomEvent('wlib-playtime-tick', {{ detail: {json.dumps(detail)} }}))"
-                )
+            # Never waits for the page (design D5): the monitor's exit check
+            # runs right after this.
+            if not self.launcher.shutting_down:
+                self._post_ui_event("wlib-playtime-tick", detail)
 
         def on_warning(message: str) -> None:
-            if self.window and not self.launcher.shutting_down:
-                detail = json.dumps({"gameId": game_id, "error": message})
-                with suppress(Exception):
-                    self.window.evaluate_js(
-                        f"window.dispatchEvent(new CustomEvent('wlib-launch-command-warning', {{ detail: {detail} }}))"
-                    )
+            if not self.launcher.shutting_down:
+                self._post_ui_event(
+                    "wlib-launch-command-warning",
+                    {"gameId": game_id, "error": message},
+                )
 
         from core.storage_usage import notify_storage_game_starting
 
@@ -642,7 +638,7 @@ class LaunchMixin(ApiBase):
         _ = update_game(
             coerced, {"launch_commands_review": 0}, allow_launch_commands=True
         )
-        return {"success": True}
+        return {"success": True, "changed_game_ids": [coerced]}
 
     def clear_launch_commands(self, game_id: object = None) -> dict[str, object]:
         """Remove imported launch commands that wait for review: a game's
@@ -670,7 +666,7 @@ class LaunchMixin(ApiBase):
             },
             allow_launch_commands=True,
         )
-        return {"success": True}
+        return {"success": True, "changed_game_ids": [coerced]}
 
     def _start_steam_sync(self, icon: str) -> None:
         if not is_linux():
@@ -684,10 +680,8 @@ class LaunchMixin(ApiBase):
         self.steam_sync.schedule()
 
     def _notify_steam_covers(self) -> None:
-        if self.window and not self.launcher.shutting_down:
-            self.window.evaluate_js(
-                "window.dispatchEvent(new Event('wlib-steam-covers'))"
-            )
+        if not self.launcher.shutting_down:
+            self._post_ui_event("wlib-steam-covers")
 
     def get_steam_cover_conversions(self) -> dict[str, object]:
         """Covers Qt cannot decode, for the window to convert to PNG."""
@@ -922,9 +916,15 @@ class LaunchMixin(ApiBase):
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 
-    def set_window_focused(self, focused: bool) -> dict[str, bool]:
+    def set_window_focused(
+        self, focused: bool, ui_busy: object = None
+    ) -> dict[str, bool]:
+        """`ui_busy` (optional, a bool): the UI runs user work (library batches,
+        imports, bulk actions), so a hidden page is not frozen (design D6)."""
         self._window_focused: bool = bool(focused)
         self.controller_watcher.on_focus(self._window_focused)
+        if isinstance(ui_busy, bool):
+            ui_events.set_ui_busy(ui_busy)
         return {"success": True}
 
     def get_controller_presence(self) -> dict[str, bool | None]:

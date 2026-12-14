@@ -882,6 +882,10 @@ def test_install_archive_into_wishlisted_game_with_same_thread_url(tmp_path):
     games = get_all_games()
     assert len(games) == 1
     assert str(games[0]["exe_path"]).endswith("Game.exe")
+    # A partial refresh of the installed game equals its full record.
+    assert installed["changed_game_ids"] == [game_id]
+    full = {game["id"]: game for game in api.get_games()}
+    assert api.get_games_by_ids([game_id])["games"] == [full[game_id]]
 
 
 def test_mod_tool_refused_while_archive_update_runs(tmp_path):

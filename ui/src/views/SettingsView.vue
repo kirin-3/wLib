@@ -5,6 +5,7 @@ import { useGamescopeSettings } from "../composables/useGamescopeSettings";
 import { useOnboarding } from "../composables/useOnboarding";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS } from "../utils/gamescope";
 import { DISPLAY_SERVER_OPTIONS, normalizeDisplayServer } from "../utils/displayServer";
+import { GRAPHICS_RENDERING_OPTIONS, fallbackNote, normalizeGraphicsFallback, normalizeGraphicsRendering, type GraphicsFallback, type GraphicsRendering } from "../utils/renderingMode";
 import type { DisplayServer, GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
 import FieldSaveFeedback from "../components/FieldSaveFeedback.vue";
 import SettingRow from "../components/settings/SettingRow.vue";
@@ -53,6 +54,7 @@ import { api, onWebviewReady } from "../services/api";
 import { gamesStore } from "../composables/useGamesStore";
 const onboarding = useOnboarding();
 import { errorReason, notify, notifyError } from "../utils/toast";
+import { startPoller, type Poller } from "../utils/polling";
 import { motionEnabled, saveMotionPreference } from "../utils/motionPreference";
 import { coverAnimation, saveCoverAnimation } from "../utils/coverAnimation";
 import {
@@ -290,6 +292,23 @@ const saveHtmlBuiltinPlayer = async (event: Event) => {
   htmlBuiltinPlayer.value = value;
   if (!(await saveNow(htmlPlayerStatus, { html_builtin_player: value }))) htmlBuiltinPlayer.value = previous;
 };
+// Graphics rendering applies at the next start (core/render_mode.py). After a
+// GPU failure wLib sets Software and records when; Automatic clears that record.
+const graphicsRendering = ref<GraphicsRendering>("auto");
+const graphicsFallback = ref<GraphicsFallback | null>(null);
+const graphicsRenderingChanged = ref(false);
+const graphicsRenderingStatus = useSaveStatus();
+const saveGraphicsRendering = async (event: Event) => {
+  const value = normalizeGraphicsRendering((event.target as HTMLSelectElement).value);
+  const previous = graphicsRendering.value;
+  graphicsRendering.value = value;
+  if (await saveNow(graphicsRenderingStatus, { graphics_rendering: value })) {
+    graphicsRenderingChanged.value = true;
+    if (value === "auto") graphicsFallback.value = null;
+  } else {
+    graphicsRendering.value = previous;
+  }
+};
 const webPlayerDevtools = ref(true);
 const devtoolsStatus = useSaveStatus();
 const saveWebPlayerDevtools = async (event: Event) => {
@@ -322,7 +341,7 @@ const keepStatus = useSaveStatus();
 const savingLogging = ref(false);
 const loggingStatus = useSaveStatus();
 const protonDownload = ref<ProtonDownloadStatus | null>(null);
-let protonDownloadTimer: ReturnType<typeof setInterval> | null = null;
+let protonDownloadPoller: Poller | null = null;
 const installingDeps = ref(false);
 const installError = ref("");
 const downloadingProton = ref(false);
@@ -644,6 +663,8 @@ const applySettings = (data: SettingsResponse) => {
   if (gameDisplayServerStatus.state.value !== "saving") gameDisplayServer.value = normalizeDisplayServer(data.game_display_server);
   htmlBuiltinPlayer.value = data.html_builtin_player !== false;
   webPlayerDevtools.value = data.web_player_devtools !== false;
+  if (graphicsRenderingStatus.state.value !== "saving") graphicsRendering.value = normalizeGraphicsRendering(data.graphics_rendering);
+  graphicsFallback.value = normalizeGraphicsFallback(data.graphics_fallback);
   applyKeepSetting(data.save_backup_keep);
   savedValues.value = formValues();
 };
@@ -989,8 +1010,8 @@ const openRpgmakerLinuxRepo = () => openExternalPage(RPGMAKER_LINUX_REPO_URL);
 const openUrmPage = () => openExternalPage(URM_PAGE_URL);
 
 const stopProtonDownloadPolling = () => {
-  if (protonDownloadTimer) clearInterval(protonDownloadTimer);
-  protonDownloadTimer = null;
+  protonDownloadPoller?.stop();
+  protonDownloadPoller = null;
 };
 
 const pollProtonDownload = async () => {
@@ -1036,8 +1057,9 @@ const pollProtonDownload = async () => {
 };
 
 const startProtonDownloadPolling = () => {
-  if (protonDownloadTimer) return;
-  protonDownloadTimer = setInterval(pollProtonDownload, 500);
+  if (protonDownloadPoller) return;
+  // Reads status only: slows while the window is inactive (utils/polling.ts).
+  protonDownloadPoller = startPoller(pollProtonDownload, () => 500);
 };
 
 const coverCache = ref({ count: 0, bytes: 0 });
@@ -3163,6 +3185,21 @@ const browseUrm = async () => {
             />
             <div class="ui-toggle"></div>
           </label>
+        </SettingRow>
+
+        <SettingRow data-settings-row="advanced-graphics-rendering" data-settings-bound data-keywords="gpu graphics rendering software hardware acceleration opengl driver crash"
+          v-show="settingsRowVisible('advanced-graphics-rendering')"
+          label="Graphics rendering" control-id="settings-graphics-rendering" help-id="settings-graphics-rendering-help"
+          help="Automatic uses the GPU. Software works without a GPU driver but is slower. Choose Software if the wLib window stays blank, flickers or crashes."
+          :save-state="graphicsRenderingStatus.state.value" :save-error="graphicsRenderingStatus.error.value">
+          <select id="settings-graphics-rendering" class="settings-input w-full sm:w-auto" :value="graphicsRendering"
+            aria-describedby="settings-graphics-rendering-help" :disabled="graphicsRenderingStatus.state.value === 'saving'" @change="saveGraphicsRendering">
+            <option v-for="option in GRAPHICS_RENDERING_OPTIONS" :key="option.value" :value="option.value">{{ option.label }}</option>
+          </select>
+          <template v-if="graphicsRenderingChanged || (graphicsFallback && graphicsRendering === 'software')" #after>
+            <p v-if="graphicsFallback && graphicsRendering === 'software'" class="text-xs mt-1 max-w-prose" style="color: var(--text-secondary)" data-testid="graphics-fallback-note">{{ fallbackNote(graphicsFallback) }}</p>
+            <p v-if="graphicsRenderingChanged" class="text-xs mt-1" style="color: var(--text-secondary)" role="status" data-testid="graphics-restart-note">Restart wLib to apply.</p>
+          </template>
         </SettingRow>
 
         <SettingRow data-settings-row="library-downloads-static-0" data-settings-bound v-show="settingsRowVisible('library-downloads-static-0')"

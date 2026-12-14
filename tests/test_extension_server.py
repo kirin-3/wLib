@@ -353,7 +353,15 @@ def extension_server(tmp_path, monkeypatch):
     ],
 )
 def test_extension_request_validates_host_and_origin(
-    monkeypatch, extension_server, method, path, hosts, origin, dev_mode, status
+    monkeypatch,
+    extension_server,
+    posted_events,
+    method,
+    path,
+    hosts,
+    origin,
+    dev_mode,
+    status,
 ):
     lookup = MagicMock(return_value={"play_status": "Playing"})
     window = MagicMock()
@@ -382,7 +390,7 @@ def test_extension_request_validates_host_and_origin(
             assert json.loads(body)["success"] is False
             assert response.getheader("Access-Control-Allow-Origin") is None
             lookup.assert_not_called()
-            window.evaluate_js.assert_not_called()
+            assert posted_events == []
         else:
             assert response.getheader("Access-Control-Allow-Origin") == origin
     finally:
@@ -408,7 +416,7 @@ def test_extension_request_validates_host_and_origin(
     ],
 )
 def test_extension_open_requires_extension_origin_or_header(
-    monkeypatch, extension_server, headers, status
+    monkeypatch, extension_server, posted_events, headers, status
 ):
     window = MagicMock()
     monkeypatch.setattr(server_module, "window_ref", window)
@@ -427,10 +435,7 @@ def test_extension_open_requires_extension_origin_or_header(
         response = connection.getresponse()
         _ = response.read()
         assert response.status == status
-        opened = any(
-            "wlib-extension-open" in call.args[0]
-            for call in window.evaluate_js.call_args_list
-        )
+        opened = any(name == "wlib-extension-open" for name, _detail in posted_events)
         assert opened is (status == 200)
     finally:
         connection.close()
@@ -465,7 +470,7 @@ def test_extension_add_always_replies_with_failure(
 
 
 def test_extension_wishlist_saves_without_executable_and_rejects_duplicate(
-    monkeypatch, tmp_path, extension_server
+    monkeypatch, tmp_path, extension_server, posted_events
 ):
     from core.database import get_all_games
 
@@ -515,7 +520,7 @@ def test_extension_wishlist_saves_without_executable_and_rejects_duplicate(
     assert game["exe_path"] == ""
     assert game["engine"] == "Ren'Py"
     assert game["tags"] == "sandbox"
-    assert window.evaluate_js.called
+    assert ("wlib-refresh-library", None) in posted_events
 
     status, payload = send()
     assert status == 409 and payload["error_code"] == "duplicate_url"
@@ -602,13 +607,13 @@ def test_extension_check_remains_responsive_while_open_waits(
     evaluating = threading.Event()
     release = threading.Event()
 
-    def evaluate_js(_script):
+    def post_event(_name, _detail=None):
+        # Hold the open request inside its handler.
         evaluating.set()
         assert release.wait(5)
 
-    window = MagicMock()
-    window.evaluate_js.side_effect = evaluate_js
-    monkeypatch.setattr(server_module, "window_ref", window)
+    monkeypatch.setattr(server_module.ui_events, "post_event", post_event)
+    monkeypatch.setattr(server_module, "window_ref", MagicMock())
     monkeypatch.setattr(
         server_module.ExtensionRequestHandler,
         "_find_matching_game",
@@ -668,7 +673,9 @@ def test_second_instance_cannot_share_the_extension_port():
 
 
 @pytest.mark.parametrize("path", ["/api/checkpoint", "/api/check-evil", "/api/openx"])
-def test_extension_get_rejects_prefix_squat_paths(monkeypatch, extension_server, path):
+def test_extension_get_rejects_prefix_squat_paths(
+    monkeypatch, extension_server, posted_events, path
+):
     window = MagicMock()
     monkeypatch.setattr(server_module, "window_ref", window)
     monkeypatch.setattr(
@@ -690,7 +697,7 @@ def test_extension_get_rejects_prefix_squat_paths(monkeypatch, extension_server,
         response = connection.getresponse()
         _ = response.read()
         assert response.status == 404
-        window.evaluate_js.assert_not_called()
+        assert posted_events == []
     finally:
         connection.close()
 
@@ -816,7 +823,7 @@ def test_bridge_rejects_bad_host(extension_server):
 
 
 def test_store_page_wishlist_check_open_and_thread_links(
-    monkeypatch, tmp_path, extension_server
+    monkeypatch, tmp_path, extension_server, posted_events
 ):
     from urllib.parse import urlencode
     from core.api import Api
@@ -855,7 +862,10 @@ def test_store_page_wishlist_check_open_and_thread_links(
         )
         response = connection.getresponse()
         assert json.loads(response.read())["gameId"] == game_id
-        assert "gameId:" in window.evaluate_js.call_args[0][0]
+        assert posted_events[-1] == (
+            "wlib-extension-open",
+            {"url": posted_events[-1][1]["url"], "gameId": game_id},
+        )
         connection.request("POST", "/api/wishlist", json.dumps(payload), headers)
         response = connection.getresponse()
         assert response.status == 409
@@ -1194,7 +1204,9 @@ def test_cached_cover_route_rejects_invalid_names(name):
     handler.send_error.assert_called_once_with(404)
 
 
-def test_runner_endpoints_require_token_and_notify_window(monkeypatch, tmp_path):
+def test_runner_endpoints_require_token_and_notify_window(
+    monkeypatch, tmp_path, posted_events
+):
     from core import steam_runner
 
     monkeypatch.setattr(steam_runner, "get_data_dir", lambda: str(tmp_path))
@@ -1239,10 +1251,10 @@ def test_runner_endpoints_require_token_and_notify_window(monkeypatch, tmp_path)
     handler.do_POST()
     handler.send_response.assert_called_once_with(200)
     api.release_runner_launch.assert_called_once_with(12, "")
-    assert "wlib-refresh-library" in window.evaluate_js.call_args.args[0]
+    assert posted_events == [("wlib-refresh-library", None)]
 
 
-def test_bare_open_only_shows_the_window(monkeypatch):
+def test_bare_open_only_shows_the_window(monkeypatch, posted_events):
     """A second wLib instance sends this without a pairing token."""
     window = MagicMock()
     monkeypatch.setattr(server_module, "window_ref", window)
@@ -1250,7 +1262,7 @@ def test_bare_open_only_shows_the_window(monkeypatch):
     handler.do_GET()
     handler.send_response.assert_called_once_with(200)
     window.show.assert_called_once()
-    window.evaluate_js.assert_not_called()
+    assert posted_events == []
 
 
 def _handler_reply(handler):
@@ -1266,7 +1278,7 @@ def _handler_reply(handler):
     ],
 )
 @pytest.mark.parametrize("path", ["/api/add", "/api/wishlist", "/api/thread-links"])
-def test_unpaired_extension_cannot_post(monkeypatch, path, token, code):
+def test_unpaired_extension_cannot_post(monkeypatch, posted_events, path, token, code):
     window = MagicMock()
     monkeypatch.setattr(server_module, "window_ref", window)
     monkeypatch.setattr(server_module, "api_ref", MagicMock())
@@ -1283,11 +1295,8 @@ def test_unpaired_extension_cannot_post(monkeypatch, path, token, code):
     handler.send_response.assert_called_once_with(403)
     assert _handler_reply(handler)["error_code"] == code
     server_module.api_ref.add_game.assert_not_called()
-    announced = [call.args[0] for call in window.evaluate_js.call_args_list]
-    assert announced == (
-        ["window.dispatchEvent(new Event('wlib-extension-pairing'))"]
-        if code == "pairing_required"
-        else []
+    assert posted_events == (
+        [("wlib-extension-pairing", None)] if code == "pairing_required" else []
     )
 
 
@@ -1366,11 +1375,16 @@ def test_unpaired_bridge_is_refused(extension_server):
     assert status == 403
 
 
+def _last_add_payload(posted_events):
+    name, detail = posted_events[-1]
+    assert name == "wlib-extension-add"
+    assert isinstance(detail, dict)
+    return detail
+
+
 def test_extension_lc_check_open_add_wishlist_and_attach(
-    monkeypatch, tmp_path, extension_server
+    monkeypatch, tmp_path, extension_server, posted_events
 ):
-    import base64
-    import re
     import sqlite3
     from urllib.parse import urlencode
 
@@ -1435,8 +1449,7 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
         },
     )
     assert status == 200
-    js = window.evaluate_js.call_args.args[0]
-    add_payload = json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+    add_payload = _last_add_payload(posted_events)
     assert "pre_launch_command" not in add_payload
     assert "post_exit_command" not in add_payload
     assert add_payload["lc_url"] == lc
@@ -1460,8 +1473,7 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
         },
     )
     assert status == 200
-    js = window.evaluate_js.call_args.args[0]
-    add_payload = json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+    add_payload = _last_add_payload(posted_events)
     assert add_payload["engine"] == ""
     assert add_payload["thread_abandoned"] is True
     status, _ = send(
@@ -1474,8 +1486,7 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
             "prefix_ids": [22, None],
         },
     )
-    js = window.evaluate_js.call_args.args[0]
-    add_payload = json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+    add_payload = _last_add_payload(posted_events)
     assert add_payload["engine"] == "Others"
     assert add_payload["thread_onhold"] is True
     # A mismatched id list leaves every id unknown, as from an older extension.
@@ -1489,8 +1500,7 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
             "prefix_ids": [29, 9],
         },
     )
-    js = window.evaluate_js.call_args.args[0]
-    add_payload = json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+    add_payload = _last_add_payload(posted_events)
     assert add_payload["engine"] == "Others"
 
     # The states come from one source: the page read, else the catalog with its time.
@@ -1510,22 +1520,14 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
             "/api/add",
             {"url": lc, "title": "Page title", "prefixes": ["Ren'Py"]},
         )
-        add_payload = json.loads(
-            base64.b64decode(
-                re.search(r"atob\('([^']+)'\)", window.evaluate_js.call_args.args[0])[1]
-            )
-        )
+        add_payload = _last_add_payload(posted_events)
         assert (add_payload["thread_onhold"], add_payload["thread_abandoned"]) == (
             False,
             False,
         )
         assert "thread_states_seen_at" not in add_payload
         _ = send("POST", "/api/add", {"url": lc, "title": "Page title"})
-        add_payload = json.loads(
-            base64.b64decode(
-                re.search(r"atob\('([^']+)'\)", window.evaluate_js.call_args.args[0])[1]
-            )
-        )
+        add_payload = _last_add_payload(posted_events)
         assert (add_payload["thread_onhold"], add_payload["thread_abandoned"]) == (
             True,
             False,
@@ -1774,10 +1776,8 @@ def test_lc_image_route_fetch_failure_is_a_404(tmp_path, monkeypatch):
 
 
 def test_extension_lc_developer_falls_back_to_the_title(
-    monkeypatch, tmp_path, extension_server
+    monkeypatch, tmp_path, extension_server, posted_events
 ):
-    import base64
-    import re
     import sqlite3
 
     from catalog_server.store import CATALOG_SCHEMA
@@ -1811,8 +1811,7 @@ def test_extension_lc_developer_falls_back_to_the_title(
                 },
             )
             assert connection.getresponse().status == 200
-        js = window.evaluate_js.call_args.args[0]
-        return json.loads(base64.b64decode(re.search(r"atob\('([^']+)'\)", js)[1]))
+        return _last_add_payload(posted_events)
 
     outside = "https://lewdcorner.com/threads/30/"
     payload = add(outside, title="BreedVille [v0.10.0] [Redsky]")

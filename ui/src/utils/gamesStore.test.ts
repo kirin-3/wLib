@@ -127,3 +127,160 @@ test("the loaded callback gets the current list", async () => {
   await store.refresh();
   assert.deepEqual(seen, [[1, 2]]);
 });
+
+// --- Partial refresh (refreshGames, design D8) ---
+
+type ByIds = { success: boolean; games: Game[]; missing: number[] };
+
+const deferred = <T,>() => {
+  let resolve: (value: T) => void = () => {};
+  const promise = new Promise<T>((done) => { resolve = done; });
+  return { promise, resolve };
+};
+
+const partialStore = (server: Game[]) => {
+  const calls: string[] = [];
+  const store = createGamesStore<Game>(
+    async () => { calls.push("full"); return server.map((game) => ({ ...game })); },
+    () => {},
+    async (ids) => {
+      calls.push(`ids:${ids.join(",")}`);
+      const games = server.filter((game) => ids.includes(game.id)).map((game) => ({ ...game }));
+      return { success: true, games, missing: ids.filter((id) => !games.some((game) => game.id === id)) } satisfies ByIds;
+    },
+  );
+  return { store, calls };
+};
+
+test("a partial refresh merges changed games and keeps the other objects", async () => {
+  const server: Game[] = [{ id: 1, title: "Alpha" }, { id: 2, title: "Beta" }, { id: 3, title: "Gamma" }];
+  const { store, calls } = partialStore(server);
+  await store.refresh();
+  const before = store.games.value;
+  server[1] = { id: 2, title: "Beta 2" };
+  assert.equal(await store.refreshGames([2]), true);
+  assert.deepEqual(calls, ["full", "ids:2"]);
+  assert.notEqual(store.games.value, before);
+  assert.equal(store.games.value[0], before[0]);
+  assert.equal(store.games.value[2], before[2]);
+  assert.equal(store.games.value[1].title, "Beta 2");
+  // Nothing changed: the same array stays.
+  const same = store.games.value;
+  await store.refreshGames([1]);
+  assert.equal(store.games.value, same);
+});
+
+test("missing ids leave the list and new ids join it", async () => {
+  const server: Game[] = [{ id: 1, title: "Alpha" }, { id: 2, title: "Beta" }];
+  const { store } = partialStore(server);
+  await store.refresh();
+  server.splice(0, 1);
+  server.push({ id: 7, title: "New" });
+  await store.refreshGames([1, 7]);
+  assert.deepEqual(store.games.value.map((game) => game.id), [2, 7]);
+});
+
+test("partial calls in one tick share one load; no ids load nothing", async () => {
+  const { store, calls } = partialStore([{ id: 1, title: "A" }, { id: 2, title: "B" }]);
+  await store.refresh();
+  await Promise.all([store.refreshGames([1]), store.refreshGames([2, 1])]);
+  assert.deepEqual(calls, ["full", "ids:1,2"]);
+  assert.equal(await store.refreshGames([]), true);
+  assert.deepEqual(calls, ["full", "ids:1,2"]);
+});
+
+test("a later full load wins over an older partial", async () => {
+  const server: Game[] = [{ id: 1, title: "v1" }];
+  const gate = deferred<void>();
+  const calls: string[] = [];
+  const store = createGamesStore<Game>(
+    async () => { calls.push("full"); return server.map((game) => ({ ...game })); },
+    () => {},
+    async () => {
+      calls.push("partial");
+      const answer = { success: true, games: [{ id: 1, title: "partial v2" }], missing: [] };
+      await gate.promise;
+      return answer;
+    },
+  );
+  await store.refresh();
+  const partial = store.refreshGames([1]);
+  await Promise.resolve(); await Promise.resolve();
+  server[0] = { id: 1, title: "full v3" };
+  const full = store.refresh();
+  gate.resolve();
+  await Promise.all([partial, full]);
+  assert.deepEqual(calls, ["full", "partial", "full"]);
+  assert.equal(store.games.value[0].title, "full v3");
+});
+
+test("an older full load does not overwrite a newer partial", async () => {
+  const server: Game[] = [{ id: 1, title: "v1" }];
+  const gate = deferred<void>();
+  let fullLoads = 0;
+  const store = createGamesStore<Game>(
+    async () => {
+      fullLoads++;
+      const answer = server.map((game) => ({ ...game }));
+      if (fullLoads === 2) await gate.promise;
+      return answer;
+    },
+    () => {},
+    async (ids) => ({ success: true, games: server.filter((game) => ids.includes(game.id)).map((game) => ({ ...game })), missing: [] }),
+  );
+  await store.refresh();
+  const full = store.refresh();
+  await Promise.resolve(); await Promise.resolve();
+  // The full load read v1; the change happens after that read.
+  server[0] = { id: 1, title: "v2" };
+  const partial = store.refreshGames([1]);
+  gate.resolve();
+  await Promise.all([full, partial]);
+  assert.equal(store.games.value[0].title, "v2");
+});
+
+test("a full request replaces waiting partials", async () => {
+  const gate = deferred<void>();
+  const calls: string[] = [];
+  let fullLoads = 0;
+  const store = createGamesStore<Game>(
+    async () => {
+      fullLoads++;
+      calls.push("full");
+      if (fullLoads === 2) await gate.promise;
+      return [{ id: 1, title: `full ${fullLoads}` }];
+    },
+    () => {},
+    async (ids) => { calls.push(`ids:${ids.join(",")}`); return { success: true, games: [], missing: [] }; },
+  );
+  await store.refresh();
+  const running = store.refresh();
+  await Promise.resolve(); await Promise.resolve();
+  // Queued behind the running full load, then covered by a newer full request.
+  const partial = store.refreshGames([1]);
+  const replacing = store.refresh();
+  gate.resolve();
+  assert.equal(await partial, true);
+  await Promise.all([running, replacing]);
+  assert.deepEqual(calls, ["full", "full", "full"]);
+  assert.equal(store.games.value[0].title, "full 3");
+});
+
+test("over the limit, a failed partial, or no by-id loader: a full load", async () => {
+  const calls: string[] = [];
+  const store = createGamesStore<Game>(
+    async () => { calls.push("full"); return [{ id: 1, title: "A" }]; },
+    () => {},
+    async () => { calls.push("partial"); return { success: false, error: "boom" }; },
+  );
+  await store.refresh();
+  await store.refreshGames(Array.from({ length: 201 }, (_, index) => index + 1));
+  assert.deepEqual(calls, ["full", "full"]);
+  assert.equal(await store.refreshGames([1]), false);
+  // The failed partial load starts a full load by itself.
+  await store.refresh();
+  assert.deepEqual(calls.slice(2, 4), ["partial", "full"]);
+  const plain = createGamesStore<Game>(async () => { calls.push("plain"); return []; });
+  await plain.refreshGames([1]);
+  assert.equal(calls.at(-1), "plain");
+});

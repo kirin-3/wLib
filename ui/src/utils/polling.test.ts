@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import test from "node:test";
-import { INACTIVE_POLL_MS, pollDelay, startPoller } from "./polling.ts";
+import { INACTIVE_POLL_MS, pollDelay, startPoller, watchActivation, type ActivationSource } from "./polling.ts";
 
 test("polls slow down only while the window is inactive", () => {
   assert.equal(pollDelay(5000, true), 5000);
@@ -38,6 +38,109 @@ test("runNow does not start a second run while one is in flight", async () => {
   const poller = startPoller(() => { runs++; return new Promise<void>((resolve) => { finish = resolve; }); }, () => 60_000, () => true);
   poller.runNow();
   poller.runNow();
+  assert.equal(runs, 1);
+  finish();
+  poller.stop();
+});
+
+class FakeTarget implements ActivationSource {
+  private listeners = new Map<string, Set<() => void>>();
+  addEventListener(type: string, listener: () => void): void {
+    const set = this.listeners.get(type) ?? new Set<() => void>();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+  removeEventListener(type: string, listener: () => void): void {
+    this.listeners.get(type)?.delete(listener);
+  }
+  fire(type: string): void {
+    for (const listener of this.listeners.get(type) ?? []) listener();
+  }
+  count(): number {
+    let total = 0;
+    for (const set of this.listeners.values()) total += set.size;
+    return total;
+  }
+}
+
+test("activation fires only after an inactive period", () => {
+  const win = new FakeTarget();
+  const doc = new FakeTarget();
+  let active = true;
+  let activations = 0;
+  const stop = watchActivation(win, doc, () => active, () => { activations++; });
+
+  win.fire("focus");
+  doc.fire("visibilitychange");
+  assert.equal(activations, 0, "no inactive period: no activation");
+
+  active = false;
+  win.fire("blur");
+  active = true;
+  win.fire("focus");
+  assert.equal(activations, 1, "focus after blur activates");
+  doc.fire("visibilitychange");
+  assert.equal(activations, 1, "a second active event does not fire again");
+
+  active = false;
+  doc.fire("visibilitychange");
+  active = true;
+  doc.fire("visibilitychange");
+  assert.equal(activations, 2, "visible after hidden activates");
+
+  stop();
+  assert.equal(win.count() + doc.count(), 0);
+});
+
+test("a window that starts inactive activates on its first focus", () => {
+  const win = new FakeTarget();
+  const doc = new FakeTarget();
+  let active = false;
+  let activations = 0;
+  watchActivation(win, doc, () => active, () => { activations++; });
+  active = true;
+  win.fire("focus");
+  assert.equal(activations, 1);
+});
+
+test("the poller runs at once on activation after an inactive period", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const win = new FakeTarget();
+  const doc = new FakeTarget();
+  let active = true;
+  let runs = 0;
+  const activation = (callback: () => void) => watchActivation(win, doc, () => active, callback);
+  const poller = startPoller(() => { runs++; }, () => 5000, () => active, activation);
+
+  win.fire("focus");
+  assert.equal(runs, 0, "no run without a preceding inactive period");
+  active = false;
+  win.fire("blur");
+  active = true;
+  win.fire("focus");
+  assert.equal(runs, 1, "activation runs the poll at once");
+  poller.stop();
+  assert.equal(win.count() + doc.count(), 0, "stop removes the activation listener");
+});
+
+test("activation during a running poll does not start a second run", () => {
+  const win = new FakeTarget();
+  const doc = new FakeTarget();
+  let active = true;
+  let runs = 0;
+  let finish: () => void = () => {};
+  const activation = (callback: () => void) => watchActivation(win, doc, () => active, callback);
+  const poller = startPoller(
+    () => { runs++; return new Promise<void>((resolve) => { finish = resolve; }); },
+    () => 60_000,
+    () => active,
+    activation,
+  );
+  poller.runNow();
+  active = false;
+  win.fire("blur");
+  active = true;
+  win.fire("focus");
   assert.equal(runs, 1);
   finish();
   poller.stop();

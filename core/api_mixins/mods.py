@@ -9,7 +9,6 @@ Mods tab polls get_game_mod_status().
 
 from __future__ import annotations
 
-import json
 import os
 import threading
 from collections.abc import Callable, Mapping
@@ -89,13 +88,7 @@ class ModsMixin(ApiBase):
         return {"success": False, "error": "Could not change the mods."}
 
     def _mods_changed(self, game_id: int) -> None:
-        if self.window is not None:
-            detail = json.dumps({"game_id": game_id})
-            with suppress(Exception):
-                self.window.evaluate_js(
-                    "window.dispatchEvent(new CustomEvent('wlib-mods-changed', "
-                    + f"{{detail: {detail}}}))"
-                )
+        self._post_ui_event("wlib-mods-changed", {"game_id": game_id})
 
     def _start_mod_job(
         self,

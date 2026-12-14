@@ -14,6 +14,7 @@ import { mockAttachmentList, readMockAttachments, writeMockAttachments } from ".
 import { rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
 import { readMockCompanions, writeMockCompanions } from "./companions";
 import { MOCK_CATALOG_SOURCES, MOCK_DIAGNOSTICS, MOCK_DIAGNOSTICS_REPORT, MOCK_DIAGNOSTICS_TOOLS, MOCK_SCREENSHOT_SET_B } from "./fixtures";
+import { withMockChangedGameIds } from "./changedGames";
 import { MockGameFiles } from "./gameFiles";
 import { MockDiscover } from "./discover";
 import { MockDownloads } from "./downloads";
@@ -424,6 +425,11 @@ export class MockBackend {
     }
   }
 
+  /** Adds `changed_game_ids` to library-change answers, as the backend does. */
+  withChangedGameIds(method: string, args: unknown[], result: unknown): unknown {
+    return withMockChangedGameIds(method, args, result);
+  }
+
   // Fallback mocks
   respond(method: string, args: unknown[]): unknown {
     const unavailable: ApiErrorResult = {
@@ -629,6 +635,18 @@ export class MockBackend {
           launch_targets: sortMockLaunchTargets(targets.filter((target) => target.game_id === game.id)),
           ...(this._mockPendingMetadata.has(game.id) ? { metadata_pending: true } : {}),
         }));
+      }
+      case "get_games_by_ids": {
+        // Same records as get_games, for the asked ids only (design D8).
+        const ids = args[0];
+        if (!Array.isArray(ids) || !ids.every((id) => Number.isInteger(id) && (id as number) >= 0)) {
+          return { success: false, error: "Game ids must be numbers" };
+        }
+        const unique = [...new Set(ids as number[])];
+        if (unique.length > 500) return { success: false, error: "At most 500 games at once" };
+        const all = this.respond("get_games", []) as GameRecord[];
+        const games = all.filter((game) => unique.includes(game.id));
+        return { success: true, games, missing: unique.filter((id) => !games.some((game) => game.id === id)) };
       }
       case "add_game": {
         const games = readMockGames();
@@ -1091,8 +1109,15 @@ export class MockBackend {
         });
         return { success: true, mock: true, released, started };
       }
-      case "get_diagnostics":
-        return { success: true, basic: MOCK_DIAGNOSTICS, report_basic: MOCK_DIAGNOSTICS_REPORT };
+      case "get_diagnostics": {
+        // The rendering decision follows the mock Graphics rendering setting.
+        const mockSettings = readMockSettings();
+        const fallback = mockSettings.graphics_fallback;
+        const rendering = mockSettings.graphics_rendering === "software"
+          ? { mode: "software", reason: fallback ? "fallback" : "setting", detail: fallback?.message ?? "", fallback_at: fallback?.at ?? "" }
+          : { mode: "gpu", reason: "automatic", detail: "", fallback_at: "" };
+        return { success: true, basic: { ...MOCK_DIAGNOSTICS, rendering }, report_basic: MOCK_DIAGNOSTICS_REPORT };
+      }
       case "get_diagnostics_tools":
         return { success: true, tools: MOCK_DIAGNOSTICS_TOOLS };
       case "get_diagnostics_report":
@@ -1356,6 +1381,14 @@ export class MockBackend {
         }
         if (Object.prototype.hasOwnProperty.call(payload, "save_backup_keep") && !isSaveBackupKeep(payload.save_backup_keep)) {
           return { success: false, error: "Save backups to keep must be 'all' or 1–99" };
+        }
+        // graphics_fallback is read-only for the UI; choosing Automatic clears it.
+        delete payload.graphics_fallback;
+        if (Object.prototype.hasOwnProperty.call(payload, "graphics_rendering")) {
+          if (payload.graphics_rendering !== "auto" && payload.graphics_rendering !== "software") {
+            return { success: false, field: "graphics_rendering", error: "Graphics rendering must be Automatic or Software" };
+          }
+          if (payload.graphics_rendering === "auto") payload.graphics_fallback = null;
         }
         const mergedSettings: Record<string, unknown> = {
           ...readMockSettings(),

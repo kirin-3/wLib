@@ -168,9 +168,15 @@ def choose(
 
 
 def stored_rating_site(
-    game: Mapping[str, object], rows: Mapping[str, Mapping[str, object]]
+    game: Mapping[str, object],
+    rows: Mapping[str, Mapping[str, object]],
+    off: frozenset[str] | None = None,
 ) -> str:
-    """Find the provider whose stored value matches the rating chosen for this game."""
+    """Find the provider whose stored value matches the rating chosen for this game.
+
+    `off` is the set of sites turned off in Settings; a caller that checks
+    many games reads it once and passes it.
+    """
     from core.source_choices import sites_off
     from core.sources.identity import game_identities, source_in_use
 
@@ -183,7 +189,8 @@ def stored_rating_site(
     own = {ref.site: ref for ref in game_identities(game)}
     ignored = set(database.normalize_ignored_sources(game.get("ignored_sources")))
     primary = database.normalize_primary_source(game.get("primary_source"))
-    off = sites_off()
+    if off is None:
+        off = sites_off()
     for site in sorted(
         rows, key=lambda site: (site != primary, builtin_provider_order(site))
     ):
@@ -193,7 +200,7 @@ def stored_rating_site(
             continue
         ref = own.get(site)
         if ref is not None:
-            if external_id != ref.external_id or not source_in_use(game, ref):
+            if external_id != ref.external_id or not source_in_use(game, ref, off=off):
                 continue
         elif row.get("origin") != "group" or f"{site}:{external_id}" in ignored:
             continue

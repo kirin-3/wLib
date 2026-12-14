@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readonly, ref } from "vue";
 import { api } from "../services/api";
+import { refreshEventGameIds } from "./libraryRefresh.ts";
 
 export const TAG_COLOR_SWATCHES = ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"] as const;
 export type TagSwatch = typeof TAG_COLOR_SWATCHES[number];
@@ -95,7 +96,9 @@ export const loadTagColors = shared.load;
 export const colorForTag = shared.colorForTag;
 export const setTagColor = shared.set;
 if (typeof window !== "undefined") {
-  window.addEventListener("wlib-refresh-library", () => {
+  window.addEventListener("wlib-refresh-library", (event) => {
+    // Tag colors are a setting: a change to some games (a partial refresh) leaves them.
+    if (refreshEventGameIds(event)) return;
     void loadTagColors(true).catch(error => console.error("Could not reload tag colors", error));
   });
 }

@@ -18,6 +18,7 @@ import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, resto
 import { errorReason } from "../utils/toast";
 import GameModRow from "./GameModRow.vue";
 import GameRecipes, { type RecipeJobRunner } from "./GameRecipes.vue";
+import { startPoller, type Poller } from "../utils/polling";
 import ModPreviewDialog from "./ModPreviewDialog.vue";
 
 export interface ModSeed {
@@ -77,7 +78,7 @@ const dragFrom = ref<number | null>(null);
 let context: JobContext | null = null;
 let loadedFor: number | null = null;
 let requestId = 0;
-let pollTimer: ReturnType<typeof setInterval> | null = null;
+let poller: Poller | null = null;
 
 const running = computed(() => Boolean(status.value?.running));
 const locked = computed(() => running.value || props.isRunning);
@@ -86,8 +87,8 @@ const pendingRow = computed(() => (running.value && context?.kind === "row" ? co
 const restoreList = computed(() => restoreMods(mods.value, restoreSet.value));
 
 const stopPolling = () => {
-  if (pollTimer !== null) clearInterval(pollTimer);
-  pollTimer = null;
+  poller?.stop();
+  poller = null;
 };
 onBeforeUnmount(stopPolling);
 
@@ -109,7 +110,7 @@ const load = async (gameId: number, keepVisible = false) => {
     restoreSet.value = result.restore_set ?? [];
     restoreChanged.value = result.restore_changed ?? [];
     emit("summary", mods.value.length, badge.value);
-    if (result.status?.running && pollTimer === null) {
+    if (result.status?.running && poller === null) {
       status.value = result.status;
       startPolling(gameId);
     }
@@ -171,10 +172,12 @@ const finishJob = async (gameId: number, finished: GameModStatus) => {
 
 const startPolling = (gameId: number) => {
   stopPolling();
-  pollTimer = setInterval(async () => {
+  // Reads status only; the finished-job handlers only update this tab.
+  // Slows while the window is inactive (utils/polling.ts).
+  poller = startPoller(async () => {
     try {
       const next = await api.getGameModStatus(gameId);
-      if (props.gameId !== gameId || pollTimer === null) return;
+      if (props.gameId !== gameId || poller === null) return;
       status.value = next;
       if (!next.running) {
         stopPolling();
@@ -183,7 +186,7 @@ const startPolling = (gameId: number) => {
     } catch {
       // The next poll tries again.
     }
-  }, 400);
+  }, () => 400);
 };
 
 const startJob = async (job: JobContext, call: () => Promise<ApiBasicResponse>): Promise<boolean> => {
@@ -256,7 +259,7 @@ watch(
 
 useEventListener(window, "wlib-mods-changed", (event: Event) => {
   const detail = (event as CustomEvent<{ game_id?: number }>).detail;
-  if (detail?.game_id === props.gameId && loadedFor === props.gameId && pollTimer === null) void load(props.gameId, true);
+  if (detail?.game_id === props.gameId && loadedFor === props.gameId && poller === null) void load(props.gameId, true);
 });
 
 const inspect = (kind: "file" | "folder", path: string, seed: ModSeed | null = null, archivePassword = "") =>

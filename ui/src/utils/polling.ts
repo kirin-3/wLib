@@ -14,21 +14,95 @@ export function pollDelay(baseMs: number, active: boolean): number {
   return active ? baseMs : Math.max(baseMs, INACTIVE_POLL_MS);
 }
 
+/** Adds and removes an event listener (a window or a document). */
+export interface ActivationSource {
+  addEventListener(type: string, listener: () => void): void;
+  removeEventListener(type: string, listener: () => void): void;
+}
+
+/**
+ * Calls `onActivated` when the window becomes active (focus, or the page
+ * becoming visible) after an inactive period (blur, hidden, or inactive at
+ * the start). Returns a function that removes the listeners.
+ */
+export function watchActivation(
+  win: ActivationSource,
+  doc: ActivationSource,
+  isActive: () => boolean,
+  onActivated: () => void,
+): () => void {
+  let inactive = !isActive();
+  const check = () => {
+    if (!isActive()) {
+      inactive = true;
+      return;
+    }
+    if (!inactive) return;
+    inactive = false;
+    onActivated();
+  };
+  win.addEventListener("focus", check);
+  win.addEventListener("blur", check);
+  doc.addEventListener("visibilitychange", check);
+  return () => {
+    win.removeEventListener("focus", check);
+    win.removeEventListener("blur", check);
+    doc.removeEventListener("visibilitychange", check);
+  };
+}
+
+export type ActivationSubscribe = (callback: () => void) => () => void;
+
+const activationCallbacks = new Set<() => void>();
+let stopActivationWatch: (() => void) | null = null;
+
+/**
+ * Calls `callback` each time the window becomes active after an inactive
+ * period (design D7): the "current data after hidden" signal. Returns an
+ * unsubscribe function. Without a browser window it does nothing.
+ */
+export const onWindowActivated: ActivationSubscribe = (callback) => {
+  if (typeof window === "undefined" || typeof document === "undefined") return () => {};
+  activationCallbacks.add(callback);
+  stopActivationWatch ??= watchActivation(window, document, windowActive, () => {
+    for (const run of [...activationCallbacks]) {
+      try {
+        run();
+      } catch (error) {
+        console.error("Window activation handler failed", error);
+      }
+    }
+  });
+  return () => {
+    activationCallbacks.delete(callback);
+    if (activationCallbacks.size === 0 && stopActivationWatch) {
+      stopActivationWatch();
+      stopActivationWatch = null;
+    }
+  };
+};
+
 export interface Poller {
   /** Polls now, unless a poll is already running, and restarts the wait. */
   runNow(): void;
   stop(): void;
 }
 
-/** Runs `task` repeatedly, waiting `baseMs()` between runs (longer while the window is inactive). */
+/**
+ * Runs `task` repeatedly, waiting `baseMs()` between runs (longer while the
+ * window is inactive). It also runs at once when the window becomes active
+ * after an inactive period, so the view is current without a reload.
+ */
 export function startPoller(
   task: () => unknown,
   baseMs: () => number,
   isActive: () => boolean = windowActive,
+  activation: ActivationSubscribe = onWindowActivated,
 ): Poller {
   let timer: ReturnType<typeof setTimeout> | undefined;
   let running = false;
   let stopped = false;
+  let unsubscribe: () => void = () => {};
   const schedule = () => {
     if (stopped) return;
     timer = setTimeout(run, pollDelay(baseMs(), isActive()));
@@ -46,17 +120,20 @@ export function startPoller(
       schedule();
     }
   };
+  const runNow = () => {
+    if (stopped || running) return;
+    if (timer) clearTimeout(timer);
+    void run();
+  };
   schedule();
+  unsubscribe = activation(runNow);
   return {
-    runNow() {
-      if (stopped || running) return;
-      if (timer) clearTimeout(timer);
-      void run();
-    },
+    runNow,
     stop() {
       stopped = true;
       if (timer) clearTimeout(timer);
       timer = undefined;
+      unsubscribe();
     },
   };
 }

@@ -69,7 +69,7 @@ const apply = () => {
 <template>
   <Teleport to="body">
     <div v-if="isOpen" class="fixed inset-0 z-[150] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="close"></div>
+      <div class="absolute inset-0 bg-black/85" @click="close"></div>
       <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="bulk-wine-title" tabindex="-1" class="bulk-wine w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none">
         <div class="px-6 pt-6 pb-4 overflow-y-auto min-h-0 space-y-5">
           <div class="flex gap-4">

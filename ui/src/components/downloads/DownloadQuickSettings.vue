@@ -53,7 +53,7 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
 <template>
   <Teleport to="body">
     <div v-if="isOpen" class="fixed inset-0 z-[150] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="close"></div>
+      <div class="absolute inset-0 bg-black/85" @click="close"></div>
       <section ref="dialog" role="dialog" aria-modal="true" aria-labelledby="download-settings-title" tabindex="-1" class="quick w-full max-w-lg rounded-2xl relative overflow-hidden flex flex-col max-h-[calc(var(--app-vh)*0.9)] outline-none" data-testid="download-quick-settings">
         <div class="px-6 pt-5 pb-5 overflow-y-auto min-h-0">
           <div class="flex items-start justify-between gap-3">

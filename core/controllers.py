@@ -283,7 +283,7 @@ class ControllerWatcher:
                 self._condition.notify_all()
             thread = self._thread
         if thread is not None and thread is not threading.current_thread():
-            # An in-flight evaluate_js may still be waiting on a closing renderer.
+            # An in-flight presence callback may still be running; do not wait long.
             thread.join(timeout=0.5)
 
     def on_focus(self, focused: bool) -> None:

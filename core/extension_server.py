@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol, cast, override
 from urllib.parse import urlsplit
 
-from core import lewdcorner
+from core import lewdcorner, ui_events
 from collections.abc import Callable
 
 from core.api import APP_VERSION
@@ -74,8 +74,6 @@ window_minimized = threading.Event()
 
 class ExtensionWindow(Protocol):
     on_top: bool
-
-    def evaluate_js(self, script: str) -> object: ...
 
 
 class _ShowableWindow(Protocol):
@@ -216,9 +214,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             self._log_pairing_refusal(token, origin, state, new_request)
         if new_request and window_ref:
             try:
-                _ = cast(ExtensionWindow, window_ref).evaluate_js(
-                    "window.dispatchEvent(new Event('wlib-extension-pairing'))"
-                )
+                ui_events.post_event("wlib-extension-pairing")
             except Exception as exc:
                 print(f"[wLib] Failed to announce extension pairing request: {exc}")
         elif new_request:
@@ -512,9 +508,6 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
         return {"success": False, "error": "No matching game can accept this thread"}
 
     def _open_add_dialog(self, payload: dict[str, object]) -> None:
-        import base64
-
-        active_window = cast(ExtensionWindow, window_ref)
         # Only the Game Detail form sets launch commands; a page never does.
         payload = {
             key: value
@@ -522,9 +515,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             if key
             not in ("pre_launch_command", "post_exit_command", "launch_commands_review")
         }
-        encoded = base64.b64encode(json.dumps(payload).encode("utf-8")).decode("utf-8")
-        js_code = f"window.dispatchEvent(new CustomEvent('wlib-extension-add', {{ detail: JSON.parse(decodeURIComponent(escape(atob('{encoded}')))) }}));"
-        _ = active_window.evaluate_js(js_code)
+        ui_events.post_event("wlib-extension-add", payload)
 
     def _get_allowed_origin(self) -> str | None:
         origin = (self.headers.get("Origin") or "").strip()
@@ -967,19 +958,10 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     active_window.on_top = False
                     # Tell the frontend to open the edit modal for this game
                     if resolved_url:
-                        import base64
-
-                        resolved_url_text = str(resolved_url)
-                        b64_url = base64.b64encode(
-                            resolved_url_text.encode("utf-8")
-                        ).decode("utf-8")
-                        id_field = (
-                            f", gameId: {resolved_game_id}"
-                            if resolved_game_id is not None
-                            else ""
-                        )
-                        js_code = f"window.dispatchEvent(new CustomEvent('wlib-extension-open', {{ detail: {{ url: decodeURIComponent(escape(atob('{b64_url}'))){id_field} }} }}));"
-                        _ = active_window.evaluate_js(js_code)
+                        open_detail: dict[str, object] = {"url": str(resolved_url)}
+                        if resolved_game_id is not None:
+                            open_detail["gameId"] = resolved_game_id
+                        ui_events.post_event("wlib-extension-open", open_detail)
                 except Exception as e:
                     print(f"[wLib] Failed to process extension open event: {e}")
                     success = False
@@ -1109,27 +1091,20 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     api_ref.release_runner_launch(
                         ended_id, str(payload.get("launchId") or "")
                     )
-                active_window = cast(ExtensionWindow, window_ref)
-                _ = active_window.evaluate_js(
-                    "window.dispatchEvent(new Event('wlib-refresh-library'))"
-                )
+                ui_events.post_event("wlib-refresh-library")
                 if payload.get("state") == "error":
-                    detail = json.dumps(
-                        {"error": str(payload.get("error") or "Launch failed")}
-                    )
-                    _ = active_window.evaluate_js(
-                        f"window.dispatchEvent(new CustomEvent('wlib-launch-error', {{detail: {detail}}}))"
+                    ui_events.post_event(
+                        "wlib-launch-error",
+                        {"error": str(payload.get("error") or "Launch failed")},
                     )
                 elif payload.get("state") == "warning":
                     # An After exit command of a runner launch failed.
-                    detail = json.dumps(
+                    ui_events.post_event(
+                        "wlib-launch-command-warning",
                         {
                             "gameId": ended_id if isinstance(ended_id, int) else None,
                             "error": str(payload.get("error") or ""),
-                        }
-                    )
-                    _ = active_window.evaluate_js(
-                        f"window.dispatchEvent(new CustomEvent('wlib-launch-command-warning', {{detail: {detail}}}))"
+                        },
                     )
                 runner_ok = True
                 runner_status = 200
@@ -1254,10 +1229,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         status = 400
                     elif window_ref:
                         try:
-                            active_window = cast(ExtensionWindow, window_ref)
-                            _ = active_window.evaluate_js(
-                                "window.dispatchEvent(new Event('wlib-refresh-library'))"
-                            )
+                            ui_events.post_event("wlib-refresh-library")
                         except Exception as e:
                             print(
                                 f"[wLib] Failed to refresh library after wishlist: {e}"

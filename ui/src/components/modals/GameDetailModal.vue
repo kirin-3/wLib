@@ -6,6 +6,7 @@ import SettingsHelpLink from "../settings/SettingsHelpLink.vue";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
 import { useControllerActions } from "../../utils/controllerActions";
+import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Ref } from "vue";
@@ -462,7 +463,7 @@ const undoSourceAction = async (gameId: number, previous: Record<string, unknown
   if (!result.success) {
     throw new Error(result.error || "Could not restore previous source state");
   }
-  window.dispatchEvent(new Event("wlib-refresh-library"));
+  // api.updateGame already sent the library refresh for this game.
   if (isOpen.value && props.game?.id === gameId) {
     await loadGameSources(gameId);
   }
@@ -478,7 +479,7 @@ const makePrimarySource = async (source: SourceRowViewModel) => {
       notifyError(result.error || "Could not change primary source.");
       return;
     }
-    window.dispatchEvent(new Event("wlib-refresh-library"));
+    // The API call already sent the library refresh (partial when it named the game).
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
@@ -503,7 +504,7 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
       notifyError(result.error || "Could not update source.");
       return;
     }
-    window.dispatchEvent(new Event("wlib-refresh-library"));
+    // The API call already sent the library refresh (partial when it named the game).
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
@@ -535,7 +536,7 @@ const resetFieldToSource = async (field: string) => {
       formSetters[formKey](nextVal);
       setBaseline(formKey, nextVal);
     }
-    window.dispatchEvent(new Event("wlib-refresh-library"));
+    // The API call already sent the library refresh (partial when it named the game).
     await loadGameSources(gameId);
     if (result.changed && result.previous) {
       const previous = result.previous;
@@ -1169,9 +1170,10 @@ const setSteamMark = async (event: Event) => {
 };
 watch(() => [isOpen.value, props.game?.id, activeTab.value, platformCapabilities.value.platform] as const, ([open, id, tab, platform], _previous, cleanup) => {
   if (!open || !id || tab !== "Launch" || platform !== "linux") return;
-  void refreshSteamState();
-  const timer = setInterval(refreshSteamState, 3000);
-  cleanup(() => clearInterval(timer));
+  // Reads status only: slows while the window is inactive (utils/polling.ts).
+  const poller = startPoller(refreshSteamState, () => 3000);
+  poller.runNow();
+  cleanup(() => poller.stop());
 });
 
 const lastSyncedId = ref<number | null>(null);

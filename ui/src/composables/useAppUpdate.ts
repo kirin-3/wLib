@@ -71,6 +71,9 @@ const showRestartToast = () => {
 const ensurePolling = () => {
   const active = isAppUpdateActive(status.value);
   if (active && pollTimer === undefined) {
+    // Keeps its timing (not startPoller): a finished download found by this
+    // poll starts the restart countdown, which must not wait 30 s more while
+    // the window is inactive (design D7).
     pollTimer = setInterval(() => void refresh(), POLL_MS);
   } else if (!active && pollTimer !== undefined) {
     clearInterval(pollTimer);

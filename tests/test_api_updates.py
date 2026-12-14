@@ -1761,7 +1761,7 @@ def test_api_update_game_response_omits_finished_version_when_not_filled():
 
     result = api.update_game(game_id, {"rating": "9/10"})
 
-    assert result == {"success": True}
+    assert result == {"success": True, "changed_game_ids": [game_id]}
 
 
 def test_browse_file_uses_linux_fallback_order(monkeypatch, tmp_path):
@@ -4341,7 +4341,9 @@ def test_launch_counts_playtime_when_session_cannot_start(monkeypatch):
     assert get_all_games()[0]["playtime_seconds"] == 180
 
 
-def test_launch_journal_keeps_launch_version_and_buffers_early_exit(monkeypatch):
+def test_launch_journal_keeps_launch_version_and_buffers_early_exit(
+    monkeypatch, posted_events
+):
     from core.database import get_play_sessions
 
     api = Api()
@@ -4365,9 +4367,11 @@ def test_launch_journal_keeps_launch_version_and_buffers_early_exit(monkeypatch)
     assert sessions[0]["duration_seconds"] == 300
     assert sessions[0]["ended_at"]
     assert get_all_games()[0]["last_played_version"] == "0.7"
-    event = api.window.evaluate_js.call_args.args[0]
-    assert '"lastPlayedVersion": "0.7"' in event
-    assert f'"sessionId": {sessions[0]["id"]}' in event
+    name, event = posted_events[-1]
+    assert name == "wlib-playtime-tick"
+    assert isinstance(event, dict)
+    assert event["lastPlayedVersion"] == "0.7"
+    assert event["sessionId"] == sessions[0]["id"]
     assert api.get_game_play_sessions(game_id)["sessions"] == sessions
     monkeypatch.setattr(
         "core.database.get_play_sessions",
@@ -5961,6 +5965,9 @@ def test_single_check_of_archived_game_reports_no_update(monkeypatch):
     assert result["version"] == "0.7.1"
     assert result["has_update"] is False
     assert result["archived"] is True
+    assert result["changed_game_ids"] == [archived]
+    full = {game["id"]: game for game in api.get_games()}
+    assert api.get_games_by_ids([archived])["games"] == [full[archived]]
     assert (
         next(g for g in get_all_games() if g["id"] == archived)["latest_version"]
         == "0.7.1"

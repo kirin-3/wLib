@@ -196,6 +196,11 @@ def test_open_browser_tracks_wishlist_only_after_open(
     result = api.open_update_download_in_browser(game_id, link_id)
     assert opened == ["https://gofile.io/d/demo"]
     assert result["success"] is (case in ("wishlist", "installed"))
+    if result["success"]:
+        # The partial refresh names the game (record equality: test_changed_game_ids.py).
+        assert result["changed_game_ids"] == [game_id]
+    else:
+        assert "changed_game_ids" not in result
     if case == "wishlist":
         job = api._download_queue.get(result["job_id"])
         assert job.kind == "browser" and job.version == "v2"

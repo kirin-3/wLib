@@ -108,6 +108,7 @@ class UpdatesMixin(ApiBase):
                     "has_update": False,
                     "no_version": True,
                     "note": "Checked VNDB; no version to compare.",
+                    "changed_game_ids": [gid],
                 }
             if not version:
                 return {
@@ -124,12 +125,18 @@ class UpdatesMixin(ApiBase):
                 )
             if result.get("latest_site") in ("lc", "both") or earlier.get("lc"):
                 self.source_resolver.enqueue([gid])
-            return {
+            response: dict[str, object] = {
                 **result,
                 "success": True,
                 "version": version,
                 "metadata_updated": metadata_updated,
             }
+            # F95 thread URLs are unique in the library, so the page values
+            # change only this game; more than one changed game (an older
+            # library with a duplicate) asks for a full refresh.
+            if metadata_updated <= 1:
+                response["changed_game_ids"] = [gid]
+            return response
         except Exception as exc:
             return {"success": False, "error": str(exc), "error_code": "check_failed"}
 

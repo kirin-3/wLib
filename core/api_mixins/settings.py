@@ -24,7 +24,7 @@ from core.bridge_exposure import hide_from_js, python_only
 from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
 from core.api_mixins.base import ApiBase
-from core import display_server, lewdcorner, source_tags
+from core import display_server, lewdcorner, render_mode, source_tags
 from core.source_choices import SOURCES_OFF_SETTING, normalize_sources_off
 from core.api_mixins.types import (
     OpenPathResult,
@@ -208,6 +208,15 @@ class SettingsMixin(ApiBase):
                 get_setting_fn(source_tags.SETTING)
             ),
             **self._lc_plus_settings(get_setting_fn),
+            # Device-local, like the two rendering rows below: each device has
+            # its own GPU. graphics_fallback is read-only (set at start after a
+            # GPU failure, cleared by choosing Automatic).
+            render_mode.GRAPHICS_RENDERING_SETTING: render_mode.normalize_rendering_setting(
+                get_setting_fn(render_mode.GRAPHICS_RENDERING_SETTING)
+            ),
+            render_mode.GRAPHICS_FALLBACK_SETTING: render_mode.parse_fallback(
+                get_setting_fn(render_mode.GRAPHICS_FALLBACK_SETTING)
+            ),
             # Device-local: never exported or synced, so each device shows the
             # "wLib updated" notice for its own updates.
             WHATS_NEW_SEEN_SETTING: str(get_setting_fn(WHATS_NEW_SEEN_SETTING) or ""),
@@ -388,6 +397,17 @@ class SettingsMixin(ApiBase):
                     "field": display_key,
                     "error": "Display server must be Auto, X11, or Wayland",
                 }
+        rendering_key = render_mode.GRAPHICS_RENDERING_SETTING
+        rendering_value: str | None = None
+        if rendering_key in settings_map:
+            raw_rendering = settings_map[rendering_key]
+            if raw_rendering not in render_mode.RENDERING_CHOICES:
+                return {
+                    "success": False,
+                    "field": rendering_key,
+                    "error": "Graphics rendering must be Automatic or Software",
+                }
+            rendering_value = cast(str, raw_rendering)
         sources_off: list[str] | None = None
         if SOURCES_OFF_SETTING in settings_map:
             raw_off = settings_map[SOURCES_OFF_SETTING]
@@ -710,6 +730,13 @@ class SettingsMixin(ApiBase):
                 update_setting_fn(
                     WHATS_NEW_SEEN_SETTING, payload_text(WHATS_NEW_SEEN_SETTING).strip()
                 )
+            if rendering_value is not None:
+                # Device-local (not in GENERAL_SETTINGS_KEYS or PATH_SETTINGS_KEYS):
+                # each device has its own GPU. Automatic clears the record of
+                # an automatic switch, so the next start tries the GPU again.
+                update_setting_fn(rendering_key, rendering_value)
+                if rendering_value == render_mode.RENDERING_AUTO:
+                    update_setting_fn(render_mode.GRAPHICS_FALLBACK_SETTING, "")
             if "update_notifications" in settings_map:
                 update_setting_fn(
                     "update_notifications",

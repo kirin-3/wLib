@@ -690,6 +690,8 @@ class DownloadsMixin(ApiBase):
         if job is not None:
             _save_wishlist_download_version(job)
             response["job_id"] = job.id
+        if response.get("success"):
+            response["changed_game_ids"] = [wanted]
         return response
 
     def _change_browser_row(
@@ -1526,7 +1528,11 @@ class DownloadsMixin(ApiBase):
                 print(
                     f"[wLib] Failed to update storage report after install {installed_id}: {exc}"
                 )
-        return {"success": True, **result}
+        response: dict[str, object] = {"success": True, **result}
+        if isinstance(installed_id, int):
+            # The installed (or new) game; a new game joins the list by id.
+            response["changed_game_ids"] = [installed_id]
+        return response
 
     def find_download_offers(self) -> dict[str, object]:
         from core.archive_install import (

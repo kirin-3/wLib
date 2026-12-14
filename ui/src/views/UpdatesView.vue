@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 import { gameCoverSrc } from "../utils/gameCover";
 import CoverImage from "../components/CoverImage.vue";
@@ -63,6 +64,7 @@ import { appUpdateCardView, type AppUpdateAction } from "../utils/appUpdateView"
 import { copyText } from "../utils/copyText";
 import { copyLink } from "../utils/copyLink";
 import type { AppUpdateMethod } from "../services/api";
+import { startPoller, type Poller } from "../utils/polling";
 
 interface AppUpdateState {
   version: string;
@@ -227,7 +229,7 @@ const setDesktopNotifications = async (event: Event) => {
   }
 };
 const lastAutoCheck = ref("");
-let pollInterval: ReturnType<typeof setInterval> | null = null;
+let statusPoller: Poller | null = null;
 let statusRequest = 0;
 // Set when the view unmounts: onWebviewReady may answer after that, and it must
 // not leave a status poll running for a page that is gone.
@@ -327,9 +329,9 @@ const cancelCheck = async () => {
 // Without a readable status the loop cannot see the check finish, so keeping it
 // alive would poll every 2 s forever and never run the completion handlers.
 const stopPolling = () => {
-  if (pollInterval) {
-    clearInterval(pollInterval);
-    pollInterval = null;
+  if (statusPoller) {
+    statusPoller.stop();
+    statusPoller = null;
   }
 };
 
@@ -368,8 +370,10 @@ const pollStatus = async () => {
 const startPolling = () => {
   if (disposed) return;
   stopPolling();
-  pollInterval = setInterval(pollStatus, 2000);
-  pollStatus();
+  // Reads status only; slows to 30 s while the window is inactive and runs at
+  // once when it becomes active again (utils/polling.ts).
+  statusPoller = startPoller(pollStatus, () => 2000);
+  statusPoller.runNow();
 };
 
 const retryStatus = () => {
@@ -862,7 +866,7 @@ const runAppUpdateAction = (action: AppUpdateAction) => {
 // It shares the poll's request counter so an older snapshot from an earlier
 // refresh cannot replace a newer one that resolved first.
 const adoptBackgroundCheck = async () => {
-  if (status.value.running || pollInterval) return;
+  if (status.value.running || statusPoller) return;
   const request = ++statusRequest;
   try {
     const s = await api.getUpdateStatus();
@@ -877,8 +881,9 @@ const adoptBackgroundCheck = async () => {
   }
 };
 
-const handleLibraryRefresh = async () => {
-  await Promise.all([loadGames(), loadDownloadOffers()]);
+const handleLibraryRefresh = async (event: Event) => {
+  const ids = refreshEventGameIds(event);
+  await Promise.all([ids ? gamesStore.refreshGames(ids) : loadGames(), loadDownloadOffers()]);
   await adoptBackgroundCheck();
 };
 

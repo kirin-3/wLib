@@ -40,6 +40,30 @@ def pytest_sessionfinish(session, exitstatus):
 
 
 @pytest.fixture(autouse=True)
+def _fresh_ui_events():
+    """Each test starts with an empty UI event queue (core/ui_events.py)."""
+    from core import ui_events
+
+    _ = ui_events.reset_for_tests()
+    yield
+    _ = ui_events.reset_for_tests()
+
+
+@pytest.fixture
+def posted_events(monkeypatch) -> list[tuple[str, object]]:
+    """Record the (name, detail) of every UI event the code under test posts."""
+    from core import ui_events
+
+    events: list[tuple[str, object]] = []
+
+    def record(name: str, detail: object = None) -> None:
+        events.append((name, detail))
+
+    monkeypatch.setattr(ui_events, "post_event", record)
+    return events
+
+
+@pytest.fixture(autouse=True)
 def _no_pending_attachment_holds(monkeypatch):
     """Failed attachment holds are remembered in memory; start each test empty."""
     import core.game_attachments

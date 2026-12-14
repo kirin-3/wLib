@@ -11,4 +11,5 @@ export const gamesStore = createGamesStore<GameRecord>(
     settleRemovals(games.map((game) => game.id));
     settleUninstalls(games);
   },
+  (ids) => api.getGamesByIds(ids),
 );

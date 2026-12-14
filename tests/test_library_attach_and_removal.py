@@ -52,6 +52,6 @@ def test_remove_game_finishes_cleanup_when_cached_cover_cannot_be_deleted(monkey
         "core.game_attachments.remove_game_attachments", removed_attachments.append
     )
 
-    assert api.delete_game(game_id) == {"success": True}
+    assert api.delete_game(game_id) == {"success": True, "changed_game_ids": [game_id]}
     assert get_game(game_id) is None
     assert removed_attachments == [game_id]

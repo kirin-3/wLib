@@ -8,11 +8,12 @@ import { notify, notifyError } from "../utils/toast";
 import { useSaveStatus } from "../composables/useSaveStatus";
 import SettingRow from "./settings/SettingRow.vue";
 import SettingsHelpLink from "./settings/SettingsHelpLink.vue";
+import { startPoller, type Poller } from "../utils/polling";
 
 const settingsRowVisible = useSettingsRowVisibility();
 
 const status = ref<SteamStatus | null>(null);
-let timer: ReturnType<typeof setInterval> | null = null;
+let poller: Poller | null = null;
 const refresh = async () => {
   try { status.value = await api.getSteamStatus(); }
   catch (error) { console.error("Could not load Steam status", error); }
@@ -49,8 +50,9 @@ const sync = async () => {
   else notify("Steam synchronization started.", "info");
   await refresh();
 };
-onMounted(() => { void refresh(); timer = setInterval(refresh, 3000); });
-onUnmounted(() => { if (timer) clearInterval(timer); });
+// Reads status only: slows while the window is inactive (utils/polling.ts).
+onMounted(() => { poller = startPoller(refresh, () => 3000); poller.runNow(); });
+onUnmounted(() => { poller?.stop(); });
 </script>
 
 <template>

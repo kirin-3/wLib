@@ -698,7 +698,7 @@ const save = () => {
   >
     <!-- Overlay -->
     <div
-      class="absolute inset-0 bg-black/70 backdrop-blur-sm transition-opacity"
+      class="absolute inset-0 bg-black/85 transition-opacity"
       @click="closeFromBackdrop"
     ></div>
 

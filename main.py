@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import time
+from contextlib import suppress
 from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
 from collections.abc import Buffer, Callable, MutableMapping
@@ -106,6 +107,7 @@ from core.app_log import setup_app_log  # noqa: E402
 from core.diagnostics import record_renderer_stage  # noqa: E402
 from core import exit_watchdog  # noqa: E402
 from core.page_server import install_page_server_adapter  # noqa: E402
+from core import render_mode  # noqa: E402
 from core.webview_threads import install_daemon_bridge_threads  # noqa: E402
 from core.webview_permissions import install_qt_feature_permission_handler  # noqa: E402
 from core import extension_server as extension_server_module  # noqa: E402
@@ -1042,8 +1044,154 @@ PAGE_SERVER_PORT_BUSY_MESSAGE = (
 )
 
 
+def prepare_render_mode(
+    data_dir: str, environ: MutableMapping[str, str] | None = None
+) -> render_mode.RenderDecision:
+    """Choose GPU or software rendering before Qt starts (design D3, D4).
+
+    A crash guard left by an earlier run means its window renderer failed:
+    switch the Graphics rendering setting to Software and record when and why.
+    The setting stays until the user chooses Automatic. The database must be
+    ready (Api() created).
+    """
+    import sqlite3
+
+    from core.database import get_setting, update_settings
+
+    env = os.environ if environ is None else environ
+    path = render_mode.guard_path(data_dir)
+    record = render_mode.read_guard(path)
+    found_fallback: dict[str, str] | None = None
+    if record is not None and not record.means_gpu_failure:
+        # The renderer had run well before the process ended without a clean
+        # close (power cut, hard reset, killed process): not a GPU failure.
+        print("[wLib] The last run did not close cleanly after its window loaded.")
+        _ = render_mode.take_guard(path)
+        record = None
+    if record is not None:
+        found_fallback = render_mode.fallback_from_guard(record)
+        print(
+            "[wLib] The last start failed in the GPU renderer "
+            + f"({found_fallback['reason']}: {found_fallback['message'] or 'no message'}); "
+            + "using software rendering until Graphics rendering is set to Automatic."
+        )
+        try:
+            update_settings(
+                {
+                    render_mode.GRAPHICS_RENDERING_SETTING: render_mode.RENDERING_SOFTWARE,
+                    render_mode.GRAPHICS_FALLBACK_SETTING: json.dumps(found_fallback),
+                }
+            )
+        except (sqlite3.Error, OSError) as exc:
+            # Keep the guard: the next start tries to record it again.
+            print(f"[wLib] Could not save the software rendering fallback: {exc}")
+        else:
+            _ = render_mode.take_guard(path)
+    try:
+        setting = get_setting(render_mode.GRAPHICS_RENDERING_SETTING)
+        fallback_value: object = get_setting(render_mode.GRAPHICS_FALLBACK_SETTING)
+    except (sqlite3.Error, OSError) as exc:
+        print(f"[wLib] Could not read the Graphics rendering setting: {exc}")
+        setting, fallback_value = None, None
+    if found_fallback is not None:
+        setting, fallback_value = render_mode.RENDERING_SOFTWARE, found_fallback
+    decision = render_mode.decide_render_mode(env, setting, fallback_value)
+    render_mode.apply_render_decision(env, decision)
+    return decision
+
+
+def render_decision_details(
+    decision: render_mode.RenderDecision,
+) -> dict[str, object]:
+    """The rendering fields of the startup renderer stage (Diagnostics)."""
+    return {
+        "render_mode": decision.mode,
+        "render_mode_reason": decision.reason,
+        "render_mode_detail": decision.detail,
+        "render_fallback_at": decision.fallback_at,
+    }
+
+
+def watch_gpu_guard_stable(
+    window: object,
+    guard_file: str,
+    delay: float = render_mode.STABLE_AFTER_SECONDS,
+) -> bool:
+    """Mark the crash guard stable once the page has loaded and run for `delay`.
+
+    GPU failures happen while the renderer starts. A guard left after a run
+    that got this far (power cut, hard reset, killed process) must not switch
+    the device to software rendering for good. Returns False when the window
+    has no `loaded` event.
+    """
+    events = cast(object, getattr(window, "events", None))
+    hook = cast(_EventHook | None, getattr(events, "loaded", None))
+    if hook is None:
+        return False
+    started = threading.Event()
+
+    def mark() -> None:
+        try:
+            if render_mode.mark_guard_stable(guard_file):
+                print("[wLib] GPU renderer ran well; crash guard marked stable.")
+        except OSError as exc:
+            print(f"[wLib] Could not mark the GPU crash guard stable: {exc}")
+
+    def on_loaded() -> None:
+        if started.is_set():
+            return
+        started.set()
+        timer = threading.Timer(delay, mark)
+        timer.daemon = True
+        timer.start()
+
+    hook += on_loaded
+    return True
+
+
+def install_qt_message_handler(guard_file: str) -> Callable[[], None]:
+    """Record Qt GPU failure messages in the crash guard (design D2).
+
+    Every message still goes to stderr in Qt's own format. Returns the step
+    that puts Qt's default handler back.
+    """
+    try:
+        from PyQt6 import QtCore
+    except Exception as exc:
+        print(f"[wLib] Could not install the Qt message handler: {exc}")
+        return lambda: None
+
+    def formatter(message_type: object, context: object, message: str) -> str:
+        return QtCore.qFormatLogMessage(
+            cast(QtCore.QtMsgType, message_type),
+            cast(QtCore.QMessageLogContext, context),
+            message,
+        )
+
+    def report(message: str) -> None:
+        print(f"[wLib] GPU failure message from Qt: {message}", file=sys.stderr)
+
+    handler = render_mode.make_qt_message_handler(guard_file, formatter, None, report)
+    try:
+        install = cast(Callable[[object], object], QtCore.qInstallMessageHandler)
+        _ = install(handler)
+    except Exception as exc:
+        print(f"[wLib] Could not install the Qt message handler: {exc}")
+        return lambda: None
+
+    def restore() -> None:
+        with suppress(Exception):
+            _ = install(None)
+
+    return restore
+
+
 def start_webview(
-    webview_module: WebviewModule, *, dev_mode: bool, icon_path: str | None
+    webview_module: WebviewModule,
+    *,
+    dev_mode: bool,
+    icon_path: str | None,
+    arm_gpu_guard: bool = False,
 ) -> None:
     storage_path = get_webview_storage_path()
     _ = adopt_legacy_webview_storage(storage_path)
@@ -1061,34 +1209,56 @@ def start_webview(
     _ = install_page_server_adapter(sys.modules.get("webview.http"))
     _ = install_daemon_bridge_threads(sys.modules.get("webview.util"))
 
-    if dev_mode:
+    if not dev_mode and not wait_for_port_free(PYWEBVIEW_HTTP_PORT):
+        # The fixed port keeps the page origin, and so its saved UI state, the
+        # same across runs. pywebview turns a missing port into this same port,
+        # so there is no fallback: a window on another process's server cannot
+        # read or keep its UI state.
+        raise PageServerPortBusyError(PAGE_SERVER_PORT_BUSY_MESSAGE)
+
+    def run_window() -> None:
+        if dev_mode:
+            webview_module.start(
+                func=start_runtime_renderer_diagnostics,
+                gui="qt",
+                debug=False,
+                http_server=True,
+                private_mode=False,
+                storage_path=storage_path,
+                icon=icon_path,
+            )
+            return
         webview_module.start(
             func=start_runtime_renderer_diagnostics,
             gui="qt",
             debug=False,
             http_server=True,
+            http_port=PYWEBVIEW_HTTP_PORT,
             private_mode=False,
             storage_path=storage_path,
             icon=icon_path,
         )
-        return
 
-    # The fixed port keeps the page origin, and so its saved UI state, the
-    # same across runs. pywebview turns a missing port into this same port, so
-    # there is no fallback: a window on another process's server cannot read
-    # or keep its UI state.
-    if not wait_for_port_free(PYWEBVIEW_HTTP_PORT):
-        raise PageServerPortBusyError(PAGE_SERVER_PORT_BUSY_MESSAGE)
-    webview_module.start(
-        func=start_runtime_renderer_diagnostics,
-        gui="qt",
-        debug=False,
-        http_server=True,
-        http_port=PYWEBVIEW_HTTP_PORT,
-        private_mode=False,
-        storage_path=storage_path,
-        icon=icon_path,
-    )
+    # The crash guard covers only the window renderer: it is written right
+    # before Qt starts and removed after the window closed. An error before
+    # this point (database, busy port) is not a GPU failure.
+    guard_file = render_mode.guard_path(APP_DATA_DIR)
+    restore_message_handler = install_qt_message_handler(guard_file)
+    armed = False
+    if arm_gpu_guard:
+        try:
+            render_mode.arm_guard(guard_file)
+            armed = True
+        except OSError as exc:
+            print(f"[wLib] Could not write the GPU crash guard: {exc}")
+    try:
+        run_window()
+    finally:
+        restore_message_handler()
+    if armed and not render_mode.disarm_guard(guard_file):
+        print(
+            "[wLib] Qt reported a GPU failure; the next start uses software rendering."
+        )
 
 
 class _DestroyableWindow(Protocol):
@@ -1700,13 +1870,11 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
     if webview_module is None:
         raise RuntimeError("pywebview is required to run wLib")
 
-    log_renderer_diagnostics(
-        "startup",
-        {
-            **collect_renderer_environment_snapshot(dev_mode=DEV_MODE),
-            **collect_pywebview_module_snapshot(webview_module),
-        },
-    )
+    startup_details: dict[str, object] = {
+        **collect_renderer_environment_snapshot(dev_mode=DEV_MODE),
+        **collect_pywebview_module_snapshot(webview_module),
+    }
+    log_renderer_diagnostics("startup", startup_details)
 
     from core.database import DatabaseDamagedError
 
@@ -1717,6 +1885,21 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             extension_server.server_close()
         show_fatal_startup_error(str(exc))
         raise SystemExit(1) from exc
+    # The database is ready, and Qt has not read its variables yet.
+    render_decision = prepare_render_mode(APP_DATA_DIR)
+    record_renderer_stage(
+        "startup",
+        {
+            **startup_details,
+            **render_decision_details(render_decision),
+            "qt_quick_backend": os.environ.get("QT_QUICK_BACKEND") or "",
+        },
+    )
+    print(
+        f"[wLib] Rendering: {render_decision.mode} ({render_decision.reason}"
+        + (f": {render_decision.detail}" if render_decision.detail else "")
+        + ")"
+    )
     api._start_steam_sync(os.path.join(get_bundle_root(), "wlib.png"))  # pyright: ignore[reportPrivateUsage]
     try:
         api.prepare_app_update_on_start()
@@ -1771,6 +1954,13 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         )
         track_minimized(window)
         track_window_state(window)
+        # Events to the page go through the GUI-thread dispatcher (design D5),
+        # so no sender waits for the page.
+        from core import ui_events
+
+        ui_events.install(window)
+        if not render_decision.software:
+            _ = watch_gpu_guard_stable(window, render_mode.guard_path(APP_DATA_DIR))
         api.set_window(window)
         cleanup_legacy_browser_data_async()
 
@@ -1799,6 +1989,8 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
                 webview_module,
                 dev_mode=DEV_MODE,
                 icon_path=icon_path if os.path.exists(icon_path) else None,
+                # In software mode there is nothing to fall back to.
+                arm_gpu_guard=not render_decision.software,
             )
         except PageServerPortBusyError as exc:
             show_fatal_startup_error(str(exc))

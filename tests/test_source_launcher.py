@@ -207,3 +207,85 @@ def test_packaged_launcher_passes_sigterm_to_the_app(tmp_path):
     assert (app_dir / "closed").read_text().strip() == "closed"
     log = (tmp_path / "data" / "wlib-launch.log").read_text(encoding="utf-8")
     assert "exit_code=0" in log
+
+
+def _launcher_with_stub(tmp_path: Path, stub: str) -> tuple[Path, Path, dict[str, str]]:
+    app_dir = tmp_path / "app"
+    app_dir.mkdir()
+    shutil.copy2(REPOSITORY_ROOT / "packaging" / "wlib-launcher", app_dir / "wlib")
+    fake_binary = app_dir / "wlib-bin"
+    fake_binary.write_text(stub, encoding="utf-8")
+    fake_binary.chmod(0o755)
+    data_dir = tmp_path / "data"
+    env = {
+        "PATH": os.environ.get("PATH", ""),
+        "HOME": str(tmp_path),
+        "WLIB_DATA_DIR": str(data_dir),
+        "WLIB_LAUNCHER_NAME": "test",
+    }
+    return app_dir, data_dir, env
+
+
+@pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="bash launcher")
+def test_packaged_launcher_leaves_the_crash_guard_to_wlib(tmp_path):
+    # An error exit after the window closed (or before it opened) is not a GPU
+    # crash: the launcher writes no guard, so the next start keeps the GPU.
+    app_dir, data_dir, env = _launcher_with_stub(
+        tmp_path, '#!/bin/sh\nls -a "$WLIB_DATA_DIR" > seen-files\nexit 3\n'
+    )
+
+    result = subprocess.run(
+        [str(app_dir / "wlib")], env=env, capture_output=True, text=True, timeout=30
+    )
+
+    assert result.returncode == 3
+    assert ".gpu_crash_guard" not in (app_dir / "seen-files").read_text(
+        encoding="utf-8"
+    )
+    assert not (data_dir / ".gpu_crash_guard").exists()
+    log = (data_dir / "wlib-launch.log").read_text(encoding="utf-8")
+    assert "gpu_detection_reason=" in log
+    assert "gpu_detection_reason=uninitialized" not in log
+    assert "exit_code=3" in log
+    assert "crash_guard" not in log
+
+
+@pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="bash launcher")
+def test_packaged_launcher_passes_its_software_reason_to_wlib(tmp_path):
+    app_dir, data_dir, env = _launcher_with_stub(
+        tmp_path,
+        "#!/bin/sh\n"
+        'printf "%s|%s|%s" "$QT_QUICK_BACKEND" "$WLIB_GPU_REASON" "$WLIB_OWNED_ENV"'
+        " > seen-env\n",
+    )
+    env["LIBGL_ALWAYS_SOFTWARE"] = "1"
+
+    result = subprocess.run(
+        [str(app_dir / "wlib")], env=env, capture_output=True, text=True, timeout=30
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    backend, reason, owned = (
+        (app_dir / "seen-env").read_text(encoding="utf-8").split("|")
+    )
+    assert backend == "software"
+    assert reason == "env:LIBGL_ALWAYS_SOFTWARE"
+    assert {"QT_QUICK_BACKEND", "WLIB_GPU_REASON"} <= set(owned.split(","))
+    log = (data_dir / "wlib-launch.log").read_text(encoding="utf-8")
+    assert "gpu_detection_reason=env:LIBGL_ALWAYS_SOFTWARE" in log
+    assert not (data_dir / ".gpu_crash_guard").exists()
+
+
+@pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="bash launcher")
+def test_packaged_launcher_keeps_an_old_guard_for_wlib(tmp_path):
+    # A guard from an older launcher's crash stays for wLib to read.
+    app_dir, data_dir, env = _launcher_with_stub(tmp_path, "#!/bin/sh\nexit 0\n")
+    data_dir.mkdir()
+    (data_dir / ".gpu_crash_guard").write_text("1234\n", encoding="utf-8")
+
+    result = subprocess.run(
+        [str(app_dir / "wlib")], env=env, capture_output=True, text=True, timeout=30
+    )
+
+    assert result.returncode == 0
+    assert (data_dir / ".gpu_crash_guard").read_text(encoding="utf-8") == "1234\n"

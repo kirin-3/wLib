@@ -686,7 +686,7 @@ watch(phase, (next, prev) => {
 
 <template>
   <div v-if="isOpen" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-    <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="close"></div>
+    <div class="absolute inset-0 bg-black/85" @click="close"></div>
 
     <div
       ref="modalRef"

@@ -209,3 +209,53 @@ def test_tools_include_umu_and_runtime(monkeypatch):
     result = diagnostics.collect_tools(lambda: {"runners": []}, lambda: {})
     assert result["umu"]["path"] == "/host/umu-run"
     assert result["umu"]["runtime"]["ready"] is True
+
+
+def test_rendering_summary_comes_from_the_startup_stage():
+    assert diagnostics.rendering_summary({}) == {}
+    assert diagnostics.rendering_summary({"startup": {"qt_quick_backend": ""}}) == {}
+    stages: dict[str, dict[str, object]] = {
+        "startup": {
+            "render_mode": "software",
+            "render_mode_reason": "fallback",
+            "render_mode_detail": "Failed to create GBM buffer",
+            "render_fallback_at": "2026-12-14T10:00:00Z",
+        }
+    }
+    assert diagnostics.rendering_summary(stages) == {
+        "mode": "software",
+        "reason": "fallback",
+        "detail": "Failed to create GBM buffer",
+        "fallback_at": "2026-12-14T10:00:00Z",
+    }
+
+
+def test_basic_and_report_show_the_rendering_decision(monkeypatch):
+    monkeypatch.setattr(database, "get_game_count", lambda: 0)
+    monkeypatch.setattr(diagnostics, "get_data_dir", lambda: "/data")
+    monkeypatch.setattr(diagnostics.os.path, "expanduser", lambda _p: "/home/alice")
+    monkeypatch.setattr(diagnostics.getpass, "getuser", lambda: "alice")
+    monkeypatch.setattr(diagnostics, "is_windows", lambda: False)
+    message = "Failed to create GBM buffer in /home/alice/.cache/x"
+    diagnostics.record_renderer_stage(
+        "startup",
+        {
+            "render_mode": "software",
+            "render_mode_reason": "fallback",
+            "render_mode_detail": message,
+            "render_fallback_at": "2026-12-14T10:00:00Z",
+        },
+    )
+    basic = diagnostics.collect_basic("1.0", "2.0")
+    assert basic["rendering"] == {
+        "mode": "software",
+        "reason": "fallback",
+        "detail": message,
+        "fallback_at": "2026-12-14T10:00:00Z",
+    }
+    report = diagnostics.build_report(basic)
+    assert "rendering:\n  mode: software\n  reason: fallback\n" in report
+    assert "fallback_at: 2026-12-14T10:00:00Z" in report
+    # The failure message is redacted like every other report line.
+    assert "detail: Failed to create GBM buffer in ~/.cache/x" in report
+    assert "/home/alice" not in report

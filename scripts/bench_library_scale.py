@@ -505,6 +505,7 @@ class Options:
     animated_share: float
     json: Path | None
     keep: bool
+    list_only: bool = False
 
 
 def parse_args(argv: Sequence[str] | None) -> Options:
@@ -531,6 +532,11 @@ def parse_args(argv: Sequence[str] | None) -> Options:
         action="store_true",
         help="keep the temporary library and print the command that opens it in wLib",
     )
+    _ = parser.add_argument(
+        "--list-only",
+        action="store_true",
+        help="measure only the game list, without the cover server, so it runs while wLib is open",
+    )
     namespace = parser.parse_args(argv)
     args = Options(
         games=cast(int, namespace.games),
@@ -538,6 +544,7 @@ def parse_args(argv: Sequence[str] | None) -> Options:
         animated_share=cast(float, namespace.animated_share),
         json=cast(Path | None, namespace.json),
         keep=cast(bool, namespace.keep),
+        list_only=cast(bool, namespace.list_only),
     )
     if args.games < 1:
         parser.error("--games must be 1 or more")
@@ -548,7 +555,7 @@ def parse_args(argv: Sequence[str] | None) -> Options:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args = parse_args(argv)
-    if not port_is_free(SERVER_PORT):
+    if not args.list_only and not port_is_free(SERVER_PORT):
         print(
             f"Port {SERVER_PORT} is in use. Close wLib (or any other program on that port) "
             + "and run the benchmark again: cover URLs only work on that port.",
@@ -583,27 +590,34 @@ def main(argv: Sequence[str] | None = None) -> int:
         cover_stats = seed_library(specs, args.animated_share, args.seed)
         seed_seconds = time.perf_counter() - start
 
-        server = bind_extension_server()
-        if server is None:
-            print(f"Could not bind 127.0.0.1:{SERVER_PORT}.", file=sys.stderr)
-            return 2
-        threading.Thread(target=server.serve_forever, daemon=True).start()
+        if not args.list_only:
+            server = bind_extension_server()
+            if server is None:
+                print(f"Could not bind 127.0.0.1:{SERVER_PORT}.", file=sys.stderr)
+                return 2
+            threading.Thread(target=server.serve_forever, daemon=True).start()
 
         from core.api import Api
 
         api = Api()
+        # The list builds cover URLs as when the server runs; --list-only
+        # only skips serving them.
         api.library_sync.server_available = True
 
         print("Measuring ...")
-        results: dict[str, object] = {
-            "game_list": measure_game_list(api),
-            "cover_serving": measure_cover_serving(api),
-            "card_copies": measure_card_copies(),
-            # After card copies exist, the list also checks for them.
-            "game_list_with_card_copies": measure_game_list(api),
-        }
+        results: dict[str, object]
+        if args.list_only:
+            results = {"game_list": measure_game_list(api)}
+        else:
+            results = {
+                "game_list": measure_game_list(api),
+                "cover_serving": measure_cover_serving(api),
+                "card_copies": measure_card_copies(),
+                # After card copies exist, the list also checks for them.
+                "game_list_with_card_copies": measure_game_list(api),
+            }
         report: dict[str, object] = {
-            "tool": "backend",
+            "tool": "backend-list" if args.list_only else "backend",
             "games": args.games,
             "seed": args.seed,
             "date": datetime.now(UTC).isoformat(timespec="seconds"),

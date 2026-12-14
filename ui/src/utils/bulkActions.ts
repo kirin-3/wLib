@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord } from "../services/api.ts";
+import { trackUiWork } from "./uiBusy.ts";
 
 type Result = { success?: boolean | undefined; error?: string | undefined };
 type Restore = () => Promise<Result>;
@@ -10,8 +11,19 @@ export interface BulkResult {
   undo: () => Promise<void>;
 }
 
-/** Serialize bridge calls, retain snapshots only for successful changes. */
-export async function runBulk(
+/**
+ * Serialize bridge calls, retain snapshots only for successful changes. The
+ * run counts as user work, so the hidden page is not frozen meanwhile.
+ */
+export function runBulk(
+  games: GameRecord[],
+  apply: (game: GameRecord) => Promise<Result | null>,
+  snapshot: (game: GameRecord) => Restore,
+): Promise<BulkResult> {
+  return trackUiWork(() => runBulkNow(games, apply, snapshot));
+}
+
+async function runBulkNow(
   games: GameRecord[],
   apply: (game: GameRecord) => Promise<Result | null>,
   snapshot: (game: GameRecord) => Restore,

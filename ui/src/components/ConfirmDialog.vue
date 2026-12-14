@@ -23,7 +23,7 @@ watch(current, async (request) => {
 <template>
   <Teleport to="body">
     <div v-if="current" class="fixed inset-0 z-[200] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="cancel"></div>
+      <div class="absolute inset-0 bg-black/85" @click="cancel"></div>
       <section
         ref="dialog"
         role="dialog"

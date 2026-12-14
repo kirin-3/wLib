@@ -201,7 +201,9 @@ def test_refused_duplicate_runner_reports_its_own_launch_id(monkeypatch):
     assert reported[0][2] != reported[1][2]
 
 
-def test_startup_failure_still_releases_its_own_reservation(monkeypatch, runner_token):
+def test_startup_failure_still_releases_its_own_reservation(
+    monkeypatch, runner_token, posted_events
+):
     api = _WindowApi()
     monkeypatch.setattr(server_module, "api_ref", api)
     monkeypatch.setattr(server_module, "window_ref", MagicMock())
@@ -217,10 +219,7 @@ def test_startup_failure_still_releases_its_own_reservation(monkeypatch, runner_
         {"gameId": 3, "state": "error", "error": "boom", "launchId": "mine"},
     )
     assert api.launcher.game_using_prefix("/z") is None
-    assert any(
-        "wlib-launch-error" in call.args[0]
-        for call in window.evaluate_js.call_args_list
-    )
+    assert ("wlib-launch-error", {"error": "boom"}) in posted_events
 
 
 # --- Bug 2: headless runners share prefix claims ---

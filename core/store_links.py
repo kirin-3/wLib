@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Normalize store URLs into stable identities shared with the extension."""
 
+import functools
 import re
 from collections.abc import Mapping, Sequence
 from typing import TypedDict, cast
@@ -49,7 +50,23 @@ def parse_store_link(url: str) -> StoreLink | None:
 
     Ryuugames numeric shortlinks identify WordPress posts. Slug URLs need a
     page-provided post ID or a catalog URL lookup; a slug alone is not an ID.
+
+    Each call returns a new dict, so a caller may change it; the parse itself
+    is cached (`_parse_store_link`).
     """
+    parsed = _parse_store_link(url)
+    if parsed is None:
+        return None
+    return {"source": parsed[0], "id": parsed[1], "url": parsed[2]}
+
+
+@functools.lru_cache(maxsize=16384)
+def _parse_store_link(url: str) -> tuple[str, str, str] | None:
+    link = _parse_store_link_uncached(url)
+    return None if link is None else (link["source"], link["id"], link["url"])
+
+
+def _parse_store_link_uncached(url: str) -> StoreLink | None:
     if lewdcorner.extract_thread_id(url):
         return None
     try:

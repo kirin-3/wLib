@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { readonly, ref } from "vue";
 import { api, onWebviewReady } from "../services/api";
+import { refreshEventGameIds } from "../utils/libraryRefresh";
 
 // The sites the user turned off in Settings (`sources_off`, design D11).
 // One copy for every view: Settings and the setup update it when they save,
@@ -37,7 +38,8 @@ export const useSitesOff = () => {
 };
 
 if (typeof window !== "undefined") {
-  window.addEventListener("wlib-refresh-library", () => {
-    void loadSitesOff(true);
+  window.addEventListener("wlib-refresh-library", (event) => {
+    // Sites turned off are a setting: a change to some games leaves them.
+    if (!refreshEventGameIds(event)) void loadSitesOff(true);
   });
 }

@@ -75,7 +75,7 @@ const details = () => {
 <template>
   <Teleport to="body">
     <div v-if="isOpen && picked" class="fixed inset-0 z-[150] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="close"></div>
+      <div class="absolute inset-0 bg-black/85" @click="close"></div>
       <section
         ref="dialog"
         role="dialog"

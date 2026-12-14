@@ -35,6 +35,8 @@
     "core/extension_server.py",
     "core/launcher.py",
     "core/page_server.py",
+    "core/render_mode.py",
+    "core/ui_events.py",
     "core/scraper.py",
     "core/unity_decensor.py",
     "core/unity_decensor_scan.py",

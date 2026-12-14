@@ -22,6 +22,7 @@ import ExtensionInstallSteps from "../components/ExtensionInstallSteps.vue";
 import { EXTENSION_SITE_SWITCHES, SITE_SETTINGS_HASH, SITE_SETTINGS_ID } from "../utils/extensionSiteSettings";
 import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { notifyError } from "../utils/toast";
+import { startPoller, type Poller } from "../utils/polling";
 
 type ConnectionStatus = "checking" | "connected" | "disconnected";
 
@@ -42,7 +43,7 @@ const extensionPath = (child: string) => {
 };
 const chromeExtensionDirectory = computed(() => extensionPath("chrome"));
 const firefoxExtensionFile = computed(() => extensionPath("firefox/wLib.xpi"));
-let pollInterval: ReturnType<typeof setInterval> | null = null;
+let connectionPoller: Poller | null = null;
 
 const checkConnection = async () => {
   try {
@@ -149,16 +150,17 @@ onMounted(() => {
     if (unmounted) return;
     platformCapabilities.value = await loadPlatformCapabilities();
     if (unmounted) return;
-    checkConnection();
-    pollInterval = setInterval(checkConnection, 10000);
+    // Reads status only: slows while the window is inactive (utils/polling.ts).
+    connectionPoller = startPoller(checkConnection, () => 10000);
+    connectionPoller.runNow();
   });
 });
 
 onUnmounted(() => {
   unmounted = true;
   stopTrackingGuideScroll();
-  if (pollInterval) clearInterval(pollInterval);
-  pollInterval = null;
+  connectionPoller?.stop();
+  connectionPoller = null;
 });
 </script>
 

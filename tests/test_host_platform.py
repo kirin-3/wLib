@@ -554,3 +554,20 @@ def test_open_on_host_uses_clean_environment(host_openers, monkeypatch, tmp_path
     assert "QT_PLUGIN_PATH" not in env
     assert "QT_QPA_PLATFORM" not in env
     assert "WLIB_OWNED_ENV" not in env
+
+
+@pytest.mark.parametrize("platform", ["linux", "win32"])
+def test_host_open_env_drops_wlib_software_rendering(monkeypatch, platform):
+    from core.host_platform import host_open_env
+    from core.render_mode import RenderDecision, apply_render_decision
+
+    monkeypatch.delattr(sys, "_MEIPASS", raising=False)
+    monkeypatch.setattr(sys, "platform", platform)
+    env: dict[str, str] = {"HOME": "/h"}
+    apply_render_decision(env, RenderDecision("software", "fallback"))
+    env["WLIB_GPU_REASON"] = "fallback:software"
+    env["WLIB_OWNED_ENV"] += ",WLIB_GPU_REASON"
+    assert host_open_env(env) == {"HOME": "/h"}
+    # A value the user set stays.
+    user = host_open_env({"HOME": "/h", "QT_QUICK_BACKEND": "software"})
+    assert user == {"HOME": "/h", "QT_QUICK_BACKEND": "software"}

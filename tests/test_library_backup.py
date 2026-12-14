@@ -5010,7 +5010,10 @@ def test_allow_launch_commands_bridge():
         allow_launch_commands=True,
     )
     update_setting("launch_commands_review", "1")
-    assert api.allow_launch_commands(game_id) == {"success": True}
+    assert api.allow_launch_commands(game_id) == {
+        "success": True,
+        "changed_game_ids": [game_id],
+    }
     assert (get_game(game_id) or {})["launch_commands_review"] == 0
     assert get_setting("launch_commands_review") == "1"
     assert api.allow_launch_commands(None) == {"success": True}
@@ -5035,7 +5038,10 @@ def test_clear_launch_commands_bridge():
     )
     update_setting("pre_launch_command", "a")
     update_setting("launch_commands_review", "1")
-    assert api.clear_launch_commands(game_id) == {"success": True}
+    assert api.clear_launch_commands(game_id) == {
+        "success": True,
+        "changed_game_ids": [game_id],
+    }
     game = get_game(game_id) or {}
     assert (game["pre_launch_command"], game["post_exit_command"]) == ("", "")
     assert game["launch_commands_review"] == 0

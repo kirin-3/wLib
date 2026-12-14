@@ -318,6 +318,9 @@
     "game_id"
   ],
   "get_games": [],
+  "get_games_by_ids": [
+    "game_ids"
+  ],
   "get_gamescope_status": [
     "refresh"
   ],
@@ -800,7 +803,8 @@
     "game_id"
   ],
   "set_window_focused": [
-    "focused"
+    "focused",
+    "ui_busy"
   ],
   "start_app_update": [],
   "start_dlsite_purchase_read": [],

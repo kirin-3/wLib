@@ -817,6 +817,7 @@ def without_packaged_runtime_env(env_vars: dict[str, str]) -> dict[str, str]:
         "QML2_IMPORT_PATH",
         "WLIB_QPA_PLATFORM",
         "WLIB_OWNED_ENV",
+        "WLIB_GPU_REASON",
         "PYWEBVIEW_GUI",
     ):
         _ = clean_env.pop(var, None)

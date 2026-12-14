@@ -36,14 +36,16 @@ def test_steam_keyboard_uses_host_command(monkeypatch):
 def test_controller_presence_event_and_focus_recheck(monkeypatch, tmp_path):
     from queue import Queue
 
-    from core import controllers
+    from core import controllers, ui_events
 
     monkeypatch.setattr(steam_env, "gaming_mode", lambda: False)
     monkeypatch.setattr(controllers.sys, "platform", "linux")
     api = Api()
     api.window = MagicMock()
     events = Queue()
-    api.window.evaluate_js.side_effect = events.put
+    monkeypatch.setattr(
+        ui_events, "post_event", lambda name, detail=None: events.put((name, detail))
+    )
     check = MagicMock(return_value=False)
     api.controller_watcher = controllers.ControllerWatcher(
         api._controller_presence_changed,
@@ -55,16 +57,16 @@ def test_controller_presence_event_and_focus_recheck(monkeypatch, tmp_path):
     api.controller_watcher.start()
     try:
         assert events.get(timeout=1) == (
-            "window.dispatchEvent(new CustomEvent('wlib-controller-presence', "
-            '{detail: {"present": false}}));'
+            "wlib-controller-presence",
+            {"present": False},
         )
         check.return_value = True
         assert api.set_window_focused(True) == {"success": True}
         assert events.get(timeout=1) == (
-            "window.dispatchEvent(new CustomEvent('wlib-controller-presence', "
-            '{detail: {"present": true}}));'
+            "wlib-controller-presence",
+            {"present": True},
         )
         assert api.get_controller_presence() == {"success": True, "present": True}
-        assert check.call_count == api.window.evaluate_js.call_count == 2
+        assert check.call_count == 2 and events.empty()
     finally:
         api.controller_watcher.stop()

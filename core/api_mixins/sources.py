@@ -171,6 +171,7 @@ class SourcesMixin(ApiBase):
             "success": True,
             "changed": changed,
             "previous": previous,
+            "changed_game_ids": sorted({gid, *resolved.changed_ids}),
         }
 
     def set_game_source_ignored(
@@ -288,4 +289,5 @@ class SourcesMixin(ApiBase):
             "success": True,
             "changed": changed,
             "previous": previous,
+            "changed_game_ids": sorted({gid, *resolved.changed_ids}),
         }

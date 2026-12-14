@@ -153,7 +153,7 @@ def test_mod_tool_refused_while_removal_runs(monkeypatch):
         real_delete(gid)
 
     monkeypatch.setattr(api.cover_cache, "delete_game", delete_with_tool)
-    assert api.delete_game(game_id) == {"success": True}
+    assert api.delete_game(game_id) == {"success": True, "changed_game_ids": [game_id]}
     assert "tool ran" not in seen
     assert "removed" in seen[0]
     assert database.get_game(game_id) is None

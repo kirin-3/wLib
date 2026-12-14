@@ -177,7 +177,9 @@ Two developer tools measure wLib with a large generated library (1000 games by d
 .venv/bin/python scripts/bench_library_scale.py --games 2000 --json /tmp/bench-backend.json
 ```
 
-Options: `--games N`, `--seed N` (the same seed builds the same library), `--animated-share 0.1`, `--json PATH` and `--keep`. The cover URLs only work on port 8183, so close wLib first; the script stops if the port is in use. The catalog download is turned off in the temporary library. With `--keep`, the script keeps the library and prints the command that opens it in the real app (after `npm run build`, without `DEV_MODE`, because Vue dev mode is several times slower). Delete the folder when you are done.
+Options: `--games N`, `--seed N` (the same seed builds the same library), `--animated-share 0.1`, `--json PATH`, `--keep` and `--list-only`. The cover URLs only work on port 8183, so close wLib first; the script stops if the port is in use. `--list-only` measures only the game list and starts no cover server, so it also runs while wLib is open.
+
+Numbers on the development machine (2026-12-14, 1000 games, seed 1, `--list-only`): `get_games` median 102 ms before the faster list build (design D9) and 48 ms after it. The catalog download is turned off in the temporary library. With `--keep`, the script keeps the library and prints the command that opens it in the real app (after `npm run build`, without `DEV_MODE`, because Vue dev mode is several times slower). Delete the folder when you are done.
 
 **Frontend** (`tests/library_scale_bench.js`) loads N generated games into the browser mock app. Each game has its own real JPEG cover (600, 1280 or 1920 pixels wide), which the script serves through a Playwright route. It measures first render, scrolling to the end one screen height per step, search, clearing the search, reversing the sort, card size, Ctrl-click, Shift-click range, clearing the selection, library refresh and grid/list switches. Each action runs 3 times. The library keeps only the cards near the screen, so each run starts at a fixed place: the end of the library for search, sort, card size and layout, the top for selection and refresh. The Shift-click range goes from the 6th to the 401st game; the script scrolls that game into the page first and reads the selected count from the bulk bar. The script also reports rendered cards, DOM nodes, JS heap and long tasks, at the end of the scroll and the most seen during it. It restores the browser storage it changes.
 
@@ -233,17 +235,29 @@ This script acts as a safety layer for cross-distro GPU compatibility:
 The shared launcher executes a multi-stage GPU detection pipeline:
 
 1. **Environment Variable Checks**: Respects `LIBGL_ALWAYS_SOFTWARE=1` and `GALLIUM_DRIVER=llvmpipe|softpipe` for forced software rendering
-2. **Crash Guard Check**: If `<data dir>/.gpu_crash_guard` exists from a previous crash, automatically falls back to software rendering
-3. **glxinfo Probe**: Uses `glxinfo -B` to detect the OpenGL renderer string and direct rendering status
-4. **DRM Render Nodes**: Checks for `/dev/dri/renderD*` devices as a fallback detection method
-5. **GPU Vendor Detection**: Reads `/sys/class/drm/card*/device/vendor` to identify AMD (0x1002), Intel (0x8086), or NVIDIA (0x10de) GPUs
-6. **Final Fallback**: Defaults to software rendering if no GPU is detected
+2. **glxinfo Probe**: Uses `glxinfo -B` to detect the OpenGL renderer string and direct rendering status
+3. **DRM Render Nodes**: Checks for `/dev/dri/renderD*` devices as a fallback detection method
+4. **GPU Vendor Detection**: Reads `/sys/class/drm/card*/device/vendor` to identify AMD (0x1002), Intel (0x8086), or NVIDIA (0x10de) GPUs
+5. **Final Fallback**: Defaults to software rendering if no GPU is detected
 
 ### Renderer Selection Logic
 
-- **Software Rendering**: Sets `QT_QUICK_BACKEND=software` when GPU is unavailable, crash guard is active, or software renderer is detected
+- **Software Rendering**: Sets `QT_QUICK_BACKEND=software` when no GPU is usable or a software renderer is detected, marks it wLib-owned (`WLIB_OWNED_ENV`) and exports `WLIB_GPU_REASON=<detection reason>` (also wLib-owned), so wLib shows the reason in Diagnostics.
 - **Hardware Acceleration**: Leaves Qt to auto-select the renderer when a capable GPU is detected with direct rendering enabled
-- **Crash Guard Persistence**: On successful GPU detection, creates `<data dir>/.gpu_crash_guard` before launch; removes it on clean shutdown
+- **Crash guard owner**: the launcher does not write, read or remove `<data dir>/.gpu_crash_guard`. wLib owns it in every build (Linux release formats, Windows, runs from source); see "Rendering decision and GPU crash guard" below.
+
+### Rendering decision and GPU crash guard
+
+`main.py` decides the rendering mode before Qt starts, after `Api()` opened the database (`prepare_render_mode()`, `core/render_mode.py`):
+
+1. The user's environment forces software (`LIBGL_ALWAYS_SOFTWARE=1`, `GALLIUM_DRIVER=llvmpipe|softpipe`, or a `QT_QUICK_BACKEND=software` that wLib does not own): software, reason `environment`.
+2. The launcher chose software (wLib-owned `QT_QUICK_BACKEND` and `WLIB_GPU_REASON`): software, reason `launcher:<reason>`.
+3. The device-local `graphics_rendering` setting is `software`: software, reason `fallback` (after an automatic switch) or `setting`.
+4. Otherwise: the GPU, reason `automatic`.
+
+For its own software choice wLib sets `QT_QUICK_BACKEND=software` and marks it wLib-owned; Qt WebEngine turns that into `--disable-gpu` for the page. Game launches and host openers drop it; the built-in web player keeps it (`PLAYER_ENV_NAMES`).
+
+The crash guard is JSON (`{"pid", "started_at", "messages", "stable"}`). `start_webview()` writes it right before `webview.start()`, only in GPU mode and only after the page server port check, and removes it after the window closed. A Qt message handler (`qInstallMessageHandler`) writes every Qt message to stderr in Qt's own format (`qFormatLogMessage`) and adds GPU failure messages (`GPU_FAILURE_PATTERNS`: GBM buffer, OpenGL context, graphics backend, QRhi/RHI, D3D11 smoke test) to the guard; a guard that holds a message stays after a normal close. `watch_gpu_guard_stable()` marks the guard `stable` once the page has loaded and run for `STABLE_AFTER_SECONDS` (60 s). A stable guard without a message (left by a power cut, a hard reset or a killed process) is removed at the next start without a fallback. A start that finds any other guard (also an older launcher's bare-PID file) sets `graphics_rendering=software` and `graphics_fallback={"at", "reason": "crash"|"qt-message", "message"}`, then deletes the file. The setting stays Software until the user chooses Automatic in Settings > Advanced > Graphics rendering, which clears `graphics_fallback`. Startup errors before the window (damaged database, busy port) leave no guard.
 
 ### Renderer Diagnostics Logging
 

@@ -2570,29 +2570,70 @@ def get_game_count() -> int:
 
 
 def get_all_games() -> list[dict[str, object]]:
+    return _read_game_records(None)
+
+
+# get_games_by_ids() reads at most this many games in one call.
+GAMES_BY_IDS_MAX = 500
+
+
+def get_games_by_ids(game_ids: Sequence[int]) -> list[dict[str, object]]:
+    """The records of these games, built as get_all_games() builds them.
+
+    Unknown ids are left out. At most GAMES_BY_IDS_MAX ids.
+    """
+    unique = list(dict.fromkeys(int(game_id) for game_id in game_ids))
+    if len(unique) > GAMES_BY_IDS_MAX:
+        raise ValueError(f"At most {GAMES_BY_IDS_MAX} games at once")
+    if not unique:
+        return []
+    return _read_game_records(unique)
+
+
+def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]]:
+    """Read and decode game rows: all games (None) or the given ids."""
     with closing(get_connection()) as conn:
+        # Launch targets read sqlite3.Row; the games rows are plain tuples
+        # decoded with the column names (no Row object or cast per field).
         conn.row_factory = sqlite3.Row
         # Read games, links, launch targets, and the collection registry in one
         # read transaction so a concurrent collection rename cannot mismatch
         # memberships against a newer registry snapshot.
         _ = conn.execute("BEGIN")
         try:
-            cursor = conn.cursor()
-            _ = cursor.execute("SELECT * FROM games ORDER BY title ASC")
-            games = cast(list[sqlite3.Row], cursor.fetchall())
+            games_cursor = conn.cursor()
+            games_cursor.row_factory = None
+            if game_ids is None:
+                _ = games_cursor.execute("SELECT * FROM games ORDER BY title ASC")
+                link_query = "SELECT game_id, source, external_id, url FROM game_links ORDER BY id"
+                link_params: tuple[int, ...] = ()
+            else:
+                placeholders = ",".join("?" for _ in game_ids)
+                _ = games_cursor.execute(
+                    f"SELECT * FROM games WHERE id IN ({placeholders}) ORDER BY title ASC",
+                    tuple(game_ids),
+                )
+                link_query = f"SELECT game_id, source, external_id, url FROM game_links WHERE game_id IN ({placeholders}) ORDER BY id"
+                link_params = tuple(game_ids)
+            names = [
+                str(cast(tuple[object, ...], column)[0])
+                for column in cast(list[object], games_cursor.description)
+            ]
+            game_rows = cast(list[tuple[object, ...]], games_cursor.fetchall())
+            link_cursor = conn.cursor()
+            link_cursor.row_factory = None
             link_rows = cast(
                 list[tuple[int, str, str, str]],
-                conn.execute(
-                    "SELECT game_id, source, external_id, url FROM game_links ORDER BY id"
-                ).fetchall(),
+                link_cursor.execute(link_query, link_params).fetchall(),
             )
+            id_index = names.index("id")
             targets_by_game = _list_launch_targets_for_games(
-                conn, [int(str(cast(object, game["id"]))) for game in games]
+                conn, [int(cast(int, row[id_index])) for row in game_rows]
             )
             # Membership is matched by name, case-insensitively; names that no longer
             # belong to any collection are hidden rather than shown as ghost tabs.
             canonical_collections = {
-                name.casefold(): name for name in _read_collections(cursor)
+                name.casefold(): name for name in _read_collections(conn.cursor())
             }
         finally:
             conn.rollback()
@@ -2602,8 +2643,8 @@ def get_all_games() -> list[dict[str, object]]:
             {"source": source, "id": identity, "url": url}
         )
     result: list[dict[str, object]] = []
-    for game in games:
-        game_dict = {str(key): cast(object, game[key]) for key in game.keys()}
+    for row in game_rows:
+        game_dict: dict[str, object] = dict(zip(names, row, strict=True))
         game_dict["launch_mode"] = normalize_launch_mode(game_dict.get("launch_mode"))
         game_dict["collections"] = [
             canonical_collections[name.casefold()]
@@ -2622,7 +2663,7 @@ def get_all_games() -> list[dict[str, object]]:
         game_dict["ignored_sources"] = normalize_ignored_sources(
             game_dict.get("ignored_sources")
         )
-        game_id = int(str(game_dict["id"]))
+        game_id = int(cast(int, row[id_index]))
         game_dict["launch_targets"] = targets_by_game.get(game_id, [])
         game_dict["links"] = links_by_game.get(game_id, [])
         result.append(game_dict)

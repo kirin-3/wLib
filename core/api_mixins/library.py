@@ -150,12 +150,54 @@ class LibraryMixin(ApiBase):
         return os.path.normcase(resolved)
 
     def get_games(self) -> list[dict[str, object]]:
-        from core.database import get_all_games, get_game_source_states
+        from core.database import get_all_games
+
+        return self._build_game_records(get_all_games())
+
+    def get_games_by_ids(self, game_ids: object = None) -> dict[str, object]:
+        """The library records of some games, for a partial refresh (design D8).
+
+        Each record equals the same game's record from get_games. Ids of games
+        that no longer exist come back in `missing`.
+        """
+        from core.database import GAMES_BY_IDS_MAX, get_games_by_ids
+
+        if not isinstance(game_ids, list):
+            return {"success": False, "error": "Game ids must be a list"}
+        ids: list[int] = []
+        for item in cast(list[object], game_ids):
+            game_id = self._coerce_db_id(item)
+            if game_id is None:
+                return {"success": False, "error": "Game ids must be numbers"}
+            ids.append(game_id)
+        unique = list(dict.fromkeys(ids))
+        if len(unique) > GAMES_BY_IDS_MAX:
+            return {
+                "success": False,
+                "error": f"At most {GAMES_BY_IDS_MAX} games at once",
+            }
+        games = self._build_game_records(get_games_by_ids(unique))
+        found = {int(str(game["id"])) for game in games}
+        return {
+            "success": True,
+            "games": games,
+            "missing": [game_id for game_id in unique if game_id not in found],
+        }
+
+    def _build_game_records(
+        self, games: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
+        """Add the computed fields of the library list to decoded game rows.
+
+        get_games and get_games_by_ids share it, so a partial refresh returns
+        the same record as a full one.
+        """
+        from core.database import get_game_source_states
         from core.cover_cards import resolve_cover_folders
         from core.dlsite_import import owned_game_ids
+        from core.source_choices import sites_off
         from core.sources.resolve import stored_rating_site
 
-        games = get_all_games()
         source_states = get_game_source_states(
             [int(str(game["id"])) for game in games if game.get("rating")]
         )
@@ -168,9 +210,10 @@ class LibraryMixin(ApiBase):
         folders = resolve_cover_folders()
         # The build picker offers DLsite for these games (design D4).
         dlsite_owned = owned_game_ids(games)
+        off = sites_off()
         for game, lc_id in zip(games, lc_ids, strict=True):
             game["rating_site"] = stored_rating_site(
-                game, source_states.get(int(str(game["id"])), {})
+                game, source_states.get(int(str(game["id"])), {}), off
             )
             if tier := lc_tiers.get(lc_id):
                 game["lc_catalog_tier"] = tier
@@ -309,7 +352,7 @@ class LibraryMixin(ApiBase):
             game = database.get_game(coerced_id)
             if game is not None:
                 self._add_local_cover_url(game)
-            return {"success": True, "game": game}
+            return {"success": True, "game": game, "changed_game_ids": [coerced_id]}
         except (OSError, ValueError, sqlite3.Error) as exc:
             return {"success": False, "error": str(exc)}
 
@@ -335,7 +378,7 @@ class LibraryMixin(ApiBase):
                 ),
             )
             if not selected:
-                return {"success": True, "cancelled": True}
+                return {"success": True, "cancelled": True, "changed_game_ids": []}
             return self.set_game_cover_file(coerced_id, selected)
         except Exception as exc:
             return {"success": False, "error": str(exc)}
@@ -356,7 +399,11 @@ class LibraryMixin(ApiBase):
             clear_cover(coerced_id)
             self.cover_cards.sweep()
             self._schedule_steam_sync()
-            return {"success": True, "game": database.get_game(coerced_id)}
+            return {
+                "success": True,
+                "game": database.get_game(coerced_id),
+                "changed_game_ids": [coerced_id],
+            }
         except (OSError, ValueError, sqlite3.Error) as exc:
             return {"success": False, "error": str(exc)}
 
@@ -1035,7 +1082,7 @@ class LibraryMixin(ApiBase):
                     self._removing.discard(coerced_id)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not delete game"}
-        return {"success": True}
+        return {"success": True, "changed_game_ids": [coerced_id]}
 
     def _remove_game_entry(
         self, coerced_id: int, previous_game: Mapping[str, object] | None
@@ -1495,7 +1542,10 @@ class LibraryMixin(ApiBase):
         if triggers_source_resolve:
             self.source_resolver.enqueue([coerced_id])
 
-        response: dict[str, object] = {"success": True}
+        response: dict[str, object] = {
+            "success": True,
+            "changed_game_ids": [coerced_id],
+        }
         if (
             "finished_version" in applied_fields
             and updated_fields.get("finished_version") is None
@@ -1587,7 +1637,11 @@ class LibraryMixin(ApiBase):
             return {"success": False, "error": str(exc), "error_code": "invalid_series"}
         except sqlite3.Error as exc:
             return {"success": False, "error": str(exc) or "Could not set the series"}
-        return {"success": True, **result}
+        return {
+            "success": True,
+            **result,
+            "changed_game_ids": list(dict.fromkeys(ids)),
+        }
 
     def get_executable_modified_time(
         self, exe_path: str

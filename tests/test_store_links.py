@@ -109,3 +109,35 @@ def test_anime_sharing_is_matchable_and_buildable_from_its_id():
     link = link_from_id("animesharing", "2144998")
     assert link is not None and link["url"].endswith("/threads/2144998/")
     assert link_from_id("animesharing", "abc") is None
+
+
+def test_parse_store_link_returns_a_new_dict_each_call():
+    # The parse is cached; a caller that changes its result must not change
+    # what the next call returns.
+    url = "https://store.steampowered.com/app/4242/Some_Game/"
+    first = parse_store_link(url)
+    assert first == {
+        "source": "steam",
+        "id": "4242",
+        "url": url,
+    }
+    first["id"] = "changed"
+    first["url"] = "https://example.com/"
+    second = parse_store_link(url)
+    assert second == {
+        "source": "steam",
+        "id": "4242",
+        "url": url,
+    }
+    assert second is not first
+    assert parse_store_link("https://store.steampowered.com/search/") is None
+
+
+def test_thread_identity_cache_keeps_results_equal():
+    from core.sources.identity import thread_identity
+
+    first = thread_identity("f95", "https://f95zone.to/threads/name.123/post-5")
+    second = thread_identity("f95", "https://f95zone.to/threads/name.123/post-5")
+    assert first == second and first is not None and first.external_id == "123"
+    assert thread_identity("f95", None) is None
+    assert thread_identity("lc", "  ") is None

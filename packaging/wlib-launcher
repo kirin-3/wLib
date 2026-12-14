@@ -89,7 +89,6 @@ log_launch_context() {
         printf 'gpu_detected_renderer=%s\n' "${GPU_DETECTED_RENDERER:-<unset>}"
         printf 'gpu_direct_rendering=%s\n' "${GPU_DIRECT_RENDERING:-<unset>}"
         printf 'gpu_vendor_match=%s\n' "${GPU_VENDOR_MATCH:-<unset>}"
-        printf 'gpu_software_from_crash_guard=%s\n' "${GPU_SOFTWARE_FROM_CRASH_GUARD:-0}"
         printf 'ld_library_path=%s\n' "${LD_LIBRARY_PATH:-<unset>}"
         printf 'ld_library_path_orig=%s\n' "${LD_LIBRARY_PATH_ORIG:-<unset>}"
         printf 'ssl_cert_file=%s\n' "${SSL_CERT_FILE:-<unset>}"
@@ -97,27 +96,15 @@ log_launch_context() {
     } >> "$LOG_FILE"
 }
 
-GPU_CRASH_GUARD="$DATA_DIR/.gpu_crash_guard"
-GPU_SOFTWARE_FROM_CRASH_GUARD=0
+# The GPU crash guard (<data dir>/.gpu_crash_guard) belongs to wLib itself
+# (core/render_mode.py): only the app knows when its window renderer runs. The
+# launcher only detects the GPU and, when it chooses software, passes its
+# reason on in WLIB_GPU_REASON.
 GPU_RENDER_MODE="software"
 GPU_DETECTION_REASON="uninitialized"
 GPU_DETECTED_RENDERER=""
 GPU_DIRECT_RENDERING=""
 GPU_VENDOR_MATCH=""
-
-# The guard holds the PID of the launcher whose GPU run is in progress. A
-# second launch (which only focuses the running window and exits) must not
-# read a live instance's guard as a crash, nor delete it on its way out.
-guard_owned_by_other_instance() {
-    local pid=""
-    pid="$(head -n 1 "$1" 2>/dev/null)" || return 1
-    case "$pid" in
-        ''|*[!0-9]*) return 1 ;;
-    esac
-    [ "$pid" != "$$" ] || return 1
-    kill -0 "$pid" 2>/dev/null || return 1
-    grep -qa wlib "/proc/$pid/cmdline" 2>/dev/null
-}
 
 detect_gpu() {
     local glxinfo_output=""
@@ -141,14 +128,6 @@ detect_gpu() {
             return
             ;;
     esac
-
-    if [ -f "$GPU_CRASH_GUARD" ] && ! guard_owned_by_other_instance "$GPU_CRASH_GUARD"; then
-        GPU_SOFTWARE_FROM_CRASH_GUARD=1
-        GPU_RENDER_MODE="software"
-        GPU_DETECTION_REASON="crash-guard"
-        export QT_QUICK_BACKEND=software
-        return
-    fi
 
     if command -v glxinfo >/dev/null 2>&1; then
         glxinfo_output="$(glxinfo -B 2>/dev/null || true)"
@@ -246,9 +225,9 @@ quick_backend_was_set="${QT_QUICK_BACKEND+set}"
 detect_gpu
 if [ -z "$quick_backend_was_set" ] && [ -n "${QT_QUICK_BACKEND+set}" ]; then
     mark_wlib_owned QT_QUICK_BACKEND
-fi
-if [ "$GPU_RENDER_MODE" = "auto" ] && ! guard_owned_by_other_instance "$GPU_CRASH_GUARD"; then
-    printf '%s\n' "$$" > "$GPU_CRASH_GUARD"
+    # wLib reads the reason for Diagnostics (core/render_mode.py).
+    export WLIB_GPU_REASON="$GPU_DETECTION_REASON"
+    mark_wlib_owned WLIB_GPU_REASON
 fi
 
 # Let the app set QT_QPA_PLATFORM based on the active desktop session.
@@ -276,11 +255,5 @@ wait "$WLIB_PID"
 WLIB_EXIT=$?
 trap - TERM HUP INT
 printf 'exit_code=%s\n' "$WLIB_EXIT" >> "$LOG_FILE"
-
-if [ "$WLIB_EXIT" -eq 0 ] \
-    && { [ "$GPU_RENDER_MODE" = "auto" ] || [ "$GPU_SOFTWARE_FROM_CRASH_GUARD" = "1" ]; } \
-    && ! guard_owned_by_other_instance "$GPU_CRASH_GUARD"; then
-    rm -f "$GPU_CRASH_GUARD"
-fi
 
 exit "$WLIB_EXIT"

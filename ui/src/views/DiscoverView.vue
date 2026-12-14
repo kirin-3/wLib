@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
+import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 // Discover: browse, search and filter the installed game catalog. Results come
 // from the device-local Discover index in pages; only the cards near the
@@ -523,7 +524,9 @@ useControllerActions(filtersDrawerScope, {
   hints: () => [{ button: "A", label: "Select" }, { button: "X", label: "Show games" }, { button: "B", label: "Close filters" }],
 });
 
-const onLibraryChanged = () => { void refreshLoaded(); };
+// A change to some library games does not change the catalog or the "in
+// library" set beyond what the games store already gives; only full ones reload.
+const onLibraryChanged = (event: Event) => { if (!refreshEventGameIds(event)) void refreshLoaded(); };
 onMounted(() => {
   window.addEventListener("wlib-refresh-library", onLibraryChanged);
   void refreshStatus();

@@ -5,7 +5,10 @@
  * (e.g., when running in normal browser).
  */
 
+import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "../utils/renderingMode";
 import type { LaunchMode } from "../utils/launchMode";
+import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
+import { trackUiWork } from "../utils/uiBusy";
 import type { LibraryFilterPreset } from "../utils/libraryViewState";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import type { MockBackend } from "./mock/backend";
@@ -1930,6 +1933,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   lc_plus_mode?: LcPlusMode;
   /** Device-local: last version whose "wLib updated" notice showed. */
   whats_new_seen_version?: string;
+  /** Device-local. Applies at the next start; Automatic clears graphics_fallback. */
+  graphics_rendering?: GraphicsRendering;
 }
 
 export interface UrmStatusResponse extends ApiBasicResponse {
@@ -2246,6 +2251,10 @@ export interface SettingsResponse extends GamescopeSettings {
   lc_plus_check: LcPlusCheck;
   /** Device-local: last version whose "wLib updated" notice showed; never exported or synced. */
   whats_new_seen_version: string;
+  /** Device-local: Automatic (GPU) or Software. Applies at the next start. */
+  graphics_rendering: GraphicsRendering;
+  /** Device-local, read-only: set after a GPU failure switched to Software; null otherwise. */
+  graphics_fallback: GraphicsFallback | null;
 }
 
 export type StorageCleanupActionId =
@@ -2624,6 +2633,11 @@ export interface SeriesChangeResponse extends ApiBasicResponse {
   updated?: number;
 }
 
+export interface GamesByIdsResponse extends ApiBasicResponse {
+  games?: GameRecord[];
+  missing?: number[];
+}
+
 export interface DiagnosticsBasic {
   app_version: string;
   extension_version: string;
@@ -2633,6 +2647,8 @@ export interface DiagnosticsBasic {
   python: string;
   qt: string | null;
   webengine: string | null;
+  /** The rendering decision of this start; empty when none was recorded. */
+  rendering?: Partial<DiagnosticsRendering>;
   renderer_stages: Record<string, Record<string, unknown>>;
   data_path: string;
   database_path: string;
@@ -2693,7 +2709,8 @@ class ApiService {
       this._mockWarnings.add(method);
     }
 
-    return (await loadMockBackend()).respond(method, args) as T;
+    const mock = await loadMockBackend();
+    return mock.withChangedGameIds(method, args, await mock.respond(method, args)) as T;
   }
 
   async getCoverCacheStatus(): Promise<ApiBasicResponse & { count?: number; bytes?: number; running?: boolean }> {
@@ -2710,6 +2727,11 @@ class ApiService {
 
   async getGames(): Promise<GameRecord[]> {
     return this.invoke<GameRecord[]>("get_games");
+  }
+
+  /** Records of some games for a partial refresh; `missing` lists ids that no longer exist. At most 500 ids. */
+  async getGamesByIds(gameIds: number[]): Promise<GamesByIdsResponse> {
+    return this.invoke<GamesByIdsResponse>("get_games_by_ids", gameIds);
   }
 
   async chooseGameCover(gameId: number): Promise<ApiBasicResponse & { cancelled?: boolean; game?: GameRecord }> {
@@ -2797,30 +2819,40 @@ class ApiService {
   }
 
   private libraryBatchDepth = 0;
-  private libraryBatchChanged = false;
+  private readonly libraryBatch = new LibraryChangeCollector();
 
-  /** Run several library changes with one library refresh at the end. */
+  /**
+   * Run several library changes with one library refresh at the end: partial
+   * when every change named its games (at most 200), full otherwise.
+   */
   async withLibraryBatch<T>(run: () => Promise<T>): Promise<T> {
     this.libraryBatchDepth++;
     try {
-      return await run();
+      // User work: the backend does not freeze the hidden page meanwhile.
+      return await trackUiWork(run);
     } finally {
       this.libraryBatchDepth--;
-      if (!this.libraryBatchDepth && this.libraryBatchChanged) {
-        this.libraryBatchChanged = false;
-        window.dispatchEvent(new Event("wlib-refresh-library"));
+      if (!this.libraryBatchDepth) {
+        const ids = this.libraryBatch.take();
+        if (ids !== undefined) this.dispatchLibraryRefresh(ids);
       }
     }
   }
 
-  private notifyLibraryChange(): void {
-    if (this.libraryBatchDepth) this.libraryBatchChanged = true;
-    else window.dispatchEvent(new Event("wlib-refresh-library"));
+  private dispatchLibraryRefresh(ids: readonly number[] | null): void {
+    const event = libraryRefreshEvent(ids);
+    if (event) window.dispatchEvent(event);
+  }
+
+  /** `ids`: the games the change named (`changed_game_ids`), or null for a full refresh. */
+  private notifyLibraryChange(ids: readonly number[] | null): void {
+    if (this.libraryBatchDepth) this.libraryBatch.add(ids);
+    else this.dispatchLibraryRefresh(ids);
   }
 
   private async invokeLibraryChange<T extends ApiBasicResponse>(method: string, ...args: unknown[]): Promise<T> {
     const result = await this.invoke<T>(method, ...args);
-    if (result?.success) this.notifyLibraryChange();
+    if (result?.success) this.notifyLibraryChange(changedGameIds(result));
     return result;
   }
 
@@ -2908,7 +2940,11 @@ class ApiService {
   }
 
   // Adds each game without a library refresh per game, then refreshes once.
-  async importGames(games: GameGuess[]): Promise<{ added: number; errors: string[] }> {
+  importGames(games: GameGuess[]): Promise<{ added: number; errors: string[] }> {
+    return trackUiWork(() => this.importGamesNow(games));
+  }
+
+  private async importGamesNow(games: GameGuess[]): Promise<{ added: number; errors: string[] }> {
     let added = 0;
     const errors: string[] = [];
     for (const game of games) {
@@ -3030,8 +3066,9 @@ class ApiService {
     return this.invoke("get_game_play_sessions", gameId);
   }
 
-  async setWindowFocused(focused: boolean): Promise<ApiBasicResponse> {
-    return this.invoke("set_window_focused", focused);
+  /** `uiBusy`: user work runs in the page, so the backend does not freeze it (design D6). */
+  async setWindowFocused(focused: boolean, uiBusy: boolean): Promise<ApiBasicResponse> {
+    return this.invoke("set_window_focused", focused, uiBusy);
   }
 
   async getControllerPresence(): Promise<ApiBasicResponse & { present: boolean | null }> {
@@ -3635,7 +3672,7 @@ class ApiService {
   async listSyncSnapshots(): Promise<SyncSnapshotList> { return this.invoke("list_sync_snapshots"); }
   async restoreSyncSnapshot(name: string): Promise<SyncSnapshotRestore> {
     const result = await this.invoke<SyncSnapshotRestore>("restore_sync_snapshot", name);
-    if (result.success) this.notifyLibraryChange();
+    if (result.success) this.notifyLibraryChange(null);
     return result;
   }
   async resolveSyncChoice(choice: LibrarySyncChoice): Promise<LibrarySyncStatus> { return this.invoke("resolve_sync_choice", choice); }
@@ -3718,7 +3755,7 @@ class ApiService {
 
   async uninstallGames(gameIds: number[], options: UninstallOptions): Promise<UninstallGamesResponse> {
     const result = await this.invoke<UninstallGamesResponse>("uninstall_games", gameIds, options);
-    if (result?.uninstalled) this.notifyLibraryChange();
+    if (result?.uninstalled) this.notifyLibraryChange(null);
     return result;
   }
 

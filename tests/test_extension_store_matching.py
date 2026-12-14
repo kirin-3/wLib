@@ -47,7 +47,7 @@ def _request(endpoint, page, ids):
     [(DLSITE, DLSITE, []), (RYUU_POST, RYUU_SHORTLINK, ["ryuugames:42"])],
 )
 def test_extension_prefers_page_identity(
-    endpoint, page, own_link, ids, tmp_path, monkeypatch
+    endpoint, page, own_link, ids, tmp_path, monkeypatch, posted_events
 ):
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "wlib.db"))
     database.init_db()
@@ -84,6 +84,8 @@ def test_extension_prefers_page_identity(
 
     assert reply["gameId"] == exact
     if endpoint == "open":
-        assert f"gameId: {exact}" in window.evaluate_js.call_args.args[0]
+        name, detail = posted_events[-1]
+        assert name == "wlib-extension-open"
+        assert isinstance(detail, dict) and detail["gameId"] == exact
     else:
         assert reply["wishlisted"] is False

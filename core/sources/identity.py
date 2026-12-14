@@ -9,6 +9,7 @@ this game have" reads them here instead of testing the two columns.
 
 from __future__ import annotations
 
+import functools
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from typing import cast
@@ -28,6 +29,14 @@ def thread_identity(site: str, raw: object) -> SourceRef | None:
     """Identify a thread URL using its provider's normalizer."""
     if not isinstance(raw, str) or not raw.strip():
         return None
+    return _thread_identity(site, raw)
+
+
+# A pure function of its two strings that returns an immutable SourceRef, so
+# the library list does not parse every thread URL again on each load. The
+# bound is more than ten libraries' worth of thread URLs.
+@functools.lru_cache(maxsize=16384)
+def _thread_identity(site: str, raw: str) -> SourceRef | None:
     if site == "f95":
         url = f95zone.normalize_thread_url(raw)
         if not url.startswith("https://f95zone.to/threads/"):

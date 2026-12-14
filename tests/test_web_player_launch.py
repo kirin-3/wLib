@@ -524,3 +524,38 @@ def test_launch_tracked_passes_the_flag_only_when_asked(tmp_path):
         launcher, None, {"exe_path": str(target), "check_web_media": True}
     )
     assert launcher.launch.call_args.kwargs["check_web_media"] is True
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="simulates a Linux host; POSIX paths only"
+)
+@pytest.mark.parametrize("sandboxed", [False, True])
+def test_web_player_env_keeps_wlib_software_rendering(game_dir, monkeypatch, sandboxed):
+    # The built-in player renders like wLib's own window.
+    from core.render_mode import RenderDecision, apply_render_decision
+
+    monkeypatch.setattr("core.launcher.web_player_runtime_paths", lambda: ())
+    for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV"):
+        monkeypatch.delenv(name, raising=False)
+    apply_render_decision(os.environ, RenderDecision("software", "fallback"))
+    try:
+        result, popen, *_ = _launch(game_dir, sandbox_enabled=sandboxed)
+    finally:
+        for name in ("QT_QUICK_BACKEND", "WLIB_OWNED_ENV"):
+            monkeypatch.delenv(name, raising=False)
+    assert result["success"]
+    player_env = popen.call_args.kwargs["env"]
+    assert player_env["QT_QUICK_BACKEND"] == "software"
+    assert "QT_QUICK_BACKEND" in player_env["WLIB_OWNED_ENV"].split(",")
+    # A Flatpak sub-sandbox gets it through --env (bwrap inherits the env).
+    flatpak = game_sandbox.flatpak_player_argv(
+        ["player"],
+        game_dir=str(game_dir),
+        profile="/p",
+        network_blocked=False,
+        environment=player_env,
+        sandbox=sandboxed,
+    )
+    assert "--env=QT_QUICK_BACKEND=software" in flatpak
+    # Host programs the player opens do not get it.
+    assert "QT_QUICK_BACKEND" not in host_open_env(player_env)

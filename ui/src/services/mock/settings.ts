@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import { normalizeGraphicsFallback, normalizeGraphicsRendering } from "../../utils/renderingMode";
 import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse } from "../api";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
@@ -94,6 +95,8 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   lc_plus_detected_at: "",
   lc_plus_check: "ready",
   whats_new_seen_version: "",
+  graphics_rendering: "auto",
+  graphics_fallback: null,
 };
 
 const lcPlusTier = (value: unknown): LcPlusTier => value === "plus" || value === "standard" ? value : "";
@@ -279,6 +282,8 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     lc_plus_detected_at: typeof source.lc_plus_detected_at === "string" ? source.lc_plus_detected_at : "",
     lc_plus_check: source.lc_plus_check === "no_extension" || source.lc_plus_check === "no_catalog" ? source.lc_plus_check : "ready",
     whats_new_seen_version: typeof source.whats_new_seen_version === "string" ? source.whats_new_seen_version.trim() : "",
+    graphics_rendering: normalizeGraphicsRendering(source.graphics_rendering),
+    graphics_fallback: normalizeGraphicsFallback(source.graphics_fallback),
   };
 };
 

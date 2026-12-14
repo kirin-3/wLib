@@ -48,7 +48,7 @@ const make = () => {
 <template>
   <Teleport to="body">
     <div class="fixed inset-0 z-[150] flex items-center justify-center p-4">
-      <div class="absolute inset-0 bg-black/70 backdrop-blur-sm" @click="cancel"></div>
+      <div class="absolute inset-0 bg-black/85" @click="cancel"></div>
       <section
         ref="dialog"
         role="dialog"

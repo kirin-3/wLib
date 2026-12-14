@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import builtins
 import http.client
+from collections.abc import Callable
 from io import BytesIO
 import os
 import sys
@@ -2117,3 +2118,266 @@ def test_add_renderer_heap_flag(flags, expected):
 
     assert added == (expected != flags)
     assert environ["QTWEBENGINE_CHROMIUM_FLAGS"] == expected
+
+
+# --- GPU crash guard and rendering decision (renderer-gpu-fallback) ---
+
+
+def _guard_webview(monkeypatch, tmp_path):
+    from core import render_mode
+
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "adopt_legacy_webview_storage", lambda _p: False)
+    monkeypatch.setattr(main, "wait_for_port_free", lambda _port: True)
+    monkeypatch.setattr(main, "install_qt_message_handler", lambda _path: lambda: None)
+    return render_mode.guard_path(str(tmp_path))
+
+
+def test_startup_error_before_the_window_leaves_no_guard(monkeypatch, tmp_path):
+    guard = _guard_webview(monkeypatch, tmp_path)
+    monkeypatch.setattr(main, "wait_for_port_free", lambda _port: False)
+    webview_module = MagicMock()
+
+    with pytest.raises(main.PageServerPortBusyError):
+        main.start_webview(
+            webview_module, dev_mode=False, icon_path=None, arm_gpu_guard=True
+        )
+
+    webview_module.start.assert_not_called()
+    assert not os.path.exists(guard)
+
+
+def test_normal_close_removes_the_guard(monkeypatch, tmp_path):
+    from core import render_mode
+
+    guard = _guard_webview(monkeypatch, tmp_path)
+    seen: dict[str, object] = {}
+    webview_module = MagicMock()
+    webview_module.start.side_effect = lambda **_kw: seen.setdefault(
+        "record", render_mode.read_guard(guard)
+    )
+
+    main.start_webview(
+        webview_module, dev_mode=False, icon_path=None, arm_gpu_guard=True
+    )
+
+    record = seen["record"]
+    assert isinstance(record, render_mode.GuardRecord)
+    assert record.pid == os.getpid()
+    assert record.messages == []
+    assert not os.path.exists(guard)
+
+
+def test_software_mode_does_not_arm_the_guard(monkeypatch, tmp_path):
+    guard = _guard_webview(monkeypatch, tmp_path)
+    webview_module = MagicMock()
+    webview_module.start.side_effect = lambda **_kw: (
+        pytest.fail("guard armed") if os.path.exists(guard) else None
+    )
+
+    main.start_webview(webview_module, dev_mode=True, icon_path=None)
+
+    webview_module.start.assert_called_once()
+    assert not os.path.exists(guard)
+
+
+def test_a_recorded_gpu_message_keeps_the_guard(monkeypatch, tmp_path):
+    from core import render_mode
+
+    guard = _guard_webview(monkeypatch, tmp_path)
+    webview_module = MagicMock()
+    webview_module.start.side_effect = lambda **_kw: render_mode.record_guard_message(
+        guard, "Failed to create OpenGL context"
+    )
+
+    main.start_webview(
+        webview_module, dev_mode=False, icon_path=None, arm_gpu_guard=True
+    )
+
+    record = render_mode.read_guard(guard)
+    assert record is not None
+    assert record.messages == ["Failed to create OpenGL context"]
+
+
+def test_a_crash_in_the_window_keeps_the_guard(monkeypatch, tmp_path):
+    guard = _guard_webview(monkeypatch, tmp_path)
+    restored: list[bool] = []
+    monkeypatch.setattr(
+        main, "install_qt_message_handler", lambda _p: lambda: restored.append(True)
+    )
+    webview_module = MagicMock()
+    webview_module.start.side_effect = RuntimeError("renderer died")
+
+    with pytest.raises(RuntimeError):
+        main.start_webview(
+            webview_module, dev_mode=False, icon_path=None, arm_gpu_guard=True
+        )
+
+    assert os.path.exists(guard)
+    assert restored == [True]
+
+
+def test_a_found_guard_switches_to_software_and_is_removed(tmp_path):
+    from core import render_mode
+    from core.database import get_setting, init_db, update_setting
+    from core.host_platform import WLIB_OWNED_ENV
+
+    init_db()
+    update_setting(render_mode.GRAPHICS_RENDERING_SETTING, "auto")
+    guard = render_mode.guard_path(str(tmp_path))
+    render_mode.arm_guard(guard, pid=99)
+    _ = render_mode.record_guard_message(guard, "Failed to create GBM buffer")
+    environ: dict[str, str] = {}
+
+    decision = main.prepare_render_mode(str(tmp_path), environ)
+
+    assert not os.path.exists(guard)
+    assert decision.mode == "software"
+    assert decision.reason == "fallback"
+    assert decision.detail == "Failed to create GBM buffer"
+    assert get_setting(render_mode.GRAPHICS_RENDERING_SETTING) == "software"
+    stored = json.loads(get_setting(render_mode.GRAPHICS_FALLBACK_SETTING) or "{}")
+    assert stored["reason"] == "qt-message"
+    assert stored["message"] == "Failed to create GBM buffer"
+    assert stored["at"] == decision.fallback_at
+    assert environ["QT_QUICK_BACKEND"] == "software"
+    assert environ[WLIB_OWNED_ENV] == "QT_QUICK_BACKEND"
+    # The next start stays on software without a guard.
+    again: dict[str, str] = {}
+    assert main.prepare_render_mode(str(tmp_path), again).reason == "fallback"
+    assert again["QT_QUICK_BACKEND"] == "software"
+
+
+def test_an_old_launcher_guard_counts_as_a_crash(tmp_path):
+    from core import render_mode
+    from core.database import get_setting, init_db, update_setting
+
+    init_db()
+    update_setting(render_mode.GRAPHICS_RENDERING_SETTING, "auto")
+    guard = tmp_path / ".gpu_crash_guard"
+    guard.write_text("4242\n", encoding="utf-8")
+
+    decision = main.prepare_render_mode(str(tmp_path), {})
+
+    assert decision.software and decision.reason == "fallback"
+    assert not guard.exists()
+    stored = json.loads(get_setting(render_mode.GRAPHICS_FALLBACK_SETTING) or "{}")
+    assert stored["reason"] == "crash"
+
+
+def test_no_guard_and_automatic_uses_the_gpu(tmp_path):
+    from core import render_mode
+    from core.database import init_db, update_setting
+    from core.host_platform import WLIB_OWNED_ENV
+
+    init_db()
+    update_setting(render_mode.GRAPHICS_RENDERING_SETTING, "auto")
+    environ = {"QT_QUICK_BACKEND": "software", WLIB_OWNED_ENV: "QT_QUICK_BACKEND"}
+
+    decision = main.prepare_render_mode(str(tmp_path), environ)
+
+    assert decision == render_mode.RenderDecision("gpu", "automatic")
+    assert "QT_QUICK_BACKEND" not in environ
+    assert main.render_decision_details(decision)["render_mode"] == "gpu"
+
+
+def test_a_guard_stays_when_the_database_cannot_be_written(monkeypatch, tmp_path):
+    import sqlite3
+
+    from core import database, render_mode
+
+    guard = render_mode.guard_path(str(tmp_path))
+    render_mode.arm_guard(guard)
+
+    def fail(*_a, **_k):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(database, "update_settings", fail)
+    monkeypatch.setattr(database, "get_setting", fail)
+
+    decision = main.prepare_render_mode(str(tmp_path), {})
+
+    assert decision.software
+    assert os.path.exists(guard)
+
+
+def test_a_stable_guard_after_a_power_cut_keeps_the_gpu(tmp_path):
+    from core import render_mode
+    from core.database import get_setting, init_db, update_setting
+
+    init_db()
+    update_setting(render_mode.GRAPHICS_RENDERING_SETTING, "auto")
+    guard = render_mode.guard_path(str(tmp_path))
+    render_mode.arm_guard(guard, pid=77)
+    assert render_mode.mark_guard_stable(guard, pid=77)
+
+    decision = main.prepare_render_mode(str(tmp_path), {})
+
+    assert decision == render_mode.RenderDecision("gpu", "automatic")
+    assert not os.path.exists(guard)
+    assert get_setting(render_mode.GRAPHICS_RENDERING_SETTING) == "auto"
+    assert not get_setting(render_mode.GRAPHICS_FALLBACK_SETTING)
+
+
+def test_a_stable_guard_with_a_gpu_message_still_falls_back(tmp_path):
+    from core import render_mode
+    from core.database import init_db, update_setting
+
+    init_db()
+    update_setting(render_mode.GRAPHICS_RENDERING_SETTING, "auto")
+    guard = render_mode.guard_path(str(tmp_path))
+    render_mode.arm_guard(guard, pid=77)
+    assert render_mode.mark_guard_stable(guard, pid=77)
+    assert render_mode.record_guard_message(guard, "Failed to create QRhi")
+
+    decision = main.prepare_render_mode(str(tmp_path), {})
+
+    assert decision.software and decision.reason == "fallback"
+    assert decision.detail == "Failed to create QRhi"
+
+
+class _LoadedHook:
+    def __init__(self) -> None:
+        self.handlers: list[Callable[[], None]] = []
+
+    def __iadd__(self, handler: Callable[[], None]) -> "_LoadedHook":
+        self.handlers.append(handler)
+        return self
+
+
+def test_watch_gpu_guard_stable_marks_the_guard_after_load(monkeypatch, tmp_path):
+    import threading
+    import types
+
+    from core import render_mode
+
+    guard = render_mode.guard_path(str(tmp_path))
+    render_mode.arm_guard(guard)
+    hook = _LoadedHook()
+    window = types.SimpleNamespace(events=types.SimpleNamespace(loaded=hook))
+    marked = threading.Event()
+    original = render_mode.mark_guard_stable
+
+    def mark(path: str, pid: int | None = None) -> bool:
+        result = original(path, pid)
+        marked.set()
+        return result
+
+    monkeypatch.setattr(render_mode, "mark_guard_stable", mark)
+    assert main.watch_gpu_guard_stable(window, guard, delay=0.01)
+    assert len(hook.handlers) == 1
+    hook.handlers[0]()
+    hook.handlers[0]()  # a second load starts no second timer
+    assert marked.wait(5)
+
+    record = render_mode.read_guard(guard)
+    assert record is not None and record.stable is True
+
+
+def test_watch_gpu_guard_stable_needs_a_loaded_event(tmp_path):
+    import types
+
+    assert (
+        main.watch_gpu_guard_stable(types.SimpleNamespace(), str(tmp_path / "g"))
+        is False
+    )

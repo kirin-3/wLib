@@ -1,0 +1,431 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Send events to the page without blocking the sender (design D5).
+
+`window.evaluate_js()` (and `run_js()`) in PyWebView's Qt backend wait without
+a time limit until the page has run the script. A game monitor or a request
+thread that sends an event that way stops while the page is busy, hidden or
+gone. `post_event()` instead hands the script to a small object that lives on
+the Qt GUI thread and runs it there with `page.runJavaScript()` without a
+result callback, and returns at once.
+
+- Before the page has loaded, events wait in a queue (at most
+  `MAX_QUEUED_EVENTS`, the oldest is dropped first). They are sent in order
+  when the window's `loaded` event fires.
+- After the window closed, events are dropped.
+
+The same GUI-thread object also keeps the page's visibility in step with
+minimize (design D6). On KDE Wayland a minimized window keeps the page
+`visible`, so animations and timers run on; X11 hides it already. A Qt event
+filter on the native window and its QWindow sees each `WindowStateChange` and
+`Expose`: the page is hidden while the window is minimized or not exposed
+(Wayland reports a minimized window only as not exposed; PyWebView's
+`minimized` event also misses a maximized window that is minimized).
+
+While the page stays hidden it is frozen (`setLifecycleState(Frozen)`) after
+`FREEZE_AFTER_MS`, but only while the UI reports no running user work
+(`set_ui_busy()`, from `set_window_focused`); while busy it checks again
+after the same time. A frozen page loses scripts sent with
+`runJavaScript()`, so the dispatcher holds them (at most `MAX_QUEUED_EVENTS`)
+and sends them in order after the restore has set the page Active and
+visible again (design D6, results of task 4.5).
+
+Event names and detail shapes stay what the UI listens for. The helper is a
+module function, not an `Api` method, so the bridge listing does not change.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections import deque
+from collections.abc import Callable
+from typing import Protocol, cast, final, override
+
+MAX_QUEUED_EVENTS = 200
+FREEZE_AFTER_MS = 60_000
+
+
+class _Page(Protocol):
+    def runJavaScript(self, scriptSource: str) -> None: ...  # noqa: N802
+
+    def isVisible(self) -> bool: ...  # noqa: N802
+
+    def setVisible(self, visible: bool) -> None: ...  # noqa: N802
+
+    def lifecycleState(self) -> object: ...  # noqa: N802
+
+    def setLifecycleState(self, state: object) -> None: ...  # noqa: N802
+
+
+class _Exposable(Protocol):
+    def isExposed(self) -> bool: ...  # noqa: N802
+
+    def installEventFilter(self, filterObj: object) -> None: ...  # noqa: N802, N803
+
+
+class _StatefulWindow(Protocol):
+    def windowState(self) -> object: ...  # noqa: N802
+
+    def windowHandle(self) -> object | None: ...  # noqa: N802
+
+    def installEventFilter(self, filterObj: object) -> None: ...  # noqa: N802, N803
+
+
+class _Emitter(Protocol):
+    def emit(self, script: str) -> None: ...
+
+
+class _WatchEmitter(Protocol):
+    def emit(self) -> None: ...
+
+
+class _Dispatcher(Protocol):
+    script_ready: _Emitter
+    watch_ready: _WatchEmitter
+
+
+def event_script(name: str, detail: object = None) -> str:
+    """The script that dispatches `name` with `detail` (JSON) on `window`."""
+    if detail is None:
+        return f"window.dispatchEvent(new Event({json.dumps(name)}));"
+    return (
+        f"window.dispatchEvent(new CustomEvent({json.dumps(name)}, "
+        + f"{{detail: {json.dumps(detail)}}}));"
+    )
+
+
+_dispatcher_type: type | None = None
+
+
+def _dispatcher_class() -> type:
+    """The QObject class, made on first use so this module imports without Qt."""
+    global _dispatcher_type
+    if _dispatcher_type is not None:
+        return _dispatcher_type
+    from PyQt6.QtCore import QEvent, QObject, Qt, QTimer, pyqtSignal
+    from PyQt6.QtWebEngineCore import QWebEnginePage
+
+    lifecycle = QWebEnginePage.LifecycleState
+
+    @final
+    class UiEventDispatcher(QObject):
+        script_ready = pyqtSignal(str)
+        watch_ready = pyqtSignal()
+
+        def __init__(
+            self,
+            page: Callable[[], object | None],
+            native: Callable[[], object | None],
+            busy: Callable[[], bool],
+        ) -> None:
+            super().__init__()
+            self._page: Callable[[], object | None] = page
+            self._native: Callable[[], object | None] = native
+            self._busy: Callable[[], bool] = busy
+            self._held: deque[str] = deque(maxlen=MAX_QUEUED_EVENTS)
+            self._watched_page: object | None = None
+            # Made in watch_window() on the GUI thread: a QTimer made on
+            # PyWebView's event thread and moved never fires.
+            self._freeze_timer: QTimer | None = None
+
+        def watch_window(self) -> None:
+            """Watch the native window's state (runs on the GUI thread)."""
+            try:
+                if self._freeze_timer is None:
+                    timer = QTimer(self)
+                    timer.setSingleShot(True)
+                    _ = cast("_Signal", timer.timeout).connect(self._try_freeze)
+                    self._freeze_timer = timer
+                self._watch_page()
+                native = self._native()
+                if native is not None:
+                    window = cast(_StatefulWindow, native)
+                    window.installEventFilter(self)
+                    # On Wayland a minimized window keeps its state; only its
+                    # QWindow stops being exposed.
+                    handle = window.windowHandle()
+                    if handle is not None:
+                        cast(_Exposable, handle).installEventFilter(self)
+                    self._sync_visibility()
+            except Exception as exc:
+                print(f"[wLib] Could not watch the window state: {exc}")
+
+        def _watch_page(self) -> None:
+            # Qt makes a page Active by itself when it is shown (Windows does
+            # this on restore before wLib sees the state change): send the
+            # held events then too.
+            page = self._page()
+            if page is None or page is self._watched_page:
+                return
+            changed = getattr(page, "lifecycleStateChanged", None)
+            if changed is not None:
+                _ = cast("_Signal", changed).connect(self._on_lifecycle_changed)
+            self._watched_page = page
+
+        def _on_lifecycle_changed(self, *_args: object) -> None:
+            page = self._page()
+            if page is not None and not self._is_frozen(cast(_Page, page)):
+                self._send_held(cast(_Page, page))
+
+        @override
+        def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:  # noqa: N802
+            if a1 is not None and a1.type() in (
+                QEvent.Type.WindowStateChange,
+                QEvent.Type.Expose,
+            ):
+                self._sync_visibility()
+            return False
+
+        @staticmethod
+        def _is_frozen(view: _Page) -> bool:
+            return view.lifecycleState() == lifecycle.Frozen
+
+        def _send_held(self, view: _Page) -> None:
+            if not self._held:
+                return
+            print(f"[wLib] Sending {len(self._held)} events held while frozen.")
+            while self._held:
+                view.runJavaScript(self._held.popleft())
+
+        def _sync_visibility(self) -> None:
+            try:
+                native = self._native()
+                if native is None:
+                    return
+                window = cast(_StatefulWindow, native)
+                state = cast(Qt.WindowState, window.windowState())
+                minimized = bool(state & Qt.WindowState.WindowMinimized)
+                if not minimized and _exposure_means_minimized():
+                    handle = window.windowHandle()
+                    minimized = (
+                        handle is not None and not cast(_Exposable, handle).isExposed()
+                    )
+                page = self._page()
+                if page is None:
+                    return
+                view = cast(_Page, page)
+                if minimized:
+                    if view.isVisible():
+                        view.setVisible(False)
+                    timer = self._freeze_timer
+                    if (
+                        timer is not None
+                        and not self._is_frozen(view)
+                        and not timer.isActive()
+                    ):
+                        timer.start(FREEZE_AFTER_MS)
+                    return
+                if self._freeze_timer is not None:
+                    self._freeze_timer.stop()
+                # Restore: Active and visible before anything else, so the
+                # window paints the current view at once.
+                if self._is_frozen(view):
+                    view.setLifecycleState(lifecycle.Active)
+                    print("[wLib] Page active again after restore.")
+                if not view.isVisible():
+                    view.setVisible(True)
+                self._send_held(view)
+            except Exception as exc:
+                print(f"[wLib] Could not update the page visibility: {exc}")
+
+        def _try_freeze(self) -> None:
+            try:
+                page = self._page()
+                if page is None:
+                    return
+                view = cast(_Page, page)
+                if self._is_frozen(view) or view.isVisible():
+                    return  # Qt freezes only a hidden page.
+                if self._busy():
+                    # User work runs in the page: check again later.
+                    if self._freeze_timer is not None:
+                        self._freeze_timer.start(FREEZE_AFTER_MS)
+                    return
+                view.setLifecycleState(lifecycle.Frozen)
+                if self._is_frozen(view):
+                    print("[wLib] Page frozen while the window is hidden.")
+                elif self._freeze_timer is not None:
+                    # Qt refused (for example while DevTools is attached).
+                    self._freeze_timer.start(FREEZE_AFTER_MS)
+            except Exception as exc:
+                print(f"[wLib] Could not freeze the hidden page: {exc}")
+
+        def run_script(self, script: str) -> None:
+            try:
+                page = self._page()
+            except Exception:
+                page = None
+            if page is None:
+                return
+            view = cast(_Page, page)
+            try:
+                if self._is_frozen(view):
+                    # A frozen page drops scripts: send them once it is Active.
+                    self._held.append(script)
+                    return
+                self._send_held(view)
+                view.runJavaScript(script)
+            except Exception as exc:
+                print(f"[wLib] Could not send a UI event: {exc}")
+
+    _dispatcher_type = UiEventDispatcher
+    return UiEventDispatcher
+
+
+def _exposure_means_minimized() -> bool:
+    """Wayland reports a minimized window only as not exposed. Elsewhere a
+    window can be briefly not exposed while it is restored, so only the
+    window state counts there."""
+    try:
+        from PyQt6.QtGui import QGuiApplication
+
+        return QGuiApplication.platformName() == "wayland"
+    except Exception:
+        return False
+
+
+@final
+class UiEvents:
+    """The state behind `post_event()`: waiting for the page, ready or closed."""
+
+    def __init__(self) -> None:
+        self._lock: threading.Lock = threading.Lock()
+        self._queue: deque[str] = deque(maxlen=MAX_QUEUED_EVENTS)
+        self._dispatcher: _Dispatcher | None = None
+        self._loaded: bool = False
+        self._closed: bool = False
+        self._ui_busy: bool = False
+
+    def set_ui_busy(self, busy: bool) -> None:
+        """The UI reports running user work; a busy page is not frozen."""
+        self._ui_busy = bool(busy)
+
+    def ui_busy(self) -> bool:
+        return self._ui_busy
+
+    def attach(
+        self,
+        page: Callable[[], object | None],
+        native: Callable[[], object | None] = lambda: None,
+    ) -> None:
+        """Create the dispatcher on the Qt GUI thread; call once the window has shown."""
+        from PyQt6.QtCore import QCoreApplication
+
+        app = QCoreApplication.instance()
+        if app is None:
+            raise RuntimeError("The Qt application does not run")
+        dispatcher = cast(object, _dispatcher_class()(page, native, self.ui_busy))
+        # Move it to the GUI thread before connecting, so the queued
+        # connection runs the slot there whatever thread emits.
+        qobject = cast("_QObjectLike", dispatcher)
+        _ = qobject.moveToThread(app.thread())
+        signal = cast("_Signal", getattr(dispatcher, "script_ready"))
+        _ = signal.connect(cast(object, getattr(dispatcher, "run_script")))
+        watch = cast("_Signal", getattr(dispatcher, "watch_ready"))
+        _ = watch.connect(cast(object, getattr(dispatcher, "watch_window")))
+        with self._lock:
+            if self._closed:
+                return
+            self._dispatcher = cast(_Dispatcher, dispatcher)
+            self._dispatcher.watch_ready.emit()
+            if self._loaded:
+                self._flush_locked()
+
+    def mark_loaded(self) -> None:
+        """The page has loaded: send the queued events in order."""
+        with self._lock:
+            self._loaded = True
+            self._flush_locked()
+
+    def mark_closed(self) -> None:
+        """The window closed: drop queued and later events."""
+        with self._lock:
+            self._closed = True
+            self._queue.clear()
+            self._dispatcher = None
+
+    def post(self, name: str, detail: object = None) -> None:
+        script = event_script(name, detail)
+        with self._lock:
+            if self._closed:
+                return
+            if self._dispatcher is None or not self._loaded:
+                self._queue.append(script)
+                return
+            dispatcher = self._dispatcher
+        dispatcher.script_ready.emit(script)
+
+    def queued(self) -> list[str]:
+        with self._lock:
+            return list(self._queue)
+
+    def _flush_locked(self) -> None:
+        if self._dispatcher is None or not self._loaded:
+            return
+        while self._queue:
+            self._dispatcher.script_ready.emit(self._queue.popleft())
+
+
+class _QObjectLike(Protocol):
+    def moveToThread(self, thread: object) -> bool: ...  # noqa: N802
+
+
+class _Signal(Protocol):
+    def connect(self, slot: object) -> object: ...
+
+
+_events = UiEvents()
+
+
+def post_event(name: str, detail: object = None) -> None:
+    """Dispatch `name` (with JSON `detail`) on the page; never waits for the page."""
+    _events.post(name, detail)
+
+
+def set_ui_busy(busy: bool) -> None:
+    """Whether the UI runs user work (library batches, imports, bulk actions)."""
+    _events.set_ui_busy(busy)
+
+
+def reset_for_tests() -> UiEvents:
+    """A fresh state (tests only)."""
+    global _events
+    _events = UiEvents()
+    return _events
+
+
+class _WindowEvents(Protocol):
+    shown: object
+    loaded: object
+    closed: object
+
+
+def install(window: object) -> None:
+    """Connect the dispatcher to a PyWebView window's shown, loaded and closed events."""
+    events = cast(_WindowEvents | None, getattr(window, "events", None))
+    if events is None:
+        return
+    state = _events
+
+    def native() -> object | None:
+        return cast(object | None, getattr(window, "native", None))
+
+    def page() -> object | None:
+        view = getattr(native(), "webview", None)
+        get_page = getattr(view, "page", None)
+        return get_page() if callable(get_page) else None
+
+    def on_shown() -> None:
+        try:
+            state.attach(page, native)
+        except Exception as exc:
+            print(f"[wLib] Could not start the UI event dispatcher: {exc}")
+
+    def subscribe(event: object, handler: Callable[[], None]) -> None:
+        with_add = getattr(event, "__iadd__", None)
+        if callable(with_add):
+            _ = with_add(handler)
+
+    subscribe(events.shown, on_shown)
+    subscribe(events.loaded, state.mark_loaded)
+    subscribe(events.closed, state.mark_closed)
