@@ -428,13 +428,22 @@ def _migrate_archived_status_settings(cursor: sqlite3.Cursor) -> None:
             if not isinstance(preset, dict):
                 continue
             entry = cast(dict[str, object], preset)
-            raw = entry.get("filterStatuses")
-            if not isinstance(raw, list):
-                continue
-            rewritten = _archived_filter_statuses(cast(list[object], raw))
-            if rewritten != raw:
-                entry["filterStatuses"] = rewritten
-                changed = True
+            targets: list[dict[str, object]] = [entry]
+            raw_or = entry.get("orGroups")
+            if isinstance(raw_or, list):
+                targets.extend(
+                    cast(dict[str, object], group)
+                    for group in cast(list[object], raw_or)
+                    if isinstance(group, dict)
+                )
+            for target in targets:
+                raw = target.get("filterStatuses")
+                if not isinstance(raw, list):
+                    continue
+                rewritten = _archived_filter_statuses(cast(list[object], raw))
+                if rewritten != raw:
+                    target["filterStatuses"] = rewritten
+                    changed = True
         if changed:
             write("library_filter_presets", presets)
 
@@ -3366,19 +3375,28 @@ def _rename_series_filter_presets(cursor: sqlite3.Cursor, old: str, new: str) ->
         if not isinstance(preset, dict):
             continue
         entry = cast(dict[str, object], preset)
-        for field in ("filterSeries", "filterExcludedSeries"):
-            values = entry.get(field)
-            if not isinstance(values, list):
-                continue
-            rewritten = [
-                new
-                if isinstance(value, str) and _series_key(value) == _series_key(old)
-                else value
-                for value in cast(list[object], values)
-            ]
-            if rewritten != values:
-                entry[field] = rewritten
-                changed = True
+        targets: list[dict[str, object]] = [entry]
+        raw_or = entry.get("orGroups")
+        if isinstance(raw_or, list):
+            targets.extend(
+                cast(dict[str, object], group)
+                for group in cast(list[object], raw_or)
+                if isinstance(group, dict)
+            )
+        for target in targets:
+            for field in ("filterSeries", "filterExcludedSeries"):
+                values = target.get(field)
+                if not isinstance(values, list):
+                    continue
+                rewritten = [
+                    new
+                    if isinstance(value, str) and _series_key(value) == _series_key(old)
+                    else value
+                    for value in cast(list[object], values)
+                ]
+                if rewritten != values:
+                    target[field] = rewritten
+                    changed = True
     if changed:
         _ = cursor.execute(
             "UPDATE settings SET value = ? WHERE key = 'library_filter_presets'",
@@ -4594,6 +4612,8 @@ FILTER_PRESET_INSTALL_STATES = ("", "installed", "wishlist")
 FILTER_PRESET_MIN_RATINGS = ("", "3.5", "4.0", "4.5")
 FILTER_PRESET_SORT_DIRECTIONS = ("asc", "desc")
 FILTER_PRESET_THREAD_STATES = ("finished", "onhold", "abandoned", "ongoing")
+FILTER_PRESET_MATCH_MODES = ("all", "any")
+FILTER_PRESET_MAX_OR_GROUPS = 3
 
 
 def _archived_filter_statuses[Status](statuses: Sequence[Status]) -> list[Status | str]:
@@ -4614,17 +4634,7 @@ def _archived_filter_statuses[Status](statuses: Sequence[Status]) -> list[Status
     return result
 
 
-def normalize_filter_preset(entry: object) -> dict[str, object] | None:
-    if not isinstance(entry, Mapping):
-        return None
-    source = cast(Mapping[str, object], entry)
-    raw_name = source.get("name")
-    if not isinstance(raw_name, str):
-        return None
-    name = raw_name.strip()
-    if not 1 <= len(name) <= 40:
-        return None
-
+def _sanitize_filter_group(source: Mapping[str, object]) -> dict[str, object]:
     def string_list(value: object) -> list[str]:
         if not isinstance(value, list):
             return []
@@ -4638,9 +4648,20 @@ def normalize_filter_preset(entry: object) -> dict[str, object] | None:
         and raw_min_rating in FILTER_PRESET_MIN_RATINGS
         else ""
     )
-    sort_dir = str(source.get("sortDir") or "")
+    raw_tag_match = source.get("filterTagMatch")
+    tag_match = (
+        raw_tag_match
+        if isinstance(raw_tag_match, str) and raw_tag_match in FILTER_PRESET_MATCH_MODES
+        else "all"
+    )
+    raw_source_match = source.get("filterSourceMatch")
+    source_match = (
+        raw_source_match
+        if isinstance(raw_source_match, str)
+        and raw_source_match in FILTER_PRESET_MATCH_MODES
+        else "any"
+    )
     return {
-        "name": name,
         "filterCollection": str(source.get("filterCollection") or ""),
         "filterStatuses": _archived_filter_statuses(
             string_list(source.get("filterStatuses"))
@@ -4663,6 +4684,38 @@ def normalize_filter_preset(entry: object) -> dict[str, object] | None:
         # library-features; wLib 1.1.0 drops both keys when it saves presets.
         "filterSeries": string_list(source.get("filterSeries")),
         "filterExcludedSeries": string_list(source.get("filterExcludedSeries")),
+        # library-filter-or-groups; older builds ignore these keys and show group 1.
+        "filterTagMatch": tag_match,
+        "filterSourceMatch": source_match,
+    }
+
+
+def normalize_filter_preset(entry: object) -> dict[str, object] | None:
+    if not isinstance(entry, Mapping):
+        return None
+    source = cast(Mapping[str, object], entry)
+    raw_name = source.get("name")
+    if not isinstance(raw_name, str):
+        return None
+    name = raw_name.strip()
+    if not 1 <= len(name) <= 40:
+        return None
+
+    raw_or_groups = source.get("orGroups")
+    or_groups: list[dict[str, object]] = []
+    if isinstance(raw_or_groups, list):
+        for group in cast(list[object], raw_or_groups):
+            if not isinstance(group, Mapping):
+                continue
+            or_groups.append(_sanitize_filter_group(cast(Mapping[str, object], group)))
+            if len(or_groups) >= FILTER_PRESET_MAX_OR_GROUPS:
+                break
+
+    sort_dir = str(source.get("sortDir") or "")
+    return {
+        "name": name,
+        **_sanitize_filter_group(source),
+        "orGroups": or_groups,
         "sortBy": str(source.get("sortBy") or ""),
         "sortDir": sort_dir if sort_dir in FILTER_PRESET_SORT_DIRECTIONS else "",
     }

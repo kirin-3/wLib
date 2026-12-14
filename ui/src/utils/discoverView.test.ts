@@ -57,6 +57,7 @@ test("the default view sorts by last update with no filters", () => {
     exclude_sites: [],
     include_tags: [],
     exclude_tags: [],
+    tag_match: "all",
     statuses: [],
     engines: [],
     min_rating: null,
@@ -305,4 +306,29 @@ test("Steam, itch.io and Anime-Sharing have pills and badge names", () => {
     ["steam", "itch", "animesharing"],
   );
   assert.deepEqual(discoverSiteNames(["steam", "itch", "animesharing"]), ["Steam", "itch.io", "Anime-Sharing"]);
+});
+
+test("tagMatch persists in view state, sends tag_match in query, and resets on Clear all", () => {
+  const storage = memoryStorage();
+  const base = defaultDiscoverView();
+  assert.equal(base.tagMatch, "all");
+
+  // Stored state without tagMatch defaults to "all"; bad values fall back to "all".
+  assert.equal(normalizeDiscoverView({ version: 1 }).tagMatch, "all");
+  assert.equal(normalizeDiscoverView({ version: 1, tagMatch: "bogus" }).tagMatch, "all");
+  assert.equal(normalizeDiscoverView({ version: 1, tagMatch: "any" }).tagMatch, "any");
+
+  // Round-trip through storage and query payload.
+  const anyState = { ...includeTag(includeTag(base, "3dcg"), "sandbox"), tagMatch: "any" as const };
+  writeDiscoverView(anyState, storage);
+  const restored = readDiscoverView(storage);
+  assert.equal(restored.tagMatch, "any");
+  assert.equal(discoverQuery(restored, "").tag_match, "any");
+  assert.notEqual(
+    discoverQueryKey(discoverQuery(anyState, "")),
+    discoverQueryKey(discoverQuery({ ...anyState, tagMatch: "all" }, "")),
+  );
+
+  // Clear all resets tagMatch back to "all".
+  assert.equal(clearDiscoverFilters(anyState).tagMatch, "all");
 });

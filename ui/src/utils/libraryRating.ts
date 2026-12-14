@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { gameMatchesFilterSet, type FilterableGame, type LibraryFilterSet } from "./libraryFilters.ts";
+import { filterSetHasRules, gameMatchesFilterSet, type FilterableGame, type LibraryFilterSet } from "./libraryFilters.ts";
 import { formatUnratedExcludedNote, weightedRating } from "./libraryGames.ts";
 
 export { formatUnratedExcludedNote } from "./libraryGames.ts";
@@ -9,6 +9,23 @@ export function filterSetWithoutMinRating(set: LibraryFilterSet): LibraryFilterS
   return { ...set, filterMinRating: "" };
 }
 
+const asGroups = (value: LibraryFilterSet | readonly LibraryFilterSet[] | null): readonly LibraryFilterSet[] => {
+  if (value === null) return [];
+  return Array.isArray(value) ? (value as readonly LibraryFilterSet[]) : [value as LibraryFilterSet];
+};
+
+const matchesGroups = (
+  game: FilterableGame,
+  groups: readonly LibraryFilterSet[],
+  ignoreMinRating: boolean,
+): boolean => {
+  const active = groups.filter(filterSetHasRules);
+  if (!active.length) return true;
+  return active.some((set) =>
+    gameMatchesFilterSet(game, ignoreMinRating ? filterSetWithoutMinRating(set) : set),
+  );
+};
+
 /**
  * Counts how many games matching every other active constraint are excluded
  * solely because they have no F95 rating data (missing rating or review count).
@@ -16,18 +33,25 @@ export function filterSetWithoutMinRating(set: LibraryFilterSet): LibraryFilterS
  */
 export function countGamesWithoutRatingData(
   scopedGames: readonly FilterableGame[],
-  filterSet: LibraryFilterSet,
-  smartRules: LibraryFilterSet | null = null,
+  filterSet: LibraryFilterSet | readonly LibraryFilterSet[],
+  smartRules: LibraryFilterSet | readonly LibraryFilterSet[] | null = null,
 ): number {
-  const minRatingActive = Boolean(filterSet.filterMinRating || smartRules?.filterMinRating);
+  const userGroups = asGroups(filterSet);
+  const smartGroups = asGroups(smartRules);
+  const minRatingActive =
+    userGroups.some((set) => Boolean(set.filterMinRating)) ||
+    smartGroups.some((set) => Boolean(set.filterMinRating));
   if (!minRatingActive) return 0;
-  const userWithoutRating = filterSetWithoutMinRating(filterSet);
-  const smartWithoutRating = smartRules ? filterSetWithoutMinRating(smartRules) : null;
   let excluded = 0;
   for (const game of scopedGames) {
-    if (smartWithoutRating && !gameMatchesFilterSet(game, smartWithoutRating)) continue;
-    if (!gameMatchesFilterSet(game, userWithoutRating)) continue;
-    if (weightedRating(game) === null) excluded += 1;
+    if (weightedRating(game) !== null) continue;
+    // Count only games that the rating rules hide: another OR group without a
+    // rating rule can still show an unrated game.
+    const shownWithoutRating =
+      matchesGroups(game, smartGroups, true) && matchesGroups(game, userGroups, true);
+    if (!shownWithoutRating) continue;
+    const shown = matchesGroups(game, smartGroups, false) && matchesGroups(game, userGroups, false);
+    if (!shown) excluded += 1;
   }
   return excluded;
 }

@@ -1,15 +1,45 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { filterSetHasRules, type LibraryFilterSet } from "./libraryFilters.ts";
-import type { LibraryFilterPreset, SmartCollection, SortState } from "./libraryViewState.ts";
+import { emptyFilterSet, type FilterChip, type LibraryFilterSet } from "./libraryFilters.ts";
+import {
+  addFilterGroup,
+  clampSelectedGroup,
+  cloneFilterSet,
+  deleteFilterGroup,
+  filterGroupsEqual,
+  filterGroupsHaveRules,
+  filterSetsEqual,
+  removeChipInFilterGroups,
+} from "./libraryFilterGroups.ts";
+import {
+  buildFilterPresetFromGroups,
+  type LibraryFilterPreset,
+  type SmartCollection,
+  type SortState,
+} from "./libraryViewState.ts";
 import { renameSeriesFilterValue } from "./series.ts";
+
+export { cloneFilterSet, filterSetsEqual };
+
+export interface ParkedUserFilterState {
+  groups: LibraryFilterSet[];
+  selectedGroup: number;
+}
 
 export interface SmartCollectionEditState {
   name: string;
-  initial: LibraryFilterSet;
+  initialGroups: LibraryFilterSet[];
   initialSort: SortState;
-  draft: LibraryFilterSet;
+  draftGroups: LibraryFilterSet[];
+  selectedGroup: number;
   sort: SortState;
+  parkedUser: ParkedUserFilterState;
 }
+
+/** The currently selected draft group in edit mode. */
+export const selectedSmartEditGroup = (state: SmartCollectionEditState): LibraryFilterSet => {
+  const index = clampSelectedGroup(state.draftGroups, state.selectedGroup);
+  return state.draftGroups[index]!;
+};
 
 /** Follow a series rename without losing edits or marking a clean draft dirty. */
 export const renameSmartCollectionEditSeries = (
@@ -17,74 +47,83 @@ export const renameSmartCollectionEditSeries = (
   from: string,
   to: string,
 ): void => {
-  for (const set of [state.initial, state.draft]) {
+  for (const set of [...state.initialGroups, ...state.draftGroups]) {
     set.filterSeries = renameSeriesFilterValue(set.filterSeries, from, to);
     set.filterExcludedSeries = renameSeriesFilterValue(set.filterExcludedSeries, from, to);
   }
 };
 
-export const cloneFilterSet = (set: LibraryFilterSet): LibraryFilterSet => ({
-  filterCollection: set.filterCollection,
-  filterStatuses: [...set.filterStatuses],
-  filterInstallState: set.filterInstallState,
-  filterMinRating: set.filterMinRating,
-  filterThreadStates: [...set.filterThreadStates],
-  filterSources: [...set.filterSources],
-  filterEngines: [...set.filterEngines],
-  filterTags: [...set.filterTags],
-  filterExcludedSources: [...set.filterExcludedSources],
-  filterExcludedEngines: [...set.filterExcludedEngines],
-  filterSeries: [...set.filterSeries],
-  filterExcludedSeries: [...set.filterExcludedSeries],
-  filterExcludedTags: [...set.filterExcludedTags],
-});
-
-const sameList = (left: readonly string[], right: readonly string[]): boolean =>
-  left.length === right.length && left.every((value, index) => value === right[index]);
-
-export const filterSetsEqual = (left: LibraryFilterSet, right: LibraryFilterSet): boolean =>
-  left.filterCollection === right.filterCollection &&
-  left.filterInstallState === right.filterInstallState &&
-  left.filterMinRating === right.filterMinRating &&
-  sameList(left.filterStatuses, right.filterStatuses) &&
-  sameList(left.filterThreadStates, right.filterThreadStates) &&
-  sameList(left.filterSources, right.filterSources) &&
-  sameList(left.filterEngines, right.filterEngines) &&
-  sameList(left.filterTags, right.filterTags) &&
-  sameList(left.filterExcludedSources, right.filterExcludedSources) &&
-  sameList(left.filterExcludedEngines, right.filterExcludedEngines) &&
-  sameList(left.filterSeries, right.filterSeries) &&
-  sameList(left.filterExcludedSeries, right.filterExcludedSeries) &&
-  sameList(left.filterExcludedTags, right.filterExcludedTags);
-
 export const startSmartCollectionEditState = (
   smart: SmartCollection,
   fallbackSort: SortState,
+  userFilters?: ParkedUserFilterState,
 ): SmartCollectionEditState => {
   const initialSort: SortState = smart.sort ? { ...smart.sort } : { ...fallbackSort };
+  const sourceGroups = smart.groups?.length ? smart.groups : [smart.rules];
+  const parkedGroups = userFilters?.groups.length
+    ? userFilters.groups.map(cloneFilterSet)
+    : [emptyFilterSet()];
+  const parkedSelected = clampSelectedGroup(parkedGroups, userFilters?.selectedGroup ?? 0);
   return {
     name: smart.name,
-    initial: cloneFilterSet(smart.rules),
+    initialGroups: sourceGroups.map(cloneFilterSet),
     initialSort,
-    draft: cloneFilterSet(smart.rules),
+    draftGroups: sourceGroups.map(cloneFilterSet),
+    selectedGroup: 0,
     sort: { ...initialSort },
+    parkedUser: {
+      groups: parkedGroups,
+      selectedGroup: parkedSelected,
+    },
   };
 };
 
+export const selectSmartEditGroup = (state: SmartCollectionEditState, index: number): void => {
+  state.selectedGroup = clampSelectedGroup(state.draftGroups, index);
+};
+
+export const addSmartEditGroup = (state: SmartCollectionEditState): void => {
+  const next = addFilterGroup(state.draftGroups, state.selectedGroup);
+  state.draftGroups = next.groups;
+  state.selectedGroup = next.selectedIndex;
+};
+
+export const deleteSmartEditGroup = (
+  state: SmartCollectionEditState,
+  index: number = state.selectedGroup,
+): void => {
+  const next = deleteFilterGroup(state.draftGroups, index, state.selectedGroup);
+  state.draftGroups = next.groups;
+  state.selectedGroup = next.selectedIndex;
+};
+
+export const removeSmartEditChip = (
+  state: SmartCollectionEditState,
+  groupIndex: number,
+  chip: Pick<FilterChip, "kind" | "value" | "excluded">,
+): void => {
+  const next = removeChipInFilterGroups(state.draftGroups, state.selectedGroup, groupIndex, chip);
+  state.draftGroups = next.groups;
+  state.selectedGroup = next.selectedIndex;
+};
+
+export const restoreParkedUserFilters = (
+  state: SmartCollectionEditState,
+): ParkedUserFilterState => ({
+  groups: state.parkedUser.groups.map(cloneFilterSet),
+  selectedGroup: clampSelectedGroup(state.parkedUser.groups, state.parkedUser.selectedGroup),
+});
+
 export const smartCollectionEditHasChanges = (state: SmartCollectionEditState): boolean =>
-  !filterSetsEqual(state.initial, state.draft) ||
+  !filterGroupsEqual(state.initialGroups, state.draftGroups) ||
   state.initialSort.sortBy !== state.sort.sortBy ||
   state.initialSort.sortDir !== state.sort.sortDir;
 
 export const smartCollectionEditCanSave = (state: SmartCollectionEditState): boolean =>
-  filterSetHasRules(state.draft);
+  filterGroupsHaveRules(state.draftGroups);
 
 export const buildPresetFromEditState = (
   state: SmartCollectionEditState,
   nameOverride?: string,
-): LibraryFilterPreset => ({
-  name: (nameOverride ?? state.name).trim(),
-  ...cloneFilterSet(state.draft),
-  sortBy: state.sort.sortBy,
-  sortDir: state.sort.sortDir,
-});
+): LibraryFilterPreset =>
+  buildFilterPresetFromGroups(nameOverride ?? state.name, state.draftGroups, state.sort);

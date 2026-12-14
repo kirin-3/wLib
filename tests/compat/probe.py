@@ -769,7 +769,23 @@ LIBRARY_FEATURES_SETTINGS: dict[str, str] = {
                 "filterExcludedSeries": [],
                 "sortBy": "series",
                 "sortDir": "asc",
-            }
+            },
+            {
+                "name": "Compat Up Next",
+                "filterInstallState": "installed",
+                "filterStatuses": ["Plan to play"],
+                "filterTagMatch": "any",
+                "filterSourceMatch": "all",
+                "orGroups": [
+                    {
+                        "filterInstallState": "wishlist",
+                        "filterStatuses": ["Not started"],
+                        "filterTagMatch": "any",
+                    }
+                ],
+                "sortBy": "title",
+                "sortDir": "asc",
+            },
         ]
     ),
     "pre_launch_command": "notify-send before",
@@ -1085,6 +1101,11 @@ def dump() -> dict[str, object]:
     return {"games": games, "settings": settings}
 
 
+def presets_list() -> list[dict[str, object]]:
+    database = _init()
+    return list(database.get_library_filter_presets())
+
+
 def schema() -> dict[str, object]:
     database = _init()
     result: dict[str, object] = {}
@@ -1307,6 +1328,8 @@ def main(argv: list[str]) -> int:
     queue_cmd = commands.add_parser("queue")
     queue_cmd.add_argument("--remove", action="append", default=[])
     queue_cmd.add_argument("out")
+    presets_cmd = commands.add_parser("presets")
+    presets_cmd.add_argument("out")
     args = parser.parse_args(argv)
 
     if args.command == "seed":
@@ -1351,6 +1374,8 @@ def main(argv: list[str]) -> int:
         _write(args.out, catalog_view())
     elif args.command == "catalog-install":
         _write(args.out, catalog_install())
+    elif args.command == "presets":
+        _write(args.out, presets_list())
     elif args.command == "queue":
         _write(args.out, queue(list(args.remove)))
         # Api() leaves worker threads; end without waiting for them.

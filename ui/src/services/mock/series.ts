@@ -109,6 +109,11 @@ export const respondMockSeries = (method: string, args: unknown[]): unknown => {
         ...preset,
         filterSeries: renameSeriesFilterValue(preset.filterSeries, oldName, spelling),
         filterExcludedSeries: renameSeriesFilterValue(preset.filterExcludedSeries, oldName, spelling),
+        orGroups: (preset.orGroups || []).map((group) => ({
+          ...group,
+          filterSeries: renameSeriesFilterValue(group.filterSeries, oldName, spelling),
+          filterExcludedSeries: renameSeriesFilterValue(group.filterExcludedSeries, oldName, spelling),
+        })),
       }));
       writeMockSettings(settings);
     }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { LibraryFilterSet } from "./libraryFilters.ts";
-import { LIBRARY_SOURCES, tagFilterKey } from "./libraryGames.ts";
+import { LIBRARY_SOURCES, tagFilterKey, type SourceMatch, type TagMatch } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
 import { normalizeSeriesFilter, seriesKey } from "./series.ts";
 
@@ -74,6 +74,10 @@ export interface LibraryViewState {
   filterExcludedTags: string[];
   filterSeries: string[];
   filterExcludedSeries: string[];
+  filterTagMatch: TagMatch;
+  filterSourceMatch: SourceMatch;
+  filterGroups: LibraryFilterSet[];
+  filterSelectedGroup: number;
   isFiltersCollapsed: boolean;
   filterSections: FilterSections;
   // Selected collection tab; "" means "All". Kind keeps manual and smart
@@ -99,11 +103,14 @@ export interface LibraryFilterPreset {
   filterExcludedTags: string[];
   filterSeries: string[];
   filterExcludedSeries: string[];
+  filterTagMatch: TagMatch;
+  filterSourceMatch: SourceMatch;
+  orGroups: LibraryFilterSet[];
   sortBy: SortField | "";
   sortDir: SortDir | "";
 }
 
-export type NormalizedFilterAndSort = Omit<LibraryFilterPreset, "name" | "sortBy" | "sortDir"> & {
+export type NormalizedFilterAndSort = Omit<LibraryFilterPreset, "name" | "orGroups" | "sortBy" | "sortDir"> & {
   sortBy: SortField;
   sortDir: SortDir;
 };
@@ -145,6 +152,32 @@ export const DEFAULT_FILTER_SECTIONS: FilterSections = {
   series: true,
 };
 
+export const MAX_VIEW_FILTER_GROUPS = 4;
+
+export const normalizeTagMatch = (value: unknown): TagMatch =>
+  value === "any" ? "any" : "all";
+
+export const normalizeSourceMatch = (value: unknown): SourceMatch =>
+  value === "all" ? "all" : "any";
+
+const defaultFilterGroup = (): LibraryFilterSet => ({
+  filterCollection: "All",
+  filterStatuses: [],
+  filterInstallState: "",
+  filterMinRating: "",
+  filterThreadStates: [],
+  filterSources: [],
+  filterEngines: [],
+  filterTags: [],
+  filterExcludedSources: [],
+  filterExcludedEngines: [],
+  filterExcludedTags: [],
+  filterSeries: [],
+  filterExcludedSeries: [],
+  filterTagMatch: "all",
+  filterSourceMatch: "any",
+});
+
 export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   version: LIBRARY_VIEW_STATE_VERSION,
   layoutMode: "grid",
@@ -164,6 +197,10 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   filterExcludedTags: [],
   filterSeries: [],
   filterExcludedSeries: [],
+  filterTagMatch: "all",
+  filterSourceMatch: "any",
+  filterGroups: [defaultFilterGroup()],
+  filterSelectedGroup: 0,
   isFiltersCollapsed: true,
   filterSections: { ...DEFAULT_FILTER_SECTIONS },
   activeCollection: "",
@@ -419,7 +456,7 @@ const removeStorageItem = (storage: Storage, key: string): void => {
 };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
-  typeof value === "object" && value !== null;
+  typeof value === "object" && value !== null && !Array.isArray(value);
 
 export const normalizeFilterSections = (value: unknown): FilterSections => {
   const source = isRecord(value) ? value : null;
@@ -468,23 +505,12 @@ export const normalizeFilterSections = (value: unknown): FilterSections => {
   };
 };
 
-// Shared by the view state and the saved filter presets so both drop the
-// same unknown values.
-export const normalizeFilterAndSort = (
+// Normalizes one filter group (used by view state and presets).
+export const normalizeFilterGroup = (
   value: unknown,
   options: NormalizeLibraryViewStateOptions = {},
-): NormalizedFilterAndSort => {
+): LibraryFilterSet => {
   const source = isRecord(value) ? value : {};
-
-  const sortBy =
-    typeof source.sortBy === "string" && VALID_SORT_FIELDS.has(source.sortBy as SortField)
-      ? (source.sortBy as SortField)
-      : DEFAULT_LIBRARY_VIEW_STATE.sortBy;
-
-  const sortDir =
-    typeof source.sortDir === "string" && VALID_SORT_DIRECTIONS.has(source.sortDir as SortDir)
-      ? (source.sortDir as SortDir)
-      : DEFAULT_LIBRARY_VIEW_STATE.sortDir;
 
   const filterCollection =
     typeof source.filterCollection === "string" &&
@@ -561,10 +587,84 @@ export const normalizeFilterAndSort = (
     filterExcludedTags,
     filterSeries,
     filterExcludedSeries,
+    filterTagMatch: normalizeTagMatch(source.filterTagMatch),
+    filterSourceMatch: normalizeSourceMatch(source.filterSourceMatch),
+  };
+};
+
+// Shared by the view state and the saved filter presets so both drop the
+// same unknown values.
+export const normalizeFilterAndSort = (
+  value: unknown,
+  options: NormalizeLibraryViewStateOptions = {},
+): NormalizedFilterAndSort => {
+  const source = isRecord(value) ? value : {};
+
+  const sortBy =
+    typeof source.sortBy === "string" && VALID_SORT_FIELDS.has(source.sortBy as SortField)
+      ? (source.sortBy as SortField)
+      : DEFAULT_LIBRARY_VIEW_STATE.sortBy;
+
+  const sortDir =
+    typeof source.sortDir === "string" && VALID_SORT_DIRECTIONS.has(source.sortDir as SortDir)
+      ? (source.sortDir as SortDir)
+      : DEFAULT_LIBRARY_VIEW_STATE.sortDir;
+
+  const group = normalizeFilterGroup(source, options);
+
+  return {
+    filterCollection: group.filterCollection,
+    filterStatuses: group.filterStatuses,
+    filterInstallState: group.filterInstallState,
+    filterMinRating: group.filterMinRating,
+    filterThreadStates: group.filterThreadStates,
+    filterSources: group.filterSources,
+    filterEngines: group.filterEngines,
+    filterTags: group.filterTags,
+    filterExcludedSources: group.filterExcludedSources,
+    filterExcludedEngines: group.filterExcludedEngines,
+    filterExcludedTags: group.filterExcludedTags,
+    filterSeries: group.filterSeries,
+    filterExcludedSeries: group.filterExcludedSeries,
+    filterTagMatch: group.filterTagMatch,
+    filterSourceMatch: group.filterSourceMatch,
     sortBy,
     sortDir,
   };
 };
+
+const filterGroupHasRules = (group: LibraryFilterSet): boolean =>
+  group.filterCollection !== "All" ||
+  group.filterStatuses.length > 0 ||
+  group.filterInstallState !== "" ||
+  group.filterMinRating !== "" ||
+  group.filterThreadStates.length > 0 ||
+  group.filterSources.length > 0 ||
+  group.filterEngines.length > 0 ||
+  group.filterTags.length > 0 ||
+  group.filterExcludedSources.length > 0 ||
+  group.filterExcludedEngines.length > 0 ||
+  group.filterExcludedTags.length > 0 ||
+  group.filterSeries.length > 0 ||
+  group.filterExcludedSeries.length > 0;
+
+const copyFilterGroup = (group: LibraryFilterSet): LibraryFilterSet => ({
+  filterCollection: group.filterCollection,
+  filterStatuses: [...group.filterStatuses],
+  filterInstallState: group.filterInstallState,
+  filterMinRating: group.filterMinRating,
+  filterThreadStates: [...group.filterThreadStates],
+  filterSources: [...group.filterSources],
+  filterEngines: [...group.filterEngines],
+  filterTags: [...group.filterTags],
+  filterExcludedSources: [...group.filterExcludedSources],
+  filterExcludedEngines: [...group.filterExcludedEngines],
+  filterExcludedTags: [...group.filterExcludedTags],
+  filterSeries: [...group.filterSeries],
+  filterExcludedSeries: [...group.filterExcludedSeries],
+  filterTagMatch: group.filterTagMatch,
+  filterSourceMatch: group.filterSourceMatch,
+});
 
 // Returns null for entries without a usable 1–40 character name; malformed
 // values fall back to the defaults instead of failing the whole list.
@@ -575,12 +675,60 @@ export const normalizeFilterPreset = (
   const source = isRecord(value) ? value : {};
   const name = typeof source.name === "string" ? source.name.trim() : "";
   if (!name || name.length > 40) return null;
-  return { name, ...normalizeFilterAndSort(source, options) };
+  const orGroups = Array.isArray(source.orGroups)
+    ? source.orGroups
+        .filter(isRecord)
+        .slice(0, MAX_VIEW_FILTER_GROUPS - 1)
+        .map((entry) => normalizeFilterGroup(entry, options))
+    : [];
+  return { name, ...normalizeFilterAndSort(source, options), orGroups };
+};
+
+export const presetToFilterGroups = (preset: LibraryFilterPreset): LibraryFilterSet[] => {
+  const first: LibraryFilterSet = {
+    filterCollection: preset.filterCollection,
+    filterStatuses: [...preset.filterStatuses],
+    filterInstallState: preset.filterInstallState,
+    filterMinRating: preset.filterMinRating,
+    filterThreadStates: [...preset.filterThreadStates],
+    filterSources: [...preset.filterSources],
+    filterEngines: [...preset.filterEngines],
+    filterTags: [...preset.filterTags],
+    filterExcludedSources: [...preset.filterExcludedSources],
+    filterExcludedEngines: [...preset.filterExcludedEngines],
+    filterExcludedTags: [...preset.filterExcludedTags],
+    filterSeries: [...preset.filterSeries],
+    filterExcludedSeries: [...preset.filterExcludedSeries],
+    filterTagMatch: normalizeTagMatch(preset.filterTagMatch),
+    filterSourceMatch: normalizeSourceMatch(preset.filterSourceMatch),
+  };
+  const rest = Array.isArray(preset.orGroups)
+    ? preset.orGroups.slice(0, MAX_VIEW_FILTER_GROUPS - 1).map(copyFilterGroup)
+    : [];
+  return [first, ...rest];
+};
+
+export const buildFilterPresetFromGroups = (
+  name: string,
+  groups: readonly LibraryFilterSet[],
+  sort: { sortBy: SortField | ""; sortDir: SortDir | "" },
+): LibraryFilterPreset => {
+  const active = groups.filter(filterGroupHasRules).slice(0, MAX_VIEW_FILTER_GROUPS).map(copyFilterGroup);
+  const effective = active.length > 0 ? active : [defaultFilterGroup()];
+  const [first, ...rest] = effective;
+  return {
+    name: name.trim(),
+    ...first!,
+    orGroups: rest,
+    sortBy: sort.sortBy,
+    sortDir: sort.sortDir,
+  };
 };
 
 export interface SmartCollection {
   name: string;
   rules: LibraryFilterSet;
+  groups: LibraryFilterSet[];
   sort: SortState | null;
 }
 
@@ -605,23 +753,11 @@ export const presetSortState = (value: unknown): SortState | null => {
 export const normalizeSmartCollection = (value: unknown): SmartCollection | null => {
   const preset = normalizeFilterPreset(value);
   if (!preset || preset.name.toLowerCase() === "all") return null;
+  const groups = presetToFilterGroups(preset);
   return {
     name: preset.name,
-    rules: {
-      filterCollection: preset.filterCollection,
-      filterStatuses: preset.filterStatuses,
-      filterInstallState: preset.filterInstallState,
-      filterMinRating: preset.filterMinRating,
-      filterThreadStates: preset.filterThreadStates,
-      filterSources: preset.filterSources,
-      filterEngines: preset.filterEngines,
-      filterTags: preset.filterTags,
-      filterExcludedSources: preset.filterExcludedSources,
-      filterExcludedEngines: preset.filterExcludedEngines,
-      filterExcludedTags: preset.filterExcludedTags,
-      filterSeries: preset.filterSeries,
-      filterExcludedSeries: preset.filterExcludedSeries,
-    },
+    rules: groups[0]!,
+    groups,
     sort: presetSortState(value),
   };
 };
@@ -687,12 +823,37 @@ export const normalizeLibraryViewState = (
   );
   const activeCollectionKind: CollectionTabKind = activeCollection ? requestedKind : "manual";
 
+  const filterAndSort = normalizeFilterAndSort(source, options);
+  let filterGroups: LibraryFilterSet[];
+  let filterSelectedGroup = 0;
+  if (!("filterGroups" in source) || source.filterGroups === undefined) {
+    filterGroups = [normalizeFilterGroup(source, options)];
+  } else if (Array.isArray(source.filterGroups)) {
+    const parsed = source.filterGroups
+      .filter(isRecord)
+      .slice(0, MAX_VIEW_FILTER_GROUPS)
+      .map((entry) => normalizeFilterGroup(entry, options));
+    filterGroups = parsed.length > 0 ? parsed : [defaultFilterGroup()];
+    const rawSelected =
+      typeof source.filterSelectedGroup === "number" && Number.isInteger(source.filterSelectedGroup)
+        ? source.filterSelectedGroup
+        : 0;
+    filterSelectedGroup = Math.max(0, Math.min(rawSelected, filterGroups.length - 1));
+  } else {
+    filterGroups = [defaultFilterGroup()];
+  }
+  const selectedGroup = filterGroups[filterSelectedGroup]!;
+
   return {
     version: LIBRARY_VIEW_STATE_VERSION,
     layoutMode,
     cardSize: typeof source.cardSize === "number" && Number.isInteger(source.cardSize) && source.cardSize >= 0 && source.cardSize <= 4
       ? source.cardSize as CardSize : DEFAULT_LIBRARY_VIEW_STATE.cardSize,
-    ...normalizeFilterAndSort(source, options),
+    sortBy: filterAndSort.sortBy,
+    sortDir: filterAndSort.sortDir,
+    ...selectedGroup,
+    filterGroups,
+    filterSelectedGroup,
     isFiltersCollapsed:
       typeof source.isFiltersCollapsed === "boolean"
         ? source.isFiltersCollapsed
@@ -786,7 +947,11 @@ export const readLibraryViewState = (
   }
 
   return {
-    state: { ...DEFAULT_LIBRARY_VIEW_STATE, filterSections: { ...DEFAULT_FILTER_SECTIONS } },
+    state: {
+      ...DEFAULT_LIBRARY_VIEW_STATE,
+      filterGroups: [defaultFilterGroup()],
+      filterSections: { ...DEFAULT_FILTER_SECTIONS },
+    },
     source: "default",
   };
 };

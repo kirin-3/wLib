@@ -973,6 +973,15 @@ def test_collections_and_presets_sync_between_data_directories(tmp_path, monkeyp
     preset = {
         "name": "Unity",
         "filterEngines": ["Unity"],
+        "filterTagMatch": "any",
+        "filterSourceMatch": "all",
+        "orGroups": [
+            {
+                "filterInstallState": "wishlist",
+                "filterStatuses": ["Not started"],
+                "filterTagMatch": "any",
+            }
+        ],
         "sortBy": "rating",
         "sortDir": "desc",
     }
@@ -990,7 +999,14 @@ def test_collections_and_presets_sync_between_data_directories(tmp_path, monkeyp
     members = {game["title"]: game["collections"] for game in database.get_all_games()}
     assert database.get_collections() == ["Backlog", "Best of"]
     assert members == {"Alpha": ["Backlog"], "Beta": ["Backlog", "Best of"]}
-    assert [p["name"] for p in database.get_library_filter_presets()] == ["Unity"]
+    synced_presets = database.get_library_filter_presets()
+    assert [p["name"] for p in synced_presets] == ["Unity"]
+    assert synced_presets[0]["filterTagMatch"] == "any"
+    assert synced_presets[0]["filterSourceMatch"] == "all"
+    assert len(synced_presets[0]["orGroups"]) == 1
+    assert synced_presets[0]["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert synced_presets[0]["orGroups"][0]["filterStatuses"] == ["Not started"]
+    assert synced_presets[0]["orGroups"][0]["filterTagMatch"] == "any"
     assert database.get_tag_colors() == {"sandbox": "green"}
 
     # Rename and change membership on B; A picks up both on its next sync.

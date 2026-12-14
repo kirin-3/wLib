@@ -10,7 +10,11 @@ import {
   matchesSourceFilter,
   matchesTagFilter,
   matchesThreadStateFilter,
+  type SourceMatch,
+  type TagMatch,
 } from './libraryGames.ts';
+
+export type { SourceMatch, TagMatch } from './libraryGames.ts';
 import {
   THREAD_STATE_FILTER_LABELS,
   type FilterCollection,
@@ -35,6 +39,8 @@ export interface LibraryFilterSet {
   filterExcludedTags: string[];
   filterSeries: string[];
   filterExcludedSeries: string[];
+  filterTagMatch: TagMatch;
+  filterSourceMatch: SourceMatch;
 }
 
 export function emptyFilterSet(): LibraryFilterSet {
@@ -52,6 +58,8 @@ export function emptyFilterSet(): LibraryFilterSet {
     filterExcludedTags: [],
     filterSeries: [],
     filterExcludedSeries: [],
+    filterTagMatch: 'all',
+    filterSourceMatch: 'any',
   };
 }
 
@@ -132,9 +140,9 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   if (set.filterInstallState === 'wishlist' && !isWishlisted(game)) return false;
   if (set.filterInstallState === 'installed' && isWishlisted(game)) return false;
   if (set.filterMinRating && !matchesMinRatingFilter(game, set.filterMinRating)) return false;
-  if (!matchesSourceFilter(game, set.filterSources, set.filterExcludedSources)) return false;
+  if (!matchesSourceFilter(game, set.filterSources, set.filterExcludedSources, set.filterSourceMatch)) return false;
   if (!matchesEngineFilter(game, set.filterEngines, set.filterExcludedEngines)) return false;
-  if (!matchesTagFilter(game, set.filterTags, set.filterExcludedTags)) return false;
+  if (!matchesTagFilter(game, set.filterTags, set.filterExcludedTags, set.filterTagMatch)) return false;
   if (!matchesSeriesFilter(game, set.filterSeries, set.filterExcludedSeries)) return false;
   return true;
 }
@@ -147,6 +155,7 @@ export interface FilterChipInput {
   threadStates?: ThreadStateFilter[];
   excludedSources?: string[]; excludedEngines?: string[]; excludedTags?: string[];
   series?: string[]; excludedSeries?: string[];
+  tagMatch?: TagMatch; sourceMatch?: SourceMatch;
   statusLabels: Record<string, string>; sourceLabels: Record<string, string>;
 }
 export function activeFilterChips(input: FilterChipInput): FilterChip[] {
@@ -155,15 +164,17 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
     chips.push({ kind, value, label: `${title}: ${display}`, key: `${kind}:${value}`, excluded: false });
   const addNot = (kind: FilterKind, title: string, value: string, display = value) =>
     chips.push({ kind, value, label: `Excluded ${title.toLowerCase()}: ${display}`, key: `${kind}:not:${value}`, excluded: true });
+  const sourceTitle = input.sourceMatch === 'any' ? 'Any source' : 'Source';
+  const tagTitle = input.tagMatch === 'any' ? 'Any tag' : 'Tag';
   for (const value of input.statuses) add('status', 'Status', value, input.statusLabels[value.toLowerCase()] || value);
   if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Wishlist');
   if (input.minRating) add('rating', 'Rating (adj.)', input.minRating, `${input.minRating}+`);
   for (const value of input.threadStates ?? []) add('thread', 'Thread state', value, THREAD_STATE_FILTER_LABELS[value]);
-  for (const value of input.sources) add('source', 'Source', value, input.sourceLabels[value] || value);
+  for (const value of input.sources) add('source', sourceTitle, value, input.sourceLabels[value] || value);
   for (const value of input.excludedSources ?? []) addNot('source', 'Source', value, input.sourceLabels[value] || value);
   for (const value of input.engines) add('engine', 'Engine', value);
   for (const value of input.excludedEngines ?? []) addNot('engine', 'Engine', value);
-  for (const value of input.tags) add('tag', 'Tag', value);
+  for (const value of input.tags) add('tag', tagTitle, value);
   for (const value of input.excludedTags ?? []) addNot('tag', 'Tag', value);
   for (const value of input.series ?? []) add('series', 'Series', value, seriesFilterLabel(value));
   for (const value of input.excludedSeries ?? []) addNot('series', 'Series', value, seriesFilterLabel(value));

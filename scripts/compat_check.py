@@ -849,6 +849,31 @@ def check_library_features(scratch: Path, baseline: Tree, current: Tree) -> list
             problems.append(
                 f"library features: {kind} into {baseline.name}: games {sorted(old_titles)}"
             )
+        # Baseline reads a preset with orGroups and shows group 1 intact.
+        old_presets = probe_json(baseline, there, "presets")
+        up_next = (
+            next(
+                (
+                    entry
+                    for entry in old_presets
+                    if isinstance(entry, Mapping)
+                    and entry.get("name") == "Compat Up Next"
+                ),
+                None,
+            )
+            if isinstance(old_presets, list)
+            else None
+        )
+        if up_next is None:
+            problems.append(
+                f"library features: {kind} into {baseline.name}: Compat Up Next preset missing"
+            )
+        elif up_next.get("filterInstallState") != "installed" or up_next.get(
+            "filterStatuses"
+        ) != ["Plan to play"]:
+            problems.append(
+                f"library features: {kind} into {baseline.name}: Compat Up Next group 1 changed: {up_next!r}"
+            )
         back = there.path / "back-backup.json"
         back_sync = there.path / "back-sync.json"
         _ = probe(baseline, there, "export", str(back), str(back_sync))

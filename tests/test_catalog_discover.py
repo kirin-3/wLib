@@ -365,6 +365,26 @@ def test_tag_filters(index: Path) -> None:
         "lc:400",
     ]
     assert _keys(_search(index, include_tags=["big tits", "sandbox"])) == ["f95:100"]
+    assert _keys(
+        _search(index, include_tags=["big tits", "sandbox"], tag_match="all")
+    ) == ["f95:100"]
+    assert sorted(
+        _keys(_search(index, include_tags=["big tits", "sandbox"], tag_match="any"))
+    ) == ["f95:100", "lc:400"]
+    # "any" still respects excluded tags.
+    assert _keys(
+        _search(
+            index,
+            include_tags=["big tits", "sandbox"],
+            exclude_tags=["sandbox"],
+            tag_match="any",
+        )
+    ) == ["lc:400"]
+    # Bad tag_match values fall back to "all".
+    assert catalog_discover.parse_query({"tag_match": "any"}).tag_match == "any"
+    assert catalog_discover.parse_query({"tag_match": "all"}).tag_match == "all"
+    for bad in ("some", "", 1, None, ["any"]):
+        assert catalog_discover.parse_query({"tag_match": bad}).tag_match == "all"
     without = _keys(_search(index, exclude_tags=["big-tits"]))
     assert "f95:100" not in without and "dlsite:RJ01234567" in without
 

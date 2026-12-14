@@ -3,7 +3,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  buildFilterPresetFromGroups,
   chooseSortField,
+  presetToFilterGroups,
   sortOrderLabel,
   sortOrderPhrase,
   SORT_FIELD_LABELS,
@@ -327,6 +329,9 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterExcludedTags: [],
     filterSeries: [],
     filterExcludedSeries: [],
+    filterTagMatch: "all",
+    filterSourceMatch: "any",
+    orGroups: [],
     sortBy: "rating",
     sortDir: "desc",
   });
@@ -360,6 +365,9 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterExcludedTags: [],
     filterSeries: [],
     filterExcludedSeries: [],
+    filterTagMatch: "all",
+    filterSourceMatch: "any",
+    orGroups: [],
     sortBy: "title",
     sortDir: "asc",
   });
@@ -843,4 +851,158 @@ test("No site survives a saved filter preset round trip", () => {
   const exclude = normalizeFilterPreset({ name: "Linked games", filterExcludedSources: ["none"] });
   assert.deepEqual(normalizeFilterPreset(JSON.parse(JSON.stringify(include)))?.filterSources, ["none"]);
   assert.deepEqual(normalizeFilterPreset(JSON.parse(JSON.stringify(exclude)))?.filterExcludedSources, ["none"]);
+});
+
+test("filterGroups, filterSelectedGroup, and match choices round trip, migrate old state, and recover broken lists", () => {
+  const storage = new MemoryStorage();
+
+  // Older state with flat filters and no filterGroups loads as 1 group with defaults.
+  storage.setItem(
+    LIBRARY_VIEW_STATE_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      layoutMode: "grid",
+      filterInstallState: "installed",
+      filterStatuses: ["Plan to play"],
+      filterTags: ["sandbox"],
+    }),
+  );
+  const oldRestored = readLibraryViewState(storage).state;
+  assert.equal(oldRestored.filterGroups.length, 1);
+  assert.equal(oldRestored.filterSelectedGroup, 0);
+  assert.equal(oldRestored.filterTagMatch, "all");
+  assert.equal(oldRestored.filterSourceMatch, "any");
+  assert.equal(oldRestored.filterGroups[0]?.filterInstallState, "installed");
+  assert.deepEqual(oldRestored.filterGroups[0]?.filterStatuses, ["Plan to play"]);
+  assert.deepEqual(oldRestored.filterGroups[0]?.filterTags, ["sandbox"]);
+  assert.equal(oldRestored.filterGroups[0]?.filterTagMatch, "all");
+  assert.equal(oldRestored.filterGroups[0]?.filterSourceMatch, "any");
+
+  // Multi-group state round trips with selected group and per-group match choices.
+  const multi = normalizeLibraryViewState({
+    filterGroups: [
+      { filterInstallState: "installed", filterStatuses: ["Plan to play"], filterTagMatch: "any" },
+      { filterInstallState: "wishlist", filterStatuses: ["Not started"], filterSourceMatch: "all", filterSources: ["f95", "lc"] },
+    ],
+    filterSelectedGroup: 1,
+  });
+  saveLibraryViewState(storage, multi);
+  const restoredMulti = readLibraryViewState(storage).state;
+  assert.equal(restoredMulti.filterGroups.length, 2);
+  assert.equal(restoredMulti.filterSelectedGroup, 1);
+  assert.equal(restoredMulti.filterInstallState, "wishlist");
+  assert.deepEqual(restoredMulti.filterStatuses, ["Not started"]);
+  assert.equal(restoredMulti.filterSourceMatch, "all");
+  assert.equal(restoredMulti.filterTagMatch, "all");
+  assert.equal(restoredMulti.filterGroups[0]?.filterTagMatch, "any");
+  assert.equal(restoredMulti.filterGroups[1]?.filterSourceMatch, "all");
+
+  // Selected index is clamped to the valid range and groups are capped at 4.
+  const clampedHigh = normalizeLibraryViewState({
+    filterGroups: [
+      { filterEngines: ["Ren'Py"] },
+      { filterEngines: ["Unity"] },
+      { filterEngines: ["RPGM"] },
+      { filterEngines: ["HTML"] },
+      { filterEngines: ["Flash"] },
+    ],
+    filterSelectedGroup: 99,
+  });
+  assert.equal(clampedHigh.filterGroups.length, 4);
+  assert.equal(clampedHigh.filterSelectedGroup, 3);
+  assert.deepEqual(clampedHigh.filterEngines, ["HTML"]);
+
+  const clampedNeg = normalizeLibraryViewState({
+    filterGroups: [{ filterEngines: ["Ren'Py"] }, { filterEngines: ["Unity"] }],
+    filterSelectedGroup: -2,
+  });
+  assert.equal(clampedNeg.filterSelectedGroup, 0);
+
+  // Broken group lists load as one empty group (ignoring stale flat fields).
+  for (const broken of ["not-an-array", 42, null, [], [null, "bad", 7]]) {
+    const recovered = normalizeLibraryViewState({
+      filterStatuses: ["Playing"],
+      filterGroups: broken,
+      filterSelectedGroup: 2,
+    });
+    assert.equal(recovered.filterGroups.length, 1);
+    assert.equal(recovered.filterSelectedGroup, 0);
+    assert.deepEqual(recovered.filterStatuses, []);
+    assert.equal(recovered.filterTagMatch, "all");
+    assert.equal(recovered.filterSourceMatch, "any");
+  }
+
+  // Unknown match values fall back to defaults.
+  const badMatch = normalizeLibraryViewState({
+    filterTagMatch: "some",
+    filterSourceMatch: "none",
+  });
+  assert.equal(badMatch.filterTagMatch, "all");
+  assert.equal(badMatch.filterSourceMatch, "any");
+});
+
+test("presets round trip OR groups and match choices, drop empty groups, and load older presets as one group", () => {
+  // Old preset without filterTagMatch, filterSourceMatch, or orGroups loads as 1 group with defaults.
+  const oldPreset = normalizeFilterPreset({
+    name: "Legacy",
+    filterEngines: ["Ren'Py"],
+    sortBy: "title",
+    sortDir: "asc",
+  });
+  assert.ok(oldPreset);
+  assert.equal(oldPreset.filterTagMatch, "all");
+  assert.equal(oldPreset.filterSourceMatch, "any");
+  assert.deepEqual(oldPreset.orGroups, []);
+  const oldGroups = presetToFilterGroups(oldPreset);
+  assert.equal(oldGroups.length, 1);
+  assert.deepEqual(oldGroups[0]?.filterEngines, ["Ren'Py"]);
+  assert.equal(oldGroups[0]?.filterTagMatch, "all");
+  assert.equal(oldGroups[0]?.filterSourceMatch, "any");
+
+  // Building from groups drops empty groups, keeps group 1 flat, and puts groups 2..4 in orGroups.
+  const built = buildFilterPresetFromGroups(
+    " Up next ",
+    [
+      { ...oldGroups[0]!, filterEngines: [], filterInstallState: "installed", filterStatuses: ["Plan to play"], filterTagMatch: "any" },
+      { ...oldGroups[0]!, filterEngines: [] }, // empty -> dropped
+      { ...oldGroups[0]!, filterEngines: [], filterInstallState: "wishlist", filterStatuses: ["Not started"], filterSourceMatch: "all", filterSources: ["f95", "lc"] },
+    ],
+    { sortBy: "weighted_rating", sortDir: "desc" },
+  );
+  assert.equal(built.name, "Up next");
+  assert.equal(built.filterInstallState, "installed");
+  assert.equal(built.filterTagMatch, "any");
+  assert.equal(built.orGroups.length, 1);
+  assert.equal(built.orGroups[0]?.filterInstallState, "wishlist");
+  assert.equal(built.orGroups[0]?.filterSourceMatch, "all");
+
+  // Smart collection loader preserves all groups and match choices.
+  const smart = normalizeSmartCollection(JSON.parse(JSON.stringify(built)));
+  assert.ok(smart);
+  assert.equal(smart.groups.length, 2);
+  assert.equal(smart.groups[0]?.filterTagMatch, "any");
+  assert.equal(smart.groups[1]?.filterSourceMatch, "all");
+  assert.deepEqual(smart.groups[1]?.filterSources, ["f95", "lc"]);
+
+  // Malformed orGroups entries are dropped, extra entries beyond 3 are truncated, and bad match values default.
+  const sanitized = normalizeFilterPreset({
+    name: "Dirty",
+    filterEngines: ["Ren'Py"],
+    filterTagMatch: "bogus",
+    filterSourceMatch: "bogus",
+    orGroups: [
+      null,
+      "bad",
+      { filterEngines: ["Unity"], filterTagMatch: "any" },
+      { filterEngines: ["RPGM"] },
+      { filterEngines: ["HTML"] },
+      { filterEngines: ["Flash"] },
+    ],
+  });
+  assert.ok(sanitized);
+  assert.equal(sanitized.filterTagMatch, "all");
+  assert.equal(sanitized.filterSourceMatch, "any");
+  assert.equal(sanitized.orGroups.length, 3);
+  assert.deepEqual(sanitized.orGroups.map((g) => g.filterEngines[0]), ["Unity", "RPGM", "HTML"]);
+  assert.equal(sanitized.orGroups[0]?.filterTagMatch, "any");
 });

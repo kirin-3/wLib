@@ -496,7 +496,7 @@ export class MockDiscover {
           return words.every((word) => text.includes(word))
             && (!query.include_sites?.length || entry.sites.some((site) => query.include_sites!.includes(site)))
             && (!query.exclude_sites?.length || entry.sites.some((site) => !query.exclude_sites!.includes(site)))
-            && [...include].every((tag) => tags.has(tag))
+            && (include.size === 0 || (query.tag_match === "any" ? [...include].some((tag) => tags.has(tag)) : [...include].every((tag) => tags.has(tag))))
             && ![...exclude].some((tag) => tags.has(tag))
             && (!query.statuses?.length || query.statuses.includes(entry.status as DiscoverStatus))
             && (!query.engines?.length || query.engines.includes(entry.engine))

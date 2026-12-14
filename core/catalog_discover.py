@@ -20,7 +20,7 @@ from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import cast
+from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from core import f95zone, lewdcorner
@@ -984,6 +984,7 @@ class DiscoverQuery:
     exclude_sites: list[str] = field(default_factory=list)
     include_tags: list[str] = field(default_factory=list)
     exclude_tags: list[str] = field(default_factory=list)
+    tag_match: Literal["all", "any"] = "all"
     statuses: list[str] = field(default_factory=list)
     engines: list[str] = field(default_factory=list)
     min_rating: float | None = None
@@ -1019,6 +1020,8 @@ def parse_query(params: object) -> DiscoverQuery:
     search = raw.get("search")
     rating = raw.get("min_rating")
     sort = raw.get("sort")
+    raw_tag_match = raw.get("tag_match")
+    tag_match: Literal["all", "any"] = "any" if raw_tag_match == "any" else "all"
     return DiscoverQuery(
         search=search[:200] if isinstance(search, str) else "",
         include_sites=_string_list(raw.get("include_sites"), SITE_ORDER),
@@ -1029,6 +1032,7 @@ def parse_query(params: object) -> DiscoverQuery:
         exclude_tags=[
             tag for tag in map(tag_key, _string_list(raw.get("exclude_tags"))) if tag
         ],
+        tag_match=tag_match,
         statuses=_string_list(raw.get("statuses"), STATUSES),
         engines=_string_list(raw.get("engines")),
         min_rating=float(rating)
@@ -1061,9 +1065,18 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
         # Hide only games found on excluded sites alone.
         terms.append("(sites & ~?) != 0")
         args.append(sum(SITE_BITS[site] for site in query.exclude_sites))
-    for tag in query.include_tags:
-        terms.append("tags LIKE ? ESCAPE '\\'")
-        args.append(_like(f"|{tag}|"))
+    if query.include_tags:
+        if query.tag_match == "any":
+            terms.append(
+                "("
+                + " OR ".join("tags LIKE ? ESCAPE '\\'" for _ in query.include_tags)
+                + ")"
+            )
+            args.extend(_like(f"|{tag}|") for tag in query.include_tags)
+        else:
+            for tag in query.include_tags:
+                terms.append("tags LIKE ? ESCAPE '\\'")
+                args.append(_like(f"|{tag}|"))
     for tag in query.exclude_tags:
         terms.append("tags NOT LIKE ? ESCAPE '\\'")
         args.append(_like(f"|{tag}|"))

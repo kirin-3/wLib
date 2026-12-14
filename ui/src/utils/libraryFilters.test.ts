@@ -141,3 +141,51 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   assert.equal(filterSetHasRules(withRules({ filterExcludedEngines: ['RPGM'] })), true);
   assert.equal(filterSetHasRules(withRules({ filterExcludedTags: ['netorare'] })), true);
 });
+
+test('filterTagMatch and filterSourceMatch defaults, rules detection, matching, and chip labels', () => {
+  const empty = emptyFilterSet();
+  assert.equal(empty.filterTagMatch, 'all');
+  assert.equal(empty.filterSourceMatch, 'any');
+
+  // Match choices alone do not count as active rules.
+  assert.equal(filterSetHasRules(withRules({ filterTagMatch: 'any' })), false);
+  assert.equal(filterSetHasRules(withRules({ filterSourceMatch: 'all' })), false);
+  assert.equal(filterSetHasRules(withRules({ filterTagMatch: 'any', filterSourceMatch: 'all' })), false);
+
+  // Tag match passes through to matchesTagFilter.
+  const oneTag = baseGame({ tags: '3dcg' });
+  const twoTags = baseGame({ tags: '3dcg, sandbox' });
+  assert.equal(gameMatchesFilterSet(oneTag, withRules({ filterTags: ['3dcg', 'sandbox'], filterTagMatch: 'all' })), false);
+  assert.equal(gameMatchesFilterSet(oneTag, withRules({ filterTags: ['3dcg', 'sandbox'], filterTagMatch: 'any' })), true);
+  assert.equal(gameMatchesFilterSet(twoTags, withRules({ filterTags: ['3dcg', 'sandbox'], filterTagMatch: 'all' })), true);
+
+  // Source match passes through to matchesSourceFilter.
+  const f95Only = baseGame({ f95_url: 'https://f95zone.to/threads/a.1/', lc_url: '' });
+  const f95AndLc = baseGame({ f95_url: 'https://f95zone.to/threads/a.1/', lc_url: 'https://lewdcorner.com/threads/1/' });
+  assert.equal(gameMatchesFilterSet(f95Only, withRules({ filterSources: ['f95', 'lc'], filterSourceMatch: 'any' })), true);
+  assert.equal(gameMatchesFilterSet(f95Only, withRules({ filterSources: ['f95', 'lc'], filterSourceMatch: 'all' })), false);
+  assert.equal(gameMatchesFilterSet(f95AndLc, withRules({ filterSources: ['f95', 'lc'], filterSourceMatch: 'all' })), true);
+
+  // "Any of" labels for included tags and sources; excludes stay "Excluded ...".
+  const anyChips = activeFilterChips({
+    statuses: [], install: '', sources: ['f95', 'lc'], engines: [], tags: ['3dcg', 'sandbox'], collection: 'All',
+    excludedSources: ['dlsite'], excludedTags: ['netorare'],
+    tagMatch: 'any', sourceMatch: 'any',
+    statusLabels: {}, sourceLabels: { f95: 'F95Zone', lc: 'LewdCorner', dlsite: 'DLsite' },
+  });
+  assert.deepEqual(anyChips.map(c => c.label), [
+    'Any source: F95Zone',
+    'Any source: LewdCorner',
+    'Excluded source: DLsite',
+    'Any tag: 3dcg',
+    'Any tag: sandbox',
+    'Excluded tag: netorare',
+  ]);
+
+  const allChips = activeFilterChips({
+    statuses: [], install: '', sources: ['f95'], engines: [], tags: ['3dcg'], collection: 'All',
+    tagMatch: 'all', sourceMatch: 'all',
+    statusLabels: {}, sourceLabels: { f95: 'F95Zone' },
+  });
+  assert.deepEqual(allChips.map(c => c.label), ['Source: F95Zone', 'Tag: 3dcg']);
+});

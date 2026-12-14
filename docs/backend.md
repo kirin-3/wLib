@@ -117,7 +117,9 @@ catalog is off or the index is not built.
 - `get_discover_filters()` returns the tag list (`key`, `name`, `count`), the
   engines and the statuses with game counts.
 - `search_discover(params)` validates the query with `parse_query` (unknown
-  values are dropped; pages hold at most 120 games) and returns `{games, total,
+  values are dropped; `tag_match` accepts `"all"` (default) or `"any"`, where
+  `"any"` builds one `OR` clause over `include_tags` while `exclude_tags` stay
+  required exclusions; pages hold at most 120 games) and returns `{games, total,
   next_offset}`. Each query reads the library identities (F95 and LC thread
   IDs, `game_links`) and joins them with `entry_ids`. A store link can mark a
   card only if the library game and the card's own group members have no

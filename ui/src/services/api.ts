@@ -2533,6 +2533,7 @@ export interface DiscoverQuery {
   exclude_sites?: DiscoverSite[];
   include_tags?: string[];
   exclude_tags?: string[];
+  tag_match?: "all" | "any";
   statuses?: DiscoverStatus[];
   engines?: string[];
   /** One of the rating steps 3.5, 4.0 or 4.5. */

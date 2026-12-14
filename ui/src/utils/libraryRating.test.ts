@@ -87,6 +87,20 @@ test("countGamesWithoutRatingData respects smart collection rating rules and ext
   assert.equal(countGamesWithoutRatingData(games, withRules({ filterMinRating: "4.0" }), smartNoRating), 2);
 });
 
+test("countGamesWithoutRatingData skips unrated games that another OR group shows", () => {
+  const playingUnrated = makeGame({ play_status: "Playing", rating: "", rating_count: null });
+  const completedUnrated = makeGame({ play_status: "Completed", rating: "", rating_count: null });
+  const games = [playingUnrated, completedUnrated];
+  const groups = [
+    withRules({ filterStatuses: ["Playing"], filterMinRating: "4.0" }),
+    withRules({ filterStatuses: ["Completed"] }),
+  ];
+  // Group 2 shows the Completed game, so only the Playing game is hidden by the rating rule.
+  assert.equal(countGamesWithoutRatingData(games, groups), 1);
+  // The same holds for the groups of a smart collection.
+  assert.equal(countGamesWithoutRatingData(games, emptyFilterSet(), groups), 1);
+});
+
 test("filterSetWithoutMinRating clears only filterMinRating", () => {
   const rules = withRules({ filterStatuses: ["Playing"], filterMinRating: "4.5" });
   const stripped = filterSetWithoutMinRating(rules);

@@ -853,3 +853,61 @@ test("No site selects local games and excludes known provider identities", () =>
   assert.equal(matchesSourceFilter(fanza, [], ["none"]), false);
   assert.equal(matchesSourceFilter(f95, [], ["none"]), true);
 });
+
+test("matchesTagFilter supports All of (default) and Any of with excludes", () => {
+  const both = { tags: "3dcg, sandbox" };
+  const one = { tags: "3dcg" };
+  const other = { tags: "sandbox" };
+  const neither = { tags: "vn" };
+  const excluded = { tags: "3dcg, netorare" };
+
+  // Default ("all") requires every included tag.
+  assert.equal(matchesTagFilter(both, ["3dcg", "sandbox"]), true);
+  assert.equal(matchesTagFilter(one, ["3dcg", "sandbox"]), false);
+  assert.equal(matchesTagFilter(one, ["3dcg", "sandbox"], [], "all"), false);
+
+  // "any" matches when at least one included tag is present.
+  assert.equal(matchesTagFilter(both, ["3dcg", "sandbox"], [], "any"), true);
+  assert.equal(matchesTagFilter(one, ["3dcg", "sandbox"], [], "any"), true);
+  assert.equal(matchesTagFilter(other, ["3dcg", "sandbox"], [], "any"), true);
+  assert.equal(matchesTagFilter(neither, ["3dcg", "sandbox"], [], "any"), false);
+
+  // Exclude logic stays "hide any excluded tag" in both modes.
+  assert.equal(matchesTagFilter(excluded, ["3dcg", "sandbox"], ["netorare"], "any"), false);
+  assert.equal(matchesTagFilter(one, ["3dcg", "sandbox"], ["netorare"], "any"), true);
+  // Exclude-only with "any" mode still shows games without the excluded tag.
+  assert.equal(matchesTagFilter(one, [], ["netorare"], "any"), true);
+  assert.equal(matchesTagFilter(excluded, [], ["netorare"], "any"), false);
+});
+
+test("matchesSourceFilter supports Any of (default) and All of, including No site and excludes", () => {
+  const link = (source: string) => ({ source, id: "1", url: "url" });
+  const f95AndLc = { f95_url: "https://f95zone.to/threads/1/", lc_url: "https://lewdcorner.com/threads/1/" };
+  const f95AndLcAndDlsite = { ...f95AndLc, links: [link("dlsite")] };
+  const f95Only = { f95_url: "https://f95zone.to/threads/2/" };
+  const local = {};
+
+  // Default ("any") matches at least one source.
+  assert.equal(matchesSourceFilter(f95Only, ["f95", "lc"]), true);
+  assert.equal(matchesSourceFilter(f95Only, ["f95", "lc"], [], "any"), true);
+
+  // "all" requires every included source.
+  assert.equal(matchesSourceFilter(f95AndLc, ["f95", "lc"], [], "all"), true);
+  assert.equal(matchesSourceFilter(f95Only, ["f95", "lc"], [], "all"), false);
+  assert.equal(matchesSourceFilter(local, ["f95", "lc"], [], "all"), false);
+
+  // Exclude logic stays "hide any excluded source" under "all".
+  assert.equal(matchesSourceFilter(f95AndLcAndDlsite, ["f95", "lc"], ["dlsite"], "all"), false);
+  assert.equal(matchesSourceFilter(f95AndLc, ["f95", "lc"], ["dlsite"], "all"), true);
+  // Exclude-only with "all" still shows games without the excluded source.
+  assert.equal(matchesSourceFilter(f95AndLc, [], ["dlsite"], "all"), true);
+  assert.equal(matchesSourceFilter(f95AndLcAndDlsite, [], ["dlsite"], "all"), false);
+
+  // "All of" with "No site" plus another source matches nothing.
+  assert.equal(matchesSourceFilter(local, ["none", "f95"], [], "all"), false);
+  assert.equal(matchesSourceFilter(f95Only, ["none", "f95"], [], "all"), false);
+  assert.equal(matchesSourceFilter(f95AndLc, ["none", "f95"], [], "all"), false);
+  // "All of" with only "No site" still matches local games.
+  assert.equal(matchesSourceFilter(local, ["none"], [], "all"), true);
+  assert.equal(matchesSourceFilter(f95Only, ["none"], [], "all"), false);
+});

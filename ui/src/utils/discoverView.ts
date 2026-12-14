@@ -8,6 +8,7 @@ import {
   toggleExcludedFilterValue,
   toggleIncludedFilterValue,
   type FilterValueState,
+  type TagMatch,
 } from "./libraryGames.ts";
 
 export const DISCOVER_VIEW_STORAGE_KEY = "discover.view";
@@ -56,6 +57,7 @@ export interface DiscoverViewState {
   /** Tag names as the filter list shows them. */
   includeTags: string[];
   excludeTags: string[];
+  tagMatch: TagMatch;
   statuses: DiscoverStatus[];
   includeEngines: string[];
   minRating: DiscoverRatingStep;
@@ -72,6 +74,7 @@ export const defaultDiscoverView = (): DiscoverViewState => ({
   excludeSites: [],
   includeTags: [],
   excludeTags: [],
+  tagMatch: "all",
   statuses: [],
   includeEngines: [],
   minRating: "",
@@ -111,6 +114,7 @@ export const normalizeDiscoverView = (value: unknown): DiscoverViewState => {
     excludeSites: (strings(raw.excludeSites, SITE_KEYS) as DiscoverSite[]).filter((site) => !includeSites.includes(site)),
     includeTags,
     excludeTags: strings(raw.excludeTags).filter((tag) => !includeTags.includes(tag)),
+    tagMatch: raw.tagMatch === "any" ? "any" : "all",
     statuses: strings(raw.statuses, STATUS_KEYS) as DiscoverStatus[],
     includeEngines: strings(raw.includeEngines),
     minRating: (DISCOVER_RATING_STEPS as readonly string[]).includes(String(raw.minRating))
@@ -199,6 +203,7 @@ export const discoverQuery = (state: DiscoverViewState, search: string, offset =
   exclude_sites: [...state.excludeSites],
   include_tags: [...state.includeTags],
   exclude_tags: [...state.excludeTags],
+  tag_match: state.tagMatch,
   statuses: [...state.statuses],
   engines: [...state.includeEngines],
   min_rating: state.minRating ? Number(state.minRating) : null,

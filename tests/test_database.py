@@ -1677,6 +1677,75 @@ def test_library_filter_presets_keep_excluded_lists():
         assert presets[2][key] == []
 
 
+def test_library_filter_presets_validate_or_groups_and_match_choices():
+    update_setting(
+        "library_filter_presets",
+        json.dumps(
+            [
+                {
+                    "name": "Up next",
+                    "filterInstallState": "installed",
+                    "filterStatuses": ["Plan to play"],
+                    "filterTagMatch": "any",
+                    "filterSourceMatch": "all",
+                    "orGroups": [
+                        {
+                            "filterInstallState": "wishlist",
+                            "filterStatuses": ["Not started"],
+                            "filterTags": ["3dcg", "sandbox"],
+                            "filterTagMatch": "any",
+                            "filterSourceMatch": "all",
+                        }
+                    ],
+                },
+                {
+                    "name": "Malformed and capped",
+                    "filterEngines": ["Ren'Py"],
+                    "filterTagMatch": "some",
+                    "filterSourceMatch": 42,
+                    "orGroups": [
+                        "not-a-dict",
+                        None,
+                        ["list"],
+                        {"filterEngines": ["Unity"], "filterTagMatch": "bad"},
+                        {"filterEngines": ["RPGM"], "filterSourceMatch": "bad"},
+                        {"filterEngines": ["HTML"]},
+                        {"filterEngines": ["Flash"]},
+                    ],
+                },
+                {"name": "Legacy", "filterTags": ["sandbox"]},
+            ]
+        ),
+    )
+    presets = get_library_filter_presets()
+    assert [p["name"] for p in presets] == ["Up next", "Malformed and capped", "Legacy"]
+
+    up_next = presets[0]
+    assert up_next["filterTagMatch"] == "any"
+    assert up_next["filterSourceMatch"] == "all"
+    assert len(up_next["orGroups"]) == 1
+    assert up_next["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert up_next["orGroups"][0]["filterStatuses"] == ["Not started"]
+    assert up_next["orGroups"][0]["filterTagMatch"] == "any"
+    assert up_next["orGroups"][0]["filterSourceMatch"] == "all"
+
+    dirty = presets[1]
+    assert dirty["filterTagMatch"] == "all"
+    assert dirty["filterSourceMatch"] == "any"
+    assert [g["filterEngines"] for g in dirty["orGroups"]] == [
+        ["Unity"],
+        ["RPGM"],
+        ["HTML"],
+    ]
+    assert dirty["orGroups"][0]["filterTagMatch"] == "all"
+    assert dirty["orGroups"][1]["filterSourceMatch"] == "any"
+
+    legacy = presets[2]
+    assert legacy["filterTagMatch"] == "all"
+    assert legacy["filterSourceMatch"] == "any"
+    assert legacy["orGroups"] == []
+
+
 def test_find_game_by_f95_url_includes_exe_path():
     game_id = add_game(
         title="Installed Game",

@@ -2,6 +2,7 @@
 import { normalizeGraphicsFallback, normalizeGraphicsRendering } from "../../utils/renderingMode";
 import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse } from "../api";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
+import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
 import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, type FilterMinRating } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
@@ -109,51 +110,64 @@ const lcPlusMode = (source: Record<string, unknown>): LcPlusMode =>
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
+const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilterSet => ({
+  filterCollection:
+    typeof source.filterCollection === "string" &&
+    ["All", "Favorites", "Updates available", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
+      ? (source.filterCollection as LibraryFilterPreset["filterCollection"])
+      : "All",
+  filterStatuses: Array.isArray(source.filterStatuses)
+    ? source.filterStatuses.filter((status): status is string => typeof status === "string")
+    : [],
+  filterInstallState:
+    source.filterInstallState === "installed" || source.filterInstallState === "wishlist"
+      ? source.filterInstallState
+      : "",
+  filterMinRating:
+    typeof source.filterMinRating === "string" &&
+    (FILTER_MIN_RATING_VALUES as readonly string[]).includes(source.filterMinRating)
+      ? (source.filterMinRating as FilterMinRating)
+      : "",
+  filterSources: Array.isArray(source.filterSources)
+    ? source.filterSources.filter((item): item is string => typeof item === "string")
+    : [],
+  filterEngines: Array.isArray(source.filterEngines)
+    ? source.filterEngines.filter((engine): engine is string => typeof engine === "string")
+    : [],
+  filterThreadStates: [...new Set(stringList(source.filterThreadStates))].filter(
+    (value): value is LibraryFilterPreset["filterThreadStates"][number] =>
+      ["finished", "onhold", "abandoned", "ongoing"].includes(value),
+  ),
+  filterTags: stringList(source.filterTags),
+  filterExcludedSources: stringList(source.filterExcludedSources),
+  filterExcludedEngines: stringList(source.filterExcludedEngines),
+  filterExcludedTags: stringList(source.filterExcludedTags),
+  filterSeries: stringList(source.filterSeries),
+  filterExcludedSeries: stringList(source.filterExcludedSeries),
+  filterTagMatch: source.filterTagMatch === "any" ? "any" : "all",
+  filterSourceMatch: source.filterSourceMatch === "all" ? "all" : "any",
+});
+
 export const normalizeMockFilterPresets = (value: unknown): LibraryFilterPreset[] => {
   if (!Array.isArray(value)) return [];
   const seen = new Set<string>(["all"]);
   const presets: LibraryFilterPreset[] = [];
   for (const entry of value) {
-    if (typeof entry !== "object" || entry === null) continue;
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry)) continue;
     const source = entry as Record<string, unknown>;
     const name = typeof source.name === "string" ? source.name.trim() : "";
     if (!name || name.length > 40 || seen.has(name.toLowerCase())) continue;
     seen.add(name.toLowerCase());
+    const orGroups = Array.isArray(source.orGroups)
+      ? source.orGroups
+          .filter((item): item is Record<string, unknown> => typeof item === "object" && item !== null && !Array.isArray(item))
+          .slice(0, 3)
+          .map(normalizeMockFilterGroup)
+      : [];
     presets.push({
       name,
-      filterCollection:
-        typeof source.filterCollection === "string" &&
-        ["All", "Favorites", "Updates available", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
-          ? (source.filterCollection as LibraryFilterPreset["filterCollection"])
-          : "All",
-      filterStatuses: Array.isArray(source.filterStatuses)
-        ? source.filterStatuses.filter((status): status is string => typeof status === "string")
-        : [],
-      filterInstallState:
-        source.filterInstallState === "installed" || source.filterInstallState === "wishlist"
-          ? source.filterInstallState
-          : "",
-      filterMinRating:
-        typeof source.filterMinRating === "string" &&
-        (FILTER_MIN_RATING_VALUES as readonly string[]).includes(source.filterMinRating)
-          ? (source.filterMinRating as FilterMinRating)
-          : "",
-      filterSources: Array.isArray(source.filterSources)
-        ? source.filterSources.filter((item): item is string => typeof item === "string")
-        : [],
-      filterEngines: Array.isArray(source.filterEngines)
-        ? source.filterEngines.filter((engine): engine is string => typeof engine === "string")
-        : [],
-      filterThreadStates: [...new Set(stringList(source.filterThreadStates))].filter(
-        (value): value is LibraryFilterPreset["filterThreadStates"][number] =>
-          ["finished", "onhold", "abandoned", "ongoing"].includes(value),
-      ),
-      filterTags: stringList(source.filterTags),
-      filterExcludedSources: stringList(source.filterExcludedSources),
-      filterExcludedEngines: stringList(source.filterExcludedEngines),
-      filterExcludedTags: stringList(source.filterExcludedTags),
-      filterSeries: stringList(source.filterSeries),
-      filterExcludedSeries: stringList(source.filterExcludedSeries),
+      ...normalizeMockFilterGroup(source),
+      orGroups,
       sortBy:
         typeof source.sortBy === "string" && VALID_SORT_FIELDS.has(source.sortBy as Exclude<LibraryFilterPreset["sortBy"], "">)
           ? (source.sortBy as LibraryFilterPreset["sortBy"])

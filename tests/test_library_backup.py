@@ -552,6 +552,9 @@ def test_library_filter_presets_round_trip_through_backup(tmp_path):
             "filterExcludedTags": [],
             "filterSeries": [],
             "filterExcludedSeries": [],
+            "filterTagMatch": "all",
+            "filterSourceMatch": "any",
+            "orGroups": [],
             "sortBy": "rating",
             "sortDir": "desc",
         }
@@ -599,6 +602,59 @@ def test_library_filter_presets_keep_excluded_values_through_backup(tmp_path):
     assert restored[1]["filterExcludedTags"] == []
     assert restored[1]["filterExcludedEngines"] == []
     assert restored[1]["filterExcludedSources"] == []
+
+
+def test_library_filter_presets_keep_or_groups_and_match_choices_through_backup(
+    tmp_path,
+):
+    api = Api()
+    saved = api.save_library_filter_presets(
+        [
+            {
+                "name": "Up next",
+                "filterInstallState": "installed",
+                "filterStatuses": ["Plan to play"],
+                "filterTagMatch": "any",
+                "filterSourceMatch": "all",
+                "filterTags": ["3dcg", "sandbox"],
+                "orGroups": [
+                    {
+                        "filterInstallState": "wishlist",
+                        "filterStatuses": ["Not started"],
+                        "filterSources": ["f95", "lc"],
+                        "filterSourceMatch": "all",
+                        "filterTagMatch": "any",
+                    }
+                ],
+                "sortBy": "weighted_rating",
+                "sortDir": "desc",
+            }
+        ]
+    )
+    assert saved["success"]
+
+    sections = [SECTION_SETTINGS_GENERAL]
+    destination = tmp_path / "or-group-presets.json"
+    result = api.export_library_backup({"sections": sections}, str(destination))
+    assert result["success"]
+
+    update_setting("library_filter_presets", "[]")
+    result = api.import_library_backup(str(destination), {"sections": sections})
+    assert result["success"]
+    restored = api.get_settings()["library_filter_presets"]
+    assert len(restored) == 1
+    preset = restored[0]
+    assert preset["name"] == "Up next"
+    assert preset["filterInstallState"] == "installed"
+    assert preset["filterStatuses"] == ["Plan to play"]
+    assert preset["filterTagMatch"] == "any"
+    assert preset["filterSourceMatch"] == "all"
+    assert len(preset["orGroups"]) == 1
+    assert preset["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert preset["orGroups"][0]["filterStatuses"] == ["Not started"]
+    assert preset["orGroups"][0]["filterSources"] == ["f95", "lc"]
+    assert preset["orGroups"][0]["filterSourceMatch"] == "all"
+    assert preset["orGroups"][0]["filterTagMatch"] == "any"
 
 
 def test_collections_and_membership_round_trip(tmp_path):
@@ -2560,6 +2616,9 @@ def test_import_settings_preserves_json_types(tmp_path):
             "filterExcludedTags": [],
             "filterSeries": [],
             "filterExcludedSeries": [],
+            "filterTagMatch": "all",
+            "filterSourceMatch": "any",
+            "orGroups": [],
             "sortBy": "rating",
             "sortDir": "desc",
         }

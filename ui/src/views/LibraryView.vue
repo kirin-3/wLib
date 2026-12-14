@@ -3,18 +3,36 @@
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
 import {
-  activeFilterChips as buildFilterChips,
   emptyFilterSet,
-  gameMatchesFilterSet,
-  removeFilterValue,
-  type FilterChip,
   type LibraryFilterSet,
+  type SourceMatch,
+  type TagMatch,
 } from "../utils/libraryFilters";
+import {
+  MAX_FILTER_GROUPS,
+  activeFilterGroupCount,
+  addFilterGroup,
+  buildFilterChipUnits,
+  clampSelectedGroup,
+  cloneFilterSet,
+  deleteFilterGroup,
+  effectiveFilterGroups,
+  filterGroupsHaveRules,
+  gameMatchesFilterGroups,
+  removeChipInFilterGroups,
+  type GroupFilterChip,
+} from "../utils/libraryFilterGroups";
+import { onRadioGroupKeydown } from "../utils/radioGroup";
 import { confirmAction, confirmThreeWay } from "../utils/confirm";
 import { addLeaveGuard } from "../utils/leaveGuard";
 import {
+  addSmartEditGroup,
   buildPresetFromEditState,
-  cloneFilterSet,
+  deleteSmartEditGroup,
+  removeSmartEditChip,
+  restoreParkedUserFilters,
+  selectSmartEditGroup,
+  selectedSmartEditGroup,
   smartCollectionEditCanSave,
   smartCollectionEditHasChanges,
   renameSmartCollectionEditSeries,
@@ -43,7 +61,6 @@ import {
 import { discoverSession } from "../utils/discoverView";
 import {
   NO_SERIES_FILTER,
-  removeSeriesFilterValue,
   renameSeriesFilterValue,
   seriesFilterKey,
   seriesFilterOptions,
@@ -111,6 +128,7 @@ import {
   IconListCheck,
   IconDice5,
   IconLock,
+  IconTrash,
   IconX,
   IconAlertTriangle,
   IconRefresh,
@@ -141,10 +159,10 @@ import {
 import {
   DEFAULT_FILTER_SECTIONS,
   DEFAULT_LIBRARY_VIEW_STATE,
+  buildFilterPresetFromGroups,
   hasStatusFilter,
   loadSmartCollections,
   normalizeActiveCollection,
-  normalizeFilterAndSort,
   normalizeLibraryViewState,
   readPresetsForSave,
   restoreSavedLibraryViewState,
@@ -512,6 +530,10 @@ const filterExcludedEngines = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filte
 const filterExcludedTags = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedTags]);
 const filterSeries = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterSeries]);
 const filterExcludedSeries = ref<string[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterExcludedSeries]);
+const filterTagMatch = ref<TagMatch>(DEFAULT_LIBRARY_VIEW_STATE.filterTagMatch);
+const filterSourceMatch = ref<SourceMatch>(DEFAULT_LIBRARY_VIEW_STATE.filterSourceMatch);
+const filterGroups = ref<LibraryFilterSet[]>([emptyFilterSet()]);
+const selectedFilterGroup = ref<number>(0);
 const tagColorPicker = ref<{ tag: string; anchor: HTMLElement } | null>(null);
 function openTagColorPicker(event: MouseEvent | KeyboardEvent, tag: string) {
   event.preventDefault();
@@ -533,94 +555,108 @@ const threadStateOptions = THREAD_STATE_FILTER_VALUES.map((value) => ({
   icon: threadStateIcons[value],
 }));
 const paneFilterCollection = computed<FilterCollection>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterCollection : filterCollection.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterCollection : filterCollection.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterCollection = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterCollection = value;
     else filterCollection.value = value;
   },
 });
 const paneFilterStatuses = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterStatuses : filterStatuses.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterStatuses : filterStatuses.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterStatuses = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterStatuses = value;
     else filterStatuses.value = value;
   },
 });
 const paneFilterInstallState = computed<FilterInstallState>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterInstallState : filterInstallState.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterInstallState : filterInstallState.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterInstallState = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterInstallState = value;
     else filterInstallState.value = value;
   },
 });
 const paneFilterMinRating = computed<FilterMinRating>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterMinRating : filterMinRating.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterMinRating : filterMinRating.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterMinRating = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterMinRating = value;
     else filterMinRating.value = value;
   },
 });
 const paneFilterThreadStates = computed<ThreadStateFilter[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterThreadStates : filterThreadStates.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterThreadStates : filterThreadStates.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterThreadStates = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterThreadStates = value;
     else filterThreadStates.value = value;
   },
 });
 const paneFilterSources = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterSources : filterSources.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterSources : filterSources.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterSources = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterSources = value;
     else filterSources.value = value;
   },
 });
 const paneFilterEngines = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterEngines : filterEngines.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterEngines : filterEngines.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterEngines = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterEngines = value;
     else filterEngines.value = value;
   },
 });
 const paneFilterTags = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterTags : filterTags.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterTags : filterTags.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterTags = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterTags = value;
     else filterTags.value = value;
   },
 });
 const paneFilterExcludedSources = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedSources : filterExcludedSources.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterExcludedSources : filterExcludedSources.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterExcludedSources = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterExcludedSources = value;
     else filterExcludedSources.value = value;
   },
 });
 const paneFilterExcludedEngines = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedEngines : filterExcludedEngines.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterExcludedEngines : filterExcludedEngines.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterExcludedEngines = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterExcludedEngines = value;
     else filterExcludedEngines.value = value;
   },
 });
 const paneFilterExcludedTags = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedTags : filterExcludedTags.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterExcludedTags : filterExcludedTags.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterExcludedTags = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterExcludedTags = value;
     else filterExcludedTags.value = value;
   },
 });
 const paneFilterSeries = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterSeries : filterSeries.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterSeries : filterSeries.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterSeries = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterSeries = value;
     else filterSeries.value = value;
   },
 });
 const paneFilterExcludedSeries = computed<string[]>({
-  get: () => (smartEdit.value ? smartEdit.value.draft.filterExcludedSeries : filterExcludedSeries.value),
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterExcludedSeries : filterExcludedSeries.value),
   set: (value) => {
-    if (smartEdit.value) smartEdit.value.draft.filterExcludedSeries = value;
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterExcludedSeries = value;
     else filterExcludedSeries.value = value;
+  },
+});
+const paneFilterTagMatch = computed<TagMatch>({
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterTagMatch : filterTagMatch.value),
+  set: (value) => {
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterTagMatch = value;
+    else filterTagMatch.value = value;
+  },
+});
+const paneFilterSourceMatch = computed<SourceMatch>({
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterSourceMatch : filterSourceMatch.value),
+  set: (value) => {
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterSourceMatch = value;
+    else filterSourceMatch.value = value;
   },
 });
 
@@ -792,10 +828,13 @@ const chooseAddMenuItem = (id: string) => {
   else if (id === "archive") openInstallArchive();
 };
 
-// Rules locked by the active smart collection tab (cleared while editing its rules).
-const lockedSmartRules = computed<LibraryFilterSet | null>(() =>
-  !smartEdit.value ? (activeSmartCollection.value?.rules ?? null) : null,
-);
+// Rules locked by the active smart collection tab (cleared while editing its rules,
+// and only locked per pill when the smart collection has a single AND group).
+const lockedSmartRules = computed<LibraryFilterSet | null>(() => {
+  if (smartEdit.value) return null;
+  const smart = activeSmartCollection.value;
+  return smart && smart.groups.length === 1 ? smart.groups[0]! : null;
+});
 const quickFilterLocked = (value: FilterCollection): boolean =>
   isQuickFilterLocked(lockedSmartRules.value, value);
 const statusPill = (status: string) =>
@@ -992,6 +1031,11 @@ const commitSeriesRename = async () => {
   const stored = result.name || newName;
   filterSeries.value = renameSeriesFilterValue(filterSeries.value, oldName, stored);
   filterExcludedSeries.value = renameSeriesFilterValue(filterExcludedSeries.value, oldName, stored);
+  filterGroups.value = filterGroups.value.map((group) => ({
+    ...group,
+    filterSeries: renameSeriesFilterValue(group.filterSeries, oldName, stored),
+    filterExcludedSeries: renameSeriesFilterValue(group.filterExcludedSeries, oldName, stored),
+  }));
   if (smartEdit.value) renameSmartCollectionEditSeries(smartEdit.value, oldName, stored);
   cancelSeriesRename();
 };
@@ -1075,6 +1119,8 @@ watch(
   [
     paneFilterTags,
     paneFilterExcludedTags,
+    selectedFilterGroup,
+    () => smartEdit.value?.selectedGroup ?? 0,
     () => smartEdit.value?.name ?? "",
     () => activeSmartCollection.value?.name ?? "",
   ],
@@ -1087,81 +1133,135 @@ watch(tagSearchQuery, settlePinnedTags);
 watch(filtersPaneShown, (shown) => { if (shown) settlePinnedTags(); });
 watch(() => filterSections.value.tags, (open) => { if (open) settlePinnedTags(); });
 
-const smartRuleChips = computed<FilterChip[]>(() => {
-  const rules = lockedSmartRules.value;
-  if (!rules) return [];
-  return buildFilterChips({
-    statuses: rules.filterStatuses,
-    install: rules.filterInstallState,
-    minRating: rules.filterMinRating,
-    threadStates: rules.filterThreadStates,
-    sources: rules.filterSources,
-    engines: rules.filterEngines,
-    tags: rules.filterTags,
-    collection: rules.filterCollection,
-    excludedSources: rules.filterExcludedSources,
-    excludedEngines: rules.filterExcludedEngines,
-    excludedTags: rules.filterExcludedTags,
-    series: rules.filterSeries,
-    excludedSeries: rules.filterExcludedSeries,
-    statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
-    sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
-  });
-});
-
-const activeFilterChips = computed(() => buildFilterChips({
-  statuses: paneFilterStatuses.value, install: paneFilterInstallState.value, minRating: paneFilterMinRating.value, sources: paneFilterSources.value,
-  threadStates: paneFilterThreadStates.value,
-  engines: paneFilterEngines.value, tags: paneFilterTags.value, collection: paneFilterCollection.value,
-  excludedSources: paneFilterExcludedSources.value, excludedEngines: paneFilterExcludedEngines.value,
-  excludedTags: paneFilterExcludedTags.value,
-  series: paneFilterSeries.value, excludedSeries: paneFilterExcludedSeries.value,
+const chipLabels = computed(() => ({
   statusLabels: Object.fromEntries(allStatuses.value.map(status => [status.value.toLowerCase(), status.label])),
   sourceLabels: Object.fromEntries(LIBRARY_SOURCES.map(source => [source.key, source.label])),
 }));
-// One per chip, so the Filters badge, its name and the no-results text count
-// the same things the chip row shows.
-const activeFilterCount = computed(() => activeFilterChips.value.length);
-const removeFilterChip = (chip: FilterChip) => {
-  switch (chip.kind) {
-    case "status": paneFilterStatuses.value = removeFilterValue(paneFilterStatuses.value, chip.value); break;
-    case "install": paneFilterInstallState.value = ""; break;
-    case "rating": paneFilterMinRating.value = ""; break;
-    case "thread": paneFilterThreadStates.value = paneFilterThreadStates.value.filter((value) => value !== chip.value); break;
-    case "source":
-      if (chip.excluded) paneFilterExcludedSources.value = removeFilterValue(paneFilterExcludedSources.value, chip.value);
-      else paneFilterSources.value = removeFilterValue(paneFilterSources.value, chip.value);
-      break;
-    case "engine":
-      if (chip.excluded) paneFilterExcludedEngines.value = removeFilterValue(paneFilterExcludedEngines.value, chip.value);
-      else paneFilterEngines.value = removeFilterValue(paneFilterEngines.value, chip.value);
-      break;
-    case "tag":
-      if (chip.excluded) paneFilterExcludedTags.value = removeFilterValue(paneFilterExcludedTags.value, chip.value);
-      else paneFilterTags.value = removeFilterValue(paneFilterTags.value, chip.value);
-      break;
-    case "series":
-      if (chip.excluded) paneFilterExcludedSeries.value = removeSeriesFilterValue(paneFilterExcludedSeries.value, chip.value);
-      else paneFilterSeries.value = removeSeriesFilterValue(paneFilterSeries.value, chip.value);
-      break;
-    case "collection": paneFilterCollection.value = "All"; break;
+
+const smartRuleChipUnits = computed(() => {
+  const smart = !smartEdit.value ? activeSmartCollection.value : null;
+  if (!smart) return [];
+  return buildFilterChipUnits(smart.groups, -1, chipLabels.value).filter((unit) => !unit.empty);
+});
+
+const userFilterSet = computed<LibraryFilterSet>(() => ({
+  filterCollection: filterCollection.value,
+  filterStatuses: filterStatuses.value,
+  filterInstallState: filterInstallState.value,
+  filterMinRating: filterMinRating.value,
+  filterThreadStates: filterThreadStates.value,
+  filterSources: filterSources.value,
+  filterEngines: filterEngines.value,
+  filterTags: filterTags.value,
+  filterExcludedSources: filterExcludedSources.value,
+  filterExcludedEngines: filterExcludedEngines.value,
+  filterExcludedTags: filterExcludedTags.value,
+  filterSeries: filterSeries.value,
+  filterExcludedSeries: filterExcludedSeries.value,
+  filterTagMatch: filterTagMatch.value,
+  filterSourceMatch: filterSourceMatch.value,
+}));
+
+const effectiveUserFilterGroups = computed<LibraryFilterSet[]>(() =>
+  effectiveFilterGroups(filterGroups.value, selectedFilterGroup.value, userFilterSet.value),
+);
+
+const activePaneGroups = computed<LibraryFilterSet[]>(() =>
+  smartEdit.value ? smartEdit.value.draftGroups : effectiveUserFilterGroups.value,
+);
+
+const activeSelectedGroup = computed<number>(() =>
+  smartEdit.value ? smartEdit.value.selectedGroup : selectedFilterGroup.value,
+);
+
+const activeChipUnits = computed(() =>
+  buildFilterChipUnits(activePaneGroups.value, activeSelectedGroup.value, chipLabels.value),
+);
+const hasActiveFilters = computed(() => filterGroupsHaveRules(activePaneGroups.value));
+const activeFilterCount = computed(() => activeFilterGroupCount(activePaneGroups.value));
+
+const applyUserFilterGroups = (groups: readonly LibraryFilterSet[], selectedIndex = 0) => {
+  const next = groups.length ? groups.map(cloneFilterSet) : [emptyFilterSet()];
+  const clamped = clampSelectedGroup(next, selectedIndex);
+  filterGroups.value = next;
+  selectedFilterGroup.value = clamped;
+  applyUserFilterSet(next[clamped]!);
+};
+
+const selectActiveFilterGroup = (index: number) => {
+  if (smartEdit.value) {
+    selectSmartEditGroup(smartEdit.value, index);
+    return;
   }
+  const committed = effectiveUserFilterGroups.value.map(cloneFilterSet);
+  const clamped = clampSelectedGroup(committed, index);
+  filterGroups.value = committed;
+  selectedFilterGroup.value = clamped;
+  applyUserFilterSet(committed[clamped]!);
+};
+
+const openFiltersPaneForGroupEdit = () => {
+  if (filtersAsDrawer.value) filtersDrawerOpen.value = true;
+  else isFiltersCollapsed.value = false;
+  void nextTick(() => {
+    filtersPane.value?.querySelector<HTMLElement>(".filter-section-toggle")?.focus();
+  });
+};
+
+const addOrFilterGroup = () => {
+  if (smartEdit.value) {
+    addSmartEditGroup(smartEdit.value);
+    openFiltersPaneForGroupEdit();
+    return;
+  }
+  const next = addFilterGroup(effectiveUserFilterGroups.value, selectedFilterGroup.value);
+  applyUserFilterGroups(next.groups, next.selectedIndex);
+  openFiltersPaneForGroupEdit();
+};
+
+const deleteActiveFilterGroup = () => {
+  if (smartEdit.value) {
+    deleteSmartEditGroup(smartEdit.value);
+    return;
+  }
+  const next = deleteFilterGroup(
+    effectiveUserFilterGroups.value,
+    selectedFilterGroup.value,
+    selectedFilterGroup.value,
+  );
+  applyUserFilterGroups(next.groups, next.selectedIndex);
+};
+
+const onGroupUnitClick = (event: MouseEvent, groupIndex: number) => {
+  if (event.target instanceof Element && event.target.closest("button")) return;
+  selectActiveFilterGroup(groupIndex);
+};
+
+const removeFilterChip = (chip: GroupFilterChip) => {
+  if (smartEdit.value) {
+    removeSmartEditChip(smartEdit.value, chip.groupIndex, chip);
+    return;
+  }
+  const next = removeChipInFilterGroups(
+    effectiveUserFilterGroups.value,
+    selectedFilterGroup.value,
+    chip.groupIndex,
+    chip,
+  );
+  applyUserFilterGroups(next.groups, next.selectedIndex);
 };
 const clearFilters = () => {
   searchQuery.value = "";
   clearFilterValues();
 };
-// Clears every filter but keeps the search.
+// Clears every filter of every group (and resets to one group with default match choices), keeping search.
 const clearFilterValues = () => {
-  paneFilterStatuses.value = [];
-  paneFilterInstallState.value = "";
-  paneFilterMinRating.value = "";
-  paneFilterThreadStates.value = [];
-  clearSourceFilters();
-  clearEngineFilters();
-  clearTagFilters();
-  clearSeriesFilters();
-  paneFilterCollection.value = "All";
+  if (smartEdit.value) {
+    smartEdit.value.draftGroups = [emptyFilterSet()];
+    smartEdit.value.selectedGroup = 0;
+    return;
+  }
+  applyUserFilterGroups([emptyFilterSet()], 0);
 };
 const clearSourceFilters = () => {
   paneFilterSources.value = [];
@@ -1185,19 +1285,7 @@ const applyLibraryViewState = (state: LibraryViewState) => {
   cardSize.value = state.cardSize;
   sortBy.value = state.sortBy;
   sortDir.value = state.sortDir;
-  filterCollection.value = state.filterCollection;
-  filterStatuses.value = [...state.filterStatuses];
-  filterInstallState.value = state.filterInstallState;
-  filterMinRating.value = state.filterMinRating;
-  filterThreadStates.value = [...state.filterThreadStates];
-  filterSources.value = [...state.filterSources];
-  filterEngines.value = [...state.filterEngines];
-  filterTags.value = [...state.filterTags];
-  filterExcludedSources.value = [...state.filterExcludedSources];
-  filterExcludedEngines.value = [...state.filterExcludedEngines];
-  filterExcludedTags.value = [...state.filterExcludedTags];
-  filterSeries.value = [...state.filterSeries];
-  filterExcludedSeries.value = [...state.filterExcludedSeries];
+  applyUserFilterGroups(state.filterGroups, state.filterSelectedGroup);
   isFiltersCollapsed.value = state.isFiltersCollapsed;
   filterSections.value = { ...state.filterSections };
   activeCollection.value = state.activeCollection;
@@ -1223,6 +1311,10 @@ const buildLibraryViewState = (): LibraryViewState =>
     filterExcludedTags: filterExcludedTags.value,
     filterSeries: filterSeries.value,
     filterExcludedSeries: filterExcludedSeries.value,
+    filterTagMatch: filterTagMatch.value,
+    filterSourceMatch: filterSourceMatch.value,
+    filterGroups: effectiveUserFilterGroups.value,
+    filterSelectedGroup: selectedFilterGroup.value,
     isFiltersCollapsed: isFiltersCollapsed.value,
     filterSections: filterSections.value,
     activeCollection: activeCollection.value,
@@ -1261,22 +1353,6 @@ watch(searchQuery, (value) => {
 }, { immediate: true });
 onUnmounted(() => { if (searchTimer) clearTimeout(searchTimer); });
 
-const userFilterSet = computed<LibraryFilterSet>(() => ({
-  filterCollection: filterCollection.value,
-  filterStatuses: filterStatuses.value,
-  filterInstallState: filterInstallState.value,
-  filterMinRating: filterMinRating.value,
-  filterThreadStates: filterThreadStates.value,
-  filterSources: filterSources.value,
-  filterEngines: filterEngines.value,
-  filterTags: filterTags.value,
-  filterExcludedSources: filterExcludedSources.value,
-  filterExcludedEngines: filterExcludedEngines.value,
-  filterExcludedTags: filterExcludedTags.value,
-  filterSeries: filterSeries.value,
-  filterExcludedSeries: filterExcludedSeries.value,
-}));
-
 const libraryGames = computed(() =>
   sortedGames.value
     .filter((game) => !isPendingRemoval(game.id) && !isPendingUninstallRemoval(game.id))
@@ -1285,8 +1361,8 @@ const libraryGames = computed(() =>
 
 // A saved collection evaluates its own rules across the entire library.
 const smartPreview = computed(() => {
-  const rules = smartEdit.value?.draft ?? userFilterSet.value;
-  const count = libraryGames.value.filter(game => gameMatchesFilterSet(game, rules)).length;
+  const rules = activePaneGroups.value;
+  const count = libraryGames.value.filter(game => gameMatchesFilterGroups(game, rules)).length;
   const matches = count === 1 ? "1 game matches" : `${count} games match`;
   const scope = activeCollection.value && !smartEdit.value
     ? "Search text and the current collection aren’t saved."
@@ -1303,15 +1379,15 @@ const filteredGames = computed(() => {
       result = result.filter((game) =>
         matchesGameSearch(game, appliedSearch.value),
       );
-    const draft = smartEdit.value.draft;
-    return result.filter((game) => gameMatchesFilterSet(game, draft));
+    const draftGroups = smartEdit.value.draftGroups;
+    return result.filter((game) => gameMatchesFilterGroups(game, draftGroups));
   }
   // The selected collection tab limits everything below it.
   if (activeCollection.value) {
     if (activeCollectionKind.value === "smart") {
       const smart = activeSmartCollection.value;
       if (smart) {
-        result = result.filter((game) => gameMatchesFilterSet(game, smart.rules));
+        result = result.filter((game) => gameMatchesFilterGroups(game, smart.groups));
       }
     } else {
       const activeKey = activeCollection.value.toLowerCase();
@@ -1326,8 +1402,8 @@ const filteredGames = computed(() => {
     result = result.filter((game) =>
       matchesGameSearch(game, appliedSearch.value),
     );
-  const filters = userFilterSet.value;
-  return result.filter((game) => gameMatchesFilterSet(game, filters));
+  const groups = effectiveUserFilterGroups.value;
+  return result.filter((game) => gameMatchesFilterGroups(game, groups));
 });
 
 // Keep selected games across search and filters; drop only games that leave the library.
@@ -1336,12 +1412,12 @@ watch(() => libraryGames.value.map((game) => game.id), (ids) => selection.prune(
 // --- Empty and no-results states ----------------------------------------------
 const activeCollectionGameCount = computed(() => {
   if (smartEdit.value) {
-    const draft = smartEdit.value.draft;
+    const draftGroups = smartEdit.value.draftGroups;
     return games.value.filter(
       (game) =>
         !isPendingRemoval(game.id) &&
         !isPendingUninstallRemoval(game.id) &&
-        gameMatchesFilterSet(game, draft),
+        gameMatchesFilterGroups(game, draftGroups),
     ).length;
   }
   if (activeCollection.value && activeCollectionKind.value === "smart") {
@@ -1351,7 +1427,7 @@ const activeCollectionGameCount = computed(() => {
       (game) =>
         !isPendingRemoval(game.id) &&
         !isPendingUninstallRemoval(game.id) &&
-        gameMatchesFilterSet(game, smart.rules),
+        gameMatchesFilterGroups(game, smart.groups),
     ).length;
   }
   const key = activeCollection.value.toLowerCase();
@@ -1362,11 +1438,12 @@ const activeCollectionGameCount = computed(() => {
       (!key || (game.collections || []).some((name) => name.toLowerCase() === key)),
   ).length;
 });
-const effectiveMinRating = computed<FilterMinRating>(() =>
-  smartEdit.value
-    ? smartEdit.value.draft.filterMinRating
-    : (filterMinRating.value || lockedSmartRules.value?.filterMinRating || ""),
-);
+const effectiveMinRating = computed<FilterMinRating>(() => {
+  const fromGroups = activePaneGroups.value.find((group) => Boolean(group.filterMinRating))?.filterMinRating ?? "";
+  if (smartEdit.value) return fromGroups;
+  const fromSmart = activeSmartCollection.value?.groups.find((group) => Boolean(group.filterMinRating))?.filterMinRating ?? "";
+  return fromGroups || fromSmart;
+});
 const showAdjustedRating = computed(
   () => Boolean(effectiveMinRating.value) || effectiveSort.value.sortBy === "weighted_rating",
 );
@@ -1383,18 +1460,23 @@ const unratedExcludedCount = computed(() => {
     scoped = scoped.filter((game) => matchesGameSearch(game, appliedSearch.value));
   }
   if (smartEdit.value) {
-    return countGamesWithoutRatingData(scoped, smartEdit.value.draft, null);
+    return countGamesWithoutRatingData(scoped, activePaneGroups.value, null);
   }
-  return countGamesWithoutRatingData(scoped, userFilterSet.value, lockedSmartRules.value);
+  return countGamesWithoutRatingData(scoped, effectiveUserFilterGroups.value, activeSmartCollection.value?.groups ?? null);
 });
 const unratedExcludedNote = computed(() => formatUnratedExcludedNote(unratedExcludedCount.value));
 
-const otherFilterCount = computed(() => activeFilterCount.value - (filterCollection.value !== "All" ? 1 : 0));
+const noResultsQuickFilter = computed<FilterCollection>(() =>
+  activePaneGroups.value.length === 1 ? activePaneGroups.value[0]!.filterCollection : "All",
+);
+const otherFilterCount = computed(
+  () => activeFilterCount.value - (noResultsQuickFilter.value !== "All" ? 1 : 0),
+);
 const noResults = computed(() => describeLibraryNoResults({
   collection: activeCollection.value,
   collectionKind: activeCollectionKind.value,
   collectionGameCount: activeCollectionGameCount.value,
-  quickFilter: filterCollection.value,
+  quickFilter: noResultsQuickFilter.value,
   otherFilterCount: otherFilterCount.value,
   search: appliedSearch.value,
   unratedExcludedCount: unratedExcludedCount.value,
@@ -2122,7 +2204,7 @@ const smartCounts = computed(() => {
   for (const smart of smartCollections.value) {
     let total = 0;
     for (const game of allGames) {
-      if (gameMatchesFilterSet(game, smart.rules)) total += 1;
+      if (gameMatchesFilterGroups(game, smart.groups)) total += 1;
     }
     counts.set(smart.name.toLowerCase(), total);
   }
@@ -2139,7 +2221,11 @@ const applyTabSortForSmart = (name: string) => {
 };
 
 const endSmartEdit = () => {
-  smartEdit.value = null;
+  if (smartEdit.value) {
+    const parked = restoreParkedUserFilters(smartEdit.value);
+    smartEdit.value = null;
+    applyUserFilterGroups(parked.groups, parked.selectedGroup);
+  }
   smartEditError.value = "";
   smartEditSaveAsNewOpen.value = false;
   smartEditNewName.value = "";
@@ -2214,6 +2300,8 @@ const applyUserFilterSet = (set: LibraryFilterSet) => {
   filterExcludedTags.value = [...set.filterExcludedTags];
   filterSeries.value = [...set.filterSeries];
   filterExcludedSeries.value = [...set.filterExcludedSeries];
+  filterTagMatch.value = set.filterTagMatch;
+  filterSourceMatch.value = set.filterSourceMatch;
 };
 
 const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<string> => {
@@ -2237,31 +2325,19 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
   ) {
     return "__cancelled__";
   }
-  const previousFilters = cloneFilterSet(userFilterSet.value);
+  const previousGroups = effectiveUserFilterGroups.value.map(cloneFilterSet);
+  const previousSelectedGroup = selectedFilterGroup.value;
   const previousSort: SortState = { sortBy: sortBy.value, sortDir: sortDir.value };
   const previousCollection = activeCollection.value;
   const previousCollectionKind = activeCollectionKind.value;
   const previousTabSort = tabSort.value ? { ...tabSort.value } : null;
   const replacedPreset = existing ? { ...existing } : null;
 
-  const preset: LibraryFilterPreset = {
+  const preset: LibraryFilterPreset = buildFilterPresetFromGroups(
     name,
-    filterCollection: filterCollection.value,
-    filterStatuses: [...filterStatuses.value],
-    filterInstallState: filterInstallState.value,
-    filterMinRating: filterMinRating.value,
-    filterThreadStates: [...filterThreadStates.value],
-    filterSources: [...filterSources.value],
-    filterEngines: [...filterEngines.value],
-    filterTags: [...filterTags.value],
-    filterExcludedSources: [...filterExcludedSources.value],
-    filterExcludedEngines: [...filterExcludedEngines.value],
-    filterExcludedTags: [...filterExcludedTags.value],
-    filterSeries: [...filterSeries.value],
-    filterExcludedSeries: [...filterExcludedSeries.value],
-    sortBy: sortBy.value,
-    sortDir: sortDir.value,
-  };
+    effectiveUserFilterGroups.value,
+    { sortBy: sortBy.value, sortDir: sortDir.value },
+  );
   const next = existing
     ? savedPresets.value.map((entry) => (entry === existing ? preset : entry))
     : [...savedPresets.value, preset];
@@ -2270,7 +2346,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
     return result.error || "Could not save the smart collection.";
   }
   savedPresets.value = next;
-  applyUserFilterSet(emptyFilterSet());
+  applyUserFilterGroups([emptyFilterSet()], 0);
   activeCollection.value = preset.name;
   activeCollectionKind.value = "smart";
   applyTabSortForSmart(preset.name);
@@ -2294,7 +2370,7 @@ const saveCurrentFiltersAsSmartCollection = async (rawName: string): Promise<str
     activeCollection.value = previousCollection;
     activeCollectionKind.value = previousCollectionKind;
     tabSort.value = previousTabSort ? { ...previousTabSort } : null;
-    applyUserFilterSet(previousFilters);
+    applyUserFilterGroups(previousGroups, previousSelectedGroup);
     sortBy.value = previousSort.sortBy;
     sortDir.value = previousSort.sortDir;
     void scrollSelectedCollectionTabIntoView();
@@ -2737,7 +2813,10 @@ const startSmartCollectionEdit = async (name: string) => {
     void scrollSelectedCollectionTabIntoView();
   }
   const fallbackSort: SortState = tabSort.value ?? { sortBy: sortBy.value, sortDir: sortDir.value };
-  smartEdit.value = startSmartCollectionEditState(smart, fallbackSort);
+  smartEdit.value = startSmartCollectionEditState(smart, fallbackSort, {
+    groups: effectiveUserFilterGroups.value,
+    selectedGroup: selectedFilterGroup.value,
+  });
   smartEditError.value = "";
   smartEditSaveAsNewOpen.value = false;
   smartEditNewName.value = "";
@@ -2889,9 +2968,9 @@ const openSavePreset = async () => {
 // The chip row (and its save field) disappears when the last filter is removed
 // or when the user switches to a smart tab.
 watch(
-  [() => activeFilterChips.value.length, activeCollectionKind],
-  ([count, kind]) => {
-    if ((!count || kind === "smart") && savePresetOpen.value) {
+  [hasActiveFilters, activeCollectionKind],
+  ([active, kind]) => {
+    if ((!active || kind === "smart") && savePresetOpen.value) {
       savePresetOpen.value = false;
       newPresetName.value = "";
       presetError.value = "";
@@ -3428,7 +3507,7 @@ const addedGameHiddenBy = (game: GameRecord): AddedGameHiddenBy => {
   if (filteredGames.value.some((entry) => entry.id === game.id)) return "";
   if (activeCollection.value && !smartEdit.value) {
     const inTab = activeCollectionKind.value === "smart"
-      ? !activeSmartCollection.value || gameMatchesFilterSet(game, activeSmartCollection.value.rules)
+      ? !activeSmartCollection.value || gameMatchesFilterGroups(game, activeSmartCollection.value.groups)
       : gameInCollection(game, activeCollection.value);
     if (!inTab) return "collection";
   }
@@ -3775,6 +3854,10 @@ watch(
     filterExcludedTags,
     filterSeries,
     filterExcludedSeries,
+    filterTagMatch,
+    filterSourceMatch,
+    filterGroups,
+    selectedFilterGroup,
     isFiltersCollapsed,
     filterSections,
     activeCollection,
@@ -3818,29 +3901,39 @@ watch([activeCollection, activeCollectionKind], () => {
 
 watch(uniqueEngines, (engines) => {
   const normalized = normalizeLibraryViewState(
-    { filterEngines: filterEngines.value, filterExcludedEngines: filterExcludedEngines.value },
+    { filterGroups: effectiveUserFilterGroups.value, filterSelectedGroup: selectedFilterGroup.value },
     { validEngines: engines },
   );
-
   if (!sameStringArray(normalized.filterEngines, filterEngines.value)) {
     filterEngines.value = normalized.filterEngines;
   }
   if (!sameStringArray(normalized.filterExcludedEngines, filterExcludedEngines.value)) {
     filterExcludedEngines.value = normalized.filterExcludedEngines;
   }
+  if (normalized.filterGroups.some((g, i) =>
+    !sameStringArray(g.filterEngines, filterGroups.value[i]?.filterEngines ?? []) ||
+    !sameStringArray(g.filterExcludedEngines, filterGroups.value[i]?.filterExcludedEngines ?? []),
+  )) {
+    filterGroups.value = normalized.filterGroups;
+  }
 });
 
 watch(uniqueTags, (tags) => {
   const normalized = normalizeLibraryViewState(
-    { filterTags: filterTags.value, filterExcludedTags: filterExcludedTags.value },
+    { filterGroups: effectiveUserFilterGroups.value, filterSelectedGroup: selectedFilterGroup.value },
     { validTags: tags },
   );
-
   if (!sameStringArray(normalized.filterTags, filterTags.value)) {
     filterTags.value = normalized.filterTags;
   }
   if (!sameStringArray(normalized.filterExcludedTags, filterExcludedTags.value)) {
     filterExcludedTags.value = normalized.filterExcludedTags;
+  }
+  if (normalized.filterGroups.some((g, i) =>
+    !sameStringArray(g.filterTags, filterGroups.value[i]?.filterTags ?? []) ||
+    !sameStringArray(g.filterExcludedTags, filterGroups.value[i]?.filterExcludedTags ?? []),
+  )) {
+    filterGroups.value = normalized.filterGroups;
   }
 });
 
@@ -3848,8 +3941,8 @@ watch(uniqueTags, (tags) => {
 // for tags. "No series" stays.
 watch(uniqueSeries, (series) => {
   if (!games.value.length) return;
-  const normalized = normalizeFilterAndSort(
-    { filterSeries: filterSeries.value, filterExcludedSeries: filterExcludedSeries.value },
+  const normalized = normalizeLibraryViewState(
+    { filterGroups: effectiveUserFilterGroups.value, filterSelectedGroup: selectedFilterGroup.value },
     { validSeries: series },
   );
   if (!sameStringArray(normalized.filterSeries, filterSeries.value)) {
@@ -3857,6 +3950,12 @@ watch(uniqueSeries, (series) => {
   }
   if (!sameStringArray(normalized.filterExcludedSeries, filterExcludedSeries.value)) {
     filterExcludedSeries.value = normalized.filterExcludedSeries;
+  }
+  if (normalized.filterGroups.some((g, i) =>
+    !sameStringArray(g.filterSeries, filterGroups.value[i]?.filterSeries ?? []) ||
+    !sameStringArray(g.filterExcludedSeries, filterGroups.value[i]?.filterExcludedSeries ?? []),
+  )) {
+    filterGroups.value = normalized.filterGroups;
   }
 });
 
@@ -3868,13 +3967,17 @@ watch(allStatuses, (statuses) => {
   // Wait for both sources of status names: games may still be loading, and a
   // custom status with no games yet only comes from Settings.
   if (!games.value.length || !customStatusesLoaded.value) return;
-  const normalizedStatuses = normalizeFilterAndSort(
-    { filterStatuses: filterStatuses.value },
+  const normalized = normalizeLibraryViewState(
+    { filterGroups: effectiveUserFilterGroups.value, filterSelectedGroup: selectedFilterGroup.value },
     { validStatuses: statuses.map((status) => status.value) },
-  ).filterStatuses;
-
-  if (!sameStringArray(normalizedStatuses, filterStatuses.value)) {
-    filterStatuses.value = normalizedStatuses;
+  );
+  if (!sameStringArray(normalized.filterStatuses, filterStatuses.value)) {
+    filterStatuses.value = normalized.filterStatuses;
+  }
+  if (normalized.filterGroups.some((g, i) =>
+    !sameStringArray(g.filterStatuses, filterGroups.value[i]?.filterStatuses ?? []),
+  )) {
+    filterGroups.value = normalized.filterGroups;
   }
 });
 
@@ -3959,6 +4062,40 @@ onUnmounted(() => {
             @click="closeFiltersDrawer"
           >
             <IconX class="w-5 h-5" aria-hidden="true" />
+          </button>
+        </div>
+        <div
+          v-if="activePaneGroups.length >= 2"
+          class="filters-group-bar"
+          role="group"
+          aria-label="Filter groups"
+          data-controller-group
+        >
+          <div class="filters-group-tabs">
+            <button
+              v-for="(_, index) in activePaneGroups"
+              :key="index"
+              type="button"
+              class="filters-group-btn ui-action-btn"
+              :class="{ 'filters-group-btn--selected': activeSelectedGroup === index }"
+              :aria-label="`Group ${index + 1} of ${activePaneGroups.length}`"
+              :aria-pressed="activeSelectedGroup === index"
+              :aria-current="activeSelectedGroup === index ? 'true' : undefined"
+              :data-filter-group-btn="index + 1"
+              @click="selectActiveFilterGroup(index)"
+            >
+              <IconCheck v-if="activeSelectedGroup === index" class="w-3 h-3 shrink-0" aria-hidden="true" />
+              <span>{{ index + 1 }}</span>
+            </button>
+          </div>
+          <button
+            type="button"
+            class="filters-group-delete ui-icon-btn"
+            :aria-label="`Delete group ${activeSelectedGroup + 1}`"
+            :title="`Delete group ${activeSelectedGroup + 1}`"
+            @click="deleteActiveFilterGroup"
+          >
+            <IconTrash class="w-4 h-4" aria-hidden="true" />
           </button>
         </div>
         <div
@@ -4197,7 +4334,32 @@ onUnmounted(() => {
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
               <span id="library-filter-sources-label">Sources</span>
             </button>
-            <span class="filter-rule" title="Shows games from any included source and from none of the excluded ones">any of</span>
+            <div
+              class="filter-match-switch"
+              role="radiogroup"
+              aria-label="Source match mode"
+              data-controller-group
+              @keydown="onRadioGroupKeydown"
+            >
+              <button
+                type="button"
+                role="radio"
+                class="filter-match-option"
+                :class="{ 'filter-match-option--active': paneFilterSourceMatch === 'all' }"
+                :aria-checked="paneFilterSourceMatch === 'all'"
+                :tabindex="paneFilterSourceMatch === 'all' ? 0 : -1"
+                @click="paneFilterSourceMatch = 'all'"
+              >All of</button>
+              <button
+                type="button"
+                role="radio"
+                class="filter-match-option"
+                :class="{ 'filter-match-option--active': paneFilterSourceMatch === 'any' }"
+                :aria-checked="paneFilterSourceMatch === 'any'"
+                :tabindex="paneFilterSourceMatch === 'any' ? 0 : -1"
+                @click="paneFilterSourceMatch = 'any'"
+              >Any of</button>
+            </div>
             <button
               v-if="paneFilterSources.length || paneFilterExcludedSources.length"
               type="button"
@@ -4374,7 +4536,32 @@ onUnmounted(() => {
               <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
               <span id="library-filter-tags-label">Tags</span>
             </button>
-            <span class="filter-rule" title="Shows games that have every included tag and none of the excluded ones">all of</span>
+            <div
+              class="filter-match-switch"
+              role="radiogroup"
+              aria-label="Tag match mode"
+              data-controller-group
+              @keydown="onRadioGroupKeydown"
+            >
+              <button
+                type="button"
+                role="radio"
+                class="filter-match-option"
+                :class="{ 'filter-match-option--active': paneFilterTagMatch === 'all' }"
+                :aria-checked="paneFilterTagMatch === 'all'"
+                :tabindex="paneFilterTagMatch === 'all' ? 0 : -1"
+                @click="paneFilterTagMatch = 'all'"
+              >All of</button>
+              <button
+                type="button"
+                role="radio"
+                class="filter-match-option"
+                :class="{ 'filter-match-option--active': paneFilterTagMatch === 'any' }"
+                :aria-checked="paneFilterTagMatch === 'any'"
+                :tabindex="paneFilterTagMatch === 'any' ? 0 : -1"
+                @click="paneFilterTagMatch = 'any'"
+              >Any of</button>
+            </div>
             <button
               v-if="paneFilterTags.length || paneFilterExcludedTags.length"
               type="button"
@@ -4950,17 +5137,20 @@ onUnmounted(() => {
           <IconSparkles class="w-3.5 h-3.5 shrink-0 collection-smart-mark" aria-hidden="true" />
           <span>Rules</span>
         </span>
-        <span
-          v-for="chip in smartRuleChips"
-          :key="`smart:${chip.key}`"
-          class="filter-chip filter-chip--locked px-3 py-1 rounded-full text-xs"
-          :class="{ 'filter-chip--excluded': chip.excluded }"
-          title="Rule from this smart collection. Choose Edit rules to change it."
-        >
-          <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <IconLock v-else class="w-3 h-3 shrink-0" aria-hidden="true" />
-          <span>{{ chip.label }}</span>
-        </span>
+        <template v-for="unit in smartRuleChipUnits" :key="`smart-unit:${unit.groupIndex}`">
+          <span v-if="unit.groupIndex > 0" class="filter-group-or">or</span>
+          <span
+            v-for="chip in unit.chips"
+            :key="`smart:${chip.key}`"
+            class="filter-chip filter-chip--locked px-3 py-1 rounded-full text-xs"
+            :class="{ 'filter-chip--excluded': chip.excluded }"
+            title="Rule from this smart collection. Choose Edit rules to change it."
+          >
+            <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <IconLock v-else class="w-3 h-3 shrink-0" aria-hidden="true" />
+            <span>{{ chip.label }}</span>
+          </span>
+        </template>
         <button
           type="button"
           class="smart-rules-edit-btn ui-action-btn"
@@ -4971,24 +5161,84 @@ onUnmounted(() => {
       </div>
 
       <div
-        v-if="showLibraryTools && activeFilterChips.length"
+        v-if="showLibraryTools && (hasActiveFilters || activePaneGroups.length > 1)"
         class="flex flex-wrap items-center gap-2 pb-3"
         role="group"
         :aria-label="smartEdit ? 'Smart collection rules' : 'Active filters'"
       >
+        <template v-if="activeChipUnits.length === 1">
+          <button
+            v-for="chip in activeChipUnits[0]!.chips"
+            :key="chip.key"
+            type="button"
+            class="filter-chip ui-action-btn px-3 py-1 rounded-full text-xs"
+            :class="{ 'filter-chip--excluded': chip.excluded }"
+            :aria-label="`Remove filter ${chip.label}`"
+            @click="removeFilterChip(chip)"
+          >
+            <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+            <span>{{ chip.label }}</span>
+            <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          </button>
+        </template>
+        <template v-else>
+          <template v-for="unit in activeChipUnits" :key="unit.groupIndex">
+            <span v-if="unit.groupIndex > 0" class="filter-group-or">or</span>
+            <div
+              class="filter-group-unit"
+              :class="{ 'filter-group-unit--selected': unit.selected }"
+              data-filter-group-unit
+              :data-group-index="unit.groupIndex"
+              :data-selected="unit.selected ? 'true' : 'false'"
+              @click="onGroupUnitClick($event, unit.groupIndex)"
+            >
+              <button
+                v-if="unit.empty"
+                type="button"
+                class="filter-group-empty-btn ui-action-btn"
+                :aria-pressed="unit.selected"
+                @click.stop="selectActiveFilterGroup(unit.groupIndex)"
+              >
+                <IconCheck v-if="unit.selected" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                <span>Group {{ unit.groupNumber }} (empty)</span>
+              </button>
+              <template v-else>
+                <button
+                  type="button"
+                  class="filter-group-unit-tag ui-action-btn"
+                  :class="{ 'filter-group-unit-tag--selected': unit.selected }"
+                  :aria-label="`Select group ${unit.groupNumber} of ${activeChipUnits.length}`"
+                  :aria-pressed="unit.selected"
+                  @click.stop="selectActiveFilterGroup(unit.groupIndex)"
+                >
+                  <IconCheck v-if="unit.selected" class="w-3 h-3 shrink-0" aria-hidden="true" />
+                  <span>{{ unit.groupNumber }}</span>
+                </button>
+                <button
+                  v-for="chip in unit.chips"
+                  :key="chip.key"
+                  type="button"
+                  class="filter-chip ui-action-btn px-3 py-1 rounded-full text-xs"
+                  :class="{ 'filter-chip--excluded': chip.excluded }"
+                  :aria-label="`Remove filter ${chip.label} from group ${unit.groupNumber}`"
+                  @click.stop="removeFilterChip(chip)"
+                >
+                  <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>{{ chip.label }}</span>
+                  <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                </button>
+              </template>
+            </div>
+          </template>
+        </template>
         <button
-          v-for="chip in activeFilterChips"
-          :key="chip.key"
-          class="filter-chip ui-action-btn px-3 py-1 rounded-full text-xs"
-          :class="{ 'filter-chip--excluded': chip.excluded }"
-          :aria-label="`Remove filter ${chip.label}`"
-          @click="removeFilterChip(chip)"
-        >
-          <IconBan v-if="chip.excluded" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-          <span>{{ chip.label }}</span>
-          <IconX class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-        </button>
-        <template v-if="!smartEdit && activeCollectionKind !== 'smart'">
+          v-if="hasActiveFilters && activePaneGroups.length < MAX_FILTER_GROUPS"
+          type="button"
+          class="filter-or-btn ui-action-btn px-2.5 py-1 text-xs font-medium"
+          title="Add an OR filter group"
+          @click="addOrFilterGroup"
+        >+ Or</button>
+        <template v-if="!smartEdit && activeCollectionKind !== 'smart' && hasActiveFilters">
           <button
             v-if="!savePresetOpen"
             ref="savePresetButton"
@@ -6201,6 +6451,112 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 
+/* Filters pane OR-group switcher (only shown with 2 or more groups). */
+.filters-group-bar {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: nowrap;
+  gap: 0.375rem;
+  padding: 0.5rem 0.75rem 0.5rem 1rem;
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+}
+.filters-drawer .filters-group-bar {
+  position: static;
+}
+.filters-group-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 0.25rem;
+  min-width: 0;
+}
+.filters-group-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.2rem;
+  flex: 0 0 auto;
+  min-width: 2.125rem;
+  height: 2rem;
+  padding: 0 0.45rem;
+  border: 1px solid var(--border-control);
+  border-radius: 0.375rem;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.filters-group-btn:hover {
+  border-color: var(--border-hover);
+  color: var(--text-primary);
+}
+.filters-group-btn--selected,
+.filters-group-btn--selected:hover {
+  border: 2px solid var(--brand);
+  background: var(--brand-soft);
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.filters-group-btn:focus-visible,
+.filters-group-delete:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.filters-group-delete {
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+  width: 2rem;
+  height: 2rem;
+  border-radius: 0.375rem;
+  color: var(--text-secondary);
+}
+.filters-group-delete:hover {
+  color: var(--danger-text);
+}
+
+/* Segmented "All of | Any of" match control in Tags and Sources headers. */
+.filter-match-switch {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  padding: 2px;
+  border: 1px solid var(--border-control);
+  border-radius: 0.375rem;
+  background: var(--bg-raised);
+}
+.filter-match-option {
+  padding: 0.15rem 0.375rem;
+  border-radius: 0.25rem;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+.filter-match-option:hover {
+  color: var(--text-primary);
+}
+.filter-match-option--active,
+.filter-match-option--active:hover {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--text-primary);
+}
+.filter-match-option:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+
 /* The shared field look (.settings-input): raised fill, a control edge of
    3:1 or more, and a 1px accent ring on focus with no glow. */
 .library-search-input {
@@ -6405,6 +6761,80 @@ onUnmounted(() => {
 .filter-preset-btn:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+.filter-or-btn {
+  min-height: 2.25rem;
+  border: 1px dashed var(--border-control);
+  border-radius: 0.5rem;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+}
+.filter-or-btn:hover {
+  background: var(--bg-raised);
+  border-color: var(--brand);
+}
+.filter-or-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.filter-group-or {
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: lowercase;
+  padding-inline: 0.125rem;
+}
+.filter-group-unit {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.375rem;
+  max-width: 100%;
+  padding: 0.25rem 0.375rem;
+  border: 1px dashed var(--border-control);
+  border-radius: 0.625rem;
+  background: var(--bg-surface);
+  cursor: pointer;
+}
+.filter-group-unit--selected {
+  border: 2px solid var(--brand);
+  background: var(--bg-raised);
+}
+.filter-group-unit-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.15rem;
+  min-width: 1.5rem;
+  min-height: 1.75rem;
+  padding: 0 0.35rem;
+  border: 1px solid var(--border-control);
+  border-radius: 0.375rem;
+  background: var(--bg-raised);
+  color: var(--text-secondary);
+  font-size: 0.6875rem;
+  font-weight: 700;
+}
+.filter-group-unit-tag--selected {
+  border-color: var(--brand);
+  background: var(--brand-soft);
+  color: var(--text-primary);
+}
+.filter-group-unit-tag:focus-visible,
+.filter-group-empty-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.filter-group-empty-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  min-height: 2rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 0.375rem;
+  color: var(--text-primary);
+  font-size: 0.75rem;
+  font-weight: 600;
 }
 .filter-chip:hover {
   border-color: var(--border-hover);

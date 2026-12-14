@@ -47,16 +47,21 @@ export const gameSources = (game: Pick<GameRecord, "f95_url" | "lc_url" | "links
   return sources;
 };
 
+export type SourceMatch = "any" | "all";
+export type TagMatch = "all" | "any";
+
 export const matchesSourceFilter = (
   game: Pick<GameRecord, "f95_url" | "lc_url" | "links">,
   selected: readonly string[],
   excluded: readonly string[] = [],
+  mode: SourceMatch = "any",
 ): boolean => {
   if (!selected.length && !excluded.length) return true;
   const sources = gameSources(game);
   const matches = (source: string) => source === "none" ? sources.size === 0 : sources.has(source);
   if (excluded.some(matches)) return false;
-  return !selected.length || selected.some(matches);
+  if (!selected.length) return true;
+  return mode === "all" ? selected.every(matches) : selected.some(matches);
 };
 
 // Engine identity is the trimmed value. Keep in step with uniqueEngines in LibraryView.
@@ -276,11 +281,15 @@ export const matchesTagFilter = (
   game: FilterTagFields,
   selectedTags: readonly string[],
   excludedTags: readonly string[] = [],
+  mode: TagMatch = "all",
 ): boolean => {
   if (!selectedTags.length && !excludedTags.length) return true;
   const keys = new Set(gameFilterTags(game).map(tagFilterKey));
   if (excludedTags.some((tag) => keys.has(tagFilterKey(tag)))) return false;
-  return selectedTags.every((tag) => keys.has(tagFilterKey(tag)));
+  if (!selectedTags.length) return true;
+  return mode === "any"
+    ? selectedTags.some((tag) => keys.has(tagFilterKey(tag)))
+    : selectedTags.every((tag) => keys.has(tagFilterKey(tag)));
 };
 
 export interface TagFilterOption {
