@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref } from "vue";
+import { sameIdSet } from "../utils/sameData.ts";
 
 // Shared by every view, so covers can pause while any game runs.
 export const runningGameIds = ref(new Set<number>());
@@ -10,7 +11,8 @@ export async function refreshRunningGames(load: () => Promise<number[]>): Promis
   const request = ++refreshRequest;
   try {
     const ids = await load();
-    if (request === refreshRequest) runningGameIds.value = new Set(ids);
+    // Keep the same set when nothing changed: a new one renders every card again.
+    if (request === refreshRequest && !sameIdSet(runningGameIds.value, ids)) runningGameIds.value = new Set(ids);
   } catch (error) {
     console.error("Failed to load running games", error);
   }

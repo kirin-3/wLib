@@ -73,6 +73,7 @@ The wLib UI is a Vue 3 SPA built with the Composition API, TypeScript, and Vite.
 - Use `defineModel<boolean>({ required: true })` for dialog open state. The parent binds it with `v-model`.
 - Use `useTemplateRef` for element refs and give it the same key as the template's `ref` attribute.
 - Use `composables/useEventListener.ts` for listeners that run for a component's mounted lifetime. It registers on mount and cleans up with the component's effect scope.
+- A status poll keeps the old value when the new data is the same: compare with `sameJsonData()` or `sameIdSet()` (`utils/sameData.ts`) before you assign a ref. A new object renders every view that reads it again. With 1500 games, one Library render makes about 1 MiB of garbage. `useGameMoves`, `useRunningGames` and `useUpdateDownloads` do this.
 - Manage listeners explicitly when their lifetime depends on menu visibility, scroll pinning, webview readiness in `App.vue`, or the initial position in `components/TagColorPicker.vue`. Listeners owned by `utils/`, `main.ts`, and `services/api.ts` also manage their own lifetime.
 
 ## Core Entry Points

@@ -31,6 +31,7 @@ import {
 import {seedPromptText} from '../utils/torrentDownloads';
 import {notify} from '../utils/toast';
 import {pollDelay, windowActive} from '../utils/polling';
+import {sameJsonData} from '../utils/sameData';
 
 const jobs = ref<DownloadQueueJob[]>([]);
 const queue = ref<DownloadQueueSummary | null>(null);
@@ -124,11 +125,15 @@ async function poll() {
   try {
     const [status, running] = await Promise.all([api.getDownloadQueue(historyWanted > 0), api.getRunningGames()]);
     if (!enabled) return;
-    runningGames.value = running;
+    // Unchanged data keeps the old values, so the views that read them do not render again.
+    if (!sameJsonData(runningGames.value, running)) runningGames.value = running;
     if (status.success) {
-      jobs.value = status.jobs ?? [];
-      queue.value = status.queue ?? null;
-      seeding.value = status.seeding ?? [];
+      const nextJobs = status.jobs ?? [];
+      if (!sameJsonData(jobs.value, nextJobs)) jobs.value = nextJobs;
+      const nextQueue = status.queue ?? null;
+      if (!sameJsonData(queue.value, nextQueue)) queue.value = nextQueue;
+      const nextSeeding = status.seeding ?? [];
+      if (!sameJsonData(seeding.value, nextSeeding)) seeding.value = nextSeeding;
       const first = !loaded.value;
       loaded.value = true;
       for (const job of jobs.value) {

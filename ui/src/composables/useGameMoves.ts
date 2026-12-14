@@ -4,6 +4,7 @@ import { onMounted, onUnmounted, ref } from "vue";
 import { api, onWebviewReady, type MoveStatus } from "../services/api";
 import { moveStateFor as stateFrom, movePollMs, moveSummaryText, type MoveState } from "../utils/gameFiles";
 import { startPoller, type Poller } from "../utils/polling";
+import { sameJsonData } from "../utils/sameData";
 import { notify } from "../utils/toast";
 
 export const moveStatus = ref<MoveStatus | null>(null);
@@ -13,7 +14,8 @@ let users = 0;
 export async function refreshMoveStatus(): Promise<void> {
   const status = await api.getMoveStatus();
   if (!status || status.success === false) return;
-  moveStatus.value = status;
+  // An unchanged status keeps the old object, so the Library does not render again.
+  if (!sameJsonData(moveStatus.value, status)) moveStatus.value = status;
   // The backend sends the summary once, so this toast shows once.
   if (status.summary) {
     const { text, type } = moveSummaryText(status.summary);
