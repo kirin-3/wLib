@@ -1390,9 +1390,29 @@ function adoptLcTab(entry, tabId) {
     resolveWindows.set(tabId, entry);
     saveResolveWindows();
 }
+// LC runs XenForo's service worker, which answers page loads with fetch(). The
+// /masked/out request and its redirect then come from the worker: no tab
+// (tabId -1), type xmlhttprequest (or other), started by an LC page.
+function lcWorkerRequest(details) {
+    if (details.tabId !== -1 || !['xmlhttprequest', 'other'].includes(details.type)) return false;
+    try { return new URL(details.initiator ?? details.originUrl).origin === 'https://lewdcorner.com'; }
+    catch (_) { return false; }
+}
+// The worker gives no tab, so the masked URL itself (its t= token is unique)
+// names the resolve. The tab follows the redirect by itself.
+function onLcWorkerRedirect(details) {
+    if (!/^https:\/\/lewdcorner\.com\/masked\/out\?/.test(details.url) || !lcMirror(details.redirectUrl)) return;
+    const waiting = [...new Set(resolveWindows.values())].find(candidate =>
+        candidate.site === 'lc' && !candidate.finished && sameUrl(candidate.url, details.url));
+    if (waiting) finishLcHandoff(waiting, details.redirectUrl, false);
+    else if (resolveOpening.size) lcEarlyRedirects.set(`worker:${details.url}`, {url:details.url, redirectUrl:details.redirectUrl});
+}
 function onLcRedirect(details) {
-    if (details.type !== 'main_frame'
-        || !/^https:\/\/lewdcorner\.com\/masked\/(?:out|continue)(?:\?|$)/.test(details.url)) return;
+    if (!/^https:\/\/lewdcorner\.com\/masked\/(?:out|continue)(?:\?|$)/.test(details.url)) return;
+    if (details.type !== 'main_frame') {
+        if (lcWorkerRequest(details)) onLcWorkerRedirect(details);
+        return;
+    }
     const entry = resolveWindows.get(details.tabId);
     if (entry) {
         if (entry.site === 'lc') finishLcHandoff(entry, details.redirectUrl, false);
@@ -1410,10 +1430,11 @@ function onLcRedirect(details) {
     }
 }
 function takeEarlyLcRedirect(entry) {
-    for (const [tabId, early] of lcEarlyRedirects) {
+    // Keys are tab ids, or `worker:<url>` for a redirect that has no tab.
+    for (const [key, early] of lcEarlyRedirects) {
         if (!sameUrl(early.url, entry.url)) continue;
-        lcEarlyRedirects.delete(tabId);
-        adoptLcTab(entry, tabId);
+        lcEarlyRedirects.delete(key);
+        if (Number.isInteger(key)) adoptLcTab(entry, key);
         // The share page may have asked for ownership before the entry existed.
         finishLcHandoff(entry, early.redirectUrl, true);
         return;
@@ -1427,7 +1448,8 @@ function syncLcRedirectListener(allowed = true) {
         lcRedirectEvent?.removeListener(onLcRedirect);
         lcRedirectEvent = event;
         event?.addListener(onLcRedirect, {
-            urls:['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*'], types:['main_frame'],
+            urls:['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*'],
+            types:['main_frame', 'xmlhttprequest', 'other'],
         });
     } catch (_) { lcRedirectEvent = undefined; }
 }

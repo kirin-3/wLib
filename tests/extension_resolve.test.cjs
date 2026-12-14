@@ -355,7 +355,7 @@ function lcResolveBrowser({permission = true, buzzAllowed = false, spawnedTabs =
 test('LC resolve accepts only masked links with permission and captures a redirect in its own tab', async () => {
     const {messages, created, removed, redirect, redirectFilter, ownedMessage, allowDownloads, run} = lcResolveBrowser({permission:false});
     assert.deepEqual([...redirectFilter.urls], ['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*']);
-    assert.deepEqual([...redirectFilter.types], ['main_frame']);
+    assert.deepEqual([...redirectFilter.types], ['main_frame', 'xmlhttprequest', 'other']);
     await run('https://lewdcorner.com/proxy.php?link=fake');
     await run(lcMasked + '#fragment');
     await run();
@@ -475,6 +475,68 @@ test('LC reloads an early Buzzheavier redirect in the adopted tab so its page ca
     assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
     assert.deepEqual(removed, []);
 });
+
+// LC's service worker answers the page load with fetch(): the redirect has no tab.
+const lcWorker = {tabId:-1,type:'xmlhttprequest',initiator:'https://lewdcorner.com'};
+
+test('LC takes a masked out redirect from its service worker by the exact masked URL', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, redirect, messages, removed, closedTabs} = lcResolveBrowser();
+    await run(lcMasked, 'pixeldrain');
+    for (const changes of [
+        {initiator:'https://evil.example'}, {initiator:'https://www.lewdcorner.com'}, {initiator:undefined},
+        {tabId:12}, {type:'script'}, {url:'https://lewdcorner.com/masked/out?t=other&r=fake'},
+        {url:'https://lewdcorner.com/masked/continue'}, {redirectUrl:'https://lewdcorner.com/login/'},
+    ]) redirect({...lcWorker,redirectUrl:mirror,...changes});
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+    redirect({...lcWorker,redirectUrl:mirror});
+    redirect({...lcWorker,redirectUrl:mirror});
+    assert.deepEqual(messages, [
+        {type:'resolve_progress',id:'lc',stage:'opened'},
+        {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'},
+    ]);
+    assert.deepEqual(closedTabs, []);
+    assert.deepEqual(removed, [7]);
+});
+
+test('LC takes a service worker redirect in Firefox, where originUrl names the LC page', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, redirect, messages} = lcResolveBrowser();
+    await run(lcMasked, 'pixeldrain');
+    redirect({tabId:-1,type:'xmlhttprequest',originUrl:'https://lewdcorner.com/threads/x.1/',redirectUrl:mirror});
+    assert.deepEqual(messages.at(-1), {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'});
+});
+
+test('LC hands a service worker Buzzheavier redirect to the share page without a reload', async () => {
+    const redirectUrl = 'https://bzzhr.to/fixture';
+    const {run, redirect, entry, messages, navigations} = lcResolveBrowser({buzzAllowed:true});
+    await run();
+    redirect({...lcWorker,type:'other',redirectUrl});
+    assert.equal(entry().lcHandoff, true);
+    assert.equal(entry().url, redirectUrl);
+    assert.deepEqual(navigations, []);
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+});
+
+for (const buzz of [false, true]) {
+    test(`LC takes an early service worker ${buzz ? 'Buzzheavier ' : ''}redirect when the resolve records its tab`, async () => {
+        const redirectUrl = buzz ? 'https://bzzhr.to/fixture' : 'https://pixeldrain.com/u/abc';
+        const {run, entry, messages, navigations, removed, earlyRedirects} = lcResolveBrowser({
+            buzzAllowed:buzz,
+            onWindowCreate:redirect=>redirect({...lcWorker,redirectUrl}),
+        });
+        await run(lcMasked, buzz ? 'buzzheavier' : 'pixeldrain');
+        assert.equal(earlyRedirects(), 0);
+        if (buzz) {
+            assert.equal(entry(9).url, redirectUrl);
+            assert.deepEqual(navigations.map(([tabId, change])=>[tabId, {...change}]), [[9, {url:redirectUrl}]]);
+            assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+        } else {
+            assert.deepEqual(messages.at(-1), {type:'resolve_result',id:'lc',ok:true,url:redirectUrl,host:'pixeldrain'});
+            assert.deepEqual(removed, [7]);
+        }
+    });
+}
 
 test('LC drops early redirects that no resolve takes', async () => {
     const {run, messages, earlyRedirects} = lcResolveBrowser({

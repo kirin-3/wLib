@@ -317,7 +317,12 @@ in the resolve tab, and reads the exit page's continue link when verification is
 unnecessary. A direct redirect from `/masked/out` is also taken when it arrives
 before the extension has recorded the resolve tab, or in another tab the browser
 created for the window (Zen, Firefox), as long as that tab was created while the
-resolve opened and loaded the requested masked URL. The window comes forward immediately for LC's hCaptcha. After ten
+resolve opened and loaded the requested masked URL. LC runs XenForo's service
+worker, which answers page loads with `fetch()`. Then the `/masked/out` redirect
+comes from the worker: `tabId` -1, type `xmlhttprequest` (or `other`), with an
+`https://lewdcorner.com` initiator (`originUrl` in Firefox). The extension takes
+that redirect only when its URL is exactly the requested masked URL (the `t=`
+token makes it unique), also when it arrives before the resolve is recorded. The window comes forward immediately for LC's hCaptcha. After ten
 seconds it also comes forward if the page shows a Cloudflare challenge or an LC
 sign-in form. The user then has five minutes to complete the check. After the
 user answers hCaptcha, the extension can press the page's Continue button.
