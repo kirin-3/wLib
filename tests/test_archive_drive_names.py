@@ -484,3 +484,32 @@ def test_extract_zip_does_not_log_when_no_names_changed(
     with caplog.at_level(logging.INFO, logger="wlib.archive"):
         extract_zip(str(archive), str(staging), limit_names=True)
     assert [r for r in caplog.records if r.levelno == logging.INFO] == []
+
+
+def test_extract_zip_and_tar_map_reserved_names_when_abspath_resolves_dos_device(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
+    real_abspath = os.path.abspath
+
+    def windows_device_abspath(path: os.PathLike[str] | str) -> str:
+        # Windows GetFullPathNameW turns paths ending in a DOS device name
+        # like CON.txt into \\.\CON.
+        text = os.fspath(path)
+        base = os.path.basename(text.replace("\\", "/")).split(".", 1)[0].upper()
+        if base == "CON":
+            return r"\\.\CON"
+        return real_abspath(text)
+
+    monkeypatch.setattr(os.path, "abspath", windows_device_abspath)
+
+    zip_path = _make_zip(tmp_path / "dev.zip", [("Game/CON.txt", b"zip-dev")])
+    zip_staging = tmp_path / "zip-staging"
+    assert extract_zip(str(zip_path), str(zip_staging), limit_names=True) == 1
+    assert (zip_staging / "Game" / "_CON.txt").read_bytes() == b"zip-dev"
+
+    tar_path = _make_tar_gz(
+        tmp_path / "dev.tar.gz", [(tarfile.TarInfo("Game/CON.txt"), b"tar-dev")]
+    )
+    tar_staging = tmp_path / "tar-staging"
+    assert extract_tar(str(tar_path), str(tar_staging), limit_names=True) == 1
+    assert (tar_staging / "Game" / "_CON.txt").read_bytes() == b"tar-dev"

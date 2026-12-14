@@ -243,13 +243,22 @@ def test_extract_api_both_modes_and_listing(tmp_path):
     assert (folder / "game" / "bg" / "room.png").read_bytes() == b"png"
 
 
-def test_extract_api_reports_files_that_failed_to_write(tmp_path):
+@pytest.mark.parametrize("limit_names", [False, True])
+def test_extract_api_reports_files_that_failed_to_write(
+    tmp_path, monkeypatch, limit_names
+):
+    from core import renpy_tools
+
+    monkeypatch.setattr(renpy_tools, "drive_limits_names", lambda _folder: limit_names)
     api = Api()
     folder, game_id = renpy_game(tmp_path)
-    # The second entry cannot be written: its parent path is already a file.
-    build_rpa(folder / "game" / "images.rpa", {"a": b"1", "a/b": b"2"})
+    # The second entry cannot be written: its parent path is already a file on disk.
+    # Pre-creating the blocker avoids NameMapper numbering an in-archive collision
+    # on Windows or exFAT drives.
+    build_rpa(folder / "game" / "images.rpa", {"ok": b"1", "a/b": b"2"})
     out = tmp_path / "rip"
-    out.mkdir()
+    (out / "images").mkdir(parents=True)
+    (out / "images" / "a").write_bytes(b"blocker")
 
     result = api.extract_renpy_archives(game_id, {"mode": "folder", "output": str(out)})
 
@@ -257,7 +266,7 @@ def test_extract_api_reports_files_that_failed_to_write(tmp_path):
     assert result["files"] == 1
     assert result["failed"] == 1
     assert "1 failed" in str(result["message"])
-    assert (out / "images" / "a").read_bytes() == b"1"
+    assert (out / "images" / "ok").read_bytes() == b"1"
 
 
 def test_extract_api_rejects_bad_output_and_non_renpy(tmp_path):

@@ -1267,7 +1267,11 @@ def extract_zip(
                 if name == "" or (name.endswith("/") and name.strip("/") == ""):
                     raise ArchiveSafetyError(f"Archive entry is unsafe: {name!r}")
                 check_archive_entry_safe(name, allow_reserved=limit_names)
-                _ = _target_inside_staging(staging_dir, name)
+                if not limit_names:
+                    # With limit_names, Windows abspath turns reserved names like
+                    # CON.txt into \\.\CON before NameMapper renames them; the
+                    # mapped path is checked below before any folder or file write.
+                    _ = _target_inside_staging(staging_dir, name)
                 names.append(name)
             check_archive_entries_no_collisions(names)
             junk = junk_paths(names)
@@ -1589,7 +1593,10 @@ def extract_tar(
                     ]:
                         continue
                     check_archive_entry_safe(name, allow_reserved=limit_names)
-                    _ = _target_inside_staging(staging_dir, name)
+                    if not limit_names:
+                        # Mapped entries are checked after NameMapper renames
+                        # Windows reserved device names (e.g. CON.txt -> _CON.txt).
+                        _ = _target_inside_staging(staging_dir, name)
                     path = posixpath.normpath(name.replace("\\", "/"))
                     is_dir = member.isdir()
                     if mapper is not None:
