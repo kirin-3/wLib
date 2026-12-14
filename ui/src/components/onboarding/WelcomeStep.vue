@@ -23,7 +23,7 @@ const handleSkip = async () => {
 
 const previewChips = [
   { id: "catalog", label: "Game catalog", icon: IconBook2 },
-  { id: "lc", label: "LewdCorner", icon: IconWorld },
+  { id: "lc", label: "Sources", icon: IconWorld },
   { id: "import", label: "Import", icon: IconFileImport },
   { id: "extension", label: "Extension", icon: IconPuzzle },
 ];
@@ -41,7 +41,7 @@ const previewChips = [
       </h2>
 
       <p class="welcome-lead">
-        Take a minute to choose how wLib handles the game catalog, LewdCorner,
+        Take a minute to choose how wLib handles the game catalog, game sources,
         imports from other apps, and the browser extension.
       </p>
 

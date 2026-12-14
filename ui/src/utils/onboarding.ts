@@ -101,7 +101,7 @@ function pairedList(input: OnboardingProgressInput): string[] {
 }
 
 /**
- * True when a step the user has passed is set. Welcome, catalog and LewdCorner
+ * True when a step the user has passed is set. Welcome, catalog and sources
  * are always set: On and Off are both a choice. Import needs an imported game
  * or a library that has games. The extension needs a paired browser.
  */
