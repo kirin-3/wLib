@@ -18,7 +18,7 @@ from core import app_update as au
 from core.api_mixins.settings import SettingsMixin
 from core.app_version import APP_VERSION
 from core.bridge_exposure import python_only
-from core.host_platform import host_tool_env, host_which, no_console_window
+from core.host_platform import host_open_env, host_which, no_console_window
 
 # The states the Updates page shows (design D12).
 ACTIVE_STATES = frozenset({"downloading", "verifying", "staging"})
@@ -484,7 +484,9 @@ class AppUpdateMixin(SettingsMixin):
         mime = au.PACKAGE_MIME_TYPES.get(kind, "")
         if not gio or not mime:
             return ""
-        env = host_tool_env()
+        # host_open_env also drops the bundle's Qt plugin and QML paths: a
+        # system Qt installer (Discover) that reads them aborts on start.
+        env = host_open_env()
         env["LC_ALL"] = "C"
         code, output = self._app_update_run_tool([gio, "mime", mime], env)
         if code != 0:

@@ -644,6 +644,44 @@ def test_rpm_on_opensuse_skips_installer_app(
     )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="deb/rpm updates are Linux-only")
+def test_installer_launch_drops_bundle_qt_paths(
+    server, make_api, desktop_dirs, monkeypatch, tmp_path
+):
+    # A system Qt installer (Discover) that gets the bundle's Qt plugin path
+    # loads the bundled platform plugin and aborts on start.
+    bundle = tmp_path / "bundle"
+    bundle_plugins = str(bundle / "qt" / "plugins")
+    user_plugins = str(tmp_path / "user-plugins")
+    monkeypatch.setenv("APPDIR", str(bundle))
+    monkeypatch.setenv(
+        "QT_PLUGIN_PATH", os.pathsep.join([bundle_plugins, user_plugins])
+    )
+    monkeypatch.setenv("QML2_IMPORT_PATH", str(bundle / "qml"))
+    monkeypatch.setenv("QT_QPA_PLATFORM", "xcb")
+    monkeypatch.setenv("WLIB_OWNED_ENV", "QT_QPA_PLATFORM")
+    api, _ = make_api("deb")
+    envs: list[dict[str, str]] = []
+
+    def run(command, env):
+        envs.append(dict(env))
+        if command[1] == "mime":
+            return 0, GIO_GNOME
+        return 0, ""
+
+    api._app_update_run_tool = run  # type: ignore[method-assign]
+    assert api.start_app_update()["success"] is True
+    status = wait_state(api, {"waiting_installer", "manual_install", "failed"})
+    assert status["state"] == "waiting_installer", status
+    assert len(envs) == 2
+    for env in envs:
+        assert env["QT_PLUGIN_PATH"] == user_plugins
+        assert "QML2_IMPORT_PATH" not in env
+        assert "QT_QPA_PLATFORM" not in env
+        assert "APPDIR" not in env
+        assert env["LC_ALL"] == "C"
+
+
 def test_failed_launch_gives_manual_card(server, make_api, desktop_dirs):
     api, _ = make_api("deb")
     calls: list[tuple[list[str], object]] = []
