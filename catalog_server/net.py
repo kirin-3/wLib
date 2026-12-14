@@ -16,6 +16,7 @@ from urllib.request import Request as UrllibRequest
 
 from .config import (
     BACKGROUND_WINDOW,
+    DAILY_WINDOW,
     PAUSE_SECONDS,
     SITE_LIMITS,
     USER_AGENT,
@@ -41,6 +42,8 @@ class Response:
     status: int
     body: bytes
     headers: Mapping[str, str] = field(default_factory=dict[str, str])
+    # Final URL after redirects, when the transport reports one.
+    url: str = ""
 
     def text(self) -> str:
         return self.body.decode("utf-8", errors="replace")
@@ -110,10 +113,15 @@ def urllib_transport(request: Request) -> Response:
             )
             opened = cast(HTTPResponse, opener.open(raw, timeout=60))
         with opened as response:
-            return Response(response.status, response.read(), dict(response.headers))
+            return Response(
+                response.status,
+                response.read(),
+                dict(response.headers),
+                response.url,
+            )
     except HTTPError as exc:
         with exc:
-            return Response(exc.code, exc.read(), dict(exc.headers))
+            return Response(exc.code, exc.read(), dict(exc.headers), exc.url)
     except (TimeoutError, URLError, HTTPException) as exc:
         # HTTPException covers IncompleteRead (a truncated body) and a dropped
         # connection, so they are retried like a timeout.
@@ -142,7 +150,8 @@ class Pacer:
 
     Each request goes through a lane: `fresh` (changes since the last check)
     or `background` (sweeps and backfills). Both lanes count against the
-    site's total budget; the background lane also has its own hourly cap.
+    site's total budget and optional 24-hour `daily_budget`; the background
+    lane also has its own hourly cap.
     After a 429, a rate-limit body or an LC challenge the site stays paused
     for `PAUSE_SECONDS`; a site with `rate_limit_retries` first retries a
     plain 429 that many times. The pause is kept in state.sqlite, so a new Pacer
@@ -202,11 +211,11 @@ class Pacer:
             for site, (_until, reason) in self._state.pauses(self._clock()).items()
         }
 
-    def pause(self, site: str, reason: str) -> None:
-        """Stop requests to `site` for `PAUSE_SECONDS`; kept across restarts."""
-        until = self._clock() + PAUSE_SECONDS
+    def pause(self, site: str, reason: str, *, duration: float = PAUSE_SECONDS) -> None:
+        """Stop requests to `site` for `duration` seconds; kept across restarts."""
+        until = self._clock() + duration
         self._state.set_pause(site, until, reason)
-        log.warning("%s paused for %d hours: %s", site, PAUSE_SECONDS // 3600, reason)
+        log.warning("%s paused for %d hours: %s", site, round(duration / 3600), reason)
 
     def pause_end(self, site: str) -> float | None:
         """When `site` and the keys it follows are all out of their pause, or None."""
@@ -226,6 +235,9 @@ class Pacer:
         if limits.budget is not None:
             used = len(self._state.request_times(site, now - limits.window))
             left.append(max(0, limits.budget - used))
+        if limits.daily_budget is not None:
+            used = len(self._state.request_times(site, now - DAILY_WINDOW))
+            left.append(max(0, limits.daily_budget - used))
         if self._lane_capped(site, lane or LANE_FRESH):
             assert limits.background_budget is not None
             used = len(
@@ -267,6 +279,12 @@ class Pacer:
                 self._state.request_times(site, now - limits.window),
                 limits.budget,
                 limits.window,
+            )
+        if limits.daily_budget is not None:
+            room(
+                self._state.request_times(site, now - DAILY_WINDOW),
+                limits.daily_budget,
+                DAILY_WINDOW,
             )
         if self._lane_capped(site, lane or self.lane):
             cap = limits.background_budget

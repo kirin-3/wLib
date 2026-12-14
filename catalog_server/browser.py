@@ -27,6 +27,7 @@ class BrowserPage(Protocol):
     status: int
     body: bytes
     headers: Mapping[str, str]
+    url: str
 
 
 class BrowserSession(Protocol):
@@ -139,7 +140,12 @@ class BrowserTransport:
             raise ConnectionError(
                 f"{loggable_url(request.url)}: the browser got no response"
             )
-        return Response(page.status, bytes(page.body), dict(page.headers))
+        return Response(
+            page.status,
+            bytes(page.body),
+            dict(page.headers),
+            page.url or request.url,
+        )
 
 
 class GuestView:

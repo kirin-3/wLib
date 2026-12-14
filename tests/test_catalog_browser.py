@@ -24,6 +24,7 @@ class FakePage:
     status: int
     body: bytes
     headers: dict[str, str] = field(default_factory=dict)
+    url: str = ""
 
 
 class FakeSession:
@@ -403,3 +404,14 @@ def test_without_cookies_the_guest_view_does_not_restart_the_browser():
     transport(Request("GET", "https://www.dlsite.com/a"))
     transport.guest()(Request("GET", "https://lewdcorner.com/forums/119/"))
     assert len(browser.sessions) == 1
+
+
+def test_the_browser_keeps_the_final_redirect_url():
+    browser = FakeBrowser(
+        lambda url: FakePage(
+            200, b"<html></html>", url="https://f95zone.to/quick-check/?t=123"
+        )
+    )
+    transport = BrowserTransport(session_factory=browser)
+    response = transport(Request("GET", "https://f95zone.to/threads/123/"))
+    assert response.url == "https://f95zone.to/quick-check/?t=123"

@@ -26,6 +26,8 @@ class SiteLimits:
     # Sweep and backfill requests per hour. They also count against `budget`,
     # and the daemon spreads them over the hour. None: no lane of its own.
     background_budget: int | None = None
+    # Rolling 24-hour cap across both lanes (`fresh` and `background`).
+    daily_budget: int | None = None
     # Plain HTTP 429s retried before the site pauses for `PAUSE_SECONDS`. The
     # n-th retry waits n times `rate_limit_wait` seconds. For sites that send
     # a single 429 now and then and answer the next request.
@@ -35,13 +37,22 @@ class SiteLimits:
 
 # The background lane's hard cap counts the requests of the last hour.
 BACKGROUND_WINDOW = 3600.0
+# Rolling 24-hour window for `daily_budget` (also caps every UTC calendar day).
+DAILY_WINDOW = 86400.0
 
 # One entry per pacer key. F95's anonymous limit is about 100 per hour.
 SITE_LIMITS: dict[str, SiteLimits] = {
     "f95": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),
-    # Thread pages, outside the feed's limit. About 80 threads change per day.
+    # Thread pages, outside the feed's limit. About 100 threads change per day,
+    # and F95 redirects to /quick-check/ after 300 thread pages in a UTC day.
+    # Cap both lanes together at 280 per 24 hours; 7/h backfill (~168/day max)
+    # leaves room for changed threads.
     "f95_threads": SiteLimits(
-        min_delay=5.0, budget=70, window=3600.0, background_budget=10
+        min_delay=5.0,
+        budget=70,
+        window=3600.0,
+        background_budget=7,
+        daily_budget=280,
     ),
     # LewdCorner's login-gated feed, and its guest thread pages on their own budget.
     "lc": SiteLimits(min_delay=3.0, budget=70, window=3600.0, background_budget=10),

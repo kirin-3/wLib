@@ -14,10 +14,11 @@ import logging
 import re
 from html.parser import HTMLParser
 from typing import override
+from urllib.parse import urlsplit
 
 from core.f95_rating import extract_f95_review_count
 
-from ..net import RateLimited
+from ..net import RateLimited, Response
 from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext
 from .post_ids import SECTION_LABELS, external_ids, parse_languages
@@ -26,6 +27,9 @@ log = logging.getLogger(__name__)
 
 # Run reports look for this text to flag a lost F95 login.
 NO_LOGIN = "F95 sees no login; check the cookie with check-f95-login"
+# F95's /quick-check/ thread gate lasts 24 hours once triggered.
+QUICK_CHECK_PAUSE_SECONDS = 24 * 60 * 60
+QUICK_CHECK_REASON = "F95 redirected thread reads to /quick-check/"
 
 THREAD_URL = "https://f95zone.to/threads/{thread_id}/"
 # Statuses kept for a thread page that does not exist (any more) or is closed to us.
@@ -108,6 +112,11 @@ class _PostText(HTMLParser):
             text = data.replace("​", "").replace("\xa0", " ")
             # Source line breaks are not post line breaks; <br> makes those.
             self.parts.append(re.sub(r"\s+", " ", text))
+
+
+def is_quick_check(response: Response) -> bool:
+    """True when F95 redirected the thread request to its /quick-check/ gate."""
+    return urlsplit(response.url).path.startswith("/quick-check")
 
 
 def first_post_html(page: str) -> str:
@@ -212,12 +221,17 @@ class F95ThreadsSource:
             )
         return self._since(ctx)
 
-    def _read(self, ctx: SourceContext, thread_id: int, thread_ts: int) -> None:
+    def _fetch_and_store(
+        self, ctx: SourceContext, thread_id: int, thread_ts: int
+    ) -> bool:
+        """Read and store one thread page. False when F95 redirected to /quick-check/."""
         response = ctx.pacer.request(
             self.name,
             THREAD_URL.format(thread_id=thread_id),
             ok_statuses=MISSING_STATUSES,
         )
+        if is_quick_check(response):
+            return False
         login = _LOGGED_IN_RE.search(response.text())
         if login is None:
             # Not an F95 page at all, e.g. a Cloudflare challenge: stop, store nothing.
@@ -244,8 +258,39 @@ class F95ThreadsSource:
         ctx.rows += ctx.catalog.upsert_f95_details(
             thread_id, thread_ts, ctx.now(), details
         )
+        return True
+
+    def _read(
+        self,
+        ctx: SourceContext,
+        thread_id: int,
+        thread_ts: int,
+        *,
+        probe: tuple[int, int] | None = None,
+    ) -> bool:
+        """Read one thread; on /quick-check/ test one more page, then pause 24 hours.
+
+        Returns True when a distinct `probe` thread was read and stored instead
+        of `thread_id`.
+        """
+        if self._fetch_and_store(ctx, thread_id, thread_ts):
+            return False
+        probe_id, probe_ts = probe if probe is not None else (thread_id, thread_ts)
+        log.warning(
+            "f95_threads: thread %s redirected to /quick-check/; checking thread %s",
+            thread_id,
+            probe_id,
+        )
+        if not self._fetch_and_store(ctx, probe_id, probe_ts):
+            ctx.pacer.pause(
+                self.name, QUICK_CHECK_REASON, duration=QUICK_CHECK_PAUSE_SECONDS
+            )
+            raise RateLimited(self.name, QUICK_CHECK_REASON)
+        return probe is not None and probe_id != thread_id
 
     def _check_pause(self, ctx: SourceContext) -> None:
+        if (paused := ctx.pacer.paused.get(self.name)) is not None:
+            raise RateLimited(self.name, paused)
         if (paused := ctx.pacer.paused.get("f95")) is not None:
             # F95 rate-limited the feed; leave it alone until the pause ends.
             raise RateLimited(self.name, f"f95 is paused: {paused}")
@@ -254,9 +299,23 @@ class F95ThreadsSource:
         """Read every thread whose page changed since it was read."""
         self._check_pause(ctx)
         since = self._queue_since(ctx)
-        while queue := ctx.catalog.f95_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED):
-            for thread_id, thread_ts in queue:
-                self._read(ctx, thread_id, thread_ts)
+        skipped: set[int] = set()
+        while queue := [
+            item
+            for item in ctx.catalog.f95_details_queue(since, QUEUE_CHUNK, QUEUE_CHANGED)
+            if item[0] not in skipped
+        ]:
+            index = 0
+            while index < len(queue):
+                thread_id, thread_ts = queue[index]
+                next_item = queue[index + 1] if index + 1 < len(queue) else None
+                if self._read(ctx, thread_id, thread_ts, probe=next_item):
+                    # One-off /quick-check/ on `thread_id` while `next_item`
+                    # succeeded: skip `thread_id` for the rest of this check.
+                    skipped.add(thread_id)
+                    index += 2
+                else:
+                    index += 1
                 ctx.checkpoint()
 
     def backfill_due(self, ctx: SourceContext) -> bool:
@@ -267,11 +326,12 @@ class F95ThreadsSource:
     def backfill_step(self, ctx: SourceContext) -> bool:
         """Read the first backfill thread; True when the backfill is empty."""
         self._check_pause(ctx)
-        queue = ctx.catalog.f95_details_queue(self._queue_since(ctx), 1, QUEUE_BACKFILL)
+        queue = ctx.catalog.f95_details_queue(self._queue_since(ctx), 2, QUEUE_BACKFILL)
         if not queue:
             return True
         thread_id, thread_ts = queue[0]
-        self._read(ctx, thread_id, thread_ts)
+        probe = queue[1] if len(queue) > 1 else None
+        _ = self._read(ctx, thread_id, thread_ts, probe=probe)
         return False
 
     def sweep_due(self, ctx: SourceContext) -> bool:

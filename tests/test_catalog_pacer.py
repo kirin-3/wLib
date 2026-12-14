@@ -475,6 +475,18 @@ def test_a_429_on_one_key_does_not_pause_an_unrelated_key(tmp_path):
     assert pacer.pause_end("dlsite") is None
 
 
+def test_pause_accepts_a_custom_duration(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, _ok_transport(), clock=clock, sleep=clock.sleep)
+    pacer.pause("f95_threads", "quick-check", duration=24 * 3600)
+    assert pacer.pause_end("f95_threads") == pytest.approx(clock() + 24 * 3600, abs=1)
+    clock.now += 23 * 3600
+    assert "f95_threads" in pacer.paused
+    clock.now += 3600
+    assert "f95_threads" not in pacer.paused
+
+
 def test_background_spacing_spreads_the_lane_over_the_hour():
     assert background_spacing(1, SITE_LIMITS["f95"]) == 6 * 60
     assert background_spacing(4, SITE_LIMITS["dlsite"]) == 2 * 60
@@ -483,23 +495,66 @@ def test_background_spacing_spreads_the_lane_over_the_hour():
 
 def test_every_site_has_its_hourly_budgets():
     budgets = {
-        site: (limits.budget, limits.window, limits.background_budget)
+        site: (
+            limits.budget,
+            limits.window,
+            limits.background_budget,
+            limits.daily_budget,
+        )
         for site, limits in SITE_LIMITS.items()
     }
     assert budgets == {
-        "f95": (70, 3600.0, 10),
-        "f95_threads": (70, 3600.0, 10),
-        "lc": (70, 3600.0, 10),
-        "lc_threads": (60, 3600.0, 10),
-        "lc_plus": (40, 3600.0, 5),
-        "dlsite": (200, 3600.0, 120),
-        "dlsite_details": (120, 3600.0, 60),
-        "ryuugames": (60, 3600.0, 20),
-        "vndb": (150, 300.0, None),
-        "steam": (300, 3600.0, 200),
-        "itch": (600, 3600.0, 400),
-        "animesharing": (400, 3600.0, 250),
+        "f95": (70, 3600.0, 10, None),
+        "f95_threads": (70, 3600.0, 7, 280),
+        "lc": (70, 3600.0, 10, None),
+        "lc_threads": (60, 3600.0, 10, None),
+        "lc_plus": (40, 3600.0, 5, None),
+        "dlsite": (200, 3600.0, 120, None),
+        "dlsite_details": (120, 3600.0, 60, None),
+        "ryuugames": (60, 3600.0, 20, None),
+        "vndb": (150, 300.0, None, None),
+        "steam": (300, 3600.0, 200, None),
+        "itch": (600, 3600.0, 400, None),
+        "animesharing": (400, 3600.0, 250, None),
     }
+
+
+def test_daily_budget_caps_both_lanes_over_24_hours(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    limits = {
+        "f95_threads": SiteLimits(
+            min_delay=5.0,
+            budget=70,
+            window=3600.0,
+            background_budget=7,
+            daily_budget=10,
+        )
+    }
+    pacer = Pacer(state, _ok_transport(), clock=clock, sleep=clock.sleep, limits=limits)
+    # 6 background + 4 fresh across two hours = 10 total, well under the hourly cap of 70.
+    for _ in range(6):
+        pacer.request("f95_threads", "https://f95zone.to/threads/1/", lane="background")
+    first = state.request_times("f95_threads", 0)[0]
+    clock.now += 2 * 3600
+    for _ in range(4):
+        pacer.request("f95_threads", "https://f95zone.to/threads/2/", lane="fresh")
+
+    assert pacer.remaining("f95_threads", "fresh") == 0
+    assert pacer.remaining("f95_threads", "background") == 0
+    assert pacer.free_at("f95_threads", "fresh") == first + 86400.0
+    assert pacer.free_at("f95_threads", "background") == first + 86400.0
+    with pytest.raises(BudgetExhausted):
+        pacer.request("f95_threads", "https://f95zone.to/threads/3/", lane="fresh")
+    with pytest.raises(BudgetExhausted):
+        pacer.request("f95_threads", "https://f95zone.to/threads/4/", lane="background")
+
+    # Once the oldest request leaves the 24-hour window, one slot opens.
+    clock.now = first + 86400.0 + 1.0
+    assert pacer.remaining("f95_threads", "fresh") == 1
+    assert pacer.free_at("f95_threads", "fresh") is None
+    pacer.request("f95_threads", "https://f95zone.to/threads/5/", lane="fresh")
+    assert pacer.remaining("f95_threads", "fresh") == 0
 
 
 def test_free_at_for_several_requests(tmp_path):

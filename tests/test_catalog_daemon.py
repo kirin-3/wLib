@@ -440,3 +440,29 @@ def test_a_waiting_tool_runs_in_the_checkpoint_gap(tmp_path):
     thread.join()
     step_lock.close()
     assert order == [("gap", None), ("tool", True), ("step goes on", None)]
+
+
+def test_a_background_pause_delays_both_lanes_until_it_ends(tmp_path):
+    from catalog_server.net import RateLimited
+
+    class PausingSource(StepSource):
+        def __init__(self) -> None:
+            super().__init__("f95_threads", fresh_pages=1, per_page=1, sweep=True)
+            self.fresh_calls = 0
+
+        def incremental(self, ctx):
+            self.fresh_calls += 1
+            super().incremental(ctx)
+
+        def sweep_step(self, ctx):
+            ctx.pacer.pause(self.name, "quick-check", duration=24 * HOUR)
+            raise RateLimited(self.name, "quick-check")
+
+    source = PausingSource()
+    daemon, clock, _state = _daemon(tmp_path, [source])
+    # Run 3 hours: initial fresh runs at START, then background trips a 24h pause;
+    # fresh must NOT run again at START + 1h or START + 2h.
+    assert daemon.run(until=START + 3 * HOUR) == 0
+    assert source.fresh_calls == 1
+    assert daemon._fresh_due["f95_threads"] >= START + 24 * HOUR
+    assert daemon._background_due["f95_threads"] >= START + 24 * HOUR

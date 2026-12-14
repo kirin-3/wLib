@@ -1267,9 +1267,9 @@ class StateStore:
                 "INSERT INTO request_log (site, at, status, lane) VALUES (?, ?, ?, ?)",
                 (site, at, status, lane),
             )
-            # Keep a day of history; budgets look back at most an hour.
+            # Keep slightly over a day of history for rolling 24-hour budgets.
             _ = self.conn.execute(
-                "DELETE FROM request_log WHERE at < ?", (at - 86400.0,)
+                "DELETE FROM request_log WHERE at < ?", (at - 90000.0,)
             )
 
     def request_times(

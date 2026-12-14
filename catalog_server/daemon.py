@@ -342,11 +342,14 @@ class Daemon:
             self._delay(name, lane, max(free, self._clock()) + 1.0)
             if lane == LANE_FRESH:
                 status = "budget"
-                detail = "the fresh check was cut off by the hourly budget"
+                detail = "the fresh check was cut off by the budget"
         except RateLimited as exc:
             status, detail = "rate_limited", exc.reason
             end = self._pacer.pause_end(name)
-            self._delay(name, lane, end or self._clock() + RATE_LIMIT_RETRY_SECONDS)
+            until = end or self._clock() + RATE_LIMIT_RETRY_SECONDS
+            # A pause blocks the whole site, not only the lane that hit it.
+            self._fresh_due[name] = max(self._fresh_due[name], until)
+            self._background_due[name] = max(self._background_due[name], until)
         except Exception as exc:  # one failing source must not stop the others
             log.exception("%s: %s step failed", name, lane)
             status, detail = "error", f"{type(exc).__name__}: {exc}"

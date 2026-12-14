@@ -326,9 +326,9 @@ def test_the_backfill_stops_at_its_background_budget(tmp_path):
     ctx.upsert("f95_threads", "thread_id", [_thread(n, n) for n in range(1, 101)])
     result = run_source(F95ThreadsSource(), ctx)
     assert result.status == "budget"
-    assert result.requests == 10
-    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 10
-    assert ctx.pacer.remaining("f95_threads") == 60
+    assert result.requests == 7
+    assert len(ctx.state.request_times("f95_threads", 0, "background")) == 7
+    assert ctx.pacer.remaining("f95_threads") == 63
 
 
 def test_the_fresh_check_reads_changed_threads_and_a_background_step_one_old_one(
@@ -477,6 +477,103 @@ def test_the_step_waits_while_f95_is_rate_limited(tmp_path):
     result = run_source(F95ThreadsSource(), ctx)
     assert result.status == "rate_limited"
     assert transport.requests == []
+
+
+def _quick_check(thread_id: int) -> Response:
+    # F95's /quick-check/ returns HTTP 200 with a logged-in XenForo shell and no post.
+    return Response(
+        200,
+        b'<html id="XF" data-logged-in="true"><body>Quick check</body></html>',
+        url=f"https://f95zone.to/quick-check/?t={thread_id}",
+    )
+
+
+def test_quick_check_tries_one_more_page_then_pauses_24_hours(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/1/", _quick_check(1))
+    transport.route("/threads/2/", _quick_check(2))
+    transport.route("/threads/3/", _page())
+    ctx, clock = make_context(tmp_path, transport)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(1, 10, views=30), _thread(2, 20, views=20), _thread(3, 30, views=10)],
+    )
+    # Existing details on thread 1 must stay untouched (not marked kept_after_failure).
+    ctx.catalog.upsert_f95_details(
+        1, 5, "earlier", {"status": "ok", "overview": "Keep"}
+    )
+    ctx.state.put("f95_threads", "since_ts", 0)
+    result = run_source(F95ThreadsSource(), ctx)
+    assert result.status == "rate_limited"
+    assert "/quick-check/" in str(result.detail)
+    assert [req.url for req in transport.requests] == [
+        "https://f95zone.to/threads/3/",
+        "https://f95zone.to/threads/2/",
+        "https://f95zone.to/threads/1/",
+    ]
+    assert "f95_threads" in ctx.pacer.paused
+    assert "f95" not in ctx.pacer.paused
+    assert ctx.pacer.pause_end("f95_threads") == pytest.approx(
+        clock() + 24 * 3600, abs=10
+    )
+    # Neither thread 2 nor thread 1 was overwritten with unreadable / kept_after_failure.
+    row1 = ctx.catalog.conn.execute(
+        "SELECT status, overview, kept_after_failure FROM f95_thread_details WHERE thread_id = 1"
+    ).fetchone()
+    assert row1 == ("ok", "Keep", 0)
+    assert ctx.catalog.conn.execute(
+        "SELECT COUNT(*) FROM f95_thread_details WHERE thread_id = 2"
+    ).fetchone() == (0,)
+    # While paused, a follow-up run sends no requests.
+    before = len(transport.requests)
+    again = run_source(F95ThreadsSource(), ctx)
+    assert again.status == "rate_limited"
+    assert len(transport.requests) == before
+
+
+def test_quick_check_in_backfill_tries_one_more_page_then_pauses_24_hours(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/1/", _quick_check(1))
+    transport.route("/threads/2/", _quick_check(2))
+    ctx, clock = make_context(tmp_path, transport)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(1, 10, views=100), _thread(2, 20, views=50)],
+    )
+    result = run_source(F95ThreadsSource(), ctx)
+    assert result.status == "rate_limited"
+    assert [req.url for req in transport.requests] == [
+        "https://f95zone.to/threads/1/",
+        "https://f95zone.to/threads/2/",
+    ]
+    assert _details(ctx) == {}
+    assert ctx.pacer.pause_end("f95_threads") == pytest.approx(
+        clock() + 24 * 3600, abs=10
+    )
+
+
+def test_one_off_quick_check_does_not_pause_when_next_thread_succeeds(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/2/", _quick_check(2))
+    transport.route("/threads/1/", _page())
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert(
+        "f95_threads",
+        "thread_id",
+        [_thread(2, 200), _thread(1, 100)],
+    )
+    ctx.state.put("f95_threads", "since_ts", 0)
+    source = F95ThreadsSource()
+    source.incremental(ctx)
+    assert "f95_threads" not in ctx.pacer.paused
+    assert [req.url for req in transport.requests] == [
+        "https://f95zone.to/threads/2/",
+        "https://f95zone.to/threads/1/",
+    ]
+    # Thread 1 was stored; thread 2 was left unread instead of unreadable.
+    assert set(_details(ctx)) == {1}
 
 
 def test_until_swept_all_means_the_sources_with_a_sweep():
