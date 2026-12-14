@@ -7,7 +7,13 @@ import { useWindowCssWidth } from "../utils/windowWidth";
 import { toCssPx } from "../utils/interfaceScalePreference";
 import { IconChevronDown, IconChevronLeft, IconChevronRight } from "@tabler/icons-vue";
 import type { GameRecord } from "../services/api";
-import { addTagCsv, launchModeApplicable, removeTagCsv } from "../utils/bulkActions";
+import {
+  addTagCsv,
+  findLinksDisabledReason,
+  launchModeApplicable,
+  removeTagCsv,
+  type FindLinksCatalogState,
+} from "../utils/bulkActions";
 import { ENGINE_OPTIONS, isEngine } from "../utils/engines";
 import { gameTags, isWishlisted } from "../utils/libraryGames";
 import { formatSelectionSummary } from "../utils/librarySelectionSummary";
@@ -35,6 +41,7 @@ const props = defineProps<{
   eligibleF95Refreshes: number;
   eligibleUpdates: number;
   eligibleDownloads: number;
+  catalogState?: FindLinksCatalogState | undefined;
 }>();
 
 const emit = defineEmits<{
@@ -243,6 +250,9 @@ const infoReason = computed(() => {
   if (props.checking) return "An update check is running";
   return "";
 });
+const findLinksReason = computed(() =>
+  findLinksDisabledReason(props.games, props.catalogState ?? "ready"),
+);
 // "Refresh F95 info" is hidden while F95 is turned off in Settings.
 const sitesOff = useSitesOff();
 </script>
@@ -375,6 +385,7 @@ const sitesOff = useSitesOff();
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('add-tag')"><span>Add tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable(!removableTags.length && 'No selected game has tags')" @select="enterSubView('remove-tag')"><span>Remove tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('engine')"><span>Set engine…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(findLinksReason)" @select="run('find-links')">Find links</BulkMenuItem>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('series')"><span>Set series…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
           </template>
         </template>

@@ -33,6 +33,7 @@
     "core/display_server.py",
     "core/exit_watchdog.py",
     "core/extension_server.py",
+    "core/game_match.py",
     "core/launcher.py",
     "core/page_server.py",
     "core/render_mode.py",

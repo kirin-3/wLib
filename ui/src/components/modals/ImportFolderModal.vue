@@ -3,6 +3,17 @@
 import { computed, ref, useTemplateRef, watch } from "vue";
 import { IconLoader2, IconX } from "@tabler/icons-vue";
 import { api, type ScannedGame } from "../../services/api";
+import {
+  buildImportRowMatchState,
+  chunkArray,
+  folderNameFromExePath,
+  formatCandidateLabel,
+  removeImportRowMatch,
+  selectImportRowCandidate,
+  sharedMatchRows,
+  toImportGameInputs,
+  type ImportRowMatchState,
+} from "../../utils/gameMatch";
 import { notify, notifyError } from "../../utils/toast";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import PathStatus from "../PathStatus.vue";
@@ -11,6 +22,9 @@ const isOpen = defineModel<boolean>({ required: true });
 
 const folder = ref("");
 const games = ref<ScannedGame[]>([]);
+const matchStates = ref<Record<string, ImportRowMatchState>>({});
+// Selected rows that match the same game as an earlier selected row: added without links.
+const sharedRows = computed(() => sharedMatchRows(selectedGames.value, matchStates.value));
 const selected = ref(new Set<string>());
 const scanned = ref(false);
 const scanning = ref(false);
@@ -26,6 +40,7 @@ const resetScan = () => {
   scanToken++;
   scanning.value = false;
   games.value = [];
+  matchStates.value = {};
   selected.value = new Set();
   scanned.value = false;
 };
@@ -73,6 +88,26 @@ const scan = async () => {
     games.value = result.games || [];
     selected.value = new Set(newGames.value.map((game) => game.exe_path));
     scanned.value = true;
+    const toMatch = newGames.value;
+    if (toMatch.length) {
+      const nextStates: Record<string, ImportRowMatchState> = {};
+      for (const batch of chunkArray(toMatch)) {
+        const matchResp = await api.matchGameNames(
+          batch.map((game) => ({
+            name: game.title,
+            folder: folderNameFromExePath(game.exe_path),
+          })),
+        );
+        if (!current()) return;
+        if (!matchResp?.success || !matchResp.results) break;
+        batch.forEach((game, index) => {
+          nextStates[game.exe_path] = buildImportRowMatchState(matchResp.results?.[index]);
+        });
+      }
+      if (current()) {
+        matchStates.value = nextStates;
+      }
+    }
   } catch (e) {
     if (!current()) return;
     notifyError(`Could not scan folder: ${String(e)}`);
@@ -106,11 +141,30 @@ const toggleAll = () => {
       : new Set(newGames.value.map((game) => game.exe_path));
 };
 
+const removeMatch = (exePath: string) => {
+  const current = matchStates.value[exePath];
+  if (!current) return;
+  matchStates.value = {
+    ...matchStates.value,
+    [exePath]: removeImportRowMatch(current),
+  };
+};
+
+const pickCandidate = (exePath: string, key: string) => {
+  const current = matchStates.value[exePath];
+  if (!current) return;
+  matchStates.value = {
+    ...matchStates.value,
+    [exePath]: selectImportRowCandidate(current, key),
+  };
+};
+
 const importSelected = async () => {
   if (!selectedGames.value.length || importing.value) return;
   importing.value = true;
   try {
-    const { added, errors } = await api.importGames(selectedGames.value);
+    const payload = toImportGameInputs(selectedGames.value, matchStates.value);
+    const { added, errors } = await api.importGames(payload);
     if (errors.length) notifyError(`Some games could not be added:\n\n${errors.join("\n")}`);
     if (added) notify(`Added ${added} game${added === 1 ? "" : "s"} to your library.`, "success");
   } catch (e) {
@@ -194,31 +248,90 @@ const importSelected = async () => {
             </button>
           </div>
           <ul class="scan-list rounded-lg overflow-hidden">
-            <li v-for="game in games" :key="game.exe_path">
-              <label
-                class="scan-row flex items-center gap-3 px-3 py-2"
-                :class="{ 'opacity-50': game.in_library }"
-              >
-                <input
-                  type="checkbox"
-                  :checked="selected.has(game.exe_path)"
-                  :disabled="game.in_library"
-                  @change="toggle(game)"
-                />
-                <span class="min-w-0 flex-1">
-                  <span class="block text-sm font-medium truncate" style="color: var(--text-primary)">
-                    {{ game.title }}
-                    <span v-if="game.version" class="font-mono text-xs" style="color: var(--text-muted)">
-                      v{{ game.version }}
+            <li v-for="game in games" :key="game.exe_path" class="scan-item" :class="{ 'opacity-50': game.in_library }">
+              <div class="scan-row px-3 py-2">
+                <label class="flex items-center gap-3 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    :checked="selected.has(game.exe_path)"
+                    :disabled="game.in_library"
+                    @change="toggle(game)"
+                  />
+                  <span class="min-w-0 flex-1">
+                    <span class="block text-sm font-medium truncate" style="color: var(--text-primary)">
+                      {{ game.title }}
+                      <span v-if="game.version" class="font-mono text-xs" style="color: var(--text-muted)">
+                        v{{ game.version }}
+                      </span>
+                    </span>
+                    <span class="block text-xs font-mono truncate" style="color: var(--text-muted)" :title="game.exe_path">
+                      {{ game.exe_path }}
                     </span>
                   </span>
-                  <span class="block text-xs font-mono truncate" style="color: var(--text-muted)" :title="game.exe_path">
-                    {{ game.exe_path }}
+                  <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">In library</span>
+                  <span v-else-if="game.engine" class="engine-tag text-xs shrink-0">{{ game.engine }}</span>
+                </label>
+
+                <div
+                  v-if="!game.in_library && matchStates[game.exe_path]?.kind === 'linked' && matchStates[game.exe_path]?.chosen"
+                  class="match-bar mt-1.5 pl-7 flex items-center justify-between gap-2 text-xs"
+                  data-match-kind="linked"
+                >
+                  <span class="match-linked truncate">
+                    Linked: {{ formatCandidateLabel(matchStates[game.exe_path]!.chosen!) }}
                   </span>
-                </span>
-                <span v-if="game.in_library" class="text-xs shrink-0" style="color: var(--text-muted)">In library</span>
-                <span v-else-if="game.engine" class="engine-tag text-xs shrink-0">{{ game.engine }}</span>
-              </label>
+                  <button
+                    type="button"
+                    class="match-remove-btn shrink-0"
+                    :aria-label="`Remove match for ${game.title}`"
+                    @click="removeMatch(game.exe_path)"
+                  >
+                    Remove
+                  </button>
+                </div>
+
+                <div
+                  v-else-if="!game.in_library && matchStates[game.exe_path]?.kind === 'conflict' && matchStates[game.exe_path]?.conflict"
+                  class="match-bar mt-1.5 pl-7 text-xs match-conflict"
+                  data-match-kind="conflict"
+                >
+                  Already in your library as {{ matchStates[game.exe_path]!.conflict!.title }}
+                </div>
+
+                <div
+                  v-else-if="!game.in_library && matchStates[game.exe_path]?.kind === 'unsure' && matchStates[game.exe_path]?.candidates.length"
+                  class="match-bar mt-1.5 pl-7 flex items-center gap-2 text-xs"
+                  data-match-kind="unsure"
+                >
+                  <label :for="`import-match-${game.exe_path}`" class="shrink-0" style="color: var(--text-muted)">
+                    Match:
+                  </label>
+                  <select
+                    :id="`import-match-${game.exe_path}`"
+                    class="match-select flex-1 min-w-0 text-xs"
+                    :value="matchStates[game.exe_path]?.chosen?.key ?? ''"
+                    @change="pickCandidate(game.exe_path, ($event.target as HTMLSelectElement).value)"
+                  >
+                    <option value="">None</option>
+                    <option
+                      v-for="cand in matchStates[game.exe_path]!.candidates"
+                      :key="cand.key"
+                      :value="cand.key"
+                      :disabled="!!cand.conflict"
+                    >
+                      {{ formatCandidateLabel(cand) }}{{ cand.conflict ? ` — Already in your library as ${cand.conflict.title}` : "" }}
+                    </option>
+                  </select>
+                </div>
+
+                <div
+                  v-if="!game.in_library && sharedRows.has(game.exe_path)"
+                  class="match-bar mt-1 pl-7 text-xs match-conflict"
+                  data-match-kind="shared"
+                >
+                  Another folder in this list has the same game. This one is added without links.
+                </div>
+              </div>
             </li>
           </ul>
         </div>
@@ -321,10 +434,43 @@ const importSelected = async () => {
 }
 .scan-row {
   background: var(--bg-raised);
-  cursor: pointer;
 }
 .scan-row:hover {
   background: var(--bg-overlay);
+}
+
+.match-linked {
+  color: var(--brand);
+  font-weight: 500;
+}
+
+.match-conflict {
+  color: var(--warning, var(--text-muted));
+}
+
+.match-remove-btn {
+  padding: 0.1rem 0.45rem;
+  border-radius: 0.375rem;
+  border: 1px solid var(--border-hover);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+}
+.match-remove-btn:hover {
+  color: var(--text-primary);
+  border-color: var(--text-muted);
+}
+
+.match-select {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  padding: 0.2rem 0.5rem;
+  color: var(--text-primary);
+}
+.match-select:focus {
+  outline: none;
+  border-color: var(--brand);
 }
 
 .engine-tag {

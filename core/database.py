@@ -2296,6 +2296,67 @@ def add_game_link(
     replace_game_links(game_id, origin, [*current, link], connection=connection)
 
 
+def add_game_links(
+    game_id: int,
+    links: Sequence[Mapping[str, object]],
+    *,
+    origin: str = "user",
+) -> None:
+    """Add store links of `origin` to a game, keeping its other links."""
+    if not links:
+        return
+    with closing(get_connection()) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        rows = cast(
+            list[tuple[str, str, str]],
+            conn.execute(
+                "SELECT source, external_id, url FROM game_links WHERE game_id = ? AND origin = ?",
+                (game_id, origin),
+            ).fetchall(),
+        )
+        current: list[Mapping[str, object]] = [
+            {"source": source, "id": identity, "url": url}
+            for source, identity, url in rows
+        ]
+        replace_game_links(game_id, origin, [*current, *links], connection=conn)
+        conn.commit()
+
+
+def remove_game_links(
+    game_id: int,
+    identities: Sequence[tuple[str, str]],
+    *,
+    origin: str = "user",
+) -> int:
+    """Remove store links of `origin` matching `(source, external_id)` pairs."""
+    targets = {
+        (source.strip(), identity.strip())
+        for source, identity in identities
+        if source.strip() and identity.strip()
+    }
+    if not targets:
+        return 0
+    with closing(get_connection()) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        rows = cast(
+            list[tuple[str, str, str]],
+            conn.execute(
+                "SELECT source, external_id, url FROM game_links WHERE game_id = ? AND origin = ?",
+                (game_id, origin),
+            ).fetchall(),
+        )
+        kept = [
+            {"source": source, "id": identity, "url": url}
+            for source, identity, url in rows
+            if (source, identity) not in targets
+        ]
+        removed = len(rows) - len(kept)
+        if removed:
+            replace_game_links(game_id, origin, kept, connection=conn)
+        conn.commit()
+    return removed
+
+
 def replace_game_links(
     game_id: int,
     origin: str,

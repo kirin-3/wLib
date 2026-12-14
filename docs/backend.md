@@ -149,6 +149,71 @@ catalog is off or the index is not built.
   it in this app session (`_discover_created`), it is still wishlisted and it
   has no download-queue job; otherwise it returns `{removed: false}`.
 
+### Offline game-thread matching
+
+`core/game_match.py` matches local folder names and library titles to rows in
+`discover-index.db` without sending any network request.
+
+Matching runs in three steps:
+
+1. **DLsite work code**: `dlsite_codes()` finds `RJ`/`RE`/`VJ`/`BJ` codes
+   (6 or 8 digits, any letter case) with alphanumeric/digit lookarounds so codes
+   followed by `_` still match. Lookup queries `entry_ids` (`kind = 'dlsite'`)
+   across all rows (including DLsite-only games without a thread). A unique key
+   is `sure`; multiple keys are `unsure`; an unknown code falls back to the name
+   rules on the rest of the name.
+2. **Exact squashed name**: `query_name()` strips versions/platforms via
+   `guess_title_and_version()` and removes `[...]`, `(...)` and `【...】` text.
+   `squash()` runs NFKD + `casefold()` and keeps `str.isalnum()` characters of
+   every script (preserving CJK). `ExactNameCache` caches a thread-safe map of
+   squashed `title` and `search_text` lines for rows with `f95_id` or `lc_id`
+   only, rebuilt when `meta.built_at` changes and cleared when the catalog is
+   turned off. `search_text` also lists each group's developers, so a line whose
+   squashed form equals any row's `developer` (and not the row's own title) is
+   left out here and in the fuzzy score: a folder named after a developer must
+   not match that developer's game.
+3. **Fuzzy title score**: when step 2 misses, a SQL prefilter queries rows with
+   an F95 or LC thread via `search_text LIKE ?` on up to the 3 longest words
+   (3+ characters, `LIMIT 200`), then scores each row with `similarity()` (Dice
+   coefficient on squashed character pairs with a 0.85 prefix floor, best over
+   `title` and every `search_text` line).
+
+**Sure rule (`decide()`)**: a unique DLsite match is always `sure`. For name
+matches, a squashed query shorter than 4 characters is never `sure`. Otherwise
+a match is `sure` when one unique exact match exists, or when the best fuzzy
+score is at least `0.92` and leads the second candidate by at least `0.1`. Any
+other non-empty result is `unsure` with up to 3 candidates in score order; no
+eligible candidate gives `none`.
+
+**Conflict and link rules**: `_discover_card_links()` builds candidate
+`f95_url`, `lc_url` and store `links` using the library LC rules ("Use
+LewdCorner" on, LC Plus for Premium threads). `_find_match_conflict()` checks
+`find_game_by_f95_url`, `find_game_by_lc_url` and `find_games_by_links` against
+other library games (`exclude_id` for existing games). Conflicting matches are
+reported with `{id, title}` and are never applied. Applied store links use
+origin `user`, and existing threads or store links for the same source are
+never replaced.
+
+Four bridge methods in `core/api_mixins/discover.py` expose the matcher (the
+first three return `catalog_off` or `not_ready` when the index is unavailable;
+`undo_game_match` works offline without the index):
+
+- `match_game_names(items)` matches up to 500 `{name, folder}` entries and
+  returns `{results}` with `{status, version, match, candidates, conflict}` per
+  entry.
+- `match_library_games(game_ids)` matches up to 500 library games, skipping
+  games that already have an F95 or LC thread. It checks DLsite codes in the
+  title and executable path, then title, then executable folder (walking past
+  generic subfolders `game`, `bin`, `x64`, `x86`, `windows`, `linux`, `www`,
+  `data`). Returns `{results, skipped}` keyed by string game ID.
+- `apply_game_match(game_id, key)` rebuilds the links from the catalog key,
+  refuses busy games (`_game_busy_reason()`) and conflicts, fills only empty
+  thread fields and missing store-link sources with origin `user`, keeps the
+  installed version, and returns `{added: {f95_url, lc_url, links}}`.
+- `undo_game_match(game_id, added)` refuses busy games, clears `f95_url` or
+  `lc_url` only while it still matches the added URL, and removes only the
+  added `user`-origin store-link identities.
+
 The publisher stores the F95 review count in the optional
 `f95_thread_details.rating_count` snapshot column. A positive number is a
 count collected from the thread page. Zero means the page explicitly reports

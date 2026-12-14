@@ -23,6 +23,7 @@ interface NodeStub {
   dispatch: (name: string, event: unknown) => void;
   focus: () => void;
   querySelectorAll: () => NodeStub[];
+  getRootNode?: () => { activeElement: null };
 }
 
 function makeNoopRenderer() {
@@ -49,6 +50,9 @@ function makeNoopRenderer() {
       focus() {},
       querySelectorAll() {
         return [];
+      },
+      getRootNode() {
+        return { activeElement: null };
       },
     };
     return node;
@@ -164,7 +168,7 @@ async function checkAddGameModal(scenario: "save" | "archive") {
     configFile: false,
     optimizeDeps: { noDiscovery: true },
     plugins: [clientVuePlugin],
-    server: { middlewareMode: true, hmr: false },
+    server: { middlewareMode: true, hmr: false, ws: false },
     appType: "custom",
   });
   try {
@@ -254,6 +258,9 @@ async function checkAddGameModal(scenario: "save" | "archive") {
       focus() {},
       querySelectorAll() {
         return [];
+      },
+      getRootNode() {
+        return { activeElement: null };
       },
     };
     const app = makeNoopRenderer().createApp(Host);
@@ -365,3 +372,335 @@ test("AddGameModal carries hidden original_title from query to addGame and clear
 
 test("AddGameModal carries typed site pages into the archive seed after closing", () =>
   checkAddGameModal("archive"));
+
+async function runMatchScenario(options: {
+  initialF95?: string;
+  exePath: string;
+  guessTitle: string;
+  matchResponse: Record<string, unknown>;
+}) {
+  const lookupCalls: string[] = [];
+  const matchCalls: unknown[][] = [];
+  const g = globalThis as Record<string, unknown>;
+  g.Document = class {};
+  g.ShadowRoot = class {};
+  globalThis.window = {
+    pywebview: {
+      api: {
+        get_settings: async () => ({ lc_enabled: true }),
+        get_platform_capabilities: async () => ({
+          os: "linux",
+          rpgmaker_linux: false,
+          sandbox: "bwrap",
+          steam: false,
+          locale_emulator: false,
+          gamemode: false,
+          mangohud: false,
+          gamescope: false,
+        }),
+        check_path: async () => ({ exists: true, is_file: true }),
+        inspect_game_path: async (path: string) => ({
+          success: true,
+          title: options.guessTitle,
+          version: "0.8",
+          engine: "Ren'Py",
+          exe_path: path,
+        }),
+        match_game_names: async (items: unknown[]) => {
+          matchCalls.push(items);
+          return options.matchResponse;
+        },
+        lookup_lc_partner: async (url: string) => {
+          lookupCalls.push(url);
+          return { success: true, f95_url: url, lc_url: "" };
+        },
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  } as unknown as Window & typeof globalThis;
+
+  const vuePlugin = vue() as Plugin;
+  const origTransform = vuePlugin.transform;
+  const clientVuePlugin: Plugin = {
+    ...vuePlugin,
+    transform:
+      origTransform && typeof origTransform === "object" && "handler" in origTransform
+        ? {
+            ...origTransform,
+            handler(code, id, opts) {
+              return origTransform.handler.call(this, code, id, { ...opts, ssr: false });
+            },
+          }
+        : typeof origTransform === "function"
+          ? function (code, id, opts) {
+              return origTransform.call(this, code, id, { ...opts, ssr: false });
+            }
+          : origTransform,
+  };
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    plugins: [clientVuePlugin],
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: "custom",
+  });
+  try {
+    const AddGameModal = (await server.ssrLoadModule("/src/components/modals/AddGameModal.vue")).default;
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { template: "<div />" } }],
+    });
+    await router.push("/");
+    await router.isReady();
+
+    const isOpen = ref(true);
+    const Host = defineComponent({
+      setup() {
+        return () => h(AddGameModal, { modelValue: isOpen.value });
+      },
+    });
+    const renderer = makeNoopRenderer();
+    const container = renderer.createApp(Host);
+    container.use(router);
+    const root: NodeStub = {
+      type: "div",
+      tagName: "DIV",
+      props: {},
+      children: [],
+      parent: null,
+      value: "",
+      options: [],
+      selectedIndex: -1,
+      listeners: {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatch() {},
+      focus() {},
+      querySelectorAll: () => [],
+    };
+    container.mount(root);
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    try {
+      const setInput = (input: NodeStub, value: string) => {
+        input.value = value;
+        input.dispatch("input", { target: input });
+      };
+
+      const findById = (id: string) =>
+        walkNodes(root).find((node) => node.props.id === id);
+
+      if (options.initialF95) {
+        const f95Input = findById("add-game-f95-url");
+        assert.ok(f95Input);
+        setInput(f95Input, options.initialF95);
+        await nextTick();
+      }
+
+      const exeInput = walkNodes(root).find(
+        (node) => node.type === "input" && node.props.placeholder === "/path/to/game.exe",
+      );
+      assert.ok(exeInput);
+      setInput(exeInput, options.exePath);
+      const onChange = exeInput.props.onChange;
+      assert.equal(typeof onChange, "function");
+      (onChange as (e: unknown) => void)({ target: exeInput });
+      await nextTick();
+      await new Promise((resolve) => setTimeout(resolve, 25));
+
+      return {
+        root,
+        findById,
+        lookupCalls,
+        matchCalls,
+        cleanup: async () => {
+          container.unmount();
+          await server.close();
+          delete g.window;
+          delete g.Document;
+          delete g.ShadowRoot;
+        },
+      };
+    } catch (innerError) {
+      container.unmount();
+      throw innerError;
+    }
+  } catch (error) {
+    await server.close();
+    delete g.window;
+    delete g.Document;
+    delete g.ShadowRoot;
+    throw error;
+  }
+}
+
+test("AddGameModal fills empty link fields from a sure match and starts catalog lookup", async () => {
+  const ctx = await runMatchScenario({
+    exePath: "/games/Eternum-0.8-pc/Eternum.exe",
+    guessTitle: "Eternum",
+    matchResponse: {
+      success: true,
+      results: [
+        {
+          status: "sure",
+          version: "0.8",
+          conflict: null,
+          match: {
+            key: "g:eternum",
+            title: "Eternum",
+            sites: ["f95", "lc", "steam"],
+            score: 1,
+            f95_url: "https://f95zone.to/threads/94189/",
+            lc_url: "https://lewdcorner.com/threads/12004/",
+            links: [
+              { source: "steam", id: "2901100", url: "https://store.steampowered.com/app/2901100/" },
+            ],
+            conflict: null,
+          },
+          candidates: [],
+        },
+      ],
+    },
+  });
+  try {
+    assert.equal(ctx.findById("add-game-f95-url")?.value, "https://f95zone.to/threads/94189/");
+    assert.equal(ctx.findById("add-game-lc-url")?.value, "https://lewdcorner.com/threads/12004/");
+    assert.equal(
+      ctx.findById("add-game-site-page")?.value,
+      "https://store.steampowered.com/app/2901100/",
+    );
+    assert.deepEqual(ctx.lookupCalls, ["https://f95zone.to/threads/94189/"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal keeps a typed F95 URL when a sure match arrives", async () => {
+  const ctx = await runMatchScenario({
+    initialF95: "https://f95zone.to/threads/77777/",
+    exePath: "/games/Eternum-0.8-pc/Eternum.exe",
+    guessTitle: "Eternum",
+    matchResponse: {
+      success: true,
+      results: [
+        {
+          status: "sure",
+          version: "0.8",
+          conflict: null,
+          match: {
+            key: "g:eternum",
+            title: "Eternum",
+            sites: ["f95", "lc"],
+            score: 1,
+            f95_url: "https://f95zone.to/threads/94189/",
+            lc_url: "https://lewdcorner.com/threads/12004/",
+            links: [],
+            conflict: null,
+          },
+          candidates: [],
+        },
+      ],
+    },
+  });
+  try {
+    assert.equal(ctx.findById("add-game-f95-url")?.value, "https://f95zone.to/threads/77777/");
+    assert.equal(ctx.findById("add-game-lc-url")?.value, "https://lewdcorner.com/threads/12004/");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal shows candidate buttons for unsure matches and fills fields on click", async () => {
+  const ctx = await runMatchScenario({
+    exePath: "/games/Quest-1.2/Game.exe",
+    guessTitle: "Quest",
+    matchResponse: {
+      success: true,
+      results: [
+        {
+          status: "unsure",
+          version: "1.2",
+          conflict: null,
+          match: null,
+          candidates: [
+            {
+              key: "g:q1",
+              title: "Quest of Shadows",
+              sites: ["f95"],
+              score: 0.85,
+              f95_url: "https://f95zone.to/threads/210001/",
+              lc_url: "",
+              links: [],
+              conflict: null,
+            },
+            {
+              key: "g:q2",
+              title: "Quest for Glory",
+              sites: ["f95", "lc"],
+              score: 0.82,
+              f95_url: "https://f95zone.to/threads/210002/",
+              lc_url: "https://lewdcorner.com/threads/31002/",
+              links: [],
+              conflict: null,
+            },
+          ],
+        },
+      ],
+    },
+  });
+  try {
+    const buttons = walkNodes(ctx.root).filter(
+      (node) => node.type === "button" && textOf(node).includes("Quest of Shadows"),
+    );
+    assert.equal(buttons.length, 1);
+    const click = buttons[0]!.props.onClick;
+    assert.equal(typeof click, "function");
+    (click as () => void)();
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    assert.equal(ctx.findById("add-game-f95-url")?.value, "https://f95zone.to/threads/210001/");
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal shows a conflict note and leaves fields empty when match is already in library", async () => {
+  const ctx = await runMatchScenario({
+    exePath: "/games/Eternum-0.8-pc/Eternum.exe",
+    guessTitle: "Eternum",
+    matchResponse: {
+      success: true,
+      results: [
+        {
+          status: "sure",
+          version: "0.8",
+          conflict: { id: 42, title: "Eternum" },
+          match: {
+            key: "g:eternum",
+            title: "Eternum",
+            sites: ["f95"],
+            score: 1,
+            f95_url: "https://f95zone.to/threads/94189/",
+            lc_url: "",
+            links: [],
+            conflict: { id: 42, title: "Eternum" },
+          },
+          candidates: [],
+        },
+      ],
+    },
+  });
+  try {
+    assert.equal(ctx.findById("add-game-f95-url")?.value, "");
+    const conflictNode = walkNodes(ctx.root).find(
+      (node) => "data-match-conflict" in node.props,
+    );
+    assert.ok(conflictNode);
+    assert.ok(textOf(conflictNode).includes("Already in your library as Eternum"));
+  } finally {
+    await ctx.cleanup();
+  }
+});

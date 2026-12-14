@@ -878,6 +878,7 @@ class SettingsMixin(ApiBase):
             if catalog_change is False:
                 self.catalog.remove()
                 self.discover_index.remove()
+                self._game_match_cache.clear()
             elif catalog_change is True:
                 _ = self._start_catalog(force=True)
             if any(key in torrent_values for key in torrent_settings.HELPER_KEYS):

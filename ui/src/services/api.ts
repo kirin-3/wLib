@@ -210,6 +210,12 @@ export interface GameGuess {
   exe_path: string;
 }
 
+export interface ImportGameInput extends GameGuess {
+  f95_url?: string | undefined;
+  lc_url?: string | undefined;
+  links?: StoreLink[] | undefined;
+}
+
 export interface InspectGamePathResponse extends ApiBasicResponse, Partial<GameGuess> {}
 
 export interface ScannedGame extends GameGuess {
@@ -2605,6 +2611,66 @@ export interface DiscoverDiscardResponse extends ApiBasicResponse {
   removed?: boolean;
 }
 
+export interface GameMatchConflict {
+  id: number;
+  title: string;
+}
+
+export interface GameMatchCandidate {
+  key: string;
+  title: string;
+  sites: string[];
+  score: number;
+  f95_url: string;
+  lc_url: string;
+  links: StoreLink[];
+  conflict: GameMatchConflict | null;
+}
+
+export type GameMatchStatus = "sure" | "unsure" | "none";
+
+export interface GameMatchResult {
+  status: GameMatchStatus;
+  version: string;
+  match: GameMatchCandidate | null;
+  candidates: GameMatchCandidate[];
+  conflict: GameMatchConflict | null;
+  folder?: string;
+}
+
+export interface GameMatchNameInput {
+  name?: string | undefined;
+  folder?: string | undefined;
+}
+
+export interface MatchGameNamesResponse extends ApiBasicResponse {
+  results?: GameMatchResult[];
+}
+
+export interface MatchLibraryGamesResponse extends ApiBasicResponse {
+  results?: Record<string, GameMatchResult>;
+  skipped?: number[];
+}
+
+export interface AppliedGameMatch {
+  f95_url: string;
+  lc_url: string;
+  links: StoreLink[];
+}
+
+export interface ApplyGameMatchResponse extends ApiBasicResponse {
+  added?: AppliedGameMatch;
+  conflict?: GameMatchConflict;
+}
+
+export interface UndoGameMatchResponse extends ApiBasicResponse {
+  removed?: {
+    f95_url: boolean;
+    lc_url: boolean;
+    links: number;
+  };
+}
+
 export interface CollectionsResponse extends ApiBasicResponse {
   collections?: string[];
 }
@@ -2950,17 +3016,35 @@ class ApiService {
   }
 
   // Adds each game without a library refresh per game, then refreshes once.
-  importGames(games: GameGuess[]): Promise<{ added: number; errors: string[] }> {
+  importGames(games: ImportGameInput[]): Promise<{ added: number; errors: string[] }> {
     return trackUiWork(() => this.importGamesNow(games));
   }
 
-  private async importGamesNow(games: GameGuess[]): Promise<{ added: number; errors: string[] }> {
+  private async importGamesNow(games: ImportGameInput[]): Promise<{ added: number; errors: string[] }> {
     let added = 0;
     const errors: string[] = [];
     for (const game of games) {
       try {
         const result = await this.invoke<AddGameResponse>(
-          "add_game", game.title, game.exe_path, "", game.version, "", "", "", "", game.engine,
+          "add_game",
+          game.title,
+          game.exe_path,
+          game.f95_url || "",
+          game.version,
+          "",
+          "",
+          "",
+          "",
+          game.engine,
+          false,
+          false,
+          false,
+          "",
+          "",
+          "auto",
+          "",
+          game.links || [],
+          game.lc_url || "",
         );
         if (result?.success) added++;
         else errors.push(`${game.title}: ${result?.error || "Unknown error"}`);
@@ -3595,6 +3679,26 @@ class ApiService {
   /** Removes a game Discover added for a download that never started; the backend decides. */
   async discardDiscoverGame(gameId: number): Promise<DiscoverDiscardResponse> {
     return this.invoke<DiscoverDiscardResponse>("discard_discover_game", gameId);
+  }
+
+  /** Matches up to 500 `{name, folder}` entries against the local Discover index. */
+  async matchGameNames(items: GameMatchNameInput[]): Promise<MatchGameNamesResponse> {
+    return this.invoke<MatchGameNamesResponse>("match_game_names", items);
+  }
+
+  /** Matches up to 500 unlinked library games against the local Discover index. */
+  async matchLibraryGames(gameIds: number[]): Promise<MatchLibraryGamesResponse> {
+    return this.invoke<MatchLibraryGamesResponse>("match_library_games", gameIds);
+  }
+
+  /** Links a catalog match onto a library game, filling only empty fields. */
+  async applyGameMatch(gameId: number, key: string): Promise<ApplyGameMatchResponse> {
+    return this.invokeLibraryChange<ApplyGameMatchResponse>("apply_game_match", gameId, key);
+  }
+
+  /** Reverts only the links added by `applyGameMatch` that are still unchanged. */
+  async undoGameMatch(gameId: number, added: AppliedGameMatch): Promise<UndoGameMatchResponse> {
+    return this.invokeLibraryChange<UndoGameMatchResponse>("undo_game_match", gameId, added);
   }
 
   async exportLibraryBackup(

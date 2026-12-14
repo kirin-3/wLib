@@ -469,11 +469,13 @@ class ApiBase:
             )
         )
         from core.catalog_discover import DiscoverIndex
+        from core.game_match import ExactNameCache
 
         # Device-local Discover index, built on the catalog thread.
         self.discover_index: DiscoverIndex = hide_from_js(
             DiscoverIndex(get_data_dir(), enabled=self._catalog_enabled)
         )
+        self._game_match_cache: ExactNameCache = ExactNameCache()
         if not self._catalog_enabled() or not self.catalog.installed_sha256():
             self.discover_index.remove()
         # Games Discover created in this session; only these may be discarded.

@@ -24,6 +24,7 @@ const firstScan = new Promise((resolve) => { finishFirstScan = resolve; });
 const imported = [];
 const api = {
   scanGamesFolder: (path) => path === first ? firstScan : { success: true, games: [game(path)] },
+  matchGameNames: async () => ({ success: true, results: [] }),
   importGames: async (games) => {
     imported.push(...games.map(({ exe_path }) => exe_path));
     return { added: games.length, errors: [] };
@@ -37,6 +38,16 @@ const { outputText } = ts.transpileModule(compileScript(descriptor, { id: "folde
 });
 const imports = {
   "../../services/api": { api },
+  "../../utils/gameMatch": {
+    buildImportRowMatchState: () => ({ kind: "none", chosen: null, candidates: [], conflict: null, removed: false }),
+    chunkArray: (items) => (items.length ? [items] : []),
+    folderNameFromExePath: () => "",
+    formatCandidateLabel: () => "",
+    removeImportRowMatch: (s) => s,
+    selectImportRowCandidate: (s) => s,
+    sharedMatchRows: () => new Set(),
+    toImportGameInputs: (games) => games,
+  },
   "../../utils/toast": { notify() {}, notifyError: assert.fail },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../PathStatus.vue": {},

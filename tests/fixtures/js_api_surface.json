@@ -52,6 +52,10 @@
     "seed",
     "remember"
   ],
+  "apply_game_match": [
+    "game_id",
+    "key"
+  ],
   "apply_recipe": [
     "game_id",
     "recipe_id",
@@ -512,6 +516,12 @@
   "mark_game_mods_seen": [
     "game_id"
   ],
+  "match_game_names": [
+    "items"
+  ],
+  "match_library_games": [
+    "game_ids"
+  ],
   "maybe_auto_check": [],
   "next_unity_decensor_option": [
     "game_id"
@@ -849,6 +859,10 @@
   "sync_steam_shortcuts": [],
   "take_abandoned_notices": [],
   "take_mod_notices": [],
+  "undo_game_match": [
+    "game_id",
+    "added"
+  ],
   "uninstall_bepinex": [
     "game_id",
     "options"

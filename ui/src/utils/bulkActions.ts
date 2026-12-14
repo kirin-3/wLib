@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { GameRecord } from "../services/api.ts";
+import type { AppliedGameMatch, GameRecord } from "../services/api.ts";
 import { trackUiWork } from "./uiBusy.ts";
 
 type Result = { success?: boolean | undefined; error?: string | undefined };
@@ -137,6 +137,59 @@ export const engineSnapshot = (game: GameRecord, update: UpdateGame): Restore =>
   const engine = game.engine || "";
   return () => update(game.id, { engine });
 };
+
+export type FindLinksCatalogState = "ready" | "off" | "preparing";
+
+/** Find links applies only to games with no F95 thread and no LC thread. */
+export const isUnlinkedForFindLinks = (game: Pick<GameRecord, "f95_url" | "lc_url">): boolean =>
+  !(game.f95_url || "").trim() && !(game.lc_url || "").trim();
+
+export const findLinksDisabledReason = (
+  games: readonly Pick<GameRecord, "f95_url" | "lc_url">[],
+  catalogState: FindLinksCatalogState,
+): string => {
+  if (catalogState === "off") return "Needs the game catalog";
+  if (catalogState === "preparing") return "The catalog is still being prepared";
+  if (!games.some(isUnlinkedForFindLinks)) return "Every selected game already has a thread";
+  return "";
+};
+
+export interface GameMatchApplyEntry {
+  game: GameRecord;
+  key: string;
+}
+
+export function applyBulkGameMatches(
+  entries: readonly GameMatchApplyEntry[],
+  applyMatch: (
+    gameId: number,
+    key: string,
+  ) => Promise<{ success?: boolean | undefined; error?: string | undefined; added?: AppliedGameMatch | undefined }>,
+  undoMatch: (
+    gameId: number,
+    added: AppliedGameMatch,
+  ) => Promise<{ success?: boolean | undefined; error?: string | undefined }>,
+): Promise<BulkResult> {
+  const keyByGame = new Map<number, string>(entries.map((entry) => [entry.game.id, entry.key]));
+  const addedByGame = new Map<number, AppliedGameMatch>();
+  return runBulk(
+    entries.map((entry) => entry.game),
+    async (game) => {
+      const key = keyByGame.get(game.id);
+      if (!key) return null;
+      const result = await applyMatch(game.id, key);
+      if (result.success && result.added) {
+        addedByGame.set(game.id, result.added);
+      }
+      return result;
+    },
+    (game) => async () => {
+      const added = addedByGame.get(game.id);
+      if (!added) return { success: true };
+      return undoMatch(game.id, added);
+    },
+  );
+}
 
 export interface BulkSaveBackupResult {
   backedUp: number;

@@ -2,10 +2,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  addTagCsv, engineSnapshot, launchModeApplicable, launchModeSnapshot, removeTagCsv, runBulk, runBulkSaveBackup,
+  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksDisabledReason, isUnlinkedForFindLinks,
+  launchModeApplicable, launchModeSnapshot, removeTagCsv, runBulk, runBulkSaveBackup,
   runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot, versionSnapshot, wineApplicable,
 } from "./bulkActions.ts";
-import type { GameRecord } from "../services/api.ts";
+import type { AppliedGameMatch, GameRecord } from "../services/api.ts";
 const game = (id: number): GameRecord => ({ id, title: String(id), exe_path: "", version: "1", skipped_version: "2", play_status: "Playing", finished_version: "0" });
 
 test("bulk actions serialize, count failures and restore only successes", async () => {
@@ -81,4 +82,44 @@ test("bulk save backup skips unavailable games and continues past failures", asy
   });
   assert.deepEqual(result, { backedUp: 2, skipped: 2, failed: 2 });
   assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
+});
+
+test("findLinksDisabledReason covers catalog off, preparing, all linked, and ready", () => {
+  const unlinked = game(1);
+  const f95Linked = { ...game(2), f95_url: "https://f95zone.to/threads/10/" };
+  const lcLinked = { ...game(3), lc_url: "https://lewdcorner.com/threads/20/" };
+
+  assert.equal(isUnlinkedForFindLinks(unlinked), true);
+  assert.equal(isUnlinkedForFindLinks(f95Linked), false);
+  assert.equal(isUnlinkedForFindLinks(lcLinked), false);
+
+  assert.equal(findLinksDisabledReason([unlinked], "off"), "Needs the game catalog");
+  assert.equal(findLinksDisabledReason([unlinked], "preparing"), "The catalog is still being prepared");
+  assert.equal(
+    findLinksDisabledReason([f95Linked, lcLinked], "ready"),
+    "Every selected game already has a thread",
+  );
+  assert.equal(findLinksDisabledReason([f95Linked, unlinked], "ready"), "");
+});
+
+test("applyBulkGameMatches applies each match and undoes only successful ones with their added payload", async () => {
+  const undone: Array<{ id: number; added: AppliedGameMatch }> = [];
+  const g1 = game(1);
+  const g2 = game(2);
+  const added1: AppliedGameMatch = {
+    f95_url: "https://f95zone.to/threads/100/",
+    lc_url: "",
+    links: [{ source: "steam", id: "555", url: "https://store.steampowered.com/app/555/" }],
+  };
+  const res = await applyBulkGameMatches(
+    [{ game: g1, key: "g:1" }, { game: g2, key: "g:2" }],
+    async (id) => (id === 1 ? { success: true, added: added1 } : { success: false, error: "conflict" }),
+    async (id, added) => {
+      undone.push({ id, added });
+      return { success: true };
+    },
+  );
+  assert.deepEqual([res.changed, res.skipped, res.failed], [1, 0, 1]);
+  await res.undo();
+  assert.deepEqual(undone, [{ id: 1, added: added1 }]);
 });

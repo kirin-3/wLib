@@ -457,6 +457,10 @@ export class MockBackend {
       case "get_discover_screenshots":
       case "add_discover_game":
       case "discard_discover_game":
+      case "match_game_names":
+      case "match_library_games":
+      case "apply_game_match":
+      case "undo_game_match":
         return this._mockDiscover.respond(method, args, {
           addGame: (title, f95Url, lcUrl, version, links) => {
             const added = new Array<unknown>(26).fill("");
@@ -2214,10 +2218,27 @@ export class MockBackend {
         }
         const root = String(args[0]).replace(/[\/]+$/, "");
         const known = new Set(readMockGames().map((game) => game.exe_path));
-        return { success: true, mock: true, games: [
+        const customRaw = (() => {
+          try {
+            const raw = localStorage.getItem("wlib-mock-scan-games");
+            if (!raw) return null;
+            const parsed: unknown = JSON.parse(raw);
+            return Array.isArray(parsed) ? parsed : null;
+          } catch {
+            return null;
+          }
+        })();
+        const defaults = [
           { title: "Eternum", version: "0.6", engine: "Ren'Py", exe_path: `${root}/Eternum-0.6-pc/Eternum.exe` },
+          { title: "CelSector", version: "0.9.1", engine: "Ren'Py", exe_path: `${root}/CelSector-0.9.1-pc/CelSector.exe` },
           { title: "Quest", version: "1.2", engine: "RPGM", exe_path: `${root}/Quest-1.2/Game.exe` },
-        ].map((game) => ({ ...game, in_library: known.has(game.exe_path) })) };
+        ];
+        const rows = (customRaw as { title: string; version: string; engine: string; exe_path: string }[] | null) ?? defaults;
+        return {
+          success: true,
+          mock: true,
+          games: rows.map((game) => ({ ...game, in_library: known.has(game.exe_path) })),
+        };
       }
       case "get_available_runners":
         return { success: true, mock: true, runners: (localStorage.getItem("wlib-mock-platform") ||

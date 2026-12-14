@@ -7,15 +7,21 @@
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
 // "building" to see the loading state.
 import type {
+  AppliedGameMatch,
   DiscoverCard,
   DiscoverGameDetails,
   DiscoverQuery,
   DiscoverSite,
   DiscoverStatus,
+  GameMatchCandidate,
+  GameMatchConflict,
+  GameMatchNameInput,
+  GameMatchResult,
   GameRecord,
   StoreLink,
 } from "../api";
 import { readMockGames } from "./games.ts";
+import { readMockSettings } from "./settings.ts";
 
 const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
@@ -86,6 +92,273 @@ const buildCatalog = (): MockEntry[] => {
 };
 
 const CATALOG = buildCatalog();
+
+interface MockMatchCatalogItem {
+  key: string;
+  title: string;
+  aliases?: string[];
+  f95_id: number | null;
+  lc_id: number | null;
+  lc_tier?: string;
+  dlsite_ids?: string[];
+  steam_id?: number | null;
+}
+
+const MATCH_CATALOG: MockMatchCatalogItem[] = [
+  {
+    key: "g:celsector",
+    title: "CelSector",
+    f95_id: 184321,
+    lc_id: 24510,
+    steam_id: 2901100,
+  },
+  {
+    key: "g:eternum",
+    title: "Eternum",
+    f95_id: 94189,
+    lc_id: 12004,
+  },
+  {
+    key: "g:summertime",
+    title: "Summertime Saga",
+    f95_id: 2777,
+    lc_id: 1091,
+  },
+  {
+    key: "g:beingadik",
+    title: "Being a DIK",
+    f95_id: 41008,
+    lc_id: 4990,
+    steam_id: 1126320,
+  },
+  {
+    key: "g:quest1",
+    title: "Quest of Shadows",
+    f95_id: 210001,
+    lc_id: null,
+  },
+  {
+    key: "g:quest2",
+    title: "Quest for Glory",
+    f95_id: 210002,
+    lc_id: 31002,
+  },
+  {
+    key: "g:quest3",
+    title: "Quest Chronicles",
+    f95_id: 210003,
+    lc_id: null,
+  },
+  {
+    key: "g:rj_demo",
+    title: "RJ Demo Work",
+    f95_id: 210099,
+    lc_id: 31099,
+    dlsite_ids: ["RJ01077714"],
+  },
+];
+
+const squashName = (text: string): string =>
+  text
+    .normalize("NFKD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, "");
+
+const extractVersion = (raw: string): string => {
+  const m = /[-_ ]+v?(\d+(?:\.\d+)+)(?:[-_ ].*)?$/i.exec(raw.trim());
+  return m?.[1] ?? "";
+};
+
+const cleanQueryName = (raw: string): { title: string; version: string } => {
+  const version = extractVersion(raw);
+  const stripped = raw
+    .replace(/\[[^\]]*\]|\([^)]*\)|【[^】]*】/g, " ")
+    .replace(/[-_ .]+(pc|win(dows)?(64|32)?|linux|mac|x64|x86)$/i, "")
+    .replace(/[-_ ]+v?\d+(?:\.\d+)+.*$/i, "")
+    .replace(/_/g, " ")
+    .trim();
+  return { title: stripped, version };
+};
+
+const diceScore = (a: string, b: string): number => {
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.length < 2 || b.length < 2) return 0;
+  const counts = new Map<string, number>();
+  for (let i = 0; i < a.length - 1; i++) {
+    const pair = a.slice(i, i + 2);
+    counts.set(pair, (counts.get(pair) ?? 0) + 1);
+  }
+  let overlap = 0;
+  for (let i = 0; i < b.length - 1; i++) {
+    const pair = b.slice(i, i + 2);
+    const n = counts.get(pair) ?? 0;
+    if (n > 0) {
+      overlap++;
+      counts.set(pair, n - 1);
+    }
+  }
+  const dice = (2 * overlap) / (a.length - 1 + b.length - 1);
+  if (a.startsWith(b) || b.startsWith(a)) return Math.max(dice, 0.85);
+  return dice;
+};
+
+const GENERIC_FOLDERS = new Set(["game", "bin", "x64", "x86", "windows", "linux", "www", "data"]);
+
+const folderForExe = (exePath: string): string => {
+  const parts = exePath.split(/[/\\]/).filter(Boolean);
+  for (let i = parts.length - 2; i >= 0; i--) {
+    const part = parts[i] ?? "";
+    if (!GENERIC_FOLDERS.has(part.toLowerCase())) return part;
+  }
+  return "";
+};
+
+const findMockConflict = (
+  f95Url: string,
+  lcUrl: string,
+  candidateLinks: StoreLink[],
+  games: GameRecord[],
+  excludeId?: number,
+): GameMatchConflict | null => {
+  const f95Id = threadId(f95Url, /f95zone\.to\/threads\/(?:[^/]*\.)?(\d+)/);
+  const lcId = threadId(lcUrl, /lewdcorner\.com\/threads\/(?:[^/]*\.)?(\d+)/);
+  for (const game of games) {
+    if (excludeId !== undefined && game.id === excludeId) continue;
+    if (f95Id && threadId(game.f95_url, /f95zone\.to\/threads\/(?:[^/]*\.)?(\d+)/) === f95Id) {
+      return { id: game.id, title: game.title };
+    }
+    if (lcId && threadId(game.lc_url, /lewdcorner\.com\/threads\/(?:[^/]*\.)?(\d+)/) === lcId) {
+      return { id: game.id, title: game.title };
+    }
+    for (const link of candidateLinks) {
+      if ((game.links || []).some((existing) => existing.source === link.source && existing.id === link.id)) {
+        return { id: game.id, title: game.title };
+      }
+    }
+  }
+  return null;
+};
+
+const buildMockCandidate = (
+  item: MockMatchCatalogItem,
+  score: number,
+  games: GameRecord[],
+  lcEnabled: boolean,
+  excludeId?: number,
+): GameMatchCandidate | null => {
+  const f95_url = item.f95_id !== null ? `https://f95zone.to/threads/${item.f95_id}/` : "";
+  const lc_url = item.lc_id !== null && lcEnabled ? `https://lewdcorner.com/threads/${item.lc_id}/` : "";
+  const itemLinks: StoreLink[] = [
+    ...(item.dlsite_ids ?? []).map((id) => ({
+      source: "dlsite" as const,
+      id,
+      url: `https://www.dlsite.com/maniax/work/=/product_id/${id}.html`,
+    })),
+    ...(item.steam_id != null
+      ? [{ source: "steam" as const, id: String(item.steam_id), url: `https://store.steampowered.com/app/${item.steam_id}/` }]
+      : []),
+  ];
+  if (!f95_url && !lc_url && !itemLinks.length) return null;
+  const sites = [
+    ...(f95_url ? ["f95"] : []),
+    ...(lc_url ? ["lc"] : []),
+    ...Array.from(new Set(itemLinks.map((l) => l.source))),
+  ];
+  return {
+    key: item.key,
+    title: item.title,
+    sites,
+    score: Math.round(score * 10000) / 10000,
+    f95_url,
+    lc_url,
+    links: itemLinks,
+    conflict: findMockConflict(f95_url, lc_url, itemLinks, games, excludeId),
+  };
+};
+
+const allMockMatchItems = (): MockMatchCatalogItem[] => [
+  ...MATCH_CATALOG,
+  ...CATALOG.filter((e) => e.f95_id !== null || e.lc_id !== null).map((e) => ({
+    key: e.key,
+    title: e.title,
+    f95_id: e.f95_id,
+    lc_id: e.lc_id,
+    lc_tier: e.lc_tier,
+    dlsite_ids: e.dlsite_id ? [e.dlsite_id] : [],
+    steam_id: e.steam_id,
+  })),
+];
+
+const mockMatchOne = (
+  name: string,
+  folder: string,
+  path: string,
+  games: GameRecord[],
+  lcEnabled: boolean,
+  excludeId?: number,
+): GameMatchResult => {
+  const fromFolder = folder ? cleanQueryName(folder) : { title: "", version: "" };
+  const fromName = name ? cleanQueryName(name) : { title: "", version: "" };
+  const version = fromFolder.version || fromName.version;
+  const items = allMockMatchItems();
+
+  const combined = `${name} ${folder} ${path}`;
+  const rjMatch = /(?<![A-Za-z0-9])((?:RJ|RE|VJ|BJ)\d{6}(?:\d{2})?)(?!\d)/i.exec(combined);
+  if (rjMatch) {
+    const code = rjMatch[1]!.toUpperCase();
+    const hits = items
+      .filter((item) => (item.dlsite_ids ?? []).includes(code))
+      .map((item) => buildMockCandidate(item, 1, games, lcEnabled, excludeId))
+      .filter((c): c is GameMatchCandidate => c !== null);
+    if (hits.length === 1) {
+      return { status: "sure", version, match: hits[0]!, candidates: hits, conflict: hits[0]!.conflict };
+    }
+    if (hits.length > 1) {
+      return { status: "unsure", version, match: null, candidates: hits.slice(0, 3), conflict: null };
+    }
+  }
+
+  const queries = [fromName.title, fromFolder.title].filter(Boolean);
+  let fallback: GameMatchResult = { status: "none", version, match: null, candidates: [], conflict: null };
+  for (const rawQuery of queries) {
+    const sq = squashName(rawQuery);
+    if (!sq) continue;
+    const exact = items.filter(
+      (item) => squashName(item.title) === sq || (item.aliases ?? []).some((a) => squashName(a) === sq),
+    );
+    if (exact.length) {
+      const built = exact
+        .map((item) => buildMockCandidate(item, 1, games, lcEnabled, excludeId))
+        .filter((c): c is GameMatchCandidate => c !== null);
+      if (built.length === 1 && sq.length >= 4) {
+        return { status: "sure", version, match: built[0]!, candidates: built, conflict: built[0]!.conflict };
+      }
+      if (built.length) {
+        fallback = { status: "unsure", version, match: null, candidates: built.slice(0, 3), conflict: null };
+        continue;
+      }
+    }
+    const scored = items
+      .map((item) => ({ item, score: diceScore(sq, squashName(item.title)) }))
+      .filter((entry) => entry.score >= 0.55)
+      .sort((a, b) => b.score - a.score || a.item.title.localeCompare(b.item.title));
+    const built = scored
+      .slice(0, 3)
+      .map((entry) => buildMockCandidate(entry.item, entry.score, games, lcEnabled, excludeId))
+      .filter((c): c is GameMatchCandidate => c !== null);
+    if (!built.length) continue;
+    const best = built[0]!;
+    const second = built[1];
+    if (sq.length >= 4 && best.score >= 0.92 - 1e-9 && (!second || best.score - second.score >= 0.1 - 1e-9)) {
+      return { status: "sure", version, match: best, candidates: built, conflict: best.conflict };
+    }
+    if (!fallback.candidates.length) {
+      fallback = { status: "unsure", version, match: null, candidates: built, conflict: null };
+    }
+  }
+  return fallback;
+};
 
 const DLSITE_TITLE = "プレビューのゲーム";
 // Every third thread game has an overview long enough to fold (Show more).
@@ -162,6 +435,35 @@ export class MockDiscover {
         return false;
       }
     })();
+    if (method === "undo_game_match") {
+      const gameId = Number(args[0]);
+      const added = (args[1] ?? {}) as Partial<AppliedGameMatch>;
+      const games = readMockGames();
+      const index = games.findIndex((item) => item.id === gameId);
+      if (index === -1) return { success: false, error: "Game not found", error_code: "not_found" };
+      const game = { ...games[index]! };
+      let removedF95 = false;
+      let removedLc = false;
+      if (added.f95_url && game.f95_url === added.f95_url) {
+        game.f95_url = "";
+        removedF95 = true;
+      }
+      if (added.lc_url && game.lc_url === added.lc_url) {
+        game.lc_url = "";
+        removedLc = true;
+      }
+      const removeKeys = new Set((added.links ?? []).map((link) => `${link.source}:${link.id}`));
+      const beforeLinks = game.links ?? [];
+      const afterLinks = beforeLinks.filter((link) => !removeKeys.has(`${link.source}:${link.id}`));
+      game.links = afterLinks;
+      games[index] = game;
+      localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+      return {
+        success: true,
+        mock: true,
+        removed: { f95_url: removedF95, lc_url: removedLc, links: beforeLinks.length - afterLinks.length },
+      };
+    }
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
@@ -277,6 +579,74 @@ export class MockDiscover {
         this.created.delete(id);
         library.deleteGame(id);
         return { success: true, removed: true };
+      }
+      case "match_game_names": {
+        const rawItems = args[0];
+        if (!Array.isArray(rawItems)) return { success: false, error: "Invalid items list" };
+        if (rawItems.length > 500) return { success: false, error: "Too many items (maximum 500)" };
+        const lcEnabled = readMockSettings().lc_enabled;
+        const results = rawItems.map((entry) => {
+          const item = (entry ?? {}) as GameMatchNameInput;
+          return mockMatchOne(String(item.name || ""), String(item.folder || ""), "", games, lcEnabled);
+        });
+        return { success: true, mock: true, results };
+      }
+      case "match_library_games": {
+        const rawIds = args[0];
+        if (!Array.isArray(rawIds)) return { success: false, error: "Invalid game_ids list" };
+        if (rawIds.length > 500) return { success: false, error: "Too many games (maximum 500)" };
+        const lcEnabled = readMockSettings().lc_enabled;
+        const results: Record<string, GameMatchResult> = {};
+        const skipped: number[] = [];
+        for (const rawId of rawIds) {
+          const gid = Number(rawId);
+          const game = games.find((item) => item.id === gid);
+          if (!game) continue;
+          if ((game.f95_url || "").trim() || (game.lc_url || "").trim()) {
+            skipped.push(gid);
+            continue;
+          }
+          const folder = folderForExe(game.exe_path || "");
+          const res = mockMatchOne(game.title || "", folder, game.exe_path || "", games, lcEnabled, gid);
+          results[String(gid)] = { ...res, folder };
+        }
+        return { success: true, mock: true, results, skipped };
+      }
+      case "apply_game_match": {
+        const gid = Number(args[0]);
+        const key = String(args[1] || "");
+        const index = games.findIndex((item) => item.id === gid);
+        if (index === -1) return { success: false, error: "Game not found", error_code: "not_found" };
+        const catalogItem = allMockMatchItems().find((item) => item.key === key);
+        if (!catalogItem) return { success: false, error: "This game is no longer in the catalog", error_code: "unknown_game" };
+        const lcEnabled = readMockSettings().lc_enabled;
+        const candidate = buildMockCandidate(catalogItem, 1, games, lcEnabled, gid);
+        if (!candidate) return { success: true, mock: true, added: { f95_url: "", lc_url: "", links: [] } };
+        if (candidate.conflict) {
+          return {
+            success: false,
+            mock: true,
+            error: `Already in your library as ${candidate.conflict.title}`,
+            error_code: "conflict",
+            conflict: candidate.conflict,
+          };
+        }
+        const game = { ...games[index]! };
+        const addF95 = candidate.f95_url && !(game.f95_url || "").trim() ? candidate.f95_url : "";
+        const addLc = candidate.lc_url && !(game.lc_url || "").trim() ? candidate.lc_url : "";
+        const existingLinks = [...(game.links ?? [])];
+        const existingSources = new Set(existingLinks.map((link) => link.source));
+        const addLinks = candidate.links.filter((link) => !existingSources.has(link.source));
+        if (addF95) game.f95_url = addF95;
+        if (addLc) game.lc_url = addLc;
+        if (addLinks.length) game.links = [...existingLinks, ...addLinks];
+        games[index] = game;
+        localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+        return {
+          success: true,
+          mock: true,
+          added: { f95_url: addF95, lc_url: addLc, links: addLinks },
+        };
       }
       default:
         return undefined;

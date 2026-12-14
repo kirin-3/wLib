@@ -6,9 +6,16 @@ import { IconArchive, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } 
 import {
   api,
   CONSERVATIVE_PLATFORM_CAPABILITIES,
+  type GameMatchCandidate,
+  type GameMatchConflict,
   type PlatformCapabilities,
   type StoreLink,
 } from "../../services/api";
+import {
+  computeAddGameFieldFill,
+  folderNameFromExePath,
+  formatCandidateLabel,
+} from "../../utils/gameMatch";
 import { commandLineArgsPlaceholder, getLaunchModeOptions, launchModeHelp } from "../../utils/launchMode";
 import type { LaunchMode } from "../../utils/launchMode";
 import { loadPlatformCapabilities } from "../../utils/platformCapabilities";
@@ -119,6 +126,8 @@ const lookup = ref<AddGameLookup | null>(null);
 const lookupFor = ref<{ source: "f95" | "lc"; url: string } | null>(null);
 // Browse or path inspection failed (a bridge exception, not a missing file).
 const exeError = ref("");
+const matchCandidates = ref<GameMatchCandidate[]>([]);
+const matchConflict = ref<GameMatchConflict | null>(null);
 const lcSuggested = ref("");
 const lcSuggestedFor = ref("");
 const threadCompleted = ref<boolean>();
@@ -468,6 +477,8 @@ watch(
     f95Touched.value = false;
     lcTouched.value = false;
     exeError.value = "";
+    matchCandidates.value = [];
+    matchConflict.value = null;
   },
 );
 
@@ -532,12 +543,37 @@ const modalRef = useTemplateRef<HTMLElement>("modalRef");
 // The thread link fills most fields, so the dialog opens with focus there.
 useModalKeyboard(modalRef, () => isOpen.value, () => void requestClose(), () => f95Input.value);
 
+const applyMatchCandidate = (candidate: GameMatchCandidate) => {
+  if (candidate.conflict) return;
+  const fill = computeAddGameFieldFill(
+    {
+      f95Url: f95Url.value,
+      lcUrl: lcUrl.value,
+      otherSitePages: otherSitePages.value,
+      links: links.value,
+    },
+    candidate,
+  );
+  f95Url.value = fill.f95Url;
+  lcUrl.value = fill.lcUrl;
+  otherSitePages.value = fill.otherSitePages;
+  matchCandidates.value = [];
+  matchConflict.value = null;
+  if (fill.filledF95) {
+    void lookupPartner("f95");
+  } else if (fill.filledLc) {
+    void lookupPartner("lc");
+  }
+};
+
 // Values filled from the exe path; replaced again when the path changes, unless edited.
 const guessed = ref({ title: "", version: "", engine: "" });
 let inspectRequest = 0;
 const inspectExePath = async () => {
   const path = exePath.value.trim();
   const request = ++inspectRequest;
+  matchCandidates.value = [];
+  matchConflict.value = null;
   if (!path) return;
   try {
     const guess = await api.inspectGamePath(path);
@@ -546,6 +582,26 @@ const inspectExePath = async () => {
     if (!version.value || version.value === guessed.value.version) version.value = guess.version || "";
     if (!engine.value || engine.value === guessed.value.engine) engine.value = guess.engine || "";
     guessed.value = { title: guess.title || "", version: guess.version || "", engine: guess.engine || "" };
+    try {
+      const matched = await api.matchGameNames([
+        { name: guess.title || "", folder: folderNameFromExePath(path) },
+      ]);
+      if (request !== inspectRequest || !isOpen.value || !matched?.success) return;
+      const result = matched.results?.[0];
+      if (!result) return;
+      if (result.status === "sure" && result.match) {
+        const conflict = result.conflict ?? result.match.conflict;
+        if (conflict) {
+          matchConflict.value = conflict;
+        } else {
+          applyMatchCandidate(result.match);
+        }
+      } else if (result.status === "unsure" && result.candidates.length) {
+        matchCandidates.value = result.candidates;
+      }
+    } catch {
+      // Offline catalog match is optional; ignore errors so manual entry stays clean.
+    }
   } catch (e) {
     console.error("Failed to inspect game path", e);
     if (request === inspectRequest && isOpen.value) exeError.value = "Could not read this file. Check the path.";
@@ -817,6 +873,46 @@ const save = () => {
                 {{ storeLabel(link.source) }} <span class="font-mono">{{ link.id }}</span>
               </li>
             </ul>
+          </div>
+
+          <div
+            v-if="matchConflict"
+            class="add-game-match-conflict"
+            role="status"
+            data-match-conflict
+          >
+            <span>Already in your library as {{ matchConflict.title }}.</span>
+            <button
+              type="button"
+              class="ui-card-btn"
+              @click="emit('open-game', matchConflict.id)"
+            >
+              Open the game
+            </button>
+          </div>
+
+          <div
+            v-else-if="matchCandidates.length"
+            class="add-game-match-candidates"
+            data-match-candidates
+          >
+            <p class="add-game-hint">Possible catalog matches:</p>
+            <div class="add-game-match-list">
+              <button
+                v-for="cand in matchCandidates"
+                :key="cand.key"
+                type="button"
+                class="ui-card-btn add-game-match-btn"
+                :disabled="!!cand.conflict"
+                :title="cand.conflict ? `Already in your library as ${cand.conflict.title}` : undefined"
+                @click="applyMatchCandidate(cand)"
+              >
+                <span>{{ formatCandidateLabel(cand) }}</span>
+                <span v-if="cand.conflict" class="add-game-match-reason">
+                  Already in your library as {{ cand.conflict.title }}
+                </span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -1284,6 +1380,41 @@ html.tv-mode .add-game-dialog {
 .add-game-footer .add-game-error {
   order: -2;
   margin-top: 0;
+}
+
+.add-game-match-conflict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem 0.75rem;
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+  color: var(--warning-text, var(--text-secondary));
+}
+
+.add-game-match-candidates {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+}
+
+.add-game-match-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.add-game-match-btn {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.75rem;
+  text-align: left;
+}
+
+.add-game-match-reason {
+  color: var(--text-muted);
 }
 
 </style>

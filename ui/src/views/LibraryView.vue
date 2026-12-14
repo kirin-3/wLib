@@ -179,10 +179,16 @@ import { filtersPaneMode, libraryFiltersPaneOpen } from "../utils/navLayout";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import { notify, notifyError, notifyUndo } from "../utils/toast";
 import {
-  addTagCsv, engineSnapshot, launchModeApplicable, launchModeSnapshot, removeTagCsv, runBulk, runBulkSaveBackup,
-  runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot, versionSnapshot, wineApplicable,
+  addTagCsv, applyBulkGameMatches, engineSnapshot, isUnlinkedForFindLinks, launchModeApplicable, launchModeSnapshot,
+  removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
+  versionSnapshot, wineApplicable, type FindLinksCatalogState, type GameMatchApplyEntry,
 } from "../utils/bulkActions";
 import BulkActionBar from "../components/BulkActionBar.vue";
+import FindLinksReviewDialog, {
+  type FindLinksReviewEntry,
+  type FindLinksReviewSelection,
+} from "../components/FindLinksReviewDialog.vue";
+import { chunkArray, folderNameFromExePath } from "../utils/gameMatch";
 import { isEngine } from "../utils/engines";
 import BulkWineDialog, { type WineChoice } from "../components/BulkWineDialog.vue";
 import { isPendingRemoval, scheduleRemoval } from "../utils/pendingRemovals";
@@ -1795,9 +1801,30 @@ const eligibleDownloads = computed(() => downloadReviewIds(eligibleUpdates.value
 })));
 const eligibleChecks = computed(() => selectedGames.value.filter(canCheckGame));
 const eligibleF95Refreshes = computed(() => selectedGames.value.filter((game) => !!game.f95_url));
+const findLinksCatalogState = ref<FindLinksCatalogState>("ready");
+const findLinksReviewOpen = ref(false);
+const findLinksReviewEntries = ref<FindLinksReviewEntry[]>([]);
+const refreshFindLinksCatalogState = async () => {
+  try {
+    const status = await api.getDiscoverStatus();
+    if (!status?.success) return;
+    if (!status.enabled) findLinksCatalogState.value = "off";
+    else if (status.ready) findLinksCatalogState.value = "ready";
+    else findLinksCatalogState.value = "preparing";
+  } catch {
+    // Keep last known state if bridge call fails.
+  }
+};
+watch(
+  () => selectedIds.value.size > 0,
+  (hasSelection) => {
+    if (hasSelection) void refreshFindLinksCatalogState();
+  },
+);
 onMounted(() => {
   onWebviewReady(() => {
     void loadPlatformCapabilities().then((capabilities) => { bulkShowRuntime.value = capabilities.platform === "linux"; });
+    void refreshFindLinksCatalogState();
   });
 });
 type BulkUpdate = (id: number, fields: Record<string, unknown>) => Promise<{ success?: boolean | undefined; error?: string | undefined }>;
@@ -1868,6 +1895,105 @@ const bulkSetSeries = async (games: GameRecord[], name: string) => {
     bulkBusy.value = false;
   }
 };
+const runBulkGameMatchApply = async (
+  entries: GameMatchApplyEntry[],
+  alreadySkipped: number,
+  openReviewCount: number,
+) => {
+  if (!entries.length) {
+    if (!openReviewCount) {
+      notify(
+        `No games linked; ${alreadySkipped} skipped.`,
+        "info",
+      );
+    }
+    return;
+  }
+  const result = await api.withLibraryBatch(() =>
+    applyBulkGameMatches(
+      entries,
+      (gameId, key) => api.applyGameMatch(gameId, key),
+      (gameId, added) => api.undoGameMatch(gameId, added),
+    ),
+  );
+  const totalSkipped = alreadySkipped + result.skipped;
+  const failedNote = result.failed ? `, ${result.failed} failed` : "";
+  if (result.changed) {
+    notifyUndo(
+      `Linked ${result.changed} game${result.changed === 1 ? "" : "s"}, ${totalSkipped} skipped${failedNote}.`,
+      () => api.withLibraryBatch(result.undo),
+    );
+  } else {
+    notifyError(`No games linked; ${totalSkipped} skipped${failedNote}.`);
+  }
+};
+
+const bulkFindLinks = async (allSelected: GameRecord[]) => {
+  const applicable = allSelected.filter(isUnlinkedForFindLinks);
+  const alreadyLinked = allSelected.length - applicable.length;
+  if (!applicable.length) return;
+  bulkBusy.value = true;
+  try {
+    const matchedById: Record<string, NonNullable<Awaited<ReturnType<typeof api.matchLibraryGames>>["results"]>[string]> = {};
+    let backendSkipped = 0;
+    for (const chunk of chunkArray(applicable.map((game) => game.id))) {
+      const resp = await api.matchLibraryGames(chunk);
+      if (!resp?.success) {
+        if (resp?.error_code === "catalog_off") {
+          findLinksCatalogState.value = "off";
+          notifyError("Find links needs the game catalog.");
+        } else if (resp?.error_code === "not_ready") {
+          findLinksCatalogState.value = "preparing";
+          notifyError("The catalog is still being prepared.");
+        } else {
+          notifyError(resp?.error || "Could not match games.");
+        }
+        return;
+      }
+      if (resp.results) {
+        Object.assign(matchedById, resp.results);
+      }
+      backendSkipped += resp.skipped?.length ?? 0;
+    }
+
+    const sureEntries: GameMatchApplyEntry[] = [];
+    const reviewEntries: FindLinksReviewEntry[] = [];
+    for (const game of applicable) {
+      const result = matchedById[String(game.id)];
+      if (!result) continue;
+      const conflict = result.conflict ?? result.match?.conflict ?? null;
+      if (result.status === "sure" && result.match && !conflict) {
+        sureEntries.push({ game, key: result.match.key });
+      } else {
+        reviewEntries.push({
+          game,
+          folder: result.folder ?? folderNameFromExePath(game.exe_path),
+          result,
+        });
+      }
+    }
+
+    await runBulkGameMatchApply(sureEntries, alreadyLinked + backendSkipped, reviewEntries.length);
+
+    if (reviewEntries.length) {
+      findLinksReviewEntries.value = reviewEntries;
+      findLinksReviewOpen.value = true;
+    }
+  } finally {
+    bulkBusy.value = false;
+  }
+};
+
+const applyFindLinksReview = async (selections: FindLinksReviewSelection[]) => {
+  if (!selections.length) return;
+  bulkBusy.value = true;
+  try {
+    await runBulkGameMatchApply(selections, 0, 0);
+  } finally {
+    bulkBusy.value = false;
+  }
+};
+
 const bulkAction = async (action: string, value = "") => {
   if (bulkBusy.value) return;
   const summary = selectionSummary.value;
@@ -1912,6 +2038,10 @@ const bulkAction = async (action: string, value = "") => {
   }
   if (action === "engine") {
     await runBulkFields(games, (game) => isEngine(game.engine, value) ? null : bulkUpdate(game.id, { engine: value }), (game) => engineSnapshot(game, bulkUpdate));
+    return;
+  }
+  if (action === "find-links") {
+    await bulkFindLinks(games);
     return;
   }
   if (action === "refresh-info") {
@@ -5459,6 +5589,7 @@ onUnmounted(() => {
         :eligible-f95-refreshes="eligibleF95Refreshes.length"
         :eligible-updates="eligibleUpdates.length"
         :eligible-downloads="eligibleDownloads.size"
+        :catalog-state="findLinksCatalogState"
         @select-all="selection.selectAll([...selectedIds, ...filteredGames.map(game => game.id)])"
         @done="clearSelection"
         @action="bulkAction"
@@ -5466,6 +5597,11 @@ onUnmounted(() => {
       />
       </div>
       <BulkWineDialog v-model="bulkWineOpen" :games="selectedGames" :running-ids="runningGameIds" @apply="applyBulkWine" />
+      <FindLinksReviewDialog
+        v-model="findLinksReviewOpen"
+        :entries="findLinksReviewEntries"
+        @apply="applyFindLinksReview"
+      />
       <UninstallDialog v-model="uninstallOpen" :games="uninstallTargets" :hidden-ids="uninstallHiddenIds" @confirm="confirmUninstall" />
       <MoveGameDialog v-model="moveOpen" :games="moveTargets" :hidden-ids="moveHiddenIds" @started="moveStarted" />
       <WebMediaDialog
