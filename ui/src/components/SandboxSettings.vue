@@ -28,6 +28,13 @@ const installing = ref(false);
 const error = ref('');
 // The sandbox is optional: a missing tool only blocks games that use it. Warn when it is unusable,
 // or when new games start sandboxed; otherwise show a neutral "Optional" state.
+const summary = computed(() => {
+  if (installing.value) return 'Installing…';
+  if (!status.value) return 'Checking…';
+  if (status.value.status === 'missing') return 'Not installed';
+  if (status.value.status !== 'ready') return 'Unavailable';
+  return defaultEnabled.value ? 'On for new games' : 'Ready · off for new games';
+});
 const statusTone = computed(() => !status.value ? 'pending' : status.value.status === 'ready' ? 'ok'
   : status.value.status === 'unusable' || defaultEnabled.value ? 'warn' : 'optional');
 const statusText = computed(() => `${statusTone.value === 'optional' ? 'Optional · ' : ''}${sandboxStatusMessage(status.value)}`);
@@ -107,11 +114,11 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 </script>
 
 <template>
-  <SettingsGroup id="sandbox" title="Sandbox">
+  <SettingsGroup id="sandbox" title="Sandbox" :summary="summary">
     <template #description>Runs a game in an isolated space. Only games with Run in sandbox need the sandbox tool.</template>
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="sandbox" /></template>
 
-    <div data-settings-row="sandbox-static-0" data-settings-bound v-show="settingsRowVisible('sandbox-static-0')" class="ui-card-row flex flex-wrap items-center justify-between gap-4">
+    <div data-settings-row="sandbox-static-0" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-0')" class="ui-card-row flex flex-wrap items-center justify-between gap-4">
       <div class="flex items-start gap-3 min-w-0 grow basis-56" role="status">
         <span class="ui-status-badge" :class="statusTone === 'ok' ? 'ui-status-badge--ok' : statusTone === 'warn' ? 'ui-status-badge--warn' : ''" aria-hidden="true">
           <IconLoader2 v-if="statusTone === 'pending'" class="w-4 h-4 animate-spin" />
@@ -130,7 +137,7 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
     <p data-settings-row="sandbox-static-1" data-settings-bound v-show="settingsRowVisible('sandbox-static-1')" class="settings-row-attached text-xs" style="color: var(--text-muted)">Sandboxing gives each game separate profile storage. Saves inside the game folder still write to that folder.</p>
     <p data-settings-row="sandbox-static-2" data-settings-bound v-show="settingsRowVisible('sandbox-static-2')" v-if="platform === 'linux'" class="settings-row-attached text-xs" style="color: var(--text-muted)">Sandboxed Proton games make a temporary runtime copy for each launch, using extra disk space and startup time. Cheat Engine auto-injection is unavailable for these games.</p>
 
-    <div data-settings-row="sandbox-static-3" data-settings-bound v-show="settingsRowVisible('sandbox-static-3')" v-if="status?.status === 'missing' && info" class="ui-card-row space-y-3">
+    <div data-settings-row="sandbox-static-3" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-3')" v-if="status?.status === 'missing' && info" class="ui-card-row space-y-3">
       <h5 class="text-sm font-medium" style="color: var(--text-primary)">Install the sandbox tool</h5>
       <div v-if="info.command" class="command flex items-center gap-2 rounded-lg pl-3 pr-1 py-1">
         <code class="text-xs font-mono break-all flex-1 min-w-0">{{ info.command }}</code>
@@ -145,16 +152,16 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
       </div>
     </div>
 
-    <p data-settings-row="sandbox-static-4" data-settings-bound v-show="settingsRowVisible('sandbox-static-4')" v-if="installing" class="ui-callout" role="status">
+    <p data-settings-row="sandbox-static-4" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-4')" v-if="installing" class="ui-callout" role="status">
       <IconLoader2 class="w-4 h-4 shrink-0 animate-spin" style="color: var(--brand)" />
       Installing sandbox tool. Complete the system authentication prompt if one appears.
     </p>
-    <p data-settings-row="sandbox-static-5" data-settings-bound v-show="settingsRowVisible('sandbox-static-5')" v-if="error" class="ui-callout ui-callout--danger" role="alert">
+    <p data-settings-row="sandbox-static-5" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-5')" v-if="error" class="ui-callout ui-callout--danger" role="alert">
       <IconAlertTriangle class="w-4 h-4 shrink-0" />
       <span class="break-words min-w-0">{{ error }}</span>
     </p>
 
-    <SettingRow data-settings-row="sandbox-static-6" data-settings-bound v-show="settingsRowVisible('sandbox-static-6')" v-if="platform === 'windows'"
+    <SettingRow data-settings-row="sandbox-static-6" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-6')" v-if="platform === 'windows'"
       label="Custom Sandboxie Start.exe">
       <template #help><span class="font-mono break-all">{{ customPath || 'Use the detected installation' }}</span></template>
       <button class="ui-card-btn" @click="choosePath">Choose Start.exe</button>

@@ -53,7 +53,7 @@ async page => {
 
     // Install from Settings, then Auto detect uses EasyRPG.
     await goto('/settings'); await page.reload();
-    await page.locator('#easyrpg').scrollIntoViewIfNeeded();
+    await page.locator('#easyrpg .settings-group-toggle').click();
     await page.getByTestId('easyrpg-install').click();
     await page.getByTestId('easyrpg-status').getByText('Uses the copy wLib installed').waitFor();
     await goto('/'); await page.reload();
@@ -101,7 +101,7 @@ async page => {
     // Windows Settings: no Flatpak note, Install offered when missing.
     await page.evaluate(() => localStorage.removeItem('wlib-mock-easyrpg'));
     await goto('/settings'); await page.reload();
-    await page.locator('#easyrpg').scrollIntoViewIfNeeded();
+    await page.locator('#easyrpg .settings-group-toggle').click();
     await page.getByTestId('easyrpg-install').waitFor();
     check(!await page.locator('#easyrpg').getByText('Flatpak').count(), 'No Flatpak note on Windows');
     return 'PASS: Linux missing/installed/off/DynRPG notes, Install from Settings, MV games unchanged, Windows switch';

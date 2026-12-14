@@ -61,7 +61,7 @@ onUnmounted(() => { disposed = true; });
 </script>
 
 <template>
-  <SettingsGroup id="windows-tools" title="Japanese locale">
+  <SettingsGroup id="windows-tools" title="Japanese locale" :summary="!status ? 'Checking…' : status.status === 'ready' ? 'Locale Emulator ready' : status.status === 'missing' ? 'Locale Emulator not detected' : 'Check Locale Emulator'">
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="windows" /></template>
     <div data-settings-row="windows-tools-static-1" data-settings-bound data-keywords="locale emulator japanese leproc mojibake" v-show="settingsRowVisible('windows-tools-static-1')"
       class="ui-card-row space-y-3">

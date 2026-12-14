@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { formatBackupLabel, getSaveActionState } from "./gameSaves.ts";
+import { formatBackupLabel, getSaveActionState, parseBackupLimit } from "./gameSaves.ts";
 
 const base = { effective: "/saves", effectiveExists: true, eligibleDetected: 1, detected: 1, busy: false };
 
@@ -47,4 +47,11 @@ test("backup names become readable labels", () => {
   assert.equal(formatBackupLabel("2026-10-23_12-00-05"), "2026-10-23 12:00:05");
   assert.equal(formatBackupLabel("2026-10-23_12-00-05-1"), "2026-10-23 12:00:05 (2)");
   assert.equal(formatBackupLabel("notes"), "notes");
+});
+
+test("only a whole backup limit from 1 through 99 can replace the saved policy", () => {
+  for (const draft of ["", " ", "0", "-1", "1.9", "1e1", "0x10", "100", "💾", "9".repeat(100)]) {
+    assert.equal(parseBackupLimit(draft), null, draft);
+  }
+  for (const draft of ["1", " 17 ", "99"]) assert.equal(parseBackupLimit(draft), Number(draft));
 });

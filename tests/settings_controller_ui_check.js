@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 async page => {
   const url=page.url(), viewport=page.viewportSize();
-  const old=await page.evaluate(() => [localStorage.getItem('wlib-mock-platform'),localStorage.getItem('wlib-mock-settings')]);
+  const keys = ['wlib-mock-platform','wlib-mock-settings','wlib-interface-scale','wlib-tv-mode','wlib-accent'];
+  const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   try {
     await page.setViewportSize({width:1440,height:800});
     await page.evaluate(() => { localStorage.setItem('wlib-mock-platform','linux'); localStorage.setItem('wlib-mock-settings',JSON.stringify({})); delete window.pywebview; });
     await page.goto(new URL('/#/settings',url).toString()); await page.reload();
-    await page.locator('#settings-proton-path').waitFor();
+    const runnerToggle = page.locator('#wine-proton .settings-group-toggle');
+    await runnerToggle.waitFor();
     const dispatch = async action => page.evaluate(async action => {
       const url = '/src/utils/controllerActions.ts'; // by URL: the resource timing buffer can be full in Vite dev
       (await import(url)).dispatchController(action, () => {});
@@ -23,12 +25,71 @@ async page => {
     await dispatch({type:'activate'}); await dispatch({type:'nextTab'});
     if (!await page.evaluate(() => !!document.activeElement?.closest('#steam'))) throw Error('RB did not focus next section');
     const proton = page.locator('#settings-proton-path');
+    await runnerToggle.focus();
+    await dispatch({type:'activate'});
+    await proton.waitFor();
     await proton.fill('/keyboard-save');
     await page.keyboard.press('ArrowDown');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-settings') || '{}').proton_path === '/keyboard-save');
-    return 'PASS: left, A, Y, RB and keyboard focus movement saves';
+    const settle = () => page.evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))));
+    const checkJump = async (id, scale) => {
+      await settle();
+      const state = await page.evaluate(id => {
+        const section = document.getElementById(id), active = document.activeElement;
+        const control = (active.closest('label') || active).getBoundingClientRect();
+        const head = section.firstElementChild.getBoundingClientRect();
+        const main = document.querySelector('main').getBoundingClientRect();
+        const bar = document.querySelector('.settings-narrow-bar').getBoundingClientRect();
+        return {
+          gap: head.top - (bar.height ? bar.bottom : main.top),
+          visible: section.contains(active) && control.top >= head.bottom && control.bottom <= main.bottom,
+          current: document.querySelector('[data-settings-nav] [aria-current]')?.dataset.sectionId,
+          scale: Number(document.documentElement.style.getPropertyValue('--ui-scale')) * 100,
+        };
+      }, id);
+      if (Math.abs(state.gap) > 2 || !state.visible || state.current !== id || state.scale !== scale)
+        throw Error(`Bad ${id} jump at ${scale}%: ${JSON.stringify(state)}`);
+    };
+    await page.setViewportSize({width:1280,height:800});
+    const appearance = page.locator('[data-section-id="appearance"]');
+    for (const scale of [80, 100, 120, 150, 'tv']) {
+      await page.locator('#interface-scale').selectOption(scale === 'tv' ? '100' : String(scale));
+      await page.locator('#tv-mode').selectOption(scale === 'tv' ? 'on' : 'off');
+      await settle();
+      await appearance.press('Enter');
+      await checkJump('appearance', scale === 'tv' ? 150 : scale);
+      await dispatch({type:'prevTab'});
+      await checkJump('sources', scale === 'tv' ? 150 : scale);
+      await appearance.focus();
+      await dispatch({type:'activate'});
+      await checkJump('appearance', scale === 'tv' ? 150 : scale);
+    }
+    const radios = page.locator('#appearance [role="radio"]');
+    await radios.first().press('ArrowLeft');
+    if (!await radios.last().evaluate(el => el === document.activeElement && el.ariaChecked === 'true')) throw Error('Accent did not wrap');
+    await page.keyboard.press('ArrowDown');
+    if (await page.locator('#appearance [role="radio"][tabindex="0"]').count() !== 1 ||
+        !await radios.first().evaluate(el => el === document.activeElement && el.ariaChecked === 'true')) throw Error('Accent tab stop did not follow selection');
+    await page.keyboard.press('Tab');
+    if (!await page.locator('.accent-color-input').evaluate(el => el === document.activeElement && !el.closest('[role="radiogroup"]'))) throw Error('Tab did not reach Custom separately');
+    await page.keyboard.press('Shift+Tab');
+    await dispatch({type:'move',direction:'right'});
+    await dispatch({type:'activate'});
+    if (!await radios.nth(1).evaluate(el => el === document.activeElement && el.ariaChecked === 'true')) throw Error('Controller could not choose the next accent');
+
+    await page.setViewportSize({width:960,height:720});
+    await settle();
+    const picker = page.locator('#settings-section-select');
+    await picker.press('End');
+    await page.keyboard.press('ArrowUp');
+    if (await picker.inputValue() !== 'steam' || !await picker.evaluate(el => el === document.activeElement)) throw Error('Section arrows left the menu');
+    await page.keyboard.press('End');
+    await page.keyboard.press('Tab');
+    await checkJump('advanced', 150);
+    if (!await page.locator('#settings-enable-logging').evaluate(el => el === document.activeElement)) throw Error('Tab missed the first usable control');
+    return 'PASS: section jumps at all tested scales, TV, narrow picker, accents, controller and keyboard saves';
   } finally {
-    await page.evaluate(old => { delete window.pywebview; for (const [i,k] of ['wlib-mock-platform','wlib-mock-settings'].entries()) old[i] === null ? localStorage.removeItem(k) : localStorage.setItem(k,old[i]); },old);
+    await page.evaluate(({keys,old}) => { delete window.pywebview; for (const [i,k] of keys.entries()) old[i] === null ? localStorage.removeItem(k) : localStorage.setItem(k,old[i]); },{keys,old});
     if(viewport) await page.setViewportSize(viewport); await page.goto(url);
   }
 }

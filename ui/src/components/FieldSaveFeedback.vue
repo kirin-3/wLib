@@ -8,7 +8,7 @@ import { errorReason } from "../utils/toast";
 defineProps<{ state: FieldSaveState; error: string }>();
 </script>
 <template>
-  <p v-if="state === 'error'" class="save-status-error" role="alert">
+  <p v-if="state === 'error'" data-save-error class="save-status-error" role="alert">
     <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
     <span>Not saved. {{ errorReason(error) }}</span>
   </p>

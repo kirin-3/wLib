@@ -17,3 +17,33 @@ test("a matching title shows all rows and empty results are possible", () => {
   assert.deepEqual(matchSettings(sections, "missing"), { sectionIds: [], rowIds: [] });
   assert.equal(matchSettings(sections, " ").rowIds.length, 3);
 });
+
+test("words can span a label, aliases and group context, with direct labels first", () => {
+  const running = [{ id: "running", title: "Running games", rows: [
+    { id: "setup", label: "Setup", keywords: "wine proton", context: "Check the path" },
+    { id: "tool", label: "Tools", keywords: "wine path", context: "Proton" },
+    { id: "runner", label: "Proton / Wine executable path", keywords: "" },
+  ] }];
+  assert.deepEqual(matchSettings(running, " PROTON   path ").rowIds, ["runner", "setup", "tool"]);
+  assert.deepEqual(matchSettings(running, "path Wine").rowIds, ["runner", "tool", "setup"]);
+  assert.deepEqual(matchSettings(running, "running setup").rowIds, ["setup"]);
+  assert.deepEqual(matchSettings(running, "proton unknown").rowIds, []);
+});
+
+test("section names outrank incidental labels while specific queries keep their direct match", () => {
+  const registry = [
+    { id: "sources", title: "Sources", rows: [
+      { id: "catalog", label: "Download the game catalog", keywords: "" },
+      { id: "provider", label: "Steam", keywords: "provider" },
+    ] },
+    { id: "downloads", title: "Downloads", rows: [
+      { id: "folder", label: "Folder", keywords: "" },
+      { id: "queue", label: "Queue", keywords: "" },
+    ] },
+    { id: "steam", title: "Steam", rows: [{ id: "account", label: "Account", keywords: "" }] },
+  ];
+  assert.deepEqual(matchSettings(registry, " Download ").rowIds, ["folder", "queue", "catalog"]);
+  assert.deepEqual(matchSettings(registry, "Steam").rowIds, ["account", "provider"]);
+  assert.deepEqual(matchSettings(registry, "steam provider").rowIds, ["provider"]);
+  assert.deepEqual(matchSettings(registry, "download catalog").rowIds, ["catalog"]);
+});

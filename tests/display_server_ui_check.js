@@ -72,10 +72,10 @@ async page => {
     const search = page.locator("#settings-search-desktop");
     for (const keyword of ["x11", "wayland"]) {
       await search.fill(keyword);
-      await page.locator("#settings-proton-path").waitFor({ state: "hidden" });
+      await page.locator("#wine-proton .settings-group-toggle").waitFor({ state: "hidden" });
       await settingsSelect.waitFor({ state: "visible" });
       await search.fill("");
-      await page.locator("#settings-proton-path").waitFor({ state: "visible" });
+      await page.locator("#wine-proton .settings-group-toggle").waitFor({ state: "visible" });
     }
     await goto("/");
     await openLaunch();

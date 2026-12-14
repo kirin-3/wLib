@@ -1,4 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+/** Retention can delete older backups. Never round or clamp an edit into a policy. */
+export function parseBackupLimit(draft: string): number | null {
+  return /^[1-9][0-9]?$/.test(draft.trim()) ? Number(draft) : null;
+}
+
 export interface SaveActionInput {
   effective: string;
   effectiveExists: boolean;

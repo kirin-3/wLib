@@ -59,7 +59,7 @@ onMounted(async () => {
 </script>
 
 <template>
-  <SettingsGroup id="custom-tools" title="Custom tools" class="companion-settings"
+  <SettingsGroup id="custom-tools" title="Custom tools" :summary="draft ? 'Editing tool' : tools.length === 1 ? '1 tool' : tools.length + ' tools'" class="companion-settings"
     description="Open helpers from a running game's right-click menu. Wine tools use the game's runner and prefix and close with it. Native and Command tools keep running.">
     <template #actions>
       <span class="flex items-center gap-3 shrink-0">

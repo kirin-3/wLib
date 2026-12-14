@@ -124,7 +124,7 @@ const rtpRows = computed(() => [
 </script>
 
 <template>
-  <SettingsGroup id="easyrpg" title="EasyRPG Player" data-keywords="easyrpg rpg maker 2000 2003 rm2k rm2k3 rtp player">
+  <SettingsGroup id="easyrpg" title="EasyRPG Player" :summary="installing ? 'Installing…' : !status ? 'Checking…' : status.available ? 'Ready' : 'Not available'" data-keywords="easyrpg rpg maker 2000 2003 rm2k rm2k3 rtp player">
     <template #description>
       <template v-if="windows">Runs RPG Maker 2000 and 2003 games in place of RPG_RT.exe. Turn on "Play with EasyRPG" on a game's Launch tab.</template>
       <template v-else>Runs RPG Maker 2000 and 2003 games without Wine. Auto detect uses it when it is available.</template>

@@ -2,20 +2,42 @@
 export interface SettingsSearchSection {
   id: string;
   title: string;
-  rows: { id: string; label: string; keywords: string }[];
+  rows: { id: string; label: string; keywords: string; context?: string }[];
 }
 
-/** Return matching section and row IDs without mutating the supplied registry. */
+export function settingsSearchTerms(query: string) {
+  return query.trim().toLowerCase().split(/\s+/).filter(Boolean);
+}
+
+/** Keep sections in page order. Return the strongest row first for scrolling,
+ * preserving DOM order among equally good matches. */
 export function matchSettings(sections: SettingsSearchSection[], query: string) {
-  const term = query.trim().toLocaleLowerCase();
+  const terms = settingsSearchTerms(query);
+  const phrase = terms.join(" ");
   const sectionIds: string[] = [];
-  const rowIds: string[] = [];
+  const matches: { id: string; score: number }[] = [];
   for (const section of sections) {
-    const wholeSection = !term || section.title.toLocaleLowerCase().includes(term);
-    const matches = section.rows.filter(row => wholeSection ||
-      `${row.label} ${row.keywords}`.toLocaleLowerCase().includes(term));
-    if (matches.length) sectionIds.push(section.id);
-    rowIds.push(...matches.map(row => row.id));
+    const before = matches.length;
+    const title = section.title.toLowerCase();
+    // A section name (including "download" for Downloads) beats an incidental
+    // label such as "Download the game catalog". Short fragments still favor labels.
+    const namedSection = title === phrase || title === phrase + "s";
+    const wholeSection = terms.every(term => title.includes(term));
+    for (const row of section.rows) {
+      if (wholeSection) {
+        matches.push({ id: row.id, score: namedSection ? 4 : 1 });
+        continue;
+      }
+      const label = row.label.toLowerCase();
+      const direct = label + " " + row.keywords.toLowerCase();
+      const all = direct + " " + title + " " + (row.context || "").toLowerCase();
+      if (!terms.every(term => all.includes(term))) continue;
+      const score = terms.every(term => label.includes(term)) ? 3 :
+        terms.every(term => direct.includes(term)) ? 2 : 0;
+      matches.push({ id: row.id, score });
+    }
+    if (matches.length > before) sectionIds.push(section.id);
   }
-  return { sectionIds, rowIds };
+  matches.sort((a, b) => b.score - a.score);
+  return { sectionIds, rowIds: matches.map(row => row.id) };
 }

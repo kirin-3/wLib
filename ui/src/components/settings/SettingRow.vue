@@ -53,7 +53,7 @@ const headingTag = inject(settingsGroupTitle, null) ? "h5" : "h4";
       </div>
     </div>
     <div v-if="layout === 'stacked' && $slots.default" class="setting-row-body"><slot /></div>
-    <p v-if="saveState === 'error'" class="save-status-error setting-row-error" role="alert">
+    <p v-if="saveState === 'error'" data-save-error class="save-status-error setting-row-error" role="alert">
       <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
       <span>Not saved. {{ errorReason(saveError) }}</span>
     </p>

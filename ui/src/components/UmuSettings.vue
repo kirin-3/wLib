@@ -58,6 +58,13 @@ const runtimeMessage = computed(() => {
 // The runtime that umu needs follows the default runner: the page calls this after the runner is saved.
 defineExpose({ refresh });
 // umu is optional while the default runner is Wine; warn only when Proton needs it.
+const summary = computed(() => {
+  if (download.value.running || runtime.value.running) return 'Setting up…';
+  if (error.value || download.value.error || runtime.value.error) return 'Setup failed';
+  if (umu.value.python3 === false) return 'Needs Python 3';
+  if (!umu.value.path) return props.required ? 'Setup required' : 'Optional · not installed';
+  return runtime.value.ready ? 'Ready' : 'Runtime not prepared';
+});
 const umuTone = computed(() => umu.value.path ? 'ok' : props.required ? 'warn' : '');
 const umuText = computed(() => {
   if (umu.value.path) return `${umu.value.source === 'system' ? 'System' : 'wLib download'}: ${umu.value.path}${umu.value.version ? ` (${umu.value.version})` : ''}`;
@@ -68,7 +75,7 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 </script>
 
 <template>
-  <SettingsGroup id="umu" title="Proton (umu)">
+  <SettingsGroup id="umu" title="Proton (umu)" :summary="summary">
     <template #description>umu-launcher runs Proton outside Steam. Wine games do not need it.</template>
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="proton-through-umu-launcher" /></template>
 

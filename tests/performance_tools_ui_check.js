@@ -21,10 +21,13 @@ async (page) => {
   };
   await initialize("linux");
   await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.locator('#wine-proton .settings-group-toggle').click();
+  await page.locator('#performance .settings-group-toggle').click();
   await page.getByRole("button", { name: "Winecfg" }).waitFor();
   check(await page.getByRole("switch", { name: "GameMode" }).isDisabled(), "Missing GameMode is not disabled");
   check(await page.getByRole("switch", { name: "MangoHud" }).isDisabled(), "Missing MangoHud is not disabled");
   await page.getByRole("link", { name: "Library", exact: true }).click();
+  await page.locator("#wine-proton").waitFor({ state: "detached" });
   await page.evaluate(async () => {
     const { api } = await import("/src/services/api.ts");
     window.__performanceCalls = [];
@@ -36,6 +39,8 @@ async (page) => {
     api.updateGame = async (...args) => { window.__performanceCalls.push(["game", ...args]); return update(...args); };
   });
   await page.getByRole("link", { name: "Settings", exact: true }).click();
+  await page.locator('#wine-proton .settings-group-toggle').click();
+  await page.locator('#performance .settings-group-toggle').click();
   const gmSwitch = page.getByRole("switch", { name: "GameMode" });
   await page.waitForFunction(() => { const el = document.querySelector('input[aria-label="GameMode"]'); return el && !el.disabled; });
   await page.locator("#settings-prefix-path").fill("/tmp/unsaved-prefix");

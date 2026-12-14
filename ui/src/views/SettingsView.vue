@@ -12,7 +12,7 @@ import SettingRow from "../components/settings/SettingRow.vue";
 import SettingsGroup from "../components/settings/SettingsGroup.vue";
 import SettingsHelpLink from "../components/settings/SettingsHelpLink.vue";
 import RunningGamesReadiness from "../components/settings/RunningGamesReadiness.vue";
-import { isRunnerPath, optionalToolsSummary, windowsReadiness, type OptionalTool, type ReadinessTarget, type UmuReadiness } from "../utils/settingsReadiness";
+import { runnerLabel, isRunnerPath, optionalToolsSummary, windowsReadiness, type OptionalTool, type ReadinessTarget, type UmuReadiness } from "../utils/settingsReadiness";
 import { useSaveStatus } from "../composables/useSaveStatus";
 import type { LcPlusMode, LcPlusStatus, SettingsPayload, SourceProvider } from "../services/api";
 import { lcPlusCheckedAt, lcPlusCheckReason, lcPlusDetectedText } from "../utils/lewdcorner";
@@ -27,8 +27,9 @@ import { formatLibraryFreeSpace } from "../utils/installArchive";
 import type { LibraryFolder } from "../services/api";
 import { computed, reactive, ref, useTemplateRef, onMounted, onUnmounted, watch, nextTick, provide } from "vue";
 import { onBeforeRouteLeave, useRoute } from "vue-router";
-import { settingsVisibleRows } from "../utils/settingsVisibility";
-import { matchSettings, type SettingsSearchSection } from "../utils/settingsSearch";
+import { settingsDisclosures, settingsVisibleRows } from "../utils/settingsVisibility";
+import { parseBackupLimit } from "../utils/gameSaves";
+import { matchSettings, settingsSearchTerms, type SettingsSearchSection } from "../utils/settingsSearch";
 import { pickActiveSection } from "../utils/settingsNav";
 import { useEventListener } from "../composables/useEventListener";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
@@ -70,7 +71,7 @@ import {
   themePreference,
   type ThemePreference,
 } from "../utils/themePreference";
-import { INTERFACE_SCALE_OPTIONS, interfaceScale, setInterfaceScale } from "../utils/interfaceScalePreference";
+import { INTERFACE_SCALE_OPTIONS, interfaceScale, setInterfaceScale, toCssPx } from "../utils/interfaceScalePreference";
 import {
   TEXT_SIZE_OPTIONS,
   setTextSizePreference,
@@ -335,7 +336,12 @@ const openPrefixTool = async (tool: "winecfg" | "winetricks") => {
 // Save backups to keep per game: a preset, or "custom" with its own number.
 const KEEP_PRESETS = [1, 3, 5, 10, 20];
 const keepChoice = ref("all");
-const keepCustom = ref(10);
+const savedKeep = ref<SaveBackupKeep>("all");
+const keepCustom = ref("");
+const keepInvalid = ref(false);
+const keepInput = useTemplateRef<HTMLInputElement>("keepInput");
+const keepCancel = useTemplateRef<HTMLButtonElement>("keepCancel");
+const keepSelect = useTemplateRef<HTMLSelectElement>("keepSelect");
 const savingKeep = ref(false);
 const keepStatus = useSaveStatus();
 const savingLogging = ref(false);
@@ -562,12 +568,33 @@ const windowsSetup = computed(() => windowsReadiness({
   runnerPathOk: runnerPathOk.value,
   umu: umuReadiness.value,
 }));
+const performanceOptions = computed<OptionalTool[]>(() => [
+  { name: "GameMode", installed: performanceToolsLoaded.value ? performanceTools.value.gamemode : null },
+  { name: "MangoHud", installed: performanceToolsLoaded.value ? performanceTools.value.mangohud : null },
+  { name: "Gamescope", installed: gamescope.status.value ? gamescope.status.value.installed : null },
+]);
+const performanceSummary = computed(() => {
+  const tools = performanceOptions.value;
+  if (tools.some(tool => tool.installed === null)) return "Checking…";
+  const enabled = [gamemodeEnabled.value, mangohudEnabled.value, gamescope.values.gamescope_enabled];
+  const active = tools.filter((tool, i) => tool.installed && enabled[i]);
+  if (active.length) return active.map(tool => tool.name).join(", ") + " on";
+  return tools.some(tool => tool.installed) ? "All off" : "No tools installed";
+});
+const runnerSummary = computed(() => {
+  if (windowsSetup.value.action?.target === "wine-proton") return "Runner path not found";
+  if (windowsSetup.value.usesProton === null) return "Checking…";
+  const runner = savedValues.value.protonPath || (windowsSetup.value.usesProton ? "UMU-Proton" : "wine");
+  return runnerLabel(runner, availableRunners.value);
+});
+const engineSummary = computed(() => {
+  const mod = savedValues.value.urmPath ? "URM file set" : "No URM file";
+  if (!platformCapabilities.value.rpgmaker_linux) return mod;
+  if (rpgmakerRunnerUi.value.installing) return "Installing…";
+  return (rpgmakerLinuxRunnerStatus.value.available ? "RPG Maker runner ready" : "No RPG Maker runner") + " · " + mod;
+});
 const optionalTools = computed(() => {
-  const tools: OptionalTool[] = [
-    { name: "GameMode", installed: performanceToolsLoaded.value ? performanceTools.value.gamemode : null },
-    { name: "MangoHud", installed: performanceToolsLoaded.value ? performanceTools.value.mangohud : null },
-    { name: "Gamescope", installed: gamescope.status.value ? gamescope.status.value.installed : null },
-  ];
+  const tools = [...performanceOptions.value];
   if (platformCapabilities.value.rpgmaker_linux) {
     const known = settingsLoaded.value && !settingsLoadError.value;
     tools.push(
@@ -580,49 +607,61 @@ const optionalTools = computed(() => {
 });
 // Jump to the group that does the next step, and focus its main button or field.
 const goToSetup = async (target: ReadinessTarget) => {
+  expandTarget(document.getElementById(target));
+  await revealSettings();
   scrollToSection("running-games", false, target);
-  await nextTick();
   const control = target === "wine-proton"
     ? document.getElementById("settings-proton-path")
     : document.querySelector<HTMLElement>(`#${target} [data-readiness-target]`);
   control?.focus({ preventScroll: true });
 };
 
-const applyKeepSetting = (keep: SaveBackupKeep | undefined) => {
-  if (typeof keep !== "number") {
-    keepChoice.value = "all";
-  } else if (KEEP_PRESETS.includes(keep)) {
-    keepChoice.value = String(keep);
-  } else {
-    keepChoice.value = "custom";
-    keepCustom.value = keep;
-  }
+const resetKeep = () => {
+  const keep = savedKeep.value;
+  const custom = typeof keep === "number" && !KEEP_PRESETS.includes(keep);
+  keepChoice.value = custom ? "custom" : String(keep);
+  keepCustom.value = custom ? String(keep) : "";
+  keepInvalid.value = false;
 };
 
-const persistKeep = async (value: SaveBackupKeep, previous: { choice: string; custom: number }) => {
-  savingKeep.value = true;
-  if (!(await saveNow(keepStatus, { save_backup_keep: value }))) {
-    keepChoice.value = previous.choice;
-    keepCustom.value = previous.custom;
+const cancelKeep = () => {
+  resetKeep();
+  keepStatus.clear();
+  keepSelect.value?.focus();
+};
+
+const persistKeep = async (value: SaveBackupKeep) => {
+  if (savingKeep.value) return;
+  if (value !== savedKeep.value) {
+    savingKeep.value = true;
+    const saved = await saveNow(keepStatus, { save_backup_keep: value });
+    savingKeep.value = false;
+    if (saved) {
+      savedKeep.value = value;
+      persistedGeneration++;
+    } else if (keepChoice.value === "custom") return; // Leave the failed draft available for retry.
   }
-  savingKeep.value = false;
+  resetKeep();
 };
 
 const onKeepChoice = (event: Event) => {
-  const previous = { choice: keepChoice.value, custom: keepCustom.value };
-  const choice = (event.target as HTMLSelectElement).value;
-  keepChoice.value = choice;
-  void persistKeep(choice === "all" ? "all" : choice === "custom" ? keepCustom.value : Number(choice), previous);
+  keepStatus.clear();
+  keepInvalid.value = false;
+  keepChoice.value = (event.target as HTMLSelectElement).value;
+  if (keepChoice.value === "custom") {
+    keepCustom.value = "";
+    void nextTick(() => keepInput.value?.focus());
+    return;
+  }
+  void persistKeep(keepChoice.value === "all" ? "all" : Number(keepChoice.value));
 };
 
 const onKeepCustom = (event: Event) => {
-  const previous = { choice: keepChoice.value, custom: keepCustom.value };
-  const input = event.target as HTMLInputElement;
-  const parsed = Math.trunc(Number(input.value));
-  const next = Number.isFinite(parsed) ? Math.min(99, Math.max(1, parsed)) : previous.custom;
-  keepCustom.value = next;
-  input.value = String(next);
-  if (next !== previous.custom) void persistKeep(next, previous);
+  if (event instanceof FocusEvent && keepCancel.value && event.relatedTarget === keepCancel.value) return;
+  if (savingKeep.value || keepChoice.value !== "custom") return;
+  const value = parseBackupLimit(keepCustom.value);
+  keepInvalid.value = value === null;
+  if (value !== null) void persistKeep(value);
 };
 
 const applySettings = (data: SettingsResponse) => {
@@ -665,7 +704,13 @@ const applySettings = (data: SettingsResponse) => {
   webPlayerDevtools.value = data.web_player_devtools !== false;
   if (graphicsRenderingStatus.state.value !== "saving") graphicsRendering.value = normalizeGraphicsRendering(data.graphics_rendering);
   graphicsFallback.value = normalizeGraphicsFallback(data.graphics_fallback);
-  applyKeepSetting(data.save_backup_keep);
+  // Another field's autosave can reload settings while a custom limit is being edited.
+  if (!savingKeep.value) {
+    const editing = keepChoice.value === "custom" &&
+      (savedKeep.value === "all" || keepCustom.value !== String(savedKeep.value) || keepInput.value === document.activeElement);
+    savedKeep.value = data.save_backup_keep ?? "all";
+    if (!editing) resetKeep();
+  }
   savedValues.value = formValues();
 };
 
@@ -753,6 +798,20 @@ const accentOptions: { value: AccentPreset; label: string; dark: string; light: 
   { value: "rose", label: "Rose", dark: "#fb7185", light: "#e11d48" },
   { value: "orange", label: "Orange", dark: "#fb923c", light: "#c2410c" },
 ];
+
+// Keyboard arrows select immediately. Controller movement still navigates
+// the buttons spatially and A applies the focused preset.
+const onAccentKey = (event: KeyboardEvent, index: number) => {
+  const moves: Record<string, number> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
+  const step = moves[event.key];
+  if (!step || event.altKey || event.ctrlKey || event.metaKey) return;
+  event.preventDefault();
+  const radios = (event.currentTarget as HTMLElement).parentElement?.querySelectorAll<HTMLButtonElement>('[role="radio"]');
+  if (!radios?.length) return;
+  const next = radios[(index + step + radios.length) % radios.length];
+  next?.focus();
+  next?.click();
+};
 
 const isCustomAccent = computed(() => accentPreference.value.startsWith("#"));
 // Keeps the picker's last color while a preset is selected.
@@ -1523,6 +1582,24 @@ const narrowBarHeight = () => (narrowBar.value?.getClientRects().length ? narrow
 const searchQuery = ref("");
 const visibleRows = ref<Set<string> | null>(null);
 provide(settingsVisibleRows, visibleRows);
+// Search temporarily opens matching groups. User toggles during a search last until the next query.
+const openGroups = reactive(new Set<string>());
+const closedMatches = reactive(new Set<string>());
+const lockedGroups = ref(new Set<string>());
+provide(settingsDisclosures, {
+  expanded: id => lockedGroups.value.has(id) || (searchQuery.value.trim() ? !closedMatches.has(id) : openGroups.has(id)),
+  locked: id => lockedGroups.value.has(id),
+  toggle(id) {
+    if (lockedGroups.value.has(id)) return;
+    const groups = searchQuery.value.trim() ? closedMatches : openGroups;
+    if (groups.has(id)) groups.delete(id);
+    else groups.add(id);
+  },
+});
+const expandTarget = (target: HTMLElement | null) => {
+  const group = target?.closest<HTMLElement>("[data-settings-group]");
+  if (group) openGroups.add(group.id);
+};
 const settingsRowVisible = (id: string) => !visibleRows.value || visibleRows.value.has(id);
 const activeSection = ref("library");
 const shownSectionIds = ref<string[]>([]);
@@ -1545,21 +1622,40 @@ const shownSections = computed(() => sectionRegistry.value.filter(section => sho
 const sectionVisible = (id: string) => !searchQuery.value.trim() || shownSectionIds.value.includes(id);
 // Scroll a section, or a group or row inside it, to the top of <main>. A
 // target inside a section stops under the section's sticky heading.
-const scrollToSection = (id: string, focus = false, targetId = id) => {
+const scrollToSection = (id: string, focus = false, targetId: string | HTMLElement = id, pinMs = 400) => {
   const section = document.getElementById(id);
-  const target = targetId === id ? section : document.getElementById(targetId);
+  const target = typeof targetId === "string" ? document.getElementById(targetId) : targetId;
   const main = settingsRoot.value?.closest<HTMLElement>("main");
   if (!section || !target || !main || !shownSectionIds.value.includes(id)) return;
-  // -1px: the target's own top line hides under the heading's bottom line.
-  const heading = target === section ? 0 : Math.max(0, (section.firstElementChild?.getBoundingClientRect().height || 0) - 1);
-  const top = main.scrollTop + target.getBoundingClientRect().top - main.getBoundingClientRect().top - heading - narrowBarHeight();
-  main.scrollTo({ top, behavior: "instant" });
-  // Short sections at the end cannot scroll to the top. Keep the chosen
-  // section current until a scroll moves the page away from this jump.
-  jumpTop = main.scrollTop;
-  activeSection.value = id;
-  // The quiet Help links are not where a jump should land.
-  if (focus) focusCandidates(target).find(el => !el.hasAttribute("data-settings-help"))?.focus({ preventScroll: true });
+  const control = focus ? focusCandidates(target).find(el => el.tabIndex >= 0 && !el.hasAttribute("data-settings-help")) : null;
+  control?.focus({ preventScroll: true });
+  const align = () => {
+    // -1px: the target's own top line hides under the heading's bottom line.
+    const heading = target === section ? 0 : Math.max(0, (section.firstElementChild?.getBoundingClientRect().height || 0) - 1);
+    const distance = target.getBoundingClientRect().top - main.getBoundingClientRect().top - heading - narrowBarHeight();
+    main.scrollTo({ top: main.scrollTop + toCssPx(distance), behavior: "instant" });
+    if (control) {
+      // A tall introductory block can put the first control below a short TV viewport.
+      const visual = control.matches(".sr-only") ? control.closest("label") ?? control : control;
+      const overflow = visual.getBoundingClientRect().bottom - main.getBoundingClientRect().bottom;
+      if (overflow > 0) main.scrollBy({ top: toCssPx(overflow) + 8, behavior: "instant" });
+    }
+    // Short sections at the end cannot scroll to the top. Keep the chosen
+    // section current until a scroll moves the page away from this jump.
+    jumpTop = main.scrollTop;
+    activeSection.value = id;
+  };
+  align();
+  pinSection(align, pinMs);
+};
+// Keep native select arrows and Shift+Tab. A forward Tab should follow
+// the selected section even though every section stays in the DOM.
+const onSectionKey = (event: KeyboardEvent) => {
+  if (event.key.startsWith("Arrow")) event.stopPropagation();
+  if (event.key !== "Tab" || event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+  const picker = event.currentTarget as HTMLSelectElement;
+  scrollToSection(picker.value, true);
+  if (document.activeElement !== picker) event.preventDefault();
 };
 // Find the section that holds a deep-link id: a section, an old section id,
 // or a group or row inside a section.
@@ -1582,7 +1678,7 @@ const cycleSection = (step: number) => {
 };
 useControllerActions(settingsRoot, {
   search: () => {
-    const input = [desktopSearch.value, mobileSearch.value].find(item => item?.getClientRects().length);
+    const input = visibleSearch();
     if (input) controllerFocusText(input);
   },
   prevTab: () => cycleSection(-1), nextTab: () => cycleSection(1),
@@ -1621,6 +1717,19 @@ let narrowBarObserver: ResizeObserver | null = null;
 let scroller: HTMLElement | null = null;
 let searchScheduled = false;
 const originalDisplay = new WeakMap<HTMLElement, string>();
+const hiddenErrors = ref<HTMLElement[]>([]);
+const reviewHiddenError = async () => {
+  const error = hiddenErrors.value[0];
+  const row = error?.closest<HTMLElement>("[data-settings-row]");
+  if (!error || !row) return;
+  expandTarget(row);
+  await revealSettings();
+  const controls = focusCandidates(error.parentElement ?? row);
+  const target = row.querySelector<HTMLElement>('[aria-invalid="true"]') ??
+    controls.find(el => el.matches("input, select, textarea")) ?? controls[0] ?? focusCandidates(row)[0];
+  target?.focus({ preventScroll: true });
+  error.scrollIntoView({ block: "center", behavior: "instant" });
+};
 const refreshSearch = () => {
   const root = settingsRoot.value;
   if (!root) return;
@@ -1634,7 +1743,12 @@ const refreshSearch = () => {
     if (!child.dataset.keywords) child.dataset.keywords = "";
     if (!originalDisplay.has(child)) originalDisplay.set(child, child.style.display);
     elements.set(id, child);
-    rows.push({ id, label: child.textContent || "", keywords: `${child.dataset.keywords} ${extraKeywords}` });
+    rows.push({
+      id,
+      label: child.querySelector(".setting-row-label, h4, h5")?.textContent || "",
+      keywords: child.dataset.keywords,
+      context: `${extraKeywords} ${child.textContent || ""}`,
+    });
     return id;
   };
   for (const section of sectionRegistry.value) {
@@ -1646,7 +1760,7 @@ const refreshSearch = () => {
       if (!(child instanceof HTMLElement)) continue;
       if (child.hasAttribute("data-settings-group")) {
         // The group title and its data-keywords count as keywords of every row in it.
-        const keywords = `${child.querySelector("[data-settings-subheading] h4")?.textContent || ""} ${child.dataset.keywords || ""}`;
+        const keywords = `${child.querySelector("[data-settings-subheading] h4 [data-group-title]")?.textContent || ""} ${child.dataset.keywords || ""}`;
         const ids: string[] = [];
         let groupIndex = 0;
         for (const row of Array.from(child.children)) {
@@ -1663,18 +1777,40 @@ const refreshSearch = () => {
   }
   const matched = matchSettings(sections, searchQuery.value);
   shownSectionIds.value = matched.sectionIds;
-  visibleRows.value = new Set(matched.rowIds);
-  for (const [id, element] of elements) {
-    if (!element.hasAttribute("data-settings-bound")) element.style.display = matched.rowIds.includes(id) ? originalDisplay.get(element) || "" : "none";
-  }
+  const visible = new Set(matched.rowIds);
+  const locked = new Set<string>();
   for (const [group, ids] of groups) {
+    // A save can fail after the user closed the group or moved to another search.
+    if (group.querySelector('[data-save-error], [aria-invalid="true"], [data-settings-review]')) {
+      locked.add(group.id);
+      openGroups.add(group.id);
+    }
     if (!originalDisplay.has(group)) originalDisplay.set(group, group.style.display);
-    group.style.display = ids.some(id => matched.rowIds.includes(id)) ? originalDisplay.get(group) || "" : "none";
+    const show = ids.some(id => visible.has(id));
+    group.style.display = show ? originalDisplay.get(group) || "" : "none";
+    if (!show) continue;
+    // Keep prerequisites like the sandbox tool and its installer with filtered actions.
+    for (const id of ids) {
+      if (elements.get(id)?.hasAttribute("data-settings-context")) visible.add(id);
+    }
+  }
+  lockedGroups.value = locked;
+  visibleRows.value = visible;
+  hiddenErrors.value = searchQuery.value.trim()
+    ? Array.from(root.querySelectorAll<HTMLElement>("[data-save-error]")).filter(error => {
+      const id = error.closest<HTMLElement>("[data-settings-row]")?.dataset.settingsRow;
+      return id && !settingsRowVisible(id);
+    })
+    : [];
+  for (const [id, element] of elements) {
+    if (!element.hasAttribute("data-settings-bound")) element.style.display = visible.has(id) ? originalDisplay.get(element) || "" : "none";
   }
   // A match inside a closed "What it installs" disclosure opens it, and closes it again when the search ends.
-  const term = searchQuery.value.trim().toLocaleLowerCase();
+  const terms = settingsSearchTerms(searchQuery.value);
   for (const details of Array.from(root.querySelectorAll<HTMLDetailsElement>("details[data-settings-disclosure]"))) {
-    if (term && (details.textContent || "").toLocaleLowerCase().includes(term)) {
+    const row = details.closest<HTMLElement>("[data-settings-row]")?.dataset.settingsRow;
+    const content = (details.textContent || "").toLowerCase();
+    if (row && settingsRowVisible(row) && terms.some(term => content.includes(term))) {
       if (!details.open) { details.open = true; details.dataset.searchOpened = ""; }
     } else if (details.hasAttribute("data-search-opened")) {
       details.open = false;
@@ -1683,6 +1819,7 @@ const refreshSearch = () => {
   }
   if (!shownSectionIds.value.includes(activeSection.value)) activeSection.value = shownSectionIds.value[0] || "";
   void nextTick(updateActiveSection);
+  return elements.get(matched.rowIds[0] ?? "");
 };
 const scheduleSearch = () => {
   if (searchScheduled) return;
@@ -1713,19 +1850,26 @@ const followSettingsHash = async () => {
   await nextTick();
   refreshSearch();
   const found = resolveSettingsHash(route.hash.slice(1));
-  if (found) { scrollToSection(found.section, false, found.target); pinSection(found.section, found.target); }
-  else settingsRoot.value?.closest<HTMLElement>("main")?.scrollTo({ top: 0, behavior: "instant" });
+  if (found) {
+    expandTarget(document.getElementById(found.target));
+    await nextTick();
+    scrollToSection(found.section, false, found.target, 3000);
+  } else settingsRoot.value?.closest<HTMLElement>("main")?.scrollTo({ top: 0, behavior: "instant" });
 };
-// Sections above a deep-link target grow or shrink as settings and child
-// sections finish loading. Keep the target at the top until the user scrolls.
+// Keep jumps aligned through the TV sidebar transition. Deep links also
+// need time for settings above them to load and change height.
 let unpinSection: (() => void) | null = null;
-const pinSection = (id: string, targetId = id) => {
+const pinSection = (align: () => void, duration: number) => {
   unpinSection?.();
   const root = settingsRoot.value;
   const main = root?.closest<HTMLElement>("main");
   if (!root || !main || typeof ResizeObserver === "undefined") return;
   let pinnedTop = main.scrollTop;
-  const resize = new ResizeObserver(() => { scrollToSection(id, false, targetId); pinnedTop = main.scrollTop; });
+  const resize = new ResizeObserver(() => {
+    if (Math.abs(main.scrollTop - pinnedTop) > 2) return stop();
+    align();
+    pinnedTop = main.scrollTop;
+  });
   // Any scroll the pin did not make (wheel, keys, controller, section list) ends it.
   const onScroll = () => { if (Math.abs(main.scrollTop - pinnedTop) > 2) stop(); };
   const stop = () => {
@@ -1734,25 +1878,66 @@ const pinSection = (id: string, targetId = id) => {
     main.removeEventListener("scroll", onScroll);
     unpinSection = null;
   };
-  const timer = setTimeout(stop, 3000);
+  const timer = setTimeout(stop, duration);
   main.addEventListener("scroll", onScroll, { passive: true });
   resize.observe(root);
   unpinSection = stop;
 };
-// A new search shows other sections: mark the one at the top again.
-watch(searchQuery, () => { jumpTop = null; scheduleSearch(); });
+const visibleSearch = () => [desktopSearch.value, mobileSearch.value].find(item => item?.getClientRects().length);
+const clearSearch = () => {
+  searchQuery.value = "";
+  visibleSearch()?.focus({ preventScroll: true });
+};
+let searchOrigin: { top: number; section: string } | null = null;
+// Explicit jumps replace the previous location. Wait for v-show before measuring or focusing.
+const revealSettings = async () => {
+  searchOrigin = null;
+  searchQuery.value = "";
+  await nextTick();
+};
+// Only typing should move the viewport. Status updates also refresh the index.
+watch(searchQuery, async (query, previous) => {
+  closedMatches.clear();
+  unpinSection?.();
+  jumpTop = null;
+  const main = scroller;
+  if (!main) return;
+  if (query.trim() && !previous.trim()) searchOrigin = { top: main.scrollTop, section: activeSection.value };
+  const best = refreshSearch();
+  await nextTick();
+  if (query !== searchQuery.value || !main.isConnected) return;
+  if (!query.trim()) {
+    if (searchOrigin) {
+      main.scrollTo({ top: searchOrigin.top, behavior: "instant" });
+      jumpTop = main.scrollTop;
+      activeSection.value = searchOrigin.section;
+      searchOrigin = null;
+    }
+    return;
+  }
+  const section = best?.closest("section");
+  if (!best || !section) return;
+  const group = best.closest<HTMLElement>("[data-settings-group]");
+  // Keep the group heading when the best match starts a group or needs its setup.
+  const first = group && Array.from(group.querySelectorAll<HTMLElement>("[data-settings-row]")).find(row => row.getClientRects().length);
+  const target = group && (first === best || group.querySelector("[data-settings-context]")) ? group : best;
+  scrollToSection(section.id, false, target);
+});
 watch(sectionRegistry, () => { scheduleSearch(); void followSettingsHash(); });
-watch(() => route.hash, () => { void followSettingsHash(); });
+watch(() => route.hash, async () => {
+  if (searchQuery.value) await revealSettings();
+  await followSettingsHash();
+});
 // "/" and Ctrl+F search the library on the Library page; here they search settings.
 useEventListener(document, "keydown", event => {
   if (event.defaultPrevented || event.altKey || document.querySelector('[aria-modal="true"]')) return;
   const typing = event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
   const find = (event.ctrlKey || event.metaKey) && !event.shiftKey && event.key.toLowerCase() === "f";
   if (!find && !(event.key === "/" && !typing && !event.ctrlKey && !event.metaKey)) return;
-  const input = [desktopSearch.value, mobileSearch.value].find(item => item?.getClientRects().length);
+  const input = visibleSearch();
   if (!input) return;
   event.preventDefault();
-  input.focus();
+  input.focus({ preventScroll: true });
   input.select();
 });
 onMounted(() => {
@@ -1763,7 +1948,7 @@ onMounted(() => {
   // Section headings stick under the narrow bar. Its height follows the
   // interface scale and text size, so measure it.
   if (narrowBar.value && typeof ResizeObserver !== "undefined") {
-    narrowBarObserver = new ResizeObserver(() => settingsRoot.value?.style.setProperty("--settings-sticky-top", `${narrowBarHeight()}px`));
+    narrowBarObserver = new ResizeObserver(() => settingsRoot.value?.style.setProperty("--settings-sticky-top", `${toCssPx(narrowBarHeight())}px`));
     narrowBarObserver.observe(narrowBar.value);
   }
   scheduleSearch();
@@ -1794,7 +1979,7 @@ const browseUrm = async () => {
         <span>Settings</span>
       </h2>
       <p class="text-sm" style="color: var(--text-secondary)">
-        How wLib finds, downloads and runs your games, and how it looks. Changes save automatically.
+        Changes save automatically.
       </p>
     </header>
 
@@ -1819,21 +2004,36 @@ const browseUrm = async () => {
     <div class="lg:grid lg:grid-cols-[13rem_minmax(0,1fr)] lg:gap-8 lg:items-start">
       <aside class="hidden lg:block sticky top-4 space-y-3" aria-label="Settings navigation">
         <label class="block text-sm" for="settings-search-desktop">Search settings</label>
-        <input id="settings-search-desktop" ref="desktopSearch" v-model="searchQuery" type="search" class="settings-input w-full" placeholder="Search settings" />
-        <nav data-settings-nav aria-label="Settings sections" class="flex flex-col gap-1">
+        <input id="settings-search-desktop" ref="desktopSearch" v-model="searchQuery" type="search" class="settings-input w-full" placeholder="Try “dark mode”" />
+        <div role="status" v-show="hiddenErrors.length">
+          <button type="button" class="ui-card-btn ui-card-btn--link" @click="reviewHiddenError">
+            Review unsaved edits ({{ hiddenErrors.length }})
+          </button>
+        </div>
+        <nav v-if="shownSections.length" data-settings-nav aria-label="Settings sections" class="flex flex-col gap-1">
           <button v-for="section in shownSections" :key="section.id" :data-section-id="section.id" type="button" class="settings-nav-item text-left rounded-lg px-3 py-2 text-sm" :class="{ 'settings-nav-active': activeSection === section.id }" :aria-current="activeSection === section.id ? 'location' : undefined" @click="scrollToSection(section.id, $event.detail === 0)">{{ section.title }}</button>
         </nav>
       </aside>
       <div data-settings-content class="min-w-0 max-w-4xl w-full">
-        <div ref="narrowBar" class="settings-narrow-bar lg:hidden flex flex-col gap-2 sm:flex-row" role="search" aria-label="Settings search and sections">
+        <div ref="narrowBar" class="settings-narrow-bar lg:hidden flex flex-col gap-2 sm:flex-row sm:flex-wrap" role="search" aria-label="Settings search and sections">
           <label class="sr-only" for="settings-search-mobile">Search settings</label>
           <input id="settings-search-mobile" ref="mobileSearch" v-model="searchQuery" type="search" class="settings-input w-full min-w-0 sm:flex-1" placeholder="Search settings" />
-          <label class="sr-only" for="settings-section-select">Section</label>
-          <select id="settings-section-select" class="settings-input w-full sm:w-52 sm:shrink-0" :value="activeSection" @change="scrollToSection(($event.target as HTMLSelectElement).value)">
-            <option v-for="section in shownSections" :key="section.id" :value="section.id">{{ section.title }}</option>
-          </select>
+          <div role="status" v-show="hiddenErrors.length">
+            <button type="button" class="ui-card-btn ui-card-btn--link" @click="reviewHiddenError">
+              Review unsaved edits ({{ hiddenErrors.length }})
+            </button>
+          </div>
+          <template v-if="shownSections.length">
+            <label class="sr-only" for="settings-section-select">Section</label>
+            <select id="settings-section-select" class="settings-input w-full sm:w-52 sm:shrink-0" :value="activeSection" @keydown="onSectionKey" @change="scrollToSection(($event.target as HTMLSelectElement).value)">
+              <option v-for="section in shownSections" :key="section.id" :value="section.id">{{ section.title }}</option>
+            </select>
+          </template>
         </div>
-        <div v-if="!shownSections.length && searchQuery.trim()" class="settings-card rounded-xl p-6 mb-6" role="status">No settings match. <button type="button" class="ui-card-btn ui-card-btn--link" @click="searchQuery = ''">Clear search</button></div>
+        <div v-if="!shownSections.length && searchQuery.trim()" class="settings-card rounded-xl p-6 mb-6 flex flex-wrap items-center justify-between gap-3">
+          <p role="status" class="text-sm">No settings match. Try another keyword.</p>
+          <button type="button" class="ui-card-btn" @click="clearSearch">Clear search</button>
+        </div>
         <fieldset :disabled="!!settingsLoadError || settingsLoading" class="settings-sections space-y-6 w-full min-w-0 border-0 p-0">
       <section v-show="sectionVisible('library')" id="library" class="settings-card rounded-xl p-6 space-y-5">
         <div class="settings-section-head">
@@ -2076,10 +2276,10 @@ const browseUrm = async () => {
 
         <SettingRow data-settings-row="general-static-1" data-settings-bound v-show="settingsRowVisible('general-static-1')"
           label="Save backups to keep per game" control-id="save-backup-keep"
-          help="Older backups are deleted after a new one is made. Changes apply right away."
+          help="After a new backup succeeds, wLib deletes older backups beyond this limit."
           :save-state="keepStatus.state.value" :save-error="keepStatus.error.value">
           <select
-            id="save-backup-keep"
+            id="save-backup-keep" ref="keepSelect"
             :value="keepChoice"
             :disabled="savingKeep"
             @change="onKeepChoice"
@@ -2093,16 +2293,28 @@ const browseUrm = async () => {
           </select>
           <input
             v-if="keepChoice === 'custom'"
-            type="number"
-            min="1"
-            max="99"
-            step="1"
-            :value="keepCustom"
+            ref="keepInput"
+            v-model="keepCustom"
+            type="text"
+            inputmode="numeric"
+            placeholder="1–99"
             :disabled="savingKeep"
-            @change="onKeepCustom"
+            :aria-invalid="keepInvalid"
+            :aria-describedby="keepInvalid ? 'keep-error' : undefined"
+            @input="keepInvalid = false; keepStatus.clear()"
+            @blur="onKeepCustom"
+            @keydown.enter.prevent="onKeepCustom"
+            @keydown.esc.stop.prevent="cancelKeep"
             class="settings-input w-20"
             aria-label="Number of save backups to keep"
           />
+          <button v-if="keepInvalid || (keepChoice === 'custom' && keepStatus.state.value === 'error')"
+            type="button" ref="keepCancel" class="ui-card-btn" @click="cancelKeep">Cancel</button>
+          <template v-if="keepInvalid" #after>
+            <p id="keep-error" data-save-error role="alert" class="save-status-error">
+              Enter a whole number from 1 to 99. {{ savedKeep === 'all' ? 'All backups are still kept.' : `The limit is still ${savedKeep}.` }}
+            </p>
+          </template>
         </SettingRow>
 
         <SettingRow
@@ -2279,7 +2491,7 @@ const browseUrm = async () => {
           v-show="settingsRowVisible('running-games-readiness')"
           :windows="windowsSetup" :optional="optionalTools" @go="goToSetup" />
 
-        <SettingsGroup id="wine-proton" title="Wine and Proton" v-if="supportsLinuxRuntimes" data-keywords="wine proton prefix runner">
+        <SettingsGroup id="wine-proton" title="Wine and Proton" :summary="runnerSummary" v-if="supportsLinuxRuntimes" data-keywords="wine proton prefix runner">
           <template #description>Windows games run in Wine or Proton. Wine works on its own. Proton also needs the umu setup below.</template>
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="wine-and-proton-linux" /></template>
           <SettingRow data-settings-row="wine-proton-static-2" data-settings-bound v-show="settingsRowVisible('wine-proton-static-2')" v-if="supportsLinuxRuntimes"
@@ -2388,10 +2600,10 @@ const browseUrm = async () => {
 
         <LocaleEmulatorSettings v-if="platformCapabilities.platform === 'windows'" />
 
-        <SettingsGroup id="tools" title="Game engine tools" data-keywords="rpg maker rpgm renpy ren'py mod winetricks">
+        <SettingsGroup id="tools" title="Game engine tools" :summary="engineSummary">
           <template v-if="supportsLinuxRuntimes" #description>All optional. Winetricks, RTP and Cheat Engine install into the default Wine prefix set under Wine and Proton.</template>
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="runtime-installers" /></template>
-          <SettingRow data-settings-row="wine-proton-static-5" data-settings-bound v-show="settingsRowVisible('wine-proton-static-5')" v-if="platformCapabilities.rpgmaker_linux"
+          <SettingRow data-settings-row="wine-proton-static-5" data-keywords="rpg maker rpgm" data-settings-bound v-show="settingsRowVisible('wine-proton-static-5')" v-if="platformCapabilities.rpgmaker_linux"
             layout="stacked" label="RPGMaker Linux Runner" label-id="settings-rpgm-label" help-id="settings-rpgm-help"
             help="Optional. Runs RPG Maker XP, VX, VX Ace, MV and MZ games natively on Linux, often better than Wine. When installed, Auto detect uses it unless a game sets its own Wine or Proton options."
             :save-state="runnerSave.state.value" :save-error="runnerSave.error.value">
@@ -2431,8 +2643,7 @@ const browseUrm = async () => {
               <div
                 v-if="rpgmakerRunnerUi.showRunnerInstall"
                 data-rpgm-runner-install
-                class="rounded-lg p-3 space-y-2 border"
-                style="background: var(--bg-surface); border-color: var(--border)"
+                class="space-y-1"
               >
                 <div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                   <p class="text-xs" style="color: var(--text-secondary)">
@@ -2544,9 +2755,9 @@ const browseUrm = async () => {
           </SettingRow>
 
           <!-- Wine installers (Linux only) -->
-          <div data-settings-row="tools-static-0" data-settings-bound v-show="settingsRowVisible('tools-static-0')" v-if="supportsLinuxRuntimes" class="flex flex-col gap-3">
-            <!-- DLL Install Card -->
-            <div class="tool-card p-4 rounded-lg">
+          <div data-settings-row="tools-static-0" data-keywords="rpg maker rpgm winetricks" data-settings-bound v-show="settingsRowVisible('tools-static-0')" v-if="supportsLinuxRuntimes" class="space-y-5">
+            <!-- Winetricks -->
+            <div>
               <div class="flex flex-wrap items-center justify-between gap-4">
                 <div class="flex items-start gap-3 min-w-0 grow basis-56">
                   <span class="ui-status-badge" :class="dllsInstalled ? 'ui-status-badge--ok' : ''" aria-hidden="true">
@@ -2603,8 +2814,8 @@ const browseUrm = async () => {
               </div>
             </div>
 
-            <!-- RTP Install Card -->
-            <div class="tool-card p-4 rounded-lg">
+            <!-- RTP -->
+            <div class="ui-card-row">
               <div class="flex flex-wrap items-center justify-between gap-4">
                 <div class="flex items-start gap-3 min-w-0 grow basis-56">
                   <span class="ui-status-badge" :class="rtpsInstalled ? 'ui-status-badge--ok' : ''" aria-hidden="true">
@@ -2654,8 +2865,8 @@ const browseUrm = async () => {
               </div>
             </div>
 
-            <!-- Cheat Engine Card -->
-            <div class="tool-card p-4 rounded-lg">
+            <!-- Cheat Engine -->
+            <div class="ui-card-row">
               <div class="flex flex-wrap items-center justify-between gap-4">
                 <div class="flex items-start gap-3 min-w-0 grow basis-56">
                   <span class="ui-status-badge" :class="ceInstalled ? 'ui-status-badge--ok' : ''" aria-hidden="true">
@@ -2692,7 +2903,7 @@ const browseUrm = async () => {
             <p v-if="ceError" class="copyable-feedback save-status-error">{{ ceError }}</p>
           </div>
 
-          <SettingRow id="renpy" data-settings-row="renpy-static-0" data-settings-bound v-show="settingsRowVisible('renpy-static-0')"
+          <SettingRow id="renpy" data-settings-row="renpy-static-0" data-keywords="renpy ren'py mod" data-settings-bound v-show="settingsRowVisible('renpy-static-0')"
             layout="stacked" label="Universal Ren'Py Mod (URM) source file (.rpa)" control-id="urm-source" help-id="settings-urm-help"
             help="URM is a mod that adds cheat and editing tools to Ren'Py games. Download it from its official page on 0x52.dev, choose the .rpa file you got (a Ren'Py archive), then turn on URM in a Ren'Py game's details."
             :save-state="urmSave.state.value" :save-error="urmSave.error.value">
@@ -2722,7 +2933,7 @@ const browseUrm = async () => {
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup v-if="platformCapabilities.wayland" id="display" title="Display">
+        <SettingsGroup v-if="platformCapabilities.wayland" id="display" title="Display" :summary="DISPLAY_SERVER_OPTIONS.find(option => option.value === gameDisplayServer)?.label || 'Auto'">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="display-server-linux" /></template>
           <SettingRow data-settings-row="game-display-server" data-settings-bound data-keywords="x11 wayland xwayland display server upscaler"
             v-show="settingsRowVisible('game-display-server')"
@@ -2736,7 +2947,7 @@ const browseUrm = async () => {
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup id="performance" title="Performance and scaling" v-if="supportsLinuxRuntimes" description="All optional. Install a tool with your system's package manager to use it.">
+        <SettingsGroup id="performance" title="Performance and scaling" :summary="performanceSummary" v-if="supportsLinuxRuntimes" description="All optional. Install a tool with your system's package manager to use it.">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="gamemode-mangohud-and-gamescope-linux" /></template>
           <SettingRow data-settings-row="performance-gamemode-mangohud" data-settings-bound data-keywords="gamemode mangohud fps overlay" v-show="settingsRowVisible('performance-gamemode-mangohud')" v-if="supportsLinuxRuntimes"
             layout="stacked" label="GameMode and MangoHud"
@@ -2848,7 +3059,7 @@ const browseUrm = async () => {
           </SettingRow>
         </SettingsGroup>
 
-        <SettingsGroup id="html-games" title="HTML and Flash games">
+        <SettingsGroup id="html-games" title="HTML and Flash games" :summary="htmlBuiltinPlayer ? 'Built-in player' : 'System browser'">
           <template #actions><SettingsHelpLink page="Launching-Games" anchor="html-and-flash-games" /></template>
           <SettingRow data-settings-row="general-static-5" data-settings-bound v-show="settingsRowVisible('general-static-5')"
             label="Play HTML games in the built-in player" control-id="settings-html-player"
@@ -3005,7 +3216,7 @@ const browseUrm = async () => {
           Appearance
         </h3>
 
-        <SettingRow data-settings-row="appearance-static-0" data-keywords="dark light system" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"
+        <SettingRow data-settings-row="appearance-static-0" data-keywords="dark light system mode" data-settings-bound v-show="settingsRowVisible('appearance-static-0')"
           label="Theme" help="System follows your desktop's light or dark setting.">
           <div class="motion-toggle inline-flex rounded-lg p-1 shrink-0" role="group" aria-label="Theme">
             <button
@@ -3026,7 +3237,7 @@ const browseUrm = async () => {
           label="Accent" label-id="accent-label" help="Highlight color for buttons, tabs, and active items. Play buttons stay green.">
           <div class="accent-swatches flex flex-wrap justify-end gap-2 shrink-0 max-w-full" role="radiogroup" aria-labelledby="accent-label">
             <button
-              v-for="option in accentOptions"
+              v-for="(option, index) in accentOptions"
               :key="option.value"
               type="button"
               role="radio"
@@ -3036,27 +3247,29 @@ const browseUrm = async () => {
               :aria-checked="accentPreference === option.value"
               :aria-label="option.label"
               :title="option.label"
+              :tabindex="accentPreference === option.value || (isCustomAccent && index === 0) ? 0 : -1"
+              @keydown="onAccentKey($event, index)"
               @click="setAccentPreference(option.value)"
             />
-            <label
-              class="accent-swatch accent-swatch-custom"
-              :class="isCustomAccent ? 'accent-swatch-selected' : ''"
-              :style="isCustomAccent ? { background: accentPreference } : undefined"
-              title="Custom"
-            >
-              <input
-                type="color"
-                class="accent-color-input"
-                :value="customAccentColor"
-                :aria-label="isCustomAccent ? 'Custom color (selected)' : 'Custom color'"
-                @input="onAccentColorInput($event, false)"
-                @change="onAccentColorInput($event, true)"
-              />
-            </label>
           </div>
+          <label
+            class="accent-swatch accent-swatch-custom"
+            :class="isCustomAccent ? 'accent-swatch-selected' : ''"
+            :style="isCustomAccent ? { background: accentPreference } : undefined"
+            title="Custom"
+          >
+            <input
+              type="color"
+              class="accent-color-input"
+              :value="customAccentColor"
+              :aria-label="isCustomAccent ? 'Custom color (selected)' : 'Custom color'"
+              @input="onAccentColorInput($event, false)"
+              @change="onAccentColorInput($event, true)"
+            />
+          </label>
         </SettingRow>
 
-        <SettingRow data-settings-row="appearance-static-2" data-settings-bound v-show="settingsRowVisible('appearance-static-2')"
+        <SettingRow data-settings-row="appearance-static-2" data-keywords="font size" data-settings-bound v-show="settingsRowVisible('appearance-static-2')"
           label="Text size" help="Makes text and the space around it larger or smaller. Works together with Interface scale. Kept on this device.">
           <div class="motion-toggle inline-flex rounded-lg p-1 shrink-0" role="group" aria-label="Text size">
             <button
@@ -3254,7 +3467,7 @@ const browseUrm = async () => {
 <style scoped>
 /* No scroll anchoring here: groups that appear after their status loads would move the page on their own.
    A deep link keeps its target at the top itself (pinSection), and needs the scroll position left alone. */
-.settings-page { overflow-anchor: none; }
+.settings-page { overflow-anchor: none; --settings-target: 36px; }
 .settings-nav-item { color: var(--text-secondary); }
 .settings-nav-item:hover { color: var(--text-primary); background: var(--bg-raised); }
 /* A filled state: the accent and its paired text color (as on primary buttons) clear 4.5:1 for the text and 3:1 against the page. */
@@ -3274,10 +3487,17 @@ const browseUrm = async () => {
   border: 1px solid var(--border);
 }
 
+@media (any-pointer: coarse) {
+  .settings-page { --settings-target: 44px; }
+}
+#appearance :is(button, select, .accent-swatch) {
+  min-width: var(--settings-target);
+  min-height: var(--settings-target);
+}
 .accent-swatch {
   position: relative;
-  width: 1.75rem;
-  height: 1.75rem;
+  width: var(--settings-target);
+  height: var(--settings-target);
   border-radius: 9999px;
   border: 2px solid transparent;
   cursor: pointer;
@@ -3296,6 +3516,7 @@ const browseUrm = async () => {
 }
 
 .accent-swatch-custom {
+  border: 0;
   background: conic-gradient(#f87171, #facc15, #4ade80, #22d3ee, #818cf8, #e879f9, #f87171);
   overflow: hidden;
 }
@@ -3348,11 +3569,6 @@ kbd {
   box-shadow: inset 0 0 0 1px var(--border);
 }
 
-
-.tool-card {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-}
 </style>
 
 <style>
@@ -3360,6 +3576,9 @@ kbd {
    Not scoped, so it reaches the rows that live in child components. */
 .settings-page :is(p, li, dd, .settings-disclosure-body) { text-wrap: pretty; }
 .settings-page :is(h2, h3, h4, h5, h6, .setting-row-label) { text-wrap: balance; }
+.settings-page :is(.ui-card-btn, .settings-nav-item, .settings-group-toggle, .settings-input) {
+  min-height: var(--settings-target);
+}
 /* A section heading with its quiet Help link on the right. */
 .settings-section-head {
   display: flex;
@@ -3371,6 +3590,7 @@ kbd {
    Enter and Space open it. Settings search opens one whose text matches. */
 .settings-disclosure > summary {
   width: fit-content;
+  padding-block: calc((var(--settings-target) - 1rem) / 2);
   cursor: pointer;
   font-size: 0.75rem;
   line-height: 1rem;
@@ -3397,7 +3617,8 @@ kbd {
   z-index: 5;
   /* -1px: the first block's top line lies under this line, so there is never a double line. */
   margin: -1.5rem -1.5rem -1px;
-  padding: 1rem 1.5rem;
+  padding: 0.75rem 1.5rem;
+  min-height: calc(var(--settings-target) + 1.5rem + 1px);
   border-bottom: 1px solid var(--border);
   border-radius: calc(0.75rem - 1px) calc(0.75rem - 1px) 0 0;
   background: var(--bg-surface);
@@ -3407,6 +3628,12 @@ kbd {
   line-height: 1.75rem;
   font-weight: 700;
 }
+/* Collapsed launch options form a compact list. The entire row is a toggle. */
+.settings-sections > #running-games > .settings-group.settings-group-collapsed:not(:first-child):not(:empty) {
+  padding-top: 0;
+  margin-block-end: 0;
+}
+.settings-group-collapsed .settings-group-toggle { padding-block: 0.625rem; }
 /* Every block in a section draws its own top line (the same as .ui-card-row), so a block that settings search
    hides with v-show also hides its line. No sibling selectors: hidden blocks stay in the DOM. A table continues
    the block above it and gets no line. An empty block (nothing to show yet) draws no line either. */

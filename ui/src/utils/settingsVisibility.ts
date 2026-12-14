@@ -8,3 +8,9 @@ export function useSettingsRowVisibility() {
   const rows = inject(settingsVisibleRows, null);
   return (id: string) => !rows?.value || rows.value.has(id);
 }
+
+export const settingsDisclosures: InjectionKey<{
+  expanded: (id: string) => boolean;
+  locked: (id: string) => boolean;
+  toggle: (id: string) => void;
+}> = Symbol("settings-disclosures");

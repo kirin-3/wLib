@@ -45,6 +45,13 @@ async page => {
     });
     check(gap >= -2 && gap < 40, `The summary hides under the heading after a deep link (${gap}px)`);
 
+    step = 'independent group toggles and collapsed summaries';
+    const toggle = id => page.locator(`#${id} .settings-group-toggle`);
+    check(await page.locator('#running-games .settings-group-toggle[aria-expanded=false]').count() === 10, 'Expected all ten Linux groups collapsed');
+    check((await toggle('wine-proton').innerText()).includes('System Wine'), 'Runner summary is missing');
+    await toggle('performance').press('Enter');
+    await toggle('display').press('Space');
+    await page.locator('#settings-game-display-server').waitFor();
     step = 'gamescope hidden until installed';
     check(await page.locator('#performance select, #performance input[type="text"]').count() === 0, 'Gamescope fields show while it is not installed');
     check(await page.getByRole('button', { name: 'Copy command' }).count() === 1, 'Gamescope install hint is missing');
@@ -56,20 +63,38 @@ async page => {
     const winetricksOpen = () => page.evaluate(() => [...document.querySelectorAll('#tools details[data-settings-disclosure]')].find(el => el.textContent.includes('corefonts'))?.open);
     check(await winetricksOpen() === false, 'Disclosure starts open');
     await page.locator('#settings-search-desktop').fill('corefonts');
+    await page.locator('#tools details[open]').first().waitFor();
     await page.waitForFunction(() => [...document.querySelectorAll('#tools details[data-settings-disclosure]')].find(el => el.textContent.includes('corefonts'))?.open === true);
     await page.locator('#settings-search-desktop').fill('');
     await page.waitForFunction(() => [...document.querySelectorAll('#tools details[data-settings-disclosure]')].find(el => el.textContent.includes('corefonts'))?.open === false);
+    check(await toggle('tools').getAttribute('aria-expanded') === 'false', 'Clearing search left tools open');
+    await page.locator('#settings-game-display-server').waitFor();
+    check(await toggle('performance').getAttribute('aria-expanded') === 'true', 'Search lost an open group');
     await page.locator('#settings-search-desktop').fill('steamrt');
     await page.locator('#umu').waitFor({ state: 'visible' });
     await page.locator('#settings-search-desktop').fill('');
+
+    step = 'sandbox actions keep missing-tool status and setup';
+    const search = page.locator('#settings-search-desktop');
+    for (const term of ['sandbox new', 'existing games']) {
+      await search.fill(term);
+      await page.locator('#sandbox [role="status"]').filter({hasText: 'not installed'}).waitFor();
+      await page.getByText('Install the sandbox tool', {exact: true}).waitFor();
+      await page.locator(term === 'sandbox new' ? '#sandbox-new-games' : '[data-settings-row="sandbox-static-8"]').waitFor();
+    }
+    await search.fill('');
 
     step = 'Proton runner without umu';
     await open({ settings: { proton_path: 'GE-Proton' } });
     await settled();
     check(/GE-Proton \(latest\) needs umu-launcher/.test(await windowsLine.textContent()), 'Proton without umu does not ask for umu');
     check(await page.locator('#umu .ui-status-badge--warn').count() === 1, 'umu does not warn when Proton needs it');
+    await search.fill('gamescope');
+    await page.locator('#umu').waitFor({state: 'hidden'});
     await page.locator('[data-readiness-action]').click();
     await page.waitForFunction(() => document.activeElement?.closest('#umu') && document.activeElement.hasAttribute('data-readiness-target'));
+
+    check(!await search.inputValue(), 'Setup did not clear the filter');
 
     step = 'no system Wine';
     await open({ storage: { 'wlib-mock-wine': 'missing' } });
@@ -81,6 +106,7 @@ async page => {
     await settled();
     check(/ready\. They run in GE-Proton \(latest\) through umu-launcher/.test(await windowsLine.textContent()), 'Prepared umu is not ready');
     check(/Optional tools: 1 of 6 installed/.test(await page.locator('[data-readiness-optional]').textContent()), 'Gamescope is not counted');
+    await page.locator('#performance .settings-group-toggle').click();
     await page.locator('#performance fieldset select').first().waitFor();
     check(await page.locator('[data-testid="settings-lc-plus"]').count() === 1, 'LC Plus is hidden while LewdCorner is on');
 
@@ -88,6 +114,8 @@ async page => {
     await open({ platform: 'windows' });
     await page.locator('#running-games #windows-tools').waitFor();
     check(await page.locator('[data-testid="settings-readiness"]').count() === 0, 'Windows shows the Linux setup summary');
+    check((await toggle('windows-tools').innerText()).includes('Locale Emulator'), 'Missing Windows summary');
+    check(!await page.locator('#running-games .settings-group-toggle[aria-expanded=true]').count(), 'Windows groups start expanded');
     return 'PASS: setup summary (Wine, Proton without umu, no Wine, ready), neutral optional tools, hidden gamescope fields and LC Plus, search opens disclosures';
   } catch (error) { throw new Error(`${step}: ${error}`);
   } finally {

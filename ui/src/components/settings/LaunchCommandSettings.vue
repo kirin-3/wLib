@@ -57,6 +57,12 @@ onMounted(() => { void load(); });
 
 const underReview = computed(() => review.value && !!(before.value.trim() || after.value.trim()));
 
+const summary = computed(() => {
+  if (!loaded.value) return "Loading…";
+  if (before.value.trim()) return after.value.trim() ? "Before and after" : "Before launch";
+  return after.value.trim() ? "After exit" : "None set";
+});
+
 const decide = async (action: "allow" | "clear") => {
   if (reviewBusy.value) return;
   reviewBusy.value = true;
@@ -83,10 +89,10 @@ const rows = computed(() => [
 </script>
 
 <template>
-  <SettingsGroup id="launch-commands" title="Launch commands" data-keywords="launch commands script before after host">
+  <SettingsGroup id="launch-commands" title="Launch commands" :summary="summary" data-keywords="launch commands script before after host">
     <template #description>{{ LAUNCH_COMMAND_HELP }} A game's own commands are on its Launch tab: Before runs after this one, After runs before this one.</template>
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="launch-commands" /></template>
-    <div v-if="underReview" data-settings-row="launch-commands-review" data-settings-bound v-show="settingsRowVisible('launch-commands-review')"
+    <div v-if="underReview" data-settings-review data-settings-context data-settings-row="launch-commands-review" data-settings-bound v-show="settingsRowVisible('launch-commands-review')"
       class="launch-commands-review" role="alert" data-testid="settings-launch-commands-review">
       <p class="text-sm font-medium" style="color: var(--text-primary)">These commands came from a backup</p>
       <p class="text-xs" style="color: var(--text-secondary)">No game starts until you allow or clear them. Read them first: they run on this computer.</p>

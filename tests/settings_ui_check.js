@@ -15,6 +15,7 @@ async page => {
     await page.goto(new URL('/#/settings', url).toString()); await page.reload();
     const proton = page.locator('#settings-proton-path');
     const prefix = page.locator('#settings-prefix-path');
+    await page.locator('#wine-proton .settings-group-toggle').click();
     await proton.waitFor(); await page.waitForFunction(() => !document.querySelector('#settings-proton-path').disabled);
     if (await page.getByRole('button', {name:'Save changes'}).count() || await page.getByRole('button', {name:'Discard', exact:true}).count()) throw Error('Shared save actions remain');
     await page.evaluate(() => {
@@ -29,6 +30,24 @@ async page => {
         get_settings: () => new Promise(resolve => setTimeout(() => resolve({...window.__data}), 300)),
       }};
     });
+    step = 'backup limit';
+    const keep = page.locator('#save-backup-keep');
+    const custom = page.getByLabel('Number of save backups to keep');
+    await keep.selectOption('custom');
+    await custom.press('Tab');
+    await page.locator('#keep-error').waitFor();
+    await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+    if (await keep.inputValue() !== 'all') throw Error('Custom changed Keep all');
+    await keep.selectOption('custom');
+    await custom.fill('17'); await custom.press('Tab');
+    await page.waitForFunction(() => window.__data.save_backup_keep === 17);
+    for (const draft of ['', '0', '1.5', '100']) {
+      await custom.fill(draft); await custom.press('Tab');
+      await page.locator('#keep-error').waitFor();
+      if (await custom.inputValue() !== draft) throw Error('Invalid draft was replaced');
+    }
+    await custom.press('Escape');
+    if (await custom.inputValue() !== '17') throw Error('Cancel lost the saved limit');
     step = 'first save';
     await proton.fill('/new-proton'); await proton.blur();
     await page.getByText('Saving…', {exact:true}).first().waitFor();
@@ -36,15 +55,24 @@ async page => {
     await page.waitForFunction(() => window.__data.proton_path === '/new-proton');
     await page.getByText('Saved', {exact:true}).first().waitFor();
     if (await prefix.inputValue() !== '/editing-prefix') throw Error('Focused edit was overwritten by reload');
+    const limits = await page.evaluate(() => window.__calls.filter(call => 'save_backup_keep' in call).map(call => call.save_backup_keep));
+    if (JSON.stringify(limits) !== '[17]') throw Error('Unexpected backup limits: ' + JSON.stringify(limits));
     step = 'prefix save';
     await prefix.blur();
     await page.waitForFunction(() => window.__data.wine_prefix_path === '/editing-prefix');
     step = 'failed save';
     await page.evaluate(() => { window.__fail = true; });
     await proton.fill('/retry'); await proton.blur();
+    await page.locator('#wine-proton .settings-group-toggle').click();
+    await proton.waitFor({state:'hidden'});
     await page.getByRole('alert').filter({hasText:'fixture failure'}).waitFor();
     if (await proton.inputValue() !== '/retry') throw Error('Failed save lost typed value');
-    await proton.focus(); await proton.blur();
+    const search = page.getByRole('searchbox', { name: 'Search settings' });
+    await search.fill('no-matching-setting');
+    await proton.waitFor({state: 'hidden'});
+    await page.getByRole('button', {name: /Review unsaved edits/}).click();
+    if (await search.inputValue() || !await proton.evaluate(el => el === document.activeElement)) throw Error('Failed edit was not revealed and focused');
+    await proton.blur();
     await page.waitForFunction(() => window.__data.proton_path === '/retry');
     step = 'status save';
     const status = page.getByLabel('Custom status name');
@@ -55,6 +83,7 @@ async page => {
     await page.getByRole('alert').filter({hasText:/already|duplicate/i}).waitFor();
     if (await page.evaluate(() => window.__calls.length) !== count) throw Error('Duplicate status saved');
     step = 'URM and duplicate folder';
+    await page.locator('#tools .settings-group-toggle').click();
     const urm = page.locator('#urm-source');
     await urm.fill('/new-mod.rpa'); await urm.blur();
     await page.waitForFunction(() => window.__data.urm_rpa_path === '/new-mod.rpa');

@@ -7,7 +7,7 @@ async page => {
     await page.setViewportSize({width: 1440, height: 800});
     await page.evaluate(() => { localStorage.setItem('wlib-mock-platform','linux'); localStorage.setItem('wlib-mock-settings',JSON.stringify({proton_path:'/old'})); delete window.pywebview; });
     await page.goto(new URL('/#/settings',url).toString()); await page.reload();
-    await page.locator('#settings-proton-path').waitFor();
+    await page.locator('#wine-proton .settings-group-toggle').waitFor();
     await page.waitForFunction(() => document.querySelectorAll('nav[aria-label="Settings sections"] button').length === 7);
     const sections = await page.locator('nav[aria-label="Settings sections"] button').evaluateAll(buttons => buttons.map(button => {
       const id = button.dataset.sectionId, section = document.getElementById(id);
@@ -23,6 +23,8 @@ async page => {
       await page.goto(new URL('/#/settings#' + id,url).toString());
       await page.waitForFunction(section => document.querySelector(`nav [data-section-id="${section}"]`)?.getAttribute('aria-current') === 'location', section);
       await page.waitForTimeout(100);
+      if (section === 'running-games' && !await page.locator('#' + id).evaluate(el => el.closest('[data-settings-group]').querySelector('.settings-group-toggle').ariaExpanded === 'true'))
+        throw Error(`#${id} did not expand its group`);
       const gap = await page.evaluate(([id, section]) => {
         const target = document.getElementById(section === id || ['general','library-downloads'].includes(id) ? section : id);
         const head = document.getElementById(section).firstElementChild;
@@ -36,18 +38,53 @@ async page => {
     await page.locator('#appearance').evaluate(el => el.scrollIntoView({block:'start'}));
     await page.waitForFunction(() => document.querySelector('nav [data-section-id="appearance"]')?.getAttribute('aria-current') === 'location');
     const search = page.locator('#settings-search-desktop');
+    await page.locator('[data-section-id="advanced"]').click();
+    const start = await page.locator('main').evaluate(el => el.scrollTop);
+    await page.keyboard.press('Control+f');
+    await page.keyboard.type('proton');
+    const runnerInView = () => page.waitForFunction(() => {
+      const input = document.getElementById('settings-proton-path').getBoundingClientRect();
+      const heading = document.getElementById('running-games').firstElementChild.getBoundingClientRect();
+      return input.height && input.top >= heading.bottom && input.bottom <= document.querySelector('main').getBoundingClientRect().bottom;
+    });
+    await runnerInView();
+    if (!await search.evaluate(el => el === document.activeElement)) throw Error('Typing moved focus from search');
+    for (const term of ['proton path', 'wine path']) {
+      await search.fill(term);
+      await runnerInView();
+    }
+    await search.fill('font size');
+    await page.getByRole('group', {name:'Text size'}).waitFor();
+    await search.fill('dark mode');
+    await page.getByRole('group', {name:'Theme'}).waitFor();
     await search.fill('prefix');
     await page.locator('#settings-prefix-path').waitFor({state:'visible'});
     if (await page.locator('#library').isVisible()) throw Error('Unmatched Library remains visible');
     if (await page.locator('#sandbox').isVisible()) throw Error('Unmatched Sandbox group remains visible');
     await search.fill('dark');
     await page.getByRole('group',{name:'Theme'}).waitFor({state:'visible'});
-    await search.fill("ren'py");
-    await page.locator('#renpy #urm-source').waitFor({state:'visible'});
+    for (const [query, id] of [['download', 'downloads'], ['steam', 'steam'], ['download catalog', 'sources']]) {
+      await search.fill(query);
+      await page.waitForFunction(id => document.querySelector('[data-settings-nav] [aria-current]')?.dataset.sectionId === id, id);
+    }
+    for (const query of ["renpy", "ren'py"]) {
+      await search.fill(query);
+      if (await page.locator('#tools [data-settings-row="wine-proton-static-5"], #tools [data-settings-row="tools-static-0"]').filter({visible: true}).count()) {
+        throw Error(`${query} left unrelated RPGMaker tools visible`);
+      }
+      await page.waitForFunction(() => {
+        const input = document.getElementById('urm-source').getBoundingClientRect();
+        return input.height && input.top >= document.querySelector('#running-games').firstElementChild.getBoundingClientRect().bottom &&
+          input.bottom <= document.querySelector('main').getBoundingClientRect().bottom;
+      });
+    }
     await search.fill('zzzz-no-setting');
     await page.getByText('No settings match.',{exact:false}).waitFor();
+    if (await page.locator('[data-settings-nav]').isVisible()) throw Error('Empty section list remains visible');
     await page.getByRole('button',{name:'Clear search'}).click();
     await page.locator('#settings-proton-path').waitFor({state:'visible'});
+    if (!await search.evaluate(el => el === document.activeElement)) throw Error('Clear search lost focus');
+    if (Math.abs(await page.locator('main').evaluate(el => el.scrollTop) - start) > 2) throw Error('Clear search lost the original position');
     await page.evaluate(() => {
       window.__data = {...JSON.parse(localStorage.getItem('wlib-mock-settings') || '{}'),library_folders:[],library_folder:''};
       window.pywebview = {api:{save_settings: payload => new Promise(resolve => setTimeout(() => {Object.assign(window.__data,payload);resolve({success:true});},600)),get_settings: () => window.__data}};
@@ -108,6 +145,18 @@ async page => {
     await page.locator('#settings-search-mobile').evaluate(el => el.blur());
     await page.keyboard.press('/');
     if (await page.evaluate(() => document.activeElement?.id) !== 'settings-search-mobile') throw Error('"/" did not focus the narrow search');
+    await page.keyboard.type('proton');
+    await runnerInView();
+    await page.locator('#settings-search-mobile').fill('zzzz-no-setting');
+    await page.locator('#settings-section-select').waitFor({state:'hidden'});
+    await page.getByRole('searchbox', {name:'Search settings'}).fill('dark mode');
+    await page.waitForFunction(() => document.querySelector('#settings-section-select')?.value === 'appearance');
+    await page.locator('#settings-search-mobile').fill('zzzz-no-setting');
+    const clear = page.getByRole('button', {name:'Clear search'});
+    if (!await clear.evaluate(el => el.offsetHeight >= (matchMedia('(any-pointer: coarse)').matches ? 44 : 36)))
+      throw Error('Clear search target too small');
+    await clear.click();
+    if (await page.evaluate(() => document.activeElement?.id) !== 'settings-search-mobile') throw Error('Clear search lost narrow focus');
     await page.setViewportSize({width: 700,height:800});
     await page.locator('#settings-section-select').selectOption('appearance');
     await page.waitForFunction(() => document.querySelector('#settings-section-select')?.value === 'appearance');
