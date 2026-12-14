@@ -1,5 +1,8 @@
 blank_issues_enabled: true
 contact_links:
+  - name: 🗺️ wLib roadmap
+    url: https://github.com/users/kirin-3/projects/2/views/5
+    about: Check existing suggestions, planned features, releases and declined requests
   - name: 🛠️ Troubleshooting
     url: https://github.com/kirin-3/wLib/wiki/Troubleshooting
     about: Fixes for common problems with wLib, the browser extension and games

@@ -6,7 +6,9 @@ body:
   - type: markdown
     attributes:
       value: |
-        Thanks for the idea. Please search the [open issues](https://github.com/kirin-3/wLib/issues) first. If someone asked for the same thing, add a 👍 to that issue.
+        Before posting, check the [wLib roadmap](https://github.com/users/kirin-3/projects/2/views/5) and search [all feature requests](https://github.com/kirin-3/wLib/issues?q=is%3Aissue%20label%3Aenhancement), including released and declined ideas.
+
+        If someone already requested the same feature, add a 👍 to their issue or comment with your use case.
 
   - type: textarea
     id: problem

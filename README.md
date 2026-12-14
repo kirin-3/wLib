@@ -14,12 +14,14 @@
   <img src="https://img.shields.io/badge/platform-Linux%20%7C%20Windows-lightgrey.svg" alt="Platform: Linux and Windows" />
   <img src="https://img.shields.io/badge/python-3.12+-yellow.svg" alt="Python 3.12+" />
   <img src="https://img.shields.io/badge/vue-3-brightgreen.svg" alt="Vue 3" />
+  <a href="https://github.com/users/kirin-3/projects/2"><img src="https://img.shields.io/badge/roadmap-view-0969DA.svg?logo=github&amp;logoColor=white" alt="View the wLib roadmap" /></a>
   <a href="https://thekirin.net/discord"><img src="https://img.shields.io/badge/discord-join-5865F2.svg?logo=discord&logoColor=white" alt="Join our Discord" /></a>
 </p>
 
 <p align="center">
   <a href="#installing">Install</a> ·
   <a href="#features">Features</a> ·
+  <a href="https://github.com/users/kirin-3/projects/2">Roadmap</a> ·
   <a href="#how-it-compares">Comparison</a> ·
   <a href="#browser-extension">Browser extension</a> ·
   <a href="https://github.com/kirin-3/wLib/wiki">User guide</a> ·
