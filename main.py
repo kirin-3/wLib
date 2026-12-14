@@ -142,6 +142,7 @@ RENDERER_DIAGNOSTICS_MAX_BYTES = 512 * 1024
 # (1280x800) and half of a 1920 px wide screen. Below 900 CSS px the sidebar
 # collapses to its icon rail, and below 1080 the Library filters open as a drawer.
 MIN_WINDOW_SIZE = (800, 600)
+COVER_SERVICES_START_LIMIT_SECONDS = 5.0
 renderer_log_lock = threading.Lock()
 
 if TYPE_CHECKING:
@@ -179,6 +180,37 @@ class WebviewModule(Protocol):
 
 class WaitEvent(Protocol):
     def wait(self, timeout: float | None = None) -> bool: ...
+
+
+class _StartableService(Protocol):
+    def start(self) -> None: ...
+
+
+class _LoadedServicesApi(Protocol):
+    @property
+    def controller_watcher(self) -> _StartableService: ...
+
+    @property
+    def cover_cache(self) -> _StartableService: ...
+
+    @property
+    def cover_cards(self) -> _StartableService: ...
+
+    def wait_for_first_library_load(self, timeout: float) -> bool: ...
+
+
+def run_loaded_services(
+    loaded: WaitEvent,
+    api: _LoadedServicesApi,
+    *,
+    loaded_timeout: float = 60.0,
+    cover_start_limit: float = COVER_SERVICES_START_LIMIT_SECONDS,
+) -> None:
+    if loaded.wait(loaded_timeout):
+        api.controller_watcher.start()
+        _ = api.wait_for_first_library_load(cover_start_limit)
+        api.cover_cache.start()
+        api.cover_cards.start()
 
 
 class RendererEvents(Protocol):
@@ -1969,12 +2001,10 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             api.library_sync.server_available = True
 
         def start_loaded_services() -> None:
-            if cast(RendererDiagnosticsWindow, cast(object, window)).events.loaded.wait(
-                60
-            ):
-                api.controller_watcher.start()
-                api.cover_cache.start()
-                api.cover_cards.start()
+            run_loaded_services(
+                cast(RendererDiagnosticsWindow, cast(object, window)).events.loaded,
+                api,
+            )
 
         threading.Thread(target=start_loaded_services, daemon=True).start()
         threading.Thread(target=track_screen_size, daemon=True).start()

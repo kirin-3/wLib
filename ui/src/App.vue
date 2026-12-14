@@ -642,6 +642,7 @@ onMounted(() => {
     await waitForStartupGate(firstLibraryLoad);
     if (unmounted) return;
     startupGateOpen = true;
+    void api.reportFirstLibraryLoad().catch(() => {});
     updateDownloads.startPolling();
     void scanDownloadOffers();
     syncPoller = startPoller(pollSyncStatus, () => 15000);

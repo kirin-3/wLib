@@ -498,3 +498,123 @@ def test_is_animated_uses_a_given_stat(tmp_path):
     path = put_cover(tmp_path, make_gif(frames=3))
     assert cover_cards.is_animated(path, path.stat()) is True
     assert cover_cards.is_animated(path, os.stat(path)) == cover_cards.is_animated(path)
+
+
+def _make_gif_fixture(
+    *,
+    frames: int = 1,
+    gct: bool = True,
+    lct: bool = False,
+    comment: bool = False,
+    app_ext: bool = False,
+) -> bytes:
+    palette = bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255])
+    packed = 0xF1 if gct else 0x70
+    data = bytearray(b"GIF89a" + struct.pack("<HHBBB", 4, 4, packed, 0, 0))
+    if gct:
+        data += palette
+    if app_ext:
+        data += b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00"
+    if comment:
+        data += b"\x21\xfe\x05hello\x00"
+    for _ in range(frames):
+        img_packed = 0x81 if lct else 0x00
+        data += b"\x2c" + struct.pack("<HHHHB", 0, 0, 4, 4, img_packed)
+        if lct:
+            data += palette
+        data += b"\x02\x02\x44\x01\x00"
+    data += b"\x3b"
+    return bytes(data)
+
+
+def _make_ftyp(brands: list[bytes]) -> bytes:
+    return (
+        struct.pack(">I", 16 + 4 * len(brands))
+        + b"ftypavif\x00\x00\x00\x00"
+        + b"".join(brands)
+    )
+
+
+_GIF_MULTI_GCT_APP = _make_gif_fixture(frames=2, gct=True, app_ext=True)
+_GIF_MULTI_LCT = _make_gif_fixture(frames=2, gct=False, lct=True)
+_WEBP_VP8X_PREFIX = b"RIFF\x00\x00\x00\x00WEBPVP8X\x0a\x00\x00\x00"
+
+# Expected answers recorded against the pre-change cover_cards.is_animated.
+IS_ANIMATED_BASELINE_CASES: list[tuple[str, str, bytes, bool]] = [
+    ("gif_single_gct", "gif", _make_gif_fixture(frames=1, gct=True), False),
+    ("gif_multi_gct", "gif", _make_gif_fixture(frames=2, gct=True), True),
+    (
+        "gif_single_no_gct",
+        "gif",
+        _make_gif_fixture(frames=1, gct=False, lct=True),
+        False,
+    ),
+    ("gif_multi_no_gct", "gif", _GIF_MULTI_LCT, True),
+    (
+        "gif_single_comment_and_app",
+        "gif",
+        _make_gif_fixture(frames=1, gct=True, comment=True, app_ext=True),
+        False,
+    ),
+    (
+        "gif_multi_comment_and_app",
+        "gif",
+        _make_gif_fixture(frames=2, gct=True, comment=True, app_ext=True),
+        True,
+    ),
+    ("gif_empty", "gif", b"", False),
+    ("gif_trunc_header", "gif", _GIF_MULTI_GCT_APP[:5], False),
+    ("gif_trunc_in_gct", "gif", _GIF_MULTI_GCT_APP[:15], False),
+    ("gif_trunc_after_gct", "gif", _GIF_MULTI_GCT_APP[:25], False),
+    ("gif_trunc_in_ext", "gif", _GIF_MULTI_GCT_APP[:30], False),
+    ("gif_trunc_in_img_desc", "gif", _GIF_MULTI_GCT_APP[:48], False),
+    ("gif_trunc_in_lct", "gif", _GIF_MULTI_LCT[:26], False),
+    ("gif_trunc_in_subblock", "gif", _GIF_MULTI_GCT_APP[:56], False),
+    ("gif_trunc_after_frame1", "gif", _GIF_MULTI_GCT_APP[:59], False),
+    ("gif_trunc_at_frame2_marker", "gif", _GIF_MULTI_GCT_APP[:60], True),
+    ("gif_bad_magic", "gif", b"NOTAGIF" + b"\x00" * 30, False),
+    ("webp_still_vp8x", "webp", _WEBP_VP8X_PREFIX + b"\x00" + b"\x00" * 9, False),
+    ("webp_still_vp8", "webp", b"RIFF\x00\x00\x00\x00WEBPVP8 " + b"\x00" * 20, False),
+    ("webp_anim_vp8x", "webp", _WEBP_VP8X_PREFIX + b"\x02" + b"\x00" * 9, True),
+    ("avif_still", "avif", _make_ftyp([b"avif", b"mif1"]), False),
+    ("avif_anim", "avif", _make_ftyp([b"avif", b"avis"]), True),
+    ("jpg", "jpg", b"\xff\xd8\xff\xe0\x00\x10JFIF" + b"\x00" * 20, False),
+    ("png", "png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 20, False),
+]
+
+
+def test_is_animated_skips_opening_jpg_and_png(tmp_path, monkeypatch):
+    jpg = put_cover(tmp_path, b"\xff\xd8\xff\xe0" + b"\x00" * 16, ext="jpg")
+    png = put_cover(tmp_path, b"\x89PNG\r\n\x1a\n" + b"\x00" * 16, ext="png")
+    opened: list[Path] = []
+    original_open = Path.open
+
+    def tracking_open(self, *args, **kwargs):
+        opened.append(self)
+        return original_open(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", tracking_open)
+    assert cover_cards.is_animated(jpg) is False
+    assert cover_cards.is_animated(png) is False
+    assert opened == []
+
+
+@pytest.mark.parametrize(
+    ("name", "ext", "payload", "expected"),
+    IS_ANIMATED_BASELINE_CASES,
+    ids=[case[0] for case in IS_ANIMATED_BASELINE_CASES],
+)
+def test_is_animated_matches_baseline_fixtures(tmp_path, name, ext, payload, expected):
+    path = tmp_path / f"{name}.{ext}"
+    path.write_bytes(payload)
+    assert cover_cards.is_animated(path) is expected
+
+
+def test_gif_animated_handles_mmap_oserror(tmp_path, monkeypatch):
+    path = put_cover(tmp_path, make_gif(frames=2))
+
+    def fail_mmap(*_args, **_kwargs):
+        raise OSError("mmap failed")
+
+    monkeypatch.setattr(cover_cards.mmap, "mmap", fail_mmap)
+    assert cover_cards.is_animated(path) is False

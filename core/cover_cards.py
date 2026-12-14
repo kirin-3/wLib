@@ -9,6 +9,7 @@ means the copies are ready."""
 from __future__ import annotations
 
 import logging
+import mmap
 import os
 import re
 import tempfile
@@ -35,6 +36,7 @@ STALE_TEMP_SECONDS = 3600
 CARD_NAME_RE = re.compile(r"[0-9a-f]{32}\.(still|anim)\.webp\Z")
 _SOURCE_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
 _CHECK_EXTENSIONS = {".gif", ".webp"}
+_ANIMATED_EXTENSIONS = frozenset({".gif", ".webp", ".avif"})
 
 
 def cards_dir() -> Path:
@@ -91,48 +93,61 @@ _animated_lock = threading.Lock()
 
 
 def _gif_animated(handle: BinaryIO) -> bool:
-    """Whether a GIF has a second frame; walks the block structure only."""
-    head = handle.read(13)
-    if len(head) < 13 or head[:3] != b"GIF":
+    """Whether a GIF has a second frame; walks the block structure in memory."""
+    try:
+        mm = mmap.mmap(handle.fileno(), 0, access=mmap.ACCESS_READ)
+    except (OSError, ValueError):
         return False
-    if head[10] & 0x80:
-        _ = handle.seek(3 << ((head[10] & 0x07) + 1), os.SEEK_CUR)
-    frames = 0
-
-    def skip_sub_blocks() -> bool:
-        while True:
-            size = handle.read(1)
-            if not size:
-                return False
-            if size[0] == 0:
-                return True
-            _ = handle.seek(size[0], os.SEEK_CUR)
-
-    while True:
-        kind = handle.read(1)
-        if kind == b"\x2c":  # image descriptor
-            frames += 1
-            if frames > 1:
-                return True
-            desc = handle.read(9)
-            if len(desc) < 9:
-                return False
-            if desc[8] & 0x80:
-                _ = handle.seek(3 << ((desc[8] & 0x07) + 1), os.SEEK_CUR)
-            _ = handle.read(1)  # LZW minimum code size
-            if not skip_sub_blocks():
-                return False
-        elif kind == b"\x21":  # extension
-            _ = handle.read(1)
-            if not skip_sub_blocks():
-                return False
-        else:
+    with mm, memoryview(mm) as data:
+        end = len(data)
+        if end < 13 or data[0] != 0x47 or data[1] != 0x49 or data[2] != 0x46:
             return False
+        pos = 13
+        if data[10] & 0x80:
+            pos += 3 << ((data[10] & 0x07) + 1)
+        frames = 0
+        while pos < end:
+            kind = data[pos]
+            pos += 1
+            if kind == 0x2C:  # image descriptor
+                frames += 1
+                if frames > 1:
+                    return True
+                if pos + 9 > end:
+                    return False
+                packed = data[pos + 8]
+                pos += 9
+                if packed & 0x80:
+                    pos += 3 << ((packed & 0x07) + 1)
+                pos += 1  # LZW minimum code size
+                while pos < end:
+                    size = data[pos]
+                    pos += 1
+                    if size == 0:
+                        break
+                    pos += size
+                else:
+                    return False
+            elif kind == 0x21:  # extension
+                pos += 1
+                while pos < end:
+                    size = data[pos]
+                    pos += 1
+                    if size == 0:
+                        break
+                    pos += size
+                else:
+                    return False
+            else:
+                return False
+        return False
 
 
 def _is_animated_uncached(path: Path) -> bool:
+    suffix = path.suffix.lower()
+    if suffix not in _ANIMATED_EXTENSIONS:
+        return False
     with path.open("rb") as handle:
-        suffix = path.suffix.lower()
         if suffix == ".gif":
             return _gif_animated(handle)
         head = handle.read(64)

@@ -216,7 +216,7 @@ Close wLib first (the script stops if port 8183 is in use) and run `npm run buil
 Numbers on the development machine (2026-12-14, 3 rounds, source mode, median `library_shown` / `covers_loaded`; generated library with card copies prebuilt):
 
 - 36 games: before startup bridge changes — cold 2892 / 3059 ms, warm 758 / 924 ms; after — cold 2963 / 3167 ms, warm 721 / 888 ms (installed 1.2.0 build, 1 round: cold 3761 ms, warm 1309 ms `covers_loaded`).
-- `--mock-games 1500`: before startup bridge changes — cold 3697 / 3980 ms, warm 1312 / 1570 ms (`library_shown` 547 ms after `first_paint`); after — cold 3602 / 3902 ms, warm 1126 / 1397 ms (`library_shown` 380 ms after `first_paint`).
+- `--mock-games 1500`: before startup bridge changes — cold 3697 / 3980 ms, warm 1312 / 1570 ms (`library_shown` 547 ms after `first_paint`); after startup bridge changes — cold 3602 / 3902 ms, warm 1126 / 1397 ms (`library_shown` 380 ms after `first_paint`); before deferring cover services and mmap GIF check — cold 3574 / 3874 ms, warm 1142 / 1426 ms (`library_shown` 398 ms after `first_paint`); after — cold 3286 / 3594 ms, warm 950 / 1216 ms (`library_shown` 214 ms after `first_paint`).
 
 ## Linux Build Pipeline (`scripts/build.sh`)
 

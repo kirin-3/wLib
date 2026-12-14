@@ -614,6 +614,9 @@ def test_main_runs_webview_cache_cleanup_before_importing_webview(monkeypatch):
         def set_window(self, _window):
             return None
 
+        def wait_for_first_library_load(self, _timeout):
+            return True
+
     class FakeThread:
         def __init__(self, *, target, daemon):
             self.target = target
@@ -686,6 +689,9 @@ def test_extension_server_starts_before_slow_webview_startup(monkeypatch):
 
         def set_window(self, _window):
             return None
+
+        def wait_for_first_library_load(self, _timeout):
+            return True
 
     FakeApi.controller_watcher.start.side_effect = lambda: order.append(
         "watcher started"
@@ -1094,6 +1100,9 @@ def test_main_flushes_playtime_before_the_final_sync(monkeypatch):
         def set_window(self, _window):
             return None
 
+        def wait_for_first_library_load(self, _timeout):
+            return True
+
     FakeApi.launcher.shutdown.side_effect = lambda: order.append("playtime")
     FakeApi.library_sync.finish.side_effect = lambda timeout: order.append("sync")
 
@@ -1154,6 +1163,9 @@ def test_main_gives_the_extension_server_the_api_and_the_window(monkeypatch):
 
         def set_window(self, _window):
             return None
+
+        def wait_for_first_library_load(self, _timeout):
+            return True
 
     class FakeThread:
         def __init__(self, *, target, daemon):
@@ -1228,6 +1240,9 @@ def test_main_terminates_vite_when_window_creation_fails(monkeypatch):
 
         def set_window(self, _window):
             return None
+
+        def wait_for_first_library_load(self, _timeout):
+            return True
 
     class FakeThread:
         def __init__(self, *, target, daemon):

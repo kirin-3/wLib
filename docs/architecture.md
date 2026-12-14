@@ -185,6 +185,7 @@ wLib operates across two distinct contexts that never directly share memory:
    - Binds the extension server from `core/extension_server.py` and serves it on a daemon thread for the browser extension.
    - Starts the library sync watcher and allows a final sync push on exit.
    - Instantiates the `pywebview` window and maps a Python class object (`Api`) to the JavaScript runtime.
+   - After the window's `loaded` event, starts `controller_watcher` at once, then waits for `report_first_library_load()` (up to 5 seconds) before starting `cover_cache` and `cover_cards`.
    - Decides GPU or software rendering before Qt starts and keeps the GPU crash guard (`core/render_mode.py`), on both platforms and in runs from source; Linux release launchers add GPU detection.
    - Logs Qt and browser renderer diagnostics on both platforms.
 

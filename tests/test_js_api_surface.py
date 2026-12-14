@@ -109,6 +109,7 @@ HELPER_ATTRS = (
 
 PYTHON_ONLY_METHODS = (
     "set_window",
+    "wait_for_first_library_load",
     "reserve_runner_launch",
     "release_runner_launch",
     "sync_extension_files",

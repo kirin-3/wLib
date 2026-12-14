@@ -624,6 +624,7 @@
     "game_id",
     "target_ids"
   ],
+  "report_first_library_load": [],
   "reset_game_fields": [
     "game_id",
     "fields"

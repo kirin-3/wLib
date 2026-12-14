@@ -42,7 +42,7 @@ from core.host_platform import (
     open_windows_system_target,
 )
 from core.game_tools import game_tool_folder
-from core.bridge_exposure import hide_from_js
+from core.bridge_exposure import hide_from_js, python_only
 from core.recipe_apply import StagedPiece
 from core.launcher import Launcher, launch_env_overrides, proton_compat_data_path
 from core.scraper import Scraper
@@ -244,6 +244,9 @@ class ApiBase:
         self.cover_cards: CoverCardService = hide_from_js(
             CoverCardService(on_copies_ready=self._notify_card_copies_ready)
         )
+        # Set when the UI reports that its first game list load ended;
+        # start_loaded_services() waits on it before starting the cover services.
+        self._first_library_loaded: threading.Event = threading.Event()
         # Grouped library reloads after LC cover copies (_lc_cover_cached).
         self._lc_cover_refresh_lock: threading.Lock = threading.Lock()
         self._lc_cover_refresh_timer: threading.Timer | None = None
@@ -2661,6 +2664,11 @@ class ApiBase:
         from core.host_platform import get_data_subdir
 
         return get_data_subdir("save-backups")
+
+    @python_only
+    def wait_for_first_library_load(self, timeout: float) -> bool:
+        """Wait until the UI reports that its first game list load ended."""
+        return self._first_library_loaded.wait(timeout)
 
     @staticmethod
     def _fetch_checked_rpdl_torrent(torrent_id: int) -> bytes:

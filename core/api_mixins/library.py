@@ -184,6 +184,11 @@ class LibraryMixin(ApiBase):
             "missing": [game_id for game_id in unique if game_id not in found],
         }
 
+    def report_first_library_load(self) -> dict[str, object]:
+        """Record that the UI finished its first game list load."""
+        self._first_library_loaded.set()
+        return {"success": True}
+
     def _build_game_records(
         self, games: list[dict[str, object]]
     ) -> list[dict[str, object]]:

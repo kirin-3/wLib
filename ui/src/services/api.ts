@@ -2739,6 +2739,11 @@ class ApiService {
     return this.invoke<GamesByIdsResponse>("get_games_by_ids", gameIds);
   }
 
+  /** Tells the backend that the first game list load and render have ended. */
+  async reportFirstLibraryLoad(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("report_first_library_load");
+  }
+
   async chooseGameCover(gameId: number): Promise<ApiBasicResponse & { cancelled?: boolean; game?: GameRecord }> {
     return this.invokeLibraryChange("choose_game_cover", gameId);
   }

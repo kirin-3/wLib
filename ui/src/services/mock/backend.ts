@@ -648,6 +648,9 @@ export class MockBackend {
         const games = all.filter((game) => unique.includes(game.id));
         return { success: true, games, missing: unique.filter((id) => !games.some((game) => game.id === id)) };
       }
+      case "report_first_library_load": {
+        return { success: true };
+      }
       case "add_game": {
         const games = readMockGames();
         const lcInput = normalizeLcThreadUrl(args[17]);
