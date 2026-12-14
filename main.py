@@ -16,7 +16,7 @@ import threading
 import time
 from enum import Enum
 from typing import IO, TYPE_CHECKING, Protocol, cast, final, override
-from collections.abc import Buffer, Callable
+from collections.abc import Buffer, Callable, MutableMapping
 from urllib.parse import quote
 
 # --smoke-test must never touch the user's real library. core.database resolves
@@ -443,6 +443,74 @@ def configure_ssl_certificates() -> str | None:
     print(ssl_summary)
 
     return selected_cert_file
+
+
+# glibc mallopt() parameter that caps the number of malloc arenas.
+_M_ARENA_MAX = -8
+WLIB_MALLOC_ARENAS = 2
+
+
+def limit_malloc_arenas() -> bool:
+    """Cap glibc malloc arenas for the wLib process; True when the cap is set.
+
+    glibc gives each busy thread its own arena (up to 8 per CPU core) and each
+    arena keeps memory it freed. Qt WebEngine and the Python worker threads
+    then hold about 15 MiB more at idle. Call this before threads start. It is
+    a mallopt() call, not MALLOC_ARENA_MAX, so games and tools do not inherit it.
+    """
+    if not is_linux() or os.environ.get("MALLOC_ARENA_MAX"):
+        return False
+    import ctypes
+
+    try:
+        libc = ctypes.CDLL(None)
+        # mallopt(M_ARENA_MAX) is glibc only; musl has a mallopt that ignores it.
+        _ = libc.gnu_get_libc_version
+        mallopt = libc.mallopt
+    except (OSError, AttributeError):
+        return False
+    mallopt.argtypes = [ctypes.c_int, ctypes.c_int]
+    mallopt.restype = ctypes.c_int
+    return cast(int, mallopt(_M_ARENA_MAX, WLIB_MALLOC_ARENAS)) == 1
+
+
+def add_no_zygote_flag(environ: MutableMapping[str, str]) -> bool:
+    """Start Qt WebEngine without zygote helpers when its sandbox is off.
+
+    The zygote only prepares sandboxed renderers. With the sandbox off it is
+    two idle processes (about 13 MiB). Chromium refuses to start with
+    --no-zygote while the sandbox is on, so the flag is added only when
+    --no-sandbox or QTWEBENGINE_DISABLE_SANDBOX=1 already turned it off.
+    """
+    if not is_linux():
+        return False
+    flags = (environ.get("QTWEBENGINE_CHROMIUM_FLAGS") or "").split()
+    sandbox_off = (
+        "--no-sandbox" in flags or environ.get("QTWEBENGINE_DISABLE_SANDBOX") == "1"
+    )
+    if not sandbox_off or "--no-zygote" in flags:
+        return False
+    environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join([*flags, "--no-zygote"])
+    return True
+
+
+# V8 normally lets a page's old generation grow to a large size before its
+# first full garbage collection. Library renders and scrolling make garbage
+# fast, so with 1500 games the renderer held about 760 MiB, of which about
+# 100 MiB was live. A small start size makes V8 collect early; it is not a
+# limit, because V8 still grows the heap when live data needs it.
+RENDERER_JS_FLAGS = "--initial-old-space-size=32"
+
+
+def add_renderer_heap_flag(environ: MutableMapping[str, str]) -> bool:
+    """Give the page renderer a small V8 start heap; keep the user's --js-flags."""
+    flags = (environ.get("QTWEBENGINE_CHROMIUM_FLAGS") or "").split()
+    if any(flag.startswith("--js-flags") for flag in flags):
+        return False
+    environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join(
+        [*flags, f"--js-flags={RENDERER_JS_FLAGS}"]
+    )
+    return True
 
 
 def configure_qt_runtime_environment() -> dict[str, str]:
@@ -980,6 +1048,11 @@ def start_webview(
     storage_path = get_webview_storage_path()
     _ = adopt_legacy_webview_storage(storage_path)
     point_qt_backend_at_storage(storage_path)
+    # The startup snapshot (collect_pywebview_module_snapshot) imported the Qt
+    # backend, and that import can add --no-sandbox.
+    # Qt WebEngine reads its flags later, in webview.start().
+    _ = add_no_zygote_flag(os.environ)
+    _ = add_renderer_heap_flag(os.environ)
     # pywebview's own handler raises on PyQt6, so clipboard writes hang.
     if not install_qt_feature_permission_handler():
         print("[wLib] Could not replace the WebView permission handler.")
@@ -1552,6 +1625,8 @@ def wait_for_instance_lock(
 def main() -> None:
     global _instance_lock
 
+    # Before any thread starts, so no thread gets an arena above the cap.
+    _ = limit_malloc_arenas()
     restore_ctrl_c()
     ssl_summary = configure_ssl_certificates()
     wait_for_previous_instance(sys.argv)

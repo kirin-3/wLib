@@ -28,6 +28,10 @@ def _no_process_wide_startup_effects(monkeypatch):
     # The page server patch changes pywebview for the whole test process.
     monkeypatch.setattr(main, "install_page_server_adapter", lambda _module: True)
     monkeypatch.setattr(main, "install_daemon_bridge_threads", lambda _module: True)
+    # start_webview() adds Chromium flags; restore them after each test.
+    monkeypatch.setenv(
+        "QTWEBENGINE_CHROMIUM_FLAGS", os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "")
+    )
 
 
 def _configure_packaged_webview_cache_runtime(monkeypatch, tmp_path):
@@ -2021,3 +2025,95 @@ def test_main_shows_an_error_when_the_page_server_port_stays_busy(
     # The normal shutdown work still ran.
     extension_server.shutdown.assert_called_once()
     library_sync.finish.assert_called_once_with(timeout=10)
+
+
+@pytest.mark.parametrize(
+    ("flags", "sandbox_env", "expected"),
+    [
+        ("--no-sandbox --no-sandbox", None, "--no-sandbox --no-sandbox --no-zygote"),
+        ("", "1", "--no-zygote"),
+        ("--no-sandbox --no-zygote", None, "--no-sandbox --no-zygote"),
+        # The sandbox is on: Chromium would refuse --no-zygote.
+        ("--disable-gpu", None, "--disable-gpu"),
+        ("", "0", ""),
+    ],
+)
+def test_add_no_zygote_flag_only_when_sandbox_is_off(
+    monkeypatch, flags, sandbox_env, expected
+):
+    monkeypatch.setattr(main, "is_linux", lambda: True)
+    environ = {"QTWEBENGINE_CHROMIUM_FLAGS": flags}
+    if sandbox_env is not None:
+        environ["QTWEBENGINE_DISABLE_SANDBOX"] = sandbox_env
+
+    added = main.add_no_zygote_flag(environ)
+
+    assert added == (expected != flags)
+    assert environ["QTWEBENGINE_CHROMIUM_FLAGS"] == expected
+
+
+def test_add_no_zygote_flag_skips_windows(monkeypatch):
+    monkeypatch.setattr(main, "is_linux", lambda: False)
+    environ = {"QTWEBENGINE_CHROMIUM_FLAGS": "--no-sandbox"}
+
+    assert main.add_no_zygote_flag(environ) is False
+    assert environ["QTWEBENGINE_CHROMIUM_FLAGS"] == "--no-sandbox"
+
+
+def test_limit_malloc_arenas_keeps_user_value(monkeypatch):
+    monkeypatch.setattr(main, "is_linux", lambda: True)
+    monkeypatch.setenv("MALLOC_ARENA_MAX", "4")
+
+    assert main.limit_malloc_arenas() is False
+
+
+def test_limit_malloc_arenas_skips_windows(monkeypatch):
+    monkeypatch.setattr(main, "is_linux", lambda: False)
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+
+    assert main.limit_malloc_arenas() is False
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="glibc mallopt is Linux only")
+def test_limit_malloc_arenas_sets_cap_without_env(monkeypatch):
+    monkeypatch.delenv("MALLOC_ARENA_MAX", raising=False)
+
+    assert main.limit_malloc_arenas() is True
+    # A cap, not an environment variable: games and tools must not inherit it.
+    assert "MALLOC_ARENA_MAX" not in os.environ
+
+
+def test_start_webview_adds_no_zygote_before_qt_starts(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, "APP_DATA_DIR", str(tmp_path))
+    monkeypatch.setattr(main, "is_linux", lambda: True)
+    # The Qt backend import added --no-sandbox, as pywebview does on Arch.
+    monkeypatch.setenv("QTWEBENGINE_CHROMIUM_FLAGS", "--no-sandbox")
+    flags_at_start: list[str] = []
+    webview_module = MagicMock()
+    webview_module.start.side_effect = lambda **_kwargs: flags_at_start.append(
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"]
+    )
+
+    main.start_webview(webview_module, dev_mode=True, icon_path=None)
+
+    assert flags_at_start == [
+        f"--no-sandbox --no-zygote --js-flags={main.RENDERER_JS_FLAGS}"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("flags", "expected"),
+    [
+        ("", f"--js-flags={main.RENDERER_JS_FLAGS}"),
+        ("--no-sandbox", f"--no-sandbox --js-flags={main.RENDERER_JS_FLAGS}"),
+        # The user's own V8 flags win.
+        ("--js-flags=--max-old-space-size=512", "--js-flags=--max-old-space-size=512"),
+    ],
+)
+def test_add_renderer_heap_flag(flags, expected):
+    environ = {"QTWEBENGINE_CHROMIUM_FLAGS": flags}
+
+    added = main.add_renderer_heap_flag(environ)
+
+    assert added == (expected != flags)
+    assert environ["QTWEBENGINE_CHROMIUM_FLAGS"] == expected
