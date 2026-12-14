@@ -4,7 +4,9 @@ import assert from "node:assert/strict";
 
 import {
   shouldAdoptBackgroundCheck,
-  shouldScanDownloadsAfterCheck, changedInfoOfFinishedRefresh,
+  shouldScanDownloadsAfterCheck,
+  libraryRefreshAfterPoll,
+  changedInfoOfFinishedRefresh,
   updateCheckAnnouncement,
   updateCheckErrorText,
   updateCheckSummary,
@@ -50,6 +52,43 @@ test("download offers are scanned for a finished check even if running was misse
     shouldScanDownloadsAfterCheck({ running: false, checked: 0, outcome: "idle" }, true, true),
     false,
   );
+});
+
+test("first poll refreshes the library only when a check is running or has results", () => {
+  const idle = { running: false, checked: 0, total: 0, results: [] };
+  const firstIdle = libraryRefreshAfterPoll("", idle, true);
+  assert.equal(firstIdle.refresh, false);
+  assert.equal(firstIdle.changed, true);
+
+  // Another idle poll does not refresh.
+  const secondIdle = libraryRefreshAfterPoll(firstIdle.signature, idle, false);
+  assert.equal(secondIdle.refresh, false);
+  assert.equal(secondIdle.changed, false);
+
+  // First poll sees an update check already running.
+  const firstRunning = libraryRefreshAfterPoll(
+    "",
+    { running: true, checked: 0, total: 5, results: [] },
+    true,
+  );
+  assert.equal(firstRunning.refresh, true);
+
+  // First poll sees a finished check that already has results.
+  const firstFinished = libraryRefreshAfterPoll(
+    "",
+    { running: false, checked: 1, total: 1, results: [{ id: 7 }] },
+    true,
+  );
+  assert.equal(firstFinished.refresh, true);
+
+  // A later change after an idle first poll triggers a refresh.
+  const laterStarted = libraryRefreshAfterPoll(
+    firstIdle.signature,
+    { running: true, checked: 0, total: 3, results: [] },
+    false,
+  );
+  assert.equal(laterStarted.refresh, true);
+  assert.equal(laterStarted.changed, true);
 });
 
 test("only a finished F95 info refresh reports changed games", () => {

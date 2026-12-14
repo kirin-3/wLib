@@ -8,6 +8,7 @@
 import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "../utils/renderingMode";
 import type { LaunchMode } from "../utils/launchMode";
 import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
+import { createSharedRequest, shouldInvalidateSharedSettings } from "../utils/sharedRequest";
 import { trackUiWork } from "../utils/uiBusy";
 import type { LibraryFilterPreset } from "../utils/libraryViewState";
 import { hasAvailableUpdate } from "../utils/libraryGames";
@@ -2689,6 +2690,7 @@ declare global {
 class ApiService {
   private gameSaves = new Map<number, Promise<void>>();
   private downloadOfferScan: { desktop: boolean; expires: number; result: Promise<DownloadOffersResponse> } | null = null;
+  private settingsRead = createSharedRequest<SettingsResponse>();
   constructor() {
     this.isWebview = window.pywebview !== undefined;
     this._mockWarnings = new Set();
@@ -2697,6 +2699,9 @@ class ApiService {
   isWebview: boolean;
   _mockWarnings: Set<string>;
   async invoke<T = unknown>(method: string, ...args: unknown[]): Promise<T> {
+    if (shouldInvalidateSharedSettings(method)) {
+      this.settingsRead.invalidate();
+    }
     const invoker = window.pywebview?.api?.[method];
 
     if (invoker) {
@@ -3431,7 +3436,7 @@ class ApiService {
   }
 
   async getSettings(): Promise<SettingsResponse> {
-    return this.invoke<SettingsResponse>("get_settings");
+    return this.settingsRead.run(() => this.invoke<SettingsResponse>("get_settings"));
   }
 
   async setTagColor(tag: string, swatch: string | null): Promise<ApiBasicResponse & { tag_colors?: Record<string, string> }> {

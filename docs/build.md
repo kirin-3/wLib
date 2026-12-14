@@ -193,6 +193,31 @@ playwright-cli -s=bench close
 
 The query options are `benchGames` (default 1000), `benchSeed` (default 1) and `benchCommit`. Use the production build: Vue dev mode (`npm run dev`) is several times slower. Each time includes the two frames after the change, so at 60 Hz no time is lower than about 17–33 ms. The search time also includes the 150 ms pause that the search box waits after typing. Headless Chromium is not the QtWebEngine that wLib uses, so use these numbers to compare runs. To check the real app, use the backend benchmark's `--keep` library.
 
+### Startup benchmark
+
+`scripts/bench_startup.py` (Linux only) starts the real desktop app and measures the time from process spawn until the Library is on screen, not only until the window opens. It copies your data folder (it only reads the real one; `--data-from PATH` picks another), then runs rounds of two starts each:
+
+- **cold**: the WebView profile (HTTP, code and GPU caches, local storage) and the wLib cache folder start empty, and the app files (Python runtime, `.venv` with Qt, `core/`, `ui/dist`, or `/opt/wlib`) and the data copy are dropped from the OS page cache with `posix_fadvise(DONTNEED)` (no root). The font and GPU shader caches that all desktop apps share are linked from your real cache folder; `--empty-system-caches` leaves them out too.
+- **warm**: a second start on the same folders, with every cache the cold start filled.
+
+The script reads the page over the Qt WebEngine remote-debugging port. A probe in the page checks the Library on each animation frame. It reports, in ms after spawn: `debug_port`, `page_start`, `first_paint`, `library_shown` (game cards or the empty state, no loading skeletons), `covers_loaded` (every cover in view has loaded: the main result) and `lcp` (largest contentful paint). The table shows the median and range of each mode.
+
+```bash
+.venv/bin/python scripts/bench_startup.py                       # source: .venv + main.py + ui/dist
+.venv/bin/python scripts/bench_startup.py --app installed --rounds 5
+.venv/bin/python scripts/bench_startup.py --mock-games 1500     # generated library
+.venv/bin/python scripts/bench_startup.py --json /tmp/startup.json --screenshots /tmp/startup-shots
+```
+
+`--mock-games N` measures a generated library instead of your data: the backend benchmark's games and covers (real JPEGs from 600 to 1920 pixels wide, animated GIFs for 10 %), with onboarding and the first-start passes marked done and the card copies already made before the first measured start (so measured starts do not build card copies). `--mock-seed N` (default 1) builds the same library each time. Building 1500 games and their card copies takes about a minute.
+
+Close wLib first (the script stops if port 8183 is in use) and run `npm run build` first for the source mode (the script warns when `ui/dist` is older than `ui/src`). The copy turns off update checks, the catalog download and library sync so the network does not change the numbers; `--keep-network` keeps the copied settings. The app windows open on your desktop one after another; do not use the machine while it runs. The starts run one at a time, and the script stops when less than 3 GiB of RAM is free.
+
+Numbers on the development machine (2026-12-14, 3 rounds, source mode, median `library_shown` / `covers_loaded`; generated library with card copies prebuilt):
+
+- 36 games: before startup bridge changes — cold 2892 / 3059 ms, warm 758 / 924 ms; after — cold 2963 / 3167 ms, warm 721 / 888 ms (installed 1.2.0 build, 1 round: cold 3761 ms, warm 1309 ms `covers_loaded`).
+- `--mock-games 1500`: before startup bridge changes — cold 3697 / 3980 ms, warm 1312 / 1570 ms (`library_shown` 547 ms after `first_paint`); after — cold 3602 / 3902 ms, warm 1126 / 1397 ms (`library_shown` 380 ms after `first_paint`).
+
 ## Linux Build Pipeline (`scripts/build.sh`)
 
 When the build script executes, it follows these precise steps:

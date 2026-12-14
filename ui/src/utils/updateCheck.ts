@@ -40,6 +40,34 @@ export const shouldScanDownloadsAfterCheck = (
   status.outcome !== "idle" &&
   (wasRunning || progressChanged);
 
+export interface UpdateProgressStatusLike {
+  running: boolean;
+  checked: number;
+  total: number;
+  results: readonly unknown[];
+}
+
+export interface LibraryPollProgress {
+  signature: string;
+  changed: boolean;
+  refresh: boolean;
+}
+
+// On the first poll after start, record the progress signature and refresh the
+// Library only if an update check is running or already has results (it could
+// have started or finished after the initial game list read). Later polls
+// refresh whenever the signature changes.
+export const libraryRefreshAfterPoll = (
+  previous: string,
+  status: UpdateProgressStatusLike,
+  firstPoll: boolean,
+): LibraryPollProgress => {
+  const signature = JSON.stringify([status.running, status.checked, status.total, status.results]);
+  const changed = signature !== previous;
+  const refresh = firstPoll ? Boolean(status.running || status.results.length > 0) : changed;
+  return { signature, changed, refresh };
+};
+
 export interface InfoRefreshStatusLike extends UpdateCheckStatusLike {
   refresh_info?: boolean | undefined;
   results: { id: number; info_changed?: boolean | undefined; previous?: RefreshInfoPrevious | undefined }[];

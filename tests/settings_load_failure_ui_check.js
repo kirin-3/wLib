@@ -12,7 +12,7 @@ async page => {
     });
     await page.getByRole('link',{name:'Settings',exact:true}).click();
     await page.getByRole('alert').filter({hasText:'Could not load settings'}).waitFor();
-    const folder = page.getByLabel('Downloads folder');
+    const folder = page.getByLabel('Browser downloads folder');
     if (!await folder.isDisabled()) throw Error('Field is enabled after settings load failed');
     if (!await page.getByLabel('Enable debug logging').isDisabled()) throw Error('Immediate toggle is enabled after settings load failed');
     await page.getByRole('link',{name:'Library',exact:true}).click();
@@ -20,9 +20,9 @@ async page => {
     if (await page.evaluate(() => window.__saves) !== 0) throw Error('Failed load caused a save');
     await page.evaluate(() => { window.__available = true; });
     await page.getByRole('link',{name:'Settings',exact:true}).click();
-    await page.waitForFunction(() => document.querySelector('[aria-label="Downloads folder"]') && !document.querySelector('[aria-label="Downloads folder"]').disabled);
-    await page.getByLabel('Downloads folder').fill('/new-downloads');
-    await page.getByLabel('Downloads folder').blur();
+    await page.waitForFunction(() => document.querySelector('[aria-label="Browser downloads folder"]') && !document.querySelector('[aria-label="Browser downloads folder"]').disabled);
+    await page.getByLabel('Browser downloads folder').fill('/new-downloads');
+    await page.getByLabel('Browser downloads folder').blur();
     await page.waitForFunction(() => window.__saves === 1);
     return 'PASS: failed settings load blocks autosaves; a successful load enables them';
   } finally { await page.evaluate(() => { delete window.pywebview; }); await page.goto(url); await page.reload(); }

@@ -107,120 +107,130 @@ class SettingsMixin(ApiBase):
             get_collections,
             get_custom_play_statuses,
             get_library_filter_presets,
+            get_library_folders,
             get_save_backup_keep,
-            get_tag_colors,
             get_setting,
+            get_tag_colors,
+            settings_snapshot,
         )
-
-        get_setting_fn = cast(Callable[[str], object | None], get_setting)
-
-        rpgmaker_linux_runner_path = str(
-            get_setting_fn(RPGMAKER_LINUX_RUNNER_SETTING) or ""
-        )
-        from core.database import get_library_folders
         from core.downloads import roots as download_roots
-
-        folders, default_folder = get_library_folders()
-        in_app_download_folder = download_roots.configured_folder()
         from core.sources.registry import all_providers
 
-        return {
-            "proton_path": str(get_setting_fn("proton_path") or ""),
-            "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
-            "custom_play_statuses": get_custom_play_statuses(),
-            "collections": get_collections(),
-            "library_filter_presets": get_library_filter_presets(),
-            "tag_colors": get_tag_colors(),
-            "save_backup_keep": get_save_backup_keep() or "all",
-            "urm_rpa_path": str(get_setting_fn("urm_rpa_path") or ""),
-            "enable_logging": get_setting_fn("enable_logging") == "true",
-            "sandbox_new_games": get_setting_fn("sandbox_new_games") == "true",
-            "gamemode_enabled": get_setting_fn("gamemode_enabled") == "true",
-            "mangohud_enabled": get_setting_fn("mangohud_enabled") == "true",
-            **self._gamescope_settings_payload(get_setting_fn),
-            display_server.GAME_DISPLAY_SERVER_SETTING: display_server.normalize_setting_value(
-                get_setting_fn(display_server.GAME_DISPLAY_SERVER_SETTING)
-            ),
-            "html_builtin_player": get_setting_fn("html_builtin_player") != "false",
-            "web_player_devtools": get_setting_fn("web_player_devtools") != "false",
-            **self._torrent_settings_payload(),
-            **self._download_queue_settings_payload(),
-            "sandboxie_custom_path": str(get_setting_fn("sandboxie_custom_path") or ""),
-            "locale_emulator_path": str(get_setting_fn("locale_emulator_path") or ""),
-            **{key: str(get_setting_fn(key) or "") for key in EASYRPG_PATH_SETTINGS},
-            # Global launch commands; the review mark is device-local and set
-            # when an import changed one of them (core/launch_commands.py).
-            "pre_launch_command": str(get_setting_fn("pre_launch_command") or ""),
-            "post_exit_command": str(get_setting_fn("post_exit_command") or ""),
-            "launch_commands_review": get_setting_fn("launch_commands_review") == "1",
-            "update_notifications": get_setting_fn("update_notifications") != "off",
-            "rpgmaker_linux_runner_path": rpgmaker_linux_runner_path,
-            "rpgmaker_linux_runner_status": self.launcher.get_rpgmaker_linux_runner_status(
-                rpgmaker_linux_runner_path
-            ),
-            "library_folder": default_folder,
-            "library_folders": folders,
-            "library_folder_pattern": str(
-                get_setting_fn("library_folder_pattern")
-                or DEFAULT_LIBRARY_FOLDER_PATTERN
-            ),
-            "downloads_folder": str(get_setting_fn("downloads_folder") or ""),
-            "downloads_folder_exists": (
-                os.path.isdir(
-                    os.path.abspath(
-                        os.path.expanduser(
-                            str(get_setting_fn("downloads_folder") or "")
+        with settings_snapshot():
+            get_setting_fn = cast(Callable[[str], object | None], get_setting)
+
+            rpgmaker_linux_runner_path = str(
+                get_setting_fn(RPGMAKER_LINUX_RUNNER_SETTING) or ""
+            )
+            folders, default_folder = get_library_folders()
+            in_app_download_folder = download_roots.configured_folder()
+
+            return {
+                "proton_path": str(get_setting_fn("proton_path") or ""),
+                "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
+                "custom_play_statuses": get_custom_play_statuses(),
+                "collections": get_collections(),
+                "library_filter_presets": get_library_filter_presets(),
+                "tag_colors": get_tag_colors(),
+                "save_backup_keep": get_save_backup_keep() or "all",
+                "urm_rpa_path": str(get_setting_fn("urm_rpa_path") or ""),
+                "enable_logging": get_setting_fn("enable_logging") == "true",
+                "sandbox_new_games": get_setting_fn("sandbox_new_games") == "true",
+                "gamemode_enabled": get_setting_fn("gamemode_enabled") == "true",
+                "mangohud_enabled": get_setting_fn("mangohud_enabled") == "true",
+                **self._gamescope_settings_payload(get_setting_fn),
+                display_server.GAME_DISPLAY_SERVER_SETTING: display_server.normalize_setting_value(
+                    get_setting_fn(display_server.GAME_DISPLAY_SERVER_SETTING)
+                ),
+                "html_builtin_player": get_setting_fn("html_builtin_player") != "false",
+                "web_player_devtools": get_setting_fn("web_player_devtools") != "false",
+                **self._torrent_settings_payload(),
+                **self._download_queue_settings_payload(),
+                "sandboxie_custom_path": str(
+                    get_setting_fn("sandboxie_custom_path") or ""
+                ),
+                "locale_emulator_path": str(
+                    get_setting_fn("locale_emulator_path") or ""
+                ),
+                **{
+                    key: str(get_setting_fn(key) or "") for key in EASYRPG_PATH_SETTINGS
+                },
+                # Global launch commands; the review mark is device-local and set
+                # when an import changed one of them (core/launch_commands.py).
+                "pre_launch_command": str(get_setting_fn("pre_launch_command") or ""),
+                "post_exit_command": str(get_setting_fn("post_exit_command") or ""),
+                "launch_commands_review": get_setting_fn("launch_commands_review")
+                == "1",
+                "update_notifications": get_setting_fn("update_notifications") != "off",
+                "rpgmaker_linux_runner_path": rpgmaker_linux_runner_path,
+                "rpgmaker_linux_runner_status": self.launcher.get_rpgmaker_linux_runner_status(
+                    rpgmaker_linux_runner_path
+                ),
+                "library_folder": default_folder,
+                "library_folders": folders,
+                "library_folder_pattern": str(
+                    get_setting_fn("library_folder_pattern")
+                    or DEFAULT_LIBRARY_FOLDER_PATTERN
+                ),
+                "downloads_folder": str(get_setting_fn("downloads_folder") or ""),
+                "downloads_folder_exists": (
+                    os.path.isdir(
+                        os.path.abspath(
+                            os.path.expanduser(
+                                str(get_setting_fn("downloads_folder") or "")
+                            )
                         )
                     )
+                    if str(get_setting_fn("downloads_folder") or "").strip()
+                    else True
+                ),
+                "in_app_download_folder": in_app_download_folder,
+                "in_app_download_folder_exists": (
+                    download_roots.is_available(
+                        download_roots.root_for_folder(in_app_download_folder)
+                    )
+                    if in_app_download_folder
+                    else True
+                ),
+                "download_detection_enabled": (
+                    get_setting_fn("download_detection_enabled") or "true"
                 )
-                if str(get_setting_fn("downloads_folder") or "").strip()
-                else True
-            ),
-            "in_app_download_folder": in_app_download_folder,
-            "in_app_download_folder_exists": (
-                download_roots.is_available(
-                    download_roots.root_for_folder(in_app_download_folder)
-                )
-                if in_app_download_folder
-                else True
-            ),
-            "download_detection_enabled": (
-                get_setting_fn("download_detection_enabled") or "true"
-            )
-            == "true",
-            "storage_recount_after_changes": (
-                get_setting_fn("storage_recount_after_changes") == "true"
-            ),
-            "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
-            # Sites turned off in Settings (design D11), in provider order.
-            SOURCES_OFF_SETTING: normalize_sources_off(
-                get_setting_fn(SOURCES_OFF_SETTING)
-            ),
-            "providers": [
-                {
-                    "id": provider.id,
-                    "display_name": provider.display_name,
-                    "capabilities": sorted(provider.capabilities),
-                }
-                for provider in all_providers()
-            ],
-            "source_tags_enabled": source_tags.setting_enabled(
-                get_setting_fn(source_tags.SETTING)
-            ),
-            **self._lc_plus_settings(get_setting_fn),
-            # Device-local, like the two rendering rows below: each device has
-            # its own GPU. graphics_fallback is read-only (set at start after a
-            # GPU failure, cleared by choosing Automatic).
-            render_mode.GRAPHICS_RENDERING_SETTING: render_mode.normalize_rendering_setting(
-                get_setting_fn(render_mode.GRAPHICS_RENDERING_SETTING)
-            ),
-            render_mode.GRAPHICS_FALLBACK_SETTING: render_mode.parse_fallback(
-                get_setting_fn(render_mode.GRAPHICS_FALLBACK_SETTING)
-            ),
-            # Device-local: never exported or synced, so each device shows the
-            # "wLib updated" notice for its own updates.
-            WHATS_NEW_SEEN_SETTING: str(get_setting_fn(WHATS_NEW_SEEN_SETTING) or ""),
-        }
+                == "true",
+                "storage_recount_after_changes": (
+                    get_setting_fn("storage_recount_after_changes") == "true"
+                ),
+                "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
+                # Sites turned off in Settings (design D11), in provider order.
+                SOURCES_OFF_SETTING: normalize_sources_off(
+                    get_setting_fn(SOURCES_OFF_SETTING)
+                ),
+                "providers": [
+                    {
+                        "id": provider.id,
+                        "display_name": provider.display_name,
+                        "capabilities": sorted(provider.capabilities),
+                    }
+                    for provider in all_providers()
+                ],
+                "source_tags_enabled": source_tags.setting_enabled(
+                    get_setting_fn(source_tags.SETTING)
+                ),
+                **self._lc_plus_settings(get_setting_fn),
+                # Device-local, like the two rendering rows below: each device has
+                # its own GPU. graphics_fallback is read-only (set at start after a
+                # GPU failure, cleared by choosing Automatic).
+                render_mode.GRAPHICS_RENDERING_SETTING: render_mode.normalize_rendering_setting(
+                    get_setting_fn(render_mode.GRAPHICS_RENDERING_SETTING)
+                ),
+                render_mode.GRAPHICS_FALLBACK_SETTING: render_mode.parse_fallback(
+                    get_setting_fn(render_mode.GRAPHICS_FALLBACK_SETTING)
+                ),
+                # Device-local: never exported or synced, so each device shows the
+                # "wLib updated" notice for its own updates.
+                WHATS_NEW_SEEN_SETTING: str(
+                    get_setting_fn(WHATS_NEW_SEEN_SETTING) or ""
+                ),
+            }
 
     def _lc_plus_settings(
         self, get_setting_fn: Callable[[str], object]

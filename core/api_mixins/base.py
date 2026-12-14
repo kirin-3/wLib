@@ -220,17 +220,12 @@ class ApiBase:
         # Make sure our database is initialized
         init_db()
         try:
-            from core.database import get_all_games as _list_games_for_prune
+            from core.database import get_all_game_ids as _list_game_ids_for_prune
             from core.game_attachments import (
                 prune_orphan_attachments as _prune_on_startup,
             )
 
-            _existing_ids = {
-                int(str(game.get("id")))
-                for game in _list_games_for_prune()
-                if isinstance(game.get("id"), int)
-            }
-            _prune_on_startup(_existing_ids)
+            _prune_on_startup(_list_game_ids_for_prune())
         except Exception as exc:
             print(f"[wLib] Failed to prune orphan attachments on startup: {exc}")
         from core.library_sync import SyncManager

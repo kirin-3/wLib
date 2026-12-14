@@ -11,8 +11,9 @@ import re
 import time
 import os
 import json
-from collections.abc import Callable, Collection, Mapping, Sequence
-from contextlib import closing, suppress
+from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from contextlib import closing, contextmanager, suppress
+from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import NamedTuple, Protocol, TypedDict, cast
 from urllib.parse import urlsplit
@@ -2569,6 +2570,12 @@ def get_game_count() -> int:
         return row[0]
 
 
+def get_all_game_ids() -> set[int]:
+    with closing(get_connection()) as conn:
+        rows = cast(list[tuple[int]], conn.execute("SELECT id FROM games").fetchall())
+        return {int(row[0]) for row in rows}
+
+
 def get_all_games() -> list[dict[str, object]]:
     return _read_game_records(None)
 
@@ -4077,7 +4084,35 @@ def get_library_folders() -> tuple[list[str], str]:
     return folders, default
 
 
+_settings_snapshot: ContextVar[dict[str, str] | None] = ContextVar(
+    "wlib_settings_snapshot", default=None
+)
+
+
+@contextmanager
+def settings_snapshot() -> Generator[dict[str, str]]:
+    """Read the settings table once for get_setting() calls in this context.
+
+    Writes via update_setting() or update_settings() clear the active snapshot
+    so later reads inside the block see the database directly.
+    """
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[object, object]],
+            conn.execute("SELECT key, value FROM settings").fetchall(),
+        )
+    snapshot = {str(key): str(value) for key, value in rows}
+    token = _settings_snapshot.set(snapshot)
+    try:
+        yield snapshot
+    finally:
+        _settings_snapshot.reset(token)
+
+
 def get_setting(key: str) -> str | None:
+    snapshot = _settings_snapshot.get()
+    if snapshot is not None:
+        return snapshot.get(key)
     with closing(get_connection()) as conn:
         cursor = conn.cursor()
         _ = cursor.execute("SELECT value FROM settings WHERE key = ?", (key,))
@@ -4145,6 +4180,8 @@ def update_settings(
             list(values.items()),
         )
         conn.commit()
+    if _settings_snapshot.get() is not None:
+        _ = _settings_snapshot.set(None)
     if SOURCES_OFF_SETTING in values:
         forget_sites_off()
 
