@@ -40,7 +40,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 - **Updates in one click.** Check the whole library against F95Zone, LewdCorner and the other sites, download the new build through the browser extension, as an RPDL torrent or from your DLsite account, and install it over the old one. Your saves move across, and your mods stay.
 - **Made for Linux.** Wine, Proton through umu-launcher, an RPG Maker runner, GameMode, MangoHud, gamescope, Winetricks and per-game sandboxing are built in.
 - **Steam Deck ready.** Controller navigation, a TV mode that turns on in Gaming Mode, and games added to Steam as shortcuts.
-- **Light.** About 137 MB of RAM when idle on Windows, about half of what the Electron-based managers use ([details](https://github.com/kirin-3/wLib/wiki/Comparison)).
+- **Light.** About 170 MiB of RAM when idle on Linux, less than Atlas (about 244 MiB) and XLibrary (about 276 MiB), with almost no CPU use ([details](https://github.com/kirin-3/wLib/wiki/Performance-Comparison)).
 - **Your data stays yours.** Back up to a single JSON file, sync through a folder, Dropbox or Google Drive with optional encryption, and import from F95Checker, Atlas, XLibrary, f69, Game-List, Playnite, F95zone Library or LewdCorner Launcher.
 
 ## Features
@@ -143,7 +143,7 @@ A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/
 |---|---|---|---|---|---|
 | Source | Open, GPLv3+ | Closed | Open, GPLv3 | Open, MIT | Open, GPLv3 |
 | Ads | No | Yes | No | No | No |
-| RAM when idle (Windows)\* | ~137 MB | ~294 MB | ~246 MB | ~69 MB | Not measured |
+| RAM when idle (Linux)\* | ~170 MiB | ~276 MiB | ~244 MiB | ~10 MiB | ~286 MiB |
 | Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Linux, Windows | Windows, Linux, macOS |
 | In-app update downloads | Yes | Yes | Yes | Yes | F95 Donor DDL only |
 | Torrents (RPDL) | Yes | Yes | No | Yes | Opens in your torrent client |
@@ -161,7 +161,7 @@ A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/
 | Browse the full catalog | Yes | Yes | Yes | No | No |
 | Import from other apps | 8 apps | 4 apps | 2 apps | 2 apps | None |
 
-\* Tested on 2026-11-16 on a Windows 11 VM with empty libraries, using wLib 0.4.7, XLibrary 3.13.0, Atlas 0.9.14 and f69 0.14.1. F95Checker was not part of this test. The number is the median RAM that the app and its child processes hold over 4 minutes.
+\* Tested on 2026-12-14 on Linux (KDE Plasma 6.8, Wayland) with empty libraries, using XLibrary 3.21.2, Atlas 0.9.15, f69 0.14.1, F95Checker 11.2.1, and wLib 1.3.0 (tested on 2026-12-15). The number is the median memory that the app and all its processes made for themselves over 4 minutes. The [performance comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Performance-Comparison) has more apps, PSS and CPU numbers, and the full test method.
 
 Other apps have things wLib doesn't yet, such as machine translation, keeping older versions of a game and signing in to F95Zone in the app. The [comparison pages](https://github.com/kirin-3/wLib/wiki/Comparison) list them.
 
