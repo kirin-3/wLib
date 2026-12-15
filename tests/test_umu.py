@@ -30,7 +30,12 @@ def test_locate_umu_uses_download_or_reports_missing(tmp_path, monkeypatch):
     assert umu.locate_umu() == (os.fspath(copy), "wlib")
 
 
-def test_status_uses_host_lookup_and_command(monkeypatch):
+def test_status_uses_host_lookup_and_command(tmp_path, monkeypatch):
+    bundle = str(tmp_path / "_internal")
+    monkeypatch.setattr(sys, "_MEIPASS", bundle, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", os.pathsep.join([bundle, "/home/u/lib"]))
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    monkeypatch.setenv("PYTHONPATH", bundle)
     monkeypatch.setattr(
         umu,
         "host_which",
@@ -54,6 +59,11 @@ def test_status_uses_host_lookup_and_command(monkeypatch):
             "/host/umu-run",
             "--version",
         ]
+        # umu-run starts through the host /usr/bin/env: no bundled libraries
+        # or Python paths, but the user's own library folder stays.
+        env = run.call_args.kwargs["env"]
+        assert env["LD_LIBRARY_PATH"] == "/home/u/lib"
+        assert "PYTHONPATH" not in env
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="umu runs only on Linux hosts")
@@ -261,6 +271,8 @@ PREPARE_FAILURES = [
 
 
 def test_prepare_reports_failure_classes_and_environment(tmp_path, monkeypatch):
+    monkeypatch.setenv("LD_LIBRARY_PATH", "/opt/wlib/_internal")
+    monkeypatch.setenv("LD_LIBRARY_PATH_ORIG", "/host/lib")
     monkeypatch.setattr(umu, "host_command", lambda cmd, **kwargs: cmd)
     monkeypatch.setattr(umu, "umu_data_dir", lambda: str(tmp_path / "umu"))
     cases = [*PREPARE_FAILURES, (1, CREATEPREFIX_NO_EXECUTABLE, "other")]
@@ -273,6 +285,8 @@ def test_prepare_reports_failure_classes_and_environment(tmp_path, monkeypatch):
                 assert command == ["/host/umu-run", "createprefix"]
                 assert kwargs["env"]["WINEPREFIX"] == str(tmp_path / "prefix")
                 assert kwargs["env"]["PROTONPATH"] == "GE-Proton"
+                # The host value from before the bundle changed it comes back.
+                assert kwargs["env"]["LD_LIBRARY_PATH"] == "/host/lib"
                 kwargs["stdout"].write(output)  # noqa: B023 - runs in this iteration
                 self.returncode = returncode  # noqa: B023 - runs in this iteration
 

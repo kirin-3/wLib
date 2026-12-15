@@ -312,7 +312,7 @@ Centralizes Linux/Windows detection, data/cache/extension paths, and platform ca
 
 On Linux, `open_on_host()` opens folders and URLs for the main app and the web player. It tries `xdg-open`, `gio open`, `kde-open5`, `kde-open` and `gnome-open` in turn. An opener counts as started when it exits with code 0, or when it is still running after `OPENER_START_WAIT_SECONDS` (2 s). When it exits with another code first, the next opener runs. If every opener fails, the API returns `success: false` with each exit code. The web player runs this on a worker thread (`open_in_background()`) and shows its failure message through `gui_thread_relay()`.
 
-`host_open_env()` is the environment for host openers, the `zenity`/`kdialog` file pickers and the archive tools. It starts from `host_tool_env()` (no AppImage variables, `LD_LIBRARY_PATH` from `LD_LIBRARY_PATH_ORIG`). It also removes the `QT_PLUGIN_PATH` and `QML2_IMPORT_PATH` entries inside `sys._MEIPASS` or `$APPDIR`, every name in `WLIB_OWNED_ENV`, `WLIB_QPA_PLATFORM`, and an empty `QT_STYLE_OVERRIDE`. The PyInstaller PyQt6 hook points `QT_PLUGIN_PATH` at the bundled Qt. A system Qt program with the same Qt minor version (for example `kde-open` on Fedora 44) would load a bundled platform plugin and abort. `WLIB_OWNED_ENV` lists the comma-separated variables that wLib set and the user did not: `QT_QPA_PLATFORM` from `configure_qt_runtime_environment()`, `QT_QUICK_BACKEND` from the launcher GPU check, and `QTWEBENGINE_DISABLE_SANDBOX` for a sandboxed web player. `mark_wlib_owned()` adds a name. Values the user set stay. Game launches use `without_packaged_runtime_env()` in `core/launcher.py`, which drops the marker too.
+`host_open_env()` is the environment for host openers, the `zenity`/`kdialog` file pickers and the archive tools. It starts from `host_tool_env()` (no AppImage variables, `LD_LIBRARY_PATH` from `LD_LIBRARY_PATH_ORIG`). It also removes the `QT_PLUGIN_PATH` and `QML2_IMPORT_PATH` entries inside `sys._MEIPASS` or `$APPDIR`, every name in `WLIB_OWNED_ENV`, `WLIB_QPA_PLATFORM`, and an empty `QT_STYLE_OVERRIDE`. The PyInstaller PyQt6 hook points `QT_PLUGIN_PATH` at the bundled Qt. A system Qt program with the same Qt minor version (for example `kde-open` on Fedora 44) would load a bundled platform plugin and abort. `WLIB_OWNED_ENV` lists the comma-separated variables that wLib set and the user did not: `QT_QPA_PLATFORM` from `configure_qt_runtime_environment()`, `QT_QUICK_BACKEND` from the launcher GPU check, and `QTWEBENGINE_DISABLE_SANDBOX` for a sandboxed web player. `mark_wlib_owned()` adds a name. Values the user set stay. Game launches, `umu-run` and the runtime installers use `without_packaged_runtime_env()` in `core/launcher.py`, which drops the marker too.
 
 Flatpak host lookup uses `sh -lc` to load the login PATH, then appends `~/.local/bin`, `~/.nix-profile/bin`, `/nix/var/nix/profiles/default/bin`, `/home/linuxbrew/.linuxbrew/bin` and `/run/current-system/sw/bin`. A lookup that exceeds ten seconds counts as not found. The bundled archive extractor is the exception to host execution: `/app/bin/7zz` runs directly inside the sandbox.
 
@@ -862,7 +862,13 @@ execute inside the proper container environment.
   UMU-Proton build too. `runtime_status(runner)` checks for `.installed.ok` or
   `_v2-entry-point` plus platform directories. `UmuRuntimePrepare` runs
   `umu-run createprefix` in the background with `GAMEID=umu-default` and the
-  selected runner's `PROTONPATH`. The UI polls status and progress (installed folder
+  selected runner's `PROTONPATH`. This run, the `umu-run --version` check and the
+  runtime installs (`_build_runtime_install_env()`: winetricks, RTP, Wine and Proton
+  prefixes) start from `without_packaged_runtime_env()`, the same cleaner as game
+  launches. `umu-run` starts through the host `/usr/bin/env`; with the bundle's
+  `LD_LIBRARY_PATH` that program and the host `python3` load bundled libraries
+  (for example `libsystemd`, `libcrypto`) that are older than the host needs and
+  fail. The UI polls status and progress (installed folder
   size in MiB), and supports cancellation via SIGTERM/SIGKILL to the process group.
   Failures classify into `disk`, `network`, `python`, or `other`, alongside raw
   stderr log tails or a message naming any Proton manifest with invalid UTF-8.

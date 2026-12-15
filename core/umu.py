@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import hashlib
 import glob
+import importlib
 import json
 import logging
 import re
@@ -50,6 +51,23 @@ def locate_umu() -> tuple[str, str]:
     return "", ""
 
 
+def _host_umu_env() -> dict[str, str]:
+    """Environment for umu-run, cleaned the same way as for game launches.
+
+    umu-run starts through /usr/bin/env, a host program. With the bundle's
+    LD_LIBRARY_PATH it loads bundled libraries (for example an old
+    libsystemd) and fails to start on newer distributions.
+    """
+    # core.launcher imports this module, so load it at call time (same as
+    # rpgmaker_runner._clean_host_env).
+    launcher_mod = importlib.import_module("core.launcher")
+    cleaner = cast(
+        Callable[[dict[str, str]], dict[str, str]],
+        getattr(launcher_mod, "without_packaged_runtime_env"),
+    )
+    return cleaner(dict(os.environ))
+
+
 def get_umu_status() -> UmuStatus:
     path, source = locate_umu()
     version = ""
@@ -57,6 +75,7 @@ def get_umu_status() -> UmuStatus:
         try:
             result = subprocess.run(
                 host_command([path, "--version"]),
+                env=_host_umu_env(),
                 capture_output=True,
                 text=True,
                 timeout=10,
@@ -627,7 +646,7 @@ class UmuRuntimePrepare:
         return {"success": True}
 
     def _run(self, path: str, prefix: str, runner: str) -> None:
-        environment = dict(os.environ)
+        environment = _host_umu_env()
         environment["WINEPREFIX"] = proton_compat_data_path(prefix)
         environment["GAMEID"] = "umu-default"
         _ = environment.pop("UMU_RUNTIME_UPDATE", None)

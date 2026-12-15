@@ -3332,6 +3332,30 @@ def test_runtime_install_env_targets_proton_pfx_with_umu(tmp_path, monkeypatch):
     assert env["WINEPREFIX"] == str(plain_wine / "proton_compat")
 
 
+def test_runtime_install_env_drops_bundled_library_path(tmp_path, monkeypatch):
+    # A frozen build points LD_LIBRARY_PATH at its own libraries. Host programs
+    # such as /usr/bin/env (umu-run's shebang) then load an old bundled
+    # libsystemd and fail to start.
+    bundle = str(tmp_path / "_internal")
+    monkeypatch.setattr(sys, "_MEIPASS", bundle, raising=False)
+    monkeypatch.setenv("LD_LIBRARY_PATH", os.pathsep.join([bundle, "/home/u/lib"]))
+    monkeypatch.delenv("LD_LIBRARY_PATH_ORIG", raising=False)
+    monkeypatch.setenv("PYTHONPATH", bundle)
+    monkeypatch.setattr("core.umu.locate_umu", lambda: ("/usr/bin/umu-run", "system"))
+    monkeypatch.setattr("core.umu.runtime_status", lambda _: {"ready": True})
+    monkeypatch.setattr("core.umu._wrapper_path", lambda: "/tmp/wrapper")
+    api = Api()
+    proton = tmp_path / "GE-Proton" / "proton"
+    (proton.parent / "files" / "bin").mkdir(parents=True)
+    (proton.parent / "files" / "bin" / "wine").write_text("")
+    proton.write_text("")
+
+    for runner in (str(proton), ""):
+        env, _ = api._build_runtime_install_env(str(tmp_path / "prefix"), runner)
+        assert env["LD_LIBRARY_PATH"] == "/home/u/lib"
+        assert "PYTHONPATH" not in env
+
+
 def test_check_all_updates_stays_running_until_cancelled_worker_exits(monkeypatch):
     import threading
     import time

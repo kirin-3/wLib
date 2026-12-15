@@ -44,7 +44,12 @@ from core.host_platform import (
 from core.game_tools import game_tool_folder
 from core.bridge_exposure import hide_from_js, python_only
 from core.recipe_apply import StagedPiece
-from core.launcher import Launcher, launch_env_overrides, proton_compat_data_path
+from core.launcher import (
+    Launcher,
+    launch_env_overrides,
+    proton_compat_data_path,
+    without_packaged_runtime_env,
+)
 from core.scraper import Scraper
 from core.versions import actionable_remote_version, has_update, normalize_version
 from core.app_version import APP_VERSION
@@ -630,7 +635,9 @@ class ApiBase:
         game_id: object = None,
     ) -> tuple[dict[str, str], RuntimeInstallTarget]:
         target = self._resolve_runtime_install_target(prefix_path, proton_path, game_id)
-        env = os.environ.copy()
+        # Wine, winetricks and umu-run are host programs: clean the bundle's
+        # libraries and variables out the same way as for game launches.
+        env = without_packaged_runtime_env(dict(os.environ))
         if target["is_proton"]:
             from core.umu import build_umu_invocation, locate_umu, runtime_status
 
