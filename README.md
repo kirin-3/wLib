@@ -161,7 +161,7 @@ A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/
 | Browse the full catalog | Yes | Yes | Yes | No | No |
 | Import from other apps | 8 apps | 4 apps | 2 apps | 2 apps | None |
 
-\* Tested on 2026-12-14 on Linux (KDE Plasma 6.8, Wayland) with empty libraries, using XLibrary 3.21.2, Atlas 0.9.15, f69 0.14.1, F95Checker 11.2.1, and wLib 1.3.0 (tested on 2026-12-15). The number is the median memory that the app and all its processes made for themselves over 4 minutes. The [performance comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Performance-Comparison) has more apps, PSS and CPU numbers, and the full test method.
+\* Tested on 2026-12-14 and 2026-12-15 on Linux (KDE Plasma 6.8, Wayland) with empty libraries, using XLibrary 3.21.2, Atlas 0.9.15, f69 0.14.1, F95Checker 11.2.1, and wLib 1.3.0. The number is the median memory that the app and all its processes made for themselves over 4 minutes. The [performance comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Performance-Comparison) has more apps, PSS and CPU numbers, and the full test method.
 
 Other apps have things wLib doesn't yet, such as machine translation, keeping older versions of a game and signing in to F95Zone in the app. The [comparison pages](https://github.com/kirin-3/wLib/wiki/Comparison) list them.
 
