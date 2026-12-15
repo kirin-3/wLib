@@ -326,7 +326,13 @@ worker, which answers page loads with `fetch()`. Then the `/masked/out` redirect
 comes from the worker: `tabId` -1, type `xmlhttprequest` (or `other`), with an
 `https://lewdcorner.com` initiator (`originUrl` in Firefox). The extension takes
 that redirect only when its URL is exactly the requested masked URL (the `t=`
-token makes it unique), also when it arrives before the resolve is recorded. The window comes forward immediately for LC's hCaptcha. After ten
+token makes it unique), also when it arrives before the resolve is recorded. The
+worker fetches with `redirect: 'manual'`, so Firefox does not follow the redirect
+and fires no `onBeforeRedirect`: the request only completes with a 3xx status.
+The extension therefore also reads `onHeadersReceived` (with `responseHeaders`)
+for these worker requests and takes the `Location` header, resolved against the
+masked URL, as the redirect. Chromium reports both events; the resolve answers
+once. The window comes forward immediately for LC's hCaptcha. After ten
 seconds it also comes forward if the page shows a Cloudflare challenge or an LC
 sign-in form. The user then has five minutes to complete the check. After the
 user answers hCaptcha, the extension can press the page's Continue button.
