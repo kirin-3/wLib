@@ -137,7 +137,7 @@ A short first-time setup helps you turn on the catalog, choose your sites, impor
 
 ## How it compares
 
-A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Comparison), checked on 2026-12-12 for wLib 1.2.0 and on 2026-11-23 for the other apps. The wiki also has one page for each app: [wLib vs XLibrary](https://github.com/kirin-3/wLib/wiki/wLib-vs-XLibrary), [wLib vs Atlas](https://github.com/kirin-3/wLib/wiki/wLib-vs-Atlas), [wLib vs f69](https://github.com/kirin-3/wLib/wiki/wLib-vs-f69), [wLib vs F95Checker](https://github.com/kirin-3/wLib/wiki/wLib-vs-F95Checker) and [wLib vs XDir](https://github.com/kirin-3/wLib/wiki/wLib-vs-XDir).
+A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Comparison), checked on 2026-12-12 for wLib 1.2.0 and on 2026-11-23 for the other apps. The wiki also has one page for each app: [wLib vs XLibrary](https://github.com/kirin-3/wLib/wiki/wLib-vs-XLibrary), [wLib vs Atlas](https://github.com/kirin-3/wLib/wiki/wLib-vs-Atlas), [wLib vs f69](https://github.com/kirin-3/wLib/wiki/wLib-vs-f69) and [wLib vs F95Checker](https://github.com/kirin-3/wLib/wiki/wLib-vs-F95Checker).
 
 | | wLib | XLibrary | Atlas | f69 | F95Checker |
 |---|---|---|---|---|---|
