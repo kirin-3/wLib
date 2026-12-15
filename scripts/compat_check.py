@@ -40,7 +40,7 @@ network access, and checks:
    command; the baseline opens and edits that database without changing a
    launch mode; a mixed-version folder sync keeps the series here.
 
-Usage: python scripts/compat_check.py [--baseline v1.2.0] [--only NAME ...]
+Usage: python scripts/compat_check.py [--baseline v1.3.0] [--only NAME ...]
 """
 
 from __future__ import annotations
