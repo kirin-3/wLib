@@ -41,7 +41,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 - **Made for Linux.** Wine, Proton through umu-launcher, an RPG Maker runner, GameMode, MangoHud, gamescope, Winetricks and per-game sandboxing are built in.
 - **Steam Deck ready.** Controller navigation, a TV mode that turns on in Gaming Mode, and games added to Steam as shortcuts.
 - **Light.** About 137 MB of RAM when idle on Windows, about half of what the Electron-based managers use ([details](https://github.com/kirin-3/wLib/wiki/Comparison)).
-- **Your data stays yours.** Back up to a single JSON file, sync through a folder, Dropbox or Google Drive with optional encryption, and import from F95Checker, Atlas, XLibrary, f69, Game-List or Playnite.
+- **Your data stays yours.** Back up to a single JSON file, sync through a folder, Dropbox or Google Drive with optional encryption, and import from F95Checker, Atlas, XLibrary, f69, Game-List, Playnite, F95zone Library or LewdCorner Launcher.
 
 ## Features
 
@@ -49,7 +49,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 
 - Grid, list, compact and banner views, with five card sizes (Smallest to Largest) in the **View** menu.
 - Cover art (animated covers play always, on hover or never, and pause while a game runs), tags with colors, ratings, play status (including your own statuses), Markdown notes and PDF, TXT or MD attachments.
-- Collections as tabs, and smart collections: saved filters that show as live tabs with their own sort. Every filter is a pill: click to include a value, and use the **-** button, Alt+click or the - key to exclude it. Active filters show as removable chips.
+- Collections as tabs, and smart collections: saved filters that show as live tabs with their own sort. Every filter is a pill: click to include a value, and use the **-** button, Alt+click or the - key to exclude it. Active filters show as removable chips. Combine up to four filter groups with **OR**, and match tags and sites with **All of** or **Any of**.
 - A **Weighted rating** sort and filter (3.5+, 4.0+, 4.5+) that count the number of F95 reviews, so a game with a few high votes does not rank above a game with hundreds. A **Recent activity** sort shows the games you added, played or installed last, or that got a new version.
 - Cards and the list show an **Update** tag with the new version; click it to download the update. In a small window, the filters open as a drawer and one **View** menu holds layout, sort, order and card size.
 - LewdCorner threads next to F95 threads: wLib fills in the other site's thread for games on both sites, reads LC covers and screenshots, and detects LC Plus. **Find LewdCorner threads** in Settings looks for LC threads of your F95 games.
@@ -60,7 +60,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 - Playtime tracking and a per-version **Journal**. **Unplayed update** and **New since finished** collections show what's new.
 - Thread screenshots in the detail window, served from the shared game catalog.
 - View and edit thread details such as the overview, original title, aliases, languages and developer links. Search aliases and filter by developer or language.
-- Import a whole folder of installed games at once. wLib guesses the title, version and engine, and you can fix them afterwards.
+- Import a whole folder of installed games at once. wLib guesses the title, version and engine, and you can fix them afterwards. With the game catalog on, it also links each folder to its F95 or LewdCorner thread, offline, and **Find links** does the same for games already in your library.
 - When wLib cannot read an F95 thread and the browser extension is not connected, it fills the empty developer, cover, engine, tags and rating from the game catalog. DLsite games use English titles, circles and tags when DLsite has them.
 - The **Sources** section of a game lists every site that has it (F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io). Pick the site that gives the game's data, or ignore a site. Tags come from all sites, and your own edits always stay. Turn off a site you don't use in **Settings > Sources > Sites**, and wLib uses no data, update checks or downloads from it.
 - Every field in the game window saves on its own. **Update** sits next to **Play**.
@@ -70,7 +70,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 ### Discover
 
 - Browse every game in the shared game catalog, not only your library. A game that is on more than one site shows as one card.
-- Search titles, original titles and developers. Filter by site, status, F95 rating, engine and tags, and sort by latest update, highest rated, latest release or title.
+- Search titles, original titles and developers. Filter by site, status, F95 rating, engine and tags (all or any of them), and sort by latest update, highest rated, latest release or title.
 - The game preview shows screenshots and the sites that list the game, with **Wishlist**, **Download** and **Open in library** buttons. Discover adds games from catalog data only, with no F95 request.
 - Steam's adult games, itch.io's NSFW list and Anime-Sharing release threads of DLsite and FANZA games are in Discover too.
 - Right-click a card to preview, wishlist or open the game, or to open or copy its thread link. **Download update** shows the old and new version.
@@ -78,7 +78,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 ### Updates and downloads
 
 - Check every game against F95Zone and LewdCorner at once, or on a schedule. For a game on both sites, the newest post wins. Ryuugames versions and VNDB and Steam details are read live from the sites.
-- **Download update** reads the F95 or LewdCorner thread's links through the extension, picks a suitable build, and downloads it from MEGA, Pixeldrain, Gofile, Buzzheavier, Mediafire and other hosts. F95 links open in a browser window where you press **Continue** once. Sign in to your own Pixeldrain or MEGA account to use it for downloads.
+- **Download update** reads the F95 or LewdCorner thread's links through the extension, sorts its builds into full, compressed, editions, episodes and additional files such as mods and patches, picks a suitable build, and downloads it from MEGA, Pixeldrain, Gofile, Buzzheavier, Mediafire and other hosts. F95 links open in a browser window where you press **Continue** once. Sign in to your own Pixeldrain or MEGA account to use it for downloads.
 - **DLsite account:** sign in on DLsite's own page in a wLib window, import your purchases as wishlisted games, and download the works you bought, also when they come in several parts.
 - **RPDL torrents** show up next to the thread's links, matched to the game's title and version. Downloads resume after a restart, and you choose whether to keep seeding, up to a ratio or time limit. You can also save the `.torrent`, copy the magnet link, or send it to your own torrent client's watch folder.
 - **Downloads page** lists every download in one queue: reorder it, start one now, pause and resume, and see why one failed with the next step to take. Set how many run at once and a speed limit for file hosts and torrents together, and let downloads wait while you play or run on battery.
@@ -129,7 +129,7 @@ wLib began as an open-source, Linux-first alternative to XLibrary, back when XLi
 
 - Back up everything to one JSON file, optionally protected with a passphrase, and restore it on another machine, including between Linux and Windows.
 - Sync between computers through a shared folder (Syncthing, MEGA and so on), Dropbox or Google Drive, with optional encryption. wLib keeps the last five synced copies so you can go back, and asks you when both computers changed. File paths and launch settings stay on each computer. The [privacy policy](PRIVACY.md) explains exactly what is synced.
-- Import your library from F95Checker, Atlas, XLibrary, f69, Game-List or Playnite, and your F95 **Watched** and **Bookmarked** games through the extension.
+- Import your library from F95Checker, Atlas, XLibrary, f69, Game-List, Playnite, F95zone Library or LewdCorner Launcher, and your F95 **Watched** and **Bookmarked** games through the extension.
 
 ### Interface
 
@@ -159,7 +159,7 @@ A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/
 | LewdCorner | Yes | Yes | Yes | No | No |
 | Steam and itch.io game data | Yes | Yes | Steam library only | No | No |
 | Browse the full catalog | Yes | Yes | Yes | No | No |
-| Import from other apps | 6 apps | 4 apps | 2 apps | 2 apps | None |
+| Import from other apps | 8 apps | 4 apps | 2 apps | 2 apps | None |
 
 \* Tested on 2026-11-16 on a Windows 11 VM with empty libraries, using wLib 0.4.7, XLibrary 3.13.0, Atlas 0.9.14 and f69 0.14.1. F95Checker was not part of this test. The number is the median RAM that the app and its child processes hold over 4 minutes.
 
@@ -362,7 +362,7 @@ If you installed the extension before wLib 0.3.9, restart Chrome once, or instal
 
 More problems and fixes are on the wiki's [Troubleshooting](https://github.com/kirin-3/wLib/wiki/Troubleshooting) page.
 
-**The window is blank or crashes on startup (Linux).** wLib checks your GPU when it starts, and after a crash with hardware acceleration it switches to software rendering on the next launch. Details are in `renderer-diagnostics.log` in the data folder.
+**The window is blank or crashes on startup.** After a GPU crash or a GPU error, wLib uses software rendering from the next start, on Linux and Windows. To try the GPU again, choose **Automatic** in **Settings > Advanced > Graphics rendering**. Details are in `renderer-diagnostics.log` in the data folder.
 
 **A Windows game shows a black screen on Linux.** Try Proton instead of Wine, and install the game's runtimes with the one-click installers.
 

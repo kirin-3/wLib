@@ -4,4 +4,4 @@
 Release and build scripts read the ``APP_VERSION = "..."`` line from this file.
 """
 
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.3.0"

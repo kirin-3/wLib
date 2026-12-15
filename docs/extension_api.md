@@ -53,7 +53,7 @@ Allows the extension to decorate a supported page based on library ownership.
     "exists": true,
     "playStatus": "Playing",
     "wishlisted": false,
-    "app_version": "1.2.0",
+    "app_version": "1.3.0",
     "extension_version": "1.3.1"
   }
   ```
@@ -187,7 +187,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.3.1` and targets wLib `1.2.0`.
+The bundled manifest is `1.3.2` and targets wLib `1.3.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -274,6 +274,10 @@ Add dialog from the catalog's `steam_apps` row when there is one
 (`resolve_page()`), else from these page values; older apps use the page
 values. Adult-only Steam pages need a signed-in Steam account with mature
 content on; the widget works the same there.
+
+Extension `1.3.2` takes LewdCorner `/masked/out` redirects that come from
+LC's service worker (see the LC resolve below) and raises the minimum wLib
+version to `1.3.0`.
 
 ### Download resolution bridge messages
 
