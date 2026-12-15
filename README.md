@@ -137,31 +137,31 @@ A short first-time setup helps you turn on the catalog, choose your sites, impor
 
 ## How it compares
 
-A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Comparison), checked on 2026-12-12 for wLib 1.2.0 and on 2026-11-23 for the other apps. The wiki also has one page for each app: [wLib vs XLibrary](https://github.com/kirin-3/wLib/wiki/wLib-vs-XLibrary), [wLib vs Atlas](https://github.com/kirin-3/wLib/wiki/wLib-vs-Atlas), [wLib vs f69](https://github.com/kirin-3/wLib/wiki/wLib-vs-f69) and [wLib vs F95Checker](https://github.com/kirin-3/wLib/wiki/wLib-vs-F95Checker).
+A short version of the [comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Comparison), checked on 2026-12-12 for wLib 1.2.0, XLibrary, F95Checker and F95zone Library, and on 2026-11-23 for Atlas. The wiki also has one page for each app: [wLib vs XLibrary](https://github.com/kirin-3/wLib/wiki/wLib-vs-XLibrary), [wLib vs Atlas](https://github.com/kirin-3/wLib/wiki/wLib-vs-Atlas), [wLib vs f69](https://github.com/kirin-3/wLib/wiki/wLib-vs-f69), [wLib vs F95Checker](https://github.com/kirin-3/wLib/wiki/wLib-vs-F95Checker), [wLib vs F95zone Library](https://github.com/kirin-3/wLib/wiki/wLib-vs-F95zone-Library) and [wLib vs LewdCorner Launcher](https://github.com/kirin-3/wLib/wiki/wLib-vs-LewdCorner-Launcher).
 
-| | wLib | XLibrary | Atlas | f69 | F95Checker |
+| | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
 |---|---|---|---|---|---|
-| Source | Open, GPLv3+ | Closed | Open, GPLv3 | Open, MIT | Open, GPLv3 |
-| Ads | No | Yes | No | No | No |
-| RAM when idle (Linux)\* | ~170 MiB | ~276 MiB | ~244 MiB | ~10 MiB | ~286 MiB |
-| Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Linux, Windows | Windows, Linux, macOS |
-| In-app update downloads | Yes | Yes | Yes | Yes | F95 Donor DDL only |
-| Torrents (RPDL) | Yes | Yes | No | Yes | Opens in your torrent client |
-| Proton / umu-launcher | Yes | Yes | Manual | No | Manual |
-| Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | Sandbox only | No |
-| Controller / Steam Deck UI | Yes | Yes | No | No | No |
+| Source | Open, GPLv3+ | Closed | Open, GPLv3 | Open, GPLv3 | Closed |
+| Ads | No | Yes | No | No | Yes (sponsored spots) |
+| RAM when idle (Linux)\* | ~170 MiB | ~276 MiB | ~244 MiB | ~286 MiB | ~201 MiB |
+| Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Windows, Linux, macOS | Windows, Linux |
+| In-app update downloads | Yes | Yes | Yes | F95 Donor DDL only | No (installs a file you downloaded) |
+| Torrents (RPDL) | Yes | Yes | No | Opens in your torrent client | No |
+| Proton / umu-launcher | Yes | Yes | Manual | Manual | Yes |
+| Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | No | Partial (sandbox Windows only, internet block Linux only) |
+| Controller / Steam Deck UI | Yes | Yes | No | No | Yes |
 | Add games to Steam | Yes (Linux) | Yes | No | No | No |
-| Ren'Py and RPG Maker tools | Yes | No | No | Yes | No |
-| Save editor, RPG Maker plugin manager | Yes | No | No | No | No |
-| Mods and patches, with undo | Yes | Yes | No | Yes | No |
-| GameMode, MangoHud, Winetricks | Yes | No | No | No | No |
+| Ren'Py and RPG Maker tools | Yes | No | No | No | Yes |
+| Save editor, RPG Maker plugin manager | Yes | No | No | No | Save editor only |
+| Mods and patches, with undo | Yes | Yes | No | No | No |
+| GameMode, MangoHud, Winetricks | Yes | No | No | No | Yes |
 | Cloud sync | Folder, Dropbox, Google Drive | Google Drive | No | No | No |
 | LewdCorner | Yes | Yes | Yes | No | No |
 | Steam and itch.io game data | Yes | Yes | Steam library only | No | No |
-| Browse the full catalog | Yes | Yes | Yes | No | No |
-| Import from other apps | 8 apps | 4 apps | 2 apps | 2 apps | None |
+| Browse the full catalog | Yes | Yes | Yes | No | Yes (sign-in needed) |
+| Import from other apps | 8 apps | 4 apps | 2 apps | None | 3 apps (+ CSV) |
 
-\* Tested on 2026-12-14 and 2026-12-15 on Linux (KDE Plasma 6.8, Wayland) with empty libraries, using XLibrary 3.21.2, Atlas 0.9.15, f69 0.14.1, F95Checker 11.2.1, and wLib 1.3.0. The number is the median memory that the app and all its processes made for themselves over 4 minutes. The [performance comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Performance-Comparison) has more apps, PSS and CPU numbers, and the full test method.
+\* Tested on 2026-12-14 and 2026-12-15 on Linux (KDE Plasma 6.8, Wayland) with empty libraries, using XLibrary 3.21.2, Atlas 0.9.15, F95Checker 11.2.1, F95zone Library 1.9.17, and wLib 1.3.0. The number is the median memory that the app and all its processes made for themselves over 4 minutes. The [performance comparison on the wiki](https://github.com/kirin-3/wLib/wiki/Performance-Comparison) has more apps, PSS and CPU numbers, and the full test method.
 
 Other apps have things wLib doesn't yet, such as machine translation, keeping older versions of a game and signing in to F95Zone in the app. The [comparison pages](https://github.com/kirin-3/wLib/wiki/Comparison) list them.
 
