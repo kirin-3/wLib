@@ -530,6 +530,11 @@ def test_snapshot_covers_all_reset_columns_and_token_undo_restores_exact_state(
     conn = _make_catalog_and_index(tmp_path)
     try:
         api = _api(tmp_path, monkeypatch)
+        # This test checks Undo's exact restore. The source resolver that a
+        # link change wakes writes the same row from a background thread
+        # (it rereads the game afterwards), so keep it out of the comparison.
+        monkeypatch.setattr(api, "_game_links_changed", lambda _gid: None)
+        assert api.source_resolver.wait_idle()
         gid = database.add_game(
             "Full State Game",
             "/games/Full/Game.exe",
