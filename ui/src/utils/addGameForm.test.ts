@@ -112,6 +112,46 @@ test("addGameErrorFromResult routes each failure to its field", () => {
     { field: "site", message: "wLib does not know this site or page." },
   );
   assert.deepEqual(
+    addGameErrorFromResult(
+      {
+        error_code: "unknown_site",
+        error: "wLib does not know this site. Save it as a personal bookmark instead.",
+        bookmark_candidate: { url: "https://indie.example/game", host: "indie.example" },
+      },
+      {},
+      games,
+    ),
+    {
+      field: "site",
+      message: "wLib does not know this site. Save it as a personal bookmark instead.",
+      bookmarkCandidate: { url: "https://indie.example/game", host: "indie.example" },
+    },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult(
+      { error_code: "malformed_known_site", error: "This is not a supported DLsite page URL." },
+      {},
+      games,
+    ),
+    { field: "site", message: "This is not a supported DLsite page URL." },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult(
+      { error_code: "invalid_site_url", error: "Web links cannot contain a username or password." },
+      {},
+      games,
+    ),
+    { field: "site", message: "Web links cannot contain a username or password." },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult(
+      { error_code: "invalid_personal_bookmarks", error: "Only http:// and https:// web addresses are supported." },
+      {},
+      games,
+    ),
+    { field: "bookmarks", message: "Only http:// and https:// web addresses are supported." },
+  );
+  assert.deepEqual(
     addGameErrorFromResult({ error_code: "thread_conflict", error: "This game already has a different F95Zone thread." }, {}, games),
     { field: "site", message: "This game already has a different F95Zone thread." },
   );

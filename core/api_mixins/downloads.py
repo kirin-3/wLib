@@ -1252,6 +1252,21 @@ class DownloadsMixin(ApiBase):
             _manual_site_links,  # pyright: ignore[reportPrivateUsage]
         )
 
+        from core.personal_bookmarks import (
+            PersonalBookmark,
+            PersonalBookmarkError,
+            validate_personal_bookmarks,
+        )
+
+        validated_bookmarks: list[PersonalBookmark] | None = None
+        if game_id is None and payload.get("personal_bookmarks") is not None:
+            try:
+                validated_bookmarks = validate_personal_bookmarks(
+                    payload.get("personal_bookmarks")
+                )
+            except PersonalBookmarkError as exc:
+                return {"success": False, "error": str(exc), "error_code": exc.code}
+
         f95_url = normalize_thread_url(
             str(payload.get("f95_url") or payload.get("url") or "")
         )
@@ -1480,6 +1495,11 @@ class DownloadsMixin(ApiBase):
 
             replace_game_links(installed_id, "page", incoming_links)
             self.source_resolver.enqueue([installed_id])
+
+        if game_id is None and validated_bookmarks and isinstance(installed_id, int):
+            _ = database.update_game(
+                installed_id, {"personal_bookmarks": validated_bookmarks}
+            )
 
         if game_id is None and lc_url and isinstance(installed_id, int):
             from core.database import update_game as update_game_row

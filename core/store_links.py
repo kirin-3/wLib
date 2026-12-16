@@ -22,6 +22,63 @@ MATCHABLE_SOURCES = frozenset(
 )
 LINK_ORIGINS = frozenset({"f95_post", "page", "user", "backup"})
 
+KNOWN_SITE_LABELS: dict[str, str] = {
+    "f95": "F95Zone",
+    "lc": "LewdCorner",
+    "dlsite": "DLsite",
+    "steam": "Steam",
+    "itch": "itch.io",
+    "fanza": "FANZA / DMM",
+    "vndb": "VNDB",
+    "ryuugames": "Ryuugames",
+    "animesharing": "Anime-Sharing",
+    "patreon": "Patreon",
+    "subscribestar": "SubscribeStar",
+    "gumroad": "Gumroad",
+}
+
+
+def known_site_for_host(host: str) -> str | None:
+    """Return the site ID when `host` belongs to a known work or creator site."""
+    normalized = host.strip().lower()
+    if not normalized:
+        return None
+    if normalized in {"f95zone.to", "www.f95zone.to"}:
+        return "f95"
+    if normalized in {"lewdcorner.com", "www.lewdcorner.com"}:
+        return "lc"
+    if normalized in {"dlsite.com", "www.dlsite.com"}:
+        return "dlsite"
+    if normalized == "store.steampowered.com":
+        return "steam"
+    if normalized in {"itch.io", "www.itch.io"} or normalized.endswith(".itch.io"):
+        return "itch"
+    if any(
+        normalized == domain or normalized.endswith("." + domain)
+        for domain in ("dmm.co.jp", "dmm.com", "fanza.com")
+    ):
+        return "fanza"
+    if normalized in {"vndb.org", "www.vndb.org"}:
+        return "vndb"
+    if normalized in {"ryuugames.com", "www.ryuugames.com"}:
+        return "ryuugames"
+    if normalized in {"anime-sharing.com", "www.anime-sharing.com"}:
+        return "animesharing"
+    if normalized in {"patreon.com", "www.patreon.com"}:
+        return "patreon"
+    if normalized in {
+        "subscribestar.com",
+        "www.subscribestar.com",
+        "subscribestar.adult",
+        "www.subscribestar.adult",
+    }:
+        return "subscribestar"
+    if normalized in {"gumroad.com", "www.gumroad.com"} or normalized.endswith(
+        ".gumroad.com"
+    ):
+        return "gumroad"
+    return None
+
 
 def link_from_id(source: str, identity: str) -> StoreLink | None:
     """Build navigable links from exact IDs supplied by pages or the catalog."""
@@ -67,13 +124,20 @@ def _parse_store_link(url: str) -> tuple[str, str, str] | None:
 
 
 def _parse_store_link_uncached(url: str) -> StoreLink | None:
-    if lewdcorner.extract_thread_id(url):
+    stripped = url.strip()
+    if (
+        not stripped
+        or "\\" in stripped
+        or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in stripped)
+    ):
+        return None
+    if lewdcorner.extract_thread_id(stripped):
         return None
     try:
-        parts = urlsplit(url.strip())
+        parts = urlsplit(stripped)
         if parts.scheme.lower() not in {"http", "https"} or not parts.hostname:
             return None
-        if parts.username or parts.password:
+        if parts.username is not None or parts.password is not None:
             return None
         host = parts.hostname.lower()
         scheme = parts.scheme.lower()
@@ -106,6 +170,8 @@ def _parse_store_link_uncached(url: str) -> StoreLink | None:
         if not match:
             return None
         source, identity = "steam", match[1]
+    elif host in {"itch.io", "www.itch.io"}:
+        return None
     elif host.endswith(".itch.io"):
         creator = host[: -len(".itch.io")]
         match = re.match(r"/([^/]+)(?:/|$)", path)

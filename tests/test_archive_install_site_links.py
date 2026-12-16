@@ -44,7 +44,12 @@ def test_archive_install_keeps_typed_site_pages(archive_install, thread_site):
         thread = f"https://{host}/threads/123/"
         links.append(thread)
 
-    result = api.install_archive({**options, "links": links})
+    bookmarks = [
+        {"label": "Devlog", "url": "https://creator.example/news?lang=en#update"}
+    ]
+    result = api.install_archive(
+        {**options, "links": links, "personal_bookmarks": bookmarks}
+    )
 
     assert result["success"] is True, result
     game = database.get_game(result["game_id"])
@@ -52,6 +57,10 @@ def test_archive_install_keeps_typed_site_pages(archive_install, thread_site):
     assert Path(game["exe_path"]).is_file()
     assert game["f95_url"] == (thread if thread_site == "f95" else "")
     assert game["lc_url"] == (thread if thread_site == "lc" else "")
+    assert (
+        database.get_games_by_ids([result["game_id"]])[0]["personal_bookmarks"]
+        == bookmarks
+    )
     stored_links = database.get_game_links(result["game_id"])
     assert {(link["source"], link["id"]) for link in stored_links} == {
         ("dlsite", "RJ01000000"),

@@ -124,6 +124,7 @@ METADATA_FIELDS = (
     "screenshots",
     *THREAD_DETAIL_FIELDS,
     *database.MANUAL_DETAIL_FIELDS,
+    "personal_bookmarks",
     # Kept with the details so the catalog never overwrites restored edits.
     BASELINE_COLUMN,
     "primary_source",
@@ -1752,6 +1753,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return thread_detail_column_value(field, value)
     if field in database.MANUAL_DETAIL_FIELDS:
         return database.coerce_manual_field(field, value)
+    if field == "personal_bookmarks":
+        return database.coerce_personal_bookmarks(value)
     if field == BASELINE_COLUMN:
         # NULL means "never filled from the catalog".
         return normalize_baseline(value)
@@ -1793,11 +1796,15 @@ def _import_fields_for_game(
 ) -> dict[str, object]:
     fields: dict[str, object] = {}
     if include_metadata:
-        fields.update(
-            _normalized_fields(
-                _game_section(imported_game, SECTION_METADATA), METADATA_FIELDS
-            )
-        )
+        metadata_section = _game_section(imported_game, SECTION_METADATA)
+        fields.update(_normalized_fields(metadata_section, METADATA_FIELDS))
+        incoming_bookmarks = metadata_section.get("personal_bookmarks")
+        if not isinstance(incoming_bookmarks, list) or (
+            incoming_bookmarks and fields.get("personal_bookmarks") == "[]"
+        ):
+            # Only an explicit empty list is a deletion. A corrupt list with
+            # no usable entries must not clear the local bookmarks.
+            _ = fields.pop("personal_bookmarks", None)
         # An empty title means the source could not read it, not a request to
         # clear the local title. New games still get the insert default.
         if not _coerce_text(
@@ -2502,6 +2509,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
     if field in (
         "screenshots",
         "user_screenshots",
+        "personal_bookmarks",
         "aliases",
         "external_links",
         "ignored_sources",

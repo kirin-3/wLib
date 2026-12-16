@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { parseMockSiteLinks } from "./siteLinks";
+import { classifyMockManualLink, parseMockSiteLinks } from "./siteLinks";
+import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/personalBookmarks";
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
@@ -696,6 +697,13 @@ export class MockBackend {
       case "report_first_library_load": {
         return { success: true };
       }
+      case "classify_manual_link": {
+        return classifyMockManualLink(
+          args[0],
+          typeof args[1] === "string" ? args[1] : "",
+          typeof args[2] === "string" ? args[2] : "",
+        );
+      }
       case "add_game": {
         const games = readMockGames();
         const lcInput = normalizeLcThreadUrl(args[17]);
@@ -708,6 +716,14 @@ export class MockBackend {
         const pages = parseMockSiteLinks(args[16], String(args[2] || ""), lcInput);
         if (!pages.success) return pages;
         const { links, f95Url, lcUrl } = pages;
+        let personalBookmarks: { label: string; url: string }[] = [];
+        if (args[27] !== undefined && args[27] !== null) {
+          const checkedBookmarks = validatePersonalBookmarksList(args[27]);
+          if (!checkedBookmarks.ok) {
+            return { success: false, error: checkedBookmarks.error, error_code: "invalid_personal_bookmarks" };
+          }
+          personalBookmarks = checkedBookmarks.bookmarks;
+        }
         if (typeof args[0] !== "string" || !args[0].trim()) {
           return { success: false, error_code: "invalid_title", error: "Game title is required" };
         }
@@ -730,6 +746,16 @@ export class MockBackend {
         if (matches.length) {
           const game = matches[0]!;
           if (matches.length === 1 && f95Url && !game.f95_url) {
+            if (personalBookmarks.length) {
+              const mergedBookmarks = validatePersonalBookmarksList([
+                ...(game.personal_bookmarks || []),
+                ...personalBookmarks,
+              ]);
+              if (!mergedBookmarks.ok) {
+                return { success: false, error: mergedBookmarks.error, error_code: "invalid_personal_bookmarks" };
+              }
+              game.personal_bookmarks = mergedBookmarks.bookmarks;
+            }
             game.f95_url = f95Url;
             if (lcUrl && !game.lc_url) game.lc_url = lcUrl;
             game.links = [...(game.links || []), ...links.filter((link) => !(game.links || []).some((stored) => stored.source === link.source && stored.id === link.id))];
@@ -758,6 +784,7 @@ export class MockBackend {
         const game: GameRecord = { id, title: String(args[0]), exe_path: exePath,
           ownership: resolveOwnership(parsedOwnership, exePath),
           publisher: "", release_date: "", translation_status: "", development_status: "", user_screenshots: [],
+          personal_bookmarks: personalBookmarks,
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
@@ -878,6 +905,13 @@ export class MockBackend {
           const error = userScreenshotLinesError(items.join("\n"));
           if (error) return { success: false, error, error_code: "invalid_user_screenshots" };
           fields.user_screenshots = items;
+        }
+        if ("personal_bookmarks" in fields) {
+          const checkedBookmarks = validatePersonalBookmarksList(fields.personal_bookmarks);
+          if (!checkedBookmarks.ok) {
+            return { success: false, error: checkedBookmarks.error, error_code: "invalid_personal_bookmarks" };
+          }
+          fields.personal_bookmarks = checkedBookmarks.bookmarks;
         }
         let filledFinishedVersion: string | undefined;
         const nextGames = games.map((game) => {
@@ -1747,8 +1781,9 @@ export class MockBackend {
         // software report why they cannot run in a browser.
         if (method === "open_in_browser") {
           const url = String(args[0] || "");
-          if (!/^https?:\/\//i.test(url)) return { success: false, mock: true, error: "Invalid URL" };
-          window.open(url, "_blank", "noopener");
+          const checked = validateBookmarkUrl(url);
+          if (!checked.ok) return { success: false, mock: true, error: checked.error };
+          window.open(checked.url, "_blank", "noopener");
           return { success: true, mock: true };
         }
         if (method === "open_folder") return { success: true, mock: true };

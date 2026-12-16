@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, StoreLink } from "../services/api";
+import type { GameOwnership, PersonalBookmark, StoreLink } from "../services/api";
 
 export interface InstallArchiveSeed {
   ownership?: GameOwnership;
   links?: (StoreLink | string)[];
+  personalBookmarks?: PersonalBookmark[];
   title: string;
   version: string;
   creator: string;

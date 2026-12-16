@@ -31,6 +31,7 @@ export const DETAIL_FIELD_LABELS = {
   f95_url: "F95Zone thread URL",
   lc_url: "LewdCorner thread URL",
   links: "Other site pages",
+  personal_bookmarks: "Personal bookmarks",
   version: "Version",
   developer: "Developer",
   publisher: "Publisher",

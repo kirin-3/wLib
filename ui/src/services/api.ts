@@ -191,6 +191,11 @@ export interface ApiSuccessResponse {
   success: true;
 }
 
+export interface BookmarkCandidate {
+  url: string;
+  host: string;
+}
+
 export interface AddGameResponse extends ApiBasicResponse {
   id?: number | null;
   title?: string;
@@ -200,6 +205,8 @@ export interface AddGameResponse extends ApiBasicResponse {
   /** The existing game when `error_code` is `duplicate_url`. */
   existing_game_id?: number | undefined;
   existing_title?: string | undefined;
+  /** Candidate bookmark returned when `error_code` is `unknown_site`. */
+  bookmark_candidate?: BookmarkCandidate | undefined;
 }
 
 // finished_version is present only when the backend auto-filled it by
@@ -207,6 +214,24 @@ export interface AddGameResponse extends ApiBasicResponse {
 export interface UpdateGameResponse extends ApiBasicResponse {
   finished_version?: string;
   skipped_version?: string;
+  bookmark_candidate?: BookmarkCandidate | undefined;
+}
+
+export type ManualLinkKind =
+  | "thread"
+  | "store_link"
+  | "unknown_host"
+  | "malformed_known_site"
+  | "thread_conflict"
+  | "invalid";
+
+export interface ManualLinkClassificationResponse extends ApiBasicResponse {
+  kind: ManualLinkKind;
+  site?: string | undefined;
+  id?: string | undefined;
+  url?: string | undefined;
+  host?: string | undefined;
+  link?: StoreLink | undefined;
 }
 
 // Title, version and engine guessed from a game's install folder.
@@ -1061,6 +1086,7 @@ export interface ArchiveInstallOptions {
   ownership?: GameOwnership | undefined;
   target_id?: number | null | undefined;
   links?: (StoreLink | string)[] | undefined;
+  personal_bookmarks?: PersonalBookmark[] | undefined;
   archive_path: string;
   game_id?: number | null | undefined;
   title?: string | undefined;
@@ -1612,6 +1638,11 @@ export interface NoteLink {
   label: string;
 }
 
+export interface PersonalBookmark {
+  label: string;
+  url: string;
+}
+
 export interface CatalogThreadEntry {
   title?: string;
   developer?: string;
@@ -1711,6 +1742,8 @@ export interface GameRecord {
   translation_status?: TranslationStatus | "";
   development_status?: DevelopmentStatus | "";
   user_screenshots?: string[];
+  // Portable user-managed web bookmarks (core/personal_bookmarks.py).
+  personal_bookmarks?: PersonalBookmark[];
   // F95 first-post details, filled from the catalog and editable in the Info tab.
   overview?: string;
   original_title?: string;
@@ -2830,7 +2863,8 @@ class ApiService {
 
     // The browser already shows the original error in its console.
     if (method !== "log_ui_error" && !this._mockWarnings.has(method)) {
-      console.warn(`[ApiService] Mocking call to ${method}`, args);
+      // Calls can include credentials or private bookmark query strings.
+      console.warn(`[ApiService] Mocking call to ${method}`);
       this._mockWarnings.add(method);
     }
 
@@ -3014,6 +3048,7 @@ class ApiService {
     thread_states_seen_at = "",
     original_title = "",
     ownership: GameOwnership | "" = "",
+    personal_bookmarks?: PersonalBookmark[],
   ): Promise<AddGameResponse> {
     return this.invokeLibraryChange(
       "add_game",
@@ -3044,6 +3079,20 @@ class ApiService {
       thread_states_seen_at,
       original_title,
       ownership,
+      ...(personal_bookmarks !== undefined ? [personal_bookmarks] : []),
+    );
+  }
+
+  async classifyManualLink(
+    url: string,
+    f95Url = "",
+    lcUrl = "",
+  ): Promise<ManualLinkClassificationResponse> {
+    return this.invoke<ManualLinkClassificationResponse>(
+      "classify_manual_link",
+      url,
+      f95Url,
+      lcUrl,
     );
   }
 

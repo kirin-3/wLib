@@ -1832,19 +1832,20 @@ class ApiBase:
 
     def open_in_browser(self, url: str) -> OpenPathResult:
         """Opens a URL in the user's default browser."""
-        from urllib.parse import urlparse
+        from core.personal_bookmarks import PersonalBookmarkError, validate_web_url
 
         normalized_url = str(url or "").strip()
         if not normalized_url:
             return {"success": False, "error": "URL is required"}
 
-        # Stored URLs can come from imports; never hand a local path or other
-        # scheme to os.startfile/xdg-open, which would run or open it.
-        parsed_url = urlparse(normalized_url)
-        if parsed_url.scheme.lower() not in ("http", "https") or not parsed_url.netloc:
-            return {"success": False, "error": "Only http(s) URLs can be opened"}
+        # Stored URLs can come from imports or personal bookmarks; revalidate
+        # scheme, host, credentials and control characters before opening.
+        try:
+            validated_url, _host = validate_web_url(url, error_code="invalid_url")
+        except PersonalBookmarkError as exc:
+            return {"success": False, "error": str(exc)}
 
-        return self._open_with_system_handler(normalized_url, "No browser opener found")
+        return self._open_with_system_handler(validated_url, "No browser opener found")
 
     def _version_check_fields(
         self, game: Mapping[str, object], version: str

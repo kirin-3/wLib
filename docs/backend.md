@@ -1035,6 +1035,14 @@ Winecfg and Winetricks use the same prefix and runner resolution as the runtime 
 
 The bridge validates personal details with `core/manual_details.py` before updating the game. A publisher can contain up to 200 characters. Release dates must be real calendar dates in `YYYY-MM-DD` format. The editor accepts up to 50 distinct HTTP or HTTPS screenshot links of at most 2,048 characters each. Invalid values return a field error and leave the saved record intact.
 
+Manual link classification (`core/personal_bookmarks.py`, `LibraryMixin.classify_manual_link()` and `_manual_site_links()`) runs locally. When adding a matching partner thread, wLib validates the combined bookmark list before writing the thread or executable. The limit of 50 applies after deduplication.
+
+- **Invalid addresses (`invalid_site_url`)**: non-HTTP(S) schemes, embedded credentials (`user:pass@host`), control characters, whitespace, backslashes, missing hosts, invalid ports, or URLs over 2,048 characters are rejected with no bookmark fallback.
+- **Malformed known-site pages (`malformed_known_site`)**: URLs on recognized work or creator hosts (F95Zone, LewdCorner, DLsite, Steam, itch.io, FANZA/DMM, VNDB, Ryuugames, Anime-Sharing, Patreon, SubscribeStar, Gumroad) that do not match a valid thread, work, or creator format are rejected with no automatic bookmark fallback.
+- **Thread conflicts (`thread_conflict`)**: a valid F95Zone or LewdCorner thread URL is refused when the game already holds a different thread on that site.
+- **Unknown web hosts (`unknown_host` / `unknown_site`)**: valid HTTP or HTTPS URLs on unfamiliar hosts require confirmation. `classify_manual_link()` returns the normalized URL and host, and `add_game()` / `update_game()` return `error_code: "unknown_site"` with `bookmark_candidate` so the UI asks for explicit confirmation before saving to `personal_bookmarks`.
+- **External opening (`open_in_browser()`)**: revalidates every URL with `validate_web_url()` before launching the host browser handler.
+
 `get_game_screenshots(game_id)` returns `success`, `screenshots` as `{thumb, full}` URL pairs, `source` (`catalog` or `library`), and `in_catalog`. An unknown game returns `success: false` and `error`. The catalog is read without requesting the thread or changing the library. User links precede the catalog or stored screenshots regardless of `source`. The bridge removes duplicates and skips known image hosts of disabled providers before preparing thumbnails or routing LC images through the extension.
 
 ### Steam shortcuts and headless launches

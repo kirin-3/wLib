@@ -141,7 +141,7 @@ import {
   IconPuzzle,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
-import type { CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, StoreLink } from "../services/api";
+import type { CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
 import { ownershipReviewBannerSummary } from "../utils/ownershipReview";
@@ -282,6 +282,7 @@ import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
 
 interface AddGamePayload {
   links?: (StoreLink | string)[];
+  personal_bookmarks?: PersonalBookmark[];
   title: string;
   original_title?: string;
   exe_path: string;
@@ -3614,6 +3615,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.thread_states_seen_at || "",
       gameData.original_title || "",
       gameData.ownership || "",
+      gameData.personal_bookmarks,
     );
     if (result && result.success === false) {
       addGameError.value = addGameErrorFromResult(result, gameData, games.value);

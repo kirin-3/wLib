@@ -29,7 +29,8 @@
     "thread_abandoned",
     "thread_states_seen_at",
     "original_title",
-    "ownership"
+    "ownership",
+    "personal_bookmarks"
   ],
   "add_game_attachment": [
     "game_id",
@@ -139,6 +140,11 @@
   ],
   "choose_game_cover": [
     "game_id"
+  ],
+  "classify_manual_link": [
+    "url",
+    "f95_url",
+    "lc_url"
   ],
   "clear_game_cover": [
     "game_id"

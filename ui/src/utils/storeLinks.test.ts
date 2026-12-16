@@ -82,3 +82,16 @@ test("page labels and update-site overrides follow the game's own links", () => 
   assert.equal(gamePage({ links: [{ ...link, source: "dlsite" }] })?.label, "DLsite page");
   assert.equal(gamePage({ links: [{ ...link, source: "steam" }] })?.label, "store page");
 });
+
+test("personal bookmarks never infer a primary game page", () => {
+  const bookmarkOnly = {
+    f95_url: "",
+    lc_url: "",
+    links: [],
+    personal_bookmarks: [
+      { label: "Creator blog", url: "https://indie.example/blog#post" },
+      { label: "Wiki", url: "https://wiki.example/game" },
+    ],
+  };
+  assert.equal(gamePage(bookmarkOnly), undefined);
+});

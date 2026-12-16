@@ -565,6 +565,7 @@ const install = async (exeRelpath = "") => {
       thread_abandoned: target.value ? undefined : requestSeed.value?.threadAbandoned,
       thread_states_seen_at: target.value ? undefined : requestSeed.value?.threadStatesSeenAt,
       links: requestSeed.value?.links,
+      personal_bookmarks: target.value ? undefined : requestSeed.value?.personalBookmarks,
       library_folder: libraryFolder.value || undefined,
       target_id: targetId.value,
       remove_old: removeOldChecked.value,

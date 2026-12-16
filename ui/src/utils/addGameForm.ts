@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Checks and error routing for the Add game dialog.
-import type { GameOwnership, GameRecord, StoreLink } from "../services/api";
+import type { BookmarkCandidate, GameOwnership, GameRecord, PersonalBookmark, StoreLink } from "../services/api";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import type { ControllerHint } from "./controllerActions.ts";
 
@@ -46,16 +46,24 @@ export function f95UrlError(f95Url: string, lcUrl: string): string {
  * A key for the values the user can enter. The dialog compares it with the
  * key from when it opened (or took an extension import) to find unsaved input.
  */
-export function addGameDraftKey(draft: Readonly<Record<string, string | readonly StoreLink[]>>): string {
+export function addGameDraftKey(
+  draft: Readonly<Record<string, string | readonly StoreLink[] | readonly PersonalBookmark[]>>,
+): string {
   return JSON.stringify(
     Object.keys(draft).sort().map((key) => {
       const value = draft[key];
-      return [key, typeof value === "string" ? value.trim() : (value ?? []).map((link) => `${link.source}:${link.id}`)];
+      if (typeof value === "string") return [key, value.trim()];
+      return [
+        key,
+        (value ?? []).map((item) =>
+          "source" in item ? `${item.source}:${item.id}` : `${item.label.trim()}|${item.url.trim()}`,
+        ),
+      ];
     }),
   );
 }
 
-export type AddGameErrorField = "title" | "exe" | "ownership" | "f95" | "lc" | "site" | "form";
+export type AddGameErrorField = "title" | "exe" | "ownership" | "f95" | "lc" | "site" | "bookmarks" | "form";
 
 /** A failed add, shown at the field it belongs to ("form": the dialog footer). */
 export interface AddGameError {
@@ -65,6 +73,8 @@ export interface AddGameError {
   gameId?: number | undefined;
   /** The field value that failed; the error hides when the user changes it. */
   value?: string | undefined;
+  /** Unknown host candidate offered for explicit bookmark confirmation. */
+  bookmarkCandidate?: BookmarkCandidate | undefined;
 }
 
 export interface AddGameAttempt {
@@ -104,6 +114,7 @@ export function addGameErrorFromResult(
     error_code?: string | undefined;
     existing_game_id?: number | undefined;
     existing_title?: string | undefined;
+    bookmark_candidate?: BookmarkCandidate | undefined;
   },
   attempt: AddGameAttempt,
   games: readonly LibraryGame[],
@@ -118,8 +129,18 @@ export function addGameErrorFromResult(
   if (code === "invalid_ownership") {
     return { field: "ownership", message: result.error || "Choose an ownership value.", value: (attempt.ownership ?? "").trim() };
   }
-  if (code === "unknown_site" || code === "thread_conflict") {
+  if (code === "unknown_site") {
+    return {
+      field: "site",
+      message: result.error || "wLib does not know this site. Save it as a personal bookmark instead.",
+      ...(result.bookmark_candidate ? { bookmarkCandidate: result.bookmark_candidate } : {}),
+    };
+  }
+  if (code === "thread_conflict" || code === "invalid_site_url" || code === "malformed_known_site") {
     return { field: "site", message: result.error || "Could not add this site page." };
+  }
+  if (code === "invalid_personal_bookmarks") {
+    return { field: "bookmarks", message: result.error || "Check your personal bookmarks." };
   }
   if (code === "invalid_f95_url") {
     return { field: "f95", message: F95_URL_ERROR, value: (attempt.f95_url ?? "").trim() };

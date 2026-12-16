@@ -77,6 +77,17 @@ export const readMockGames = (): GameRecord[] => {
             user_screenshots: Array.isArray(game.user_screenshots)
               ? game.user_screenshots.filter((item): item is string => typeof item === "string")
               : [],
+            personal_bookmarks: Array.isArray(game.personal_bookmarks)
+              ? game.personal_bookmarks
+                  .filter(
+                    (item): item is { label: string; url: string } =>
+                      isRecord(item) && typeof item.url === "string",
+                  )
+                  .map((item) => ({
+                    label: typeof item.label === "string" ? item.label : "",
+                    url: item.url,
+                  }))
+              : [],
           }))
       : [];
   } catch {

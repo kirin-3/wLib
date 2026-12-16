@@ -922,3 +922,261 @@ test("AddGameModal allows title-only saves, shows ownership state, warns without
     delete g.ShadowRoot;
   }
 });
+
+
+test("AddGameModal confirms unknown hosts as bookmarks, cancels cleanly with focus return, and supports label/edit/open/remove", async () => {
+  const g = globalThis as Record<string, unknown>;
+  g.Document = class {};
+  g.ShadowRoot = class {};
+  const openedUrls: string[] = [];
+  const savedPayloads: Record<string, unknown>[] = [];
+  const focusedIds: string[] = [];
+
+  globalThis.window = {
+    pywebview: {
+      api: {
+        get_settings: async () => ({ lc_enabled: false }),
+        get_platform_capabilities: async () => ({
+          os: "linux",
+          rpgmaker_linux: false,
+          sandbox: "bwrap",
+          steam: false,
+          locale_emulator: false,
+          gamemode: false,
+          mangohud: false,
+          gamescope: false,
+        }),
+        classify_manual_link: async (url: string) => {
+          if (url.includes("product_id/BAD")) {
+            return {
+              success: false,
+              kind: "malformed_known_site",
+              site: "dlsite",
+              error_code: "malformed_known_site",
+              error: "This is not a supported DLsite page URL.",
+            };
+          }
+          return {
+            success: true,
+            kind: "unknown_host",
+            url,
+            host: "indie.example",
+            error_code: "unknown_site",
+          };
+        },
+        open_in_browser: async (url: string) => {
+          openedUrls.push(url);
+          return { success: true };
+        },
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  } as unknown as Window & typeof globalThis;
+
+  const vuePlugin = vue() as Plugin;
+  const origTransform = vuePlugin.transform;
+  const clientVuePlugin: Plugin = {
+    ...vuePlugin,
+    transform:
+      origTransform && typeof origTransform === "object" && "handler" in origTransform
+        ? {
+            ...origTransform,
+            handler(code, id, opts) {
+              return origTransform.handler.call(this, code, id, { ...opts, ssr: false });
+            },
+          }
+        : typeof origTransform === "function"
+          ? function (code, id, opts) {
+              return origTransform.call(this, code, id, { ...opts, ssr: false });
+            }
+          : origTransform,
+  };
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    plugins: [clientVuePlugin],
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: "custom",
+  });
+  try {
+    const AddGameModal = (await server.ssrLoadModule("/src/components/modals/AddGameModal.vue")).default;
+    const { addGameErrorFromResult } = await server.ssrLoadModule("/src/utils/addGameForm.ts");
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { template: "<div />" } }],
+    });
+    await router.push("/");
+    await router.isReady();
+
+    const isOpen = ref(true);
+    const modalError = ref<Record<string, unknown> | null>(null);
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(AddGameModal, {
+            modelValue: isOpen.value,
+            error: modalError.value,
+            "onUpdate:modelValue": (value: boolean) => {
+              isOpen.value = value;
+            },
+            onSave: (payload: Record<string, unknown>) => {
+              const links = (payload.links as unknown[]) ?? [];
+              const unknownLine = links.find(
+                (item) => typeof item === "string" && item.includes("indie.example"),
+              );
+              if (unknownLine) {
+                modalError.value = addGameErrorFromResult(
+                  {
+                    error_code: "unknown_site",
+                    error: "wLib does not know this site. Save it as a personal bookmark instead.",
+                    bookmark_candidate: {
+                      url: "https://indie.example/game#devlog",
+                      host: "indie.example",
+                    },
+                  },
+                  payload,
+                  [],
+                );
+                return;
+              }
+              modalError.value = null;
+              savedPayloads.push(payload);
+            },
+          });
+      },
+    });
+
+    const renderer = makeNoopRenderer();
+    const app = renderer.createApp(Host);
+    app.use(router);
+    const root: NodeStub = {
+      type: "div",
+      tagName: "DIV",
+      props: {},
+      children: [],
+      parent: null,
+      value: "",
+      options: [],
+      selectedIndex: -1,
+      listeners: {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatch() {},
+      focus() {},
+      querySelectorAll: () => [],
+      getRootNode: () => ({ activeElement: null }),
+    };
+    app.mount(root);
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 10));
+
+    const findById = (id: string) => walkNodes(root).find((node) => node.props.id === id);
+    const setInput = (input: NodeStub, value: string) => {
+      input.value = value;
+      input.dispatch("input", { target: input });
+      const handler = input.props["onUpdate:modelValue"];
+      if (typeof handler === "function") (handler as (v: string) => void)(value);
+    };
+
+    const titleInput = findById("add-game-title");
+    const siteInput = findById("add-game-site-page");
+    assert.ok(titleInput && siteInput);
+    siteInput.focus = () => {
+      focusedIds.push("add-game-site-page");
+    };
+    setInput(titleInput, "Indie Title");
+    setInput(siteInput, "https://indie.example/game#devlog");
+    await nextTick();
+
+    // 1. Trigger unknown-host bookmark confirmation without saving.
+    const saveButton = walkNodes(root).find(
+      (node) => node.type === "button" && textOf(node).includes("Save to library"),
+    );
+    assert.ok(saveButton);
+    (saveButton.props.onClick as () => void)();
+    await nextTick();
+    await nextTick();
+    assert.equal(savedPayloads.length, 0, "Unknown host must not save without confirmation");
+    assert.ok(walkNodes(root).find((node) => "data-bookmark-confirm" in node.props));
+
+    // 2. Cancel confirmation: nothing added, focus returns to site input.
+    const cancelBtn = walkNodes(root).find((node) => "data-cancel-bookmark" in node.props);
+    assert.ok(cancelBtn);
+    await (cancelBtn.props.onClick as () => Promise<void>)();
+    await nextTick();
+    assert.equal(walkNodes(root).find((node) => "data-bookmark-confirm" in node.props), undefined);
+    assert.equal(focusedIds.at(-1), "add-game-site-page");
+    assert.equal(savedPayloads.length, 0);
+
+    // 3. Trigger again, enter a label, and confirm.
+    modalError.value = null;
+    await nextTick();
+    (saveButton.props.onClick as () => void)();
+    await nextTick();
+    await nextTick();
+    const labelInput = findById("add-game-bookmark-confirm-label");
+    assert.ok(labelInput);
+    setInput(labelInput, "Devlog");
+    await nextTick();
+    const confirmBtn = walkNodes(root).find((node) => "data-confirm-bookmark" in node.props);
+    assert.ok(confirmBtn);
+    await (confirmBtn.props.onClick as () => Promise<void>)();
+    await nextTick();
+    assert.equal(siteInput.value, "", "Confirmed bookmark URL is removed from Other site pages");
+    assert.equal(focusedIds.at(-1), "add-game-site-page");
+
+    // 4. Reject invalid credential URL and malformed known site in direct Add bookmark input.
+    const bmUrlInput = findById("add-game-bookmark-url");
+    assert.ok(bmUrlInput);
+    const addBmBtn = walkNodes(root).find(
+      (node) => node.type === "button" && textOf(node).trim() === "Add",
+    );
+    assert.ok(addBmBtn);
+
+    setInput(bmUrlInput, "https://user:pass@indie.example/secret");
+    await nextTick();
+    await (addBmBtn.props.onClick as () => Promise<void>)();
+    await nextTick();
+    assert.ok(textOf(root).includes("username or password"));
+
+    setInput(bmUrlInput, "https://www.dlsite.com/maniax/work/=/product_id/BAD.html");
+    await nextTick();
+    await (addBmBtn.props.onClick as () => Promise<void>)();
+    await nextTick();
+    assert.ok(textOf(root).includes("not a supported DLsite page URL"));
+
+    // Saving the game must not silently discard an invalid bookmark draft.
+    (saveButton.props.onClick as () => void)();
+    await nextTick();
+    assert.equal(savedPayloads.length, 0);
+    setInput(bmUrlInput, "");
+    await nextTick();
+
+    // 5. Explicit external open calls open_in_browser only on click.
+    assert.deepEqual(openedUrls, []);
+    const openBtn = walkNodes(root).find(
+      (node) => node.type === "button" && node.props["aria-label"] === "Open bookmark Devlog",
+    );
+    assert.ok(openBtn);
+    (openBtn.props.onClick as () => void)();
+    await nextTick();
+    assert.deepEqual(openedUrls, ["https://indie.example/game#devlog"]);
+
+    // 6. Save emits confirmed personal_bookmarks cleanly.
+    (saveButton.props.onClick as () => void)();
+    await nextTick();
+    assert.equal(savedPayloads.length, 1);
+    assert.deepEqual(savedPayloads[0]!.personal_bookmarks, [
+      { label: "Devlog", url: "https://indie.example/game#devlog" },
+    ]);
+
+    app.unmount();
+  } finally {
+    await server.close();
+    delete g.window;
+    delete g.Document;
+    delete g.ShadowRoot;
+  }
+});

@@ -49,6 +49,13 @@ from core.manual_details import (
     decode_user_screenshots as decode_user_screenshots,
     validate_manual_fields as validate_manual_fields,
 )
+from core.personal_bookmarks import (
+    PersonalBookmark as PersonalBookmark,
+    PersonalBookmarkError as PersonalBookmarkError,
+    coerce_personal_bookmarks as coerce_personal_bookmarks,
+    decode_personal_bookmarks as decode_personal_bookmarks,
+    validate_personal_bookmarks as validate_personal_bookmarks,
+)
 from core.ownership import (
     CANONICAL_OWNERSHIP_VALUES as CANONICAL_OWNERSHIP_VALUES,
     OWNERSHIP_OWNED as OWNERSHIP_OWNED,
@@ -197,6 +204,7 @@ SYNC_GAME_COLUMNS = (
     "collections",
     *THREAD_DETAIL_FIELDS,
     *MANUAL_DETAIL_FIELDS,
+    "personal_bookmarks",
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
@@ -1083,6 +1091,7 @@ def attach_lc_thread(
     exe_path: str = "",
     version: str = "",
     ownership: str = "",
+    personal_bookmarks: Sequence[PersonalBookmark] = (),
 ) -> bool:
     """Attach to a still-matching, empty row. A concurrent edit wins.
 
@@ -1098,7 +1107,7 @@ def attach_lc_thread(
         row = cast(
             sqlite3.Row | None,
             conn.execute(
-                "SELECT f95_url, lc_url, exe_path, ownership FROM games WHERE id = ?",
+                "SELECT f95_url, lc_url, exe_path, ownership, personal_bookmarks FROM games WHERE id = ?",
                 (game_id,),
             ).fetchone(),
         )
@@ -1113,6 +1122,15 @@ def attach_lc_thread(
             "lc_url": normalized,
             "lc_mode": lewdcorner.mode_for_write(normalized),
         }
+        if personal_bookmarks:
+            # Validate the combined list before attaching or installing the game.
+            existing = decode_personal_bookmarks(
+                cast(object, row["personal_bookmarks"])
+            )
+            fields["personal_bookmarks"] = json.dumps(
+                validate_personal_bookmarks([*existing, *personal_bookmarks]),
+                ensure_ascii=False,
+            )
         if exe_path.strip() and not is_installed_path(cast(object, row["exe_path"])):
             fields["exe_path"] = exe_path
             if version.strip():
@@ -1987,6 +2005,8 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("translation_status", "TEXT NOT NULL DEFAULT ''"),
         ("development_status", "TEXT NOT NULL DEFAULT ''"),
         ("user_screenshots", "TEXT NOT NULL DEFAULT '[]'"),
+        # Portable user-managed web bookmarks (core/personal_bookmarks.py).
+        ("personal_bookmarks", "TEXT NOT NULL DEFAULT '[]'"),
     ]
 
     for col_name, col_type in new_columns:
@@ -2162,6 +2182,7 @@ def add_game(
     original_title: str = "",
     last_installed_at: str | None = None,
     user_links: Sequence[Mapping[str, object]] = (),
+    personal_bookmarks: object = None,
     ownership: str = "",
 ) -> int | None:
     # tags might be a list, so convert to comma-separated string if needed
@@ -2193,8 +2214,15 @@ def add_game(
             raise sqlite3.IntegrityError("duplicate f95_url")
 
         stored_ownership = resolve_ownership(ownership, exe_path)
+        stored_bookmarks = (
+            json.dumps(
+                validate_personal_bookmarks(personal_bookmarks), ensure_ascii=False
+            )
+            if personal_bookmarks is not None
+            else "[]"
+        )
         _ = cursor.execute(
-            "INSERT INTO games (title, original_title, exe_path, ownership, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO games (title, original_title, exe_path, ownership, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots, personal_bookmarks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 title,
                 thread_detail_column_value("original_title", original_title),
@@ -2223,6 +2251,7 @@ def add_game(
                 _coerce_bool_int(sandbox_enabled),
                 _coerce_bool_int(block_network),
                 json.dumps(list(screenshots)),
+                stored_bookmarks,
             ),
         )
         game_id = cursor.lastrowid
@@ -2874,6 +2903,9 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         )
         game_dict["user_screenshots"] = decode_user_screenshots(
             game_dict.get("user_screenshots")
+        )
+        game_dict["personal_bookmarks"] = decode_personal_bookmarks(
+            game_dict.get("personal_bookmarks")
         )
         for text_field in (
             "publisher",
@@ -3914,6 +3946,7 @@ def update_game(
         THREAD_STATES_AT_COLUMN,
         *THREAD_DETAIL_FIELDS,
         *MANUAL_DETAIL_FIELDS,
+        "personal_bookmarks",
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
@@ -4000,6 +4033,11 @@ def update_game(
             safe_fields[field] = thread_detail_column_value(field, safe_fields[field])
     if any(field in safe_fields for field in MANUAL_DETAIL_FIELDS):
         safe_fields.update(validate_manual_fields(safe_fields))
+    if "personal_bookmarks" in safe_fields:
+        safe_fields["personal_bookmarks"] = json.dumps(
+            validate_personal_bookmarks(safe_fields["personal_bookmarks"]),
+            ensure_ascii=False,
+        )
     if BASELINE_COLUMN in safe_fields:
         safe_fields[BASELINE_COLUMN] = normalize_baseline(safe_fields[BASELINE_COLUMN])
     if "primary_source" in safe_fields:

@@ -10,7 +10,6 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
 from typing import TYPE_CHECKING, cast
-from urllib.parse import urlsplit
 
 from core import database, display_server, game_lookup, lewdcorner
 from core.f95zone import extract_thread_id, is_thread_url, thread_urls_match
@@ -39,14 +38,39 @@ from core.manual_details import (
     decode_user_screenshots,
     screenshot_provider_for_url,
 )
+from core.personal_bookmarks import (
+    PersonalBookmark,
+    PersonalBookmarkError,
+    classify_manual_link_url,
+    decode_personal_bookmarks,
+    validate_personal_bookmarks,
+)
 from core.series import SeriesError
-from core.store_links import StoreLink, coerce_store_links, parse_store_link
+from core.store_links import StoreLink, coerce_store_links
 
 
 class _SiteLinkError(ValueError):
-    def __init__(self, code: str, message: str) -> None:
+    def __init__(
+        self,
+        code: str,
+        message: str,
+        *,
+        bookmark_candidate: dict[str, str] | None = None,
+    ) -> None:
         super().__init__(message)
         self.code: str = code
+        self.bookmark_candidate: dict[str, str] | None = bookmark_candidate
+
+
+def _resolve_ryuugames_permalink(url: str) -> StoreLink | None:
+    return next(
+        (
+            entry
+            for entry in game_lookup.resolve_page(url)["ids"]
+            if entry["source"] == "ryuugames"
+        ),
+        None,
+    )
 
 
 def _manual_site_links(
@@ -66,55 +90,66 @@ def _manual_site_links(
             url = entry.get("url")
         if not isinstance(url, str) or not url.strip():
             continue
-        url = url.strip()
-        for site, existing in (("f95", f95_url), ("lc", lc_url)):
-            ref = thread_identity(site, url)
-            if ref is None:
-                continue
+        if not manual:
+            url = url.strip()
+            # Existing typed links can still carry a thread URL (e.g. an F95 or
+            # LC URL in a saved list), so check thread conflicts first.
+            for site, existing in (("f95", f95_url), ("lc", lc_url)):
+                ref = thread_identity(site, url)
+                if ref is None:
+                    continue
+                column = f"{site}_url"
+                current = threads.get(column, existing)
+                current_ref = thread_identity(site, current)
+                if current and (
+                    current_ref is None or current_ref.external_id != ref.external_id
+                ):
+                    label = "F95Zone" if site == "f95" else "LewdCorner"
+                    raise _SiteLinkError(
+                        "thread_conflict",
+                        f"This game already has a different {label} thread.",
+                    )
+                if not current:
+                    threads[column] = ref.url
+                break
+            continue
+
+        result = classify_manual_link_url(
+            url,
+            f95_url=threads.get("f95_url", f95_url),
+            lc_url=threads.get("lc_url", lc_url),
+            resolve_ryuu=_resolve_ryuugames_permalink,
+        )
+        kind = result.get("kind")
+        if kind == "thread":
+            site = result.get("site", "")
+            resolved_url = result.get("url", "")
             column = f"{site}_url"
-            current = threads.get(column, existing)
-            current_ref = thread_identity(site, current)
-            if current and (
-                current_ref is None or current_ref.external_id != ref.external_id
-            ):
-                label = "F95Zone" if site == "f95" else "LewdCorner"
-                raise _SiteLinkError(
-                    "thread_conflict",
-                    f"This game already has a different {label} thread.",
-                )
-            if not current:
-                threads[column] = ref.url
-            break
-        else:
-            if not manual:
-                continue
-            link = parse_store_link(url)
-            if link is None:
-                try:
-                    page = urlsplit(url)
-                    ryuu_permalink = (
-                        page.scheme in ("http", "https")
-                        and page.hostname in ("ryuugames.com", "www.ryuugames.com")
-                        and page.username is None
-                        and page.password is None
-                        and page.port is None
-                    )
-                except ValueError:
-                    ryuu_permalink = False
-                if ryuu_permalink:
-                    link = next(
-                        (
-                            entry
-                            for entry in game_lookup.resolve_page(url)["ids"]
-                            if entry["source"] == "ryuugames"
-                        ),
-                        None,
-                    )
-            if link is None or link["source"] == "other":
-                raise _SiteLinkError(
-                    "unknown_site", "wLib does not know this site or page."
-                )
-            links.append(link)
+            current = threads.get(column, f95_url if site == "f95" else lc_url)
+            if not current and resolved_url:
+                threads[column] = resolved_url
+            continue
+        if kind == "store_link":
+            store_link = result.get("link")
+            if store_link is not None:
+                links.append(store_link)
+            continue
+        if kind == "unknown_host":
+            raise _SiteLinkError(
+                result.get("error_code", "unknown_site"),
+                result.get(
+                    "error",
+                    "wLib does not know this site. Save it as a personal bookmark instead.",
+                ),
+                bookmark_candidate={
+                    "url": result.get("url", ""),
+                    "host": result.get("host", ""),
+                },
+            )
+        raise _SiteLinkError(
+            result.get("error_code", "invalid_site_url"),
+            result.get("error", "Enter a valid http:// or https:// web address."),
+        )
     return threads, links
 
 
@@ -663,6 +698,21 @@ class LibraryMixin(ApiBase):
             return {"success": False, "error": str(e) or "Could not scan folder"}
         return {"success": True, "games": games}
 
+    def classify_manual_link(
+        self, url: object = "", f95_url: object = "", lc_url: object = ""
+    ) -> dict[str, object]:
+        """Classify a hand-entered URL without saving or making network requests."""
+        result = classify_manual_link_url(
+            url,
+            f95_url=f95_url if isinstance(f95_url, str) else "",
+            lc_url=lc_url if isinstance(lc_url, str) else "",
+            resolve_ryuu=_resolve_ryuugames_permalink,
+        )
+        kind = result.get("kind")
+        if kind in ("thread", "store_link", "unknown_host"):
+            return {"success": True, **result}
+        return {"success": False, **result}
+
     def lookup_lc_partner(self, url: object = "") -> dict[str, object]:
         """Look up an F95 or LewdCorner thread URL in the installed catalog.
 
@@ -734,6 +784,7 @@ class LibraryMixin(ApiBase):
         thread_states_seen_at: str = "",
         original_title: str = "",
         ownership: object = "",
+        personal_bookmarks: object = None,
         *,
         fetch_metadata: bool = True,
     ) -> dict[str, object]:
@@ -774,6 +825,13 @@ class LibraryMixin(ApiBase):
                 "error": str(exc),
                 "error_code": "invalid_lc_mode",
             }
+        validated_bookmarks: list[PersonalBookmark] | None = None
+        if personal_bookmarks is not None:
+            try:
+                validated_bookmarks = validate_personal_bookmarks(personal_bookmarks)
+            except PersonalBookmarkError as exc:
+                return {"success": False, "error": str(exc), "error_code": exc.code}
+
         try:
             entered_threads, manual_links = _manual_site_links(
                 links, f95_url, normalized_lc
@@ -781,7 +839,14 @@ class LibraryMixin(ApiBase):
             normalized_lc = entered_threads.get("lc_url", normalized_lc)
             f95_url = entered_threads.get("f95_url", f95_url)
         except _SiteLinkError as exc:
-            return {"success": False, "error": str(exc), "error_code": exc.code}
+            err_resp: dict[str, object] = {
+                "success": False,
+                "error": str(exc),
+                "error_code": exc.code,
+            }
+            if exc.bookmark_candidate is not None:
+                err_resp["bookmark_candidate"] = exc.bookmark_candidate
+            return err_resp
         except ValueError as exc:
             return {"success": False, "error": str(exc)}
         # Text that is not an F95 thread would be stored as the game's thread URL.
@@ -956,6 +1021,7 @@ class LibraryMixin(ApiBase):
                     exe_path=exe_path,
                     version=version,
                     ownership=parsed_ownership,
+                    personal_bookmarks=validated_bookmarks or (),
                 ):
                     return self._integrity_error_response(
                         sqlite3.IntegrityError(
@@ -995,6 +1061,14 @@ class LibraryMixin(ApiBase):
                                 )
                             )
                         attach_fields["lc_url"] = normalized_lc
+                    if validated_bookmarks:
+                        existing_bm = decode_personal_bookmarks(
+                            linked.get("personal_bookmarks")
+                        )
+                        attach_fields["personal_bookmarks"] = [
+                            *existing_bm,
+                            *validated_bookmarks,
+                        ]
                     if manual_links:
                         _ = update_game(
                             attach_id,
@@ -1036,6 +1110,11 @@ class LibraryMixin(ApiBase):
                     else [],
                     original_title=str(original_title or "").strip(),
                     ownership=parsed_ownership,
+                    **(
+                        {"personal_bookmarks": validated_bookmarks}
+                        if validated_bookmarks is not None
+                        else {}
+                    ),
                     **({"user_links": manual_links} if manual_links else {}),
                 )
             if game_id is not None and attach_id is None and normalized_lc:
@@ -1061,6 +1140,8 @@ class LibraryMixin(ApiBase):
                 )
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
+        except PersonalBookmarkError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not add game"}
 
@@ -1620,6 +1701,15 @@ class LibraryMixin(ApiBase):
                     update_game_fn(coerced_id, updated_fields) if updated_fields else {}
                 )
         except _SiteLinkError as exc:
+            err_resp: dict[str, object] = {
+                "success": False,
+                "error": str(exc),
+                "error_code": exc.code,
+            }
+            if exc.bookmark_candidate is not None:
+                err_resp["bookmark_candidate"] = exc.bookmark_candidate
+            return err_resp
+        except PersonalBookmarkError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except ManualDetailError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}

@@ -49,7 +49,16 @@ import {
 } from "@tabler/icons-vue";
 import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
 import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
-import { api, onWebviewReady, type StoreLink } from "../../services/api";
+import { api, onWebviewReady, type BookmarkCandidate, type PersonalBookmark, type StoreLink } from "../../services/api";
+import {
+  addPersonalBookmark,
+  bookmarkDisplayHost,
+  bookmarkDisplayLabel,
+  removePersonalBookmark,
+  updatePersonalBookmark,
+  validateBookmarkLabel,
+  validateBookmarkUrl,
+} from "../../utils/personalBookmarks";
 import { notify, notifyError, notifyUndo } from "../../utils/toast";
 import {
   applyBulkGameMatches,
@@ -260,16 +269,211 @@ const f95Url = ref("");
 const lcUrl = ref("");
 const siteLinks = ref<(StoreLink | string)[]>([]);
 const newSitePage = ref("");
+const sitePageInput = useTemplateRef<HTMLInputElement>("sitePageInput");
+const siteLinkClientError = ref("");
+const personalBookmarks = ref<PersonalBookmark[]>([]);
+const pendingBookmarkCandidate = ref<BookmarkCandidate | null>(null);
+const pendingBookmarkLabel = ref("");
+const pendingBookmarkError = ref("");
+const detailBookmarkConfirmLabel = useTemplateRef<HTMLInputElement>("detailBookmarkConfirmLabel");
+const newBookmarkUrl = ref("");
+const newBookmarkLabel = ref("");
+const newBookmarkError = ref("");
+const detailNewBookmarkUrlInput = useTemplateRef<HTMLInputElement>("detailNewBookmarkUrlInput");
+const editingBookmarkIndex = ref<number | null>(null);
+const editBookmarkLabel = ref("");
+const editBookmarkUrl = ref("");
+const editBookmarkError = ref("");
+const detailEditBookmarkLabel = useTemplateRef<HTMLInputElement[]>("detailEditBookmarkLabel");
 const siteLinkUrl = (link: StoreLink | string) => (typeof link === "string" ? link : link.url);
-// "Add link" saves the list at once. A link the backend refuses goes back into
-// the input, so the user can correct it.
+watch(newSitePage, () => {
+  siteLinkClientError.value = "";
+  pendingBookmarkCandidate.value = null;
+  pendingBookmarkLabel.value = "";
+  pendingBookmarkError.value = "";
+});
+// "Add link" classifies the URL first: known threads/stores save in `links`,
+// unfamiliar valid web hosts ask for explicit bookmark confirmation, and
+// invalid or malformed known-site addresses show an error with no fallback.
 const addSitePage = async () => {
   const url = newSitePage.value.trim();
   if (!url) return;
+  siteLinkClientError.value = "";
+  pendingBookmarkCandidate.value = null;
+  pendingBookmarkLabel.value = "";
+  pendingBookmarkError.value = "";
+  const gameId = props.game?.id;
+  const classified = await api.classifyManualLink(url, f95Url.value, lcUrl.value).catch(() => null);
+  if (gameId == null || !isCurrentGame(gameId) || newSitePage.value.trim() !== url) return;
+  if (!classified) {
+    siteLinkClientError.value = "Could not check this address. Try again.";
+    return;
+  }
+  if (classified.kind === "unknown_host" && classified.url) {
+    pendingBookmarkCandidate.value = { url: classified.url, host: classified.host || "" };
+    await nextTick();
+    detailBookmarkConfirmLabel.value?.focus();
+    return;
+  }
+  if (
+    classified.kind === "invalid" ||
+    classified.kind === "malformed_known_site" ||
+    classified.kind === "thread_conflict"
+  ) {
+    siteLinkClientError.value = classified.error || "Could not add this site page.";
+    return;
+  }
   newSitePage.value = "";
   if (siteLinks.value.some(link => siteLinkUrl(link) === url)) return;
   siteLinks.value = [...siteLinks.value, url];
   if (!(await saveInstantField("links")) && !newSitePage.value) newSitePage.value = url;
+};
+const confirmPendingBookmark = async () => {
+  const candidate = pendingBookmarkCandidate.value;
+  if (!candidate) return;
+  pendingBookmarkError.value = "";
+  const labelRes = validateBookmarkLabel(pendingBookmarkLabel.value);
+  if (!labelRes.ok) {
+    pendingBookmarkError.value = labelRes.error;
+    return;
+  }
+  const added = addPersonalBookmark(personalBookmarks.value, {
+    label: labelRes.label,
+    url: candidate.url,
+  });
+  if (!added.ok) {
+    pendingBookmarkError.value = added.error;
+    return;
+  }
+  if (added.duplicate) {
+    pendingBookmarkError.value = "This bookmark address is already listed.";
+    return;
+  }
+  personalBookmarks.value = added.bookmarks;
+  const saved = await saveInstantField("personal_bookmarks");
+  if (!saved) {
+    pendingBookmarkError.value = "Could not save this bookmark.";
+    return;
+  }
+  pendingBookmarkCandidate.value = null;
+  pendingBookmarkLabel.value = "";
+  newSitePage.value = "";
+  await nextTick();
+  sitePageInput.value?.focus();
+};
+const cancelPendingBookmark = async () => {
+  pendingBookmarkCandidate.value = null;
+  pendingBookmarkLabel.value = "";
+  pendingBookmarkError.value = "";
+  await nextTick();
+  sitePageInput.value?.focus();
+};
+const addPersonalBookmarkEntry = async () => {
+  newBookmarkError.value = "";
+  const urlRes = validateBookmarkUrl(newBookmarkUrl.value);
+  if (!urlRes.ok) {
+    newBookmarkError.value = urlRes.error;
+    return;
+  }
+  const input = newBookmarkUrl.value;
+  const gameId = props.game?.id;
+  const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
+  if (input !== newBookmarkUrl.value || gameId == null || !isCurrentGame(gameId)) return;
+  if (!classified?.success && classified?.kind !== "thread_conflict") {
+    newBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+    return;
+  }
+  const added = addPersonalBookmark(personalBookmarks.value, {
+    label: newBookmarkLabel.value,
+    url: urlRes.url,
+  });
+  if (!added.ok) {
+    newBookmarkError.value = added.error;
+    return;
+  }
+  if (added.duplicate) {
+    newBookmarkError.value = "This bookmark address is already listed.";
+    return;
+  }
+  personalBookmarks.value = added.bookmarks;
+  if (!(await saveInstantField("personal_bookmarks"))) return;
+  newBookmarkUrl.value = "";
+  newBookmarkLabel.value = "";
+  await nextTick();
+  detailNewBookmarkUrlInput.value?.focus();
+};
+const startEditBookmark = async (index: number) => {
+  const current = personalBookmarks.value[index];
+  if (!current) return;
+  editingBookmarkIndex.value = index;
+  editBookmarkLabel.value = current.label;
+  editBookmarkUrl.value = current.url;
+  editBookmarkError.value = "";
+  await nextTick();
+  detailEditBookmarkLabel.value?.[0]?.focus();
+};
+const focusBookmarkEditButton = async (index: number) => {
+  await nextTick();
+  modalRef.value?.querySelector<HTMLButtonElement>(`[data-bookmark-edit="${index}"]`)?.focus();
+};
+const saveEditBookmark = async () => {
+  const index = editingBookmarkIndex.value;
+  if (index === null) return;
+  const current = personalBookmarks.value[index];
+  if (!current) return;
+  editBookmarkError.value = "";
+  const urlRes = validateBookmarkUrl(editBookmarkUrl.value);
+  if (!urlRes.ok) {
+    editBookmarkError.value = urlRes.error;
+    return;
+  }
+  if (urlRes.url !== current.url) {
+    const input = editBookmarkUrl.value;
+    const gameId = props.game?.id;
+    const classified = await api.classifyManualLink(urlRes.url, f95Url.value, lcUrl.value).catch(() => null);
+    if (input !== editBookmarkUrl.value || gameId == null || !isCurrentGame(gameId) || index !== editingBookmarkIndex.value || personalBookmarks.value[index] !== current) return;
+    if (!classified?.success && classified?.kind !== "thread_conflict") {
+      editBookmarkError.value = classified?.error || "Could not check this address. Try again.";
+      return;
+    }
+  }
+  const updated = updatePersonalBookmark(personalBookmarks.value, index, {
+    label: editBookmarkLabel.value,
+    url: urlRes.url,
+  });
+  if (!updated.ok) {
+    editBookmarkError.value = updated.error;
+    return;
+  }
+  personalBookmarks.value = updated.bookmarks;
+  if (!(await saveInstantField("personal_bookmarks"))) return;
+  editingBookmarkIndex.value = null;
+  editBookmarkError.value = "";
+  await focusBookmarkEditButton(index);
+};
+const cancelEditBookmark = async () => {
+  const index = editingBookmarkIndex.value;
+  editingBookmarkIndex.value = null;
+  editBookmarkError.value = "";
+  if (index !== null) await focusBookmarkEditButton(index);
+};
+const removePersonalBookmarkEntry = (index: number) => {
+  if (editingBookmarkIndex.value === index) {
+    editingBookmarkIndex.value = null;
+    editBookmarkError.value = "";
+  } else if (editingBookmarkIndex.value !== null && editingBookmarkIndex.value > index) {
+    editingBookmarkIndex.value -= 1;
+  }
+  personalBookmarks.value = removePersonalBookmark(personalBookmarks.value, index);
+  void saveInstantField("personal_bookmarks");
+};
+const openBookmark = async (url: string) => {
+  const checked = validateBookmarkUrl(url);
+  if (!checked.ok) {
+    notifyError(checked.error);
+    return;
+  }
+  await openInBrowser(checked.url);
 };
 const removeSitePage = (index: number) => {
   siteLinks.value = siteLinks.value.filter((_, position) => position !== index);
@@ -1309,6 +1513,7 @@ const formFields = (): Record<PendingField, unknown> => ({
     f95_url: f95Url.value,
     lc_url: lcUrl.value,
     links: siteLinks.value,
+    personal_bookmarks: personalBookmarks.value,
     version: version.value,
     developer: developer.value,
     publisher: publisher.value,
@@ -1424,6 +1629,7 @@ const gameFormValues = (g: GameRecord): Record<PendingField, unknown> => ({
   f95_url: g.f95_url || "",
   lc_url: g.lc_url || "",
   links: [...(g.links || [])],
+  personal_bookmarks: (g.personal_bookmarks || []).map(item => ({ ...item })),
   version: g.version || "",
   developer: g.developer || "",
   publisher: g.publisher || "",
@@ -1468,7 +1674,8 @@ const formSetters: Record<PendingField, (value: unknown) => void> = {
   exe_path: (v) => { exePath.value = String(v); },
   f95_url: (v) => { f95Url.value = String(v); },
   lc_url: (v) => { lcUrl.value = String(v); },
-  links: (v) => { siteLinks.value = v as (StoreLink | string)[]; newSitePage.value = ""; },
+  links: (v) => { siteLinks.value = v as (StoreLink | string)[]; newSitePage.value = ""; siteLinkClientError.value = ""; pendingBookmarkCandidate.value = null; },
+  personal_bookmarks: (v) => { personalBookmarks.value = (v as PersonalBookmark[]).map(item => ({ ...item })); },
   version: (v) => { version.value = String(v); },
   developer: (v) => { developer.value = String(v); },
   publisher: (v) => { publisher.value = String(v); },
@@ -1713,6 +1920,18 @@ watch(
         lcUrl.value = g.lc_url || "";
         siteLinks.value = [...(g.links || [])];
         newSitePage.value = "";
+        siteLinkClientError.value = "";
+        personalBookmarks.value = (g.personal_bookmarks || []).map(item => ({ ...item }));
+        pendingBookmarkCandidate.value = null;
+        pendingBookmarkLabel.value = "";
+        pendingBookmarkError.value = "";
+        newBookmarkUrl.value = "";
+        newBookmarkLabel.value = "";
+        newBookmarkError.value = "";
+        editingBookmarkIndex.value = null;
+        editBookmarkLabel.value = "";
+        editBookmarkUrl.value = "";
+        editBookmarkError.value = "";
         version.value = g.version || "";
         developer.value = g.developer || "";
         publisher.value = g.publisher || "";
@@ -2099,11 +2318,14 @@ const close = () => {
 // link), then list the fields that are not saved.
 const saveOpenFields = async (): Promise<UnsavedField[]> => {
   await Promise.all(TEXT_FIELDS.map((key) => textSavers[key].commit()));
-  if (newSitePage.value.trim()) await addSitePage();
+  if (newSitePage.value.trim() && !pendingBookmarkCandidate.value) await addSitePage();
   const unsaved: UnsavedField[] = TEXT_FIELDS
     .filter((key) => textSavers[key].state.value === "error")
     .map((key) => ({ field: key, invalid: !!TEXT_RULES[key].validate?.(TEXT_RULES[key].value.value) }));
-  if (newSitePage.value.trim()) unsaved.push({ field: "links", invalid: false });
+  if (newSitePage.value.trim() && !pendingBookmarkCandidate.value) unsaved.push({ field: "links", invalid: !!siteLinkClientError.value });
+  if (editingBookmarkIndex.value !== null || pendingBookmarkCandidate.value || newBookmarkUrl.value.trim() || newBookmarkLabel.value.trim()) {
+    unsaved.push({ field: "personal_bookmarks", invalid: !!(editBookmarkError.value || pendingBookmarkError.value || newBookmarkError.value) });
+  }
   return unsaved;
 };
 
@@ -3707,6 +3929,21 @@ const removeAttachment = async (name: string) => {
               </button>
             </div>
           </div>
+          <div v-if="personalBookmarks.length" data-testid="overview-personal-bookmarks">
+            <h3 class="detail-group-heading mb-2">Personal bookmarks</h3>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="bm in personalBookmarks"
+                :key="bm.url"
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                :title="bm.url"
+                @click="openBookmark(bm.url)"
+              >
+                <IconExternalLinkFilled class="ui-action-icon" />{{ bookmarkDisplayLabel(bm) }}
+              </button>
+            </div>
+          </div>
           <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
           <div v-if="game.f95_url || gameScreenshots.length">
             <h3 class="detail-group-heading mb-3">Screenshots</h3>
@@ -4943,12 +5180,131 @@ const removeAttachment = async (name: string) => {
                 </li>
               </ul>
               <div class="flex items-center gap-2">
-                <input id="detail-site-url" v-model="newSitePage" class="modal-input min-w-0 flex-1"
+                <input id="detail-site-url" ref="sitePageInput" v-model="newSitePage" class="modal-input min-w-0 flex-1"
                   type="url" placeholder="https://…" @keydown.enter.prevent="addSitePage"
-                  :aria-invalid="invalidAttr('links')" />
+                  :aria-invalid="invalidAttr('links') || !!siteLinkClientError" />
                 <button type="button" class="modal-btn" :disabled="!newSitePage.trim()" @click="addSitePage">Add link</button>
               </div>
-              <FieldSaveFeedback v-if="hasError('links')" v-bind="feedbackOf('links')" class="mt-2" data-testid="site-link-error" />
+              <div
+                v-if="pendingBookmarkCandidate"
+                class="mt-2 rounded-lg p-3 space-y-2"
+                style="background: var(--bg-raised); border: 1px solid var(--border)"
+                role="region"
+                aria-label="Confirm personal bookmark"
+                data-testid="detail-bookmark-confirm"
+              >
+                <p class="text-xs" style="color: var(--text-secondary)">
+                  wLib does not know this site. Save <span class="font-mono" style="color: var(--text-primary)">{{ pendingBookmarkCandidate.url }}</span> as a personal bookmark?
+                </p>
+                <p class="text-xs" style="color: var(--text-muted)">
+                  Bookmarks are personal references only and travel with your library, including query strings.
+                </p>
+                <div>
+                  <label for="detail-bookmark-confirm-label" class="modal-label">Label (optional)</label>
+                  <input
+                    id="detail-bookmark-confirm-label"
+                    ref="detailBookmarkConfirmLabel"
+                    v-model="pendingBookmarkLabel"
+                    type="text"
+                    placeholder="Creator page, devlog…"
+                    class="modal-input w-full"
+                    @keydown.enter.prevent="confirmPendingBookmark"
+                    @keydown.esc.stop.prevent="cancelPendingBookmark"
+                  />
+                  <p v-if="pendingBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert">{{ pendingBookmarkError }}</p>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button type="button" class="modal-btn" data-testid="detail-bookmark-confirm-save" @click="confirmPendingBookmark">Save as bookmark</button>
+                  <button type="button" class="modal-btn" data-testid="detail-bookmark-confirm-cancel" @click="cancelPendingBookmark">Cancel</button>
+                </div>
+              </div>
+              <p v-else-if="siteLinkClientError" class="text-xs mt-2" style="color: var(--danger-text)" role="alert" data-testid="site-link-error">{{ siteLinkClientError }}</p>
+              <FieldSaveFeedback v-else-if="hasError('links')" v-bind="feedbackOf('links')" class="mt-2" data-testid="site-link-error" />
+            </div>
+
+            <div data-testid="detail-personal-bookmarks">
+              <div class="field-label-row">
+                <label for="detail-bookmark-url" class="modal-label !mb-0">Personal bookmarks</label>
+                <FieldSaveFeedback v-bind="statusOf('personal_bookmarks')" />
+              </div>
+              <p class="text-xs mb-2" style="color: var(--text-muted)">
+                Personal web references. Bookmarks never match games, check for updates or load pages automatically. Saved URLs travel with your library, including query strings — avoid signed download links.
+              </p>
+              <ul v-if="personalBookmarks.length" class="space-y-2 mb-2">
+                <li
+                  v-for="(bm, index) in personalBookmarks"
+                  :key="bm.url"
+                  class="rounded-lg p-2"
+                  style="background: var(--bg-raised); border: 1px solid var(--border)"
+                >
+                  <template v-if="editingBookmarkIndex === index">
+                    <div class="space-y-2">
+                      <input
+                        ref="detailEditBookmarkLabel"
+                        v-model="editBookmarkLabel"
+                        type="text"
+                        placeholder="Label (optional)"
+                        aria-label="Edit bookmark label"
+                        class="modal-input w-full"
+                        @keydown.enter.prevent="saveEditBookmark"
+                        @keydown.esc.stop.prevent="cancelEditBookmark"
+                      />
+                      <input
+                        v-model="editBookmarkUrl"
+                        type="url"
+                        placeholder="https://…"
+                        aria-label="Edit bookmark URL"
+                        class="modal-input w-full font-mono"
+                        @keydown.enter.prevent="saveEditBookmark"
+                        @keydown.esc.stop.prevent="cancelEditBookmark"
+                      />
+                      <p v-if="editBookmarkError" class="text-xs" style="color: var(--danger-text)" role="alert" data-testid="bookmark-edit-error">{{ editBookmarkError }}</p>
+                      <div class="flex items-center gap-2">
+                        <button type="button" class="modal-btn !py-1 !text-xs" data-testid="bookmark-edit-save" @click="saveEditBookmark">Save</button>
+                        <button type="button" class="modal-btn !py-1 !text-xs" data-testid="bookmark-edit-cancel" @click="cancelEditBookmark">Cancel</button>
+                      </div>
+                    </div>
+                  </template>
+                  <template v-else>
+                    <div class="flex items-center gap-2 min-w-0">
+                      <button type="button" class="flex-1 min-w-0 text-left" :title="bm.url" @click="openBookmark(bm.url)">
+                        <span class="block truncate text-sm" style="color: var(--text-primary)">{{ bookmarkDisplayLabel(bm) }}</span>
+                        <span class="block truncate text-xs font-mono" style="color: var(--text-muted)">{{ bookmarkDisplayHost(bm.url) }}</span>
+                      </button>
+                      <button type="button" class="modal-btn !py-1 !text-xs" :aria-label="`Open bookmark ${bookmarkDisplayLabel(bm)}`" @click="openBookmark(bm.url)">Open</button>
+                      <button type="button" class="modal-btn !py-1 !text-xs" :data-bookmark-edit="index" :aria-label="`Edit bookmark ${bookmarkDisplayLabel(bm)}`" @click="startEditBookmark(index)">Edit</button>
+                      <button type="button" class="modal-btn !py-1 !text-xs" :aria-label="`Remove bookmark ${bookmarkDisplayLabel(bm)}`" @click="removePersonalBookmarkEntry(index)">Remove</button>
+                    </div>
+                  </template>
+                </li>
+              </ul>
+              <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  id="detail-bookmark-url"
+                  ref="detailNewBookmarkUrlInput"
+                  v-model="newBookmarkUrl"
+                  type="url"
+                  placeholder="https://example.com/page"
+                  aria-label="Personal bookmark URL"
+                  class="modal-input w-full font-mono"
+                  :aria-invalid="!!newBookmarkError || invalidAttr('personal_bookmarks')"
+                  @keydown.enter.prevent="addPersonalBookmarkEntry"
+                />
+                <div class="flex items-center gap-2">
+                  <input
+                    id="detail-bookmark-label"
+                    v-model="newBookmarkLabel"
+                    type="text"
+                    placeholder="Label (optional)"
+                    aria-label="Personal bookmark label"
+                    class="modal-input min-w-0 flex-1"
+                    @keydown.enter.prevent="addPersonalBookmarkEntry"
+                  />
+                  <button type="button" class="modal-btn" :disabled="!newBookmarkUrl.trim()" @click="addPersonalBookmarkEntry">Add bookmark</button>
+                </div>
+              </div>
+              <p v-if="newBookmarkError" class="text-xs mt-1" style="color: var(--danger-text)" role="alert" data-testid="bookmark-add-error">{{ newBookmarkError }}</p>
+              <FieldSaveFeedback v-else-if="hasError('personal_bookmarks')" v-bind="feedbackOf('personal_bookmarks')" class="mt-2" />
             </div>
 
             <div>
