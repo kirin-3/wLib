@@ -205,6 +205,65 @@ def test_extension_check_reports_wishlisted_for_empty_executable():
     }
 
 
+def test_extension_check_reports_ownership_separately_from_executable():
+    url = "https://f95zone.to/threads/demo.123/"
+    # Owned without a local path: in library, not wishlisted.
+    owned_handler = _make_extension_handler(
+        f"/api/check?url={url}",
+        matching_game={
+            "id": 5,
+            "f95_url": url,
+            "exe_path": "",
+            "ownership": "owned",
+            "play_status": "Completed",
+        },
+    )
+    owned_handler.do_GET()
+    assert json.loads(owned_handler.wfile.getvalue()) == {
+        "exists": True,
+        "playStatus": "Completed",
+        "wishlisted": False,
+        "gameId": 5,
+        "app_version": server_module.APP_VERSION,
+    }
+
+    # Installed game explicitly marked Wishlist: reported as wishlisted.
+    wish_handler = _make_extension_handler(
+        f"/api/check?url={url}",
+        matching_game={
+            "id": 6,
+            "f95_url": url,
+            "exe_path": "/games/demo/game.exe",
+            "ownership": "wishlist",
+        },
+    )
+    wish_handler.do_GET()
+    assert json.loads(wish_handler.wfile.getvalue()) == {
+        "exists": True,
+        "wishlisted": True,
+        "gameId": 6,
+        "app_version": server_module.APP_VERSION,
+    }
+
+    # Configured missing file on an Owned game: still not wishlisted.
+    missing_handler = _make_extension_handler(
+        f"/api/check?url={url}",
+        matching_game={
+            "id": 7,
+            "f95_url": url,
+            "exe_path": "/disconnected-drive/missing.exe",
+            "ownership": "owned",
+        },
+    )
+    missing_handler.do_GET()
+    assert json.loads(missing_handler.wfile.getvalue()) == {
+        "exists": True,
+        "wishlisted": False,
+        "gameId": 7,
+        "app_version": server_module.APP_VERSION,
+    }
+
+
 def test_extension_check_payload_omits_play_status_for_missing_matches():
     handler = _make_extension_handler(
         "/api/check?url=https://f95zone.to/threads/demo.123/",

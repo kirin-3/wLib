@@ -281,9 +281,14 @@ def test_preview_groups_and_matching(tmp_path, monkeypatch) -> None:
     _ = (twin_a, twin_b)
 
 
-def test_import_adds_wishlisted_games_and_links(tmp_path, monkeypatch) -> None:
+def test_import_adds_owned_games_and_preserves_matched_ownership(
+    tmp_path, monkeypatch
+) -> None:
+    from core.library_backup import build_library_backup
+
     _catalog(tmp_path, monkeypatch)
     group_game = _add_game("Group game", links=["https://vndb.org/v77"])
+    database.update_game(group_game, {"ownership": "unknown", "play_status": "Playing"})
     purchases = {
         "RJ01234567": dlsite_purchases.purchase_row(
             _work("RJ01234567", en="Linked"), "t"
@@ -295,6 +300,7 @@ def test_import_adds_wishlisted_games_and_links(tmp_path, monkeypatch) -> None:
             _work("RJ00000040", ja="日本だけ"), "t"
         ),
     }
+    database.replace_dlsite_purchases(list(purchases.values()))
     result = dlsite_import.import_purchases(
         purchases, ["RJ01234567", "RJ00000030", "RJ00000040"]
     )
@@ -303,7 +309,15 @@ def test_import_adds_wishlisted_games_and_links(tmp_path, monkeypatch) -> None:
     games = {game["title"]: game for game in database.get_all_games()}
     assert set(games) == {"Group game", "New game", "日本だけ"}
     new_game = games["New game"]
+    ja_game = games["日本だけ"]
+    linked_game = games["Group game"]
     assert new_game["exe_path"] == ""
+    assert new_game["ownership"] == "owned"
+    assert ja_game["exe_path"] == ""
+    assert ja_game["ownership"] == "owned"
+    # Linked existing game keeps its explicit ownership and play status.
+    assert linked_game["ownership"] == "unknown"
+    assert linked_game["play_status"] == "Playing"
     with closing(database.get_connection()) as conn:
         rows = conn.execute(
             "SELECT game_id, source, external_id, origin FROM game_links WHERE source = 'dlsite' ORDER BY game_id"
@@ -313,6 +327,13 @@ def test_import_adds_wishlisted_games_and_links(tmp_path, monkeypatch) -> None:
         ("RJ00000030", "user"),
         ("RJ00000040", "user"),
     }
+    # Export carries ownership and links without exporting DLsite purchase entitlements.
+    backup = build_library_backup()
+    assert "dlsite_purchases" not in backup
+    exported = {g["metadata"]["title"]: g for g in backup["games"]}
+    assert exported["New game"]["user_state"]["ownership"] == "owned"
+    assert "dlsite_owned" not in exported["New game"]["user_state"]
+    assert "dlsite_owned" not in exported["New game"]["metadata"]
     # Importing again adds nothing: the games now have their own links.
     again = dlsite_import.import_purchases(purchases, list(purchases))
     assert again["added"] == 0 and again["linked"] == 0

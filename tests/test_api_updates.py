@@ -1277,6 +1277,54 @@ def test_check_for_updates_reports_newly_finished_for_wishlist_only(monkeypatch)
     assert get_all_games()[0]["thread_completed"] == 1
 
 
+def test_check_for_updates_separates_ownership_and_installation(monkeypatch):
+    from core.database import get_game
+
+    api = Api()
+    owned_pathless_url = "https://f95zone.to/threads/owned-pathless.126/"
+    wish_missing_url = "https://f95zone.to/threads/wish-missing.127/"
+    owned_id = add_game(
+        "Owned Pathless",
+        "",
+        f95_url=owned_pathless_url,
+        version="1.0",
+        ownership="owned",
+    )
+    wish_id = add_game(
+        "Installed Wish",
+        "/nonexistent-drive/missing-game.exe",
+        f95_url=wish_missing_url,
+        version="1.0",
+        ownership="wishlist",
+    )
+    assert owned_id is not None and wish_id is not None
+    monkeypatch.setattr(
+        api.scraper,
+        "get_thread_version",
+        lambda *_args, **_kwargs: {
+            "success": True,
+            "version": "1.1",
+            "thread_completed": True,
+        },
+    )
+
+    owned_result = _check_saved_thread(api, owned_pathless_url)
+    assert owned_result["has_update"] is False
+    assert owned_result["newly_finished"] is False
+
+    wish_result = _check_saved_thread(api, wish_missing_url)
+    assert wish_result["has_update"] is True
+    assert wish_result["newly_finished"] is True
+
+    # Launching a configured missing file reports an error without changing ownership.
+    launch_result = api.launch_game(wish_id, "/nonexistent-drive/missing-game.exe")
+    assert launch_result["success"] is False
+    stored = get_game(wish_id)
+    assert stored is not None
+    assert stored["ownership"] == "wishlist"
+    assert stored["exe_path"] == "/nonexistent-drive/missing-game.exe"
+
+
 @pytest.mark.parametrize(
     "local_version, has_update", [("b12", True), ("Final", False), ("", True)]
 )
@@ -3904,7 +3952,8 @@ def test_inspect_archive_checks_library_folder_for_tool(monkeypatch, tmp_path):
     assert checked_folders == [library]
 
 
-def test_api_install_archive_new_game(tmp_path):
+@pytest.mark.parametrize("choice", [None, "unknown", "wishlist"])
+def test_api_install_archive_new_game(tmp_path, choice):
     api = Api()
     library = tmp_path / "lib"
     library.mkdir()
@@ -3925,12 +3974,14 @@ def test_api_install_archive_new_game(tmp_path):
             "pattern": "{title}/{version}",
             "title": "Eternum",
             "version": "0.8",
+            **({"ownership": choice} if choice else {}),
         }
     )
     assert result["success"] is True
     assert os.path.isfile(str(result["exe_path"]))
     games = get_all_games()
     assert len(games) == 1 and games[0]["version"] == "0.8"
+    assert games[0]["ownership"] == (choice or "owned")
     assert api.get_archive_install_status()["running"] is False
 
 

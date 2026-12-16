@@ -70,17 +70,27 @@ test("an LC Plus thread without LC Plus shows a disabled Download that explains 
   assert.equal(discoverActions({ library: null, download: { available: false, reason: "Other" } }).download.reason, "Other");
 });
 
-test("a library game uses the Library's words: Wishlist or Installed", () => {
+test("a library game uses Wishlisted for wishlist and In library otherwise", () => {
   const wishlisted = discoverActions({ library: { game_id: 4, state: "wishlisted" }, download: { available: true, reason: "" } });
   assert.equal(wishlisted.wishlist, false);
   assert.equal(wishlisted.openInLibrary, true);
-  assert.equal(wishlisted.libraryLabel, "Wishlist");
+  assert.equal(wishlisted.libraryLabel, "Wishlisted");
   assert.equal(wishlisted.download.label, "Download game");
   assert.equal(wishlisted.download.kind, "first");
   assert.equal(wishlisted.download.note, "");
   assert.equal(wishlisted.update, null);
+  const ownedPathless = discoverActions(
+    { library: { game_id: 5, state: "in_library" }, download: { available: true, reason: "" } },
+    { exe_path: "", version: "0.4", latest_version: "0.5", skipped_version: "", play_status: "Completed" },
+  );
+  assert.equal(ownedPathless.libraryLabel, "In library");
+  assert.equal(ownedPathless.openInLibrary, true);
+  assert.equal(ownedPathless.wishlist, false);
+  assert.equal(ownedPathless.download.label, "Download game");
+  assert.equal(ownedPathless.download.kind, "first");
+  assert.equal(ownedPathless.update, null);
   const installed = discoverActions({ library: { game_id: 4, state: "installed" }, download: { available: true, reason: "" } });
-  assert.equal(installed.libraryLabel, "Installed");
+  assert.equal(installed.libraryLabel, "In library");
   assert.equal(installed.download.note, "");
 });
 

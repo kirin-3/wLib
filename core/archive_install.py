@@ -3889,6 +3889,7 @@ def install_archive(
     rating: str = "",
     lc_url: str = "",
     lc_dismissed: str = "",
+    ownership: str = "",
     screenshots: Sequence[str] = (),
     game_id: int | None = None,
     target_id: int | None = None,
@@ -4619,7 +4620,7 @@ def install_archive(
             exe_path = _pick_exe(destination, old_exe, old_root, title)
         # A new game is still added with the details the user entered; the
         # dialog then asks for the executable inside the extracted folder.
-        # The same goes for a wishlisted game, which has no executable to keep.
+        # The same goes for any game without a configured executable.
         # An update keeps raising: its row must keep pointing at a working exe.
         needs_executable = not exe_path and (
             game_id is None or (not default_exe and target_id is None)
@@ -4655,6 +4656,7 @@ def install_archive(
                 rating=rating,
                 lc_url=lc_url,
                 lc_dismissed=lc_dismissed,
+                ownership=ownership,
                 screenshots=screenshots,
                 last_installed_at=last_installed_at,
             )
@@ -5081,9 +5083,11 @@ def match_download_offers(
     pending: list[dict[str, object]] = []
     try:
         for game in get_all_games():
-            # A game without an executable is wishlisted: it has no installed
-            # version to update, and the library treats it as having no update.
-            if not str(game.get("exe_path") or "").strip():
+            # An uninstalled game has no installed version to update,
+            # and the library treats it as having no update.
+            from core.ownership import is_game_installed
+
+            if not is_game_installed(game):
                 continue
             installed = str(game.get("version") or "")
             latest = str(game.get("latest_version") or "")

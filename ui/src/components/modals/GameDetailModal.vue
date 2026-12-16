@@ -92,7 +92,7 @@ const updateDownloads = useUpdateDownloads();
 import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, screenshotUrls, type ScreenshotUrls } from "../../utils/screenshots";
-import { defaultTargetLabel, gameFolder, hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion, weightedRating } from "../../utils/libraryGames";
+import { defaultTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, weightedRating, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
 import type {
@@ -326,6 +326,7 @@ const onCoverError = (event: Event) => {
   coverImageFailed.value = !gameCoverError(event, coverGame.value);
 };
 const playStatus = ref<PlayStatus>(DEFAULT_PLAY_STATUS);
+const ownership = ref<GameOwnership>("owned");
 const isFavorite = ref(false);
 const tags = ref<string[]>([]);
 const engine = ref<EngineOption>("Others");
@@ -345,7 +346,7 @@ const toolEngine = ref<GameToolEngine>("");
 // Mods are only for installed games (core/api_mixins/mods.py).
 const detailTabs = computed<DetailTab[]>(() => {
   if (typeof props.game?.id !== "number") return [...baseTabs];
-  return isWishlisted(props.game) ? [...baseTabs, "Tools"] : [...baseTabs, "Tools", "Mods"];
+  return isInstalled(props.game) ? [...baseTabs, "Tools", "Mods"] : [...baseTabs, "Tools"];
 });
 const modsCount = ref(0);
 const modsBadge = ref(false);
@@ -814,7 +815,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   otherPages: otherThreadPages.value,
   canCheckUpdates: canCheckUpdates.value,
   checkingUpdates: props.updateCheckState.running,
-  hasFiles: !!props.game && !isWishlisted(props.game),
+  hasFiles: !!props.game && isInstalled(props.game),
   folder: props.game ? gameFolder(props.game.exe_path || "") : "",
   deleting: deleting.value,
   moving: !!props.moving,
@@ -986,7 +987,7 @@ const launchModeUnavailableOnPlatform = computed(
 
 
 // The footer Play launches the primary executable, so it needs a path to launch.
-const isCurrentlyWishlisted = computed(() => !exePath.value.trim());
+const needsSetup = computed(() => !exePath.value.trim());
 
 const hasUpdate = computed(() => hasAvailableUpdate({
   exe_path: exePath.value.trim(),
@@ -1271,6 +1272,7 @@ const sameValue = (a: unknown, b: unknown): boolean => JSON.stringify(a ?? null)
 let savedFields: Partial<Record<PendingField, unknown>> = {};
 const quickFields = (): Record<string, unknown> => ({
   play_status: playStatus.value,
+  ownership: ownership.value,
   is_favorite: isFavorite.value ? 1 : 0,
   tags: tags.value.join(", "),
   rating_graphics: ratingGraphics.value,
@@ -1418,6 +1420,7 @@ const formSetters: Record<PendingField, (value: unknown) => void> = {
 
 const gameQuickValues = (g: GameRecord): Record<string, unknown> => ({
   play_status: normalizePlayStatus(g.play_status, g.status),
+  ownership: gameOwnership(g),
   is_favorite: g.is_favorite ? 1 : 0,
   tags: parseGameTags(g.tags).join(", "),
   rating_graphics: g.rating_graphics || 0,
@@ -1428,6 +1431,7 @@ const gameQuickValues = (g: GameRecord): Record<string, unknown> => ({
 
 const quickSetters: Record<string, (value: unknown) => void> = {
   play_status: (v) => { playStatus.value = v as PlayStatus; },
+  ownership: (v) => { ownership.value = (v as GameOwnership) || "owned"; },
   is_favorite: (v) => { isFavorite.value = !!v; },
   tags: (v) => { tags.value = parseGameTags(String(v)); },
   rating_graphics: (v) => { ratingGraphics.value = Number(v) || 0; },
@@ -1448,8 +1452,20 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
     : key === "aliases" ? { aliases: parseAliasLines(String(value), props.game?.aliases) }
     : key === "external_links" ? { external_links: parseLinkLines(String(value)) }
     : { [key]: value };
+  const autoOwnFromWish =
+    key === "exe_path" &&
+    !String(savedFields.exe_path ?? "").trim() &&
+    String(value ?? "").trim() !== "" &&
+    ownership.value === "wishlist";
+  if (autoOwnFromWish) {
+    fields.ownership = "owned";
+  }
   const result = await api.updateGame(gameId, fields);
   if (!result || result.success === false) throw new FieldSaveError(result?.error || "Could not save");
+  if (autoOwnFromWish && isCurrentGame(gameId)) {
+    ownership.value = "owned";
+    savedQuickFields.value.ownership = "owned";
+  }
   return result;
 };
 
@@ -1463,8 +1479,8 @@ type TextRule = {
 const trimmed = (value: string) => value.trim();
 const TEXT_RULES: Record<TextField, TextRule> = {
   title: { value: title, normalize: trimmed, validate: (v) => (v.trim() ? "" : "Enter a title.") },
-  // An installed game keeps a path: removing its files is Uninstall.
-  exe_path: { value: exePath, normalize: trimmed, validate: (v) => (!v.trim() && savedFields.exe_path ? "Enter the executable path." : "") },
+  // Clearing the executable marks the game as Not installed while keeping its ownership.
+  exe_path: { value: exePath, normalize: trimmed },
   command_line_args: { value: commandLineArgs },
   custom_prefix: { value: effectivePrefix },
   gamescope_resolution: {
@@ -1616,6 +1632,7 @@ watch(
         commandLineArgs.value = g.command_line_args || "";
         coverImage.value = g.cover_image_path || g.cover_image || "";
         playStatus.value = normalizePlayStatus(g.play_status, g.status);
+        ownership.value = gameOwnership(g);
         isFavorite.value = !!g.is_favorite;
         engine.value = normalizeEngine(g.engine);
         runJapaneseLocale.value = g.run_japanese_locale ? true : false;
@@ -2255,6 +2272,20 @@ const saveQuickWithStatus = async (status: ReturnType<typeof useSaveStatus>, fie
     if (sameValue(current[key], value)) quickSetters[key]?.(savedQuickFields.value[key]);
   }
 };
+
+const setOwnership = (value: string) => {
+  const next = value as GameOwnership;
+  if (ownership.value === next) return;
+  ownership.value = next;
+  void saveQuickFields({ ownership: next });
+};
+const ownershipMenuItems = computed<MenuButtonItem[]>(() =>
+  OWNERSHIP_VALUES.map((value) => ({
+    id: value,
+    label: OWNERSHIP_LABELS[value],
+    checked: ownership.value === value,
+  })),
+);
 
 const setPlayStatus = (value: PlayStatus) => {
   if (playStatus.value === value) return;
@@ -3272,7 +3303,18 @@ const removeAttachment = async (name: string) => {
                 <span>{{ currentStatusOption.label }}</span>
               </MenuButton>
               <MenuButton
-                v-if="isCurrentlyWishlisted && canDownloadUpdate"
+                radio
+                class="ownership-menu"
+                :items="ownershipMenuItems"
+                menu-label="Ownership"
+                :button-label="`Ownership: ${OWNERSHIP_LABELS[ownership]}`"
+                button-title="Ownership"
+                @select="setOwnership"
+              >
+                <span>{{ OWNERSHIP_LABELS[ownership] }}</span>
+              </MenuButton>
+              <MenuButton
+                v-if="needsSetup && canDownloadUpdate"
                 split
                 class="update-menu"
                 :items="setupMenuItems"
@@ -3324,11 +3366,11 @@ const removeAttachment = async (name: string) => {
                 {{ downloadStatusText }}
               </button>
               <button
-                v-if="isCurrentlyWishlisted && props.game && !canDownloadUpdate"
+                v-if="needsSetup && props.game && !canDownloadUpdate"
                 @click="openInstallArchive({ gameId: props.game.id })"
                 class="modal-toolbar-action ui-action-btn"
                 style="color: var(--text-primary)"
-                title="Install this wishlisted game from a downloaded archive"
+                title="Install this game from a downloaded archive"
               >
                 <IconDownload class="ui-action-icon" />
                 Install from archive
@@ -4385,7 +4427,7 @@ const removeAttachment = async (name: string) => {
                 Each time you play this game from wLib, the journal records when you started, how long you played and which version it was. Sessions are grouped by version.
               </p>
               <button
-                v-if="!isRunning && !isCurrentlyWishlisted"
+                v-if="!isRunning && !needsSetup"
                 type="button"
                 class="modal-btn ui-action-btn mt-1"
                 @click="launchGame"
@@ -4951,15 +4993,15 @@ const removeAttachment = async (name: string) => {
               </MenuButton>
             </div>
             <button
-              @click="game && isCurrentlyWishlisted ? selectTab('Launch') : isRunning && game ? emit('stop', game.id) : launchGame()"
-              :title="game && isCurrentlyWishlisted ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
+              @click="game && needsSetup ? selectTab('Launch') : isRunning && game ? emit('stop', game.id) : launchGame()"
+              :title="game && needsSetup ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
               class="launch-btn footer-launch-btn ui-action-btn"
-              :class="isCurrentlyWishlisted ? 'ui-setup-btn' : isRunning ? 'ui-stop-btn' : 'ui-play-btn'"
+              :class="needsSetup ? 'ui-setup-btn' : isRunning ? 'ui-stop-btn' : 'ui-play-btn'"
             >
-              <IconDownload v-if="isCurrentlyWishlisted" class="ui-action-icon" aria-hidden="true" />
+              <IconDownload v-if="needsSetup" class="ui-action-icon" aria-hidden="true" />
               <IconPlayerStopFilled v-else-if="isRunning" class="ui-action-icon" />
               <IconPlayerPlayFilled v-else class="ui-action-icon" />
-              {{ game && isCurrentlyWishlisted ? 'Set up' : isRunning ? 'Stop' : 'Play' }}
+              {{ game && needsSetup ? 'Set up' : isRunning ? 'Stop' : 'Play' }}
             </button>
           </div>
         </div>

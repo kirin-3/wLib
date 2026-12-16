@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord } from "../api";
+import { resolveOwnership } from "../../utils/ownership";
 
 export const RECENT_ACTIVITY_MOCK_GAMES: GameRecord[] = [
   {
@@ -63,7 +64,11 @@ export const isRecord = (value: unknown): value is Record<string, unknown> => {
 export const readMockGames = (): GameRecord[] => {
   try {
     const games: unknown = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
-    return Array.isArray(games) ? games.filter((game): game is GameRecord => isRecord(game) && typeof game.id === "number" && typeof game.title === "string" && typeof game.exe_path === "string") : [];
+    return Array.isArray(games)
+      ? games
+          .filter((game): game is GameRecord => isRecord(game) && typeof game.id === "number" && typeof game.title === "string" && typeof game.exe_path === "string")
+          .map((game) => ({ ...game, ownership: resolveOwnership(game.ownership, game.exe_path) }))
+      : [];
   } catch {
     return [];
   }

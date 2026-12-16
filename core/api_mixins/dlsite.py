@@ -28,7 +28,7 @@ class DlsiteMixin(ApiBase):
     def import_dlsite_purchases(
         self, read_id: object = "", worknos: object = None
     ) -> dict[str, object]:
-        """Add the selected new purchases as wishlisted games and link matched games."""
+        """Add the selected new purchases as owned games and link matched games."""
         if not isinstance(read_id, str) or not isinstance(worknos, list):
             return {"success": False, "error": "Choose the purchases to import"}
         chosen = [

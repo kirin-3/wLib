@@ -1008,6 +1008,11 @@ def test_install_into_wishlisted_game_without_launcher_keeps_folder(
     assert (lib / "Game" / "a" / "readme.txt").exists()
     assert not archive.exists()
     assert len(db.get_all_games()) == 1
+    assert db.get_game_ownership(game_id) == "wishlist"
+    launcher = lib / "Game" / "Game.exe"
+    launcher.write_bytes(b"")
+    db.update_game(game_id, {"exe_path": str(launcher)})
+    assert db.get_game_ownership(game_id) == "owned"
 
 
 def test_install_same_folder_no_launcher_restores_previous_install(
@@ -4262,3 +4267,69 @@ def test_find_download_offers_includes_tarballs(tmp_path, monkeypatch):
         offers[0]["archive_version"]
     )
     assert offers[0]["guessed_title"] == "Eternum"
+
+
+def test_archive_install_ownership_transitions_and_cancellation(tmp_path, monkeypatch):
+    import threading
+    import zipfile
+    from core.archive_install import InstallCancelled, install_archive
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    library = tmp_path / "lib"
+    library.mkdir()
+    db.update_setting("library_folder", str(library))
+
+    archive = tmp_path / "Demo-1.0.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("Demo/game.exe", b"MZ")
+
+    wish_id = db.add_game("Wish Demo", "", ownership="wishlist")
+    unknown_id = db.add_game("Unknown Demo", "", ownership="unknown")
+    assert wish_id is not None and unknown_id is not None
+
+    # Cancelled setup leaves both wishlist and unknown unchanged.
+    cancelled = threading.Event()
+    cancelled.set()
+    for gid, expected in ((wish_id, "wishlist"), (unknown_id, "unknown")):
+        with pytest.raises(InstallCancelled):
+            install_archive(
+                str(archive),
+                library_folder=str(library),
+                pattern="{title}/{version}",
+                title="Demo",
+                version="1.0",
+                game_id=gid,
+                cancel=cancelled,
+            )
+        row = db.get_game(gid)
+        assert row is not None
+        assert row["ownership"] == expected
+        assert row["exe_path"] == ""
+
+    # Successful setup of a wish defaults to Owned.
+    install_archive(
+        str(archive),
+        library_folder=str(library),
+        pattern="{title}/{version}",
+        title="Wish Demo",
+        version="1.0",
+        game_id=wish_id,
+    )
+    wish_row = db.get_game(wish_id)
+    assert wish_row is not None
+    assert wish_row["ownership"] == "owned"
+    assert str(wish_row["exe_path"]).strip() != ""
+
+    # Successful setup of an explicit Unknown game preserves Unknown.
+    install_archive(
+        str(archive),
+        library_folder=str(library),
+        pattern="{title}/{version}",
+        title="Unknown Demo",
+        version="1.0",
+        game_id=unknown_id,
+    )
+    unknown_row = db.get_game(unknown_id)
+    assert unknown_row is not None
+    assert unknown_row["ownership"] == "unknown"
+    assert str(unknown_row["exe_path"]).strip() != ""

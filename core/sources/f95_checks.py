@@ -319,7 +319,7 @@ def version_check_fields(game: Mapping[str, object], version: str) -> dict[str, 
         "latest_site": str(game.get("latest_site") or ""),
         # An Archived game never has an available update, like a skipped one.
         "has_update": not archived
-        and bool(str(game.get("exe_path") or "").strip())
+        and database.is_game_installed(game)
         and has_update(game.get("version"), version, game.get("skipped_version")),
         "skipped": bool(skipped) and skipped == normalize_version(version),
         "archived": archived,

@@ -6,6 +6,7 @@ import { engineFilterKey, tagFilterKey } from "./libraryGames.ts";
 import {
   installPillDisplay,
   isQuickFilterLocked,
+  ownershipPillDisplay,
   pinnedTagKeysWithLocked,
   ratingPillDisplay,
   statusPillDisplay,
@@ -22,6 +23,7 @@ test("locked smart collection rules override pill display and cannot be cleared 
   const rules = withRules({
     filterCollection: "Favorites",
     filterStatuses: ["Playing"],
+    filterOwnership: "owned",
     filterInstallState: "installed",
     filterMinRating: "4.0",
     filterThreadStates: ["finished"],
@@ -42,8 +44,11 @@ test("locked smart collection rules override pill display and cannot be cleared 
   assert.deepEqual(statusPillDisplay(rules, ["Completed"], "Completed"), { state: "include", locked: false });
   assert.deepEqual(statusPillDisplay(rules, [], "Completed"), { state: "neutral", locked: false });
 
+  assert.deepEqual(ownershipPillDisplay(rules, "", "owned"), { state: "include", locked: true });
+  assert.deepEqual(ownershipPillDisplay(rules, "wishlist", "wishlist"), { state: "include", locked: false });
+
   assert.deepEqual(installPillDisplay(rules, "", "installed"), { state: "include", locked: true });
-  assert.deepEqual(installPillDisplay(rules, "wishlist", "wishlist"), { state: "include", locked: false });
+  assert.deepEqual(installPillDisplay(rules, "not_installed", "not_installed"), { state: "include", locked: false });
 
   assert.deepEqual(ratingPillDisplay(rules, "", "4.0"), { state: "include", locked: true });
   assert.deepEqual(ratingPillDisplay(rules, "4.5", "4.5"), { state: "include", locked: false });

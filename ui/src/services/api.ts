@@ -13,6 +13,8 @@ import { trackUiWork } from "../utils/uiBusy";
 import type { LibraryFilterPreset } from "../utils/libraryViewState";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import type { MockBackend } from "./mock/backend";
+import type { GameOwnership } from "../utils/ownership";
+export type { GameOwnership } from "../utils/ownership";
 export type { LaunchMode } from "../utils/launchMode";
 export { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../utils/platformPolicy";
 
@@ -1051,6 +1053,7 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
 }
 
 export interface ArchiveInstallOptions {
+  ownership?: GameOwnership | undefined;
   target_id?: number | null | undefined;
   links?: (StoreLink | string)[] | undefined;
   archive_path: string;
@@ -1652,6 +1655,8 @@ export interface GameRecord {
   id: number;
   title: string;
   exe_path: string;
+  /** Independent ownership classification ("owned", "wishlist", "unknown"). */
+  ownership?: GameOwnership | "" | undefined;
   f95_url?: string;
   lc_url?: string;
   lc_catalog_tier?: string;
@@ -2463,7 +2468,28 @@ export type DiscoverStatus = "ongoing" | "completed" | "onhold" | "abandoned";
 
 export interface DiscoverLibraryMark {
   game_id: number;
-  state: "installed" | "wishlisted";
+  state: "installed" | "in_library" | "wishlisted";
+}
+
+export interface OwnershipReviewCandidate {
+  id: number;
+  title: string;
+  developer: string;
+  play_status: string;
+  version: string;
+  playtime_seconds: number;
+  session_count: number;
+  last_installed_at: string;
+}
+
+export interface OwnershipReviewResponse extends ApiBasicResponse {
+  dismissed: boolean;
+  candidates: OwnershipReviewCandidate[];
+}
+
+export interface ApplyOwnershipReviewResponse extends ApiBasicResponse {
+  updated?: number;
+  changed_game_ids?: number[];
 }
 
 /** One Discover card: a catalog game group from the device-local index. */
@@ -2976,6 +3002,7 @@ class ApiService {
     thread_abandoned?: boolean,
     thread_states_seen_at = "",
     original_title = "",
+    ownership: GameOwnership | "" = "",
   ): Promise<AddGameResponse> {
     return this.invokeLibraryChange(
       "add_game",
@@ -3005,6 +3032,7 @@ class ApiService {
       thread_abandoned ?? null,
       thread_states_seen_at,
       original_title,
+      ownership,
     );
   }
 
@@ -3012,7 +3040,10 @@ class ApiService {
     return this.invokeLibraryChange("delete_game", id);
   }
 
-  async updateGame(id: number, fields: Record<string, unknown>): Promise<UpdateGameResponse> {
+  async updateGame(
+    id: number,
+    fields: Partial<Pick<GameRecord, "ownership">> & Record<string, unknown>,
+  ): Promise<UpdateGameResponse> {
     const previous = this.gameSaves.get(id) ?? Promise.resolve();
     const snapshot = { ...fields };
     const request = previous.then(() => this.invokeLibraryChange("update_game", id, snapshot));
@@ -4325,6 +4356,18 @@ class ApiService {
 
   async resetGameFields(gameId: number, fields: string[]): Promise<SourceActionResponse> {
     return this.invokeLibraryChange<SourceActionResponse>("reset_game_fields", gameId, fields);
+  }
+
+  async getOwnershipReview(): Promise<OwnershipReviewResponse> {
+    return this.invoke<OwnershipReviewResponse>("get_ownership_review");
+  }
+
+  async applyOwnershipReview(gameIds: number[]): Promise<ApplyOwnershipReviewResponse> {
+    return this.invokeLibraryChange<ApplyOwnershipReviewResponse>("apply_ownership_review", gameIds);
+  }
+
+  async dismissOwnershipReview(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("dismiss_ownership_review");
   }
 }
 

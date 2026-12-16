@@ -16,7 +16,7 @@ export interface MoreMenuInput {
   otherPages: readonly DetailPage[];
   canCheckUpdates: boolean;
   checkingUpdates: boolean;
-  /** A wishlisted game has no folder: no Open folder, Move or Uninstall. */
+  /** An uninstalled game has no folder: no Open folder, Move or Uninstall. */
   hasFiles: boolean;
   /** The folder of the default executable; empty when the game has none. */
   folder: string;

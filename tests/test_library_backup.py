@@ -541,6 +541,7 @@ def test_library_filter_presets_round_trip_through_backup(tmp_path):
             "name": "Ren'Py now",
             "filterCollection": "Favorites",
             "filterStatuses": ["Playing"],
+            "filterOwnership": "",
             "filterInstallState": "installed",
             "filterMinRating": "",
             "filterThreadStates": [],
@@ -651,7 +652,8 @@ def test_library_filter_presets_keep_or_groups_and_match_choices_through_backup(
     assert preset["filterTagMatch"] == "any"
     assert preset["filterSourceMatch"] == "all"
     assert len(preset["orGroups"]) == 1
-    assert preset["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert preset["orGroups"][0]["filterOwnership"] == "wishlist"
+    assert preset["orGroups"][0]["filterInstallState"] == ""
     assert preset["orGroups"][0]["filterStatuses"] == ["Not started"]
     assert preset["orGroups"][0]["filterSources"] == ["f95", "lc"]
     assert preset["orGroups"][0]["filterSourceMatch"] == "all"
@@ -2606,6 +2608,7 @@ def test_import_settings_preserves_json_types(tmp_path):
             "name": "Ren'Py now",
             "filterCollection": "Favorites",
             "filterStatuses": ["Playing"],
+            "filterOwnership": "",
             "filterInstallState": "installed",
             "filterMinRating": "",
             "filterThreadStates": [],
@@ -5116,3 +5119,177 @@ def test_external_import_never_sets_commands():
     from core.library_backup import EXTERNAL_IMPORT_SECTIONS, SECTION_LAUNCH_CONFIG
 
     assert SECTION_LAUNCH_CONFIG not in EXTERNAL_IMPORT_SECTIONS
+
+
+def test_ownership_backup_export_import_and_legacy_fallback(tmp_path):
+    from contextlib import closing
+    from core.database import get_all_games, get_connection, get_game
+    from core.library_backup import (
+        BACKUP_FORMAT,
+        SECTION_METADATA,
+        SECTION_USER_STATE,
+        apply_library_backup,
+        build_library_backup,
+    )
+
+    legacy_installed_id = add_game(
+        "Legacy Installed",
+        "/games/legacy/game.exe",
+        "https://f95zone.to/threads/legacy-inst.9001/",
+    )
+    pathless_owned_id = add_game(
+        "Pathless Owned",
+        "",
+        "https://f95zone.to/threads/pathless-owned.9002/",
+        ownership="owned",
+    )
+    unknown_id = add_game(
+        "Unknown Game",
+        "/games/unknown/game.exe",
+        "https://f95zone.to/threads/unknown-game.9003/",
+        ownership="unknown",
+    )
+    # Simulate a pre-upgrade row whose raw ownership column is unset ''.
+    with closing(get_connection()) as conn:
+        conn.execute(
+            "UPDATE games SET ownership = '' WHERE id = ?", (legacy_installed_id,)
+        )
+        conn.commit()
+
+    # Export without executable_paths must resolve legacy ownership before path omission.
+    backup = build_library_backup({"sections": [SECTION_METADATA, SECTION_USER_STATE]})
+    by_title = {g["metadata"]["title"]: g for g in backup["games"]}
+    assert by_title["Legacy Installed"]["user_state"]["ownership"] == "owned"
+    assert "executable_paths" not in by_title["Legacy Installed"]
+    assert by_title["Pathless Owned"]["user_state"]["ownership"] == "owned"
+    assert by_title["Unknown Game"]["user_state"]["ownership"] == "unknown"
+
+    # Older backup with missing or invalid ownership preserves existing choices.
+    legacy_payload = {
+        "format": BACKUP_FORMAT,
+        "format_version": 1,
+        "exported_at": "2026-01-01T00:00:00Z",
+        "selected_sections": ["user_state", "executable_paths"],
+        "games": [
+            {
+                "metadata": {
+                    "title": "Pathless Owned",
+                    "f95_url": "https://f95zone.to/threads/pathless-owned.9002/",
+                },
+                "user_state": {"play_status": "Completed"},
+                "executable_paths": {"exe_path": ""},
+            },
+            {
+                "metadata": {
+                    "title": "Unknown Game",
+                    "f95_url": "https://f95zone.to/threads/unknown-game.9003/",
+                },
+                "user_state": {"ownership": "invalid_value", "play_status": "Playing"},
+                "executable_paths": {"exe_path": ""},
+            },
+            {
+                "metadata": {
+                    "title": "New Legacy Installed",
+                    "f95_url": "https://f95zone.to/threads/new-legacy-inst.9004/",
+                },
+                "user_state": {"play_status": "Not Started"},
+                "executable_paths": {"exe_path": "/games/new/game.exe"},
+            },
+            {
+                "metadata": {
+                    "title": "New Legacy Pathless",
+                    "f95_url": "https://f95zone.to/threads/new-legacy-pathless.9005/",
+                },
+                "user_state": {"play_status": "Not Started"},
+                "executable_paths": {"exe_path": ""},
+            },
+        ],
+    }
+    apply_library_backup(legacy_payload)
+    assert get_game(pathless_owned_id)["ownership"] == "owned"
+    assert get_game(unknown_id)["ownership"] == "unknown"
+
+    all_by_title = {str(g["title"]): g for g in get_all_games()}
+    assert all_by_title["New Legacy Installed"]["ownership"] == "owned"
+    assert all_by_title["New Legacy Pathless"]["ownership"] == "wishlist"
+    # Newly imported legacy rows are materialized in SQLite too.
+    assert (
+        get_game(int(str(all_by_title["New Legacy Installed"]["id"])))["ownership"]
+        == "owned"
+    )
+    assert (
+        get_game(int(str(all_by_title["New Legacy Pathless"]["id"])))["ownership"]
+        == "wishlist"
+    )
+
+    # Fill-missing import preserves explicit Unknown and Owned.
+    overwrite_attempt = {
+        "format": BACKUP_FORMAT,
+        "format_version": 1,
+        "exported_at": "2026-01-02T00:00:00Z",
+        "selected_sections": ["user_state"],
+        "games": [
+            {
+                "metadata": {
+                    "title": "Unknown Game",
+                    "f95_url": "https://f95zone.to/threads/unknown-game.9003/",
+                },
+                "user_state": {"ownership": "wishlist"},
+            }
+        ],
+    }
+    apply_library_backup(overwrite_attempt, merge_mode="fill_missing")
+    assert get_game(unknown_id)["ownership"] == "unknown"
+
+
+def test_filter_presets_legacy_wishlist_and_ownership_survive_backup_and_sync():
+    from core.database import get_library_filter_presets, update_setting
+    from core.library_backup import (
+        BACKUP_FORMAT,
+        SECTION_SETTINGS_GENERAL,
+        apply_library_backup,
+        build_library_backup,
+    )
+
+    legacy_presets = [
+        {
+            "name": "Wanted RP",
+            "filterInstallState": "wishlist",
+            "filterStatuses": ["Not Started"],
+            "filterSources": ["f95"],
+            "sortBy": "rating",
+            "sortDir": "desc",
+            "orGroups": [
+                {
+                    "filterOwnership": "owned",
+                    "filterInstallState": "not_installed",
+                    "filterSources": ["dlsite"],
+                }
+            ],
+        }
+    ]
+    payload = {
+        "format": BACKUP_FORMAT,
+        "format_version": 1,
+        "exported_at": "2026-01-01T00:00:00Z",
+        "selected_sections": [SECTION_SETTINGS_GENERAL],
+        "games": [],
+        "settings": {"general": {"library_filter_presets": json.dumps(legacy_presets)}},
+    }
+    apply_library_backup(payload)
+    stored = get_library_filter_presets()
+    assert len(stored) == 1
+    assert stored[0]["filterOwnership"] == "wishlist"
+    assert stored[0]["filterInstallState"] == ""
+    assert stored[0]["filterStatuses"] == ["Not Started"]
+    assert stored[0]["filterSources"] == ["f95"]
+    assert stored[0]["orGroups"][0]["filterOwnership"] == "owned"
+    assert stored[0]["orGroups"][0]["filterInstallState"] == "not_installed"
+    assert stored[0]["orGroups"][0]["filterSources"] == ["dlsite"]
+
+    # Round-trip export preserves both groups and independent ownership/install state.
+    exported = build_library_backup({"sections": [SECTION_SETTINGS_GENERAL]})
+    update_setting("library_filter_presets", "[]")
+    apply_library_backup(exported)
+    reloaded = get_library_filter_presets()
+    assert reloaded == stored

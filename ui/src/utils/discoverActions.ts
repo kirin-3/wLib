@@ -2,13 +2,14 @@
 // Which actions the Discover game preview offers, and when a game that
 // Discover added only for a download is removed again.
 import type { DiscoverGameDetails, GameRecord } from "../services/api";
-import { hasAvailableUpdate, isArchived, isWishlisted } from "./libraryGames.ts";
+import { hasAvailableUpdate, isArchived, isInstalled } from "./libraryGames.ts";
 import { compareVersions, normalizeVersion, sameVersion } from "./versionOrder.ts";
 
-/** The words for a game's library state, the same as the Library's install filter. */
+/** The words for a game's library state on Discover cards and previews. */
 export const DISCOVER_LIBRARY_LABELS: Record<string, string> = {
-  installed: "Installed",
-  wishlisted: "Wishlist",
+  installed: "In library",
+  in_library: "In library",
+  wishlisted: "Wishlisted",
 };
 
 /** The backend's reason for a disabled Download, in plain words. */
@@ -43,7 +44,7 @@ export interface DiscoverUpdate {
  * newer, so a different spelling of the same version is not an update.
  */
 export const discoverUpdate = (record: DiscoverLibraryRecord | undefined, catalogVersion: string): DiscoverUpdate => {
-  if (!record || isWishlisted(record)) return { state: "unknown", installed: "", latest: "" };
+  if (!record || !isInstalled(record)) return { state: "unknown", installed: "", latest: "" };
   const installed = (record.version ?? "").trim();
   const libraryLatest = (record.latest_version ?? "").trim();
   const catalog = catalogVersion.trim();
@@ -99,7 +100,8 @@ export const discoverActions = (
   const state = game.library?.state;
   const { available } = game.download;
   const shown = available || !!game.download.reason;
-  const update = state === "installed" ? discoverUpdate(record, game.version ?? "") : null;
+  const gameInstalled = record ? isInstalled(record) : state === "installed";
+  const update = gameInstalled ? discoverUpdate(record, game.version ?? "") : null;
   // An installed game gets "Download update" only when a newer version is
   // known; else "Download again" (another build, or a fresh copy). Any other
   // game gets its first build.

@@ -138,7 +138,7 @@ const confirm = () => {
               <input v-model="removeFromLibrary" type="checkbox" />
               Also remove from library
             </label>
-            <p class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Wishlist, with its playtime, notes and status." }}</p>
+            <p class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Owned, with its playtime, notes and status." }}</p>
           </div>
         </div>
         <div class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">

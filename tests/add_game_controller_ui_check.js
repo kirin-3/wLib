@@ -32,7 +32,7 @@ async page => {
     // Down from the top: every field in form order, Title and the executable included.
     const order = [await activeName()];
     for (let i = 0; i < 6; i++) { await dispatch({ type: 'move', direction: 'down' }); order.push(await activeName()); }
-    const expected = ['F95Zone thread URL', 'Other site pages', 'Game title Required', 'Path to executable Required', 'Developer', 'Launch options'];
+    const expected = ['F95Zone thread URL', 'Other site pages', 'Game title Required', 'Path to executable Required', 'Ownership', 'Developer', 'Launch options'];
     for (const [i, name] of expected.entries()) if (!order[i]?.startsWith(name)) fail(`D-pad order: ${JSON.stringify(order)}`);
 
     const hints = await page.locator('.controller-hints').innerText();
@@ -44,11 +44,19 @@ async page => {
     if ((await page.evaluate(() => document.activeElement?.id)) !== 'add-game-title') fail('Menu did not focus the missing title');
     if ((await page.locator('#add-game-save-reason').innerText()) !== 'Add a title.') fail('No Save reason');
 
+    const ownership = page.locator('#add-game-ownership');
+    if (await ownership.inputValue() !== 'wishlist') fail('Expected Wishlist before choosing a file');
     await page.fill('#add-game-title', 'Controller add check');
     await page.fill('#add-game-exe', '/games/controller-add/game.sh');
+    if (await ownership.inputValue() !== 'owned') fail('Expected Owned after choosing a file');
+    await ownership.selectOption('unknown');
+    await page.fill('#add-game-exe', '/games/controller-add/other.sh');
+    if (await ownership.inputValue() !== 'unknown') fail('A path change overwrote explicit ownership');
     await dispatch({ type: 'menu' });
     await dialog.waitFor({ state: 'detached' });
     await page.getByText('Added “Controller add check”.').waitFor();
+    const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('wlib-mock-games')).find(game => game.title === 'Controller add check'));
+    if (saved?.ownership !== 'unknown') fail('Menu save lost explicit ownership');
     return `PASS: controller order ${order.join(' > ')}; Menu saves`;
   } finally {
     await page.evaluate(async value => {

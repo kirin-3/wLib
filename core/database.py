@@ -42,6 +42,23 @@ from core import display_server, gamescope, lewdcorner
 from core.versions import normalize_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
+from core.ownership import (
+    CANONICAL_OWNERSHIP_VALUES as CANONICAL_OWNERSHIP_VALUES,
+    OWNERSHIP_OWNED as OWNERSHIP_OWNED,
+    OWNERSHIP_UNKNOWN as OWNERSHIP_UNKNOWN,
+    OWNERSHIP_UNSET as OWNERSHIP_UNSET,
+    OWNERSHIP_WISHLIST as OWNERSHIP_WISHLIST,
+    Ownership as Ownership,
+    StoredOwnership as StoredOwnership,
+    game_ownership as game_ownership,
+    is_game_installed as is_game_installed,
+    is_game_owned as is_game_owned,
+    is_game_ownership_unknown as is_game_ownership_unknown,
+    is_game_wishlisted as is_game_wishlisted,
+    is_installed_path as is_installed_path,
+    parse_ownership as parse_ownership,
+    resolve_ownership as resolve_ownership,
+)
 from core.thread_details import (
     BASELINE_COLUMN,
     LIST_FIELDS,
@@ -69,6 +86,10 @@ DEFAULT_LAUNCH_MODE = "auto"
 RPGMAKER_LINUX_LAUNCH_MODE = "rpgmaker_linux"
 RPGMAKER_LINUX_RUNNER_SETTING = "rpgmaker_linux_runner_path"
 DEFAULT_LIBRARY_FOLDER_PATTERN = "{creator}/{title}/{version}"
+# Device-local legacy ownership upgrade review state (never exported or synced).
+OWNERSHIP_REVIEW_CAPTURED_SETTING = "ownership_review_captured"
+OWNERSHIP_REVIEW_CANDIDATES_SETTING = "ownership_review_candidates"
+OWNERSHIP_REVIEW_DISMISSED_SETTING = "ownership_review_dismissed"
 GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
@@ -147,6 +168,7 @@ SYNC_GAME_COLUMNS = (
     # Not `thread_states_at`: every live read writes it, so watching it would
     # mark each checked game as changed for sync. It travels with the states.
     "cover_image_path",
+    "ownership",
     "play_status",
     "finished_version",
     "last_played_version",
@@ -478,7 +500,7 @@ def find_matching_game_row(
     if not lookup_url:
         return None
 
-    query = "SELECT id, title, f95_url, play_status, exe_path FROM games WHERE f95_url IS NOT NULL AND TRIM(f95_url) != ''"
+    query = "SELECT id, title, f95_url, play_status, exe_path, ownership FROM games WHERE f95_url IS NOT NULL AND TRIM(f95_url) != ''"
     params: list[int] = []
     if exclude_id is not None:
         query += " AND id != ?"
@@ -962,7 +984,7 @@ def _find_lc_game_row(
     return cast(
         sqlite3.Row | None,
         conn.execute(
-            "SELECT id, title, f95_url, lc_url, play_status, exe_path FROM games "
+            "SELECT id, title, f95_url, lc_url, play_status, exe_path, ownership FROM games "
             + "WHERE lc_url = ? AND lc_url != '' AND (? IS NULL OR id != ?) ORDER BY id LIMIT 1",
             (url, exclude_id, exclude_id),
         ).fetchone(),
@@ -1046,7 +1068,13 @@ def fill_lc_threads(partners: Mapping[str, tuple[str, str]]) -> int:
 
 
 def attach_lc_thread(
-    game_id: int, url: str, f95_url: str, *, exe_path: str = "", version: str = ""
+    game_id: int,
+    url: str,
+    f95_url: str,
+    *,
+    exe_path: str = "",
+    version: str = "",
+    ownership: str = "",
 ) -> bool:
     """Attach to a still-matching, empty row. A concurrent edit wins.
 
@@ -1062,7 +1090,8 @@ def attach_lc_thread(
         row = cast(
             sqlite3.Row | None,
             conn.execute(
-                "SELECT f95_url, lc_url, exe_path FROM games WHERE id = ?", (game_id,)
+                "SELECT f95_url, lc_url, exe_path, ownership FROM games WHERE id = ?",
+                (game_id,),
             ).fetchone(),
         )
         if (
@@ -1076,10 +1105,20 @@ def attach_lc_thread(
             "lc_url": normalized,
             "lc_mode": lewdcorner.mode_for_write(normalized),
         }
-        if exe_path.strip() and not str(cast(object, row["exe_path"]) or "").strip():
+        if exe_path.strip() and not is_installed_path(cast(object, row["exe_path"])):
             fields["exe_path"] = exe_path
             if version.strip():
                 fields["version"] = version
+            parsed_ownership = parse_ownership(ownership)
+            if parsed_ownership:
+                fields["ownership"] = parsed_ownership
+            elif (
+                resolve_ownership(
+                    cast(object, row["ownership"]), cast(object, row["exe_path"])
+                )
+                == OWNERSHIP_WISHLIST
+            ):
+                fields["ownership"] = OWNERSHIP_OWNED
         set_clause = ", ".join(f"{key} = ?" for key in fields)
         _ = conn.execute(
             f"UPDATE games SET {set_clause} WHERE id = ?",
@@ -1362,6 +1401,57 @@ def _ensure_wal_mode(conn: sqlite3.Connection) -> None:
         raise sqlite3.OperationalError(
             f"Could not enable WAL journal mode (SQLite returned {new_mode or 'unknown'!r})."
         )
+
+
+def _capture_legacy_ownership_review_candidates(cursor: sqlite3.Cursor) -> None:
+    """Record pre-upgrade pathless games with prior-install evidence once.
+
+    Runs inside ``_migrate_schema()`` when ``games.ownership`` is added so the
+    cohort is frozen before startup sync, imports, or user edits can introduce
+    new pathless entries. All three settings are device-local.
+    """
+    captured = cast(
+        tuple[object] | None,
+        cursor.execute(
+            "SELECT value FROM settings WHERE key = ?",
+            (OWNERSHIP_REVIEW_CAPTURED_SETTING,),
+        ).fetchone(),
+    )
+    if captured is not None and str(captured[0] or "") == "1":
+        return
+
+    # SQLite's default TRIM only removes spaces. Match Python's path
+    # predicate both at migration and when rechecking the saved cohort.
+    cursor.connection.create_function("wlib_installed", 1, is_installed_path)
+    rows = cast(
+        list[tuple[int]],
+        cursor.execute(
+            """
+            SELECT g.id FROM games g
+            WHERE NOT wlib_installed(g.exe_path)
+              AND COALESCE(g.ownership, '') = ''
+              AND (
+                COALESCE(g.playtime_seconds, 0) > 0
+                OR TRIM(COALESCE(g.last_installed_at, '')) != ''
+                OR EXISTS (SELECT 1 FROM play_sessions ps WHERE ps.game_id = g.id)
+              )
+            ORDER BY g.id
+            """
+        ).fetchall(),
+    )
+    candidate_ids = [int(row[0]) for row in rows]
+    _ = cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+        (OWNERSHIP_REVIEW_CANDIDATES_SETTING, json.dumps(candidate_ids)),
+    )
+    _ = cursor.execute(
+        "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+        (OWNERSHIP_REVIEW_CAPTURED_SETTING,),
+    )
+    _ = cursor.execute(
+        "INSERT OR IGNORE INTO settings (key, value) VALUES (?, ?)",
+        (OWNERSHIP_REVIEW_DISMISSED_SETTING, "0" if candidate_ids else "1"),
+    )
 
 
 def _seed_lc_source_tags(cursor: sqlite3.Cursor) -> None:
@@ -1880,11 +1970,17 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # launch mode: wLib 1.1.0 resets unknown launch modes. Exported in
         # launch_config, not synced.
         ("easyrpg_mode", "TEXT NOT NULL DEFAULT ''"),
+        # Independent ownership classification: '' (legacy unset), 'owned',
+        # 'wishlist', or 'unknown'. Exported and synced in user_state.
+        ("ownership", "TEXT NOT NULL DEFAULT ''"),
     ]
 
     for col_name, col_type in new_columns:
         if col_name not in existing_columns:
             _ = cursor.execute(f"ALTER TABLE games ADD COLUMN {col_name} {col_type}")
+
+    if "ownership" not in existing_columns:
+        _capture_legacy_ownership_review_candidates(cursor)
 
     if "f95_latest_version" not in existing_columns:
         _ = cursor.execute(
@@ -2052,6 +2148,7 @@ def add_game(
     original_title: str = "",
     last_installed_at: str | None = None,
     user_links: Sequence[Mapping[str, object]] = (),
+    ownership: str = "",
 ) -> int | None:
     # tags might be a list, so convert to comma-separated string if needed
     if isinstance(tags, list):
@@ -2081,12 +2178,14 @@ def add_game(
         ):
             raise sqlite3.IntegrityError("duplicate f95_url")
 
+        stored_ownership = resolve_ownership(ownership, exe_path)
         _ = cursor.execute(
-            "INSERT INTO games (title, original_title, exe_path, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO games (title, original_title, exe_path, ownership, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 title,
                 thread_detail_column_value("original_title", original_title),
                 exe_path,
+                stored_ownership,
                 normalized_url,
                 normalized_lc,
                 mode,
@@ -2149,8 +2248,9 @@ def insert_wishlist_game(
     extra_tags: Sequence[str] = (),
     rating: str = "",
     thread_completed: bool | None = None,
+    ownership: Ownership = OWNERSHIP_WISHLIST,
 ) -> int:
-    """Insert a wishlisted game (empty executable) inside the caller's transaction.
+    """Insert a pathless game (empty executable) inside the caller's transaction.
 
     ``f95_tags`` (the thread's tags, possibly empty) is the game's F95 tag
     baseline, so ``extra_tags`` count as user-added tags on later refreshes.
@@ -2164,10 +2264,12 @@ def insert_wishlist_game(
     _ = cursor.execute("SELECT value FROM settings WHERE key = 'sandbox_new_games'")
     sandbox_row = cast(tuple[object, ...] | None, cursor.fetchone())
     sandbox_enabled = _coerce_bool_int(sandbox_row[0] if sandbox_row else None)
+    stored_ownership = parse_ownership(ownership) or OWNERSHIP_WISHLIST
     _ = cursor.execute(
-        "INSERT INTO games (title, exe_path, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
+        "INSERT INTO games (title, exe_path, ownership, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
         (
             title,
+            stored_ownership,
             normalized_url,
             normalized_lc,
             lewdcorner.mode_for_write(normalized_lc),
@@ -2743,6 +2845,9 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
     result: list[dict[str, object]] = []
     for row in game_rows:
         game_dict: dict[str, object] = dict(zip(names, row, strict=True))
+        game_dict["ownership"] = resolve_ownership(
+            game_dict.get("ownership"), game_dict.get("exe_path")
+        )
         game_dict["launch_mode"] = normalize_launch_mode(game_dict.get("launch_mode"))
         game_dict["collections"] = [
             canonical_collections[name.casefold()]
@@ -2779,6 +2884,182 @@ def get_game(game_id: int) -> dict[str, object] | None:
     if row is None:
         return None
     return {str(key): cast(object, row[key]) for key in row.keys()}
+
+
+def get_game_ownership(game_id: int) -> Ownership | None:
+    """Effective ownership of one game, or None when the game does not exist."""
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        row = cast(
+            sqlite3.Row | None,
+            conn.execute(
+                "SELECT ownership, exe_path FROM games WHERE id = ?", (game_id,)
+            ).fetchone(),
+        )
+    if row is None:
+        return None
+    return resolve_ownership(
+        cast(object, row["ownership"]), cast(object, row["exe_path"])
+    )
+
+
+def set_game_ownership(game_id: int, ownership: object) -> Ownership | None:
+    """Persist an explicit ownership value on a game without touching its files."""
+    parsed = parse_ownership(ownership)
+    if not parsed:
+        return None
+    with closing(get_connection()) as conn, conn:
+        cursor = conn.execute(
+            "UPDATE games SET ownership = ? WHERE id = ?",
+            (parsed, game_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+    return parsed
+
+
+def _parse_review_candidate_ids(raw: object) -> list[int]:
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    try:
+        parsed = cast(object, json.loads(raw))
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    ids: list[int] = []
+    seen: set[int] = set()
+    for item in cast(list[object], parsed):
+        if (
+            isinstance(item, int)
+            and not isinstance(item, bool)
+            and item > 0
+            and item not in seen
+        ):
+            seen.add(item)
+            ids.append(item)
+    return ids
+
+
+def get_ownership_review_candidates() -> dict[str, object]:
+    """Return remaining eligible pre-upgrade pathless games for the one-time review.
+
+    Rechecks each frozen candidate row against the database so entries that the
+    user already installed, deleted, or explicitly classified drop out cleanly.
+    """
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        settings_rows = cast(
+            list[tuple[str, str]],
+            conn.execute(
+                "SELECT key, value FROM settings WHERE key IN (?, ?)",
+                (
+                    OWNERSHIP_REVIEW_DISMISSED_SETTING,
+                    OWNERSHIP_REVIEW_CANDIDATES_SETTING,
+                ),
+            ).fetchall(),
+        )
+        settings = dict(settings_rows)
+        if settings.get(OWNERSHIP_REVIEW_DISMISSED_SETTING) == "1":
+            return {"dismissed": True, "candidates": []}
+        candidate_ids = _parse_review_candidate_ids(
+            settings.get(OWNERSHIP_REVIEW_CANDIDATES_SETTING)
+        )
+        if not candidate_ids:
+            return {"dismissed": True, "candidates": []}
+        conn.create_function("wlib_installed", 1, is_installed_path)
+        placeholders = ", ".join("?" for _ in candidate_ids)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"""
+                SELECT g.id, g.title, g.developer, g.play_status, g.version,
+                       g.playtime_seconds, g.last_installed_at,
+                       (SELECT COUNT(*) FROM play_sessions ps WHERE ps.game_id = g.id) AS session_count
+                FROM games g
+                WHERE g.id IN ({placeholders})
+                  AND NOT wlib_installed(g.exe_path)
+                  AND COALESCE(g.ownership, '') = ''
+                ORDER BY g.title COLLATE NOCASE ASC, g.id ASC
+                """,
+                tuple(candidate_ids),
+            ).fetchall(),
+        )
+        if not rows:
+            with conn:
+                _ = conn.execute(
+                    "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+                    (OWNERSHIP_REVIEW_DISMISSED_SETTING,),
+                )
+            return {"dismissed": True, "candidates": []}
+        candidates: list[dict[str, object]] = [
+            {
+                "id": int(cast(int, row["id"])),
+                "title": str(row["title"] or ""),
+                "developer": str(row["developer"] or ""),
+                "play_status": normalize_play_status(cast(object, row["play_status"])),
+                "version": str(row["version"] or ""),
+                "playtime_seconds": int(cast(int | None, row["playtime_seconds"]) or 0),
+                "session_count": int(cast(int | None, row["session_count"]) or 0),
+                "last_installed_at": str(row["last_installed_at"] or ""),
+            }
+            for row in rows
+        ]
+        return {"dismissed": False, "candidates": candidates}
+
+
+def apply_ownership_review(accepted_ids: Sequence[int]) -> dict[str, object]:
+    """Mark only checked, still-eligible legacy review candidates as Owned and close review."""
+    wanted = {int(gid) for gid in accepted_ids if not isinstance(gid, bool) and gid > 0}
+    updated_ids: list[int] = []
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        settings_rows = cast(
+            list[tuple[str, str]],
+            conn.execute(
+                "SELECT key, value FROM settings WHERE key IN (?, ?)",
+                (
+                    OWNERSHIP_REVIEW_DISMISSED_SETTING,
+                    OWNERSHIP_REVIEW_CANDIDATES_SETTING,
+                ),
+            ).fetchall(),
+        )
+        settings = dict(settings_rows)
+        if settings.get(OWNERSHIP_REVIEW_DISMISSED_SETTING) == "1":
+            return {"updated": 0, "updated_ids": []}
+        cohort = set(
+            _parse_review_candidate_ids(
+                settings.get(OWNERSHIP_REVIEW_CANDIDATES_SETTING)
+            )
+        )
+        conn.create_function("wlib_installed", 1, is_installed_path)
+        eligible_wanted = sorted(wanted & cohort)
+        for game_id in eligible_wanted:
+            cursor = conn.execute(
+                """
+                UPDATE games SET ownership = ?
+                WHERE id = ?
+                  AND NOT wlib_installed(exe_path)
+                  AND COALESCE(ownership, '') = ''
+                """,
+                (OWNERSHIP_OWNED, game_id),
+            )
+            if cursor.rowcount > 0:
+                updated_ids.append(game_id)
+        _ = conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+            (OWNERSHIP_REVIEW_DISMISSED_SETTING,),
+        )
+    return {"updated": len(updated_ids), "updated_ids": updated_ids}
+
+
+def dismiss_ownership_review() -> None:
+    """Close the one-time legacy ownership review on this device without changing any game."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, '1')",
+            (OWNERSHIP_REVIEW_DISMISSED_SETTING,),
+        )
 
 
 def _latest_for_game(
@@ -3001,9 +3282,7 @@ def store_thread_update(
         if catalog_completed:
             completed, lc_completed = True, True
         newly_finished = (
-            completed
-            and not game.get("thread_completed")
-            and not str(game.get("exe_path") or "").strip()
+            completed and not game.get("thread_completed") and is_game_wishlisted(game)
         )
         if completed:
             fields["thread_completed"] = 1
@@ -3137,13 +3416,16 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
 
 
 def clear_game_install(game_id: int) -> None:
-    """Make a game wishlisted: empty its executable and delete its launch targets.
+    """Clear a game's installation and keep it as Owned: empty its executable and delete its launch targets.
 
-    Playtime, notes, status, collections and every other field stay.
+    Playtime, journal sessions, notes, status, collections and every other field stay.
     """
     with closing(get_connection()) as conn, conn:
         _ = conn.execute("BEGIN IMMEDIATE")
-        cursor = conn.execute("UPDATE games SET exe_path = '' WHERE id = ?", (game_id,))
+        cursor = conn.execute(
+            "UPDATE games SET exe_path = '', ownership = ? WHERE id = ?",
+            (OWNERSHIP_OWNED, game_id),
+        )
         if cursor.rowcount == 0:
             raise sqlite3.IntegrityError("The game was not found.")
         _ = conn.execute(
@@ -3597,6 +3879,7 @@ def update_game(
         "save_path_override",
         "default_target_label",
         "launch_mode",
+        "ownership",
         "play_status",
         "finished_version",
         "skipped_version",
@@ -3700,6 +3983,17 @@ def update_game(
         safe_fields["ignored_sources"] = json.dumps(
             normalize_ignored_sources(safe_fields["ignored_sources"])
         )
+
+    if "ownership" in safe_fields:
+        parsed_ownership = parse_ownership(safe_fields["ownership"])
+        if parsed_ownership:
+            safe_fields["ownership"] = parsed_ownership
+        else:
+            _ = safe_fields.pop("ownership")
+            if not safe_fields:
+                if user_links is not None:
+                    replace_game_links(game_id, "user", user_links, replace_all=True)
+                return {}
 
     if "play_status" in safe_fields:
         safe_fields["play_status"] = normalize_play_status(safe_fields["play_status"])
@@ -3908,6 +4202,27 @@ def update_game(
                 else:
                     finished_version = str(stored["version"] or "").strip()
                 safe_fields["finished_version"] = finished_version
+
+        if "exe_path" in safe_fields and "ownership" not in safe_fields:
+            row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    "SELECT ownership, exe_path FROM games WHERE id = ?",
+                    (game_id,),
+                ).fetchone(),
+            )
+            if row is not None:
+                previous = parse_ownership(cast(object, row["ownership"]))
+                was_installed = is_installed_path(cast(object, row["exe_path"]))
+                now_installed = is_installed_path(safe_fields["exe_path"])
+                # First setup completes a wish. Clearing a legacy path must
+                # materialize its inferred ownership before losing the path.
+                if (not previous and was_installed != now_installed) or (
+                    previous == OWNERSHIP_WISHLIST
+                    and not was_installed
+                    and now_installed
+                ):
+                    safe_fields["ownership"] = OWNERSHIP_OWNED
 
         set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()])
         values: tuple[object, ...] = tuple(safe_fields.values()) + (game_id,)
@@ -4709,7 +5024,8 @@ def set_game_collections(game_id: int, names: Sequence[object]) -> list[str]:
 
 
 # Filter Preset Operations
-FILTER_PRESET_INSTALL_STATES = ("", "installed", "wishlist")
+FILTER_PRESET_OWNERSHIPS = ("", "owned", "wishlist", "unknown")
+FILTER_PRESET_INSTALL_STATES = ("", "installed", "not_installed")
 FILTER_PRESET_MIN_RATINGS = ("", "3.5", "4.0", "4.5")
 FILTER_PRESET_SORT_DIRECTIONS = ("asc", "desc")
 FILTER_PRESET_THREAD_STATES = ("finished", "onhold", "abandoned", "ongoing")
@@ -4742,7 +5058,17 @@ def _sanitize_filter_group(source: Mapping[str, object]) -> dict[str, object]:
             return []
         return [item for item in cast(list[object], value) if isinstance(item, str)]
 
-    install_state = str(source.get("filterInstallState") or "")
+    raw_install = str(source.get("filterInstallState") or "").strip().lower()
+    raw_ownership = parse_ownership(source.get("filterOwnership"))
+    if raw_install == "wishlist":
+        # Legacy preset: Wishlist used to live in filterInstallState.
+        install_state = ""
+        ownership = raw_ownership or OWNERSHIP_WISHLIST
+    else:
+        install_state = (
+            raw_install if raw_install in FILTER_PRESET_INSTALL_STATES else ""
+        )
+        ownership = raw_ownership
     raw_min_rating = source.get("filterMinRating")
     min_rating = (
         raw_min_rating
@@ -4768,9 +5094,8 @@ def _sanitize_filter_group(source: Mapping[str, object]) -> dict[str, object]:
         "filterStatuses": _archived_filter_statuses(
             string_list(source.get("filterStatuses"))
         ),
-        "filterInstallState": (
-            install_state if install_state in FILTER_PRESET_INSTALL_STATES else ""
-        ),
+        "filterOwnership": ownership,
+        "filterInstallState": install_state,
         "filterMinRating": min_rating,
         "filterThreadStates": [
             state

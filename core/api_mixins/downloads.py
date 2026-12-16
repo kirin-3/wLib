@@ -18,12 +18,12 @@ from core.downloads.queue import BROWSER_KIND, READY, QueueError, QueueJob
 _NOT_FOUND = "The download was not found"
 
 
-def _is_wishlisted(game: dict[str, object] | None) -> bool:
-    return game is not None and not str(game.get("exe_path") or "").strip()
+def _is_uninstalled(game: dict[str, object] | None) -> bool:
+    return game is not None and not database.is_game_installed(game)
 
 
 def _save_wishlist_download_version(job: QueueJob) -> None:
-    if job.version.strip() and _is_wishlisted(database.get_game(job.game_id)):
+    if job.version.strip() and _is_uninstalled(database.get_game(job.game_id)):
         _ = database.update_game(job.game_id, {"latest_version": job.version})
 
 
@@ -157,12 +157,12 @@ class DownloadsMixin(ApiBase):
         from core.downloads.torrents import supervisor
 
         status = self._download_queue.status(include_history is True)
-        wishlisted: dict[int, bool] = {}
+        uninstalled: dict[int, bool] = {}
         for job in cast(list[dict[str, object]], status["jobs"]):
             game_id = cast(int, job["game_id"])
-            if game_id not in wishlisted:
-                wishlisted[game_id] = _is_wishlisted(database.get_game(game_id))
-            job["game_wishlisted"] = wishlisted[game_id]
+            if game_id not in uninstalled:
+                uninstalled[game_id] = _is_uninstalled(database.get_game(game_id))
+            job["game_wishlisted"] = uninstalled[game_id]
         seeding = [
             job
             for job in supervisor.status()
@@ -670,7 +670,7 @@ class DownloadsMixin(ApiBase):
     def open_update_download_in_browser(
         self, game_id: object, link_id: object, replaces: object = None
     ) -> dict[str, object]:
-        """Open the mirror in the browser; a wishlisted game also gets a browser row.
+        """Open the mirror in the browser; an uninstalled game also gets a browser row.
 
         `replaces` is the id of the download that "Choose another" started from.
         """
@@ -1300,6 +1300,16 @@ class DownloadsMixin(ApiBase):
                 "game_id": existing["id"],
             }
         lc_dismissed = str(payload.get("lc_dismissed") or "")
+        # A draft choice belongs only to a new game. Never overwrite the
+        # ownership of an existing target with the draft's default.
+        raw_ownership = payload.get("ownership") if game_id is None else None
+        ownership = database.parse_ownership(raw_ownership)
+        if raw_ownership is not None and not ownership:
+            return {
+                "success": False,
+                "error": "Ownership must be owned, wishlist, or unknown",
+                "error_code": "invalid_ownership",
+            }
 
         title = str(payload.get("title") or "").strip()
         version = str(payload.get("version") or "").strip()
@@ -1404,6 +1414,7 @@ class DownloadsMixin(ApiBase):
                 tags=self._normalize_tags_csv(payload.get("tags")),
                 rating=str(payload.get("rating") or ""),
                 lc_url=lc_url,
+                ownership=ownership,
                 lc_dismissed=lc_dismissed
                 if lc_dismissed.isascii() and lc_dismissed.isdigit()
                 else "",

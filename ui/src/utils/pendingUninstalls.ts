@@ -15,9 +15,11 @@ export const isPendingUninstall = (id: number): boolean => pendingUninstalls.has
 /** The pending uninstall removes the game from the library, so it is hidden. */
 export const isPendingUninstallRemoval = (id: number): boolean => pendingUninstalls.get(id) === true;
 
-/** The game as the library shows it while its uninstall is pending: wishlisted. */
+/** The game as the library shows it while its uninstall is pending: Owned and not installed. */
 export const withPendingUninstall = (game: GameRecord): GameRecord =>
-  pendingUninstalls.get(game.id) === false && game.exe_path ? { ...game, exe_path: "", launch_targets: [] } : game;
+  pendingUninstalls.get(game.id) === false && game.exe_path
+    ? { ...game, exe_path: "", ownership: "owned", launch_targets: [] }
+    : game;
 
 export const cancelUninstall = (ids: number[]): void => {
   for (const id of ids) pendingUninstalls.delete(id);

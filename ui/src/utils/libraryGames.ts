@@ -6,8 +6,33 @@ import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
 import { automaticTags } from "./threadDetails.ts";
 import { hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
+import {
+  gameOwnership,
+  isInstalled,
+  isInstalledPath,
+  isOwned,
+  isOwnershipUnknown,
+  isWishlisted,
+  OWNERSHIP_LABELS,
+  OWNERSHIP_VALUES,
+  parseOwnership,
+  resolveOwnership,
+} from "./ownership.ts";
 
 export { normalizeVersion } from "./versionOrder.ts";
+export {
+  gameOwnership,
+  isInstalled,
+  isInstalledPath,
+  isOwned,
+  isOwnershipUnknown,
+  isWishlisted,
+  OWNERSHIP_LABELS,
+  OWNERSHIP_VALUES,
+  parseOwnership,
+  resolveOwnership,
+} from "./ownership.ts";
+export type { GameOwnership, StoredGameOwnership } from "./ownership.ts";
 
 // One shared collator: `localeCompare` with options builds a new one on every
 // call, which made sorting a 2000-game library take tens of milliseconds.
@@ -167,15 +192,12 @@ export const toggleExcludedFilterValue = (
     key,
   );
 
-export const isWishlisted = (game: Pick<GameRecord, "exe_path">): boolean =>
-  !String(game.exe_path || "").trim();
-
 export const hasAvailableUpdate = (
   game: Pick<GameRecord, "version" | "latest_version"> &
     { skipped_version?: GameRecord["skipped_version"]; play_status?: GameRecord["play_status"] } &
     Partial<Pick<GameRecord, "exe_path">>,
 ): boolean => {
-  if ("exe_path" in game && isWishlisted(game as Pick<GameRecord, "exe_path">))
+  if ("exe_path" in game && !isInstalled(game))
     return false;
   // Archived games keep their found update hidden, like a skipped one.
   if (isArchived(game)) return false;
@@ -189,7 +211,7 @@ export const isArchived = (game: { play_status?: GameRecord["play_status"] }): b
 export const isUpdateSkipped = (
   game: Pick<GameRecord, "latest_version"> & { skipped_version?: string | undefined } & Partial<Pick<GameRecord, "exe_path">>,
 ): boolean => {
-  if ("exe_path" in game && isWishlisted(game as Pick<GameRecord, "exe_path">)) return false;
+  if ("exe_path" in game && !isInstalled(game)) return false;
   const skipped = normalizeVersion(game.skipped_version);
   return !!skipped && skipped === normalizeVersion(game.latest_version);
 };
@@ -199,7 +221,7 @@ export const hasUnplayedUpdate = (
 ): boolean => {
   const installed = normalizeVersion(game.version);
   const played = normalizeVersion(game.last_played_version);
-  return !isWishlisted(game) && !!installed && !!played && installed !== played;
+  return isInstalled(game) && !!installed && !!played && installed !== played;
 };
 
 // The installed version differs from the version the user finished. "Differs",
@@ -724,4 +746,4 @@ export const getEffectiveLaunchTargets = (
 export const hasAdditionalLaunchTargets = (
   game: Pick<GameRecord, "exe_path" | "launch_targets">,
   running: boolean,
-): boolean => !isWishlisted(game) && !running && (game.launch_targets || []).length > 0;
+): boolean => isInstalled(game) && !running && (game.launch_targets || []).length > 0;

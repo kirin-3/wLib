@@ -40,7 +40,7 @@ test("a row can be cleared and chosen again", () => {
 test("texts", () => {
   assert.equal(otherWorksText(12), "12 other works, such as voice and manga, are not games.");
   assert.equal(otherWorksText(0), "");
-  assert.equal(importResultText(6, 3), "6 games added to your wishlist, 3 games got a DLsite link.");
+  assert.equal(importResultText(6, 3), "6 games added as Owned, 3 games got a DLsite link.");
   assert.equal(importResultText(0, 0), "Nothing was imported.");
   assert.equal(readProgressText({ step: "works", done: 100, total: 163 }), "Reading purchase details: 100 of 163…");
   assert.equal(readProgressText({}), "Checking your DLsite sign-in…");

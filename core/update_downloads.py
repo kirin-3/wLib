@@ -721,13 +721,13 @@ class UpdateDownloads:
         *,
         mod: bool = False,
     ) -> tuple[dict[str, object], QueueJob | None]:
-        """Open the mirror; a wishlisted game, or any game's mod, also gets a browser row."""
+        """Open the mirror; an uninstalled game, or any game's mod, also gets a browser row."""
         link = self._find(game_id, link_id)
         response, open_id = self._open_browser_url(link.url, open_url)
         if not response.get("success"):
             return response, None
         game = database.get_game(game_id)
-        if game is None or (not mod and str(game.get("exe_path") or "").strip()):
+        if game is None or (not mod and database.is_game_installed(game)):
             if game is not None:
                 self._track_browser_window(game_id, open_id)
             return response, None

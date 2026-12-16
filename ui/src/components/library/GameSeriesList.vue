@@ -8,7 +8,7 @@ import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
 import { gameCoverSrc } from "../../utils/gameCover";
-import { getGamePlayStatusMeta, isWishlisted } from "../../utils/libraryGames";
+import { getGamePlayStatusMeta, isInstalled } from "../../utils/libraryGames";
 import { gamesInSeries } from "../../utils/series";
 
 const props = defineProps<{
@@ -46,7 +46,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
               <component :is="getGamePlayStatusMeta(member).icon" class="w-3.5 h-3.5" :class="getGamePlayStatusMeta(member).toneClass" aria-hidden="true" />
               {{ getGamePlayStatusMeta(member).label }}
               <span aria-hidden="true">·</span>
-              <span v-if="isWishlisted(member)">Not installed</span>
+              <span v-if="!isInstalled(member)">Not installed</span>
               <span v-else class="inline-flex items-center gap-1"><IconCircleCheck class="w-3.5 h-3.5" aria-hidden="true" />Installed</span>
             </span>
           </span>

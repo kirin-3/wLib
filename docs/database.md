@@ -60,6 +60,32 @@ The `play_status` field supports canonical values `Not Started`, `Plan to Play`,
 
 This ensures consistent status values across the UI and API responses.
 
+### Ownership inference and transitions
+
+`games.ownership` separates user intent (`owned`, `wishlist`, `unknown`) from local installation (a nonblank `exe_path` after stripping whitespace) and `play_status`. Pre-upgrade rows keep `''` (unset) until an explicit change or path transition happens.
+
+- **Inference (`resolve_ownership`)**: `owned`, `wishlist`, and `unknown` return as-is. Unset `''` (or invalid values) resolve to `owned` when `exe_path` is nonblank and `wishlist` when `exe_path` is empty or whitespace-only.
+- **Export and sync**: `get_all_games()` resolves legacy `''` before `build_library_backup()` and `build_sync_backup()` serialize `USER_STATE_FIELDS`, so stripping `exe_path` for sync never turns a legacy installed game into `wishlist`.
+- **Import and sync merge**: Missing or invalid `ownership` in older v1 files leaves an existing game's stored ownership unchanged. A newly inserted legacy record materializes `owned` with a nonblank `exe_path` and `wishlist` without one. Explicit `unknown` survives export, import, and sync round trips. In `fill_missing` merge mode, existing ownership is never overwritten.
+- **Upgrade review state**: When `_migrate_schema()` adds `ownership`, it captures pre-upgrade pathless rows with historical evidence (`playtime_seconds > 0`, nonblank `last_installed_at`, or `play_sessions` rows) once into device-local settings (`ownership_review_candidates`, `ownership_review_captured`, `ownership_review_dismissed`). None of these settings are exported or synced.
+
+| Event | Stored `ownership` before | Resulting `ownership` | Local `exe_path` |
+|---|---|---|---|
+| New game with file/folder | — | `owned` (or explicit choice) | Configured path |
+| New game without file (title/Discover/extension Wishlist/F95 list) | — | `wishlist` (or explicit choice) | `''` |
+| DLsite purchase import (new entry) | — | `owned` | `''` |
+| DLsite purchase import (matched entry) | Any | Unchanged | Unchanged |
+| Clear `exe_path` manually (`update_game`) | `''` (was installed) | `owned` (materialized) | `''` |
+| Clear `exe_path` manually (`update_game`) | `owned` / `wishlist` / `unknown` | Unchanged | `''` |
+| Successful uninstall (keep entry) | Any | `owned` | `''` (launch targets cleared) |
+| Cancelled or failed setup / uninstall undo | Any | Unchanged | Unchanged |
+| First executable configured manually or by archive | `wishlist` or `''` | `owned` | Installed exe |
+| First executable configured manually or by archive | `owned` or `unknown` | Unchanged | Installed exe |
+| Archive extracted without a launcher | Any existing value | Unchanged until an executable is chosen | Empty |
+| Manual ownership edit (e.g. to `wishlist` or `unknown`) | Any | Chosen value | Unchanged |
+| Sync pull with explicit `ownership` | Any | Incoming value | Local path preserved |
+| Sync pull / backup without `ownership` key | Any | Local value preserved | Unchanged (sync) / backup path |
+
 ## Tables & Structures
 
 ### Table: `games`
@@ -119,6 +145,7 @@ Stores the library records and their associated configuration flags.
 | `pre_launch_command`, `post_exit_command` | `TEXT NOT NULL DEFAULT ''` | The game's Before-launch and After-exit commands (one line, at most 2000 characters, `core/launch_commands.py`). Launch configuration: exported, never synced. `update_game` writes them only from the Game Detail form; a backup import marks changed commands for review. |
 | `launch_commands_review` | `INTEGER NOT NULL DEFAULT 0` | 1 while imported commands wait for Allow; the launch refuses to run them. Device-local: never exported or synced. |
 | `easyrpg_mode` | `TEXT NOT NULL DEFAULT ''` | EasyRPG Player for RPG Maker 2000/2003 games: `''` (default), `on` or `off` (`normalize_easyrpg_mode`). Not a `launch_mode` value, because wLib 1.1.0 resets unknown launch modes. Launch configuration: exported, never synced. |
+| `ownership` | `TEXT NOT NULL DEFAULT ''` | Independent ownership classification (`core/ownership.py`): `owned`, `wishlist`, `unknown`, or `''` (unset legacy sentinel). Unset rows resolve to `owned` when `exe_path` is nonblank and `wishlist` otherwise. Exported and synced in `USER_STATE_FIELDS` and watched in `SYNC_GAME_COLUMNS`. |
 | `sync_uid` | `TEXT` | Random 32-hex per-game identity. `init_db()` backfills empty values and the `games_assign_sync_uid` insert trigger fills new rows. Exported as each game record's `uid`; imports and sync match on it before F95 URL, store link, or title, so a game renamed or re-linked on another device is updated instead of deleted and re-created. A metadata match adopts the incoming `uid` unless another row holds it. Not in `SYNC_GAME_COLUMNS`, so writing it never advances `sync_local_modified_at`. |
 | `launch_mode` | `TEXT` | Per-game runtime selector: `auto`, `native`, `wine_proton`, `rpgmaker_linux`, or `custom`. Defaults and invalid values normalize to `auto`; Windows launches support only `auto`. |
 | `playtime_seconds` | `INTEGER` | Total accumulated seconds played. |

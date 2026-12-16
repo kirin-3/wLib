@@ -43,10 +43,10 @@ const withRules = (overrides: Partial<LibraryFilterSet>): LibraryFilterSet => ({
 });
 
 test('builds named chips for every filter and removes a single value', () => {
-  const chips = activeFilterChips({ statuses: ['playing'], install: 'wishlist', sources: ['f95'], engines: ["Ren'Py"], tags: ['sandbox', 'romance'], collection: 'Favorites', statusLabels: { playing: 'Playing' }, sourceLabels: { f95: 'F95Zone' } });
-  assert.deepEqual(chips.map(c => c.label), ['Status: Playing', 'Install state: Wishlist', 'Source: F95Zone', "Engine: Ren'Py", 'Tag: sandbox', 'Tag: romance', 'Quick filter: Favorites']);
+  const chips = activeFilterChips({ statuses: ['playing'], ownership: 'owned', install: 'not_installed', sources: ['f95'], engines: ["Ren'Py"], tags: ['sandbox', 'romance'], collection: 'Favorites', statusLabels: { playing: 'Playing' }, sourceLabels: { f95: 'F95Zone' } });
+  assert.deepEqual(chips.map(c => c.label), ['Status: Playing', 'Ownership: Owned', 'Install state: Not installed', 'Source: F95Zone', "Engine: Ren'Py", 'Tag: sandbox', 'Tag: romance', 'Quick filter: Favorites']);
   assert.deepEqual(removeFilterValue(['sandbox', 'romance'], 'sandbox'), ['romance']);
-  assert.deepEqual(activeFilterChips({ statuses: [], install: '', sources: [], engines: [], tags: [], collection: 'All', statusLabels: {}, sourceLabels: {} }), []);
+  assert.deepEqual(activeFilterChips({ statuses: [], ownership: '', install: '', sources: [], engines: [], tags: [], collection: 'All', statusLabels: {}, sourceLabels: {} }), []);
 });
 
 test('excluded values get "Excluded" chips after their included group', () => {
@@ -132,11 +132,16 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Playing' }), withRules({ filterStatuses: ['playing'] })), true);
   assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Completed' }), withRules({ filterStatuses: ['Playing'] })), false);
 
-  // Install state.
-  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe' }), withRules({ filterInstallState: 'installed' })), true);
-  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '' }), withRules({ filterInstallState: 'installed' })), false);
-  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '' }), withRules({ filterInstallState: 'wishlist' })), true);
-  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe' }), withRules({ filterInstallState: 'wishlist' })), false);
+  // Ownership and install state are independent.
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe', ownership: 'owned' }), withRules({ filterOwnership: 'owned' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', ownership: 'owned' }), withRules({ filterOwnership: 'owned', filterInstallState: 'not_installed' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', ownership: 'wishlist' }), withRules({ filterOwnership: 'wishlist' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe', ownership: 'wishlist' }), withRules({ filterOwnership: 'wishlist', filterInstallState: 'installed' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', ownership: 'unknown' }), withRules({ filterOwnership: 'unknown' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe', ownership: 'owned' }), withRules({ filterInstallState: 'installed' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', ownership: 'owned' }), withRules({ filterInstallState: 'installed' })), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '', ownership: 'owned' }), withRules({ filterInstallState: 'not_installed' })), true);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: '/a/b.exe', ownership: 'wishlist' }), withRules({ filterInstallState: 'not_installed' })), false);
 
   // Rating step.
   assert.equal(gameMatchesFilterSet(baseGame({ rating: '4.6', rating_count: 200 }), withRules({ filterMinRating: '4.0' })), true);
@@ -158,7 +163,9 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   // filterSetHasRules detects any single active rule, including exclusions alone.
   assert.equal(filterSetHasRules(withRules({ filterCollection: 'Favorites' })), true);
   assert.equal(filterSetHasRules(withRules({ filterStatuses: ['Playing'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterOwnership: 'owned' })), true);
   assert.equal(filterSetHasRules(withRules({ filterInstallState: 'installed' })), true);
+  assert.equal(filterSetHasRules(withRules({ filterInstallState: 'not_installed' })), true);
   assert.equal(filterSetHasRules(withRules({ filterMinRating: '4.0' })), true);
   assert.equal(filterSetHasRules(withRules({ filterThreadStates: ['finished'] })), true);
   assert.equal(filterSetHasRules(withRules({ filterSourceIssues: ['source_gone'] })), true);

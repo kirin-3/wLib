@@ -1724,7 +1724,8 @@ def test_library_filter_presets_validate_or_groups_and_match_choices():
     assert up_next["filterTagMatch"] == "any"
     assert up_next["filterSourceMatch"] == "all"
     assert len(up_next["orGroups"]) == 1
-    assert up_next["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert up_next["orGroups"][0]["filterOwnership"] == "wishlist"
+    assert up_next["orGroups"][0]["filterInstallState"] == ""
     assert up_next["orGroups"][0]["filterStatuses"] == ["Not started"]
     assert up_next["orGroups"][0]["filterTagMatch"] == "any"
     assert up_next["orGroups"][0]["filterSourceMatch"] == "all"
@@ -3281,3 +3282,222 @@ def test_source_state_and_columns_migrate_old_database_preserving_rows(
             ).fetchone()[0]
             == 0
         )
+
+
+def test_ownership_migration_and_read_write_helpers(tmp_path, monkeypatch):
+    import sqlite3
+    from contextlib import closing
+    import core.database as database
+    from core.database import (
+        add_game,
+        game_ownership,
+        get_all_games,
+        get_connection,
+        get_game,
+        get_game_ownership,
+        get_setting,
+        init_db,
+        is_game_installed,
+        is_game_owned,
+        is_game_ownership_unknown,
+        is_game_wishlisted,
+        parse_ownership,
+        resolve_ownership,
+        set_game_ownership,
+        update_game,
+        update_setting,
+    )
+
+    db_path = tmp_path / "legacy_ownership.db"
+    monkeypatch.setattr(database, "DB_PATH", str(db_path))
+
+    # Build a legacy database that predates the ownership column.
+    with closing(sqlite3.connect(db_path)) as conn:
+        conn.execute(
+            """
+            CREATE TABLE games (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                title TEXT NOT NULL,
+                exe_path TEXT NOT NULL,
+                f95_url TEXT,
+                version TEXT,
+                cover_image_path TEXT,
+                progress TEXT,
+                developer TEXT
+            )
+            """
+        )
+        conn.execute(
+            "INSERT INTO games (title, exe_path) VALUES (?, ?)",
+            ("Installed Legacy", "/games/installed/game.exe"),
+        )
+        conn.execute(
+            "INSERT INTO games (title, exe_path) VALUES (?, ?)",
+            ("Empty Path Legacy", ""),
+        )
+        conn.execute(
+            "INSERT INTO games (title, exe_path) VALUES (?, ?)",
+            ("Whitespace Path Legacy", "   \t  "),
+        )
+        conn.commit()
+
+    init_db()
+    # Second migration must be idempotent.
+    with closing(get_connection()) as conn:
+        conn.execute("PRAGMA user_version = 0")
+        conn.commit()
+    init_db()
+
+    with closing(get_connection()) as conn:
+        cols = {row[1] for row in conn.execute("PRAGMA table_info(games)")}
+        assert "ownership" in cols
+
+    by_title = {str(g["title"]): g for g in get_all_games()}
+    installed = by_title["Installed Legacy"]
+    empty_path = by_title["Empty Path Legacy"]
+    ws_path = by_title["Whitespace Path Legacy"]
+
+    # Raw DB column keeps legacy unset sentinel '', while decoded records resolve it.
+    assert get_game(int(str(installed["id"])))["ownership"] == ""
+    assert get_game(int(str(empty_path["id"])))["ownership"] == ""
+    assert get_game(int(str(ws_path["id"])))["ownership"] == ""
+
+    assert installed["ownership"] == "owned"
+    assert empty_path["ownership"] == "wishlist"
+    assert ws_path["ownership"] == "wishlist"
+
+    assert is_game_installed(installed) is True
+    assert is_game_installed(empty_path) is False
+    assert is_game_installed(ws_path) is False
+    assert is_game_owned(installed) is True
+    assert is_game_wishlisted(empty_path) is True
+    assert is_game_wishlisted(ws_path) is True
+
+    # Predicate helpers agree on raw rows and whitespace paths.
+    assert resolve_ownership("", "   ") == "wishlist"
+    assert resolve_ownership("", " /game.exe ") == "owned"
+    assert resolve_ownership("unknown", "/game.exe") == "unknown"
+    assert resolve_ownership("unknown", "") == "unknown"
+    assert parse_ownership(" UNKNOWN ") == "unknown"
+    assert parse_ownership("bogus") == ""
+    assert parse_ownership(None) == ""
+
+    # Explicit Unknown persists and survives both installed and pathless states.
+    installed_id = int(str(installed["id"]))
+    assert set_game_ownership(installed_id, "unknown") == "unknown"
+    assert get_game_ownership(installed_id) == "unknown"
+    raw_installed = get_game(installed_id)
+    assert raw_installed is not None
+    assert raw_installed["ownership"] == "unknown"
+    assert game_ownership(raw_installed) == "unknown"
+    assert is_game_ownership_unknown(raw_installed) is True
+    assert is_game_installed(raw_installed) is True
+    assert is_game_wishlisted(raw_installed) is False
+
+    # Invalid ownership values do not overwrite an explicit choice.
+    assert set_game_ownership(installed_id, "not-valid") is None
+    assert update_game(installed_id, {"ownership": "not-valid"}) == {}
+    assert get_game_ownership(installed_id) == "unknown"
+
+    # Clearing path on an explicit Unknown game preserves Unknown.
+    update_game(installed_id, {"exe_path": ""})
+    assert get_game(installed_id)["ownership"] == "unknown"
+    assert get_game_ownership(installed_id) == "unknown"
+
+    # Clearing path on a legacy installed game materializes Owned.
+    legacy_id = add_game("Another Legacy", "/games/another/game.exe")
+    with closing(get_connection()) as conn:
+        conn.execute("UPDATE games SET ownership = '' WHERE id = ?", (legacy_id,))
+        conn.commit()
+    update_game(legacy_id, {"exe_path": ""})
+    assert get_game(legacy_id)["ownership"] == "owned"
+    assert get_game_ownership(legacy_id) == "owned"
+
+    # add_game accepts explicit ownership and defaults sensibly.
+    pathless_owned_id = add_game("Pathless Owned", "", ownership="owned")
+    installed_wish_id = add_game(
+        "Installed Wish", "/games/wish/game.exe", ownership="wishlist"
+    )
+    pathless_unknown_id = add_game("Pathless Unknown", "", ownership="unknown")
+    assert get_game(pathless_owned_id)["ownership"] == "owned"
+    assert get_game(installed_wish_id)["ownership"] == "wishlist"
+    assert get_game(pathless_unknown_id)["ownership"] == "unknown"
+
+    # Updating ownership bumps sync_local_modified_at.
+    update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
+    update_game(pathless_unknown_id, {"ownership": "owned"})
+    assert get_setting("sync_local_modified_at") != "2000-01-01T00:00:00Z"
+
+
+def test_ownership_predicates_match_shared_fixture():
+    from pathlib import Path
+    from core.ownership import (
+        game_ownership,
+        is_game_installed,
+        is_game_owned,
+        is_game_ownership_unknown,
+        is_game_wishlisted,
+        resolve_ownership,
+    )
+
+    fixture_path = Path(__file__).parent / "fixtures" / "ownership_predicates.json"
+    cases = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert len(cases) >= 10
+    for case in cases:
+        game = case["game"]
+        name = case["name"]
+        assert is_game_installed(game) is case["installed"], name
+        assert game_ownership(game) == case["ownership"], name
+        assert (
+            resolve_ownership(game.get("ownership"), game.get("exe_path"))
+            == case["ownership"]
+        ), name
+        assert is_game_wishlisted(game) is case["wishlisted"], name
+        assert is_game_owned(game) is case["owned"], name
+        assert is_game_ownership_unknown(game) is case["unknown"], name
+
+
+def test_filter_presets_convert_legacy_wishlist_and_round_trip_ownership():
+    from core.database import normalize_filter_preset
+
+    # Legacy Wishlist install state converts to filterOwnership="wishlist" while keeping other rules and sort.
+    legacy = normalize_filter_preset(
+        {
+            "name": "Wanted RPGs",
+            "filterInstallState": "wishlist",
+            "filterEngines": ["RPGM"],
+            "filterExcludedTags": ["netorare"],
+            "sortBy": "rating",
+            "sortDir": "desc",
+            "orGroups": [
+                {
+                    "filterInstallState": "wishlist",
+                    "filterStatuses": ["Not Started"],
+                }
+            ],
+        }
+    )
+    assert legacy is not None
+    assert legacy["filterOwnership"] == "wishlist"
+    assert legacy["filterInstallState"] == ""
+    assert legacy["filterEngines"] == ["RPGM"]
+    assert legacy["filterExcludedTags"] == ["netorare"]
+    assert legacy["sortBy"] == "rating"
+    assert legacy["sortDir"] == "desc"
+    assert legacy["orGroups"][0]["filterOwnership"] == "wishlist"
+    assert legacy["orGroups"][0]["filterInstallState"] == ""
+    assert legacy["orGroups"][0]["filterStatuses"] == ["Not Started"]
+
+    # Independent Owned + Not installed round-trips cleanly.
+    modern = normalize_filter_preset(
+        {
+            "name": "Owned Uninstalled",
+            "filterOwnership": "owned",
+            "filterInstallState": "not_installed",
+            "filterSources": ["dlsite"],
+        }
+    )
+    assert modern is not None
+    assert modern["filterOwnership"] == "owned"
+    assert modern["filterInstallState"] == "not_installed"
+    assert modern["filterSources"] == ["dlsite"]

@@ -187,6 +187,7 @@ export class MockDlsiteAccount {
         title: entry.title,
         developer: entry.developer,
         exe_path: "",
+        ownership: "owned",
         f95_url: "",
         lc_url: "",
         version: "",

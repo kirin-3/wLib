@@ -17,7 +17,7 @@ import {
   forecastText, groupDownloads, holdText, installLabel, isModJob, moveOrder, pauseNeedsConfirm, removeNeedsConfirm, sectionHeading,
   stateChangeAnnouncement, type RowAction,
 } from '../utils/downloadQueue';
-import {isWishlisted} from '../utils/libraryGames';
+import {isInstalled} from '../utils/libraryGames';
 import {formatSpeed} from '../utils/torrentDownloads';
 import {confirmAction} from '../utils/confirm';
 import {openInstallArchive} from '../utils/installArchive';
@@ -205,7 +205,7 @@ function onDragEnd() { draggedId.value = null; dropIndex.value = null; }
 
 function offerInstallLabel(offer: DownloadOffer): string {
   const game = gameFor(offer.game_id);
-  return installLabel({game_wishlisted: !!game && isWishlisted(game)});
+  return installLabel({game_wishlisted: !!game && !isInstalled(game)});
 }
 const offerRunning = (offer: DownloadOffer) => runningGames.value.includes(offer.game_id);
 function installOffer(offer: DownloadOffer) {

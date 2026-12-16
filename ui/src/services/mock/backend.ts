@@ -5,7 +5,7 @@ import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
-import { hasAvailableUpdate, isUpdateSkipped, isWishlisted, normalizeVersion } from "../../utils/libraryGames";
+import { hasAvailableUpdate, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
 import { normalizePlayStatus, validateCustomPlayStatuses } from "../../utils/playStatus";
 import { HTML_PLAYER_FIRST_USE_NOTICE, resolveWebPlayer } from "../../utils/webPlayer";
@@ -685,7 +685,17 @@ export class MockBackend {
         }
         const id = games.reduce((max, game) => Math.max(max, game.id), 0) + 1;
         const originalTitle = String(args[25] || "").trim();
-        const game: GameRecord = { id, title: String(args[0]), exe_path: String(args[1]),
+        const rawOwnership = args[26];
+        let parsedOwnership: "" | "owned" | "wishlist" | "unknown" = "";
+        if (rawOwnership !== undefined && rawOwnership !== null && String(rawOwnership).trim() !== "") {
+          parsedOwnership = parseOwnership(rawOwnership);
+          if (!parsedOwnership) {
+            return { success: false, error: "Ownership must be owned, wishlist, or unknown", error_code: "invalid_ownership" };
+          }
+        }
+        const exePath = String(args[1]);
+        const game: GameRecord = { id, title: String(args[0]), exe_path: exePath,
+          ownership: resolveOwnership(parsedOwnership, exePath),
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
@@ -745,10 +755,28 @@ export class MockBackend {
           }
           fields.lc_url = url;
         }
+        if ("ownership" in fields) {
+          if (fields.ownership === null || fields.ownership === undefined) {
+            delete fields.ownership;
+          } else {
+            const parsed = parseOwnership(fields.ownership);
+            if (!parsed) {
+              return { success: false, error: "Ownership must be owned, wishlist, or unknown", error_code: "invalid_ownership" };
+            }
+            fields.ownership = parsed;
+          }
+        }
         let filledFinishedVersion: string | undefined;
         const nextGames = games.map((game) => {
           if (game.id !== Number(args[0])) return game;
           const merged: Record<string, unknown> = { ...game, ...fields };
+          if ("exe_path" in fields && !("ownership" in fields)) {
+            const installed = isInstalledPath(fields.exe_path);
+            if ((!parseOwnership(game.ownership) && installed !== isInstalled(game)) ||
+                (!isInstalled(game) && installed && isWishlisted(game))) {
+              merged.ownership = "owned";
+            }
+          }
           if ("rating" in fields && !("rating_count" in fields)) {
             merged.rating_count = null;
             merged.rating_site = "";
@@ -2059,7 +2087,7 @@ export class MockBackend {
         return this._mockDownloads.command(method, args);
       case "open_update_download_in_browser": {
         const game = readMockGames().find((entry) => entry.id === Number(args[0]));
-        if (!game || !isWishlisted(game)) return {success:true,mock:true};
+        if (!game || isInstalled(game)) return {success:true,mock:true};
         const link = String(args[1]);
         const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
         const host = link.split("-").at(-1) || "gofile";
@@ -2145,6 +2173,9 @@ export class MockBackend {
         // Like the backend, answer only when the install ends; the dialog
         // polls get_archive_install_status meanwhile.
         const options = isRecord(args[0]) ? args[0] : {};
+        if (options.game_id == null && options.ownership != null && !parseOwnership(options.ownership)) {
+          return { success: false, error: "Ownership must be owned, wishlist, or unknown", error_code: "invalid_ownership" };
+        }
         const total = 300 * 1024 ** 2;
         if (/ambiguous/i.test(String(options.archive_path || "")) && !options.exe_relpath) {
           // Mimics an update whose archive holds launch files but no clear pick.
@@ -2292,7 +2323,7 @@ export class MockBackend {
         }
         const completedIds = JSON.parse(localStorage.getItem("wlib-mock-completed-threads") || "[]") as unknown;
         const completed = Array.isArray(completedIds) && completedIds.includes(game.id);
-        const newlyFinished = completed && !game.thread_completed && !game.exe_path.trim();
+        const newlyFinished = completed && !game.thread_completed && isWishlisted(game);
         // Games listed in "wlib-mock-abandoned-threads" read as Abandoned, like the backend
         // rule: only a known not Abandoned (0) state on a game that is not Archived reports.
         const abandonedIds = JSON.parse(localStorage.getItem("wlib-mock-abandoned-threads") || "[]") as unknown;
@@ -3018,6 +3049,102 @@ export class MockBackend {
           Number(args[0]),
           Array.isArray(args[1]) ? args[1].map((item) => String(item)) : [],
         );
+      case "get_ownership_review": {
+        if (localStorage.getItem("wlib-mock-ownership-review-dismissed") === "1") {
+          return { success: true, mock: true, dismissed: true, candidates: [] };
+        }
+        let candidateIds: number[] = [];
+        try {
+          const parsed: unknown = JSON.parse(localStorage.getItem("wlib-mock-ownership-review") || "[]");
+          if (Array.isArray(parsed)) {
+            candidateIds = parsed.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0);
+          }
+        } catch {
+          candidateIds = [];
+        }
+        if (candidateIds.length === 0) {
+          return { success: true, mock: true, dismissed: true, candidates: [] };
+        }
+        const cohort = new Set(candidateIds);
+        let rawGames: Record<string, unknown>[] = [];
+        try {
+          const parsed: unknown = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
+          if (Array.isArray(parsed)) rawGames = parsed.filter(isRecord);
+        } catch {
+          rawGames = [];
+        }
+        const candidates = rawGames
+          .filter((game) => {
+            const id = typeof game.id === "number" ? game.id : 0;
+            const exePath = typeof game.exe_path === "string" ? game.exe_path : "";
+            const rawOwnership = typeof game.ownership === "string" ? game.ownership : "";
+            return cohort.has(id) && !isInstalledPath(exePath) && rawOwnership === "";
+          })
+          .map((game) => ({
+            id: Number(game.id),
+            title: typeof game.title === "string" ? game.title : "",
+            developer: typeof game.developer === "string" ? game.developer : "",
+            play_status: normalizePlayStatus(typeof game.play_status === "string" ? game.play_status : ""),
+            version: typeof game.version === "string" ? game.version : "",
+            playtime_seconds: typeof game.playtime_seconds === "number" ? game.playtime_seconds : 0,
+            session_count: typeof game.session_count === "number" ? game.session_count : 0,
+            last_installed_at: typeof game.last_installed_at === "string" ? game.last_installed_at : "",
+          }))
+          .sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: "base" }) || a.id - b.id);
+        if (candidates.length === 0) {
+          localStorage.setItem("wlib-mock-ownership-review-dismissed", "1");
+          return { success: true, mock: true, dismissed: true, candidates: [] };
+        }
+        return { success: true, mock: true, dismissed: false, candidates };
+      }
+      case "apply_ownership_review": {
+        if (localStorage.getItem("wlib-mock-ownership-review-dismissed") === "1") {
+          return { success: true, mock: true, updated: 0, changed_game_ids: [] };
+        }
+        const rawIds = args[0];
+        if (!Array.isArray(rawIds)) {
+          return { success: false, mock: true, error: "Game IDs must be a list of numbers.", error_code: "invalid_game_ids" };
+        }
+        const wanted = new Set(
+          rawIds.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0),
+        );
+        let candidateIds: number[] = [];
+        try {
+          const parsed: unknown = JSON.parse(localStorage.getItem("wlib-mock-ownership-review") || "[]");
+          if (Array.isArray(parsed)) {
+            candidateIds = parsed.filter((id): id is number => typeof id === "number" && Number.isInteger(id) && id > 0);
+          }
+        } catch {
+          candidateIds = [];
+        }
+        const cohort = new Set(candidateIds);
+        const updatedIds: number[] = [];
+        try {
+          const parsed: unknown = JSON.parse(localStorage.getItem("wlib-mock-games") || "[]");
+          if (Array.isArray(parsed)) {
+            const nextGames = parsed.map((entry) => {
+              if (!isRecord(entry)) return entry;
+              const id = typeof entry.id === "number" ? entry.id : 0;
+              const exePath = typeof entry.exe_path === "string" ? entry.exe_path : "";
+              const rawOwnership = typeof entry.ownership === "string" ? entry.ownership : "";
+              if (wanted.has(id) && cohort.has(id) && !isInstalledPath(exePath) && rawOwnership === "") {
+                updatedIds.push(id);
+                return { ...entry, ownership: "owned" };
+              }
+              return entry;
+            });
+            localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
+          }
+        } catch {
+          // ignore mock storage errors
+        }
+        localStorage.setItem("wlib-mock-ownership-review-dismissed", "1");
+        return { success: true, mock: true, updated: updatedIds.length, changed_game_ids: updatedIds };
+      }
+      case "dismiss_ownership_review": {
+        localStorage.setItem("wlib-mock-ownership-review-dismissed", "1");
+        return { success: true, mock: true };
+      }
       default:
         return unavailable;
     }

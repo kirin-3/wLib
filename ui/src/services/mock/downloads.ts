@@ -11,7 +11,7 @@ import type {
   DownloadRootStatus,
   UpdateDownloadJob,
 } from "../api";
-import { isWishlisted } from "../../utils/libraryGames";
+import { isInstalled } from "../../utils/libraryGames";
 import { readMockGames } from "./games";
 
 const MIB = 1024 ** 2;
@@ -293,7 +293,7 @@ export class MockDownloads {
     this.demo();
     this.ensureRoots();
     this.advance();
-    const wishlistedIds = new Set(readMockGames().filter(isWishlisted).map((game) => game.id));
+    const uninstalledIds = new Set(readMockGames().filter((game) => !isInstalled(game)).map((game) => game.id));
     const unfinished = this.jobs.filter((job) => job.state !== "ready" && job.kind !== "browser");
     const needed = unfinished.reduce((sum, job) => sum + (job.bytes_total ? Math.max(0, job.bytes_total - job.bytes_done) : 0), 0);
     const free = 212 * 1024 ** 3;
@@ -303,7 +303,7 @@ export class MockDownloads {
       success: true,
       jobs: this.jobs.map((job) => ({
         ...job,
-        game_wishlisted: wishlistedIds.has(job.game_id),
+        game_wishlisted: uninstalledIds.has(job.game_id),
         bytes_done: Math.round(job.bytes_done),
         retry_in: job.state === "retry_wait" && job.retry_at !== null ? Math.max(0, Math.round(job.retry_at - now())) : null,
         details: { ...job.details },
@@ -347,7 +347,7 @@ export class MockDownloads {
     this.renumber();
     const games = readMockGames();
     const game = games.find((entry) => entry.id === gameId);
-    if (!isMod && job.version.trim() && game && isWishlisted(game)) {
+    if (!isMod && job.version.trim() && game && !isInstalled(game)) {
       game.latest_version = job.version;
       localStorage.setItem("wlib-mock-games", JSON.stringify(games));
     }

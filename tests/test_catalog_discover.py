@@ -791,3 +791,55 @@ def test_preview_rows_for_the_new_sites(new_sites_index: Path, tmp_path: Path) -
         "Anime-Sharing",
         "https://www.anime-sharing.com/threads/100/",
     )
+
+
+def test_discover_marks_owned_without_path_as_in_library_and_hides_it(
+    index: Path, tmp_path: Path
+) -> None:
+    conn = sqlite3.connect(tmp_path / "owned_pathless.db")
+    with closing(conn):
+        conn.execute(
+            "CREATE TABLE games (id INTEGER, f95_url TEXT, lc_url TEXT, exe_path TEXT, ownership TEXT)"
+        )
+        conn.execute(
+            "CREATE TABLE game_links (game_id INTEGER, source TEXT, external_id TEXT)"
+        )
+        # Owned without a local path -> in_library (not wishlisted).
+        conn.execute(
+            "INSERT INTO games VALUES (10, 'https://f95zone.to/threads/a.100/', '', '', 'owned')"
+        )
+        # Wishlist with an installed path -> wishlisted.
+        conn.execute(
+            "INSERT INTO games VALUES (11, '', 'https://lewdcorner.com/threads/400/', '/games/wish.exe', 'wishlist')"
+        )
+        # Owned with a missing/disconnected path -> installed (in library).
+        conn.execute(
+            "INSERT INTO games VALUES (12, '', '', '/disconnected/missing.exe', 'owned')"
+        )
+        conn.execute("INSERT INTO game_links VALUES (12, 'dlsite', 'RJ01234567')")
+        conn.commit()
+        identities = catalog_discover.library_identities(conn)
+
+    result = catalog_discover.search(
+        index, catalog_discover.parse_query({}), identities
+    )
+    marks = {
+        str(game["key"]): game["library"]
+        for game in cast(list[dict[str, object]], result["games"])
+    }
+    assert marks["f95:100"] == {"game_id": 12, "state": "installed"}
+    assert marks["lc:400"] == {"game_id": 11, "state": "wishlisted"}
+
+    # When only the pathless Owned game matches f95:100, it marks in_library and Hide my games hides it.
+    pathless_only = [ident for ident in identities if ident[2] == 10]
+    card = catalog_discover.game_card(index, "f95:100", pathless_only)
+    assert card is not None and card["library"] == {
+        "game_id": 10,
+        "state": "in_library",
+    }
+    visible = catalog_discover.search(
+        index, catalog_discover.parse_query({"hide_library": True}), pathless_only
+    )["games"]
+    assert "f95:100" not in {
+        str(game["key"]) for game in cast(list[dict[str, object]], visible)
+    }

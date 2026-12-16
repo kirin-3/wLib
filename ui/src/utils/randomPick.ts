@@ -66,6 +66,6 @@ export const createRandomPicker = (random: RandomSource = Math.random): RandomPi
   };
 };
 
-/** Games in the pool: shown in the library now, without wishlist entries. */
+/** Games in the pool: installed games shown in the library now, regardless of ownership. */
 export const randomPickPool = <T extends { id: number; exe_path?: string | null }>(shown: readonly T[]): T[] =>
   shown.filter((game) => !!(game.exe_path || "").trim());

@@ -41,7 +41,7 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
     """Build a launch request from the persisted game settings."""
     path = str(game.get("exe_path") or "").strip()
     if not path:
-        raise ValueError("Wishlisted games cannot be launched.")
+        raise ValueError("Uninstalled games cannot be launched.")
     mode = normalize_launch_mode(game.get("launch_mode"))
     from core.database import html_builtin_player_enabled
 

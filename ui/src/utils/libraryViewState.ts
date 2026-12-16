@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { LibraryFilterSet } from "./libraryFilters.ts";
-import { LIBRARY_SOURCES, tagFilterKey, type SourceMatch, type TagMatch } from "./libraryGames.ts";
+import { LIBRARY_SOURCES, parseOwnership, tagFilterKey, type GameOwnership, type SourceMatch, type TagMatch } from "./libraryGames.ts";
 import { PLAY_STATUSES } from "./playStatus.ts";
 import { normalizeSeriesFilter, seriesKey } from "./series.ts";
 
@@ -27,7 +27,8 @@ export type FilterCollection =
   | "New since finished"
   | "Unplayed update"
   | "Recently played";
-export type FilterInstallState = "" | "installed" | "wishlist";
+export type FilterOwnership = "" | GameOwnership;
+export type FilterInstallState = "" | "installed" | "not_installed";
 export const FILTER_MIN_RATING_VALUES = ["", "3.5", "4.0", "4.5"] as const;
 export type FilterMinRating = (typeof FILTER_MIN_RATING_VALUES)[number];
 // The Thread state filter section: the developer's state of the game's thread.
@@ -52,6 +53,7 @@ export interface FilterSections {
   presets: boolean;
   collections: boolean;
   status: boolean;
+  ownership: boolean;
   install: boolean;
   rating: boolean;
   threadStates: boolean;
@@ -72,6 +74,7 @@ export interface LibraryViewState {
   sortDir: SortDir;
   filterCollection: FilterCollection;
   filterStatuses: string[];
+  filterOwnership: FilterOwnership;
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
@@ -102,6 +105,7 @@ export interface LibraryFilterPreset {
   name: string;
   filterCollection: FilterCollection;
   filterStatuses: string[];
+  filterOwnership: FilterOwnership;
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
@@ -154,6 +158,7 @@ export const DEFAULT_FILTER_SECTIONS: FilterSections = {
   presets: true,
   collections: true,
   status: true,
+  ownership: true,
   install: true,
   rating: true,
   threadStates: true,
@@ -175,6 +180,7 @@ export const normalizeSourceMatch = (value: unknown): SourceMatch =>
 const defaultFilterGroup = (): LibraryFilterSet => ({
   filterCollection: "All",
   filterStatuses: [],
+  filterOwnership: "",
   filterInstallState: "",
   filterMinRating: "",
   filterThreadStates: [],
@@ -199,6 +205,7 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   sortDir: "asc",
   filterCollection: "All",
   filterStatuses: [],
+  filterOwnership: "",
   filterInstallState: "",
   filterMinRating: "",
   filterThreadStates: [],
@@ -488,6 +495,10 @@ export const normalizeFilterSections = (value: unknown): FilterSections => {
       typeof source?.status === "boolean"
         ? source.status
         : DEFAULT_FILTER_SECTIONS.status,
+    ownership:
+      typeof source?.ownership === "boolean"
+        ? source.ownership
+        : DEFAULT_FILTER_SECTIONS.ownership,
     install:
       typeof source?.install === "boolean"
         ? source.install
@@ -537,10 +548,17 @@ export const normalizeFilterGroup = (
       : DEFAULT_LIBRARY_VIEW_STATE.filterCollection;
 
   const filterStatuses = normalizeFilterStatuses(source.filterStatuses, options.validStatuses);
-  const filterInstallState: FilterInstallState =
-    source.filterInstallState === "installed" || source.filterInstallState === "wishlist"
-      ? source.filterInstallState
-      : "";
+  const rawInstall = typeof source.filterInstallState === "string" ? source.filterInstallState.trim().toLowerCase() : "";
+  const parsedOwnership = parseOwnership(source.filterOwnership);
+  let filterOwnership: FilterOwnership = parsedOwnership;
+  let filterInstallState: FilterInstallState = "";
+  if (rawInstall === "wishlist") {
+    // Legacy view/preset: Wishlist used to live in filterInstallState.
+    filterOwnership = parsedOwnership || "wishlist";
+    filterInstallState = "";
+  } else if (rawInstall === "installed" || rawInstall === "not_installed") {
+    filterInstallState = rawInstall;
+  }
   const filterMinRating: FilterMinRating =
     typeof source.filterMinRating === "string" &&
     (FILTER_MIN_RATING_VALUES as readonly string[]).includes(source.filterMinRating)
@@ -597,6 +615,7 @@ export const normalizeFilterGroup = (
   return {
     filterCollection,
     filterStatuses,
+    filterOwnership,
     filterInstallState,
     filterMinRating,
     filterThreadStates,
@@ -637,6 +656,7 @@ export const normalizeFilterAndSort = (
   return {
     filterCollection: group.filterCollection,
     filterStatuses: group.filterStatuses,
+    filterOwnership: group.filterOwnership,
     filterInstallState: group.filterInstallState,
     filterMinRating: group.filterMinRating,
     filterThreadStates: group.filterThreadStates,
@@ -659,6 +679,7 @@ export const normalizeFilterAndSort = (
 const filterGroupHasRules = (group: LibraryFilterSet): boolean =>
   group.filterCollection !== "All" ||
   group.filterStatuses.length > 0 ||
+  group.filterOwnership !== "" ||
   group.filterInstallState !== "" ||
   group.filterMinRating !== "" ||
   group.filterThreadStates.length > 0 ||
@@ -675,6 +696,7 @@ const filterGroupHasRules = (group: LibraryFilterSet): boolean =>
 const copyFilterGroup = (group: LibraryFilterSet): LibraryFilterSet => ({
   filterCollection: group.filterCollection,
   filterStatuses: [...group.filterStatuses],
+  filterOwnership: group.filterOwnership,
   filterInstallState: group.filterInstallState,
   filterMinRating: group.filterMinRating,
   filterThreadStates: [...group.filterThreadStates],
@@ -713,6 +735,7 @@ export const presetToFilterGroups = (preset: LibraryFilterPreset): LibraryFilter
   const first: LibraryFilterSet = {
     filterCollection: preset.filterCollection,
     filterStatuses: [...preset.filterStatuses],
+    filterOwnership: preset.filterOwnership,
     filterInstallState: preset.filterInstallState,
     filterMinRating: preset.filterMinRating,
     filterThreadStates: [...preset.filterThreadStates],

@@ -250,6 +250,7 @@ class DiscoverMixin(LibraryMixin):
                 arguments[key] = entry[key]
         if isinstance(entry.get("thread_states_seen_at"), str):
             arguments["thread_states_seen_at"] = entry["thread_states_seen_at"]
+        arguments["ownership"] = database.OWNERSHIP_WISHLIST
         return arguments
 
     def add_discover_game(self, key: object = "") -> dict[str, object]:
@@ -342,7 +343,12 @@ class DiscoverMixin(LibraryMixin):
             queued = queue is not None and any(
                 job.game_id == game for job in queue.jobs()
             )
-            if stored is None or str(stored.get("exe_path") or "").strip() or queued:
+            if (
+                stored is None
+                or database.is_game_installed(stored)
+                or not database.is_game_wishlisted(stored)
+                or queued
+            ):
                 games.discard(game)
                 return {"success": True, "removed": False}
             result = self.delete_game(game)

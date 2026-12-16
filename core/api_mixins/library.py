@@ -715,6 +715,7 @@ class LibraryMixin(ApiBase):
         thread_abandoned: bool | None = None,
         thread_states_seen_at: str = "",
         original_title: str = "",
+        ownership: object = "",
         *,
         fetch_metadata: bool = True,
     ) -> dict[str, object]:
@@ -839,6 +840,18 @@ class LibraryMixin(ApiBase):
                 "error_code": "invalid_exe_path",
             }
 
+        parsed_ownership = ""
+        if ownership is not None and (
+            not isinstance(ownership, str) or ownership.strip() != ""
+        ):
+            parsed_ownership = database.parse_ownership(ownership)
+            if not parsed_ownership:
+                return {
+                    "success": False,
+                    "error": "Ownership must be owned, wishlist, or unknown",
+                    "error_code": "invalid_ownership",
+                }
+
         add_game_fn = cast(
             Callable[..., int | None],
             add_game,
@@ -872,13 +885,14 @@ class LibraryMixin(ApiBase):
                     attach_id = linked_ids[0]
                     # Adding with an executable installs a wishlisted match
                     # instead of dropping the path the user just chose.
-                    if (
-                        exe_path.strip()
-                        and not str(linked_game.get("exe_path") or "").strip()
-                    ):
+                    if exe_path.strip() and not database.is_game_installed(linked_game):
                         attach_fields["exe_path"] = exe_path
                         if version.strip():
                             attach_fields["version"] = version
+                        if parsed_ownership:
+                            attach_fields["ownership"] = parsed_ownership
+                        elif database.is_game_wishlisted(linked_game):
+                            attach_fields["ownership"] = database.OWNERSHIP_OWNED
             if attach_id is None:
                 return {
                     "success": False,
@@ -896,6 +910,7 @@ class LibraryMixin(ApiBase):
                     partner_url,
                     exe_path=exe_path,
                     version=version,
+                    ownership=parsed_ownership,
                 ):
                     return self._integrity_error_response(
                         sqlite3.IntegrityError(
@@ -975,6 +990,7 @@ class LibraryMixin(ApiBase):
                     if normalized_lc
                     else [],
                     original_title=str(original_title or "").strip(),
+                    ownership=parsed_ownership,
                     **({"user_links": manual_links} if manual_links else {}),
                 )
             if game_id is not None and attach_id is None and normalized_lc:
@@ -1489,6 +1505,19 @@ class LibraryMixin(ApiBase):
             updated_fields["launch_mode"] = normalize_launch_mode(
                 updated_fields["launch_mode"]
             )
+        if "ownership" in updated_fields:
+            raw_ownership = updated_fields["ownership"]
+            if raw_ownership is None:
+                _ = updated_fields.pop("ownership", None)
+            else:
+                parsed_update_ownership = database.parse_ownership(raw_ownership)
+                if not parsed_update_ownership:
+                    return {
+                        "success": False,
+                        "error": "Ownership must be owned, wishlist, or unknown",
+                        "error_code": "invalid_ownership",
+                    }
+                updated_fields["ownership"] = parsed_update_ownership
         if "display_server" in updated_fields:
             updated_fields["display_server"] = display_server.normalize_game_value(
                 updated_fields["display_server"]
@@ -1733,4 +1762,51 @@ class LibraryMixin(ApiBase):
             return {
                 "success": False,
                 "error": str(exc) or "Could not load thread details.",
+            }
+
+    def get_ownership_review(self) -> dict[str, object]:
+        """Return remaining pre-upgrade pathless candidates for the one-time review."""
+        try:
+            result = database.get_ownership_review_candidates()
+            return {"success": True, **result}
+        except Exception as exc:
+            return {
+                "success": False,
+                "dismissed": True,
+                "candidates": [],
+                "error": str(exc) or "Could not load ownership review.",
+            }
+
+    def apply_ownership_review(self, game_ids: object = None) -> dict[str, object]:
+        """Mark only checked legacy review candidates as Owned and close the review."""
+        ids = [] if game_ids is None else self._coerce_id_list(game_ids)
+        if ids is None:
+            return {
+                "success": False,
+                "error": "Game IDs must be a list of numbers.",
+                "error_code": "invalid_game_ids",
+            }
+        try:
+            result = database.apply_ownership_review(ids)
+            updated_ids = result["updated_ids"]
+            return {
+                "success": True,
+                "updated": result["updated"],
+                "changed_game_ids": updated_ids,
+            }
+        except Exception as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not apply ownership review.",
+            }
+
+    def dismiss_ownership_review(self) -> dict[str, object]:
+        """Close the one-time legacy ownership review on this device without changing games."""
+        try:
+            database.dismiss_ownership_review()
+            return {"success": True}
+        except Exception as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not dismiss ownership review.",
             }

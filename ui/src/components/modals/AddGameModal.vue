@@ -8,9 +8,11 @@ import {
   CONSERVATIVE_PLATFORM_CAPABILITIES,
   type GameMatchCandidate,
   type GameMatchConflict,
+  type GameOwnership,
   type PlatformCapabilities,
   type StoreLink,
 } from "../../services/api";
+import { OWNERSHIP_LABELS, OWNERSHIP_VALUES } from "../../utils/ownership";
 import {
   computeAddGameFieldFill,
   folderNameFromExePath,
@@ -62,6 +64,7 @@ interface AddGamePayload {
   title: string;
   original_title: string;
   exe_path: string;
+  ownership?: GameOwnership;
   f95_url: string;
   lc_url: string;
   lc_dismissed: string;
@@ -98,6 +101,16 @@ const submittedSiteLinks = computed(() => otherSitePages.value.split(/\r?\n/).ma
 const title = ref("");
 const originalTitle = ref("");
 const exePath = ref("");
+const ownership = ref<GameOwnership>("wishlist");
+const ownershipUserChosen = ref(false);
+const ownershipOptions = OWNERSHIP_VALUES.map((value) => ({
+  value,
+  label: OWNERSHIP_LABELS[value],
+}));
+const onOwnershipChange = (event: Event) => {
+  ownershipUserChosen.value = true;
+  ownership.value = (event.target as HTMLSelectElement).value as GameOwnership;
+};
 const f95Url = ref("");
 const lcUrl = ref("");
 const lcEnabled = ref(false);
@@ -370,6 +383,7 @@ const parseImportedTags = (rawTags: string): string => {
 
 // Unsaved input: any value the user can enter differs from the form as it opened.
 const draftKey = () => addGameDraftKey({
+  ownership: ownershipUserChosen.value ? ownership.value : "",
   links: links.value, otherSitePages: otherSitePages.value, title: title.value,
   originalTitle: originalTitle.value, exePath: exePath.value, f95Url: f95Url.value,
   lcUrl: lcUrl.value, version: version.value, coverImage: coverImage.value, tags: tags.value,
@@ -445,6 +459,8 @@ watch(
     title.value = "";
     originalTitle.value = "";
     exePath.value = "";
+    ownership.value = "wishlist";
+    ownershipUserChosen.value = false;
     f95Url.value = "";
     lcUrl.value = "";
     lcSuggested.value = "";
@@ -521,6 +537,7 @@ const closeFromBackdrop = () => {
 const installFromArchive = async () => {
   if (props.saving || isSubmitting.value || lcError.value || f95Error.value || findingPartner.value) return;
   const seed = {
+    ...(ownershipUserChosen.value ? { ownership: ownership.value } : {}),
     links: [...links.value, ...submittedSiteLinks.value],
     title: title.value, version: version.value, creator: developer.value,
     engine: engine.value, f95Url: f95Url.value, coverImage: coverImage.value,
@@ -623,7 +640,12 @@ const browseExe = async () => {
   }
 };
 
-watch(exePath, () => { exeError.value = ""; });
+watch(exePath, () => {
+  exeError.value = "";
+  if (!ownershipUserChosen.value) {
+    ownership.value = exePath.value.trim() ? "owned" : "wishlist";
+  }
+});
 
 const canWishlist = computed(() => canAddToWishlist({
   links: links.value, sitePages: submittedSiteLinks.value, f95Url: f95Url.value, lcUrl: lcUrl.value,
@@ -727,6 +749,7 @@ const save = () => {
     title: title.value.trim(),
     original_title: originalTitle.value.trim(),
     exe_path: exePath.value.trim(),
+    ownership: ownership.value,
     f95_url: f95Url.value.trim(),
     lc_url: normalizeLcThreadUrl(lcUrl.value),
     lc_dismissed: dismissedLc.value,
@@ -977,12 +1000,27 @@ const save = () => {
             <p v-if="exeError" id="add-game-exe-error" class="add-game-error" role="alert">{{ exeError }}</p>
             <p id="add-game-exe-hint" class="add-game-hint mt-2">
               The .exe or .sh file that launches the game.
-              <span v-if="canWishlist">Leave empty to add to your wishlist.</span>
+              <span v-if="canWishlist">Leave empty to keep it not installed.</span>
               <template v-if="detectedText">
                 Detected in the file:
                 <span style="color: var(--text-secondary)">{{ detectedText }}</span>
               </template>
             </p>
+          </div>
+          <div>
+            <label for="add-game-ownership" class="add-game-label settings-field-label">
+              Ownership
+            </label>
+            <select
+              id="add-game-ownership"
+              :value="ownership"
+              class="settings-input w-full"
+              @change="onOwnershipChange"
+            >
+              <option v-for="option in ownershipOptions" :key="option.value" :value="option.value">
+                {{ option.label }}
+              </option>
+            </select>
           </div>
         </section>
 

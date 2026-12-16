@@ -1097,61 +1097,97 @@ def _where(query: DiscoverQuery) -> tuple[str, list[object]]:
 @dataclass(frozen=True)
 class LibraryMark:
     game_id: int
-    state: str  # "installed" or "wishlisted"
+    state: str  # "installed", "in_library", or "wishlisted"
 
 
-LibraryIdentity = tuple[str, str, int, bool]
+# (kind, value, game_id, priority_rank) where rank 2 = non-wishlisted installed,
+# 1 = non-wishlisted not installed, 0 = wishlisted.
+LibraryIdentity = tuple[str, str, int, int]
 
 
 def library_identities(conn: sqlite3.Connection) -> list[LibraryIdentity]:
-    """`(kind, value, game id, installed)` for each identity of each library game."""
+    """`(kind, value, game id, state rank)` for each identity of each library game."""
+    from core.ownership import is_installed_path, resolve_ownership
+
     found: list[LibraryIdentity] = []
-    games = cast(
-        list[tuple[int, object, object, object]],
-        conn.execute("SELECT id, f95_url, lc_url, exe_path FROM games").fetchall(),
-    )
-    installed: dict[int, bool] = {}
-    for game_id, f95_url, lc_url, exe_path in games:
-        installed[game_id] = bool(str(exe_path or "").strip())
+    cols = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            conn.execute("PRAGMA table_info(games)").fetchall(),
+        )
+        if len(row) > 1 and row[1]
+    }
+    if "ownership" in cols:
+        games = cast(
+            list[tuple[int, object, object, object, object]],
+            conn.execute(
+                "SELECT id, f95_url, lc_url, exe_path, ownership FROM games"
+            ).fetchall(),
+        )
+    else:
+        games = [
+            (game_id, f95_url, lc_url, exe_path, "")
+            for game_id, f95_url, lc_url, exe_path in cast(
+                list[tuple[int, object, object, object]],
+                conn.execute(
+                    "SELECT id, f95_url, lc_url, exe_path FROM games"
+                ).fetchall(),
+            )
+        ]
+    ranks: dict[int, int] = {}
+    for game_id, f95_url, lc_url, exe_path, raw_ownership in games:
+        installed = is_installed_path(exe_path)
+        ownership = resolve_ownership(raw_ownership, exe_path)
+        ranks[game_id] = 0 if ownership == "wishlist" else (2 if installed else 1)
         if thread := f95zone.extract_thread_id(f95_url):
-            found.append(("f95", thread, game_id, installed[game_id]))
+            found.append(("f95", thread, game_id, ranks[game_id]))
         if thread := lewdcorner.extract_thread_id(lc_url):
-            found.append(("lc", thread, game_id, installed[game_id]))
+            found.append(("lc", thread, game_id, ranks[game_id]))
     for game_id, source, external_id in cast(
         list[tuple[int, str, str]],
         conn.execute("SELECT game_id, source, external_id FROM game_links").fetchall(),
     ):
-        if game_id in installed and source in MATCHABLE_SOURCES:
+        if game_id in ranks and source in MATCHABLE_SOURCES:
             kind, value = _identity(str(source), str(external_id))
-            found.append((kind, value, game_id, installed[game_id]))
+            found.append((kind, value, game_id, ranks[game_id]))
     return found
 
 
 def _library_marks(
     conn: sqlite3.Connection, identities: Iterable[LibraryIdentity]
 ) -> dict[str, LibraryMark]:
-    """Group key -> the library game it matches; an installed game wins."""
-    identities = list(identities)
+    """Group key -> the library game it matches; non-wishlisted installed wins."""
+    normalized_identities: list[tuple[str, str, int, int]] = []
+    for kind, value, game_id, raw_rank in identities:
+        # Accept legacy boolean (True -> installed/2, False -> wishlisted/0) as well as int ranks.
+        if isinstance(raw_rank, bool):
+            rank = 2 if raw_rank else 0
+        else:
+            rank = int(raw_rank)
+        normalized_identities.append((kind, value, game_id, rank))
     threads = {
         (game_id, kind): value
-        for kind, value, game_id, _installed in identities
+        for kind, value, game_id, _rank in normalized_identities
         if kind in ("f95", "lc")
     }
     _ = conn.execute(
         "CREATE TEMP TABLE IF NOT EXISTS library_ids "
-        + "(kind TEXT, value TEXT, game_id INTEGER, installed INTEGER)"
+        + "(kind TEXT, value TEXT, game_id INTEGER, rank INTEGER)"
     )
     _ = conn.execute("DELETE FROM temp.library_ids")
-    _ = conn.executemany("INSERT INTO temp.library_ids VALUES (?, ?, ?, ?)", identities)
+    _ = conn.executemany(
+        "INSERT INTO temp.library_ids VALUES (?, ?, ?, ?)", normalized_identities
+    )
     marks: dict[str, LibraryMark] = {}
-    for key, game_id, installed, kind, card_f95, card_lc in cast(
+    for key, game_id, rank, kind, card_f95, card_lc in cast(
         list[tuple[str, int, int, str, int | None, int | None]],
         conn.execute(
-            "SELECT e.key, l.game_id, l.installed, l.kind, g.f95_id, g.lc_id "
+            "SELECT e.key, l.game_id, l.rank, l.kind, g.f95_id, g.lc_id "
             + "FROM temp.library_ids l "
             + "JOIN entry_ids e ON e.kind = l.kind AND e.value = l.value "
             + "JOIN games g ON g.key = e.key "
-            + "ORDER BY l.installed DESC, l.game_id"
+            + "ORDER BY l.rank DESC, l.game_id"
         ).fetchall(),
     ):
         # The games row holds the group's own threads. entry_ids also holds
@@ -1163,9 +1199,10 @@ def _library_marks(
                 card_lc is not None and local_lc and str(card_lc) != local_lc
             ):
                 continue
-        _ = marks.setdefault(
-            key, LibraryMark(game_id, "installed" if installed else "wishlisted")
+        state = (
+            "installed" if rank >= 2 else ("in_library" if rank == 1 else "wishlisted")
         )
+        _ = marks.setdefault(key, LibraryMark(game_id, state))
     _ = conn.execute(
         "CREATE TEMP TABLE IF NOT EXISTS library_keys (key TEXT PRIMARY KEY)"
     )

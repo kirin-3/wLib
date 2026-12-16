@@ -32,6 +32,7 @@ import {
   hasAdditionalLaunchTargets,
   hasAvailableUpdate,
   hasUnplayedUpdate,
+  isInstalled,
   isWishlisted,
 } from "../../utils/libraryGames";
 import { updateTagPresentation } from "../../utils/libraryUpdateAction";
@@ -72,6 +73,7 @@ const emit = defineEmits<{
 
 // Compact and banner both draw image-only tiles (cover, overlay, bottom row).
 const isImageTileLayout = computed(() => props.layoutMode === "compact" || props.layoutMode === "banner");
+const installed = computed(() => isInstalled(props.game));
 const wishlisted = computed(() => isWishlisted(props.game));
 const updateAvailable = computed(() => hasAvailableUpdate(props.game));
 const unplayed = computed(() => hasUnplayedUpdate(props.game));
@@ -79,10 +81,10 @@ const playStatus = computed(() => getGamePlayStatusMeta(props.game));
 const playtimeText = computed(() => formatPlaytime(props.game.playtime_seconds));
 const rating = computed(() => (isImageTileLayout.value ? null : formatCardRating(props.game)));
 // Play stays quiet until the card is hovered or focused; Stop and Set up keep their own look.
-const quietPlay = computed(() => !props.running && !wishlisted.value);
+const quietPlay = computed(() => !props.running && installed.value);
 const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running));
 const effectiveTargets = computed(() => (props.menuOpen ? getEffectiveLaunchTargets(props.game) : []));
-const playVerb = computed(() => (wishlisted.value ? "Set up" : props.running ? "Stop" : "Play"));
+const playVerb = computed(() => (!installed.value ? "Set up" : props.running ? "Stop" : "Play"));
 const playLabel = computed(() => `${playVerb.value} ${props.game.title}`);
 const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : playLabel.value));
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
@@ -287,16 +289,16 @@ const onUpdateClick = (event: MouseEvent) => {
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState"
             class="compact-play-btn rounded-md p-2"
-            :class="[wishlisted ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
+            :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
             :aria-label="playLabel"
             :title="playTitle"
           >
             <IconPlayerStopFilled
-              v-if="!wishlisted && running"
+              v-if="installed && running"
               class="w-3.5 h-3.5"
               aria-hidden="true"
             />
-            <IconDownload v-else-if="wishlisted" class="w-3.5 h-3.5" aria-hidden="true" />
+            <IconDownload v-else-if="!installed" class="w-3.5 h-3.5" aria-hidden="true" />
             <IconPlayerPlayFilled v-else class="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
@@ -383,14 +385,14 @@ const onUpdateClick = (event: MouseEvent) => {
             :title="playTitle"
             :aria-label="playLabel"
             class="play-btn ui-action-btn px-2.5 py-1.5 rounded-lg text-xs font-bold"
-            :class="[wishlisted ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
+            :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
           >
             <IconPlayerStopFilled
-              v-if="!wishlisted && running"
+              v-if="installed && running"
               class="ui-action-icon"
               aria-hidden="true"
             />
-            <IconDownload v-else-if="wishlisted" class="ui-action-icon" aria-hidden="true" />
+            <IconDownload v-else-if="!installed" class="ui-action-icon" aria-hidden="true" />
             <IconPlayerPlayFilled v-else class="ui-action-icon" aria-hidden="true" />{{ playVerb }}
           </button>
           <button

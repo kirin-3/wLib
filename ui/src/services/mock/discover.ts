@@ -6,6 +6,7 @@
 // The mock catalog is generated: 240 games over the five sites, so paging,
 // filters and sorts can be tried. Set localStorage "wlib-mock-discover" to
 // "building" to see the loading state.
+import { isInstalled, isWishlisted } from "../../utils/ownership";
 import type {
   AppliedGameMatch,
   DiscoverCard,
@@ -409,7 +410,9 @@ const libraryMark = (entry: DiscoverCard, games: GameRecord[]): DiscoverCard["li
     (entry.lc_id !== null && threadId(game.lc_url, /lewdcorner\.com\/threads\/(?:[^/]*\.)?(\d+)/) === String(entry.lc_id)) ||
     (game.links || []).some((link) =>
       (link.source === "dlsite" && link.id === entry.dlsite_id) || (link.source === "vndb" && link.id === entry.vndb_id)));
-  return match ? { game_id: match.id, state: match.exe_path.trim() ? "installed" : "wishlisted" } : null;
+  if (!match) return null;
+  const state = isWishlisted(match) ? "wishlisted" : isInstalled(match) ? "installed" : "in_library";
+  return { game_id: match.id, state };
 };
 
 // While the mock library is empty, two cards in the first row show the

@@ -25,6 +25,7 @@ from collections.abc import Callable
 from core.api import APP_VERSION
 from core.app_log import RepeatLimiter
 from core.f95zone import extract_thread_id, normalize_thread_url
+from core.ownership import OWNERSHIP_WISHLIST, is_game_wishlisted
 
 if TYPE_CHECKING:
     from webview import Window
@@ -365,7 +366,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
 
                 if resolve_page(str(url), ids)["attach_lc_available"]:
                     payload["attach_lc_available"] = True
-            payload["wishlisted"] = not str(matching_game.get("exe_path") or "").strip()
+            payload["wishlisted"] = is_game_wishlisted(matching_game)
             play_status = matching_game.get("play_status")
             if isinstance(play_status, str) and play_status.strip():
                 payload["playStatus"] = play_status.strip()
@@ -1196,6 +1197,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                                 payload.get("thread_states_seen_at") or ""
                             ),
                             original_title=str(payload.get("original_title") or ""),
+                            ownership=OWNERSHIP_WISHLIST,
                         )
                         added_id = wishlist_response.get("id")
                         if (

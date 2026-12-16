@@ -113,10 +113,33 @@ test("banner layout is accepted from the legacy layout key", () => {
   assert.equal(restored.state.layoutMode, "banner");
 });
 
-test("install state filter survives persistence", () => {
+test("ownership and install state filters survive persistence and convert legacy wishlist install filter", () => {
   const storage = new MemoryStorage();
-  saveLibraryViewState(storage, normalizeLibraryViewState({ filterInstallState: "wishlist" }));
-  assert.equal(readLibraryViewState(storage).state.filterInstallState, "wishlist");
+  saveLibraryViewState(
+    storage,
+    normalizeLibraryViewState({ filterOwnership: "owned", filterInstallState: "not_installed" }),
+  );
+  const restored = readLibraryViewState(storage).state;
+  assert.equal(restored.filterOwnership, "owned");
+  assert.equal(restored.filterInstallState, "not_installed");
+
+  // Legacy saved view with filterInstallState="wishlist" + another rule converts cleanly across restart.
+  storage.setItem(
+    LIBRARY_VIEW_STATE_STORAGE_KEY,
+    JSON.stringify({
+      version: 1,
+      filterInstallState: "wishlist",
+      filterStatuses: ["Plan to Play"],
+      sortBy: "rating",
+      sortDir: "desc",
+    }),
+  );
+  const legacy = readLibraryViewState(storage).state;
+  assert.equal(legacy.filterOwnership, "wishlist");
+  assert.equal(legacy.filterInstallState, "");
+  assert.deepEqual(legacy.filterStatuses, ["Plan to Play"]);
+  assert.equal(legacy.sortBy, "rating");
+  assert.equal(legacy.sortDir, "desc");
   assert.equal(normalizeLibraryViewState({ filterInstallState: "invalid" }).filterInstallState, "");
 });
 
@@ -168,6 +191,7 @@ test("readLibraryViewState migrates legacy keys when no blob exists", () => {
     presets: true,
     collections: false,
     status: true,
+    ownership: true,
     install: true,
     rating: true,
     threadStates: true,
@@ -269,6 +293,7 @@ test("readLibraryViewState prefers current blob and prunes unsupported engines a
     presets: true,
     collections: true,
     status: false,
+    ownership: true,
     install: true,
     rating: true,
     threadStates: true,
@@ -321,6 +346,7 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterSources: [],
     filterCollection: "Favorites",
     filterStatuses: ["Playing"],
+    filterOwnership: "",
     filterInstallState: "installed",
     filterMinRating: "",
     filterThreadStates: [],
@@ -358,6 +384,7 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterSources: [],
     filterCollection: "All",
     filterStatuses: ["Playing", "Ghost"],
+    filterOwnership: "",
     filterInstallState: "",
     filterMinRating: "",
     filterThreadStates: [],
@@ -583,7 +610,7 @@ test("source filters validate fixed keys and default for older state and presets
   assert.deepEqual(normalizeFilterPreset({ name: "Old" })?.filterSources, []);
   assert.deepEqual(normalizeFilterPreset({ name: "New", filterSources: ["dlsite", "unknown"] })?.filterSources, ["dlsite"]);
   assert.deepEqual(normalizeLibraryViewState({ filterSections: { presets: false, collections: false, status: true, engines: false, tags: true } }).filterSections,
-    { presets: false, collections: false, status: true, install: true, rating: true, threadStates: true, sourceIssues: true, sources: true, engines: false, tags: true, series: true });
+    { presets: false, collections: false, status: true, ownership: true, install: true, rating: true, threadStates: true, sourceIssues: true, sources: true, engines: false, tags: true, series: true });
 });
 
 test("sort menu choice uses the field's default direction and keeps the active field", () => {
@@ -907,7 +934,8 @@ test("filterGroups, filterSelectedGroup, and match choices round trip, migrate o
   assert.equal(oldRestored.filterGroups[0]?.filterTagMatch, "all");
   assert.equal(oldRestored.filterGroups[0]?.filterSourceMatch, "any");
 
-  // Multi-group state round trips with selected group and per-group match choices.
+  // Multi-group state round trips with selected group and per-group match choices;
+  // legacy group 2 filterInstallState="wishlist" converts to filterOwnership="wishlist".
   const multi = normalizeLibraryViewState({
     filterGroups: [
       { filterInstallState: "installed", filterStatuses: ["Plan to play"], filterTagMatch: "any" },
@@ -919,7 +947,8 @@ test("filterGroups, filterSelectedGroup, and match choices round trip, migrate o
   const restoredMulti = readLibraryViewState(storage).state;
   assert.equal(restoredMulti.filterGroups.length, 2);
   assert.equal(restoredMulti.filterSelectedGroup, 1);
-  assert.equal(restoredMulti.filterInstallState, "wishlist");
+  assert.equal(restoredMulti.filterOwnership, "wishlist");
+  assert.equal(restoredMulti.filterInstallState, "");
   assert.deepEqual(restoredMulti.filterStatuses, ["Not started"]);
   assert.equal(restoredMulti.filterSourceMatch, "all");
   assert.equal(restoredMulti.filterTagMatch, "all");
@@ -994,7 +1023,7 @@ test("presets round trip OR groups and match choices, drop empty groups, and loa
     [
       { ...oldGroups[0]!, filterEngines: [], filterInstallState: "installed", filterStatuses: ["Plan to play"], filterTagMatch: "any" },
       { ...oldGroups[0]!, filterEngines: [] }, // empty -> dropped
-      { ...oldGroups[0]!, filterEngines: [], filterInstallState: "wishlist", filterStatuses: ["Not started"], filterSourceMatch: "all", filterSources: ["f95", "lc"] },
+      { ...oldGroups[0]!, filterEngines: [], filterOwnership: "wishlist", filterInstallState: "", filterStatuses: ["Not started"], filterSourceMatch: "all", filterSources: ["f95", "lc"] },
     ],
     { sortBy: "weighted_rating", sortDir: "desc" },
   );
@@ -1002,7 +1031,8 @@ test("presets round trip OR groups and match choices, drop empty groups, and loa
   assert.equal(built.filterInstallState, "installed");
   assert.equal(built.filterTagMatch, "any");
   assert.equal(built.orGroups.length, 1);
-  assert.equal(built.orGroups[0]?.filterInstallState, "wishlist");
+  assert.equal(built.orGroups[0]?.filterOwnership, "wishlist");
+  assert.equal(built.orGroups[0]?.filterInstallState, "");
   assert.equal(built.orGroups[0]?.filterSourceMatch, "all");
 
   // Smart collection loader preserves all groups and match choices.

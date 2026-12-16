@@ -59,7 +59,7 @@ test("two groups: (Installed AND Plan to play) OR (Wishlist AND Not started)", (
 
   const groups = [
     withRules({ filterInstallState: "installed", filterStatuses: ["Plan to play"] }),
-    withRules({ filterInstallState: "wishlist", filterStatuses: ["Not started"] }),
+    withRules({ filterOwnership: "wishlist", filterStatuses: ["Not started"] }),
   ];
 
   const matched = [installedPlan, installedNotStarted, wishlistPlan, wishlistNotStarted]
@@ -100,7 +100,7 @@ test("search combines with OR groups across all groups", () => {
   const otherInstalled = makeGame({ title: "Forest Tale", exe_path: "/c", play_status: "Plan to play" });
   const groups = [
     withRules({ filterInstallState: "installed", filterStatuses: ["Plan to play"] }),
-    withRules({ filterInstallState: "wishlist", filterStatuses: ["Not started"] }),
+    withRules({ filterOwnership: "wishlist", filterStatuses: ["Not started"] }),
   ];
   const shown = [academyInstalled, academyWishlist, otherInstalled]
     .filter((g) => matchesGameSearch({ id: 1, ...g }, "academy") && gameMatchesFilterGroups(g, groups))
@@ -213,7 +213,7 @@ test("activeFilterGroupCount sums active sections over all groups and ignores ma
   // Two groups with install state + play status each = 4.
   const groups = [
     withRules({ filterInstallState: "installed", filterStatuses: ["Plan to play"] }),
-    withRules({ filterInstallState: "wishlist", filterStatuses: ["Not started"] }),
+    withRules({ filterOwnership: "wishlist", filterStatuses: ["Not started"] }),
   ];
   assert.equal(activeFilterGroupCount(groups), 4);
 });
@@ -264,4 +264,24 @@ test("source issues count as one filter group, produce chips, and clear cleanly"
   const afterClear = emptyFilterSet();
   assert.deepEqual(afterClear.filterSourceIssues, []);
   assert.equal(activeFilterSectionCount(afterClear), 0);
+});
+
+
+test("ownership-only group starts a clean second group and removing ownership keeps install state", () => {
+  const first = withRules({ filterOwnership: "owned", filterInstallState: "not_installed" });
+  const added = addFilterGroup([first], 0);
+  assert.equal(added.groups.length, 2);
+  assert.equal(added.selectedIndex, 1);
+  assert.equal(added.groups[0]?.filterOwnership, "owned");
+  assert.equal(added.groups[0]?.filterInstallState, "not_installed");
+  assert.equal(added.groups[1]?.filterOwnership, "");
+  assert.equal(added.groups[1]?.filterInstallState, "");
+
+  const removed = removeChipInFilterGroups(added.groups, 0, 0, {
+    kind: "ownership",
+    value: "owned",
+    excluded: false,
+  });
+  assert.equal(removed.groups[0]?.filterOwnership, "");
+  assert.equal(removed.groups[0]?.filterInstallState, "not_installed");
 });

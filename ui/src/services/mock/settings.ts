@@ -4,7 +4,8 @@ import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingStatus, Onboa
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
 import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
-import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, type FilterMinRating } from "../../utils/libraryViewState";
+import { parseOwnership } from "../../utils/ownership";
+import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, type FilterInstallState, type FilterMinRating, type FilterOwnership } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
 import { normalizeDisplayServer } from "../../utils/displayServer";
 
@@ -110,19 +111,23 @@ const lcPlusMode = (source: Record<string, unknown>): LcPlusMode =>
 const stringList = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : [];
 
-const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilterSet => ({
-  filterCollection:
-    typeof source.filterCollection === "string" &&
-    ["All", "Favorites", "Updates available", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
-      ? (source.filterCollection as LibraryFilterPreset["filterCollection"])
-      : "All",
-  filterStatuses: Array.isArray(source.filterStatuses)
-    ? source.filterStatuses.filter((status): status is string => typeof status === "string")
-    : [],
-  filterInstallState:
-    source.filterInstallState === "installed" || source.filterInstallState === "wishlist"
-      ? source.filterInstallState
-      : "",
+const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilterSet => {
+  const rawInstall = typeof source.filterInstallState === "string" ? source.filterInstallState.trim().toLowerCase() : "";
+  const parsedOwnership = parseOwnership(source.filterOwnership);
+  const filterOwnership: FilterOwnership = rawInstall === "wishlist" ? (parsedOwnership || "wishlist") : parsedOwnership;
+  const filterInstallState: FilterInstallState =
+    rawInstall === "installed" || rawInstall === "not_installed" ? rawInstall : "";
+  return {
+    filterCollection:
+      typeof source.filterCollection === "string" &&
+      ["All", "Favorites", "Updates available", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
+        ? (source.filterCollection as LibraryFilterPreset["filterCollection"])
+        : "All",
+    filterStatuses: Array.isArray(source.filterStatuses)
+      ? source.filterStatuses.filter((status): status is string => typeof status === "string")
+      : [],
+    filterOwnership,
+    filterInstallState,
   filterMinRating:
     typeof source.filterMinRating === "string" &&
     (FILTER_MIN_RATING_VALUES as readonly string[]).includes(source.filterMinRating)
@@ -148,9 +153,10 @@ const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilte
   filterExcludedTags: stringList(source.filterExcludedTags),
   filterSeries: stringList(source.filterSeries),
   filterExcludedSeries: stringList(source.filterExcludedSeries),
-  filterTagMatch: source.filterTagMatch === "any" ? "any" : "all",
-  filterSourceMatch: source.filterSourceMatch === "all" ? "all" : "any",
-});
+    filterTagMatch: source.filterTagMatch === "any" ? "any" : "all",
+    filterSourceMatch: source.filterSourceMatch === "all" ? "all" : "any",
+  };
+};
 
 export const normalizeMockFilterPresets = (value: unknown): LibraryFilterPreset[] => {
   if (!Array.isArray(value)) return [];

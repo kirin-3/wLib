@@ -38,6 +38,7 @@ export interface FilterChipLabels {
 export const cloneFilterSet = (set: LibraryFilterSet): LibraryFilterSet => ({
   filterCollection: set.filterCollection,
   filterStatuses: [...set.filterStatuses],
+  filterOwnership: set.filterOwnership,
   filterInstallState: set.filterInstallState,
   filterMinRating: set.filterMinRating,
   filterThreadStates: [...set.filterThreadStates],
@@ -59,6 +60,7 @@ const sameList = (left: readonly string[], right: readonly string[]): boolean =>
 
 export const filterSetsEqual = (left: LibraryFilterSet, right: LibraryFilterSet): boolean =>
   left.filterCollection === right.filterCollection &&
+  left.filterOwnership === right.filterOwnership &&
   left.filterInstallState === right.filterInstallState &&
   left.filterMinRating === right.filterMinRating &&
   sameList(left.filterStatuses, right.filterStatuses) &&
@@ -156,6 +158,9 @@ export const removeChipFromFilterSet = (
     case "status":
       next.filterStatuses = removeFilterValue(next.filterStatuses, chip.value);
       break;
+    case "ownership":
+      next.filterOwnership = "";
+      break;
     case "install":
       next.filterInstallState = "";
       break;
@@ -219,6 +224,7 @@ export const activeFilterSectionCount = (set: LibraryFilterSet): number => {
   let count = 0;
   if (set.filterCollection !== "All") count += 1;
   if (set.filterStatuses.length > 0) count += 1;
+  if (set.filterOwnership !== "") count += 1;
   if (set.filterInstallState !== "") count += 1;
   if (set.filterMinRating !== "") count += 1;
   if (set.filterThreadStates.length > 0) count += 1;
@@ -242,6 +248,7 @@ export const buildFilterChipUnits = (
   return groups.map((group, groupIndex) => {
     const chips: GroupFilterChip[] = activeFilterChips({
       statuses: group.filterStatuses,
+      ownership: group.filterOwnership,
       install: group.filterInstallState,
       minRating: group.filterMinRating,
       threadStates: group.filterThreadStates,

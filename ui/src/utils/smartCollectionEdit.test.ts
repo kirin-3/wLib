@@ -115,7 +115,7 @@ test("blocks saving when every rule in every group is removed and builds a clean
 test("add a group in edit mode, switch, delete, remove chip, cancel, and restore user groups", () => {
   const userGroups = [
     withRules({ filterInstallState: "installed", filterStatuses: ["Plan to play"], filterTagMatch: "any" }),
-    withRules({ filterInstallState: "wishlist", filterStatuses: ["Not started"] }),
+    withRules({ filterOwnership: "wishlist", filterStatuses: ["Not started"] }),
   ];
   const smart = sampleSmart();
   const state = startSmartCollectionEditState(
@@ -163,5 +163,25 @@ test("add a group in edit mode, switch, delete, remove chip, cancel, and restore
   assert.equal(restored.groups.length, 2);
   assert.equal(restored.selectedGroup, 1);
   assert.equal(restored.groups[0]?.filterTagMatch, "any");
-  assert.equal(restored.groups[1]?.filterInstallState, "wishlist");
+  assert.equal(restored.groups[1]?.filterOwnership, "wishlist");
+});
+
+test("canceling an ownership edit in smart collection edit mode leaves original ownership and install state intact", () => {
+  const smart = {
+    name: "Owned Backlog",
+    rules: withRules({ filterOwnership: "owned", filterInstallState: "not_installed" }),
+    groups: [withRules({ filterOwnership: "owned", filterInstallState: "not_installed" })],
+    sort: { sortBy: "title" as const, sortDir: "asc" as const },
+  };
+  const state = startSmartCollectionEditState(
+    smart,
+    { sortBy: "title", sortDir: "asc" },
+    { groups: [emptyFilterSet()], selectedGroup: 0 },
+  );
+  selectedSmartEditGroup(state).filterOwnership = "wishlist";
+  assert.equal(smartCollectionEditHasChanges(state), true);
+  // Cancel restores parked user filters and leaves original smart collection untouched.
+  restoreParkedUserFilters(state);
+  assert.equal(smart.groups[0]?.filterOwnership, "owned");
+  assert.equal(smart.groups[0]?.filterInstallState, "not_installed");
 });

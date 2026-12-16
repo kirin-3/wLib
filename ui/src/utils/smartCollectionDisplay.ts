@@ -10,6 +10,7 @@ import {
   type FilterCollection,
   type FilterInstallState,
   type FilterMinRating,
+  type FilterOwnership,
   type SourceIssueFilter,
   type ThreadStateFilter,
 } from "./libraryViewState.ts";
@@ -35,6 +36,17 @@ export function statusPillDisplay(
     return { state: "include", locked: true };
   }
   return { state: hasStatusFilter(activeStatuses, status) ? "include" : "neutral", locked: false };
+}
+
+export function ownershipPillDisplay(
+  lockedRules: LibraryFilterSet | null,
+  activeOwnership: FilterOwnership,
+  value: Exclude<FilterOwnership, "">,
+): FilterPillDisplay {
+  if (lockedRules && lockedRules.filterOwnership === value) {
+    return { state: "include", locked: true };
+  }
+  return { state: activeOwnership === value ? "include" : "neutral", locked: false };
 }
 
 export function installPillDisplay(

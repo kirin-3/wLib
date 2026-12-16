@@ -26,6 +26,7 @@ import {
   hasAdditionalLaunchTargets,
   hasAvailableUpdate,
   hasUnplayedUpdate,
+  isInstalled,
   isWishlisted,
 } from "../../utils/libraryGames";
 import { updateTagPresentation } from "../../utils/libraryUpdateAction";
@@ -55,6 +56,7 @@ const emit = defineEmits<{
   "download-update": [game: GameRecord];
 }>();
 
+const installed = computed(() => isInstalled(props.game));
 const wishlisted = computed(() => isWishlisted(props.game));
 const hasStatePills = computed(
   () =>
@@ -69,10 +71,10 @@ const playStatus = computed(() => getGamePlayStatusMeta(props.game));
 // An unplayed game shows a dash in both columns, like the cards that leave playtime out.
 const playtimeText = computed(() => (props.game.playtime_seconds ? formatPlaytime(props.game.playtime_seconds) : ""));
 const lastPlayedText = computed(() => (props.game.last_played ? formatLastPlayed(props.game.last_played) : ""));
-const quietPlay = computed(() => !props.running && !wishlisted.value);
+const quietPlay = computed(() => !props.running && installed.value);
 const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running));
 const effectiveTargets = computed(() => (additionalTargets.value ? getEffectiveLaunchTargets(props.game) : []));
-const playLabel = computed(() => `${wishlisted.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`);
+const playLabel = computed(() => `${!installed.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`);
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
   canDownload: props.canDownloadUpdate,
@@ -227,17 +229,17 @@ const onUpdateClick = (event: MouseEvent) => {
             :title="moveState ? 'This game is being moved. Wait for the move to finish.' : playLabel"
             class="play-btn rounded-md"
             :class="[
-              wishlisted ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',
+              !installed ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',
               { 'play-quiet': quietPlay },
             ]"
             :aria-label="playLabel"
           >
             <IconPlayerStopFilled
-              v-if="!wishlisted && running"
+              v-if="installed && running"
               class="w-4 h-4"
               aria-hidden="true"
             />
-            <template v-else-if="wishlisted">
+            <template v-else-if="!installed">
               <IconDownload class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Set up</span>
             </template>

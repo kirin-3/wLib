@@ -956,7 +956,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
               type="button"
               class="discover-toolbar-btn ui-action-btn ui-hover-surface"
               :aria-pressed="view.hideLibrary"
-              title="Hide the games in your library: installed and on your wishlist"
+              title="Hide all games already in your library"
               @click="view.hideLibrary = !view.hideLibrary"
             >
               {{ HIDE_LIBRARY_LABEL }}

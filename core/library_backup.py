@@ -133,6 +133,7 @@ USER_STATE_FIELDS = (
     "block_network",
     "html_player",
     "display_server",
+    "ownership",
     "play_status",
     "finished_version",
     "last_played_version",
@@ -1716,6 +1717,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return normalize_source_tags(value)
     if field == "rating_count":
         return database.coerce_rating_count(value)
+    if field == "ownership":
+        return database.parse_ownership(value)
     if field == "play_status":
         return normalize_play_status(value)
     if field in {"gamemode", "mangohud", "gamescope"}:
@@ -1806,6 +1809,9 @@ def _import_fields_for_game(
     if SECTION_USER_STATE in sections:
         user_state = _game_section(imported_game, SECTION_USER_STATE)
         fields.update(_normalized_fields(user_state, USER_STATE_FIELDS))
+        if not fields.get("ownership"):
+            # Missing or invalid ownership in older data preserves local choice.
+            _ = fields.pop("ownership", None)
         if not _coerce_text(fields.get("last_installed_at")).strip():
             _ = fields.pop("last_installed_at", None)
         if "rating_count" not in user_state and "rating" in user_state:
@@ -1858,6 +1864,9 @@ def _insert_game(cursor: sqlite3.Cursor, fields: Mapping[str, object]) -> int:
         insert_fields["latest_site"] = "f95"
     _ = insert_fields.setdefault("title", "Imported Game")
     _ = insert_fields.setdefault("exe_path", "")
+    insert_fields["ownership"] = database.resolve_ownership(
+        insert_fields.get("ownership"), insert_fields.get("exe_path")
+    )
     for column in ("f95_url", "lc_url", "lc_mode", "lc_dismissed"):
         _ = insert_fields.setdefault(column, "")
     _ = insert_fields.setdefault("play_status", DEFAULT_PLAY_STATUS)
@@ -1916,6 +1925,22 @@ def _update_game_row(
             if old_thread != new_thread:
                 safe_fields["lc_thread_completed"] = None
                 safe_fields["lc_thread_completed_at"] = None
+
+    if "exe_path" in safe_fields and "ownership" not in safe_fields:
+        row = cast(
+            sqlite3.Row | None,
+            cursor.execute(
+                "SELECT ownership, exe_path FROM games WHERE id = ?",
+                (game_id,),
+            ).fetchone(),
+        )
+        if row is not None and not database.parse_ownership(
+            cast(object, row["ownership"])
+        ):
+            was_installed = database.is_installed_path(cast(object, row["exe_path"]))
+            now_installed = database.is_installed_path(safe_fields["exe_path"])
+            if was_installed != now_installed:
+                safe_fields["ownership"] = database.OWNERSHIP_OWNED
 
     set_clause = ", ".join(f"{key} = ?" for key in safe_fields)
     values = tuple(safe_fields.values()) + (game_id,)
@@ -2489,6 +2514,9 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         or field == "rating_count"
     ):
         return local_value is None
+    if field == "ownership":
+        # Every existing entry already has an explicit or legacy classification.
+        return False
     if field == "play_status":
         if local_value is None:
             return True
@@ -3337,7 +3365,7 @@ def import_external_library(
             1
             for row in _local_games()
             if int(str(row.get("id", 0))) in created_ids
-            and not _coerce_text(row.get("exe_path")).strip()
+            and database.is_game_wishlisted(row)
         )
         if created_ids
         else 0

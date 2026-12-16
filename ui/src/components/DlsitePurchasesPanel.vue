@@ -38,7 +38,7 @@ const groups = computed(() => {
   const value = preview.value;
   if (!value) return [];
   return [
-    { key: "new", title: "New to your library", items: value.groups.new, note: "Added to your wishlist with a DLsite link." },
+    { key: "new", title: "New to your library", items: value.groups.new, note: "Added as Owned with a DLsite link." },
     { key: "link", title: "In your library, link will be added", items: value.groups.link, note: "Found through the game catalog." },
     { key: "linked", title: "Already linked", items: value.groups.linked, note: "" },
     { key: "ambiguous", title: "Matches more than one game", items: value.groups.ambiguous, note: "Link it by hand in the game's details." },
@@ -161,8 +161,8 @@ onBeforeUnmount(stopPolling);
       <IconInfoCircle aria-hidden="true" />
       <span>
         wLib reads the games bought with the DLsite account you signed in to in Settings.
-        New games are added to your wishlist with their DLsite link. Games already in your
-        library get the link. Voice works, manga and other works that are not games are left out.
+        New games are marked Owned and linked to DLsite. Existing games keep their
+        ownership when linked. Voice works, manga and other works that are not games are left out.
       </span>
     </div>
 

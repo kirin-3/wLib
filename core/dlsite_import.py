@@ -132,7 +132,7 @@ def purchase_link(row: Mapping[str, object]) -> StoreLink | None:
 def import_purchases(
     purchases: Mapping[str, Mapping[str, object]], worknos: Sequence[str]
 ) -> dict[str, object]:
-    """Add each selected new purchase as a wishlisted game; link matched games.
+    """Add each selected new purchase as an owned pathless game; link matched games.
 
     Matches are read again here, so a game added or linked since the preview
     is not added twice. Raises `sqlite3.Error`; the transaction rolls back.
@@ -160,6 +160,7 @@ def import_purchases(
                         f95_url="",
                         developer=str(row.get("maker_name") or ""),
                         cover_image=str(row.get("image_url") or ""),
+                        ownership=database.OWNERSHIP_OWNED,
                     )
                     database.add_game_link(game_id, link, connection=conn)
                     added_ids.append(game_id)

@@ -159,7 +159,7 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../utils/gameMods": { updateModLines: () => [], turnedOffText: () => "" },
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
-  "../../utils/libraryGames": { isWishlisted: () => false, defaultTargetLabel: () => "" },
+  "../../utils/libraryGames": { isInstalled: () => true, isWishlisted: () => false, defaultTargetLabel: () => "" },
   "../PathStatus.vue": {},
 }).default;
 component.render = () => null;

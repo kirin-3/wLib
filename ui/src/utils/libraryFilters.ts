@@ -1,15 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord } from '../services/api.ts';
 import {
+  gameOwnership,
   hasAvailableUpdate,
   hasNewSinceFinished,
   hasUnplayedUpdate,
-  isWishlisted,
+  isInstalled,
   matchesEngineFilter,
   matchesMinRatingFilter,
   matchesSourceFilter,
   matchesTagFilter,
   matchesThreadStateFilter,
+  OWNERSHIP_LABELS,
+  type GameOwnership,
   type SourceMatch,
   type TagMatch,
 } from './libraryGames.ts';
@@ -21,6 +24,7 @@ import {
   type FilterCollection,
   type FilterInstallState,
   type FilterMinRating,
+  type FilterOwnership,
   type SourceIssueFilter,
   type ThreadStateFilter,
 } from './libraryViewState.ts';
@@ -30,6 +34,7 @@ import { matchesSeriesFilter, seriesFilterLabel } from './series.ts';
 export interface LibraryFilterSet {
   filterCollection: FilterCollection;
   filterStatuses: string[];
+  filterOwnership: FilterOwnership;
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
@@ -50,6 +55,7 @@ export function emptyFilterSet(): LibraryFilterSet {
   return {
     filterCollection: 'All',
     filterStatuses: [],
+    filterOwnership: '',
     filterInstallState: '',
     filterMinRating: '',
     filterThreadStates: [],
@@ -70,6 +76,7 @@ export function emptyFilterSet(): LibraryFilterSet {
 export type FilterableGame = Pick<
   GameRecord,
   | 'exe_path'
+  | 'ownership'
   | 'is_favorite'
   | 'version'
   | 'latest_version'
@@ -99,6 +106,7 @@ export function filterSetHasRules(set: LibraryFilterSet): boolean {
   return (
     set.filterCollection !== 'All' ||
     set.filterStatuses.length > 0 ||
+    set.filterOwnership !== '' ||
     set.filterInstallState !== '' ||
     set.filterMinRating !== '' ||
     set.filterThreadStates.length > 0 ||
@@ -149,8 +157,9 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
       return false;
     }
   }
-  if (set.filterInstallState === 'wishlist' && !isWishlisted(game)) return false;
-  if (set.filterInstallState === 'installed' && isWishlisted(game)) return false;
+  if (set.filterOwnership && gameOwnership(game) !== set.filterOwnership) return false;
+  if (set.filterInstallState === 'installed' && !isInstalled(game)) return false;
+  if (set.filterInstallState === 'not_installed' && isInstalled(game)) return false;
   if (set.filterMinRating && !matchesMinRatingFilter(game, set.filterMinRating)) return false;
   if (!matchesSourceFilter(game, set.filterSources, set.filterExcludedSources, set.filterSourceMatch)) return false;
   if (!matchesEngineFilter(game, set.filterEngines, set.filterExcludedEngines)) return false;
@@ -159,11 +168,11 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   return true;
 }
 
-export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'sourceIssue' | 'source' | 'engine' | 'tag' | 'series' | 'collection';
+export type FilterKind = 'status' | 'ownership' | 'install' | 'rating' | 'thread' | 'sourceIssue' | 'source' | 'engine' | 'tag' | 'series' | 'collection';
 // `excluded` marks an "Excluded ..." chip, so removing it clears the excluded value.
 export interface FilterChip { kind: FilterKind; value: string; label: string; key: string; excluded: boolean }
 export interface FilterChipInput {
-  statuses: string[]; install: string; minRating?: string; sources: string[]; engines: string[]; tags: string[]; collection: string;
+  statuses: string[]; ownership?: string; install: string; minRating?: string; sources: string[]; engines: string[]; tags: string[]; collection: string;
   threadStates?: ThreadStateFilter[];
   sourceIssues?: SourceIssueFilter[];
   excludedSources?: string[]; excludedEngines?: string[]; excludedTags?: string[];
@@ -180,7 +189,11 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
   const sourceTitle = input.sourceMatch === 'any' ? 'Any source' : 'Source';
   const tagTitle = input.tagMatch === 'any' ? 'Any tag' : 'Tag';
   for (const value of input.statuses) add('status', 'Status', value, input.statusLabels[value.toLowerCase()] || value);
-  if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Wishlist');
+  if (input.ownership) {
+    const label = OWNERSHIP_LABELS[input.ownership as GameOwnership] || input.ownership;
+    add('ownership', 'Ownership', input.ownership, label);
+  }
+  if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Not installed');
   if (input.minRating) add('rating', 'Rating (adj.)', input.minRating, `${input.minRating}+`);
   for (const value of input.threadStates ?? []) add('thread', 'Thread state', value, THREAD_STATE_FILTER_LABELS[value]);
   for (const value of input.sourceIssues ?? []) add('sourceIssue', 'Source issue', value, SOURCE_ISSUE_FILTER_LABELS[value]);

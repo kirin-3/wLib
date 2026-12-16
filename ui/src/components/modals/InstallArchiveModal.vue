@@ -14,7 +14,7 @@ import { turnedOffText, updateModLines } from "../../utils/gameMods";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, type InstallArchiveSeed } from "../../utils/installArchive";
-import { defaultTargetLabel, isWishlisted } from "../../utils/libraryGames";
+import { defaultTargetLabel, isInstalled } from "../../utils/libraryGames";
 import PathStatus from "../PathStatus.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
@@ -146,8 +146,8 @@ const seededArchive = ref("");
 const seededArchivePassword = ref("");
 const seededVersion = ref("");
 const isUpdate = computed(() => !!target.value);
-// A wishlisted game has no installed files: the archive installs it, not an update.
-const isWishlistTarget = computed(() => !!target.value && isWishlisted(target.value));
+// An uninstalled game has no installed files: the archive installs it, not an update.
+const isUninstalledTarget = computed(() => !!target.value && !isInstalled(target.value));
 const selectedFolderUnavailable = computed(() =>
   libraryFolders.value.some((folder) => folder.path === libraryFolder.value && !folder.available),
 );
@@ -556,6 +556,7 @@ const install = async (exeRelpath = "") => {
       tags: tags.value,
       rating: rating.value,
       f95_url: f95Url.value.trim(),
+      ownership: target.value ? undefined : requestSeed.value?.ownership,
       lc_url: target.value ? undefined : requestSeed.value?.lcUrl,
       lc_dismissed: target.value ? undefined : requestSeed.value?.lcDismissed,
       screenshots: target.value ? undefined : requestSeed.value?.screenshots,
@@ -702,12 +703,12 @@ watch(phase, (next, prev) => {
       >
         <div>
           <h3 id="install-archive-title" class="text-xl font-bold" style="color: var(--text-primary)">
-            {{ isWishlistTarget ? `Install ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
+            {{ isUninstalledTarget ? `Install ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
             {{
-              isWishlistTarget
-                ? "Extracts the archive into your library folder and moves this game from your wishlist into your library."
+              isUninstalledTarget
+                ? "Extracts the game into your library folder and sets it up on this computer."
                 : isUpdate
                 ? "Extracts the archive into your library folder, carries saves over, and points the game at the new version."
                 : "Extracts a downloaded .zip, .7z, .rar or tar archive (.tar.gz, .tar.bz2, .tar.xz) into your library folder and adds it as a game."
@@ -933,7 +934,7 @@ watch(phase, (next, prev) => {
           <div v-if="result.needs_executable" class="text-xs space-y-2" style="color: var(--text-primary)">
             <p v-if="chosenExe">Launches <span class="font-mono break-all">{{ chosenExe }}</span>.</p>
             <template v-else>
-              <p>No launch file was found automatically. {{ isWishlistTarget ? "The files are in place" : "The game was added to your library with these details" }}; choose its executable inside the installed folder. Until then it stays in your wishlist.</p>
+              <p>The files are in place. Choose the executable inside the installed folder to finish setup.</p>
               <button type="button" class="modal-btn" :disabled="choosingExe" @click="chooseExecutable">
                 <IconFolderOpen class="w-4 h-4 mr-1.5" />
                 {{ choosingExe ? "Choosing…" : "Choose executable" }}
@@ -987,7 +988,7 @@ watch(phase, (next, prev) => {
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
-          {{ phase === "installing" ? "Installing…" : isUpdate && !isWishlistTarget ? "Install update" : "Install game" }}
+          {{ phase === "installing" ? "Installing…" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
         </button>
       </div>
     </div>

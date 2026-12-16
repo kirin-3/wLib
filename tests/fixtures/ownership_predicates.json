@@ -1,0 +1,128 @@
+[
+  {
+    "name": "legacy_installed",
+    "game": { "ownership": "", "exe_path": "/games/alpha/game.exe" },
+    "installed": true,
+    "ownership": "owned",
+    "wishlisted": false,
+    "owned": true,
+    "unknown": false
+  },
+  {
+    "name": "legacy_empty_path",
+    "game": { "ownership": "", "exe_path": "" },
+    "installed": false,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "legacy_whitespace_path",
+    "game": { "ownership": "", "exe_path": "   \t\n  " },
+    "installed": false,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "missing_ownership_installed",
+    "game": { "exe_path": " /games/spaced/game.sh " },
+    "installed": true,
+    "ownership": "owned",
+    "wishlisted": false,
+    "owned": true,
+    "unknown": false
+  },
+  {
+    "name": "missing_ownership_pathless",
+    "game": { "exe_path": "" },
+    "installed": false,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "invalid_ownership_installed",
+    "game": { "ownership": "bogus", "exe_path": "/games/beta/game.exe" },
+    "installed": true,
+    "ownership": "owned",
+    "wishlisted": false,
+    "owned": true,
+    "unknown": false
+  },
+  {
+    "name": "invalid_ownership_pathless",
+    "game": { "ownership": 42, "exe_path": "" },
+    "installed": false,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "owned_installed",
+    "game": { "ownership": "owned", "exe_path": "/games/owned/game.exe" },
+    "installed": true,
+    "ownership": "owned",
+    "wishlisted": false,
+    "owned": true,
+    "unknown": false
+  },
+  {
+    "name": "owned_pathless",
+    "game": { "ownership": "owned", "exe_path": "" },
+    "installed": false,
+    "ownership": "owned",
+    "wishlisted": false,
+    "owned": true,
+    "unknown": false
+  },
+  {
+    "name": "wishlist_installed",
+    "game": { "ownership": "wishlist", "exe_path": "/games/wish/game.exe" },
+    "installed": true,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "wishlist_pathless",
+    "game": { "ownership": "wishlist", "exe_path": "" },
+    "installed": false,
+    "ownership": "wishlist",
+    "wishlisted": true,
+    "owned": false,
+    "unknown": false
+  },
+  {
+    "name": "unknown_installed",
+    "game": { "ownership": "unknown", "exe_path": "/games/unknown/game.exe" },
+    "installed": true,
+    "ownership": "unknown",
+    "wishlisted": false,
+    "owned": false,
+    "unknown": true
+  },
+  {
+    "name": "unknown_pathless",
+    "game": { "ownership": "unknown", "exe_path": "" },
+    "installed": false,
+    "ownership": "unknown",
+    "wishlisted": false,
+    "owned": false,
+    "unknown": true
+  },
+  {
+    "name": "case_and_whitespace_unknown",
+    "game": { "ownership": "  UnKnOwN  ", "exe_path": "  " },
+    "installed": false,
+    "ownership": "unknown",
+    "wishlisted": false,
+    "owned": false,
+    "unknown": true
+  }
+]

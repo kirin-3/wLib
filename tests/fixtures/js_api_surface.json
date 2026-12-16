@@ -28,7 +28,8 @@
     "thread_onhold",
     "thread_abandoned",
     "thread_states_seen_at",
-    "original_title"
+    "original_title",
+    "ownership"
   ],
   "add_game_attachment": [
     "game_id",
@@ -57,6 +58,9 @@
     "key",
     "mode",
     "allow_live"
+  ],
+  "apply_ownership_review": [
+    "game_ids"
   ],
   "apply_recipe": [
     "game_id",
@@ -209,6 +213,7 @@
   "dismiss_download_offer": [
     "key"
   ],
+  "dismiss_ownership_review": [],
   "download_cheat_engine": [],
   "download_proton_ge": [],
   "download_umu": [],
@@ -345,6 +350,7 @@
   ],
   "get_move_status": [],
   "get_onboarding_state": [],
+  "get_ownership_review": [],
   "get_performance_tools": [
     "refresh"
   ],

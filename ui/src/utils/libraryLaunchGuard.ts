@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Pure helpers for protecting the Play/Stop toggle from accidental double-presses
 // and for building the Stop confirmation prompt and controller X hint.
-import { isWishlisted } from "./libraryGames.ts";
+import { isInstalled } from "./libraryGames.ts";
 
 /** Milliseconds after a launch starts during which a second Play/Stop press is ignored. */
 export const LAUNCH_STOP_GUARD_MS = 1500;
@@ -76,7 +76,7 @@ export function focusedGameActionHint(
   runningIds: ReadonlySet<number>,
 ): "Play" | "Stop" | "Set up" {
   if (!game) return "Play";
-  if (isWishlisted({ exe_path: game.exe_path ?? "" })) return "Set up";
+  if (!isInstalled({ exe_path: game.exe_path ?? "" })) return "Set up";
   if (runningIds.has(game.id)) return "Stop";
   return "Play";
 }

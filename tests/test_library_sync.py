@@ -1004,7 +1004,8 @@ def test_collections_and_presets_sync_between_data_directories(tmp_path, monkeyp
     assert synced_presets[0]["filterTagMatch"] == "any"
     assert synced_presets[0]["filterSourceMatch"] == "all"
     assert len(synced_presets[0]["orGroups"]) == 1
-    assert synced_presets[0]["orGroups"][0]["filterInstallState"] == "wishlist"
+    assert synced_presets[0]["orGroups"][0]["filterOwnership"] == "wishlist"
+    assert synced_presets[0]["orGroups"][0]["filterInstallState"] == ""
     assert synced_presets[0]["orGroups"][0]["filterStatuses"] == ["Not started"]
     assert synced_presets[0]["orGroups"][0]["filterTagMatch"] == "any"
     assert database.get_tag_colors() == {"sandbox": "green"}
@@ -2641,3 +2642,90 @@ def test_sync_merge_propagates_migrated_unlink_and_replace(tmp_path, monkeypatch
         by_title["Replace Target"]["f95_url"]
         == "https://f95zone.to/threads/new-thread.2002/"
     )
+
+
+def test_sync_ownership_round_trip_both_directions_with_existing_uids(
+    tmp_path, monkeypatch
+):
+    from contextlib import closing
+    from core.library_backup import apply_library_backup, build_sync_backup
+
+    db_a = str(tmp_path / "device_a.db")
+    db_b = str(tmp_path / "device_b.db")
+
+    # Device A has a finished legacy installed game (raw ownership = '') and an Unknown game.
+    monkeypatch.setattr(database, "DB_PATH", db_a)
+    database.init_db()
+    finished_id = database.add_game(
+        "Finished Legacy",
+        "/games/finished/game.exe",
+        "https://f95zone.to/threads/finished-sync.8001/",
+    )
+    assert finished_id is not None
+    database.update_game(finished_id, {"play_status": "Completed"})
+    with closing(database.get_connection()) as conn:
+        conn.execute("UPDATE games SET ownership = '' WHERE id = ?", (finished_id,))
+        conn.commit()
+    unknown_id = database.add_game(
+        "Unknown Sync",
+        "/games/unknown-sync/game.exe",
+        "https://f95zone.to/threads/unknown-sync.8002/",
+        ownership="unknown",
+    )
+    assert unknown_id is not None
+
+    payload_from_a = build_sync_backup("2026-12-01T00:00:00Z", "device-a")
+    exported_by_title = {g["metadata"]["title"]: g for g in payload_from_a["games"]}
+    assert exported_by_title["Finished Legacy"]["user_state"]["ownership"] == "owned"
+    assert exported_by_title["Unknown Sync"]["user_state"]["ownership"] == "unknown"
+
+    # Device B pulls without executables: Finished Legacy is Owned + Not installed + Completed,
+    # Unknown Sync stays Unknown + Not installed.
+    monkeypatch.setattr(database, "DB_PATH", db_b)
+    database.init_db()
+    apply_library_backup(
+        payload_from_a, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    b_games = {str(g["title"]): g for g in database.get_all_games()}
+    assert b_games["Finished Legacy"]["ownership"] == "owned"
+    assert b_games["Finished Legacy"]["exe_path"] == ""
+    assert b_games["Finished Legacy"]["play_status"] == "Completed"
+    assert b_games["Unknown Sync"]["ownership"] == "unknown"
+    assert b_games["Unknown Sync"]["exe_path"] == ""
+
+    # Older client sync payload (missing ownership key) leaves Device B's Owned and Unknown intact.
+    older_payload = {
+        **payload_from_a,
+        "games": [
+            {
+                **g,
+                "user_state": {
+                    k: v for k, v in g["user_state"].items() if k != "ownership"
+                },
+            }
+            for g in payload_from_a["games"]
+        ],
+    }
+    apply_library_backup(
+        older_payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    b_after_old = {str(g["title"]): g for g in database.get_all_games()}
+    assert b_after_old["Finished Legacy"]["ownership"] == "owned"
+    assert b_after_old["Unknown Sync"]["ownership"] == "unknown"
+
+    # Device B changes Finished Legacy to Unknown and syncs back to Device A (same UID).
+    b_finished_id = int(str(b_after_old["Finished Legacy"]["id"]))
+    database.update_game(b_finished_id, {"ownership": "unknown"})
+    payload_from_b = build_sync_backup("2026-12-02T00:00:00Z", "device-b")
+
+    monkeypatch.setattr(database, "DB_PATH", db_a)
+    result = apply_library_backup(
+        payload_from_b, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    assert result["updated"] == 2
+    a_after = {str(g["title"]): g for g in database.get_all_games()}
+    # Ownership follows sync; Device A keeps its local executables.
+    assert a_after["Finished Legacy"]["ownership"] == "unknown"
+    assert a_after["Finished Legacy"]["exe_path"] == "/games/finished/game.exe"
+    assert a_after["Unknown Sync"]["ownership"] == "unknown"
+    assert a_after["Unknown Sync"]["exe_path"] == "/games/unknown-sync/game.exe"

@@ -43,6 +43,7 @@ import { countGamesWithoutRatingData, formatUnratedExcludedNote } from "../utils
 import {
   installPillDisplay,
   isQuickFilterLocked,
+  ownershipPillDisplay,
   pinnedTagKeysWithLocked,
   ratingPillDisplay,
   sourceIssuePillDisplay,
@@ -140,8 +141,10 @@ import {
   IconPuzzle,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
-import type { CompanionTool, GameRecord, LaunchMode, StoreLink } from "../services/api";
+import type { CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
+import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
+import { ownershipReviewBannerSummary } from "../utils/ownershipReview";
 import {
   ADD_GAME_FAILED,
   addedGameMessage,
@@ -193,6 +196,7 @@ import {
   type CardSize,
   type LibraryFilterPreset,
   type LibraryViewState,
+  type FilterOwnership,
   type SortDir,
   type SortField,
 } from "../utils/libraryViewState";
@@ -239,11 +243,15 @@ import {
   buildTagFilterOptions,
   compareLibraryGames,
   gameFolder,
+  gameOwnership,
   formatLibrarySummary,
   gameTags,
   hasAvailableUpdate,
+  isInstalled,
   isUpdateSkipped,
   isWishlisted,
+  OWNERSHIP_LABELS,
+  OWNERSHIP_VALUES,
   matchesGameSearch,
   engineFilterKey,
   toggleExcludedFilterValue,
@@ -277,6 +285,7 @@ interface AddGamePayload {
   title: string;
   original_title?: string;
   exe_path: string;
+  ownership?: Exclude<FilterOwnership, "">;
   f95_url?: string;
   lc_url?: string;
   lc_dismissed?: string;
@@ -543,6 +552,7 @@ function openTagColorPicker(event: MouseEvent | KeyboardEvent, tag: string) {
   event.preventDefault();
   tagColorPicker.value = { tag, anchor: event.currentTarget as HTMLElement };
 }
+const filterOwnership = ref<FilterOwnership>(DEFAULT_LIBRARY_VIEW_STATE.filterOwnership);
 const filterInstallState = ref<FilterInstallState>(DEFAULT_LIBRARY_VIEW_STATE.filterInstallState);
 const filterMinRating = ref<FilterMinRating>(DEFAULT_LIBRARY_VIEW_STATE.filterMinRating);
 const filterThreadStates = ref<ThreadStateFilter[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterThreadStates]);
@@ -575,6 +585,13 @@ const paneFilterStatuses = computed<string[]>({
   set: (value) => {
     if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterStatuses = value;
     else filterStatuses.value = value;
+  },
+});
+const paneFilterOwnership = computed<FilterOwnership>({
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterOwnership : filterOwnership.value),
+  set: (value) => {
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterOwnership = value;
+    else filterOwnership.value = value;
   },
 });
 const paneFilterInstallState = computed<FilterInstallState>({
@@ -862,6 +879,8 @@ const quickFilterLocked = (value: FilterCollection): boolean =>
   isQuickFilterLocked(lockedSmartRules.value, value);
 const statusPill = (status: string) =>
   statusPillDisplay(lockedSmartRules.value, paneFilterStatuses.value, status);
+const ownershipPill = (value: Exclude<FilterOwnership, "">) =>
+  ownershipPillDisplay(lockedSmartRules.value, paneFilterOwnership.value, value);
 const installPill = (value: Exclude<FilterInstallState, "">) =>
   installPillDisplay(lockedSmartRules.value, paneFilterInstallState.value, value);
 const ratingPill = (value: Exclude<FilterMinRating, "">) =>
@@ -944,11 +963,16 @@ const toggleStatusFilterValue = (status: string): void => {
   );
 };
 
-// Install state and rating are single-choice pills: a click picks the value,
+// Ownership, install state and rating are single-choice pills: a click picks the value,
 // and a click on the picked value clears the filter.
+const ownershipOptions: Array<{ value: Exclude<FilterOwnership, "">; label: string }> =
+  OWNERSHIP_VALUES.map((value) => ({ value, label: OWNERSHIP_LABELS[value] }));
+const toggleOwnership = (value: FilterOwnership): void => {
+  paneFilterOwnership.value = paneFilterOwnership.value === value ? "" : value;
+};
 const installStateOptions: Array<{ value: Exclude<FilterInstallState, "">; label: string }> = [
   { value: "installed", label: "Installed" },
-  { value: "wishlist", label: "Wishlist" },
+  { value: "not_installed", label: "Not installed" },
 ];
 const toggleInstallState = (value: FilterInstallState): void => {
   paneFilterInstallState.value = paneFilterInstallState.value === value ? "" : value;
@@ -1172,6 +1196,7 @@ const smartRuleChipUnits = computed(() => {
 const userFilterSet = computed<LibraryFilterSet>(() => ({
   filterCollection: filterCollection.value,
   filterStatuses: filterStatuses.value,
+  filterOwnership: filterOwnership.value,
   filterInstallState: filterInstallState.value,
   filterMinRating: filterMinRating.value,
   filterThreadStates: filterThreadStates.value,
@@ -1875,14 +1900,14 @@ const webMediaCode = ref("");
 const webMediaDialog = ref<InstanceType<typeof WebMediaDialog> | null>(null);
 const webMediaJobs = useWebMediaConversion();
 const openUninstall = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
-  const installed = targets.filter((game) => !isWishlisted(game));
+  const installed = targets.filter((game) => isInstalled(game));
   if (!installed.length) { notifyError("No selected game is installed."); return; }
   uninstallTargets.value = installed;
   uninstallHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
   uninstallOpen.value = true;
 };
 const openMove = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
-  const installed = targets.filter((game) => !isWishlisted(game));
+  const installed = targets.filter((game) => isInstalled(game));
   if (!installed.length) { notifyError("No selected game is installed."); return; }
   moveTargets.value = installed;
   moveHiddenIds.value = new Set(installed.filter((game) => hiddenIds.has(game.id)).map((game) => game.id));
@@ -2318,6 +2343,7 @@ const ensurePresetsLoadedForSave = async (): Promise<boolean> => {
 const applyUserFilterSet = (set: LibraryFilterSet) => {
   filterCollection.value = set.filterCollection;
   filterStatuses.value = [...set.filterStatuses];
+  filterOwnership.value = set.filterOwnership;
   filterInstallState.value = set.filterInstallState;
   filterMinRating.value = set.filterMinRating;
   filterThreadStates.value = [...set.filterThreadStates];
@@ -3121,6 +3147,81 @@ const handleLibraryRefresh = (event: Event) => {
   void loadGames(ids);
   void loadRunningGames();
   if (!ids) void loadLibrarySettings();
+  if (ownershipReviewCandidates.value.length > 0) {
+    void loadOwnershipReview();
+  }
+};
+
+// --- One-time legacy ownership upgrade review -------------------------------
+const ownershipReviewCandidates = ref<OwnershipReviewCandidate[]>([]);
+const ownershipReviewOpen = ref(false);
+const ownershipReviewSubmitting = ref(false);
+const ownershipReviewError = ref("");
+
+const loadOwnershipReview = async () => {
+  try {
+    const res = await api.getOwnershipReview();
+    if (res.success && !res.dismissed && Array.isArray(res.candidates)) {
+      ownershipReviewCandidates.value = res.candidates;
+      if (res.candidates.length === 0) ownershipReviewOpen.value = false;
+    } else {
+      ownershipReviewCandidates.value = [];
+      ownershipReviewOpen.value = false;
+    }
+  } catch (err) {
+    console.error("Failed to load ownership review", err);
+  }
+};
+
+const openOwnershipReview = () => {
+  ownershipReviewError.value = "";
+  ownershipReviewOpen.value = true;
+};
+
+const applyOwnershipReview = async (gameIds: number[]) => {
+  if (ownershipReviewSubmitting.value) return;
+  ownershipReviewSubmitting.value = true;
+  ownershipReviewError.value = "";
+  try {
+    const res = await api.applyOwnershipReview(gameIds);
+    if (!res.success) {
+      ownershipReviewError.value = res.error || "Could not update ownership.";
+      return;
+    }
+    ownershipReviewCandidates.value = [];
+    ownershipReviewOpen.value = false;
+    const count = res.updated ?? 0;
+    if (count > 0) {
+      notify(
+        count === 1 ? "Marked 1 game as Owned." : `Marked ${count} games as Owned.`,
+        "success",
+        "Ownership updated",
+      );
+    }
+  } catch (err) {
+    ownershipReviewError.value = err instanceof Error ? err.message : "Could not update ownership.";
+  } finally {
+    ownershipReviewSubmitting.value = false;
+  }
+};
+
+const dismissOwnershipReview = async () => {
+  if (ownershipReviewSubmitting.value) return;
+  ownershipReviewSubmitting.value = true;
+  ownershipReviewError.value = "";
+  try {
+    const res = await api.dismissOwnershipReview();
+    if (!res.success) {
+      ownershipReviewError.value = res.error || "Could not dismiss ownership review.";
+      return;
+    }
+    ownershipReviewCandidates.value = [];
+    ownershipReviewOpen.value = false;
+  } catch (err) {
+    ownershipReviewError.value = err instanceof Error ? err.message : "Could not dismiss ownership review.";
+  } finally {
+    ownershipReviewSubmitting.value = false;
+  }
 };
 
 // --- Random game -------------------------------------------------------------
@@ -3237,7 +3338,7 @@ watch(
 );
 
 const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
-  if (isWishlisted(game)) {
+  if (!isInstalled(game)) {
     openDetail(game);
     return;
   }
@@ -3379,7 +3480,7 @@ const stopGame = async (gameId: number) => {
 };
 
 const toggleGame = async (game: GameRecord): Promise<void> => {
-  if (isWishlisted(game)) {
+  if (!isInstalled(game)) {
     openDetail(game);
     return;
   }
@@ -3512,6 +3613,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.thread_abandoned,
       gameData.thread_states_seen_at || "",
       gameData.original_title || "",
+      gameData.ownership || "",
     );
     if (result && result.success === false) {
       addGameError.value = addGameErrorFromResult(result, gameData, games.value);
@@ -3737,8 +3839,9 @@ const runContextAction = async (
     | "move"
     | "uninstall"
     | "remove"
-    | "status",
-  status = "",
+    | "status"
+    | "ownership",
+  value = "",
 ) => {
   const game = contextMenu.value?.game;
   if (!game) return;
@@ -3762,7 +3865,9 @@ const runContextAction = async (
                 game.id,
                 action === "favorite"
                   ? { is_favorite: !game.is_favorite }
-                  : { play_status: status },
+                  : action === "ownership"
+                    ? { ownership: value as Exclude<FilterOwnership, ""> }
+                    : { play_status: value },
               );
     if (!result.success) notifyError(result.error || "Game action failed");
   } catch (error) {
@@ -3873,6 +3978,7 @@ watch(
     sortDir,
     filterCollection,
     filterStatuses,
+    filterOwnership,
     filterInstallState,
     filterMinRating,
     filterThreadStates,
@@ -4036,6 +4142,7 @@ onMounted(() => {
     void loadGames();
     void loadRunningGames();
     void loadLibrarySettings();
+    void loadOwnershipReview();
   });
 });
 useEventListener(window, "wlib-refresh-library", handleLibraryRefresh);
@@ -4235,6 +4342,38 @@ onUnmounted(() => {
                 <component :is="s.icon" class="filter-status-icon" :class="s.toneClass" aria-hidden="true" />
               </template>
             </FilterPill>
+          </div>
+        </div>
+
+        <div class="px-4 pb-2 pt-4">
+          <div class="filter-section-head">
+            <button
+              type="button"
+              class="filter-section-toggle ui-hover-surface"
+              :aria-expanded="filterSections.ownership"
+              aria-controls="library-filter-ownership"
+              @click="toggleFilterSection('ownership')"
+            >
+              <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
+              <span id="library-filter-ownership-label">Ownership</span>
+            </button>
+            <span class="filter-rule" title="Click the picked value again to show all games">one of</span>
+          </div>
+          <div
+            v-show="filterSections.ownership"
+            id="library-filter-ownership"
+            role="group"
+            aria-labelledby="library-filter-ownership-label"
+            class="filter-pill-list mt-3"
+          >
+            <FilterPill
+              v-for="option in ownershipOptions"
+              :key="option.value"
+              :label="option.label"
+              :state="ownershipPill(option.value).state"
+              :locked="ownershipPill(option.value).locked"
+              @activate="toggleOwnership(option.value)"
+            />
           </div>
         </div>
 
@@ -5108,6 +5247,44 @@ onUnmounted(() => {
       </div>
       </div>
 
+      <!-- One-time legacy ownership review banner -->
+      <div
+        v-if="ownershipReviewCandidates.length > 0"
+        class="smart-edit-bar mb-3 shrink-0"
+        role="region"
+        aria-label="Review past games"
+        data-testid="ownership-review-banner"
+        data-controller-group
+      >
+        <div class="smart-edit-bar-title">
+          <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
+          <span class="text-sm">
+            {{ ownershipReviewBannerSummary(ownershipReviewCandidates.length) }}
+            Review and mark any you own as <strong>Owned</strong>.
+          </span>
+        </div>
+        <div class="smart-edit-bar-actions">
+          <button
+            type="button"
+            class="smart-edit-btn smart-edit-btn--primary"
+            data-controller-primary
+            data-testid="ownership-review-open"
+            @click="openOwnershipReview"
+          >
+            Review games
+          </button>
+          <button
+            type="button"
+            class="smart-edit-btn"
+            :disabled="ownershipReviewSubmitting"
+            data-testid="ownership-review-banner-dismiss"
+            @click="dismissOwnershipReview"
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+
       <!-- Smart collection edit mode bar -->
       <div
         v-if="smartEdit"
@@ -5644,9 +5821,9 @@ onUnmounted(() => {
             </button>
             <button
               @click="runContextAction('play')"
-              :style="!isWishlisted(contextMenu.game) && runningGameIds.has(contextMenu.game.id) ? 'color: var(--danger-text)' : undefined"
+              :style="isInstalled(contextMenu.game) && runningGameIds.has(contextMenu.game.id) ? 'color: var(--danger-text)' : undefined"
             >
-              {{ isWishlisted(contextMenu.game) ? "Set up" : runningGameIds.has(contextMenu.game.id) ? "Stop" : "Play" }}
+              {{ !isInstalled(contextMenu.game) ? "Set up" : runningGameIds.has(contextMenu.game.id) ? "Stop" : "Play" }}
             </button>
             <div v-if="!(runningGameIds.has(contextMenu.game.id) && contextTools.length)" role="separator" class="context-sep" />
             <template v-if="runningGameIds.has(contextMenu.game.id) && contextTools.length">
@@ -5727,6 +5904,28 @@ onUnmounted(() => {
                 </option>
               </select>
             </label>
+            <label
+              class="context-status flex items-center justify-between gap-2"
+              ><span class="whitespace-nowrap">Ownership</span>
+              <select
+                :value="gameOwnership(contextMenu.game)"
+                @change="
+                  runContextAction(
+                    'ownership',
+                    ($event.target as HTMLSelectElement).value,
+                  )
+                "
+                class="context-status-select min-w-0 max-w-36"
+              >
+                <option
+                  v-for="option in ownershipOptions"
+                  :key="option.value"
+                  :value="option.value"
+                >
+                  {{ option.label }}
+                </option>
+              </select>
+            </label>
             <button @click="contextMenuView = 'collections'">
               Collections…
             </button>
@@ -5734,7 +5933,7 @@ onUnmounted(() => {
               {{ contextMenu.game.is_favorite ? "Unfavorite" : "Favorite" }}
             </button>
             <div role="separator" class="context-sep" />
-            <template v-if="!isWishlisted(contextMenu.game)">
+            <template v-if="isInstalled(contextMenu.game)">
               <button type="button" @click="runContextAction('move')">Move…</button>
               <button type="button" class="context-item-danger" @click="runContextAction('uninstall')">Uninstall…</button>
             </template>
@@ -5944,6 +6143,14 @@ onUnmounted(() => {
         :error="addGameError"
         @save="handleAddGame"
         @open-game="openExistingFromAdd"
+      />
+      <OwnershipReviewDialog
+        v-model="ownershipReviewOpen"
+        :candidates="ownershipReviewCandidates"
+        :submitting="ownershipReviewSubmitting"
+        :error="ownershipReviewError"
+        @apply="applyOwnershipReview"
+        @dismiss="dismissOwnershipReview"
       />
       <RandomPickDialog
         v-model="randomPickOpen"

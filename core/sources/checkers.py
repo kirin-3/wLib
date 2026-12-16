@@ -299,7 +299,7 @@ class F95VersionChecker:
             catalog_entry = f95_catalog.get(extract_thread_id(url), {})
             # Previous rating of each game whose rating a page read changed.
             rating_previous: dict[int, dict[str, object]] = {}
-            wishlisted = not str(game.get("exe_path") or "").strip()
+            wishlisted = database.is_game_wishlisted(game)
             callback_error = str(result_dict.get("error") or "")
             callback_error_code = str(result_dict.get("code") or "")
             callback_fallback = result_dict.get("browser_fallback")
@@ -336,7 +336,7 @@ class F95VersionChecker:
                         newly_abandoned = newly_abandoned or stored_abandoned
                         current = saved
                         winner = str(saved.get("latest_version") or "")
-                        wishlisted = not str(saved.get("exe_path") or "").strip()
+                        wishlisted = database.is_game_wishlisted(saved)
                 except Exception as exc:
                     callback_error = f"Failed to save update data: {exc}"
                     callback_error_code = "db_write_failed"

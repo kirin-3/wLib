@@ -78,7 +78,7 @@ export class MockGameFiles {
     const games = readMockGames();
     writeMockGames(options.remove_from_library
       ? games.filter((g) => !done.has(g.id))
-      : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "" } : g)));
+      : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "", ownership: "owned" as const } : g)));
     writeMockLaunchTargets(readMockLaunchTargets().filter((t) => !done.has(t.game_id)));
     const failed = results.filter((r) => !r.success);
     return { success: !failed.length, mock: true, results, uninstalled: done.size, failed: failed.length, ...(failed.length ? { error: failed[0]!.error } : {}) };

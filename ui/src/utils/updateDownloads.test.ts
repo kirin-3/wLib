@@ -271,3 +271,20 @@ test('bulk download: a compressed-only build is queued, extras never', () => {
   const browserOnly = bulkDownloadDecision({success: true, builds: [kindBuild('Compressed', 'windows', 'compressed', [['gofile', false]])]}, 'linux');
   assert.equal(browserOnly.kind === 'needs-choice' && browserOnly.reason, 'No full build has an in-app mirror');
 });
+
+
+test('pathless Owned game and installed Wishlist game follow installation for picker labels, versions and patches', () => {
+  const ownedPathless = { exe_path: '', ownership: 'owned' as const, version: '0.5', latest_version: '' };
+  const wishInstalled = { exe_path: '/games/wish/game.exe', ownership: 'wishlist' as const, version: '0.5', latest_version: '0.8' };
+  const patch = kindBuild('Update Only', 'windows/linux', 'patch');
+
+  assert.equal(pickerTargetVersion(ownedPathless), '0.5');
+  assert.deepEqual(pickerVersionLine(ownedPathless, '0.9'), { label: 'Version', from: '', to: '0.9' });
+  assert.equal(pickerTitle('game', true, pickerVersionLine(ownedPathless, '0.9')), 'Download game');
+  assert.equal(selectableBuild(patch, true), false);
+
+  assert.equal(pickerTargetVersion(wishInstalled), '0.8');
+  assert.deepEqual(pickerVersionLine(wishInstalled, '0.8'), { label: 'Installed', from: '0.5', to: '0.8' });
+  assert.equal(pickerTitle('game', false, pickerVersionLine(wishInstalled, '0.8')), 'Download update');
+  assert.equal(selectableBuild(patch, false), true);
+});

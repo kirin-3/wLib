@@ -475,12 +475,14 @@ def test_apply_adds_wishlisted_games_and_tags_existing_ones_only():
         "title",
         "version",
         "exe_path",
+        "ownership",
         "play_status",
         "f95_url",
         "developer",
         "engine",
     ):
         assert after[key] == before[key]
+    assert after["ownership"] == "owned"
     added = {game["f95_url"]: game for game in get_all_games() if game["id"] != playing}
     catalog_game = added["https://f95zone.to/threads/200/"]
     assert (
@@ -490,6 +492,7 @@ def test_apply_adds_wishlisted_games_and_tags_existing_ones_only():
         catalog_game["engine"],
     ) == ("Catalog Title", "2.0", "Cat Dev", "Unity")
     assert catalog_game["exe_path"] == ""
+    assert catalog_game["ownership"] == "wishlist"
     assert catalog_game["tags"] == "rpg, sandbox, Watched on F95, Bookmarked on F95"
     assert catalog_game["f95_tags"] == "rpg, sandbox"
     row_game = added["https://f95zone.to/threads/300/"]

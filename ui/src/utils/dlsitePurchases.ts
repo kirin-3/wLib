@@ -32,7 +32,7 @@ export const otherWorksText = (count: number): string =>
 
 export const importResultText = (added: number, linked: number): string => {
   const parts = [];
-  if (added) parts.push(`${games(added)} added to your wishlist`);
+  if (added) parts.push(`${games(added)} added as Owned`);
   if (linked) parts.push(`${games(linked)} got a DLsite link`);
   return parts.length ? `${parts.join(", ")}.` : "Nothing was imported.";
 };

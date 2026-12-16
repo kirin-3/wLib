@@ -15,7 +15,7 @@ import {
   type FindLinksCatalogState,
 } from "../utils/bulkActions";
 import { ENGINE_OPTIONS, isEngine } from "../utils/engines";
-import { gameTags, isWishlisted } from "../utils/libraryGames";
+import { gameTags, isInstalled } from "../utils/libraryGames";
 import { formatSelectionSummary } from "../utils/librarySelectionSummary";
 import { normalizePlayStatus } from "../utils/playStatus";
 import { seriesKey, seriesNameError } from "../utils/series";
@@ -82,7 +82,7 @@ const menuButtons = computed(() => compact.value ? [{ id: "actions" as const, la
 const triggerId = (id: MenuId) => compact.value ? "actions" : id;
 const menuTitle = computed(() => menus.value.find(menu => menu.id === openMenu.value)?.label ?? "Bulk");
 
-const installedCount = computed(() => props.games.filter((game) => !isWishlisted(game)).length);
+const installedCount = computed(() => props.games.filter((game) => isInstalled(game)).length);
 const hiddenCountValue = computed(() => props.hiddenCount ?? 0);
 const selectionSummaryText = computed(() => formatSelectionSummary(props.games.length, hiddenCountValue.value));
 const canSelectAll = computed(() => props.visibleCount === undefined || props.visibleCount > 0);

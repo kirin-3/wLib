@@ -8,7 +8,7 @@ import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import {IDLE_ROW, INSTALL_FIRST_NOTE, settleExtraStart, type ExtraRowStatus} from '../../utils/additionalFiles';
-import {isWishlisted} from '../../utils/libraryGames';
+import {isInstalled} from '../../utils/libraryGames';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
 import {formatSize, formatUploadDate, keepTorrentChoice, RPDL_SETTINGS_ROUTE, rpdlCanChoose, rpdlMarks, rpdlNote, rpdlOpenByDefault, rpdlPreselected, rpdlPrimaryAction, rpdlPrimaryLabel, rpdlSummary, torrentSentMessage} from '../../utils/torrentDownloads';
 import {addedNotice, FAILURE_ACTION_LABELS} from '../../utils/downloadQueue';
@@ -57,7 +57,7 @@ const modal = useTemplateRef<HTMLElement>("modal");
 let generation = 0;
 // One number per opened picker; a download start answers only the picker that sent it.
 let pickerSession = 0;
-const wishlisted = computed(() => !!game.value && isWishlisted(game.value));
+const wishlisted = computed(() => !!game.value && !isInstalled(game.value));
 const updateVersion = computed(() => game.value ? pickerTargetVersion(game.value) : '');
 // "Installed 1.0 → 2.0" under the title; the loaded thread's version once known.
 const versionLine = computed(() => game.value ? pickerVersionLine(game.value, version.value) : null);

@@ -1601,3 +1601,72 @@ def test_saved_job_fallback_does_not_guess_between_two_candidates(monkeypatch):
         _ = service.relink(
             _saved_full_job("Win", "buzzheavier", "BZZHR"), user_action=True
         )
+
+
+def test_browser_pickup_and_install_labels_follow_installation_not_ownership(
+    monkeypatch,
+):
+    from core import database
+    from core.api import Api
+
+    api = Api()
+    owned_pathless_id = database.add_game(
+        "Owned Uninstalled",
+        "",
+        "https://f95zone.to/threads/owned-dl.7001/",
+        version="0.5",
+        ownership="owned",
+    )
+    wish_installed_id = database.add_game(
+        "Wishlist Installed",
+        "/games/wish-dl/game.exe",
+        "https://f95zone.to/threads/wish-dl.7002/",
+        version="0.5",
+        ownership="wishlist",
+    )
+    assert owned_pathless_id is not None and wish_installed_id is not None
+    database.update_game(wish_installed_id, {"latest_version": "0.6"})
+
+    monkeypatch.setattr(
+        update_downloads.scraper,
+        "fetch_thread_download_links",
+        lambda _url: {
+            "success": True,
+            "version": "0.9",
+            "builds": [
+                _build(
+                    "Win/Linux",
+                    "Download",
+                    "windows/linux",
+                    "full",
+                    "https://gofile.io/d/abc123",
+                    host="gofile",
+                )
+            ],
+        },
+    )
+    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+
+    # Pathless Owned game: browser pickup row created, latest_version recorded, install label uses Install game (game_wishlisted=True).
+    owned_links = api.get_update_download_links(owned_pathless_id)
+    assert owned_links["success"] is True
+    owned_link_id = owned_links["builds"][0]["mirrors"][0]["link_id"]
+    owned_open = api.open_update_download_in_browser(owned_pathless_id, owned_link_id)
+    assert owned_open["success"] is True and owned_open.get("job_id")
+    assert database.get_game(owned_pathless_id)["latest_version"] == "0.9"
+    queue = api.get_download_queue()
+    owned_jobs = [j for j in queue["jobs"] if j["game_id"] == owned_pathless_id]
+    assert len(owned_jobs) == 1 and owned_jobs[0]["game_wishlisted"] is True
+
+    # Installed Wishlist game: opening in browser adds NO browser pickup row and does not change latest_version.
+    wish_links = api.get_update_download_links(wish_installed_id)
+    assert wish_links["success"] is True
+    wish_link_id = wish_links["builds"][0]["mirrors"][0]["link_id"]
+    wish_open = api.open_update_download_in_browser(wish_installed_id, wish_link_id)
+    assert wish_open["success"] is True and not wish_open.get("job_id")
+    assert database.get_game(wish_installed_id)["latest_version"] == "0.6"
+    # Even if a download is queued for an installed Wishlist game, queue reports game_wishlisted=False ("Install update").
+    api._download_queue.add("host", wish_installed_id, "Wishlist Installed", "0.9", {})
+    queue_after = api.get_download_queue()
+    wish_jobs = [j for j in queue_after["jobs"] if j["game_id"] == wish_installed_id]
+    assert len(wish_jobs) == 1 and wish_jobs[0]["game_wishlisted"] is False

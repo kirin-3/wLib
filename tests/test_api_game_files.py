@@ -277,3 +277,79 @@ def test_moving_or_uninstalling_game_refuses_mod_tools_and_save_restore(
         time.sleep(0.01)
     with api._tool_run(game_id, "extract"):
         pass
+
+
+def test_uninstall_retains_owned_journal_and_notes_and_handles_partial_batches(
+    env, monkeypatch
+):
+    from core import database
+
+    api, library, _backups = env
+    keep_id = _install(library / "KeepGame", title="KeepGame")
+    remove_id = _install(library / "RemoveGame", title="RemoveGame")
+    fail_id = _install(library / "FailGame", title="FailGame")
+
+    database.update_game(
+        keep_id,
+        {
+            "ownership": "unknown",
+            "play_status": "Completed",
+            "progress": "Finished route A",
+            "note_links": [{"label": "Guide", "url": "https://example.com/guide"}],
+        },
+    )
+    database.create_collection("Favorites", keep_id)
+    database.add_game_launch_target(
+        keep_id, "Bonus", str(library / "KeepGame" / "game.exe")
+    )
+    session_id = database.start_play_session(keep_id, "1.0")
+    database.record_play_tick(keep_id, session_id, 1800, is_final=True)
+
+    import core.game_saves
+
+    database.update_game(fail_id, {"ownership": "wishlist"})
+    # Give FailGame a save folder so save backup runs and fails on it.
+    fail_saves = library / "FailGame" / "save"
+    fail_saves.mkdir(parents=True)
+    (fail_saves / "a.sav").write_text("save", encoding="utf-8")
+    database.update_game(fail_id, {"save_path_override": str(fail_saves)})
+
+    # Partial batch: KeepGame succeeds, FailGame fails save backup.
+    def fake_backup(*_args, **_kwargs):
+        raise core.game_saves.GameSavesError("disk full")
+
+    monkeypatch.setattr(core.game_saves, "backup_saves", fake_backup)
+    batch = api.uninstall_games(
+        [keep_id, fail_id], {"backup_saves": True, "remove_from_library": False}
+    )
+    assert batch["uninstalled"] == 1 and batch["failed"] == 1
+
+    kept = database.get_game(keep_id)
+    assert kept is not None
+    assert kept["exe_path"] == ""
+    assert kept["ownership"] == "owned"
+    assert kept["play_status"] == "Completed"
+    assert kept["progress"] == "Finished route A"
+    assert kept["playtime_seconds"] == 1800
+    assert database.list_game_launch_targets(keep_id) == []
+    sessions = database.get_play_sessions(keep_id)
+    assert len(sessions) == 1 and sessions[0]["duration_seconds"] == 1800
+    all_by_id = {int(str(g["id"])): g for g in database.get_all_games()}
+    assert all_by_id[keep_id]["collections"] == ["Favorites"]
+    assert all_by_id[keep_id]["note_links"] == [
+        {"label": "Guide", "url": "https://example.com/guide"}
+    ]
+
+    # Failed game keeps both its executable and its original ownership.
+    failed_row = database.get_game(fail_id)
+    assert failed_row is not None
+    assert str(failed_row["exe_path"]).strip() != ""
+    assert failed_row["ownership"] == "wishlist"
+
+    # Remove-from-library removes both files and entry.
+    removed = api.uninstall_games(
+        [remove_id], {"backup_saves": False, "remove_from_library": True}
+    )
+    assert removed["success"] is True and removed["uninstalled"] == 1
+    assert database.get_game(remove_id) is None
+    assert not (library / "RemoveGame").exists()
