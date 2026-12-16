@@ -54,7 +54,9 @@
   ],
   "apply_game_match": [
     "game_id",
-    "key"
+    "key",
+    "mode",
+    "allow_live"
   ],
   "apply_recipe": [
     "game_id",
@@ -520,7 +522,8 @@
     "items"
   ],
   "match_library_games": [
-    "game_ids"
+    "game_ids",
+    "include_live"
   ],
   "maybe_auto_check": [],
   "next_unity_decensor_option": [
@@ -861,7 +864,8 @@
   "take_mod_notices": [],
   "undo_game_match": [
     "game_id",
-    "added"
+    "added",
+    "token"
   ],
   "uninstall_bepinex": [
     "game_id",
@@ -870,6 +874,11 @@
   "uninstall_games": [
     "game_ids",
     "options"
+  ],
+  "unlink_game_thread": [
+    "game_id",
+    "site",
+    "allow_live"
   ],
   "unlock_sync": [
     "passphrase"

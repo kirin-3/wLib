@@ -45,6 +45,7 @@ import {
   isQuickFilterLocked,
   pinnedTagKeysWithLocked,
   ratingPillDisplay,
+  sourceIssuePillDisplay,
   statusPillDisplay,
   threadStatePillDisplay,
   triStatePillDisplay,
@@ -182,6 +183,9 @@ import {
   type FilterInstallState,
   type FilterMinRating,
   type FilterSections,
+  type SourceIssueFilter,
+  SOURCE_ISSUE_FILTER_LABELS,
+  SOURCE_ISSUE_FILTER_VALUES,
   type ThreadStateFilter,
   THREAD_STATE_FILTER_LABELS,
   THREAD_STATE_FILTER_VALUES,
@@ -197,7 +201,7 @@ import { filtersPaneMode, libraryFiltersPaneOpen } from "../utils/navLayout";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import { notify, notifyError, notifyUndo } from "../utils/toast";
 import {
-  addTagCsv, applyBulkGameMatches, engineSnapshot, isUnlinkedForFindLinks, launchModeApplicable, launchModeSnapshot,
+  addTagCsv, applyBulkGameMatches, engineSnapshot, formatMigrateToast, isUnlinkedForFindLinks, launchModeApplicable, launchModeSnapshot,
   removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
   versionSnapshot, wineApplicable, type FindLinksCatalogState, type GameMatchApplyEntry,
 } from "../utils/bulkActions";
@@ -542,6 +546,11 @@ function openTagColorPicker(event: MouseEvent | KeyboardEvent, tag: string) {
 const filterInstallState = ref<FilterInstallState>(DEFAULT_LIBRARY_VIEW_STATE.filterInstallState);
 const filterMinRating = ref<FilterMinRating>(DEFAULT_LIBRARY_VIEW_STATE.filterMinRating);
 const filterThreadStates = ref<ThreadStateFilter[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterThreadStates]);
+const filterSourceIssues = ref<SourceIssueFilter[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterSourceIssues]);
+const sourceIssueOptions = SOURCE_ISSUE_FILTER_VALUES.map((value) => ({
+  value,
+  label: SOURCE_ISSUE_FILTER_LABELS[value],
+}));
 // The Thread state section's options, in the order of the stored values.
 const threadStateIcons: Record<ThreadStateFilter, typeof IconCircleCheck> = {
   finished: IconCircleCheck,
@@ -587,6 +596,13 @@ const paneFilterThreadStates = computed<ThreadStateFilter[]>({
   set: (value) => {
     if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterThreadStates = value;
     else filterThreadStates.value = value;
+  },
+});
+const paneFilterSourceIssues = computed<SourceIssueFilter[]>({
+  get: () => (smartEdit.value ? selectedSmartEditGroup(smartEdit.value).filterSourceIssues : filterSourceIssues.value),
+  set: (value) => {
+    if (smartEdit.value) selectedSmartEditGroup(smartEdit.value).filterSourceIssues = value;
+    else filterSourceIssues.value = value;
   },
 });
 const paneFilterSources = computed<string[]>({
@@ -665,6 +681,13 @@ const toggleThreadStateFilter = (value: ThreadStateFilter): void => {
   const others = paneFilterThreadStates.value.filter((entry) => entry !== value);
   // Keep the section's order so the chips and saved smart collections read the same way.
   paneFilterThreadStates.value = THREAD_STATE_FILTER_VALUES.filter(
+    (entry) => others.includes(entry) || (checked && entry === value),
+  );
+};
+const toggleSourceIssueFilter = (value: SourceIssueFilter): void => {
+  const checked = !paneFilterSourceIssues.value.includes(value);
+  const others = paneFilterSourceIssues.value.filter((entry) => entry !== value);
+  paneFilterSourceIssues.value = SOURCE_ISSUE_FILTER_VALUES.filter(
     (entry) => others.includes(entry) || (checked && entry === value),
   );
 };
@@ -845,6 +868,8 @@ const ratingPill = (value: Exclude<FilterMinRating, "">) =>
   ratingPillDisplay(lockedSmartRules.value, paneFilterMinRating.value, value);
 const threadStatePill = (value: ThreadStateFilter) =>
   threadStatePillDisplay(lockedSmartRules.value, paneFilterThreadStates.value, value);
+const sourceIssuePill = (value: SourceIssueFilter) =>
+  sourceIssuePillDisplay(lockedSmartRules.value, paneFilterSourceIssues.value, value);
 const sourcePill = (source: string) =>
   triStatePillDisplay(
     lockedSmartRules.value?.filterSources ?? [],
@@ -1150,6 +1175,7 @@ const userFilterSet = computed<LibraryFilterSet>(() => ({
   filterInstallState: filterInstallState.value,
   filterMinRating: filterMinRating.value,
   filterThreadStates: filterThreadStates.value,
+  filterSourceIssues: filterSourceIssues.value,
   filterSources: filterSources.value,
   filterEngines: filterEngines.value,
   filterTags: filterTags.value,
@@ -1303,6 +1329,7 @@ const buildLibraryViewState = (): LibraryViewState =>
     filterInstallState: filterInstallState.value,
     filterMinRating: filterMinRating.value,
     filterThreadStates: filterThreadStates.value,
+    filterSourceIssues: filterSourceIssues.value,
     filterSources: filterSources.value,
     filterEngines: filterEngines.value,
     filterTags: filterTags.value,
@@ -1994,24 +2021,25 @@ const runBulkGameMatchApply = async (
   const result = await api.withLibraryBatch(() =>
     applyBulkGameMatches(
       entries,
-      (gameId, key) => api.applyGameMatch(gameId, key),
-      (gameId, added) => api.undoGameMatch(gameId, added),
+      (gameId, key, mode, allowLive) => api.applyGameMatch(gameId, key, mode, allowLive),
+      (gameId, added, token) => api.undoGameMatch(gameId, added, token),
+      (gameId, site, allowLive) => api.unlinkGameThread(gameId, site, allowLive),
     ),
   );
   const totalSkipped = alreadySkipped + result.skipped;
-  const failedNote = result.failed ? `, ${result.failed} failed` : "";
   if (result.changed) {
     notifyUndo(
-      `Linked ${result.changed} game${result.changed === 1 ? "" : "s"}, ${totalSkipped} skipped${failedNote}.`,
+      formatMigrateToast(result.changed, totalSkipped, result.failed, result.versionSkippedGames),
       () => api.withLibraryBatch(result.undo),
     );
   } else {
-    notifyError(`No games linked; ${totalSkipped} skipped${failedNote}.`);
+    const failedNote = result.failed ? `, ${result.failed} failed` : "";
+    notifyError(`No games updated; ${totalSkipped} skipped${failedNote}.`);
   }
 };
 
 const bulkFindLinks = async (allSelected: GameRecord[]) => {
-  const applicable = allSelected.filter(isUnlinkedForFindLinks);
+  const applicable = allSelected.filter((game) => isUnlinkedForFindLinks(game, sitesOff.value));
   const alreadyLinked = allSelected.length - applicable.length;
   if (!applicable.length) return;
   bulkBusy.value = true;
@@ -2023,7 +2051,7 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
       if (!resp?.success) {
         if (resp?.error_code === "catalog_off") {
           findLinksCatalogState.value = "off";
-          notifyError("Find links needs the game catalog.");
+          notifyError("Find or migrate sources needs the game catalog.");
         } else if (resp?.error_code === "not_ready") {
           findLinksCatalogState.value = "preparing";
           notifyError("The catalog is still being prepared.");
@@ -2043,9 +2071,10 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
     for (const game of applicable) {
       const result = matchedById[String(game.id)];
       if (!result) continue;
+      const mode = result.mode === "replace" ? "replace" : "add";
       const conflict = result.conflict ?? result.match?.conflict ?? null;
-      if (result.status === "sure" && result.match && !conflict) {
-        sureEntries.push({ game, key: result.match.key });
+      if (mode === "add" && result.status === "sure" && result.match && !conflict) {
+        sureEntries.push({ game, action: "apply", key: result.match.key, mode: "add" });
       } else {
         reviewEntries.push({
           game,
@@ -2292,6 +2321,7 @@ const applyUserFilterSet = (set: LibraryFilterSet) => {
   filterInstallState.value = set.filterInstallState;
   filterMinRating.value = set.filterMinRating;
   filterThreadStates.value = [...set.filterThreadStates];
+  filterSourceIssues.value = [...set.filterSourceIssues];
   filterSources.value = [...set.filterSources];
   filterEngines.value = [...set.filterEngines];
   filterTags.value = [...set.filterTags];
@@ -3846,6 +3876,7 @@ watch(
     filterInstallState,
     filterMinRating,
     filterThreadStates,
+    filterSourceIssues,
     filterSources,
     filterEngines,
     filterTags,
@@ -4387,6 +4418,48 @@ onUnmounted(() => {
               excludable
               @activate="setSourceFilter(toggleIncludedFilterValue, source.key)"
               @exclude="setSourceFilter(toggleExcludedFilterValue, source.key)"
+            />
+          </div>
+        </div>
+
+        <div class="px-4 pb-2 pt-4">
+          <div class="filter-section-head">
+            <button
+              type="button"
+              class="filter-section-toggle ui-hover-surface"
+              :aria-expanded="filterSections.sourceIssues"
+              aria-controls="library-filter-source-issues"
+              @click="toggleFilterSection('sourceIssues')"
+            >
+              <IconChevronDown class="filter-section-chevron" aria-hidden="true" />
+              <span id="library-filter-source-issues-label">Source issues</span>
+            </button>
+            <span class="filter-rule" title="Shows games with any of the picked source issues">any of</span>
+            <button
+              v-if="paneFilterSourceIssues.length"
+              type="button"
+              class="filter-clear filter-clear--icon"
+              aria-label="Clear source issue filters"
+              title="Clear source issue filters"
+              @click="paneFilterSourceIssues = []"
+            >
+              <IconX class="w-3.5 h-3.5" aria-hidden="true" />
+            </button>
+          </div>
+          <div
+            v-show="filterSections.sourceIssues"
+            id="library-filter-source-issues"
+            role="group"
+            aria-labelledby="library-filter-source-issues-label"
+            class="filter-pill-list mt-3"
+          >
+            <FilterPill
+              v-for="option in sourceIssueOptions"
+              :key="option.value"
+              :label="option.label"
+              :state="sourceIssuePill(option.value).state"
+              :locked="sourceIssuePill(option.value).locked"
+              @activate="toggleSourceIssueFilter(option.value)"
             />
           </div>
         </div>

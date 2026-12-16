@@ -3,20 +3,33 @@
 
 from __future__ import annotations
 
+import secrets
 import sqlite3
 from collections.abc import Mapping
 from contextlib import closing, suppress
-from typing import cast
+from typing import Literal, cast
 
 from core.source_choices import sites_off
-from core import catalog_discover, database, f95zone, game_match, lewdcorner
+from core import (
+    catalog_discover,
+    database,
+    f95zone,
+    game_lookup,
+    game_match,
+    lewdcorner,
+)
 from core.api_mixins.library import LibraryMixin
+from core.api_mixins.types import MigrateUndoSnapshot
 from core.catalog_discover import LibraryIdentity
+from core.sources.base import THREAD_COLUMNS, SourceRef
+from core.sources.identity import game_identities, source_in_use, thread_identity
+from core.versions import actionable_remote_version, compare_versions
 
 _NOT_READY = "The game catalog is still loading"
 _CATALOG_OFF = "The game catalog is turned off"
 _UNKNOWN_GAME = "This game is no longer in the catalog"
 _MAX_MATCH_ITEMS = 500
+_MIGRATE_UNDO_MAX = 200
 # Store link kinds that a Discover add copies into the library.
 _LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch", "animesharing")
 _SITE_DISPLAY_ORDER = (*catalog_discover.SITE_ORDER, "fanza")
@@ -343,9 +356,9 @@ class DiscoverMixin(LibraryMixin):
         conn: sqlite3.Connection, key: str
     ) -> dict[str, object] | None:
         row = cast(
-            tuple[str, str, int | None, int | None, str] | None,
+            tuple[str, str, str, int | None, int | None, str] | None,
             conn.execute(
-                "SELECT key, title, f95_id, lc_id, lc_tier FROM games WHERE key = ?",
+                "SELECT key, title, version, f95_id, lc_id, lc_tier FROM games WHERE key = ?",
                 (key,),
             ).fetchone(),
         )
@@ -361,9 +374,10 @@ class DiscoverMixin(LibraryMixin):
         return {
             "key": row[0],
             "title": row[1],
-            "f95_id": row[2],
-            "lc_id": row[3],
-            "lc_tier": row[4],
+            "version": row[2],
+            "f95_id": row[3],
+            "lc_id": row[4],
+            "lc_tier": row[5],
             "entry_ids": [{"kind": kind, "value": value} for kind, value in ids],
         }
 
@@ -427,6 +441,7 @@ class DiscoverMixin(LibraryMixin):
         return {
             "key": scored.key,
             "title": str(card["title"]),
+            "version": str(card.get("version") or ""),
             "sites": self._candidate_sites(f95_url, lc_url, links),
             "score": round(scored.score, 4),
             "f95_url": f95_url,
@@ -443,6 +458,8 @@ class DiscoverMixin(LibraryMixin):
         *,
         exclude_id: int | None = None,
         folder: str | None = None,
+        mode: Literal["add", "replace"] | None = None,
+        removed_sites: list[str] | None = None,
     ) -> dict[str, object]:
         candidates: list[dict[str, object]] = []
         for scored in decision.candidates:
@@ -469,7 +486,116 @@ class DiscoverMixin(LibraryMixin):
         }
         if folder is not None:
             payload["folder"] = folder
+        if mode is not None:
+            payload["mode"] = mode
+        if removed_sites is not None:
+            payload["removed_sites"] = removed_sites
         return payload
+
+    def _group_partner_decision(
+        self,
+        conn: sqlite3.Connection,
+        game: Mapping[str, object],
+        own: list[SourceRef],
+        partners_by_identity: Mapping[tuple[str, str], list[tuple[str, str]]],
+        *,
+        mode: Literal["add", "replace"],
+        off: frozenset[str],
+        gid: int,
+    ) -> game_match.Decision | None:
+        """Find a catalog-group partner with a usable F95 or LC thread (design D2)."""
+        own_threads = {
+            (ref.site, ref.external_id) for ref in own if ref.site in THREAD_COLUMNS
+        }
+        own_thread_sites = {ref.site for ref in own if ref.site in THREAD_COLUMNS}
+        ignored_keys = set(
+            database.normalize_ignored_sources(game.get("ignored_sources"))
+        )
+        for own_ref in own:
+            partners = partners_by_identity.get((own_ref.site, own_ref.external_id), ())
+            for partner_site, partner_id in partners:
+                if partner_site not in THREAD_COLUMNS or partner_site in off:
+                    continue
+                if (partner_site, partner_id) in own_threads:
+                    continue
+                if mode == "add" and partner_site in own_thread_sites:
+                    continue
+                if partner_site == "lc" and not source_in_use(
+                    game, SourceRef("lc", partner_id, "", origin="group"), off=off
+                ):
+                    continue
+                if f"{partner_site}:{partner_id}" in ignored_keys:
+                    continue
+                if not partner_id.isascii() or not partner_id.isdigit():
+                    continue
+                col = "f95_id" if partner_site == "f95" else "lc_id"
+                row = cast(
+                    tuple[str, str] | None,
+                    conn.execute(
+                        f"SELECT key, title FROM games WHERE {col} = ? LIMIT 1",
+                        (int(partner_id),),
+                    ).fetchone(),
+                )
+                if row is None:
+                    continue
+                scored = game_match.ScoredCandidate(
+                    key=row[0], title=row[1], score=1.0, exact=True
+                )
+                candidate = self._build_match_candidate(conn, scored, exclude_id=gid)
+                if candidate is None:
+                    continue
+                if partner_site == "f95" and not candidate.get("f95_url"):
+                    continue
+                if partner_site == "lc" and not candidate.get("lc_url"):
+                    continue
+                return game_match.Decision(
+                    status="sure", match=scored, candidates=(scored,)
+                )
+        return None
+
+    def _own_live_exclude_keys(
+        self,
+        conn: sqlite3.Connection,
+        own: list[SourceRef],
+        off: frozenset[str],
+    ) -> set[str]:
+        """Discover keys that hold only the game's current live threads (no new target)."""
+        own_f95 = next(
+            (ref.external_id for ref in own if ref.site == "f95"),
+            "",
+        )
+        own_lc = next(
+            (ref.external_id for ref in own if ref.site == "lc"),
+            "",
+        )
+        lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
+        lc_plus = database.lc_plus_effective()
+        exclude: set[str] = set()
+        for site, thread_id in (("f95", own_f95), ("lc", own_lc)):
+            if not thread_id or not thread_id.isascii() or not thread_id.isdigit():
+                continue
+            col = "f95_id" if site == "f95" else "lc_id"
+            rows = cast(
+                list[tuple[str, int | None, int | None, str]],
+                conn.execute(
+                    f"SELECT key, f95_id, lc_id, lc_tier FROM games WHERE {col} = ?",
+                    (int(thread_id),),
+                ).fetchall(),
+            )
+            for key, f95_id, lc_id, lc_tier in rows:
+                has_other_f95 = (
+                    f95_id is not None and "f95" not in off and str(f95_id) != own_f95
+                )
+                lc_usable = (
+                    lc_id is not None
+                    and "lc" not in off
+                    and lc_enabled
+                    and (str(lc_tier or "").casefold() != "premium" or lc_plus)
+                )
+                has_other_lc = lc_usable and str(lc_id) != own_lc
+                if not has_other_f95 and not has_other_lc:
+                    exclude.add(key)
+        return exclude
 
     def match_game_names(self, items: object = None) -> dict[str, object]:
         """Match up to 500 `{name, folder}` items against the local Discover index."""
@@ -507,10 +633,10 @@ class DiscoverMixin(LibraryMixin):
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
         return {"success": True, "results": results}
 
-    def match_library_games(self, game_ids: object = None) -> dict[str, object]:
-        """Match up to 500 library games without F95/LC threads against the Discover index."""
-        from core.sources.identity import has_identity
-
+    def match_library_games(
+        self, game_ids: object = None, include_live: object = False
+    ) -> dict[str, object]:
+        """Match up to 500 library games against catalog groups and the Discover index."""
         if problem := self._discover_unavailable():
             return problem
         if not isinstance(game_ids, list):
@@ -521,6 +647,7 @@ class DiscoverMixin(LibraryMixin):
                 "success": False,
                 "error": f"Too many games (maximum {_MAX_MATCH_ITEMS})",
             }
+        include_live_flag = include_live is True
         ids: list[int] = []
         seen_ids: set[int] = set()
         for raw_id in raw_ids:
@@ -528,30 +655,118 @@ class DiscoverMixin(LibraryMixin):
             if gid is not None and gid not in seen_ids:
                 seen_ids.add(gid)
                 ids.append(gid)
-        results: dict[str, dict[str, object]] = {}
+
+        games_by_id = {
+            int(str(record["id"])): record
+            for record in (database.get_games_by_ids(ids) if ids else [])
+        }
+        loaded: list[tuple[int, dict[str, object], list[SourceRef]]] = []
+        thread_identities: list[tuple[str, str]] = []
+        for gid in ids:
+            game = games_by_id.get(gid)
+            if game is None:
+                continue
+            own = game_identities(game)
+            loaded.append((gid, game, own))
+            for ref in own:
+                if ref.site in THREAD_COLUMNS:
+                    thread_identities.append((ref.site, ref.external_id))
+
+        removed: set[tuple[str, str]] = (
+            game_lookup.removed_catalog_sources(thread_identities)
+            if thread_identities
+            else set()
+        )
+        off = sites_off()
+
+        eligible: list[
+            tuple[
+                int,
+                dict[str, object],
+                list[SourceRef],
+                Literal["add", "replace"],
+                list[str],
+            ]
+        ] = []
+        all_own_identities: list[tuple[str, str]] = []
         skipped: list[int] = []
+        for gid, game, own in loaded:
+            own_threads = [ref for ref in own if ref.site in THREAD_COLUMNS]
+            removed_sites = [
+                ref.site
+                for ref in own_threads
+                if (ref.site, ref.external_id) in removed
+            ]
+            mode: Literal["add", "replace"]
+            if not own_threads:
+                mode = "add"
+            elif removed_sites:
+                mode = "replace"
+            elif all(ref.site in off for ref in own_threads):
+                mode = "add"
+            elif include_live_flag:
+                mode = "replace"
+            else:
+                skipped.append(gid)
+                continue
+            eligible.append((gid, game, own, mode, removed_sites))
+            for ref in own:
+                all_own_identities.append((ref.site, ref.external_id))
+
+        partners_by_identity = (
+            game_lookup.catalog_group_partners(all_own_identities)
+            if all_own_identities
+            else {}
+        )
+
+        results: dict[str, dict[str, object]] = {}
         try:
             with closing(game_match.open_index(self.discover_index.path)) as conn:
-                for gid in ids:
-                    game = database.get_game(gid)
-                    if game is None:
-                        continue
-                    if has_identity(game, "f95") or has_identity(game, "lc"):
-                        skipped.append(gid)
-                        continue
+                for gid, game, own, mode, removed_sites in eligible:
                     title = str(game.get("title") or "")
                     exe_path = str(game.get("exe_path") or "")
                     folder = game_match.folder_name_for_exe(exe_path)
-                    decision, version = game_match.match_against_conn(
+                    partner_decision = self._group_partner_decision(
                         conn,
-                        self.discover_index.path,
-                        self._game_match_cache,
-                        name=title,
-                        folder=folder,
-                        path=exe_path,
+                        game,
+                        own,
+                        partners_by_identity,
+                        mode=mode,
+                        off=off,
+                        gid=gid,
                     )
+                    if partner_decision is not None:
+                        _fc, folder_version = (
+                            game_match.query_name(folder) if folder else ("", "")
+                        )
+                        _nc, name_version = (
+                            game_match.query_name(title) if title else ("", "")
+                        )
+                        decision = partner_decision
+                        version = folder_version or name_version
+                    else:
+                        exclude_keys: set[str] = (
+                            self._own_live_exclude_keys(conn, own, off)
+                            if include_live_flag and mode == "replace"
+                            else set()
+                        )
+                        decision, version = game_match.match_against_conn(
+                            conn,
+                            self.discover_index.path,
+                            self._game_match_cache,
+                            name=title,
+                            folder=folder,
+                            path=exe_path,
+                            exclude_keys=exclude_keys,
+                        )
                     results[str(gid)] = self._build_match_result(
-                        conn, decision, version, exclude_id=gid, folder=folder
+                        conn,
+                        decision,
+                        version,
+                        exclude_id=gid,
+                        folder=folder,
+                        mode=mode,
+                        removed_sites=removed_sites,
                     )
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
@@ -563,10 +778,22 @@ class DiscoverMixin(LibraryMixin):
         self.cover_cache.wake()
         self._schedule_steam_sync()
 
+    def _store_migrate_undo(self, snapshot: MigrateUndoSnapshot) -> str:
+        token = secrets.token_urlsafe(24)
+        with self._migrate_undo_lock:
+            self._migrate_undo_store[token] = snapshot
+            while len(self._migrate_undo_store) > _MIGRATE_UNDO_MAX:
+                _ = self._migrate_undo_store.popitem(last=False)
+        return token
+
     def apply_game_match(
-        self, game_id: object = None, key: object = ""
+        self,
+        game_id: object = None,
+        key: object = "",
+        mode: object = "add",
+        allow_live: object = False,
     ) -> dict[str, object]:
-        """Link a catalog match onto a library game, filling only empty links."""
+        """Link or replace a catalog match onto a library game."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -578,6 +805,10 @@ class DiscoverMixin(LibraryMixin):
                 "error": _UNKNOWN_GAME,
                 "error_code": "unknown_game",
             }
+        mode_value: Literal["add", "replace"] = (
+            "replace" if mode == "replace" else "add"
+        )
+        allow_live_flag = allow_live is True
         game = database.get_game(gid)
         if game is None:
             return {
@@ -613,17 +844,85 @@ class DiscoverMixin(LibraryMixin):
             }
         existing_f95 = str(game.get("f95_url") or "").strip()
         existing_lc = str(game.get("lc_url") or "").strip()
-        existing_sources = {link["source"] for link in database.get_game_links(gid)}
-        add_f95 = f95_url if (f95_url and not existing_f95) else ""
-        add_lc = lc_url if (lc_url and not existing_lc) else ""
-        links_to_add = [
-            link for link in links if link["source"] not in existing_sources
-        ]
+        existing_f95_ref = thread_identity("f95", existing_f95)
+        existing_lc_ref = thread_identity("lc", existing_lc)
+
+        add_f95 = ""
+        add_lc = ""
+        if mode_value == "add":
+            add_f95 = f95_url if (f95_url and not existing_f95) else ""
+            add_lc = lc_url if (lc_url and not existing_lc) else ""
+        else:
+            check_identities: list[tuple[str, str]] = []
+            if (
+                not allow_live_flag
+                and f95_url
+                and existing_f95
+                and not f95zone.thread_urls_match(existing_f95, f95_url)
+                and existing_f95_ref is not None
+            ):
+                check_identities.append(("f95", existing_f95_ref.external_id))
+            if (
+                not allow_live_flag
+                and lc_url
+                and existing_lc
+                and not lewdcorner.thread_urls_match(existing_lc, lc_url)
+                and existing_lc_ref is not None
+            ):
+                check_identities.append(("lc", existing_lc_ref.external_id))
+            removed: set[tuple[str, str]] = (
+                game_lookup.removed_catalog_sources(check_identities)
+                if check_identities
+                else set()
+            )
+            # A current thread is kept unless `allow_live`; the call fails only
+            # when it would then change no thread at all.
+            refused_label = ""
+            if f95_url:
+                if not existing_f95:
+                    add_f95 = f95_url
+                elif not f95zone.thread_urls_match(existing_f95, f95_url):
+                    if allow_live_flag or (
+                        existing_f95_ref is not None
+                        and ("f95", existing_f95_ref.external_id) in removed
+                    ):
+                        add_f95 = f95_url
+                    else:
+                        refused_label = "F95Zone"
+            if lc_url:
+                if not existing_lc:
+                    add_lc = lc_url
+                elif not lewdcorner.thread_urls_match(existing_lc, lc_url):
+                    if allow_live_flag or (
+                        existing_lc_ref is not None
+                        and ("lc", existing_lc_ref.external_id) in removed
+                    ):
+                        add_lc = lc_url
+                    else:
+                        refused_label = refused_label or "LewdCorner"
+            if refused_label and not add_f95 and not add_lc:
+                return {
+                    "success": False,
+                    "error": f"Cannot replace a current {refused_label} thread",
+                    "error_code": "live_thread",
+                }
+
         updates: dict[str, object] = {}
         if add_f95:
             updates["f95_url"] = add_f95
         if add_lc:
             updates["lc_url"] = add_lc
+
+        snapshot_state = database.snapshot_thread_reset_state(gid)
+        if snapshot_state is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "not_found",
+            }
+        snapshot_cols, snapshot_f95_posts = snapshot_state
+
+        links_to_add: list[dict[str, str]] = []
         try:
             if updates:
                 applied = database.update_game(gid, updates)
@@ -631,18 +930,55 @@ class DiscoverMixin(LibraryMixin):
                     add_f95 = str(applied.get("f95_url") or add_f95)
                 if add_lc:
                     add_lc = str(applied.get("lc_url") or add_lc)
+            existing_sources = {link["source"] for link in database.get_game_links(gid)}
+            links_to_add = [
+                link for link in links if link["source"] not in existing_sources
+            ]
             if links_to_add:
                 database.add_game_links(gid, links_to_add, origin="user")
         except sqlite3.IntegrityError as exc:
             return self._integrity_error_response(exc)
         except (sqlite3.Error, ValueError) as exc:
             return {"success": False, "error": str(exc) or "Could not save game links"}
+
         changed = bool(updates or links_to_add)
+        version_skipped = ""
         if changed:
+            installed_version = str(game.get("version") or "").strip()
+            catalog_version = str(card.get("version") or "").strip()
+            if (
+                installed_version
+                and catalog_version
+                and actionable_remote_version(catalog_version)
+                and compare_versions(installed_version, catalog_version) is None
+            ):
+                _ = database.update_game(gid, {"skipped_version": catalog_version})
+                version_skipped = catalog_version
+
+        undo_token = ""
+        if changed:
+            after_f95 = add_f95 if add_f95 else existing_f95
+            after_lc = add_lc if add_lc else existing_lc
+            undo_token = self._store_migrate_undo(
+                MigrateUndoSnapshot(
+                    game_id=gid,
+                    before_f95_url=existing_f95,
+                    before_lc_url=existing_lc,
+                    after_f95_url=after_f95,
+                    after_lc_url=after_lc,
+                    columns=snapshot_cols,
+                    f95_post_links=tuple(snapshot_f95_posts),
+                    added_links=tuple(
+                        (link["source"], link["id"]) for link in links_to_add
+                    ),
+                )
+            )
             self._game_links_changed(gid)
         return {
             "success": True,
             "changed_game_ids": [gid] if changed else [],
+            "undo_token": undo_token,
+            "version_skipped": version_skipped,
             "added": {
                 "f95_url": add_f95,
                 "lc_url": add_lc,
@@ -650,15 +986,20 @@ class DiscoverMixin(LibraryMixin):
             },
         }
 
-    def undo_game_match(
-        self, game_id: object = None, added: object = None
+    def unlink_game_thread(
+        self,
+        game_id: object = None,
+        site: object = "",
+        allow_live: object = False,
     ) -> dict[str, object]:
-        """Remove only the links `apply_game_match` added, if still unchanged."""
+        """Remove a game's F95 or LC thread, keeping its other sources."""
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
-        if not isinstance(added, Mapping):
-            return {"success": False, "error": "Invalid undo payload"}
+        site_key = site.strip().lower() if isinstance(site, str) else ""
+        if site_key not in THREAD_COLUMNS:
+            return {"success": False, "error": "Invalid thread site"}
+        allow_live_flag = allow_live is True
         game = database.get_game(gid)
         if game is None:
             return {
@@ -670,6 +1011,183 @@ class DiscoverMixin(LibraryMixin):
             busy = self._game_busy_reason(gid)
         if busy:
             return {"success": False, "error": busy, "error_code": "game_busy"}
+
+        existing_f95 = str(game.get("f95_url") or "").strip()
+        existing_lc = str(game.get("lc_url") or "").strip()
+        existing_url = existing_f95 if site_key == "f95" else existing_lc
+        if not existing_url:
+            return {
+                "success": True,
+                "changed_game_ids": [],
+                "undo_token": "",
+                "site": site_key,
+            }
+        existing_ref = thread_identity(site_key, existing_url)
+        if not allow_live_flag:
+            removed: set[tuple[str, str]] = (
+                game_lookup.removed_catalog_sources(
+                    [(site_key, existing_ref.external_id)]
+                )
+                if existing_ref is not None
+                else set()
+            )
+            if (
+                existing_ref is None
+                or (site_key, existing_ref.external_id) not in removed
+            ):
+                label = "F95Zone" if site_key == "f95" else "LewdCorner"
+                return {
+                    "success": False,
+                    "error": f"Cannot unlink a current {label} thread",
+                    "error_code": "live_thread",
+                }
+
+        snapshot_state = database.snapshot_thread_reset_state(gid)
+        if snapshot_state is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "not_found",
+            }
+        snapshot_cols, snapshot_f95_posts = snapshot_state
+
+        column = THREAD_COLUMNS[site_key]
+        try:
+            _ = database.update_game(gid, {column: ""})
+        except sqlite3.IntegrityError as exc:
+            return self._integrity_error_response(exc)
+        except (sqlite3.Error, ValueError) as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not unlink game thread",
+            }
+
+        after_f95 = "" if site_key == "f95" else existing_f95
+        after_lc = "" if site_key == "lc" else existing_lc
+        undo_token = self._store_migrate_undo(
+            MigrateUndoSnapshot(
+                game_id=gid,
+                before_f95_url=existing_f95,
+                before_lc_url=existing_lc,
+                after_f95_url=after_f95,
+                after_lc_url=after_lc,
+                columns=snapshot_cols,
+                f95_post_links=tuple(snapshot_f95_posts),
+                added_links=(),
+            )
+        )
+        self._game_links_changed(gid)
+        return {
+            "success": True,
+            "changed_game_ids": [gid],
+            "undo_token": undo_token,
+            "site": site_key,
+        }
+
+    @staticmethod
+    def _thread_field_matches(site: str, current: str, expected: str) -> bool:
+        if not current and not expected:
+            return True
+        if not current or not expected:
+            return False
+        if site == "f95":
+            return f95zone.thread_urls_match(current, expected)
+        return lewdcorner.thread_urls_match(current, expected)
+
+    def undo_game_match(
+        self, game_id: object = None, added: object = None, token: object = ""
+    ) -> dict[str, object]:
+        """Undo an `apply_game_match` or `unlink_game_thread`, if still unchanged."""
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+
+        resolved_token = ""
+        if isinstance(token, str) and token.strip():
+            resolved_token = token.strip()
+        elif isinstance(added, str) and added.strip():
+            resolved_token = added.strip()
+        elif isinstance(added, Mapping):
+            raw_tok = cast(Mapping[str, object], added).get("undo_token")
+            if isinstance(raw_tok, str) and raw_tok.strip():
+                resolved_token = raw_tok.strip()
+
+        game = database.get_game(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "not_found",
+            }
+        with self._status_lock:
+            busy = self._game_busy_reason(gid)
+        if busy:
+            return {"success": False, "error": busy, "error_code": "game_busy"}
+
+        if resolved_token:
+            with self._migrate_undo_lock:
+                snapshot = self._migrate_undo_store.get(resolved_token)
+            if snapshot is None or snapshot.game_id != gid:
+                return {
+                    "success": False,
+                    "error": "Undo information is no longer available",
+                    "error_code": "undo_expired",
+                }
+            current_f95 = str(game.get("f95_url") or "").strip()
+            current_lc = str(game.get("lc_url") or "").strip()
+            if not self._thread_field_matches(
+                "f95", current_f95, snapshot.after_f95_url
+            ) or not self._thread_field_matches(
+                "lc", current_lc, snapshot.after_lc_url
+            ):
+                return {
+                    "success": False,
+                    "error": "The game's threads changed after the migrate",
+                    "error_code": "thread_changed",
+                }
+            url_updates: dict[str, object] = {}
+            if not self._thread_field_matches(
+                "f95", current_f95, snapshot.before_f95_url
+            ):
+                url_updates["f95_url"] = snapshot.before_f95_url
+            if not self._thread_field_matches("lc", current_lc, snapshot.before_lc_url):
+                url_updates["lc_url"] = snapshot.before_lc_url
+            try:
+                if url_updates:
+                    _ = database.update_game(gid, url_updates)
+                _ = database.restore_thread_reset_state(
+                    gid, snapshot.columns, snapshot.f95_post_links
+                )
+                removed_links = (
+                    database.remove_game_links(
+                        gid, list(snapshot.added_links), origin="user"
+                    )
+                    if snapshot.added_links
+                    else 0
+                )
+            except sqlite3.IntegrityError as exc:
+                return self._integrity_error_response(exc)
+            except (sqlite3.Error, ValueError) as exc:
+                return {
+                    "success": False,
+                    "error": str(exc) or "Could not undo game migration",
+                }
+            with self._migrate_undo_lock:
+                _ = self._migrate_undo_store.pop(resolved_token, None)
+            self._game_links_changed(gid)
+            return {
+                "success": True,
+                "changed_game_ids": [gid],
+                "restored": True,
+                "removed": {
+                    "f95_url": "f95_url" in url_updates and not snapshot.before_f95_url,
+                    "lc_url": "lc_url" in url_updates and not snapshot.before_lc_url,
+                    "links": removed_links,
+                },
+            }
+
+        if not isinstance(added, Mapping):
+            return {"success": False, "error": "Invalid undo payload"}
         payload = cast(Mapping[str, object], added)
         raw_f95 = payload.get("f95_url")
         raw_lc = payload.get("lc_url")

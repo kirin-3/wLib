@@ -249,3 +249,19 @@ test("effectiveFilterGroups swaps only the selected slot and filterGroupsEqual c
   assert.equal(filterGroupsEqual(effective, [g1, live]), true);
   assert.equal(filterGroupsEqual(effective, [g1, g2]), false);
 });
+
+test("source issues count as one filter group, produce chips, and clear cleanly", () => {
+  const twoIssues = withRules({ filterSourceIssues: ["better_source", "source_off"] });
+  assert.equal(activeFilterSectionCount(twoIssues), 1);
+  assert.equal(activeFilterGroupCount([twoIssues]), 1);
+  const units = buildFilterChipUnits([twoIssues], 0, { statusLabels: {}, sourceLabels: {} });
+  assert.deepEqual(
+    units[0]!.chips.map((c) => c.label),
+    ["Source issue: Better source available", "Source issue: Source turned off"],
+  );
+  const afterRemove = removeChipInFilterGroups([twoIssues], 0, 0, units[0]!.chips[0]!);
+  assert.deepEqual(afterRemove.groups[0]!.filterSourceIssues, ["source_off"]);
+  const afterClear = emptyFilterSet();
+  assert.deepEqual(afterClear.filterSourceIssues, []);
+  assert.equal(activeFilterSectionCount(afterClear), 0);
+});

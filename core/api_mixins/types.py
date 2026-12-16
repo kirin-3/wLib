@@ -3,7 +3,22 @@
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Literal, NotRequired, Protocol, TypedDict
+
+from core.store_links import StoreLink
+
+
+@dataclass(frozen=True)
+class MigrateUndoSnapshot:
+    game_id: int
+    before_f95_url: str
+    before_lc_url: str
+    after_f95_url: str
+    after_lc_url: str
+    columns: dict[str, object]
+    f95_post_links: tuple[StoreLink, ...]
+    added_links: tuple[tuple[str, str], ...]
 
 
 class ProgressStatus(TypedDict):

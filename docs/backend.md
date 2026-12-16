@@ -196,25 +196,49 @@ reported with `{id, title}` and are never applied. Applied store links use
 origin `user`, and existing threads or store links for the same source are
 never replaced.
 
-Four bridge methods in `core/api_mixins/discover.py` expose the matcher (the
+Five bridge methods in `core/api_mixins/discover.py` expose the matcher and migration flow (the
 first three return `catalog_off` or `not_ready` when the index is unavailable;
-`undo_game_match` works offline without the index):
+`unlink_game_thread` and `undo_game_match` work offline without the index):
 
 - `match_game_names(items)` matches up to 500 `{name, folder}` entries and
   returns `{results}` with `{status, version, match, candidates, conflict}` per
-  entry.
-- `match_library_games(game_ids)` matches up to 500 library games, skipping
-  games that already have an F95 or LC thread. It checks DLsite codes in the
-  title and executable path, then title, then executable folder (walking past
-  generic subfolders `game`, `bin`, `x64`, `x86`, `windows`, `linux`, `www`,
-  `data`). Returns `{results, skipped}` keyed by string game ID.
-- `apply_game_match(game_id, key)` rebuilds the links from the catalog key,
-  refuses busy games (`_game_busy_reason()`) and conflicts, fills only empty
-  thread fields and missing store-link sources with origin `user`, keeps the
-  installed version, and returns `{added: {f95_url, lc_url, links}}`.
-- `undo_game_match(game_id, added)` refuses busy games, clears `f95_url` or
-  `lc_url` only while it still matches the added URL, and removes only the
-  added `user`-origin store-link identities.
+  entry. Each candidate includes its catalog `version`.
+- `match_library_games(game_ids, include_live=False)` matches up to 500 library
+  games: games without an own F95 or LC thread (`mode: "add"`), games whose own
+  F95 or LC thread the catalog marks as removed (`mode: "replace"`), and games
+  whose own threads are all on sites turned off in Settings (`mode: "add"`).
+  Games with a current thread in use stay in `skipped` unless `include_live` is
+  true (per-game Migrate, `mode: "replace"`). It first checks catalog-group
+  partners of all own identities (including off sites and removed threads) for a
+  usable F95 or LC thread as a sure match, then falls back to DLsite codes in
+  the title and executable path, then title, then executable folder (walking
+  past generic subfolders `game`, `bin`, `x64`, `x86`, `windows`, `linux`,
+  `www`, `data`). Returns `{results, skipped}` keyed by string game ID, with
+  `mode`, `removed_sites`, and candidate `version` values.
+- `apply_game_match(game_id, key, mode="add", allow_live=False)` rebuilds the
+  links from the catalog key, refuses busy games (`_game_busy_reason()`) and
+  conflicts, snapshots the columns `update_game()` resets plus `f95_post` links
+  into a bounded server-side undo map, and writes the new links with origin
+  `user`. With `mode="replace"`, it replaces an existing same-site thread only
+  when the catalog marks that thread as removed or `allow_live` is true;
+  otherwise it keeps that current thread and still replaces or fills the other
+  site's thread, and refuses with `error_code: "live_thread"` only when no
+  thread would change. After writing, if the
+  game has an installed version and `compare_versions()` cannot order it against
+  the candidate's catalog version, it sets `skipped_version` to that catalog
+  version and returns `version_skipped`. Returns
+  `{added: {f95_url, lc_url, links}, undo_token, version_skipped, changed_game_ids}`.
+- `unlink_game_thread(game_id, site, allow_live=False)` clears `f95_url` or
+  `lc_url` under the same busy and removed/live guard, keeps the game's other
+  sources, snapshots reset columns and `f95_post` links, and returns
+  `{site, undo_token, changed_game_ids}`.
+- `undo_game_match(game_id, added=None, token="")` refuses busy games. With a
+  server-side `token`, it verifies the game's current thread URLs still match
+  what the migrate wrote (refusing with `error_code: "thread_changed"` if edited
+  since), writes the former thread URLs back first, then restores all reset
+  columns (including former `skipped_version`) and `f95_post` links, and removes
+  added `user`-origin store links. Without a token, it keeps the legacy `added`
+  behavior of clearing unchanged added URLs and `user`-origin store links.
 
 The publisher stores the F95 review count in the optional
 `f95_thread_details.rating_count` snapshot column. A positive number is a
@@ -328,7 +352,7 @@ The `Api` class acts as the single point of entry for the Vue frontend. PyWebVie
 - **UI events** (`core/ui_events.py`, design D5): Python sends window events to Vue with `self._post_ui_event(name, detail)` in `Api` code (it does nothing while `self.window is None`, so tests and the backend smoke run send nothing) or `ui_events.post_event(name, detail)` elsewhere (`core/extension_server.py`). The call returns at once: a GUI-thread `QObject` runs the script with `page.runJavaScript()`, events wait in a queue (at most `MAX_QUEUED_EVENTS` = 200) until the page has loaded and are dropped after the window closed. `ui_events.install(window)` in `start_desktop()` connects it to the window's `shown`, `loaded` and `closed` events. The same object hides the page (`page.setVisible(False)`) while the window is minimized or its `QWindow` is not exposed, and shows it again first on restore (KDE Wayland reports a minimized window only as not exposed). A page that stays hidden for `FREEZE_AFTER_MS` (60 s) is frozen (`setLifecycleState(Frozen)`, logs `[wLib] Page frozen while the window is hidden.`), unless the UI reports running user work: `set_window_focused(focused, ui_busy)` sets `ui_events.set_ui_busy()`, and the UI sends `isUiBusy()` from `utils/uiBusy.ts` (library batches, `importGames`, `runBulk`). While busy, or when Qt refuses (it does not freeze while a DevTools session is attached), it tries again after the same time. A frozen page loses scripts, so events posted meanwhile are held (at most 200) and sent in order as soon as the page is no longer frozen: after wLib sets it Active on restore, or when Qt does so itself (`lifecycleStateChanged`; on Windows Qt activates the page on restore before wLib sees the state change). Every decision reads `page.lifecycleState()`, not a flag of its own. A window that is not exposed counts as minimized only on Wayland. **Rule:** never send an event with `window.evaluate_js()`: it waits without a time limit until the page has run the script, so a busy, hidden or closed page stops the sender. `grep -rn evaluate_js core main.py` lists only the renderer diagnostics probe in `main.py`. Tests record posted events with the `posted_events` fixture (`tests/conftest.py`).
 - **Extension Sync Metadata**: Tracks whether startup extension synchronization actually updated the installed browser files so the frontend can show a toast prompting the user to reload the addon.
 - **Launch Mode Contract**: Carries each game's `launch_mode` through add, update, list, and launch calls. Missing or invalid values normalize to `auto`; supported values are `auto`, `native`, `wine_proton`, `rpgmaker_linux`, and Linux-only `custom`. Add and update calls also accept `command_line_args` and `block_network` (the per-game No internet preference).
-- **Partial library refresh** (design D8): `get_games_by_ids(ids)` takes a list of up to 500 game ids (each checked with `_coerce_db_id`) and returns `{"success": True, "games": [...], "missing": [ids of games that no longer exist]}`. Each record equals the same game's record from `get_games()`: both build it with `_build_game_records()` from rows decoded by `database._read_game_records()` (`get_all_games()` and `get_games_by_ids()`). A library-change method whose change affects known games adds `changed_game_ids: [int]` to its success result (for a deleted game its id, for `set_games_series` every game it changed, `[]` for a cancelled cover pick): `update_game`, `delete_game`, `choose_game_cover`, `set_game_cover_file`, `clear_game_cover`, `set_games_series`, `allow_launch_commands` and `clear_launch_commands` (with a game id), `check_game_for_updates`, `set_game_primary_source`, `reset_game_fields`, `install_archive` and `open_update_download_in_browser`. A result without the key means a full refresh. A method that changes data several games share returns all affected ids or none.
+- **Partial library refresh** (design D8): `get_games_by_ids(ids)` takes a list of up to 500 game ids (each checked with `_coerce_db_id`) and returns `{"success": True, "games": [...], "missing": [ids of games that no longer exist]}`. Each record equals the same game's record from `get_games()`: both build it with `_build_game_records()` from rows decoded by `database._read_game_records()` (`get_all_games()` and `get_games_by_ids()`). `_build_game_records()` also attaches a computed, device-local `source_issues` list (omitted when empty; never stored, exported, or synced) with values from `"better_source"`, `"source_gone"`, and `"source_off"` via batched read-only catalog reads (`core/sources/issues.py`, `core/game_lookup.py`). A library-change method whose change affects known games adds `changed_game_ids: [int]` to its success result (for a deleted game its id, for `set_games_series` every game it changed, `[]` for a cancelled cover pick): `update_game`, `delete_game`, `choose_game_cover`, `set_game_cover_file`, `clear_game_cover`, `set_games_series`, `allow_launch_commands` and `clear_launch_commands` (with a game id), `check_game_for_updates`, `set_game_primary_source`, `reset_game_fields`, `install_archive` and `open_update_download_in_browser`. A result without the key means a full refresh. A method that changes data several games share returns all affected ids or none.
 - **List speed** (design D9): row decoding reads plain tuples with the column names (no `sqlite3.Row`, no `cast` per field); `thread_identity()` and `parse_store_link()` cache their parse (`functools.lru_cache`, 16384 entries; `parse_store_link` builds a new dict from the cached tuple on each call, so callers may change it); `stored_rating_site()` takes the `sites_off()` set once per list. `tests/test_get_games_golden.py` keeps the output equal to `tests/fixtures/get_games_golden.json`.
 - **Launch Target Contract**: Exposes CRUD and reordering methods for additional game launch targets. `get_games()` returns each game's extra `launch_targets`, while the canonical default executable remains `games.exe_path`.
 - **F95 URL check in `add_game`**: a non-blank `f95_url` that is not an http(s) F95Zone thread URL (`core.f95zone.is_thread_url`) returns `{"success": False, "error_code": "invalid_f95_url"}`, so typed text is never stored as a thread. A blank URL is still a manual add.

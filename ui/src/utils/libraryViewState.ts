@@ -39,6 +39,14 @@ export const THREAD_STATE_FILTER_LABELS: Record<ThreadStateFilter, string> = {
   abandoned: "Abandoned",
   ongoing: "Ongoing",
 };
+// The Source issues filter section: device-local source migration issues.
+export const SOURCE_ISSUE_FILTER_VALUES = ["better_source", "source_gone", "source_off"] as const;
+export type SourceIssueFilter = (typeof SOURCE_ISSUE_FILTER_VALUES)[number];
+export const SOURCE_ISSUE_FILTER_LABELS: Record<SourceIssueFilter, string> = {
+  better_source: "Better source available",
+  source_gone: "Source gone",
+  source_off: "Source turned off",
+};
 
 export interface FilterSections {
   presets: boolean;
@@ -47,6 +55,7 @@ export interface FilterSections {
   install: boolean;
   rating: boolean;
   threadStates: boolean;
+  sourceIssues: boolean;
   sources: boolean;
   engines: boolean;
   tags: boolean;
@@ -66,6 +75,7 @@ export interface LibraryViewState {
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
+  filterSourceIssues: SourceIssueFilter[];
   filterSources: string[];
   filterEngines: string[];
   filterTags: string[];
@@ -95,6 +105,7 @@ export interface LibraryFilterPreset {
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
+  filterSourceIssues: SourceIssueFilter[];
   filterSources: string[];
   filterEngines: string[];
   filterTags: string[];
@@ -146,6 +157,7 @@ export const DEFAULT_FILTER_SECTIONS: FilterSections = {
   install: true,
   rating: true,
   threadStates: true,
+  sourceIssues: true,
   sources: true,
   engines: true,
   tags: true,
@@ -166,6 +178,7 @@ const defaultFilterGroup = (): LibraryFilterSet => ({
   filterInstallState: "",
   filterMinRating: "",
   filterThreadStates: [],
+  filterSourceIssues: [],
   filterSources: [],
   filterEngines: [],
   filterTags: [],
@@ -189,6 +202,7 @@ export const DEFAULT_LIBRARY_VIEW_STATE: LibraryViewState = {
   filterInstallState: "",
   filterMinRating: "",
   filterThreadStates: [],
+  filterSourceIssues: [],
   filterSources: [],
   filterEngines: [],
   filterTags: [],
@@ -486,6 +500,10 @@ export const normalizeFilterSections = (value: unknown): FilterSections => {
       typeof source?.threadStates === "boolean"
         ? source.threadStates
         : DEFAULT_FILTER_SECTIONS.threadStates,
+    sourceIssues:
+      typeof source?.sourceIssues === "boolean"
+        ? source.sourceIssues
+        : DEFAULT_FILTER_SECTIONS.sourceIssues,
     sources:
       typeof source?.sources === "boolean"
         ? source.sources
@@ -530,6 +548,9 @@ export const normalizeFilterGroup = (
       : "";
   const filterThreadStates = [...new Set(normalizeStringArray(source.filterThreadStates))].filter(
     (value): value is ThreadStateFilter => (THREAD_STATE_FILTER_VALUES as readonly string[]).includes(value),
+  );
+  const filterSourceIssues = [...new Set(normalizeStringArray(source.filterSourceIssues))].filter(
+    (value): value is SourceIssueFilter => (SOURCE_ISSUE_FILTER_VALUES as readonly string[]).includes(value),
   );
 
   const sourceKeys = LIBRARY_SOURCES.map(({ key }) => key);
@@ -579,6 +600,7 @@ export const normalizeFilterGroup = (
     filterInstallState,
     filterMinRating,
     filterThreadStates,
+    filterSourceIssues,
     filterSources,
     filterEngines,
     filterTags,
@@ -618,6 +640,7 @@ export const normalizeFilterAndSort = (
     filterInstallState: group.filterInstallState,
     filterMinRating: group.filterMinRating,
     filterThreadStates: group.filterThreadStates,
+    filterSourceIssues: group.filterSourceIssues,
     filterSources: group.filterSources,
     filterEngines: group.filterEngines,
     filterTags: group.filterTags,
@@ -639,6 +662,7 @@ const filterGroupHasRules = (group: LibraryFilterSet): boolean =>
   group.filterInstallState !== "" ||
   group.filterMinRating !== "" ||
   group.filterThreadStates.length > 0 ||
+  group.filterSourceIssues.length > 0 ||
   group.filterSources.length > 0 ||
   group.filterEngines.length > 0 ||
   group.filterTags.length > 0 ||
@@ -654,6 +678,7 @@ const copyFilterGroup = (group: LibraryFilterSet): LibraryFilterSet => ({
   filterInstallState: group.filterInstallState,
   filterMinRating: group.filterMinRating,
   filterThreadStates: [...group.filterThreadStates],
+  filterSourceIssues: [...group.filterSourceIssues],
   filterSources: [...group.filterSources],
   filterEngines: [...group.filterEngines],
   filterTags: [...group.filterTags],
@@ -691,6 +716,7 @@ export const presetToFilterGroups = (preset: LibraryFilterPreset): LibraryFilter
     filterInstallState: preset.filterInstallState,
     filterMinRating: preset.filterMinRating,
     filterThreadStates: [...preset.filterThreadStates],
+    filterSourceIssues: [...preset.filterSourceIssues],
     filterSources: [...preset.filterSources],
     filterEngines: [...preset.filterEngines],
     filterTags: [...preset.filterTags],

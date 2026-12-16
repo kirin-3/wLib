@@ -3098,6 +3098,22 @@ def test_filter_presets_keep_known_thread_states():
         bad = normalize_filter_preset({"name": "Bad", "filterMinRating": invalid})
         assert bad is not None and bad["filterMinRating"] == ""
 
+    issues_preset = normalize_filter_preset(
+        {
+            "name": "Issues",
+            "filterSourceIssues": [
+                "source_off",
+                "better_source",
+                "bogus",
+                5,
+                "source_off",
+            ],
+        }
+    )
+    assert issues_preset is not None
+    assert issues_preset["filterSourceIssues"] == ["better_source", "source_off"]
+    assert old["filterSourceIssues"] == []
+
 
 def test_caller_thread_states_trust_page_reads_only_for_lc_only_games():
     from core.database import caller_thread_states

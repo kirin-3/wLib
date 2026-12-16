@@ -15,11 +15,13 @@ import type {
   DiscoverStatus,
   GameMatchCandidate,
   GameMatchConflict,
+  GameMatchMode,
   GameMatchNameInput,
   GameMatchResult,
   GameRecord,
   StoreLink,
 } from "../api";
+import { compareVersions } from "../../utils/versionOrder.ts";
 import { readMockGames } from "./games.ts";
 import { readMockSettings } from "./settings.ts";
 
@@ -96,6 +98,7 @@ const CATALOG = buildCatalog();
 interface MockMatchCatalogItem {
   key: string;
   title: string;
+  version?: string;
   aliases?: string[];
   f95_id: number | null;
   lc_id: number | null;
@@ -108,6 +111,7 @@ const MATCH_CATALOG: MockMatchCatalogItem[] = [
   {
     key: "g:celsector",
     title: "CelSector",
+    version: "v0.9.1",
     f95_id: 184321,
     lc_id: 24510,
     steam_id: 2901100,
@@ -115,18 +119,21 @@ const MATCH_CATALOG: MockMatchCatalogItem[] = [
   {
     key: "g:eternum",
     title: "Eternum",
+    version: "v1.03",
     f95_id: 94189,
     lc_id: 12004,
   },
   {
     key: "g:summertime",
     title: "Summertime Saga",
+    version: "v0.21.5",
     f95_id: 2777,
     lc_id: 1091,
   },
   {
     key: "g:beingadik",
     title: "Being a DIK",
+    version: "Ep.3 v0.5",
     f95_id: 41008,
     lc_id: 4990,
     steam_id: 1126320,
@@ -134,24 +141,28 @@ const MATCH_CATALOG: MockMatchCatalogItem[] = [
   {
     key: "g:quest1",
     title: "Quest of Shadows",
+    version: "Ep.3 v0.5",
     f95_id: 210001,
     lc_id: null,
   },
   {
     key: "g:quest2",
     title: "Quest for Glory",
+    version: "v1.03",
     f95_id: 210002,
     lc_id: 31002,
   },
   {
     key: "g:quest3",
     title: "Quest Chronicles",
+    version: "v1.02 Final",
     f95_id: 210003,
     lc_id: null,
   },
   {
     key: "g:rj_demo",
     title: "RJ Demo Work",
+    version: "v1.1",
     f95_id: 210099,
     lc_id: 31099,
     dlsite_ids: ["RJ01077714"],
@@ -268,6 +279,7 @@ const buildMockCandidate = (
   return {
     key: item.key,
     title: item.title,
+    version: item.version ?? "",
     sites,
     score: Math.round(score * 10000) / 10000,
     f95_url,
@@ -277,18 +289,32 @@ const buildMockCandidate = (
   };
 };
 
-const allMockMatchItems = (): MockMatchCatalogItem[] => [
-  ...MATCH_CATALOG,
-  ...CATALOG.filter((e) => e.f95_id !== null || e.lc_id !== null).map((e) => ({
-    key: e.key,
-    title: e.title,
-    f95_id: e.f95_id,
-    lc_id: e.lc_id,
-    lc_tier: e.lc_tier,
-    dlsite_ids: e.dlsite_id ? [e.dlsite_id] : [],
-    steam_id: e.steam_id,
-  })),
-];
+const allMockMatchItems = (): MockMatchCatalogItem[] => {
+  let extra: MockMatchCatalogItem[] = [];
+  try {
+    const raw = localStorage.getItem("wlib-mock-migrate-catalog");
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (Array.isArray(parsed)) extra = parsed as MockMatchCatalogItem[];
+    }
+  } catch {
+    extra = [];
+  }
+  return [
+    ...extra,
+    ...MATCH_CATALOG,
+    ...CATALOG.filter((e) => e.f95_id !== null || e.lc_id !== null).map((e) => ({
+      key: e.key,
+      title: e.title,
+      version: e.version,
+      f95_id: e.f95_id,
+      lc_id: e.lc_id,
+      lc_tier: e.lc_tier,
+      dlsite_ids: e.dlsite_id ? [e.dlsite_id] : [],
+      steam_id: e.steam_id,
+    })),
+  ];
+};
 
 const mockMatchOne = (
   name: string,
@@ -418,6 +444,11 @@ const links = (entry: MockEntry): StoreLink[] => [
 
 export class MockDiscover {
   private readonly created = new Set<number>();
+  private undoSeq = 1;
+  private readonly undoSnapshots = new Map<
+    string,
+    { gameId: number; before: GameRecord; afterF95: string; afterLc: string }
+  >();
 
   respond(
     method: string,
@@ -437,10 +468,40 @@ export class MockDiscover {
     })();
     if (method === "undo_game_match") {
       const gameId = Number(args[0]);
-      const added = (args[1] ?? {}) as Partial<AppliedGameMatch>;
+      const rawAdded = args[1];
+      const rawToken = typeof args[2] === "string" && args[2].trim()
+        ? args[2].trim()
+        : typeof rawAdded === "string" && rawAdded.trim()
+          ? rawAdded.trim()
+          : "";
       const games = readMockGames();
       const index = games.findIndex((item) => item.id === gameId);
       if (index === -1) return { success: false, error: "Game not found", error_code: "not_found" };
+      if (rawToken) {
+        const snap = this.undoSnapshots.get(rawToken);
+        if (!snap || snap.gameId !== gameId) {
+          return { success: false, error: "Undo information is no longer available", error_code: "undo_expired" };
+        }
+        const current = games[index]!;
+        if ((current.f95_url || "").trim() !== snap.afterF95 || (current.lc_url || "").trim() !== snap.afterLc) {
+          return { success: false, error: "The game's threads changed after the migrate", error_code: "thread_changed" };
+        }
+        games[index] = structuredClone(snap.before);
+        this.undoSnapshots.delete(rawToken);
+        localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+        return {
+          success: true,
+          mock: true,
+          changed_game_ids: [gameId],
+          restored: true,
+          removed: {
+            f95_url: Boolean(snap.afterF95 && !snap.before.f95_url),
+            lc_url: Boolean(snap.afterLc && !snap.before.lc_url),
+            links: 0,
+          },
+        };
+      }
+      const added = (rawAdded ?? {}) as Partial<AppliedGameMatch>;
       const game = { ...games[index]! };
       let removedF95 = false;
       let removedLc = false;
@@ -463,6 +524,51 @@ export class MockDiscover {
         mock: true,
         removed: { f95_url: removedF95, lc_url: removedLc, links: beforeLinks.length - afterLinks.length },
       };
+    }
+    if (method === "unlink_game_thread") {
+      const gid = Number(args[0]);
+      const site = String(args[1] || "").trim().toLowerCase();
+      const allowLive = args[2] === true;
+      if (site !== "f95" && site !== "lc") return { success: false, error: "Invalid thread site" };
+      const games = readMockGames();
+      const index = games.findIndex((item) => item.id === gid);
+      if (index === -1) return { success: false, error: "Game not found", error_code: "not_found" };
+      const before = structuredClone(games[index]!);
+      const existingUrl = (site === "f95" ? before.f95_url : before.lc_url) || "";
+      if (!existingUrl.trim()) {
+        return { success: true, mock: true, changed_game_ids: [], undo_token: "", site };
+      }
+      const isGone = (before.source_issues ?? []).includes("source_gone");
+      if (!allowLive && !isGone) {
+        return {
+          success: false,
+          mock: true,
+          error: `Cannot unlink a current ${site === "f95" ? "F95Zone" : "LewdCorner"} thread`,
+          error_code: "live_thread",
+        };
+      }
+      const next = structuredClone(before);
+      if (site === "f95") {
+        next.f95_url = "";
+        next.latest_version = "";
+        next.skipped_version = "";
+      } else {
+        next.lc_url = "";
+      }
+      if (next.source_issues) {
+        next.source_issues = next.source_issues.filter((i) => i !== "source_gone");
+        if (!next.source_issues.length) delete next.source_issues;
+      }
+      const token = `mock-undo-${this.undoSeq++}`;
+      this.undoSnapshots.set(token, {
+        gameId: gid,
+        before,
+        afterF95: (next.f95_url || "").trim(),
+        afterLc: (next.lc_url || "").trim(),
+      });
+      games[index] = next;
+      localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+      return { success: true, mock: true, changed_game_ids: [gid], undo_token: token, site };
     }
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
@@ -593,35 +699,85 @@ export class MockDiscover {
       }
       case "match_library_games": {
         const rawIds = args[0];
+        const includeLive = args[1] === true;
         if (!Array.isArray(rawIds)) return { success: false, error: "Invalid game_ids list" };
         if (rawIds.length > 500) return { success: false, error: "Too many games (maximum 500)" };
         const lcEnabled = readMockSettings().lc_enabled;
+        let mockCase = "";
+        try {
+          mockCase = localStorage.getItem("wlib-mock-migrate") || "";
+        } catch {
+          mockCase = "";
+        }
         const results: Record<string, GameMatchResult> = {};
         const skipped: number[] = [];
         for (const rawId of rawIds) {
           const gid = Number(rawId);
           const game = games.find((item) => item.id === gid);
           if (!game) continue;
-          if ((game.f95_url || "").trim() || (game.lc_url || "").trim()) {
+          const hasF95 = Boolean((game.f95_url || "").trim());
+          const hasLc = Boolean((game.lc_url || "").trim());
+          const issues = game.source_issues ?? [];
+          const isGone = issues.includes("source_gone");
+          const isOff = issues.includes("source_off");
+          const removedSites = isGone ? [...(hasF95 ? ["f95"] : []), ...(hasLc ? ["lc"] : [])] : [];
+          let mode: GameMatchMode;
+          if (!hasF95 && !hasLc) {
+            mode = "add";
+          } else if (removedSites.length > 0) {
+            mode = "replace";
+          } else if (isOff) {
+            mode = "add";
+          } else if (includeLive) {
+            mode = "replace";
+          } else {
             skipped.push(gid);
             continue;
           }
           const folder = folderForExe(game.exe_path || "");
           const res = mockMatchOne(game.title || "", folder, game.exe_path || "", games, lcEnabled, gid);
-          results[String(gid)] = { ...res, folder };
+          if (mockCase === "mixed" && mode === "replace" && res.candidates.length === 0) {
+            const fallbackItem = allMockMatchItems().find((item) => item.key === "g:beingadik");
+            const cand = fallbackItem ? buildMockCandidate(fallbackItem, 1, games, lcEnabled, gid) : null;
+            if (cand) {
+              results[String(gid)] = {
+                status: "sure",
+                version: res.version,
+                match: cand,
+                candidates: [cand],
+                conflict: cand.conflict,
+                folder,
+                mode,
+                removed_sites: removedSites,
+              };
+              continue;
+            }
+          }
+          results[String(gid)] = { ...res, folder, mode, removed_sites: removedSites };
         }
         return { success: true, mock: true, results, skipped };
       }
       case "apply_game_match": {
         const gid = Number(args[0]);
         const key = String(args[1] || "");
+        const mode: GameMatchMode = args[2] === "replace" ? "replace" : "add";
+        const allowLive = args[3] === true;
         const index = games.findIndex((item) => item.id === gid);
         if (index === -1) return { success: false, error: "Game not found", error_code: "not_found" };
         const catalogItem = allMockMatchItems().find((item) => item.key === key);
         if (!catalogItem) return { success: false, error: "This game is no longer in the catalog", error_code: "unknown_game" };
         const lcEnabled = readMockSettings().lc_enabled;
         const candidate = buildMockCandidate(catalogItem, 1, games, lcEnabled, gid);
-        if (!candidate) return { success: true, mock: true, added: { f95_url: "", lc_url: "", links: [] } };
+        if (!candidate) {
+          return {
+            success: true,
+            mock: true,
+            changed_game_ids: [],
+            undo_token: "",
+            version_skipped: "",
+            added: { f95_url: "", lc_url: "", links: [] },
+          };
+        }
         if (candidate.conflict) {
           return {
             success: false,
@@ -631,20 +787,79 @@ export class MockDiscover {
             conflict: candidate.conflict,
           };
         }
-        const game = { ...games[index]! };
-        const addF95 = candidate.f95_url && !(game.f95_url || "").trim() ? candidate.f95_url : "";
-        const addLc = candidate.lc_url && !(game.lc_url || "").trim() ? candidate.lc_url : "";
+        const before = structuredClone(games[index]!);
+        const game = structuredClone(before);
+        const existingF95 = (game.f95_url || "").trim();
+        const existingLc = (game.lc_url || "").trim();
+        const isGone = (game.source_issues ?? []).includes("source_gone");
+
+        let addF95 = "";
+        let addLc = "";
+        if (mode === "add") {
+          addF95 = candidate.f95_url && !existingF95 ? candidate.f95_url : "";
+          addLc = candidate.lc_url && !existingLc ? candidate.lc_url : "";
+        } else {
+          if (candidate.f95_url) {
+            if (!existingF95) addF95 = candidate.f95_url;
+            else if (existingF95 !== candidate.f95_url) {
+              if (!allowLive && !isGone) {
+                return { success: false, mock: true, error: "Cannot replace a current F95Zone thread", error_code: "live_thread" };
+              }
+              addF95 = candidate.f95_url;
+            }
+          }
+          if (candidate.lc_url) {
+            if (!existingLc) addLc = candidate.lc_url;
+            else if (existingLc !== candidate.lc_url) {
+              if (!allowLive && !isGone) {
+                return { success: false, mock: true, error: "Cannot replace a current LewdCorner thread", error_code: "live_thread" };
+              }
+              addLc = candidate.lc_url;
+            }
+          }
+        }
         const existingLinks = [...(game.links ?? [])];
         const existingSources = new Set(existingLinks.map((link) => link.source));
         const addLinks = candidate.links.filter((link) => !existingSources.has(link.source));
-        if (addF95) game.f95_url = addF95;
+        if (addF95) {
+          game.f95_url = addF95;
+          if (existingF95 && existingF95 !== addF95) {
+            game.latest_version = "";
+            game.skipped_version = "";
+          }
+        }
         if (addLc) game.lc_url = addLc;
         if (addLinks.length) game.links = [...existingLinks, ...addLinks];
+        const changed = Boolean(addF95 || addLc || addLinks.length);
+        let versionSkipped = "";
+        const installedVersion = (game.version || "").trim();
+        const catalogVersion = (candidate.version || "").trim();
+        if (changed && installedVersion && catalogVersion && compareVersions(installedVersion, catalogVersion) === null) {
+          game.skipped_version = catalogVersion;
+          versionSkipped = catalogVersion;
+        }
+        if (changed && game.source_issues) {
+          game.source_issues = game.source_issues.filter((i) => i !== "better_source" && i !== "source_gone");
+          if (!game.source_issues.length) delete game.source_issues;
+        }
+        let undoToken = "";
+        if (changed) {
+          undoToken = `mock-undo-${this.undoSeq++}`;
+          this.undoSnapshots.set(undoToken, {
+            gameId: gid,
+            before,
+            afterF95: (game.f95_url || "").trim(),
+            afterLc: (game.lc_url || "").trim(),
+          });
+        }
         games[index] = game;
         localStorage.setItem("wlib-mock-games", JSON.stringify(games));
         return {
           success: true,
           mock: true,
+          changed_game_ids: changed ? [gid] : [],
+          undo_token: undoToken,
+          version_skipped: versionSkipped,
           added: { f95_url: addF95, lc_url: addLc, links: addLinks },
         };
       }

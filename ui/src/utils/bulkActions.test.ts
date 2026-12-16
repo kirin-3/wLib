@@ -84,42 +84,76 @@ test("bulk save backup skips unavailable games and continues past failures", asy
   assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
 });
 
-test("findLinksDisabledReason covers catalog off, preparing, all linked, and ready", () => {
+test("findLinksDisabledReason covers catalog off, preparing, working threads, removed/off threads, and ready", () => {
   const unlinked = game(1);
   const f95Linked = { ...game(2), f95_url: "https://f95zone.to/threads/10/" };
   const lcLinked = { ...game(3), lc_url: "https://lewdcorner.com/threads/20/" };
+  const removedThread = { ...f95Linked, source_issues: ["source_gone" as const] };
+  const offSiteThread = { ...f95Linked, source_issues: ["source_off" as const] };
 
   assert.equal(isUnlinkedForFindLinks(unlinked), true);
   assert.equal(isUnlinkedForFindLinks(f95Linked), false);
   assert.equal(isUnlinkedForFindLinks(lcLinked), false);
+  assert.equal(isUnlinkedForFindLinks(removedThread), true);
+  assert.equal(isUnlinkedForFindLinks(offSiteThread), true);
+  assert.equal(isUnlinkedForFindLinks(f95Linked, ["f95"]), true);
+  assert.equal(isUnlinkedForFindLinks(f95Linked, ["lc"]), false);
 
   assert.equal(findLinksDisabledReason([unlinked], "off"), "Needs the game catalog");
   assert.equal(findLinksDisabledReason([unlinked], "preparing"), "The catalog is still being prepared");
   assert.equal(
     findLinksDisabledReason([f95Linked, lcLinked], "ready"),
-    "Every selected game already has a thread",
+    "Every selected game already has a working thread",
   );
   assert.equal(findLinksDisabledReason([f95Linked, unlinked], "ready"), "");
+  assert.equal(findLinksDisabledReason([f95Linked, removedThread], "ready"), "");
+  assert.equal(findLinksDisabledReason([f95Linked], "ready", ["f95"]), "");
 });
 
-test("applyBulkGameMatches applies each match and undoes only successful ones with their added payload", async () => {
-  const undone: Array<{ id: number; added: AppliedGameMatch }> = [];
-  const g1 = game(1);
-  const g2 = game(2);
-  const added1: AppliedGameMatch = {
-    f95_url: "https://f95zone.to/threads/100/",
-    lc_url: "",
-    links: [{ source: "steam", id: "555", url: "https://store.steampowered.com/app/555/" }],
-  };
+test("applyBulkGameMatches handles mixed add, replace, unlink, version skips, and one token Undo", async () => {
+  const appliedCalls: Array<{ id: number; key: string; mode: string; allowLive: boolean }> = [];
+  const unlinkedCalls: Array<{ id: number; site: string; allowLive: boolean }> = [];
+  const undone: Array<{ id: number; added?: AppliedGameMatch | null; token?: string }> = [];
+  const gAdd = { ...game(1), title: "Add Game" };
+  const gReplace = { ...game(2), title: "Replace Game" };
+  const gUnlink = { ...game(3), title: "Unlink Game" };
+  const gFail = { ...game(4), title: "Fail Game" };
+
   const res = await applyBulkGameMatches(
-    [{ game: g1, key: "g:1" }, { game: g2, key: "g:2" }],
-    async (id) => (id === 1 ? { success: true, added: added1 } : { success: false, error: "conflict" }),
-    async (id, added) => {
-      undone.push({ id, added });
+    [
+      { game: gAdd, action: "apply", key: "g:1", mode: "add" },
+      { game: gReplace, action: "apply", key: "g:2", mode: "replace" },
+      { game: gUnlink, action: "unlink", sites: ["f95"] },
+      { game: gFail, action: "apply", key: "g:4", mode: "add" },
+    ],
+    async (id, key, mode, allowLive) => {
+      appliedCalls.push({ id, key, mode, allowLive });
+      if (id === 1) return { success: true, undo_token: "tok-add" };
+      if (id === 2) return { success: true, undo_token: "tok-rep", version_skipped: "Ep.3 v0.5" };
+      return { success: false, error: "conflict" };
+    },
+    async (id, added, token) => {
+      undone.push({ id, added, token });
       return { success: true };
     },
+    async (id, site, allowLive) => {
+      unlinkedCalls.push({ id, site, allowLive });
+      return { success: true, undo_token: "tok-unlink" };
+    },
   );
-  assert.deepEqual([res.changed, res.skipped, res.failed], [1, 0, 1]);
+  assert.deepEqual([res.changed, res.skipped, res.failed], [3, 0, 1]);
+  assert.deepEqual(res.versionSkippedGames, ["Replace Game"]);
+  assert.deepEqual(appliedCalls, [
+    { id: 1, key: "g:1", mode: "add", allowLive: false },
+    { id: 2, key: "g:2", mode: "replace", allowLive: false },
+    { id: 4, key: "g:4", mode: "add", allowLive: false },
+  ]);
+  assert.deepEqual(unlinkedCalls, [{ id: 3, site: "f95", allowLive: false }]);
+
   await res.undo();
-  assert.deepEqual(undone, [{ id: 1, added: added1 }]);
+  assert.deepEqual(undone, [
+    { id: 1, added: null, token: "tok-add" },
+    { id: 2, added: null, token: "tok-rep" },
+    { id: 3, added: null, token: "tok-unlink" },
+  ]);
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { AppliedGameMatch, GameRecord } from "../services/api.ts";
+import type { AppliedGameMatch, GameMatchMode, GameRecord } from "../services/api.ts";
 import { trackUiWork } from "./uiBusy.ts";
 
 type Result = { success?: boolean | undefined; error?: string | undefined };
@@ -140,55 +140,162 @@ export const engineSnapshot = (game: GameRecord, update: UpdateGame): Restore =>
 
 export type FindLinksCatalogState = "ready" | "off" | "preparing";
 
-/** Find links applies only to games with no F95 thread and no LC thread. */
-export const isUnlinkedForFindLinks = (game: Pick<GameRecord, "f95_url" | "lc_url">): boolean =>
-  !(game.f95_url || "").trim() && !(game.lc_url || "").trim();
+/**
+ * Find or migrate sources applies to games without an F95/LC thread, games
+ * whose thread is marked gone, or games whose threads are all on sites turned off.
+ */
+export const isUnlinkedForFindLinks = (
+  game: Pick<GameRecord, "f95_url" | "lc_url" | "source_issues">,
+  sitesOff: readonly string[] = [],
+): boolean => {
+  const hasF95 = Boolean((game.f95_url || "").trim());
+  const hasLc = Boolean((game.lc_url || "").trim());
+  if (!hasF95 && !hasLc) return true;
+  const issues = game.source_issues ?? [];
+  if (issues.includes("source_gone") || issues.includes("source_off")) return true;
+  if (sitesOff.length > 0) {
+    const f95Off = !hasF95 || sitesOff.includes("f95");
+    const lcOff = !hasLc || sitesOff.includes("lc");
+    if (f95Off && lcOff) return true;
+  }
+  return false;
+};
 
 export const findLinksDisabledReason = (
-  games: readonly Pick<GameRecord, "f95_url" | "lc_url">[],
+  games: readonly Pick<GameRecord, "f95_url" | "lc_url" | "source_issues">[],
   catalogState: FindLinksCatalogState,
+  sitesOff: readonly string[] = [],
 ): string => {
   if (catalogState === "off") return "Needs the game catalog";
   if (catalogState === "preparing") return "The catalog is still being prepared";
-  if (!games.some(isUnlinkedForFindLinks)) return "Every selected game already has a thread";
+  if (!games.some((game) => isUnlinkedForFindLinks(game, sitesOff))) {
+    return "Every selected game already has a working thread";
+  }
   return "";
 };
 
-export interface GameMatchApplyEntry {
-  game: GameRecord;
-  key: string;
+export type GameMatchApplyEntry =
+  | {
+      game: GameRecord;
+      action?: "apply" | undefined;
+      key: string;
+      mode?: GameMatchMode | undefined;
+      allowLive?: boolean | undefined;
+    }
+  | {
+      game: GameRecord;
+      action: "unlink";
+      sites: ("f95" | "lc")[];
+      allowLive?: boolean | undefined;
+    };
+
+export interface BulkGameMatchResult extends BulkResult {
+  versionSkippedGames: string[];
 }
 
-export function applyBulkGameMatches(
+export const formatMigrateToast = (
+  changed: number,
+  skipped: number,
+  failed: number,
+  versionSkippedGames: readonly string[],
+): string => {
+  const parts = [
+    `Updated ${changed} game${changed === 1 ? "" : "s"}`,
+    ...(skipped ? [`${skipped} skipped`] : []),
+    ...(failed ? [`${failed} failed`] : []),
+  ];
+  let message = parts.join(", ");
+  if (versionSkippedGames.length === 1) {
+    message += ` (1 version skipped: ${versionSkippedGames[0]})`;
+  } else if (versionSkippedGames.length > 1) {
+    const listed = versionSkippedGames.slice(0, 3).join(", ");
+    const suffix = versionSkippedGames.length > 3 ? "…" : "";
+    message += ` (${versionSkippedGames.length} versions skipped: ${listed}${suffix})`;
+  }
+  return `${message}.`;
+};
+
+export async function applyBulkGameMatches(
   entries: readonly GameMatchApplyEntry[],
   applyMatch: (
     gameId: number,
     key: string,
-  ) => Promise<{ success?: boolean | undefined; error?: string | undefined; added?: AppliedGameMatch | undefined }>,
+    mode: GameMatchMode,
+    allowLive: boolean,
+  ) => Promise<{
+    success?: boolean | undefined;
+    error?: string | undefined;
+    added?: AppliedGameMatch | undefined;
+    undo_token?: string | undefined;
+    version_skipped?: string | undefined;
+  }>,
   undoMatch: (
     gameId: number,
-    added: AppliedGameMatch,
+    added?: AppliedGameMatch | null,
+    token?: string,
   ) => Promise<{ success?: boolean | undefined; error?: string | undefined }>,
-): Promise<BulkResult> {
-  const keyByGame = new Map<number, string>(entries.map((entry) => [entry.game.id, entry.key]));
+  unlinkThread?: (
+    gameId: number,
+    site: "f95" | "lc",
+    allowLive: boolean,
+  ) => Promise<{
+    success?: boolean | undefined;
+    error?: string | undefined;
+    undo_token?: string | undefined;
+  }>,
+): Promise<BulkGameMatchResult> {
+  const entryByGame = new Map<number, GameMatchApplyEntry>(
+    entries.map((entry) => [entry.game.id, entry]),
+  );
+  const tokensByGame = new Map<number, string[]>();
   const addedByGame = new Map<number, AppliedGameMatch>();
-  return runBulk(
+  const versionSkippedGames: string[] = [];
+
+  const bulk = await runBulk(
     entries.map((entry) => entry.game),
     async (game) => {
-      const key = keyByGame.get(game.id);
-      if (!key) return null;
-      const result = await applyMatch(game.id, key);
-      if (result.success && result.added) {
-        addedByGame.set(game.id, result.added);
+      const entry = entryByGame.get(game.id);
+      if (!entry) return null;
+      if (entry.action === "unlink") {
+        if (!unlinkThread || !entry.sites.length) return null;
+        const tokens: string[] = [];
+        for (const site of entry.sites) {
+          const result = await unlinkThread(game.id, site, !!entry.allowLive);
+          if (!result.success) return result;
+          if (result.undo_token) tokens.push(result.undo_token);
+        }
+        if (tokens.length) tokensByGame.set(game.id, tokens);
+        return { success: true };
+      }
+      if (!entry.key) return null;
+      const result = await applyMatch(
+        game.id,
+        entry.key,
+        entry.mode ?? "add",
+        !!entry.allowLive,
+      );
+      if (result.success) {
+        if (result.undo_token) tokensByGame.set(game.id, [result.undo_token]);
+        else if (result.added) addedByGame.set(game.id, result.added);
+        if (result.version_skipped) versionSkippedGames.push(game.title);
       }
       return result;
     },
     (game) => async () => {
+      const tokens = tokensByGame.get(game.id);
+      if (tokens?.length) {
+        let lastResult: Result = { success: true };
+        for (let index = tokens.length - 1; index >= 0; index -= 1) {
+          lastResult = await undoMatch(game.id, null, tokens[index]!);
+        }
+        return lastResult;
+      }
       const added = addedByGame.get(game.id);
       if (!added) return { success: true };
       return undoMatch(game.id, added);
     },
   );
+  return { ...bulk, versionSkippedGames };
 }
 
 export interface BulkSaveBackupResult {

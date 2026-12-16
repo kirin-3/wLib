@@ -2646,6 +2646,27 @@ def get_all_game_ids() -> set[int]:
         return {int(row[0]) for row in rows}
 
 
+def get_library_thread_keys() -> set[tuple[str, str]]:
+    """Return every `(site, thread_id)` held by any game in the library."""
+    from core.sources.identity import thread_identity
+
+    keys: set[tuple[str, str]] = set()
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[object, object]],
+            conn.execute(
+                "SELECT f95_url, lc_url FROM games "
+                + "WHERE COALESCE(f95_url, '') != '' OR COALESCE(lc_url, '') != ''"
+            ).fetchall(),
+        )
+    for f95_url, lc_url in rows:
+        if f95_ref := thread_identity("f95", f95_url):
+            keys.add(("f95", f95_ref.external_id))
+        if lc_ref := thread_identity("lc", lc_url):
+            keys.add(("lc", lc_ref.external_id))
+    return keys
+
+
 def get_all_games() -> list[dict[str, object]]:
     return _read_game_records(None)
 
@@ -3925,6 +3946,86 @@ def update_game(
     return safe_fields
 
 
+# Every column `update_game()` clears when a game's F95 or LC thread changes.
+THREAD_RESET_COLUMNS: tuple[str, ...] = (
+    "lc_mode",
+    "lc_dismissed",
+    "lc_latest_version",
+    "lc_latest_at",
+    "lc_thread_completed",
+    "lc_thread_completed_at",
+    "latest_version",
+    "f95_latest_version",
+    "f95_latest_at",
+    "latest_site",
+    "skipped_version",
+    "thread_main_post_last_edit_at",
+    "thread_main_post_checked_at",
+    "thread_completed",
+    *THREAD_STATE_COLUMNS,
+    THREAD_STATES_AT_COLUMN,
+    "screenshots",
+    *THREAD_DETAIL_FIELDS,
+    BASELINE_COLUMN,
+)
+
+
+def snapshot_thread_reset_state(
+    game_id: int,
+) -> tuple[dict[str, object], list[StoreLink]] | None:
+    """Copy the raw column values `update_game()` resets and `f95_post` links."""
+    cols_sql = ", ".join(THREAD_RESET_COLUMNS)
+    with closing(get_connection()) as conn:
+        row = cast(
+            tuple[object, ...] | None,
+            conn.execute(
+                f"SELECT {cols_sql} FROM games WHERE id = ?",
+                (game_id,),
+            ).fetchone(),
+        )
+        if row is None:
+            return None
+        columns = dict(zip(THREAD_RESET_COLUMNS, row, strict=True))
+        link_rows = cast(
+            list[tuple[str, str, str]],
+            conn.execute(
+                "SELECT source, external_id, url FROM game_links "
+                + "WHERE game_id = ? AND origin = 'f95_post' ORDER BY id",
+                (game_id,),
+            ).fetchall(),
+        )
+    f95_post_links: list[StoreLink] = [
+        {"source": source, "id": identity, "url": url}
+        for source, identity, url in link_rows
+    ]
+    return columns, f95_post_links
+
+
+def restore_thread_reset_state(
+    game_id: int,
+    columns: Mapping[str, object],
+    f95_post_links: Sequence[Mapping[str, object]],
+) -> bool:
+    """Restore raw thread-reset column values and `f95_post` links after URL restore."""
+    allowed = [col for col in THREAD_RESET_COLUMNS if col in columns]
+    if not allowed:
+        return False
+    set_clause = ", ".join(f"{col} = ?" for col in allowed)
+    values = tuple(columns[col] for col in allowed) + (game_id,)
+    with closing(get_connection()) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
+        if not cursor.rowcount:
+            conn.rollback()
+            return False
+        replace_game_links(
+            game_id, "f95_post", f95_post_links, connection=conn, replace_all=False
+        )
+        _ = _reconcile_source_state([game_id], conn)
+        conn.commit()
+    return True
+
+
 def update_playtime(game_id: int, delta_seconds: int) -> None:
     clamped_delta = max(0, int(delta_seconds))
 
@@ -4612,6 +4713,7 @@ FILTER_PRESET_INSTALL_STATES = ("", "installed", "wishlist")
 FILTER_PRESET_MIN_RATINGS = ("", "3.5", "4.0", "4.5")
 FILTER_PRESET_SORT_DIRECTIONS = ("asc", "desc")
 FILTER_PRESET_THREAD_STATES = ("finished", "onhold", "abandoned", "ongoing")
+FILTER_PRESET_SOURCE_ISSUES = ("better_source", "source_gone", "source_off")
 FILTER_PRESET_MATCH_MODES = ("all", "any")
 FILTER_PRESET_MAX_OR_GROUPS = 3
 
@@ -4674,6 +4776,11 @@ def _sanitize_filter_group(source: Mapping[str, object]) -> dict[str, object]:
             state
             for state in FILTER_PRESET_THREAD_STATES
             if state in string_list(source.get("filterThreadStates"))
+        ],
+        "filterSourceIssues": [
+            issue
+            for issue in FILTER_PRESET_SOURCE_ISSUES
+            if issue in string_list(source.get("filterSourceIssues"))
         ],
         "filterSources": string_list(source.get("filterSources")),
         "filterEngines": string_list(source.get("filterEngines")),

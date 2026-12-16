@@ -309,6 +309,9 @@
   "series": "",
   "series_order": "",
   "skipped_version": "",
+  "source_issues": [
+   "source_off"
+  ],
   "source_tags": null,
   "status": "",
   "steam_shortcut": 0,
@@ -698,6 +701,9 @@
   "series": "",
   "series_order": "",
   "skipped_version": "",
+  "source_issues": [
+   "source_off"
+  ],
   "source_tags": null,
   "status": "",
   "steam_shortcut": 0,

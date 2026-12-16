@@ -2587,3 +2587,57 @@ def test_series_survive_a_file_from_wlib_1_1_0_and_clears_travel(tmp_path, monke
     assert sync.run()["state"] == "idle"
     game = database.get_game(game_id) or {}
     assert (game["series"], game["series_order"]) == ("", "")
+
+
+def test_sync_merge_propagates_migrated_unlink_and_replace(tmp_path, monkeypatch):
+    from core.library_backup import apply_library_backup, build_sync_backup
+
+    # Device A starts with two games holding removed F95 threads.
+    db_a = str(tmp_path / "device_a.db")
+    db_b = str(tmp_path / "device_b.db")
+
+    monkeypatch.setattr(database, "DB_PATH", db_a)
+    database.init_db()
+    ryuu_url = "https://www.ryuugames.com/?p=4242"
+    g_unlink_a = database.add_game(
+        "Unlink Target", "", "https://f95zone.to/threads/dead1.1001/"
+    )
+    assert g_unlink_a is not None
+    database.replace_game_links(g_unlink_a, "page", [{"url": ryuu_url}])
+    g_replace_a = database.add_game(
+        "Replace Target", "", "https://f95zone.to/threads/dead2.1002/"
+    )
+    assert g_replace_a is not None
+    initial_payload = build_sync_backup("2026-12-01T00:00:00Z", "device-a")
+
+    # Device B imports the initial library so both devices share sync_uids.
+    monkeypatch.setattr(database, "DB_PATH", db_b)
+    database.init_db()
+    apply_library_backup(
+        initial_payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+
+    # Device A unlinks g_unlink_a's dead F95 thread and replaces g_replace_a's thread.
+    monkeypatch.setattr(database, "DB_PATH", db_a)
+    database.update_game(g_unlink_a, {"f95_url": ""})
+    database.update_game(
+        g_replace_a, {"f95_url": "https://f95zone.to/threads/new-thread.2002/"}
+    )
+    migrated_payload = build_sync_backup("2026-12-02T00:00:00Z", "device-a")
+
+    # Device B merges the sync file and ends with Device A's thread fields.
+    monkeypatch.setattr(database, "DB_PATH", db_b)
+    result = apply_library_backup(
+        migrated_payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    assert result["updated"] == 2
+    by_title = {str(g["title"]): g for g in database.get_all_games()}
+    assert by_title["Unlink Target"]["f95_url"] == ""
+    assert any(
+        link["source"] == "ryuugames" and link["id"] == "4242"
+        for link in by_title["Unlink Target"]["links"]
+    )
+    assert (
+        by_title["Replace Target"]["f95_url"]
+        == "https://f95zone.to/threads/new-thread.2002/"
+    )

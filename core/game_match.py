@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import unicodedata
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -303,7 +303,12 @@ def _titles_for_keys(conn: sqlite3.Connection, keys: Sequence[str]) -> dict[str,
     return dict(rows)
 
 
-def _lookup_dlsite(conn: sqlite3.Connection, codes: Sequence[str]) -> Decision | None:
+def _lookup_dlsite(
+    conn: sqlite3.Connection,
+    codes: Sequence[str],
+    *,
+    exclude_keys: Collection[str] = (),
+) -> Decision | None:
     if not codes:
         return None
     placeholders = ", ".join("?" * len(codes))
@@ -314,7 +319,7 @@ def _lookup_dlsite(conn: sqlite3.Connection, codes: Sequence[str]) -> Decision |
             list(codes),
         ).fetchall(),
     )
-    keys = [key for (key,) in rows]
+    keys = [key for (key,) in rows if key not in exclude_keys]
     if not keys:
         return None
     titles = _titles_for_keys(conn, keys)
@@ -367,6 +372,8 @@ def _lookup_name(
     conn: sqlite3.Connection,
     names: NameIndex,
     raw_name: str,
+    *,
+    exclude_keys: Collection[str] = (),
 ) -> Decision:
     # Strip any unmatched DLsite code so the rest of the name can match.
     without_codes = _DLSITE_CODE_RE.sub(" ", raw_name)
@@ -377,7 +384,7 @@ def _lookup_name(
 
     exact_keys = names.exact.get(sq)
     if exact_keys:
-        ordered_keys = sorted(exact_keys)
+        ordered_keys = sorted(key for key in exact_keys if key not in exclude_keys)
         titles = _titles_for_keys(conn, ordered_keys)
         exact_candidates = [
             ScoredCandidate(key=key, title=titles[key], score=1.0, exact=True)
@@ -392,6 +399,8 @@ def _lookup_name(
 
     scored: list[ScoredCandidate] = []
     for key, title, search_text in _fuzzy_rows(conn, clean_name):
+        if key in exclude_keys:
+            continue
         best = max(
             (
                 _similarity_squashed(sq, line)
@@ -412,6 +421,7 @@ def match_against_conn(
     name: str = "",
     folder: str = "",
     path: str = "",
+    exclude_keys: Collection[str] = (),
 ) -> tuple[Decision, str]:
     """Match one item against an open Discover index; returns `(decision, version)`."""
     _folder_clean, folder_version = query_name(folder) if folder else ("", "")
@@ -422,11 +432,15 @@ def match_against_conn(
         dict.fromkeys((*dlsite_codes(name), *dlsite_codes(folder), *dlsite_codes(path)))
     )
     if codes:
-        if hit := _lookup_dlsite(conn, codes):
+        if hit := _lookup_dlsite(conn, codes, exclude_keys=exclude_keys):
             return hit, version
 
     names = cache.get(conn, index_path)
-    primary = _lookup_name(conn, names, name) if name else Decision("none", None, ())
+    primary = (
+        _lookup_name(conn, names, name, exclude_keys=exclude_keys)
+        if name
+        else Decision("none", None, ())
+    )
     if primary.status == "sure":
         return primary, version
 
@@ -434,7 +448,7 @@ def match_against_conn(
         name_sq = squash(_DLSITE_CODE_RE.sub(" ", query_name(name)[0])) if name else ""
         folder_sq = squash(_DLSITE_CODE_RE.sub(" ", query_name(folder)[0]))
         if folder_sq and folder_sq != name_sq:
-            secondary = _lookup_name(conn, names, folder)
+            secondary = _lookup_name(conn, names, folder, exclude_keys=exclude_keys)
             if secondary.status == "sure":
                 return secondary, version
             if secondary.candidates:

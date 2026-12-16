@@ -171,6 +171,7 @@ test("readLibraryViewState migrates legacy keys when no blob exists", () => {
     install: true,
     rating: true,
     threadStates: true,
+    sourceIssues: true,
     sources: true,
     engines: true,
     tags: false,
@@ -271,6 +272,7 @@ test("readLibraryViewState prefers current blob and prunes unsupported engines a
     install: true,
     rating: true,
     threadStates: true,
+    sourceIssues: true,
     sources: true,
     engines: false,
     tags: true,
@@ -322,6 +324,7 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterInstallState: "installed",
     filterMinRating: "",
     filterThreadStates: [],
+    filterSourceIssues: [],
     filterEngines: ["Ren'Py"],
     filterTags: ["dating-sim"],
     filterExcludedSources: [],
@@ -358,6 +361,7 @@ test("normalizeFilterPreset keeps a valid preset and drops unknown values", () =
     filterInstallState: "",
     filterMinRating: "",
     filterThreadStates: [],
+    filterSourceIssues: [],
     filterEngines: ["Ren'Py"],
     filterTags: ["dating-sim"],
     filterExcludedSources: [],
@@ -579,7 +583,7 @@ test("source filters validate fixed keys and default for older state and presets
   assert.deepEqual(normalizeFilterPreset({ name: "Old" })?.filterSources, []);
   assert.deepEqual(normalizeFilterPreset({ name: "New", filterSources: ["dlsite", "unknown"] })?.filterSources, ["dlsite"]);
   assert.deepEqual(normalizeLibraryViewState({ filterSections: { presets: false, collections: false, status: true, engines: false, tags: true } }).filterSections,
-    { presets: false, collections: false, status: true, install: true, rating: true, threadStates: true, sources: true, engines: false, tags: true, series: true });
+    { presets: false, collections: false, status: true, install: true, rating: true, threadStates: true, sourceIssues: true, sources: true, engines: false, tags: true, series: true });
 });
 
 test("sort menu choice uses the field's default direction and keeps the active field", () => {
@@ -672,6 +676,31 @@ test("thread state filters are remembered and kept in presets", () => {
   assert.deepEqual(normalizeFilterPreset({ name: "Old" })?.filterThreadStates, []);
   // The short-lived Quick filter collections are not valid collections.
   assert.equal(normalizeFilterAndSort({ filterCollection: "Finished threads" }).filterCollection, "All");
+});
+
+test("source issues filter persists, drops unknown values, and round-trips through presets", () => {
+  const storage = new MemoryStorage();
+  saveLibraryViewState(
+    storage,
+    normalizeLibraryViewState({
+      filterSourceIssues: ["better_source", "source_gone", "bogus", "better_source"],
+      filterSections: { ...DEFAULT_FILTER_SECTIONS, sourceIssues: false },
+    }),
+  );
+  const restored = readLibraryViewState(storage).state;
+  assert.deepEqual(restored.filterSourceIssues, ["better_source", "source_gone"]);
+  assert.equal(restored.filterSections.sourceIssues, false);
+
+  const preset = normalizeFilterPreset({
+    name: "Needs migration",
+    filterSourceIssues: ["source_gone", "source_off", "unknown", 42, "source_gone"],
+  });
+  assert.deepEqual(preset?.filterSourceIssues, ["source_gone", "source_off"]);
+  assert.deepEqual(presetToFilterGroups(preset!)[0]?.filterSourceIssues, ["source_gone", "source_off"]);
+
+  // Presets saved before the section existed default to empty and expanded.
+  assert.deepEqual(normalizeFilterPreset({ name: "Older" })?.filterSourceIssues, []);
+  assert.equal(normalizeLibraryViewState({}).filterSections.sourceIssues, true);
 });
 
 test("weighted_rating sort defaults to descending and persists in view state", () => {

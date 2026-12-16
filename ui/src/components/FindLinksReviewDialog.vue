@@ -2,24 +2,41 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconLink, IconX } from "@tabler/icons-vue";
-import type { GameMatchResult, GameRecord } from "../services/api";
+import type { GameMatchCandidate, GameMatchMode, GameMatchResult, GameRecord } from "../services/api";
 import { formatCandidateLabel } from "../utils/gameMatch";
 import { useModalKeyboard } from "../utils/modalKeyboard";
+import { compareVersions } from "../utils/versionOrder";
 
 export interface FindLinksReviewEntry {
   game: GameRecord;
   folder: string;
   result: GameMatchResult;
+  allowLive?: boolean | undefined;
 }
 
-export interface FindLinksReviewSelection {
-  game: GameRecord;
-  key: string;
-}
+export type FindLinksReviewSelection =
+  | {
+      game: GameRecord;
+      action: "apply";
+      key: string;
+      mode: GameMatchMode;
+      allowLive: boolean;
+    }
+  | {
+      game: GameRecord;
+      action: "unlink";
+      sites: ("f95" | "lc")[];
+      allowLive: boolean;
+    };
+
+const UNLINK_PICK = "__unlink__";
+const NON_ACTIONABLE_VERSIONS = new Set(["", "unknown", "n/a", "na", "none", "null"]);
 
 const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{
   entries: FindLinksReviewEntry[];
+  title?: string | undefined;
+  submitLabel?: string | undefined;
 }>();
 const emit = defineEmits<{
   (event: "apply", selections: FindLinksReviewSelection[]): void;
@@ -28,10 +45,54 @@ const emit = defineEmits<{
 const dialog = useTemplateRef<HTMLElement>("dialog");
 const picks = ref<Record<number, string>>({});
 
+const entryMode = (entry: FindLinksReviewEntry): GameMatchMode =>
+  entry.result.mode === "replace" ? "replace" : "add";
+
+const unlinkSitesFor = (entry: FindLinksReviewEntry): ("f95" | "lc")[] => {
+  const removed = (entry.result.removed_sites ?? []).filter(
+    (site): site is "f95" | "lc" => site === "f95" || site === "lc",
+  );
+  if (removed.length) return removed;
+  const own: ("f95" | "lc")[] = [];
+  if ((entry.game.f95_url || "").trim()) own.push("f95");
+  if ((entry.game.lc_url || "").trim()) own.push("lc");
+  return own;
+};
+
+const canUnlink = (entry: FindLinksReviewEntry): boolean =>
+  entryMode(entry) === "replace" && unlinkSitesFor(entry).length > 0;
+
+const unlinkSitesLabel = (entry: FindLinksReviewEntry): string =>
+  unlinkSitesFor(entry)
+    .map((site) => (site === "f95" ? "F95Zone" : "LewdCorner"))
+    .join(" and ");
+
+const rowModeLabel = (entry: FindLinksReviewEntry): "Add" | "Replace" | "Unlink" => {
+  if (picks.value[entry.game.id] === UNLINK_PICK) return "Unlink";
+  return entryMode(entry) === "replace" ? "Replace" : "Add";
+};
+
+const willSkipVersion = (game: GameRecord, cand: GameMatchCandidate): boolean => {
+  const installed = (game.version || "").trim();
+  const catalog = (cand.version || "").trim();
+  if (!installed || !catalog) return false;
+  if (NON_ACTIONABLE_VERSIONS.has(catalog.toLowerCase())) return false;
+  return compareVersions(installed, catalog) === null;
+};
+
 const resetPicks = () => {
   const next: Record<number, string> = {};
   for (const entry of props.entries) {
-    next[entry.game.id] = "";
+    if (
+      entryMode(entry) === "replace" &&
+      entry.result.status === "sure" &&
+      entry.result.match &&
+      !entry.result.match.conflict
+    ) {
+      next[entry.game.id] = entry.result.match.key;
+    } else {
+      next[entry.game.id] = "";
+    }
   }
   picks.value = next;
 };
@@ -64,11 +125,28 @@ const setPick = (gameId: number, key: string) => {
 const submit = () => {
   const selections: FindLinksReviewSelection[] = [];
   for (const entry of props.entries) {
-    const key = picks.value[entry.game.id] ?? "";
-    if (!key) continue;
-    const candidate = entry.result.candidates.find((c) => c.key === key);
+    const pick = picks.value[entry.game.id] ?? "";
+    if (!pick) continue;
+    if (pick === UNLINK_PICK) {
+      const sites = unlinkSitesFor(entry);
+      if (!sites.length) continue;
+      selections.push({
+        game: entry.game,
+        action: "unlink",
+        sites,
+        allowLive: !!entry.allowLive,
+      });
+      continue;
+    }
+    const candidate = entry.result.candidates.find((c) => c.key === pick);
     if (!candidate || candidate.conflict) continue;
-    selections.push({ game: entry.game, key });
+    selections.push({
+      game: entry.game,
+      action: "apply",
+      key: pick,
+      mode: entryMode(entry),
+      allowLive: !!entry.allowLive,
+    });
   }
   emit("apply", selections);
   close();
@@ -97,10 +175,10 @@ const submit = () => {
             </span>
             <div class="min-w-0">
               <h3 id="find-links-review-title" class="text-lg font-bold" style="color: var(--text-primary)">
-                Review possible links
+                {{ title || "Review source links" }}
               </h3>
               <p class="mt-1 text-xs" style="color: var(--text-muted)">
-                Pick a catalog match for each game you want to link, or leave it at None of these.
+                Pick a catalog match for each game you want to update, unlink a dead thread, or leave it at None of these.
               </p>
             </div>
           </div>
@@ -123,21 +201,39 @@ const submit = () => {
             :aria-label="entry.game.title"
             class="review-group rounded-xl p-4 space-y-2"
             :data-review-game-id="entry.game.id"
+            :data-review-mode="rowModeLabel(entry).toLowerCase()"
           >
             <legend class="sr-only">{{ entry.game.title }}</legend>
-            <div class="min-w-0">
-              <div class="text-sm font-semibold truncate" style="color: var(--text-primary)">
-                {{ entry.game.title }}
+            <div class="flex items-start justify-between gap-2 min-w-0">
+              <div class="min-w-0">
+                <div class="text-sm font-semibold truncate" style="color: var(--text-primary)">
+                  {{ entry.game.title }}
+                </div>
+                <div
+                  v-if="entry.folder"
+                  class="text-xs font-mono truncate"
+                  style="color: var(--text-muted)"
+                  :title="entry.folder"
+                >
+                  {{ entry.folder }}
+                </div>
               </div>
-              <div
-                v-if="entry.folder"
-                class="text-xs font-mono truncate"
-                style="color: var(--text-muted)"
-                :title="entry.folder"
+              <span
+                class="review-mode-tag shrink-0"
+                :class="`review-mode-tag--${rowModeLabel(entry).toLowerCase()}`"
+                data-review-mode-tag
               >
-                {{ entry.folder }}
-              </div>
+                {{ rowModeLabel(entry) }}
+              </span>
             </div>
+
+            <p
+              v-if="entryMode(entry) === 'replace'"
+              class="text-xs"
+              style="color: var(--text-muted)"
+            >
+              Replacing or unlinking clears stored latest version, thread states, and screenshots for the old thread.
+            </p>
 
             <div class="space-y-1.5 pt-1">
               <label class="review-option">
@@ -177,8 +273,39 @@ const submit = () => {
                   <span class="block text-sm" style="color: var(--text-primary)">
                     {{ formatCandidateLabel(cand, { includeScore: true }) }}
                   </span>
+                  <span
+                    v-if="(entry.game.version || '').trim() || (cand.version || '').trim()"
+                    class="block text-xs review-versions"
+                  >
+                    Installed: {{ (entry.game.version || "").trim() || "none" }}
+                    · Catalog: {{ (cand.version || "").trim() || "unknown" }}
+                    <span
+                      v-if="willSkipVersion(entry.game, cand)"
+                      class="review-version-skip"
+                    >
+                      — will be skipped
+                    </span>
+                  </span>
                   <span v-if="cand.conflict" class="block text-xs review-conflict">
                     Already in your library as {{ cand.conflict.title }}
+                  </span>
+                </span>
+              </label>
+
+              <label v-if="canUnlink(entry)" class="review-option">
+                <input
+                  type="radio"
+                  :name="`find-links-${entry.game.id}`"
+                  :value="UNLINK_PICK"
+                  :checked="picks[entry.game.id] === UNLINK_PICK"
+                  @change="setPick(entry.game.id, UNLINK_PICK)"
+                />
+                <span class="min-w-0 flex-1">
+                  <span class="block text-sm" style="color: var(--text-primary)">
+                    Unlink only
+                  </span>
+                  <span class="block text-xs" style="color: var(--text-muted)">
+                    Remove the {{ unlinkSitesLabel(entry) }} thread and keep other sources.
                   </span>
                 </span>
               </label>
@@ -191,7 +318,7 @@ const submit = () => {
           style="border-top: 1px solid var(--border); background: var(--bg-inset)"
         >
           <span class="text-xs" style="color: var(--text-muted)">
-            {{ chosenCount }} selected to link
+            {{ chosenCount }} selected
           </span>
           <div class="flex items-center gap-3">
             <button
@@ -207,7 +334,7 @@ const submit = () => {
               style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
               @click="submit"
             >
-              Link selected
+              {{ submitLabel || "Apply selected" }}
             </button>
           </div>
         </div>
@@ -254,6 +381,31 @@ const submit = () => {
   border: 1px solid var(--border);
 }
 
+.review-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.125rem 0.5rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.4;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+
+.review-mode-tag--replace {
+  background: var(--warning-bg, var(--bg-surface));
+  color: var(--warning-text, var(--text-primary));
+  border-color: var(--warning-border, var(--border));
+}
+
+.review-mode-tag--unlink {
+  background: var(--danger-bg, var(--bg-surface));
+  color: var(--danger-text, var(--text-primary));
+  border-color: var(--danger-border, var(--border));
+}
+
 .review-option {
   display: flex;
   align-items: flex-start;
@@ -272,6 +424,15 @@ const submit = () => {
 .review-option--disabled {
   cursor: not-allowed;
   opacity: 0.65;
+}
+
+.review-versions {
+  color: var(--text-muted);
+}
+
+.review-version-skip {
+  color: var(--warning-text, var(--text-primary));
+  font-weight: 600;
 }
 
 .review-conflict {

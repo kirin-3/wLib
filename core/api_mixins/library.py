@@ -152,7 +152,7 @@ class LibraryMixin(ApiBase):
     def get_games(self) -> list[dict[str, object]]:
         from core.database import get_all_games
 
-        return self._build_game_records(get_all_games())
+        return self._build_game_records(get_all_games(), all_games=True)
 
     def get_games_by_ids(self, game_ids: object = None) -> dict[str, object]:
         """The library records of some games, for a partial refresh (design D8).
@@ -190,7 +190,7 @@ class LibraryMixin(ApiBase):
         return {"success": True}
 
     def _build_game_records(
-        self, games: list[dict[str, object]]
+        self, games: list[dict[str, object]], *, all_games: bool = False
     ) -> list[dict[str, object]]:
         """Add the computed fields of the library list to decoded game rows.
 
@@ -201,6 +201,7 @@ class LibraryMixin(ApiBase):
         from core.cover_cards import resolve_cover_folders
         from core.dlsite_import import owned_game_ids
         from core.source_choices import sites_off
+        from core.sources.issues import source_issues_for_games
         from core.sources.resolve import stored_rating_site
 
         source_states = get_game_source_states(
@@ -216,16 +217,31 @@ class LibraryMixin(ApiBase):
         # The build picker offers DLsite for these games (design D4).
         dlsite_owned = owned_game_ids(games)
         off = sites_off()
+        library_thread_keys: set[tuple[str, str]] | None = None
+        if all_games:
+            keys: set[tuple[str, str]] = set()
+            for game in games:
+                if f95_ref := thread_identity("f95", game.get("f95_url")):
+                    keys.add(("f95", f95_ref.external_id))
+                if lc_ref := thread_identity("lc", game.get("lc_url")):
+                    keys.add(("lc", lc_ref.external_id))
+            library_thread_keys = keys
+        issues_by_game = source_issues_for_games(
+            games, off=off, library_thread_keys=library_thread_keys
+        )
         for game, lc_id in zip(games, lc_ids, strict=True):
+            game_id = int(str(game["id"]))
             game["rating_site"] = stored_rating_site(
-                game, source_states.get(int(str(game["id"])), {}), off
+                game, source_states.get(game_id, {}), off
             )
             if tier := lc_tiers.get(lc_id):
                 game["lc_catalog_tier"] = tier
-            if game.get("id") in dlsite_owned:
+            if game_id in dlsite_owned:
                 game["dlsite_owned"] = True
+            if issues := issues_by_game.get(game_id):
+                game["source_issues"] = issues
             self._add_local_cover_url(game, folders)
-            if game.get("id") in pending:
+            if game_id in pending:
                 game["metadata_pending"] = True
         return games
 

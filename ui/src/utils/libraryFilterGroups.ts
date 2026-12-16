@@ -41,6 +41,7 @@ export const cloneFilterSet = (set: LibraryFilterSet): LibraryFilterSet => ({
   filterInstallState: set.filterInstallState,
   filterMinRating: set.filterMinRating,
   filterThreadStates: [...set.filterThreadStates],
+  filterSourceIssues: [...set.filterSourceIssues],
   filterSources: [...set.filterSources],
   filterEngines: [...set.filterEngines],
   filterTags: [...set.filterTags],
@@ -62,6 +63,7 @@ export const filterSetsEqual = (left: LibraryFilterSet, right: LibraryFilterSet)
   left.filterMinRating === right.filterMinRating &&
   sameList(left.filterStatuses, right.filterStatuses) &&
   sameList(left.filterThreadStates, right.filterThreadStates) &&
+  sameList(left.filterSourceIssues, right.filterSourceIssues) &&
   sameList(left.filterSources, right.filterSources) &&
   sameList(left.filterEngines, right.filterEngines) &&
   sameList(left.filterTags, right.filterTags) &&
@@ -163,6 +165,9 @@ export const removeChipFromFilterSet = (
     case "thread":
       next.filterThreadStates = next.filterThreadStates.filter((value) => value !== chip.value);
       break;
+    case "sourceIssue":
+      next.filterSourceIssues = next.filterSourceIssues.filter((value) => value !== chip.value);
+      break;
     case "source":
       if (chip.excluded) next.filterExcludedSources = removeFilterValue(next.filterExcludedSources, chip.value);
       else next.filterSources = removeFilterValue(next.filterSources, chip.value);
@@ -217,6 +222,7 @@ export const activeFilterSectionCount = (set: LibraryFilterSet): number => {
   if (set.filterInstallState !== "") count += 1;
   if (set.filterMinRating !== "") count += 1;
   if (set.filterThreadStates.length > 0) count += 1;
+  if (set.filterSourceIssues.length > 0) count += 1;
   if (set.filterSources.length > 0 || set.filterExcludedSources.length > 0) count += 1;
   if (set.filterEngines.length > 0 || set.filterExcludedEngines.length > 0) count += 1;
   if (set.filterTags.length > 0 || set.filterExcludedTags.length > 0) count += 1;
@@ -239,6 +245,7 @@ export const buildFilterChipUnits = (
       install: group.filterInstallState,
       minRating: group.filterMinRating,
       threadStates: group.filterThreadStates,
+      sourceIssues: group.filterSourceIssues,
       sources: group.filterSources,
       engines: group.filterEngines,
       tags: group.filterTags,

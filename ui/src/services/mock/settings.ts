@@ -138,6 +138,10 @@ const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilte
     (value): value is LibraryFilterPreset["filterThreadStates"][number] =>
       ["finished", "onhold", "abandoned", "ongoing"].includes(value),
   ),
+  filterSourceIssues: [...new Set(stringList(source.filterSourceIssues))].filter(
+    (value): value is LibraryFilterPreset["filterSourceIssues"][number] =>
+      ["better_source", "source_gone", "source_off"].includes(value),
+  ),
   filterTags: stringList(source.filterTags),
   filterExcludedSources: stringList(source.filterExcludedSources),
   filterExcludedEngines: stringList(source.filterExcludedEngines),

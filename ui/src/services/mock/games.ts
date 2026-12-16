@@ -21,6 +21,41 @@ export const RECENT_ACTIVITY_MOCK_GAMES: GameRecord[] = [
   },
 ];
 
+export const SOURCE_ISSUE_MOCK_GAMES: GameRecord[] = [
+  {
+    id: 101,
+    title: "Ryuugames With Better Source",
+    exe_path: "/games/ryuu-better/game.exe",
+    version: "1.02",
+    links: [{ source: "ryuugames", id: "4201", url: "https://www.ryuugames.com/?p=4201" }],
+    source_issues: ["better_source"],
+  },
+  {
+    id: 102,
+    title: "Removed Thread Game",
+    exe_path: "/games/removed-thread/game.exe",
+    version: "1.02",
+    f95_url: "https://f95zone.to/threads/990102/",
+    links: [{ source: "ryuugames", id: "4202", url: "https://www.ryuugames.com/?p=4202" }],
+    source_issues: ["source_gone"],
+  },
+  {
+    id: 103,
+    title: "Turned Off Site Game",
+    exe_path: "/games/off-site/game.exe",
+    version: "0.9",
+    links: [{ source: "ryuugames", id: "4203", url: "https://www.ryuugames.com/?p=4203" }],
+    source_issues: ["source_off"],
+  },
+  {
+    id: 104,
+    title: "Healthy Thread Game",
+    exe_path: "/games/healthy/game.exe",
+    version: "2.0",
+    f95_url: "https://f95zone.to/threads/550104/",
+  },
+];
+
 export const isRecord = (value: unknown): value is Record<string, unknown> => {
   return typeof value === "object" && value !== null;
 };

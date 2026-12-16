@@ -1095,3 +1095,64 @@ def test_a_dlsite_page_links_only_the_placed_anime_sharing_thread(later_catalog)
     ]
     threads = [link["id"] for link in ids if link["source"] == "animesharing"]
     assert threads == ["2144998"]
+
+
+def test_removed_catalog_sources_handles_current_removed_unknown_and_missing_tables(
+    catalog,
+):
+    from core.game_lookup import removed_catalog_sources
+
+    catalog.execute(
+        "INSERT INTO f95_threads (thread_id, title, url, first_seen, last_seen, removed_at) "
+        "VALUES (100, 'Current F95', 'https://f95zone.to/threads/100/', '', '', NULL)"
+    )
+    catalog.execute(
+        "INSERT INTO f95_threads (thread_id, title, url, first_seen, last_seen, removed_at) "
+        "VALUES (101, 'Removed F95', 'https://f95zone.to/threads/101/', '', '', '2026-12-01T00:00:00Z')"
+    )
+    catalog.execute(
+        "INSERT INTO lc_threads (thread_id, title, url, first_seen, last_seen, removed_at) "
+        "VALUES (200, 'Current LC', 'https://lewdcorner.com/threads/200/', '', '', NULL)"
+    )
+    catalog.execute(
+        "INSERT INTO lc_threads (thread_id, title, url, first_seen, last_seen, removed_at) "
+        "VALUES (201, 'Removed LC', 'https://lewdcorner.com/threads/201/', '', '', '2026-12-01T00:00:00Z')"
+    )
+    catalog.execute(
+        "INSERT INTO ryuu_posts (post_id, title, raw_title, url, first_seen, last_seen, removed_at) "
+        "VALUES (43, 'Removed Ryuu', 'Removed Ryuu', 'https://www.ryuugames.com/gone/', '', '', '2026-12-01T00:00:00Z')"
+    )
+    catalog.commit()
+
+    # Chunking: include > 500 IDs for one table to confirm chunk boundaries work.
+    batch = [
+        ("f95", "100"),
+        ("f95", "101"),
+        ("f95", "999999"),
+        ("lc", "200"),
+        ("lc", "201"),
+        ("lc", "888888"),
+        ("ryuugames", "42"),
+        ("ryuugames", "43"),
+        ("ryuugames", "777777"),
+        ("dlsite", "RJ123"),
+        *[("f95", str(10000 + i)) for i in range(600)],
+    ]
+    assert removed_catalog_sources(batch) == {
+        ("f95", "101"),
+        ("lc", "201"),
+        ("ryuugames", "43"),
+    }
+
+    # Catalog disabled returns empty.
+    database.update_setting("catalog_enabled", "0")
+    assert removed_catalog_sources(batch) == set()
+    database.update_setting("catalog_enabled", "1")
+
+    # Old snapshot missing a table skips it cleanly without breaking the others.
+    catalog.execute("DROP TABLE lc_threads")
+    catalog.commit()
+    assert removed_catalog_sources(batch) == {
+        ("f95", "101"),
+        ("ryuugames", "43"),
+    }

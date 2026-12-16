@@ -16,10 +16,12 @@ import {
 
 export type { SourceMatch, TagMatch } from './libraryGames.ts';
 import {
+  SOURCE_ISSUE_FILTER_LABELS,
   THREAD_STATE_FILTER_LABELS,
   type FilterCollection,
   type FilterInstallState,
   type FilterMinRating,
+  type SourceIssueFilter,
   type ThreadStateFilter,
 } from './libraryViewState.ts';
 import { normalizePlayStatus } from './playStatus.ts';
@@ -31,6 +33,7 @@ export interface LibraryFilterSet {
   filterInstallState: FilterInstallState;
   filterMinRating: FilterMinRating;
   filterThreadStates: ThreadStateFilter[];
+  filterSourceIssues: SourceIssueFilter[];
   filterSources: string[];
   filterEngines: string[];
   filterTags: string[];
@@ -50,6 +53,7 @@ export function emptyFilterSet(): LibraryFilterSet {
     filterInstallState: '',
     filterMinRating: '',
     filterThreadStates: [],
+    filterSourceIssues: [],
     filterSources: [],
     filterEngines: [],
     filterTags: [],
@@ -78,6 +82,7 @@ export type FilterableGame = Pick<
   | 'f95_url'
   | 'lc_url'
   | 'links'
+  | 'source_issues'
   | 'thread_completed'
   | 'thread_onhold'
   | 'thread_abandoned'
@@ -97,6 +102,7 @@ export function filterSetHasRules(set: LibraryFilterSet): boolean {
     set.filterInstallState !== '' ||
     set.filterMinRating !== '' ||
     set.filterThreadStates.length > 0 ||
+    set.filterSourceIssues.length > 0 ||
     set.filterSources.length > 0 ||
     set.filterEngines.length > 0 ||
     set.filterTags.length > 0 ||
@@ -131,6 +137,12 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   if (set.filterThreadStates.length && !matchesThreadStateFilter(game, set.filterThreadStates)) {
     return false;
   }
+  if (set.filterSourceIssues.length) {
+    const issues = game.source_issues ?? [];
+    if (!set.filterSourceIssues.some(issue => issues.includes(issue))) {
+      return false;
+    }
+  }
   if (set.filterStatuses.length) {
     const gameStatus = normalizePlayStatus(game.play_status, game.status).toLowerCase();
     if (!set.filterStatuses.some(status => status.toLowerCase() === gameStatus)) {
@@ -147,12 +159,13 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   return true;
 }
 
-export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'source' | 'engine' | 'tag' | 'series' | 'collection';
+export type FilterKind = 'status' | 'install' | 'rating' | 'thread' | 'sourceIssue' | 'source' | 'engine' | 'tag' | 'series' | 'collection';
 // `excluded` marks an "Excluded ..." chip, so removing it clears the excluded value.
 export interface FilterChip { kind: FilterKind; value: string; label: string; key: string; excluded: boolean }
 export interface FilterChipInput {
   statuses: string[]; install: string; minRating?: string; sources: string[]; engines: string[]; tags: string[]; collection: string;
   threadStates?: ThreadStateFilter[];
+  sourceIssues?: SourceIssueFilter[];
   excludedSources?: string[]; excludedEngines?: string[]; excludedTags?: string[];
   series?: string[]; excludedSeries?: string[];
   tagMatch?: TagMatch; sourceMatch?: SourceMatch;
@@ -170,6 +183,7 @@ export function activeFilterChips(input: FilterChipInput): FilterChip[] {
   if (input.install) add('install', 'Install state', input.install, input.install === 'installed' ? 'Installed' : 'Wishlist');
   if (input.minRating) add('rating', 'Rating (adj.)', input.minRating, `${input.minRating}+`);
   for (const value of input.threadStates ?? []) add('thread', 'Thread state', value, THREAD_STATE_FILTER_LABELS[value]);
+  for (const value of input.sourceIssues ?? []) add('sourceIssue', 'Source issue', value, SOURCE_ISSUE_FILTER_LABELS[value]);
   for (const value of input.sources) add('source', sourceTitle, value, input.sourceLabels[value] || value);
   for (const value of input.excludedSources ?? []) addNot('source', 'Source', value, input.sourceLabels[value] || value);
   for (const value of input.engines) add('engine', 'Engine', value);

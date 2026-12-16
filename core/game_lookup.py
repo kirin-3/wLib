@@ -1680,3 +1680,63 @@ def vndb_dev_statuses(vn_ids: Sequence[str]) -> dict[str, int]:
     except (sqlite3.Error, OSError, ValueError):
         return {}
     return statuses
+
+
+_REMOVED_SOURCE_TABLES: dict[str, tuple[str, str]] = {
+    "f95": ("f95_threads", "thread_id"),
+    "lc": ("lc_threads", "thread_id"),
+    "ryuugames": ("ryuu_posts", "post_id"),
+}
+
+
+def removed_catalog_sources(
+    identities: Sequence[tuple[str, str]],
+) -> set[tuple[str, str]]:
+    """Return the `(site, id)` pairs whose catalog row has `removed_at` set.
+
+    Checks `f95_threads`, `lc_threads` and `ryuu_posts` in one chunked read-only
+    query per table. Returns an empty set when the catalog is off, missing or
+    unreadable, and skips tables absent from an older snapshot.
+    """
+    if not identities or database.get_setting("catalog_enabled") == "0":
+        return set()
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return set()
+
+    by_site: dict[str, list[str]] = {}
+    for site, ext_id in identities:
+        site_clean = str(site or "").strip().lower()
+        id_clean = str(ext_id or "").strip()
+        if site_clean in _REMOVED_SOURCE_TABLES and id_clean:
+            by_site.setdefault(site_clean, []).append(id_clean)
+    if not by_site:
+        return set()
+
+    removed: set[tuple[str, str]] = set()
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            tables = _catalog_tables(conn)
+            for site, raw_ids in by_site.items():
+                table, key = _REMOVED_SOURCE_TABLES[site]
+                if table not in tables or "removed_at" not in _table_columns(
+                    conn, table
+                ):
+                    continue
+                ids = _sqlite_ids(raw_ids)
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[tuple[object]],
+                        conn.execute(
+                            f"SELECT {key} FROM {table} "
+                            + f"WHERE removed_at IS NOT NULL AND {key} IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for (row_id,) in rows:
+                        removed.add((site, str(row_id)))
+    except (sqlite3.Error, OSError, ValueError):
+        return set()
+    return removed

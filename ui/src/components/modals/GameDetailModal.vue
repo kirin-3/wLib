@@ -51,6 +51,16 @@ import { gamePage, storeLabel, type GamePage } from "../../utils/storeLinks";
 import { downloadSites, latestSiteLabel, normalizeLcThreadUrl, showLcFields } from "../../utils/lewdcorner";
 import { api, onWebviewReady, type StoreLink } from "../../services/api";
 import { notify, notifyError, notifyUndo } from "../../utils/toast";
+import {
+  applyBulkGameMatches,
+  formatMigrateToast,
+  type FindLinksCatalogState,
+} from "../../utils/bulkActions";
+import { folderNameFromExePath } from "../../utils/gameMatch";
+import FindLinksReviewDialog, {
+  type FindLinksReviewEntry,
+  type FindLinksReviewSelection,
+} from "../FindLinksReviewDialog.vue";
 import GameSeriesFields from "../library/GameSeriesFields.vue";
 import GameLaunchCommands from "../library/GameLaunchCommands.vue";
 import GameSeriesList from "../library/GameSeriesList.vue";
@@ -412,6 +422,134 @@ const rawIgnoredSources = ref<GameSource[]>([]);
 const sourceUserSet = ref<Record<string, string>>({});
 const sourcesBusy = ref(false);
 let sourcesRequestId = 0;
+const migrateCatalogState = ref<FindLinksCatalogState>("ready");
+const migrateBusy = ref(false);
+const migrateReviewOpen = ref(false);
+const migrateReviewEntries = ref<FindLinksReviewEntry[]>([]);
+
+const migrateDisabledReason = computed(() => {
+  if (migrateCatalogState.value === "off") return "Needs the game catalog";
+  if (migrateCatalogState.value === "preparing") return "The catalog is still being prepared";
+  return "";
+});
+
+const refreshMigrateCatalogState = async () => {
+  try {
+    const status = await api.getDiscoverStatus();
+    if (!status.enabled) migrateCatalogState.value = "off";
+    else if (status.ready) migrateCatalogState.value = "ready";
+    else migrateCatalogState.value = "preparing";
+  } catch {
+    migrateCatalogState.value = "preparing";
+  }
+};
+
+const openSingleMigrate = async () => {
+  const game = props.game;
+  if (!game || migrateBusy.value || migrateDisabledReason.value) return;
+  migrateBusy.value = true;
+  try {
+    const resp = await api.matchLibraryGames([game.id], true);
+    if (!resp?.success) {
+      if (resp?.error_code === "catalog_off") {
+        migrateCatalogState.value = "off";
+        notifyError("Needs the game catalog.");
+      } else if (resp?.error_code === "not_ready") {
+        migrateCatalogState.value = "preparing";
+        notifyError("The catalog is still being prepared.");
+      } else {
+        notifyError(resp?.error || "Could not match this game.");
+      }
+      return;
+    }
+    const result = resp.results?.[String(game.id)];
+    if (!result) {
+      notifyError("No catalog match data returned for this game.");
+      return;
+    }
+    migrateReviewEntries.value = [
+      {
+        game,
+        folder: result.folder ?? folderNameFromExePath(game.exe_path),
+        result,
+        allowLive: true,
+      },
+    ];
+    migrateReviewOpen.value = true;
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    migrateBusy.value = false;
+  }
+};
+
+const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
+  const pick = selections[0];
+  const entry = migrateReviewEntries.value[0];
+  if (!pick || !entry) return;
+  const game = pick.game;
+  const removedSites = new Set(entry.result.removed_sites ?? []);
+  const liveTargets: string[] = [];
+  if (pick.action === "unlink") {
+    for (const site of pick.sites) {
+      if (!removedSites.has(site)) {
+        const url = site === "f95" ? (game.f95_url || "").trim() : (game.lc_url || "").trim();
+        const label = site === "f95" ? "F95Zone thread" : "LewdCorner thread";
+        liveTargets.push(url ? `${label} (${url})` : label);
+      }
+    }
+  } else if (pick.mode === "replace") {
+    const cand = entry.result.candidates.find((c) => c.key === pick.key);
+    const existingF95 = (game.f95_url || "").trim();
+    const existingLc = (game.lc_url || "").trim();
+    if (cand?.f95_url && existingF95 && cand.f95_url !== existingF95 && !removedSites.has("f95")) {
+      liveTargets.push(`F95Zone thread (${existingF95})`);
+    }
+    if (cand?.lc_url && existingLc && cand.lc_url !== existingLc && !removedSites.has("lc")) {
+      liveTargets.push(`LewdCorner thread (${existingLc})`);
+    }
+  }
+  if (liveTargets.length) {
+    const isUnlink = pick.action === "unlink";
+    const confirmed = await confirmAction({
+      title: isUnlink ? "Unlink current thread" : "Replace current thread",
+      message: `${isUnlink ? "Unlink" : "Replace"} ${liveTargets.join(" and ")}? Stored latest version, thread states, and screenshots for that thread will be cleared.`,
+      confirmLabel: isUnlink ? "Unlink" : "Replace",
+      danger: true,
+    });
+    if (!confirmed) return;
+  }
+
+  migrateBusy.value = true;
+  try {
+    const result = await api.withLibraryBatch(() =>
+      applyBulkGameMatches(
+        [pick],
+        (gameId, key, mode, allowLive) => api.applyGameMatch(gameId, key, mode, allowLive),
+        (gameId, added, token) => api.undoGameMatch(gameId, added, token),
+        (gameId, site, allowLive) => api.unlinkGameThread(gameId, site, allowLive),
+      ),
+    );
+    await loadGameSources(game.id);
+    if (result.changed) {
+      notifyUndo(
+        formatMigrateToast(result.changed, result.skipped, result.failed, result.versionSkippedGames),
+        async () => {
+          await api.withLibraryBatch(result.undo);
+          if (isOpen.value && props.game?.id === game.id) {
+            await loadGameSources(game.id);
+          }
+        },
+      );
+    } else {
+      notifyError("Could not update this game's source.");
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    migrateBusy.value = false;
+  }
+};
 
 const sourceRows = computed(() => buildSourceRows(rawGameSources.value));
 const ignoredSourceRows = computed(() => buildIgnoredSourceRows(rawIgnoredSources.value));
@@ -449,10 +587,12 @@ watch(
   ([open, game]) => {
     if (open && typeof game?.id === "number") {
       void loadGameSources(game.id);
+      void refreshMigrateCatalogState();
     } else if (!open) {
       rawGameSources.value = [];
       rawIgnoredSources.value = [];
       sourceUserSet.value = {};
+      migrateReviewOpen.value = false;
     }
   },
   { immediate: true },
@@ -2055,7 +2195,7 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 };
 useModalKeyboard(
   modalRef,
-  () => isOpen.value && !!props.game,
+  () => isOpen.value && !!props.game && !migrateReviewOpen.value,
   () => {
     if (engineMenuOpen.value) engineMenuOpen.value = false;
     else void requestClose();
@@ -3264,6 +3404,28 @@ const removeAttachment = async (name: string) => {
             <div class="detail-heading-row">
               <h3 class="detail-group-heading">Sources</h3>
               <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
+              <div class="ml-auto flex items-center gap-2">
+                <span
+                  v-if="migrateDisabledReason"
+                  id="detail-migrate-reason"
+                  class="text-xs"
+                  style="color: var(--text-muted)"
+                  data-testid="migrate-disabled-reason"
+                >
+                  {{ migrateDisabledReason }}
+                </span>
+                <button
+                  type="button"
+                  class="source-action-btn"
+                  data-testid="migrate-source-btn"
+                  :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
+                  :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
+                  :title="migrateDisabledReason || 'Find or switch this game’s source thread'"
+                  @click="openSingleMigrate"
+                >
+                  {{ migrateBusy ? "Matching…" : "Migrate…" }}
+                </button>
+              </div>
             </div>
             <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
               wLib reads details and the rating from the primary source first.
@@ -4810,6 +4972,13 @@ const removeAttachment = async (name: string) => {
       @close="closeLightbox"
     />
     <TagColorPicker v-if="tagColorPicker" :key="tagColorPicker.tag" :tag="tagColorPicker.tag" :anchor="tagColorPicker.anchor" @close="tagColorPicker = null" />
+    <FindLinksReviewDialog
+      v-model="migrateReviewOpen"
+      :entries="migrateReviewEntries"
+      title="Migrate source"
+      submit-label="Apply"
+      @apply="applySingleMigrate"
+    />
   </div>
 </template>
 

@@ -1626,6 +1626,8 @@ export interface LewdCornerPartner {
   catalog_entry?: CatalogThreadEntry;
 }
 
+export type SourceIssue = "better_source" | "source_gone" | "source_off";
+
 export interface GameRecord {
   note_links?: NoteLink[];
   links?: StoreLink[];
@@ -1655,6 +1657,8 @@ export interface GameRecord {
   lc_catalog_tier?: string;
   /** The stored DLsite account bought this game's DLsite work: the build picker offers DLsite. */
   dlsite_owned?: boolean;
+  /** Computed device-local source issues; omitted when empty. */
+  source_issues?: SourceIssue[] | undefined;
   lc_mode?: "" | "on" | "off";
   version?: string;
   latest_version?: string;
@@ -2620,6 +2624,7 @@ export interface GameMatchConflict {
 export interface GameMatchCandidate {
   key: string;
   title: string;
+  version?: string;
   sites: string[];
   score: number;
   f95_url: string;
@@ -2629,6 +2634,7 @@ export interface GameMatchCandidate {
 }
 
 export type GameMatchStatus = "sure" | "unsure" | "none";
+export type GameMatchMode = "add" | "replace";
 
 export interface GameMatchResult {
   status: GameMatchStatus;
@@ -2637,6 +2643,8 @@ export interface GameMatchResult {
   candidates: GameMatchCandidate[];
   conflict: GameMatchConflict | null;
   folder?: string;
+  mode?: GameMatchMode;
+  removed_sites?: string[];
 }
 
 export interface GameMatchNameInput {
@@ -2662,9 +2670,17 @@ export interface AppliedGameMatch {
 export interface ApplyGameMatchResponse extends ApiBasicResponse {
   added?: AppliedGameMatch;
   conflict?: GameMatchConflict;
+  undo_token?: string;
+  version_skipped?: string;
+}
+
+export interface UnlinkGameThreadResponse extends ApiBasicResponse {
+  undo_token?: string;
+  site?: "f95" | "lc";
 }
 
 export interface UndoGameMatchResponse extends ApiBasicResponse {
+  restored?: boolean;
   removed?: {
     f95_url: boolean;
     lc_url: boolean;
@@ -3687,19 +3703,60 @@ class ApiService {
     return this.invoke<MatchGameNamesResponse>("match_game_names", items);
   }
 
-  /** Matches up to 500 unlinked library games against the local Discover index. */
-  async matchLibraryGames(gameIds: number[]): Promise<MatchLibraryGamesResponse> {
-    return this.invoke<MatchLibraryGamesResponse>("match_library_games", gameIds);
+  /** Matches up to 500 library games against catalog groups and the local Discover index. */
+  async matchLibraryGames(
+    gameIds: number[],
+    includeLive?: boolean,
+  ): Promise<MatchLibraryGamesResponse> {
+    return this.invoke<MatchLibraryGamesResponse>(
+      "match_library_games",
+      gameIds,
+      includeLive ?? false,
+    );
   }
 
-  /** Links a catalog match onto a library game, filling only empty fields. */
-  async applyGameMatch(gameId: number, key: string): Promise<ApplyGameMatchResponse> {
-    return this.invokeLibraryChange<ApplyGameMatchResponse>("apply_game_match", gameId, key);
+  /** Links or replaces a catalog match onto a library game. */
+  async applyGameMatch(
+    gameId: number,
+    key: string,
+    mode?: GameMatchMode,
+    allowLive?: boolean,
+  ): Promise<ApplyGameMatchResponse> {
+    return this.invokeLibraryChange<ApplyGameMatchResponse>(
+      "apply_game_match",
+      gameId,
+      key,
+      mode ?? "add",
+      allowLive ?? false,
+    );
   }
 
-  /** Reverts only the links added by `applyGameMatch` that are still unchanged. */
-  async undoGameMatch(gameId: number, added: AppliedGameMatch): Promise<UndoGameMatchResponse> {
-    return this.invokeLibraryChange<UndoGameMatchResponse>("undo_game_match", gameId, added);
+  /** Removes a game's F95 or LC thread, keeping its other sources. */
+  async unlinkGameThread(
+    gameId: number,
+    site: "f95" | "lc",
+    allowLive?: boolean,
+  ): Promise<UnlinkGameThreadResponse> {
+    return this.invokeLibraryChange<UnlinkGameThreadResponse>(
+      "unlink_game_thread",
+      gameId,
+      site,
+      allowLive ?? false,
+    );
+  }
+
+  /** Reverts a match or unlink when the game's threads have not changed since. */
+  async undoGameMatch(
+    gameId: number,
+    added?: AppliedGameMatch | null,
+    token?: string,
+  ): Promise<UndoGameMatchResponse> {
+    return this.invokeLibraryChange<UndoGameMatchResponse>(
+      "undo_game_match",
+      gameId,
+      added ?? null,
+      token ?? "",
+    );
   }
 
   async exportLibraryBackup(

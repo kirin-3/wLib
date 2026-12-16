@@ -101,6 +101,33 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   assert.equal(gameMatchesFilterSet(baseGame({ thread_completed: 0 }), withRules({ filterThreadStates: ['finished'] })), false);
   assert.equal(gameMatchesFilterSet(baseGame(), withRules({ filterThreadStates: ['ongoing'] })), true);
 
+  // Source issues (any-of matching and combination with source filter).
+  const ryuuBetter = baseGame({
+    f95_url: '',
+    links: [{ source: 'ryuugames', id: '42', url: 'https://www.ryuugames.com/?p=42' }],
+    source_issues: ['better_source'],
+  });
+  const f95Gone = baseGame({ source_issues: ['source_gone'] });
+  const ryuuOff = baseGame({
+    f95_url: '',
+    links: [{ source: 'ryuugames', id: '43', url: 'https://www.ryuugames.com/?p=43' }],
+    source_issues: ['source_off'],
+  });
+  const healthy = baseGame({ source_issues: undefined });
+  assert.equal(gameMatchesFilterSet(f95Gone, withRules({ filterSourceIssues: ['source_gone'] })), true);
+  assert.equal(gameMatchesFilterSet(healthy, withRules({ filterSourceIssues: ['source_gone'] })), false);
+  assert.equal(gameMatchesFilterSet(ryuuBetter, withRules({ filterSourceIssues: ['better_source', 'source_off'] })), true);
+  assert.equal(gameMatchesFilterSet(ryuuOff, withRules({ filterSourceIssues: ['better_source', 'source_off'] })), true);
+  assert.equal(gameMatchesFilterSet(f95Gone, withRules({ filterSourceIssues: ['better_source', 'source_off'] })), false);
+  assert.equal(
+    gameMatchesFilterSet(ryuuBetter, withRules({ filterSourceIssues: ['better_source'], filterSources: ['ryuugames'] })),
+    true,
+  );
+  assert.equal(
+    gameMatchesFilterSet(ryuuBetter, withRules({ filterSourceIssues: ['better_source'], filterSources: ['f95'] })),
+    false,
+  );
+
   // Play status (case-insensitive).
   assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Playing' }), withRules({ filterStatuses: ['playing'] })), true);
   assert.equal(gameMatchesFilterSet(baseGame({ play_status: 'Completed' }), withRules({ filterStatuses: ['Playing'] })), false);
@@ -134,6 +161,7 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   assert.equal(filterSetHasRules(withRules({ filterInstallState: 'installed' })), true);
   assert.equal(filterSetHasRules(withRules({ filterMinRating: '4.0' })), true);
   assert.equal(filterSetHasRules(withRules({ filterThreadStates: ['finished'] })), true);
+  assert.equal(filterSetHasRules(withRules({ filterSourceIssues: ['source_gone'] })), true);
   assert.equal(filterSetHasRules(withRules({ filterSources: ['f95'] })), true);
   assert.equal(filterSetHasRules(withRules({ filterEngines: ["Ren'Py"] })), true);
   assert.equal(filterSetHasRules(withRules({ filterTags: ['sandbox'] })), true);

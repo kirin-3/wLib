@@ -460,6 +460,7 @@ export class MockBackend {
       case "match_game_names":
       case "match_library_games":
       case "apply_game_match":
+      case "unlink_game_thread":
       case "undo_game_match":
         return this._mockDiscover.respond(method, args, {
           addGame: (title, f95Url, lcUrl, version, links) => {

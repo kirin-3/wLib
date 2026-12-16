@@ -486,6 +486,11 @@ class ApiBase:
         # Games Discover created in this session; only these may be discarded.
         self._discover_created: set[int] = set()
         self._discover_lock: threading.Lock = threading.Lock()
+        from collections import OrderedDict
+        from core.api_mixins.types import MigrateUndoSnapshot
+
+        self._migrate_undo_lock: threading.Lock = threading.Lock()
+        self._migrate_undo_store: OrderedDict[str, MigrateUndoSnapshot] = OrderedDict()
         from core.storage_cleanup import (
             StorageCleanupService,
             measure_all_actions,
