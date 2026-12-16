@@ -315,7 +315,7 @@ const lcMasked = 'https://lewdcorner.com/masked/out?t=fake&r=fake';
 function lcResolveBrowser({permission = true, buzzAllowed = false, spawnedTabs = [9], onWindowCreate} = {}) {
     const clock = fakeClock();
     const messages = [], created = [], removed = [], navigations = [], windowUpdates = [], closedTabs = [];
-    let redirect, ownedMessage, redirectFilter, tabCreated;
+    let redirect, ownedMessage, redirectFilter, tabCreated, headers, headersFilter, headersSpec;
     const chrome = {
         runtime:{onMessage:{addListener(fn){ownedMessage = fn;}}},
         permissions:{contains:async ({origins}) => {
@@ -325,6 +325,10 @@ function lcResolveBrowser({permission = true, buzzAllowed = false, spawnedTabs =
         webRequest:{onBeforeRedirect:{addListener(fn, filter){
             redirect = fn;
             redirectFilter = filter;
+        }}, onHeadersReceived:{addListener(fn, filter, spec){
+            headers = fn;
+            headersFilter = filter;
+            headersSpec = spec;
         }}},
         tabs:{update:async (...args)=>{navigations.push(args);},remove:async id=>{closedTabs.push(id);},
             onCreated:{addListener(fn){tabCreated = fn;}}},
@@ -332,19 +336,26 @@ function lcResolveBrowser({permission = true, buzzAllowed = false, spawnedTabs =
             created.push({...options});
             // The browser creates the window's tabs before create() returns.
             for (const id of spawnedTabs) tabCreated?.({id,windowId:7});
-            onWindowCreate?.(sendRedirect);
+            onWindowCreate?.(sendRedirect, sendHeaders);
             return {id:7,state:'minimized',tabs:[{id:9}]};
         },
             remove:async id=>{removed.push(id);},update:async (...args)=>{windowUpdates.push(args);}},
     };
     const sendRedirect = details=>redirect({tabId:9,type:'main_frame',url:lcMasked,...details});
+    // A completed request as Firefox reports the worker's redirect: no onBeforeRedirect.
+    const sendHeaders = ({location, ...details} = {})=>headers({
+        tabId:-1,type:'xmlhttprequest',url:lcMasked,statusCode:303,
+        responseHeaders:location === undefined ? [] : [{name:'Location',value:location}],...details,
+    });
     const socket = {readyState:1,send:value=>messages.push(JSON.parse(value))};
     const context = vm.createContext({chrome,console,URL,AbortController,setTimeout:clock.setTimeout,clearTimeout:clock.clear,socket});
     vm.runInContext(source('background.js'), context);
     vm.runInContext('bridgeSocket = socket', context);
     return {
         clock, messages, created, removed, navigations, windowUpdates, closedTabs, redirectFilter, ownedMessage,
+        headersFilter, headersSpec,
         redirect:sendRedirect,
+        headers:sendHeaders,
         allowDownloads:()=>{permission = true;},
         run:(url = lcMasked, host = 'mega')=>vm.runInContext(`bridgeHandleResolve(${JSON.stringify({id:'lc',url,host})})`, context),
         entry:(tabId = 9)=>vm.runInContext(`resolveWindows.get(${tabId})`, context),
@@ -537,6 +548,62 @@ for (const buzz of [false, true]) {
         }
     });
 }
+
+// Firefox does not follow the worker's redirect (redirect: 'manual'): the 303
+// only shows as a completed request with a Location header.
+test('LC watches completed worker requests with their headers', () => {
+    const {headersFilter, headersSpec} = lcResolveBrowser();
+    assert.deepEqual([...headersFilter.urls], ['https://lewdcorner.com/masked/out*']);
+    assert.deepEqual([...headersFilter.types], ['xmlhttprequest', 'other']);
+    assert.deepEqual([...headersSpec], ['responseHeaders']);
+});
+
+test('LC takes a worker redirect that only shows as a 3xx with a Location header (Firefox)', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const firefox = {originUrl:'https://lewdcorner.com/service_worker.js'};
+    const {run, headers, messages, removed} = lcResolveBrowser();
+    await run(lcMasked, 'pixeldrain');
+    for (const changes of [
+        {statusCode:200}, {statusCode:404}, {location:undefined}, {location:''},
+        {originUrl:'https://evil.example/sw.js'}, {originUrl:undefined}, {tabId:12}, {type:'main_frame'},
+        {url:'https://lewdcorner.com/masked/out?t=other&r=fake'}, {location:'https://lewdcorner.com/login/'},
+    ]) headers({...firefox,location:mirror,...changes});
+    assert.deepEqual(messages, [{type:'resolve_progress',id:'lc',stage:'opened'}]);
+    headers({...firefox,location:mirror});
+    assert.deepEqual(messages, [
+        {type:'resolve_progress',id:'lc',stage:'opened'},
+        {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'},
+    ]);
+    assert.deepEqual(removed, [7]);
+});
+
+test('LC reads a relative Location against the masked URL', async () => {
+    const {run, headers, messages} = lcResolveBrowser();
+    await run(lcMasked, 'pixeldrain');
+    headers({initiator:'https://lewdcorner.com',location:'//pixeldrain.com/u/abc'});
+    assert.deepEqual(messages.at(-1), {type:'resolve_result',id:'lc',ok:true,url:'https://pixeldrain.com/u/abc',host:'pixeldrain'});
+});
+
+test('LC answers once when a browser reports the worker redirect twice (Chromium)', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, redirect, headers, messages} = lcResolveBrowser();
+    await run(lcMasked, 'pixeldrain');
+    headers({...lcWorker,location:mirror});
+    redirect({...lcWorker,redirectUrl:mirror});
+    assert.deepEqual(messages.filter(message=>message.type === 'resolve_result'), [
+        {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'},
+    ]);
+});
+
+test('LC takes an early worker redirect from its headers when the resolve records its tab', async () => {
+    const mirror = 'https://pixeldrain.com/u/abc';
+    const {run, messages, earlyRedirects} = lcResolveBrowser({
+        onWindowCreate:(_redirect, headers)=>headers({originUrl:'https://lewdcorner.com/service_worker.js',location:mirror}),
+    });
+    await run(lcMasked, 'pixeldrain');
+    assert.equal(earlyRedirects(), 0);
+    assert.deepEqual(messages.at(-1), {type:'resolve_result',id:'lc',ok:true,url:mirror,host:'pixeldrain'});
+});
 
 test('LC drops early redirects that no resolve takes', async () => {
     const {run, messages, earlyRedirects} = lcResolveBrowser({

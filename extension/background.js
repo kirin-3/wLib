@@ -1407,6 +1407,17 @@ function onLcWorkerRedirect(details) {
     if (waiting) finishLcHandoff(waiting, details.redirectUrl, false);
     else if (resolveOpening.size) lcEarlyRedirects.set(`worker:${details.url}`, {url:details.url, redirectUrl:details.redirectUrl});
 }
+// The worker fetches with redirect: 'manual'. Firefox then does not follow the
+// 303 and sends no onBeforeRedirect: the request only completes with a 3xx
+// status, and the mirror is in its Location header.
+function onLcWorkerHeaders(details) {
+    if (details.statusCode < 300 || details.statusCode > 399 || !lcWorkerRequest(details)) return;
+    const location = (details.responseHeaders || []).find(header => header.name.toLowerCase() === 'location');
+    if (!location?.value) return;
+    let redirectUrl;
+    try { redirectUrl = new URL(location.value, details.url).href; } catch (_) { return; }
+    onLcWorkerRedirect({...details, redirectUrl});
+}
 function onLcRedirect(details) {
     if (!/^https:\/\/lewdcorner\.com\/masked\/(?:out|continue)(?:\?|$)/.test(details.url)) return;
     if (details.type !== 'main_frame') {
@@ -1441,17 +1452,29 @@ function takeEarlyLcRedirect(entry) {
     }
 }
 let lcRedirectEvent;
+let lcHeadersEvent;
 function syncLcRedirectListener(allowed = true) {
     const event = allowed ? chrome.webRequest?.onBeforeRedirect : undefined;
-    if (event === lcRedirectEvent) return;
-    try {
-        lcRedirectEvent?.removeListener(onLcRedirect);
-        lcRedirectEvent = event;
-        event?.addListener(onLcRedirect, {
-            urls:['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*'],
-            types:['main_frame', 'xmlhttprequest', 'other'],
-        });
-    } catch (_) { lcRedirectEvent = undefined; }
+    if (event !== lcRedirectEvent) {
+        try {
+            lcRedirectEvent?.removeListener(onLcRedirect);
+            lcRedirectEvent = event;
+            event?.addListener(onLcRedirect, {
+                urls:['https://lewdcorner.com/masked/out*', 'https://lewdcorner.com/masked/continue*'],
+                types:['main_frame', 'xmlhttprequest', 'other'],
+            });
+        } catch (_) { lcRedirectEvent = undefined; }
+    }
+    const headers = allowed ? chrome.webRequest?.onHeadersReceived : undefined;
+    if (headers !== lcHeadersEvent) {
+        try {
+            lcHeadersEvent?.removeListener(onLcWorkerHeaders);
+            lcHeadersEvent = headers;
+            headers?.addListener(onLcWorkerHeaders, {
+                urls:['https://lewdcorner.com/masked/out*'], types:['xmlhttprequest', 'other'],
+            }, ['responseHeaders']);
+        } catch (_) { lcHeadersEvent = undefined; }
+    }
 }
 syncLcRedirectListener();
 async function createResolveWindow(optionsList) {
