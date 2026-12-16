@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="838" height="298" viewBox="0 0 760 270">
+  <title>Idle RAM on Linux in MiB, December 2026</title>
+  <desc>Median memory use over four minutes with empty libraries. Lower is better.</desc>
+  <rect width="760" height="270" rx="9" fill="#15151e"/>
+  <g fill="#666979">
+    <rect x="205" y="23" width="15" height="14" rx="3"/>
+    <rect x="205" y="58" width="255" height="14" rx="3" fill="#d152d1"/>
+    <rect x="205" y="93" width="261" height="14" rx="3"/>
+    <rect x="205" y="128" width="301.5" height="14" rx="3"/>
+    <rect x="205" y="163" width="366" height="14" rx="3"/>
+    <rect x="205" y="198" width="414" height="14" rx="3"/>
+    <rect x="205" y="233" width="429" height="14" rx="3"/>
+  </g>
+  <g font-family="system-ui, sans-serif" font-size="16" fill="#e8ecf0">
+    <text x="22" y="36">f69</text>
+    <text x="22" y="71" font-weight="700" fill="#ed8aeb">wLib</text>
+    <text x="22" y="106">LewdCorner Launcher</text>
+    <text x="22" y="141">F95zone Library</text>
+    <text x="22" y="176">Atlas</text>
+    <text x="22" y="211">XLibrary</text>
+    <text x="22" y="246">F95Checker</text>
+    <g text-anchor="end" style="font-variant-numeric:tabular-nums">
+      <text x="736" y="36">10 MiB</text>
+      <text x="736" y="71" font-weight="700" fill="#ed8aeb">170 MiB</text>
+      <text x="736" y="106">174 MiB</text>
+      <text x="736" y="141">201 MiB</text>
+      <text x="736" y="176">244 MiB</text>
+      <text x="736" y="211">276 MiB</text>
+      <text x="736" y="246">286 MiB</text>
+    </g>
+  </g>
+</svg>
