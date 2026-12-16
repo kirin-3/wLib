@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Checks and error routing for the Add game dialog.
-import type { GameRecord, StoreLink } from "../services/api";
+import type { GameOwnership, GameRecord, StoreLink } from "../services/api";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import type { ControllerHint } from "./controllerActions.ts";
 
@@ -8,6 +8,7 @@ const F95_HOSTS = ["f95zone.to", "www.f95zone.to"];
 const F95_THREAD_PATH = /^\/threads\/(?:.+\.)?([0-9]+)(?:\/.*)?$/i;
 
 export const F95_URL_ERROR = "Enter an F95Zone thread URL: https://f95zone.to/threads/…";
+export const LC_URL_ERROR = "Enter a LewdCorner thread URL.";
 export const ADD_GAME_FAILED = "Could not add the game. Try again.";
 export const DUPLICATE_GAME = "This game is already in your library.";
 
@@ -41,21 +42,6 @@ export function f95UrlError(f95Url: string, lcUrl: string): string {
   return F95_URL_ERROR;
 }
 
-export interface WishlistSources {
-  links: readonly StoreLink[];
-  sitePages: readonly string[];
-  f95Url: string;
-  lcUrl: string;
-}
-
-/** A game without an executable goes to the wishlist when a site names it. */
-export function canAddToWishlist(sources: WishlistSources): boolean {
-  return sources.links.length > 0
-    || sources.sitePages.length > 0
-    || !!f95ThreadId(sources.f95Url)
-    || !!normalizeLcThreadUrl(sources.lcUrl);
-}
-
 /**
  * A key for the values the user can enter. The dialog compares it with the
  * key from when it opened (or took an extension import) to find unsaved input.
@@ -69,7 +55,7 @@ export function addGameDraftKey(draft: Readonly<Record<string, string | readonly
   );
 }
 
-export type AddGameErrorField = "f95" | "lc" | "site" | "form";
+export type AddGameErrorField = "title" | "exe" | "ownership" | "f95" | "lc" | "site" | "form";
 
 /** A failed add, shown at the field it belongs to ("form": the dialog footer). */
 export interface AddGameError {
@@ -82,6 +68,9 @@ export interface AddGameError {
 }
 
 export interface AddGameAttempt {
+  title?: string | undefined;
+  exe_path?: string | undefined;
+  ownership?: string | undefined;
   f95_url?: string | undefined;
   lc_url?: string | undefined;
   links?: readonly (StoreLink | string)[] | undefined;
@@ -110,32 +99,82 @@ export function findExistingGame(
 
 /** Where and how to show a failed `add_game` result. */
 export function addGameErrorFromResult(
-  result: { error?: string | undefined; error_code?: string | undefined },
+  result: {
+    error?: string | undefined;
+    error_code?: string | undefined;
+    existing_game_id?: number | undefined;
+    existing_title?: string | undefined;
+  },
   attempt: AddGameAttempt,
   games: readonly LibraryGame[],
 ): AddGameError {
   const code = result.error_code ?? "";
+  if (code === "invalid_title") {
+    return { field: "title", message: result.error || "Add a title.", value: (attempt.title ?? "").trim() };
+  }
+  if (code === "invalid_exe_path") {
+    return { field: "exe", message: result.error || "Enter a valid executable path.", value: (attempt.exe_path ?? "").trim() };
+  }
+  if (code === "invalid_ownership") {
+    return { field: "ownership", message: result.error || "Choose an ownership value.", value: (attempt.ownership ?? "").trim() };
+  }
   if (code === "unknown_site" || code === "thread_conflict") {
     return { field: "site", message: result.error || "Could not add this site page." };
   }
   if (code === "invalid_f95_url") {
     return { field: "f95", message: F95_URL_ERROR, value: (attempt.f95_url ?? "").trim() };
   }
+  if (code === "invalid_lc_url") {
+    return { field: "lc", message: LC_URL_ERROR, value: (attempt.lc_url ?? "").trim() };
+  }
   if (code === "duplicate_url") {
     const existing = findExistingGame(games, attempt);
-    const field = existing?.field ?? "form";
+    const hasTypedSitePages = (attempt.links ?? []).some((item) => typeof item === "string" && item.trim() !== "");
+    const field = existing?.field ?? (hasTypedSitePages ? "site" : "form");
+    const gameId = existing?.game.id ?? result.existing_game_id;
+    const message = result.existing_title
+      ? `Already in your library as “${result.existing_title}”.`
+      : DUPLICATE_GAME;
     return {
       field,
-      message: DUPLICATE_GAME,
-      gameId: existing?.game.id,
+      message,
+      gameId,
       value: field === "f95" ? (attempt.f95_url ?? "").trim() : field === "lc" ? normalizeLcThreadUrl(attempt.lc_url) : undefined,
     };
   }
   return { field: "form", message: result.error ? `Could not add the game: ${result.error}` : ADD_GAME_FAILED };
 }
 
+/** Normalize a title for advisory same-name comparisons in the loaded library. */
+export function normalizeTitleKey(title: string): string {
+  return title.trim().replace(/\s+/g, " ").toLocaleLowerCase();
+}
+
+/** Games in the loaded library whose normalized title matches the draft title. */
+export function findMatchingTitles<T extends Pick<GameRecord, "id" | "title">>(
+  games: readonly T[],
+  title: string,
+): T[] {
+  const key = normalizeTitleKey(title);
+  if (!key) return [];
+  return games.filter((game) => normalizeTitleKey(game.title || "") === key);
+}
+
+/** Plain summary of the ownership and installation state that Save will record. */
+export function addGameOwnershipSummary(ownership: GameOwnership, exePath: string): string {
+  const installed = !!exePath.trim();
+  const ownershipText = ownership === "owned"
+    ? "Owned"
+    : ownership === "wishlist"
+      ? "Wishlist"
+      : "Unknown ownership";
+  return installed
+    ? `Saves as ${ownershipText} and installed (offers Play).`
+    : `Saves as ${ownershipText} and not installed (offers Set up).`;
+}
+
 /** The field Save points to when it is blocked ("": nothing to fix there yet). */
-export type AddGameBlockField = "title" | "exe" | "f95" | "lc" | "";
+export type AddGameBlockField = "title" | "f95" | "lc" | "";
 
 export interface AddGameSaveBlock {
   /** Shown beside Save; "" while the add runs (the button says "Adding…"). */
@@ -145,8 +184,6 @@ export interface AddGameSaveBlock {
 
 export interface AddGameSaveState {
   title: string;
-  exePath: string;
-  canWishlist: boolean;
   f95Error: string;
   lcError: string;
   lookingUp: boolean;
@@ -154,8 +191,8 @@ export interface AddGameSaveState {
 }
 
 /**
- * Why Save cannot add the game yet, or null when it can. The order is the
- * order the user meets the fields, so Save focuses the first one to fix.
+ * Why Save cannot add the game yet, or null when it can. A nonblank title alone
+ * suffices; optional fields block only when their input is invalid.
  */
 export function addGameSaveBlock(state: AddGameSaveState): AddGameSaveBlock | null {
   if (state.saving) return { reason: "", field: "" };
@@ -163,19 +200,15 @@ export function addGameSaveBlock(state: AddGameSaveState): AddGameSaveBlock | nu
   if (!state.title.trim()) return { reason: "Add a title.", field: "title" };
   if (state.f95Error) return { reason: "Fix the F95Zone thread link.", field: "f95" };
   if (state.lcError) return { reason: "Fix the LewdCorner thread link.", field: "lc" };
-  if (!state.exePath.trim() && !state.canWishlist) {
-    return { reason: "Choose the executable or add a thread link.", field: "exe" };
-  }
   return null;
 }
 
 /**
  * The fields Save needs, as the labels show them ("Required") and the fields
- * announce them (aria-required). Same rule as addGameSaveBlock(): the
- * executable is needed only when the game cannot go to the wishlist.
+ * announce them (aria-required). Only the title is required.
  */
-export function addGameRequired(canWishlist: boolean): { title: true; exe: boolean } {
-  return { title: true, exe: !canWishlist };
+export function addGameRequired(): { title: true; exe: false } {
+  return { title: true, exe: false };
 }
 
 /** The controller hints bar while the Add game dialog has focus. Menu saves, as the Save button does. */

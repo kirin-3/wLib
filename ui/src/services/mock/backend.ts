@@ -10,6 +10,14 @@ import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
 import { normalizePlayStatus, validateCustomPlayStatuses } from "../../utils/playStatus";
 import { HTML_PLAYER_FIRST_USE_NOTICE, resolveWebPlayer } from "../../utils/webPlayer";
 import { argsError, fpsLimitError, resolutionError } from "../../utils/gamescope";
+import {
+  publisherError,
+  userScreenshotLinesError,
+  parseDevelopmentStatus,
+  parseTranslationStatus,
+  parseUserScreenshotLines,
+  releaseDateError,
+} from "../../utils/manualDetails";
 import { mockAttachmentList, readMockAttachments, writeMockAttachments } from "./attachments";
 import { rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
 import { readMockCompanions, writeMockCompanions } from "./companions";
@@ -602,7 +610,17 @@ export class MockBackend {
         const games = readMockGames();
         const game = games.find((entry) => entry.id === Number(args[0]));
         if (!game) return { success: false, error: "Game was not found", error_code: "game_not_found" };
-        if (method === "choose_game_cover") return { success: true, mock: true, cancelled: true };
+        if (method === "choose_game_cover") {
+          const mockChosen = localStorage.getItem("wlib-mock-choose-cover") || "";
+          if (!mockChosen) return { success: true, mock: true, cancelled: true };
+          game.cover_local = "mock-local-cover.png";
+          game.cover_local_url = mockChosen;
+          delete game.cover_card_still_url;
+          delete game.cover_card_anim_url;
+          delete game.cover_animated;
+          localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+          return { success: true, mock: true, game };
+        }
         if (method === "set_game_cover_file") {
           if (!String(args[1] || "").trim()) return { success: false, error: "Choose an image file." };
           game.cover_local = "mock-local-cover.png";
@@ -628,8 +646,30 @@ export class MockBackend {
         return { success: true, count: 0, bytes: 0, running: false };
       case "get_game_screenshots": {
         const game = readMockGames().find(item => item.id === args[0]);
-        const screenshots = game?.screenshots ?? [];
-        return { success: true, screenshots: screenshots.map(mockScreenshotUrls), source: "catalog", in_catalog: !!(game?.f95_url || game?.lc_url) };
+        if (!game) return { success: false, error: "Game was not found" };
+        const off = new Set(readMockSettings().sources_off ?? []);
+        const screenshotProviders: Record<string, string> = {
+          "f95zone.to": "f95", "lewdcorner.com": "lc", "dlsite.com": "dlsite", "dlsite.jp": "dlsite",
+          "vndb.org": "vndb", "ryuugames.com": "ryuugames", "steamstatic.com": "steam",
+          "steampowered.com": "steam", "itch.io": "itch", "itch.zone": "itch", "anime-sharing.com": "animesharing",
+        };
+        const combined = [...new Set([...(game.user_screenshots ?? []), ...(game.screenshots ?? [])])].filter((url) => {
+          try {
+            const host = new URL(url).hostname.toLowerCase();
+            const domain = host.replace(/\.$/, "").split(".").slice(-2).join(".");
+            const provider = screenshotProviders[domain];
+            if (provider && off.has(provider)) return false;
+          } catch {
+            return false;
+          }
+          return true;
+        });
+        return {
+          success: true,
+          screenshots: combined.map(mockScreenshotUrls),
+          source: (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
+          in_catalog: !!(game.f95_url || game.lc_url),
+        };
       }
       case "get_games": {
         // get_all_games() embeds every game's additional targets in the same
@@ -659,15 +699,30 @@ export class MockBackend {
       case "add_game": {
         const games = readMockGames();
         const lcInput = normalizeLcThreadUrl(args[17]);
-        if (args[17] && !lcInput) return { success: false, error: "The URL is not a LewdCorner thread" };
+        if (args[17] && !lcInput) {
+          return { success: false, error_code: "invalid_lc_url", error: "The URL is not a LewdCorner thread" };
+        }
         if (String(args[2] || "").trim() && !f95ThreadId(args[2])) {
           return { success: false, error_code: "invalid_f95_url", error: "The URL is not an F95Zone thread" };
         }
         const pages = parseMockSiteLinks(args[16], String(args[2] || ""), lcInput);
         if (!pages.success) return pages;
         const { links, f95Url, lcUrl } = pages;
-        if (lcUrl && games.some(game => normalizeLcThreadUrl(game.lc_url) === lcUrl)) {
-          return { success: false, error_code: "duplicate_url", error: "LewdCorner thread is already in your library" };
+        if (typeof args[0] !== "string" || !args[0].trim()) {
+          return { success: false, error_code: "invalid_title", error: "Game title is required" };
+        }
+        if (typeof args[1] !== "string") {
+          return { success: false, error_code: "invalid_exe_path", error: "Game executable path must be a string" };
+        }
+        const existingLc = lcUrl ? games.find(game => normalizeLcThreadUrl(game.lc_url) === lcUrl) : undefined;
+        if (existingLc) {
+          return {
+            success: false,
+            error_code: "duplicate_url",
+            error: "LewdCorner thread is already in your library",
+            existing_game_id: existingLc.id,
+            existing_title: existingLc.title,
+          };
         }
         const matches = games.filter((game) => (game.f95_url && f95ThreadId(game.f95_url) === f95ThreadId(f95Url)) ||
           (game.links || []).some((stored) => !["other", "patreon", "subscribestar", "gumroad"].includes(stored.source) &&
@@ -681,7 +736,13 @@ export class MockBackend {
             localStorage.setItem("wlib-mock-games", JSON.stringify(games));
             return { success: true, id: game.id, attached: true };
           }
-          return { success: false, error_code: "duplicate_url", error: "A game with this URL is already in your library" };
+          return {
+            success: false,
+            error_code: "duplicate_url",
+            error: "A game with this URL is already in your library",
+            existing_game_id: game.id,
+            existing_title: game.title,
+          };
         }
         const id = games.reduce((max, game) => Math.max(max, game.id), 0) + 1;
         const originalTitle = String(args[25] || "").trim();
@@ -696,6 +757,7 @@ export class MockBackend {
         const exePath = String(args[1]);
         const game: GameRecord = { id, title: String(args[0]), exe_path: exePath,
           ownership: resolveOwnership(parsedOwnership, exePath),
+          publisher: "", release_date: "", translation_status: "", development_status: "", user_screenshots: [],
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
@@ -765,6 +827,57 @@ export class MockBackend {
             }
             fields.ownership = parsed;
           }
+        }
+        if ("publisher" in fields) {
+          if (typeof fields.publisher !== "string") {
+            return { success: false, error: "Publisher must be text.", error_code: "invalid_publisher" };
+          }
+          const error = publisherError(fields.publisher);
+          if (error) return { success: false, error, error_code: "invalid_publisher" };
+          fields.publisher = fields.publisher.trim();
+        }
+        if ("release_date" in fields) {
+          if (typeof fields.release_date !== "string") {
+            return { success: false, error: "Enter a valid date as YYYY-MM-DD.", error_code: "invalid_release_date" };
+          }
+          const dateErr = releaseDateError(fields.release_date);
+          if (dateErr) return { success: false, error: dateErr, error_code: "invalid_release_date" };
+          fields.release_date = fields.release_date.trim();
+        }
+        if ("translation_status" in fields) {
+          if (typeof fields.translation_status !== "string") {
+            return { success: false, error: "Choose a supported translation status.", error_code: "invalid_translation_status" };
+          }
+          const rawStatus = fields.translation_status.trim();
+          const parsedStatus = parseTranslationStatus(rawStatus);
+          if (rawStatus && !parsedStatus) {
+            return { success: false, error: "Translation status must be original, official, fan, machine, partial, or untranslated.", error_code: "invalid_translation_status" };
+          }
+          fields.translation_status = parsedStatus;
+        }
+        if ("development_status" in fields) {
+          if (typeof fields.development_status !== "string") {
+            return { success: false, error: "Choose a supported development status.", error_code: "invalid_development_status" };
+          }
+          const rawDev = fields.development_status.trim();
+          const parsedDev = parseDevelopmentStatus(rawDev);
+          if (rawDev && !parsedDev) {
+            return { success: false, error: "Development status must be ongoing, completed, on_hold, or abandoned.", error_code: "invalid_development_status" };
+          }
+          fields.development_status = parsedDev;
+        }
+        if ("user_screenshots" in fields) {
+          let items: string[];
+          if (typeof fields.user_screenshots === "string") {
+            items = parseUserScreenshotLines(fields.user_screenshots);
+          } else if (Array.isArray(fields.user_screenshots) && fields.user_screenshots.every((v) => typeof v === "string")) {
+            items = parseUserScreenshotLines(fields.user_screenshots.join("\n"));
+          } else {
+            return { success: false, error: "Screenshot links must be a list of http:// or https:// web URLs.", error_code: "invalid_user_screenshots" };
+          }
+          const error = userScreenshotLinesError(items.join("\n"));
+          if (error) return { success: false, error, error_code: "invalid_user_screenshots" };
+          fields.user_screenshots = items;
         }
         let filledFinishedVersion: string | undefined;
         const nextGames = games.map((game) => {

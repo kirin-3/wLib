@@ -198,10 +198,15 @@ The Game Detail "More actions" menu ("Move…", "Uninstall…") and the bulk Mai
 - `composables/useWebMediaConversion.ts` keeps `webMediaStatus` per game and polls `getWebMediaConversionStatus` every 500 ms while a job runs, also after the dialog closes (`createWebMediaWatcher` in `utils/webMedia.ts`). When the job ends it shows one notification with the converted and failed counts (`summaryText`) and a Play action (not after an error). A `web_media_converting` launch result follows the running job and opens the dialog in progress.
 - Browser preview: `services/mock/webMedia.ts`. An HTML game whose title or path contains `h264` reports 12 videos; localStorage `wlib-mock-ffmpeg = "missing"` shows the install hint.
 
+## Personal game details
+
+The Info tab saves publisher, release date, translation status, development status and screenshot links on the existing game. Invalid edits stay in the field with an error. Overview, grid cards and list rows prefer the user's development status and label it **Your status**. Clearing it reveals the observed status again. This leaves source flags, ratings and play status independent.
+
 ## Game screenshot gallery
 
-The modal reads screenshots live from the catalog, falling back to `GameRecord.screenshots` from the thread starter post. F95 thumbnails use the preview host, fall back to full images on error, and the lightbox uses full images. Browser mocks start with no seeded library; a simulated update check fills a game's missing screenshots with data-URI SVG placeholders so the strip and lightbox can be exercised. Games without a thread URL show neither.
-- **Overview strip** (`GameDetailModal.vue`): shown only for games with an F95 URL. A fixed-height (`6rem`) horizontally scrolling row of lazy thumbnail buttons in stored order; thumbnails are hidden if both preview and full image fail. Thumbnail *i* opens the lightbox at `i + (hasCover ? 1 : 0)`. Thread games without screenshots show a note when present in the catalog; otherwise they show a hint plus a **Check thread now** button that calls the existing single-game update check (disabled while a check runs). Games without a thread URL show neither the strip nor the hint.
+Game Detail waits for `get_game_screenshots` before loading images, including user links. The bridge filters disabled providers, puts user links first and removes duplicates. Catalog screenshots follow, with stored thread screenshots as a fallback. F95 thumbnails use the preview host and fall back to full images on error. The lightbox uses full images.
+
+- **Overview strip** (`GameDetailModal.vue`) shows a horizontally scrolling row of lazy thumbnail buttons for any game with available screenshots, including a game without a thread. Each button opens the lightbox at the corresponding image, accounting for the cover. When the strip is empty, only F95 games show a catalog note or a **Check thread now** action.
 - **Lightbox** (`ui/src/components/ScreenshotLightbox.vue`, `<script setup lang="ts">`): props `images: string[]` and `startIndex: number | null` (`null` means closed), emits `close`. Teleported to `body` above the modal and registered with `useModalKeyboard`, so Esc closes only the lightbox, focus stays trapped inside it, and focus returns to the opener on close. The gallery is `[displayed cover if loaded, ...screenshots]`; the cover tile is a labelled **View cover and screenshots** button opening at 0 when the gallery is non-empty. The lightbox handles ←/→ on its own container with wrap-around (the modal tab-list never sees them), hides prev/next buttons for a single image, shows a position indicator (`X of N`), fits the image within 90% of the window keeping aspect ratio (scaling small images up and large ones down, refitted on resize), and shows an unavailable placeholder on load error. A backdrop click closes it; an image click does not. The backdrop is a fixed dark scrim in both themes with explicit light-on-dark controls; transitions are removed under `.motion-off`.
 
 ## Game saves
@@ -640,9 +645,16 @@ without an executable. Ownership defaults to Wishlist and can be changed. Query 
 `utils/storeLinks.ts` preserve link-only imports and validate `gameId` for
 `wlib-extension-open`.
 
-The Add Game form checks (`utils/addGameForm.ts`): a valid F95 thread URL, an
-LC thread, a store link or an other site page each allow a save without an
-executable. Text in the F95 field that is not an F95Zone thread URL
+In Add Game (`utils/addGameForm.ts`), a nonblank title suffices
+for saving through the ordinary `add_game` bridge with an empty string
+`exe_path`, even with no links and offline. Ownership is always shown (defaulting
+to Wishlist without an executable and Owned with one, while allowing Unknown and
+preserving explicit choices) with a live summary (`addGameOwnershipSummary()`)
+of the saved ownership and installation state. Typing a title that matches a
+loaded library game after normalization (`findMatchingTitles()`) shows an inline
+non-blocking warning (`[data-title-warning]`) with "Open existing" and
+"Continue". Continue dismisses the warning. Save creates a separate entry unless an exact link conflicts.
+Text in the F95 field that is not an F95Zone thread URL
 shows an inline error (`aria-invalid`, `role="alert"`) and blocks Save and
 "Install from archive" (a `.ui-card-btn` with the archive icon at the left of
 the footer, shown for every add: it closes the dialog and opens the install
@@ -652,9 +664,12 @@ title also lets the install dialog read the F95 thread). X, Cancel, Esc and cont
 game?" (Keep editing / Discard) when a value differs from the form as it
 opened or as an extension import filled it; a click on the backdrop closes
 only an unchanged form. A failed add shows at its field through
-`addGameErrorFromResult()`: `duplicate_url` under the F95 or LC field (or in
-the footer for a store link) with "Open the game" when the game is in
-`gamesStore`, `invalid_f95_url` under the F95 field, `unknown_site` and
+`addGameErrorFromResult()`: `duplicate_url` under the F95, LC, or Other site
+pages field (or in the footer for read-only store links) naming the existing
+game with "Open the game" when the backend or `gamesStore` identifies it,
+`invalid_title` under Title, `invalid_exe_path` under the executable,
+`invalid_ownership` under Ownership, `invalid_f95_url` under F95,
+`invalid_lc_url` under LC, `unknown_site` and
 `thread_conflict` under Other site pages, anything else and exceptions in the
 footer. A failed browse or path inspection shows under the executable field.
 The F95 and LC link errors show once the field loses focus (or Save points to
@@ -664,8 +679,7 @@ Save is never `disabled`: while it cannot add the game it has
 `aria-disabled="true"` (the shared dashed disabled look), stays in Tab and
 controller order, and a muted line above it (`#add-game-save-reason`, its `aria-describedby`) says why, from
 `addGameSaveBlock()`: "Waiting for the thread lookup…", "Add a title.", "Fix
-the F95Zone thread link.", "Fix the LewdCorner thread link.", "Choose the
-executable or add a thread link.". Save and Enter in a field
+the F95Zone thread link.", "Fix the LewdCorner thread link.". Save and Enter in a field
 (`keydown.enter.prevent`, so the key does not reach the opener once the dialog
 closes) focus the first field to fix. Only a real thread link is looked up.
 One `role="status"` line under the thread fields (`#add-game-lookup-status`,
@@ -712,15 +726,14 @@ as the Library's Add game button. Fields are `.settings-input`, labels
 shadow), 36px high in the footer.
 
 Accessibility and controller: every field has a `<label for>`; hints and
-errors are linked with `aria-describedby`. Title, and the executable while
-the game cannot go to the wishlist (`addGameRequired()`), show a muted
-"Required" beside the label and have `aria-required="true"`. Fields use the
+errors are linked with `aria-describedby`. Only Title (`addGameRequired()`)
+shows a muted "Required" beside the label and has `aria-required="true"`. Fields use the
 `.settings-input` edge and focus: a `--border-control` edge (3:1 on surface,
 raised, overlay and inset fills in both themes) and, on focus, an accent
 border plus a 1px accent ring; controller and TV mode add their outline and
 halo from `style.css`. Typed links use `--text-primary`. The F95 field has `data-controller-primary`, so
 the first D-pad press lands there; Down walks F95, (LC,) Other site pages,
-Title, executable, Developer, (Version, Tags, Cover,) Launch options. The
+Title, executable, Ownership, Developer, (Version, Tags, Cover,) Launch options. The
 dialog registers a controller scope (`useControllerActions`): Menu runs the
 same `attemptSave()` as the Save button (it saves, or focuses the field to fix
 and the reason line says why), and the hints bar shows

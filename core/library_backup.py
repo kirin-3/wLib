@@ -123,6 +123,7 @@ METADATA_FIELDS = (
     "cover_image_path",
     "screenshots",
     *THREAD_DETAIL_FIELDS,
+    *database.MANUAL_DETAIL_FIELDS,
     # Kept with the details so the catalog never overwrites restored edits.
     BASELINE_COLUMN,
     "primary_source",
@@ -1749,6 +1750,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return _screenshots_json_text(value)
     if field in THREAD_DETAIL_FIELDS:
         return thread_detail_column_value(field, value)
+    if field in database.MANUAL_DETAIL_FIELDS:
+        return database.coerce_manual_field(field, value)
     if field == BASELINE_COLUMN:
         # NULL means "never filled from the catalog".
         return normalize_baseline(value)
@@ -2496,7 +2499,13 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
     if field in ("collections", "note_links"):
         # Membership and note links are JSON lists; "[]" means none yet.
         return _coerce_text(local_value).strip() in ("", "[]")
-    if field in ("screenshots", "aliases", "external_links", "ignored_sources"):
+    if field in (
+        "screenshots",
+        "user_screenshots",
+        "aliases",
+        "external_links",
+        "ignored_sources",
+    ):
         return _coerce_text(local_value).strip() in ("", "[]")
     if field == "launch_mode":
         # New games start on the default mode, which nobody chose.

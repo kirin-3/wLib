@@ -9,9 +9,11 @@ import {
   type GameMatchCandidate,
   type GameMatchConflict,
   type GameOwnership,
+  type GameRecord,
   type PlatformCapabilities,
   type StoreLink,
 } from "../../services/api";
+import { gamesStore } from "../../composables/useGamesStore";
 import { OWNERSHIP_LABELS, OWNERSHIP_VALUES } from "../../utils/ownership";
 import {
   computeAddGameFieldFill,
@@ -40,18 +42,21 @@ import {
 } from "../../utils/addGamePrefill";
 import {
   ADD_GAME_CONTROLLER_HINTS,
+  LC_URL_ERROR,
   addGameDraftKey,
+  addGameOwnershipSummary,
   addGameRequired,
   addGameLookupText,
   addGameSaveBlock,
   addGameVersionHint,
-  canAddToWishlist,
   catalogFilledNames,
   displayVersion,
   f95ThreadId,
   f95UrlError,
+  findMatchingTitles,
   launchOptionsChanged,
   launchOptionsSummary,
+  normalizeTitleKey,
   threadStateFacts,
   type AddGameBlockField,
   type AddGameError,
@@ -86,7 +91,11 @@ interface AddGamePayload {
 // saving: the parent is still adding (it fetches F95 metadata, which can take minutes).
 const isOpen = defineModel<boolean>({ required: true });
 // error: the last failed add, shown at its field (LibraryView routes it).
-const props = defineProps<{ saving?: boolean; error?: AddGameError | null | undefined }>();
+const props = defineProps<{
+  saving?: boolean;
+  error?: AddGameError | null | undefined;
+  existingGames?: readonly Pick<GameRecord, "id" | "title">[] | undefined;
+}>();
 const emit = defineEmits<{
   save: [payload: AddGamePayload];
   "open-game": [gameId: number];
@@ -111,12 +120,23 @@ const onOwnershipChange = (event: Event) => {
   ownershipUserChosen.value = true;
   ownership.value = (event.target as HTMLSelectElement).value as GameOwnership;
 };
+const ownershipSummary = computed(() => addGameOwnershipSummary(ownership.value, exePath.value));
+const libraryGames = computed(() => props.existingGames ?? gamesStore.games.value);
+const titleMatches = computed(() => findMatchingTitles(libraryGames.value, title.value));
+const acknowledgedTitleKey = ref("");
+const showTitleWarning = computed(() => {
+  const key = normalizeTitleKey(title.value);
+  return !!key && titleMatches.value.length > 0 && acknowledgedTitleKey.value !== key;
+});
+const acknowledgeTitleWarning = () => {
+  acknowledgedTitleKey.value = normalizeTitleKey(title.value);
+};
 const f95Url = ref("");
 const lcUrl = ref("");
 const lcEnabled = ref(false);
 const showLc = computed(() => lcEnabled.value || !!lcUrl.value || !!readQueryValue(route.query.lcurl));
 const lcError = computed(() =>
-  lcUrl.value.trim() && !normalizeLcThreadUrl(lcUrl.value) ? "Enter a LewdCorner thread URL." : "",
+  lcUrl.value.trim() && !normalizeLcThreadUrl(lcUrl.value) ? LC_URL_ERROR : "",
 );
 const f95Error = computed(() => f95UrlError(f95Url.value, lcUrl.value));
 // A link error shows once the user leaves the field (or Save points to it),
@@ -129,6 +149,9 @@ const shownLcError = computed(() => (lcTouched.value ? lcError.value : ""));
 const shownError = computed(() => {
   const error = props.error;
   if (!error) return null;
+  if (error.field === "title" && error.value !== undefined && title.value.trim() !== error.value) return null;
+  if (error.field === "exe" && error.value !== undefined && exePath.value.trim() !== error.value) return null;
+  if (error.field === "ownership" && error.value !== undefined && ownership.value !== error.value) return null;
   if (error.field === "f95" && error.value !== undefined && f95Url.value.trim() !== error.value) return null;
   if (error.field === "lc" && error.value !== undefined && normalizeLcThreadUrl(lcUrl.value) !== error.value) return null;
   return error;
@@ -495,6 +518,7 @@ watch(
     exeError.value = "";
     matchCandidates.value = [];
     matchConflict.value = null;
+    acknowledgedTitleKey.value = "";
   },
 );
 
@@ -647,15 +671,10 @@ watch(exePath, () => {
   }
 });
 
-const canWishlist = computed(() => canAddToWishlist({
-  links: links.value, sitePages: submittedSiteLinks.value, f95Url: f95Url.value, lcUrl: lcUrl.value,
-}));
 // Why Save cannot add the game yet (null: it can). Save stays focusable and
 // says why; pressing it (or Enter in a field) moves focus to the field to fix.
 const saveBlock = computed(() => addGameSaveBlock({
   title: title.value,
-  exePath: exePath.value,
-  canWishlist: canWishlist.value,
   f95Error: f95Error.value,
   lcError: lcError.value,
   lookingUp: findingPartner.value,
@@ -663,7 +682,7 @@ const saveBlock = computed(() => addGameSaveBlock({
 }));
 const canSave = computed(() => saveBlock.value === null);
 // The fields Save needs now. The label says "Required" and the field has aria-required.
-const required = computed(() => addGameRequired(canWishlist.value));
+const required = addGameRequired();
 const saveReason = computed(() => saveBlock.value?.reason ?? "");
 // Values read from the chosen file. Catalog values show in the lookup line.
 const detectedText = computed(() => {
@@ -671,7 +690,7 @@ const detectedText = computed(() => {
   return [guessed.value.engine, guessed.value.version && displayVersion(guessed.value.version)].filter(Boolean).join(", ");
 });
 const versionHint = computed(() => addGameVersionHint(
-  version.value, activeCatalogVersion.value, !exePath.value.trim() && canWishlist.value,
+  version.value, activeCatalogVersion.value, !exePath.value.trim(),
 ));
 const launchHelp = computed(() => launchModeHelp(launchModeOptions.value));
 const launchSummary = computed(() => launchOptionsSummary(
@@ -717,7 +736,6 @@ const f95Input = useTemplateRef<HTMLInputElement>("f95Input");
 const lcInput = useTemplateRef<HTMLInputElement>("lcInput");
 const blockFieldInput = (field: AddGameBlockField): HTMLInputElement | null => {
   if (field === "title") return titleInput.value;
-  if (field === "exe") return exeInput.value;
   if (field === "f95") return f95Input.value;
   if (field === "lc") return lcInput.value;
   return null;
@@ -886,7 +904,10 @@ const save = () => {
               :aria-invalid="!!fieldError('site')"
               :aria-describedby="fieldError('site') ? 'add-game-site-error' : undefined"
             />
-            <p v-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">{{ fieldError('site')?.message }}</p>
+            <div v-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">
+              <span>{{ fieldError('site')?.message }}</span>
+              <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">Open the game</button>
+            </div>
           </div>
 
           <div v-if="links.length">
@@ -960,7 +981,7 @@ const save = () => {
 
           <div>
             <label for="add-game-title" class="add-game-label settings-field-label">
-              Game title <span class="add-game-required" aria-hidden="true">Required</span>
+              Game title <span v-if="required.title" class="add-game-required" aria-hidden="true">Required</span>
             </label>
             <input
               id="add-game-title"
@@ -970,9 +991,42 @@ const save = () => {
               autocomplete="off"
               class="settings-input w-full"
               aria-required="true"
-              :aria-describedby="saveBlock?.field === 'title' ? 'add-game-save-reason' : undefined"
+              :aria-invalid="!!fieldError('title')"
+              :aria-describedby="[fieldError('title') ? 'add-game-title-error' : '', showTitleWarning ? 'add-game-title-warning' : '', saveBlock?.field === 'title' ? 'add-game-save-reason' : ''].filter(Boolean).join(' ') || undefined"
               @keydown.enter.prevent="attemptSave"
             />
+            <p v-if="fieldError('title')" id="add-game-title-error" class="add-game-error" role="alert">{{ fieldError('title')?.message }}</p>
+            <div
+              v-if="showTitleWarning"
+              id="add-game-title-warning"
+              class="add-game-title-warning"
+              role="status"
+              data-title-warning
+            >
+              <span>
+                {{
+                  titleMatches.length === 1
+                    ? `A game named “${titleMatches[0]?.title}” is already in your library. Continuing saves a separate entry.`
+                    : `${titleMatches.length} games named “${titleMatches[0]?.title}” are already in your library. Continuing saves a separate entry.`
+                }}
+              </span>
+              <div class="add-game-title-warning-actions">
+                <button
+                  type="button"
+                  class="ui-card-btn"
+                  @click="emit('open-game', titleMatches[0]?.id ?? 0)"
+                >
+                  Open existing
+                </button>
+                <button
+                  type="button"
+                  class="ui-card-btn"
+                  @click="acknowledgeTitleWarning"
+                >
+                  Continue
+                </button>
+              </div>
+            </div>
           </div>
 
           <div>
@@ -989,18 +1043,18 @@ const save = () => {
                 placeholder="/path/to/game.exe"
                 class="settings-input flex-1 font-mono"
                 :aria-required="required.exe ? 'true' : undefined"
-                :aria-invalid="!!exeError"
-                :aria-describedby="[exeError ? 'add-game-exe-error' : '', 'add-game-exe-hint', saveBlock?.field === 'exe' ? 'add-game-save-reason' : ''].filter(Boolean).join(' ')"
+                :aria-invalid="!!(exeError || fieldError('exe'))"
+                :aria-describedby="[exeError || fieldError('exe') ? 'add-game-exe-error' : '', 'add-game-exe-hint'].filter(Boolean).join(' ')"
                 @change="inspectExePath"
                 @keydown.enter.prevent="attemptSave"
               />
               <button type="button" @click="browseExe" class="ui-card-btn">Browse</button>
             </div>
             <PathStatus :path="exePath" kind="file" />
-            <p v-if="exeError" id="add-game-exe-error" class="add-game-error" role="alert">{{ exeError }}</p>
+            <p v-if="exeError || fieldError('exe')" id="add-game-exe-error" class="add-game-error" role="alert">{{ exeError || fieldError('exe')?.message }}</p>
             <p id="add-game-exe-hint" class="add-game-hint mt-2">
               The .exe or .sh file that launches the game.
-              <span v-if="canWishlist">Leave empty to keep it not installed.</span>
+              <span>Leave empty to keep it not installed.</span>
               <template v-if="detectedText">
                 Detected in the file:
                 <span style="color: var(--text-secondary)">{{ detectedText }}</span>
@@ -1015,12 +1069,16 @@ const save = () => {
               id="add-game-ownership"
               :value="ownership"
               class="settings-input w-full"
+              :aria-invalid="!!fieldError('ownership')"
+              :aria-describedby="[fieldError('ownership') ? 'add-game-ownership-error' : '', 'add-game-ownership-hint'].filter(Boolean).join(' ')"
               @change="onOwnershipChange"
             >
               <option v-for="option in ownershipOptions" :key="option.value" :value="option.value">
                 {{ option.label }}
               </option>
             </select>
+            <p v-if="fieldError('ownership')" id="add-game-ownership-error" class="add-game-error" role="alert">{{ fieldError('ownership')?.message }}</p>
+            <p id="add-game-ownership-hint" class="add-game-hint mt-2" data-ownership-summary>{{ ownershipSummary }}</p>
           </div>
         </section>
 
@@ -1428,6 +1486,37 @@ html.tv-mode .add-game-dialog {
   font-size: 0.75rem;
   line-height: 1.1rem;
   color: var(--warning-text, var(--text-secondary));
+}
+
+.add-game-title-warning {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+  margin-top: 0.5rem;
+  padding: 0.625rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--bg-raised);
+  font-size: 0.75rem;
+  line-height: 1.1rem;
+  color: var(--warning-text, var(--text-secondary));
+}
+
+.add-game-title-warning-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.add-game-title-warning .ui-card-btn {
+  min-height: 2.25rem;
+}
+@media (pointer: coarse) {
+  .add-game-title-warning .ui-card-btn {
+    min-height: 2.75rem;
+  }
 }
 
 .add-game-match-candidates {

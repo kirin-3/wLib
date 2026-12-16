@@ -2729,3 +2729,93 @@ def test_sync_ownership_round_trip_both_directions_with_existing_uids(
     assert a_after["Finished Legacy"]["exe_path"] == "/games/finished/game.exe"
     assert a_after["Unknown Sync"]["ownership"] == "unknown"
     assert a_after["Unknown Sync"]["exe_path"] == "/games/unknown-sync/game.exe"
+
+
+def test_sync_manual_details_round_trip_absent_keys_and_repeated_titles(
+    tmp_path, monkeypatch
+):
+    from core.library_backup import apply_library_backup, build_sync_backup
+
+    db_a = str(tmp_path / "manual_a.db")
+    db_b = str(tmp_path / "manual_b.db")
+
+    monkeypatch.setattr(database, "DB_PATH", db_a)
+    database.init_db()
+    first = database.add_game("Shared Name", "/games/a1/run.sh", ownership="owned")
+    second = database.add_game("Shared Name", "", ownership="wishlist")
+    assert first is not None and second is not None
+    database.update_game(
+        first,
+        {
+            "publisher": "Pub One",
+            "release_date": "2024-02-29",
+            "translation_status": "official",
+            "development_status": "completed",
+            "user_screenshots": ["https://cdn.example.com/a1.png"],
+            "progress": "First copy note",
+        },
+    )
+    database.update_game(
+        second,
+        {
+            "publisher": "Pub Two",
+            "release_date": "2026-01-15",
+            "translation_status": "untranslated",
+            "development_status": "ongoing",
+            "user_screenshots": ["https://cdn.example.com/a2.png"],
+            "progress": "Second copy note",
+        },
+    )
+    a_rows = {int(str(g["id"])): g for g in database.get_all_games()}
+    uid_first = str(a_rows[first]["sync_uid"])
+    uid_second = str(a_rows[second]["sync_uid"])
+
+    payload = build_sync_backup("2026-12-16T10:00:00Z", "device-a")
+    monkeypatch.setattr(database, "DB_PATH", db_b)
+    database.init_db()
+    pull1 = apply_library_backup(
+        payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    assert (pull1["created"], pull1["updated"], pull1["ambiguous"]) == (2, 0, 0)
+    b_by_uid = {str(g["sync_uid"]): g for g in database.get_all_games()}
+    assert b_by_uid[uid_first]["publisher"] == "Pub One"
+    assert b_by_uid[uid_first]["release_date"] == "2024-02-29"
+    assert b_by_uid[uid_first]["translation_status"] == "official"
+    assert b_by_uid[uid_first]["development_status"] == "completed"
+    assert b_by_uid[uid_first]["user_screenshots"] == ["https://cdn.example.com/a1.png"]
+    assert b_by_uid[uid_first]["exe_path"] == ""
+    assert b_by_uid[uid_second]["publisher"] == "Pub Two"
+    assert b_by_uid[uid_second]["progress"] == "Second copy note"
+
+    # Older client sync payload without the five new keys preserves Device B's manual details.
+    older_sync = {
+        **payload,
+        "games": [
+            {
+                **g,
+                "metadata": {
+                    k: v
+                    for k, v in g["metadata"].items()
+                    if k
+                    not in {
+                        "publisher",
+                        "release_date",
+                        "translation_status",
+                        "development_status",
+                        "user_screenshots",
+                    }
+                },
+            }
+            for g in payload["games"]
+        ],
+    }
+    pull2 = apply_library_backup(
+        older_sync, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    assert (pull2["created"], pull2["updated"], pull2["ambiguous"]) == (0, 2, 0)
+    b_after_old = {str(g["sync_uid"]): g for g in database.get_all_games()}
+    assert b_after_old[uid_first]["publisher"] == "Pub One"
+    assert b_after_old[uid_first]["user_screenshots"] == [
+        "https://cdn.example.com/a1.png"
+    ]
+    assert b_after_old[uid_second]["development_status"] == "ongoing"

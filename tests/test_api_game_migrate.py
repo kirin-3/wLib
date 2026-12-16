@@ -591,12 +591,18 @@ def test_snapshot_covers_all_reset_columns_and_token_undo_restores_exact_state(
         assert mid["f95_url"] == "https://f95zone.to/threads/1001/"
         assert mid["overview"] == ""
         assert mid["skipped_version"] == "Ep.3 v0.5"
+        # Undo restores source data only. Personal edits made since migration stay.
+        database.update_game(
+            gid, {"publisher": "New publisher", "development_status": "ongoing"}
+        )
 
         undone = api.undo_game_match(gid, None, token)
         assert undone["success"] is True
         after_snap = database.snapshot_thread_reset_state(gid)
         assert after_snap == before_snap
         restored = cast(dict[str, object], database.get_game(gid))
+        assert restored["publisher"] == "New publisher"
+        assert restored["development_status"] == "ongoing"
         assert restored["f95_url"] == "https://f95zone.to/threads/1005/"
         assert {
             (link["source"], link["id"]) for link in database.get_game_links(gid)

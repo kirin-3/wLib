@@ -42,6 +42,13 @@ from core import display_server, gamescope, lewdcorner
 from core.versions import normalize_version
 from core.series import normalize_series_name, normalize_series_order
 from core.launch_commands import normalize_command
+from core.manual_details import (
+    MANUAL_DETAIL_FIELDS as MANUAL_DETAIL_FIELDS,
+    ManualDetailError as ManualDetailError,
+    coerce_manual_field as coerce_manual_field,
+    decode_user_screenshots as decode_user_screenshots,
+    validate_manual_fields as validate_manual_fields,
+)
 from core.ownership import (
     CANONICAL_OWNERSHIP_VALUES as CANONICAL_OWNERSHIP_VALUES,
     OWNERSHIP_OWNED as OWNERSHIP_OWNED,
@@ -189,6 +196,7 @@ SYNC_GAME_COLUMNS = (
     "date_added",
     "collections",
     *THREAD_DETAIL_FIELDS,
+    *MANUAL_DETAIL_FIELDS,
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
@@ -1973,6 +1981,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Independent ownership classification: '' (legacy unset), 'owned',
         # 'wishlist', or 'unknown'. Exported and synced in user_state.
         ("ownership", "TEXT NOT NULL DEFAULT ''"),
+        # Portable user-authored game details (core/manual_details.py).
+        ("publisher", "TEXT NOT NULL DEFAULT ''"),
+        ("release_date", "TEXT NOT NULL DEFAULT ''"),
+        ("translation_status", "TEXT NOT NULL DEFAULT ''"),
+        ("development_status", "TEXT NOT NULL DEFAULT ''"),
+        ("user_screenshots", "TEXT NOT NULL DEFAULT '[]'"),
     ]
 
     for col_name, col_type in new_columns:
@@ -2858,6 +2872,16 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         game_dict["screenshots"] = _decode_game_screenshots(
             game_dict.get("screenshots")
         )
+        game_dict["user_screenshots"] = decode_user_screenshots(
+            game_dict.get("user_screenshots")
+        )
+        for text_field in (
+            "publisher",
+            "release_date",
+            "translation_status",
+            "development_status",
+        ):
+            game_dict[text_field] = str(game_dict.get(text_field) or "")
         for field in LIST_FIELDS:
             game_dict[field] = normalize_detail(field, game_dict.get(field))
         game_dict["primary_source"] = normalize_primary_source(
@@ -3889,6 +3913,7 @@ def update_game(
         *THREAD_STATE_COLUMNS,
         THREAD_STATES_AT_COLUMN,
         *THREAD_DETAIL_FIELDS,
+        *MANUAL_DETAIL_FIELDS,
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
@@ -3973,6 +3998,8 @@ def update_game(
     for field in THREAD_DETAIL_FIELDS:
         if field in safe_fields:
             safe_fields[field] = thread_detail_column_value(field, safe_fields[field])
+    if any(field in safe_fields for field in MANUAL_DETAIL_FIELDS):
+        safe_fields.update(validate_manual_fields(safe_fields))
     if BASELINE_COLUMN in safe_fields:
         safe_fields[BASELINE_COLUMN] = normalize_baseline(safe_fields[BASELINE_COLUMN])
     if "primary_source" in safe_fields:

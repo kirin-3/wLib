@@ -17,6 +17,7 @@ import {
 import CoverImage from "../CoverImage.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
+import { resolveDisplayedDevelopmentStatus } from "../../utils/manualDetails";
 import { gameCoverSrc } from "../../utils/gameCover";
 import {
   formatLastPlayed,
@@ -57,10 +58,14 @@ const emit = defineEmits<{
 }>();
 
 const installed = computed(() => isInstalled(props.game));
+const manualStatus = computed(() =>
+  props.game.development_status ? resolveDisplayedDevelopmentStatus({ development_status: props.game.development_status }) : null,
+);
 const wishlisted = computed(() => isWishlisted(props.game));
 const hasStatePills = computed(
   () =>
     wishlisted.value ||
+    !!manualStatus.value ||
     !!props.game.thread_completed ||
     props.game.thread_onhold === 1 ||
     props.game.thread_abandoned === 1,
@@ -198,9 +203,17 @@ const onUpdateClick = (event: MouseEvent) => {
       <td class="col-state">
         <div v-if="hasStatePills" class="flex items-center gap-1">
           <span v-if="wishlisted" class="wishlist-pill shrink-0">Wishlist</span>
-          <span v-if="game.thread_completed" class="finished-pill shrink-0">Finished</span>
-          <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0">On hold</span>
-          <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0">Abandoned</span>
+          <span
+            v-if="manualStatus"
+            class="shrink-0"
+            :class="`${manualStatus.tone}-pill`"
+            :title="manualStatus.attribution"
+          >{{ manualStatus.label }}</span>
+          <template v-else>
+            <span v-if="game.thread_completed" class="finished-pill shrink-0" title="Observed from source">Finished</span>
+            <span v-if="game.thread_onhold === 1" class="onhold-pill shrink-0" title="Observed from source">On hold</span>
+            <span v-if="game.thread_abandoned === 1" class="abandoned-pill shrink-0" title="Observed from source">Abandoned</span>
+          </template>
         </div>
         <span v-else class="row-empty"><span aria-hidden="true">—</span><span class="sr-only">None</span></span>
       </td>
@@ -300,6 +313,7 @@ const onUpdateClick = (event: MouseEvent) => {
   color: var(--text-muted);
 }
 .wishlist-pill,
+.ongoing-pill,
 .finished-pill,
 .onhold-pill,
 .abandoned-pill {

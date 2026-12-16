@@ -91,9 +91,25 @@ import { gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
 const updateDownloads = useUpdateDownloads();
 import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
-import { displayScreenshots, screenshotUrls, type ScreenshotUrls } from "../../utils/screenshots";
+import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import { defaultTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, weightedRating, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
+import {
+  DEVELOPMENT_STATUS_LABELS,
+  DEVELOPMENT_STATUS_VALUES,
+  TRANSLATION_STATUS_LABELS,
+  TRANSLATION_STATUS_VALUES,
+  parseDevelopmentStatus,
+  parseTranslationStatus,
+  parseUserScreenshotLines,
+  publisherError,
+  releaseDateError,
+  resolveDisplayedDevelopmentStatus,
+  summarizePersonalRating,
+  userScreenshotLinesError,
+  type DevelopmentStatus,
+  type TranslationStatus,
+} from "../../utils/manualDetails";
 import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
 import type {
   AutoLaunchRuntime,
@@ -276,6 +292,19 @@ const otherThreadPages = computed(() => {
 });
 const version = ref("");
 const developer = ref("");
+const publisher = ref("");
+const releaseDate = ref("");
+const translationStatus = ref<TranslationStatus | "">("");
+const developmentStatus = ref<DevelopmentStatus | "">("");
+const userScreenshotsText = ref("");
+const translationStatusOptions = TRANSLATION_STATUS_VALUES.map((value) => ({
+  value,
+  label: TRANSLATION_STATUS_LABELS[value],
+}));
+const developmentStatusOptions = DEVELOPMENT_STATUS_VALUES.map((value) => ({
+  value,
+  label: DEVELOPMENT_STATUS_LABELS[value],
+}));
 // F95 first-post details; aliases and links edit one per line (titles can hold commas).
 const overview = ref("");
 const originalTitle = ref("");
@@ -376,7 +405,9 @@ const loadedScreenshots = ref<ScreenshotUrls[] | null>(null);
 const inCatalog = ref(false);
 const fullFallbacks = ref<Set<string>>(new Set());
 let screenshotsRequest = 0;
-const gameScreenshots = computed(() => displayScreenshots(loadedScreenshots.value ?? (props.game?.screenshots ?? []).map(screenshotUrls)));
+// Only the bridge response has applied provider preferences and resolved
+// authenticated media. Never bind raw record URLs while waiting or on error.
+const gameScreenshots = computed(() => displayScreenshots(loadedScreenshots.value ?? []));
 const loadScreenshots = async () => {
   const id = props.game?.id;
   const request = ++screenshotsRequest;
@@ -392,7 +423,7 @@ const loadScreenshots = async () => {
       loadedScreenshots.value = result.screenshots;
       inCatalog.value = result.in_catalog;
     }
-  } catch { /* Stored screenshots remain available. */ }
+  } catch { /* Leave the gallery empty when eligibility is unknown. */ }
 };
 watch(() => [isOpen.value, props.game?.id] as const, () => { void loadScreenshots(); }, { immediate: true });
 const webPlayerExportCount = ref(0);
@@ -1218,6 +1249,41 @@ const ratingCategories = [
   { label: "Gameplay", field: "rating_gameplay", rating: ratingGameplay, icon: IconDeviceGamepad2Filled },
 ] as const;
 
+const personalRatingSummary = computed(() =>
+  summarizePersonalRating({
+    rating_graphics: ratingGraphics.value,
+    rating_story: ratingStory.value,
+    rating_fappability: ratingFappability.value,
+    rating_gameplay: ratingGameplay.value,
+  }),
+);
+
+const displayedDevStatus = computed(() =>
+  resolveDisplayedDevelopmentStatus({
+    development_status: developmentStatus.value,
+    thread_completed: props.game?.thread_completed,
+    thread_onhold: props.game?.thread_onhold,
+    thread_abandoned: props.game?.thread_abandoned,
+  }),
+);
+
+const manualFactItems = computed(() => {
+  const items: { label: string; value: string; note?: string }[] = [];
+  if (publisher.value.trim()) items.push({ label: "Publisher", value: publisher.value.trim() });
+  if (releaseDate.value.trim()) items.push({ label: "Release date", value: releaseDate.value.trim() });
+  if (language.value.trim()) items.push({ label: "Languages", value: language.value.trim() });
+  const tr = parseTranslationStatus(translationStatus.value);
+  if (tr) items.push({ label: "Translation", value: TRANSLATION_STATUS_LABELS[tr] });
+  if (displayedDevStatus.value) {
+    items.push({
+      label: "Development",
+      value: displayedDevStatus.value.label,
+      note: displayedDevStatus.value.attribution,
+    });
+  }
+  return items;
+});
+
 // Every field saves on its own: text fields on blur or Enter, switches,
 // selects and lists as soon as they change (utils/gameDetailPending.ts). The
 // keys match gameFormValues(), so a change from outside (an update install,
@@ -1245,6 +1311,11 @@ const formFields = (): Record<PendingField, unknown> => ({
     links: siteLinks.value,
     version: version.value,
     developer: developer.value,
+    publisher: publisher.value,
+    release_date: releaseDate.value,
+    translation_status: translationStatus.value,
+    development_status: developmentStatus.value,
+    user_screenshots: userScreenshotsText.value,
     overview: overview.value,
     original_title: originalTitle.value,
     aliases: aliasesText.value,
@@ -1355,6 +1426,11 @@ const gameFormValues = (g: GameRecord): Record<PendingField, unknown> => ({
   links: [...(g.links || [])],
   version: g.version || "",
   developer: g.developer || "",
+  publisher: g.publisher || "",
+  release_date: g.release_date || "",
+  translation_status: parseTranslationStatus(g.translation_status),
+  development_status: parseDevelopmentStatus(g.development_status),
+  user_screenshots: (g.user_screenshots || []).join("\n"),
   overview: g.overview || "",
   original_title: g.original_title || "",
   aliases: (g.aliases || []).join("\n"),
@@ -1395,6 +1471,11 @@ const formSetters: Record<PendingField, (value: unknown) => void> = {
   links: (v) => { siteLinks.value = v as (StoreLink | string)[]; newSitePage.value = ""; },
   version: (v) => { version.value = String(v); },
   developer: (v) => { developer.value = String(v); },
+  publisher: (v) => { publisher.value = String(v); },
+  release_date: (v) => { releaseDate.value = String(v); },
+  translation_status: (v) => { translationStatus.value = parseTranslationStatus(v); },
+  development_status: (v) => { developmentStatus.value = parseDevelopmentStatus(v); },
+  user_screenshots: (v) => { userScreenshotsText.value = String(v); },
   overview: (v) => { overview.value = String(v); },
   original_title: (v) => { originalTitle.value = String(v); },
   aliases: (v) => { aliasesText.value = String(v); },
@@ -1451,6 +1532,7 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
     key === "cover_image" ? { cover_image_path: value }
     : key === "aliases" ? { aliases: parseAliasLines(String(value), props.game?.aliases) }
     : key === "external_links" ? { external_links: parseLinkLines(String(value)) }
+    : key === "user_screenshots" ? { user_screenshots: parseUserScreenshotLines(String(value)) }
     : { [key]: value };
   const autoOwnFromWish =
     key === "exe_path" &&
@@ -1465,6 +1547,9 @@ const persistField = async (gameId: number, key: PendingField, value: unknown): 
   if (autoOwnFromWish && isCurrentGame(gameId)) {
     ownership.value = "owned";
     savedQuickFields.value.ownership = "owned";
+  }
+  if (key === "user_screenshots" && isCurrentGame(gameId)) {
+    void loadScreenshots();
   }
   return result;
 };
@@ -1492,6 +1577,13 @@ const TEXT_RULES: Record<TextField, TextRule> = {
   version: { value: version },
   finished_version: { value: finishedVersion },
   developer: { value: developer, normalize: trimmed },
+  publisher: { value: publisher, normalize: trimmed, validate: publisherError },
+  release_date: { value: releaseDate, normalize: trimmed, validate: releaseDateError },
+  user_screenshots: {
+    value: userScreenshotsText,
+    normalize: (v) => parseUserScreenshotLines(v).join("\n"),
+    validate: userScreenshotLinesError,
+  },
   overview: { value: overview, normalize: trimmed },
   original_title: { value: originalTitle, normalize: trimmed },
   aliases: { value: aliasesText, normalize: (v) => parseAliasLines(v, props.game?.aliases).join("\n") },
@@ -1623,6 +1715,11 @@ watch(
         newSitePage.value = "";
         version.value = g.version || "";
         developer.value = g.developer || "";
+        publisher.value = g.publisher || "";
+        releaseDate.value = g.release_date || "";
+        translationStatus.value = parseTranslationStatus(g.translation_status);
+        developmentStatus.value = parseDevelopmentStatus(g.development_status);
+        userScreenshotsText.value = (g.user_screenshots || []).join("\n");
         overview.value = g.overview || "";
         originalTitle.value = g.original_title || "";
         aliasesText.value = (g.aliases || []).join("\n");
@@ -3260,10 +3357,25 @@ const removeAttachment = async (name: string) => {
             <div class="game-title-row">
               <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
             </div>
-            <p v-if="game.developer" class="game-developer">by {{ game.developer }}</p>
+            <p v-if="developer || publisher" class="game-developer">
+              <template v-if="developer">by {{ developer }}</template>
+              <template v-if="developer && publisher"> · </template>
+              <template v-if="publisher">Published by {{ publisher }}</template>
+            </p>
             <div class="game-badges">
               <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
               <span v-if="version" class="identity-badge version-badge">{{ version }}</span>
+              <span
+                v-if="displayedDevStatus"
+                class="identity-badge dev-status-badge"
+                :class="`dev-status-badge--${displayedDevStatus.tone}`"
+                data-testid="detail-dev-status"
+                :data-origin="displayedDevStatus.origin"
+                :title="displayedDevStatus.attribution"
+              >
+                {{ displayedDevStatus.label }}
+                <span class="dev-status-attribution">{{ displayedDevStatus.origin === "manual" ? "Personal" : "Source" }}</span>
+              </span>
               <span v-if="game.series" class="identity-badge version-badge series-badge" data-testid="game-series-chip" :title="`Series: ${game.series}`">
                 <span class="truncate">{{ game.series }}</span>
                 <span v-if="game.series_order" style="color: var(--text-muted)">#{{ game.series_order }}</span>
@@ -3439,6 +3551,16 @@ const removeAttachment = async (name: string) => {
               @click="synopsisExpanded = !synopsisExpanded"
             >{{ synopsisExpanded ? "Show less" : "Show more" }}</button>
           </section>
+
+          <dl v-if="manualFactItems.length" class="detail-manual-facts" data-testid="detail-manual-facts">
+            <div v-for="fact in manualFactItems" :key="fact.label" class="detail-manual-fact">
+              <dt class="detail-manual-fact-label">{{ fact.label }}</dt>
+              <dd class="detail-manual-fact-value">
+                <span>{{ fact.value }}</span>
+                <span v-if="fact.note" class="detail-manual-fact-note">({{ fact.note }})</span>
+              </dd>
+            </div>
+          </dl>
 
           <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
@@ -3623,7 +3745,12 @@ const removeAttachment = async (name: string) => {
 
           <div>
             <div class="instant-save-heading mb-3">
-              <h3 class="detail-group-heading">Your ratings</h3>
+              <h3 class="detail-group-heading">
+                Your ratings
+                <span v-if="personalRatingSummary" class="ml-2 text-xs font-mono font-normal" style="color: var(--text-muted)" data-testid="personal-rating-average">
+                  {{ personalRatingSummary.average }}
+                </span>
+              </h3>
               <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" data-testid="ratings-save-status" />
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -4498,6 +4625,48 @@ const removeAttachment = async (name: string) => {
               <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
             </div>
 
+            <div class="col-span-2 sm:col-span-1">
+              <div class="field-label-row">
+                <label for="detail-publisher" class="modal-label !mb-0">Publisher</label>
+                <FieldSaveFeedback v-bind="statusOf('publisher')" class="ml-auto" />
+              </div>
+              <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="modal-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
+              <FieldSaveFeedback v-if="hasError('publisher')" v-bind="feedbackOf('publisher')" class="mt-1" />
+            </div>
+
+            <div class="col-span-2 sm:col-span-1">
+              <div class="field-label-row">
+                <label for="detail-release-date" class="modal-label !mb-0">Release date</label>
+                <FieldSaveFeedback v-bind="statusOf('release_date')" class="ml-auto" />
+              </div>
+              <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
+              <FieldSaveFeedback v-if="hasError('release_date')" v-bind="feedbackOf('release_date')" class="mt-1" />
+            </div>
+
+            <div class="col-span-2 sm:col-span-1">
+              <div class="field-label-row">
+                <label for="detail-translation-status" class="modal-label !mb-0">Translation status</label>
+                <FieldSaveFeedback v-bind="statusOf('translation_status')" class="ml-auto" />
+              </div>
+              <select v-model="translationStatus" id="detail-translation-status" class="modal-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
+                <option value="">Not set</option>
+                <option v-for="option in translationStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <FieldSaveFeedback v-if="hasError('translation_status')" v-bind="feedbackOf('translation_status')" class="mt-1" />
+            </div>
+
+            <div class="col-span-2 sm:col-span-1">
+              <div class="field-label-row">
+                <label for="detail-development-status" class="modal-label !mb-0">Development status</label>
+                <FieldSaveFeedback v-bind="statusOf('development_status')" class="ml-auto" />
+              </div>
+              <select v-model="developmentStatus" id="detail-development-status" class="modal-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
+                <option value="">Not set (use source status)</option>
+                <option v-for="option in developmentStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+              </select>
+              <FieldSaveFeedback v-if="hasError('development_status')" v-bind="feedbackOf('development_status')" class="mt-1" />
+            </div>
+
             <div class="col-span-2">
               <GameSeriesFields class="detail-fields" :game="game" :suggestions="seriesSuggestions" />
             </div>
@@ -4703,6 +4872,16 @@ const removeAttachment = async (name: string) => {
                 <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
               </div>
               <p v-if="coverError" role="alert" class="text-sm mt-2" style="color: var(--danger-text)">{{ coverError }}</p>
+            </div>
+
+            <div class="col-span-2">
+              <div class="field-label-row">
+                <label for="detail-user-screenshots" class="modal-label !mb-0">Screenshot URLs</label>
+                <FieldSaveFeedback v-bind="statusOf('user_screenshots')" class="ml-auto" />
+              </div>
+              <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
+              <p class="text-xs mt-1" style="color: var(--text-muted)">Your screenshot links stay separate from source screenshots and respect site settings.</p>
+              <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
             </div>
           </div>
 
@@ -6320,6 +6499,52 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .detail-synopsis-toggle:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+
+.dev-status-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border: 1px solid var(--border);
+  background: var(--bg-raised);
+  color: var(--text-primary);
+}
+.dev-status-badge--finished { color: var(--success-text); }
+.dev-status-badge--onhold { color: var(--warning-text); }
+.dev-status-badge--abandoned { color: var(--danger-text); }
+.dev-status-attribution {
+  font-size: 0.6875rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+
+.detail-manual-facts {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem 1.25rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--bg-raised);
+}
+.detail-manual-fact {
+  min-width: 0;
+}
+.detail-manual-fact-label {
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-muted);
+}
+.detail-manual-fact-value {
+  margin-top: 0.125rem;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.detail-manual-fact-note {
+  margin-left: 0.25rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 
 .rating-label {

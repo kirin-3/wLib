@@ -15,6 +15,8 @@ import { hasAvailableUpdate } from "../utils/libraryGames";
 import type { MockBackend } from "./mock/backend";
 import type { GameOwnership } from "../utils/ownership";
 export type { GameOwnership } from "../utils/ownership";
+import type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
+export type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
 export type { LaunchMode } from "../utils/launchMode";
 export { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../utils/platformPolicy";
 
@@ -195,6 +197,9 @@ export interface AddGameResponse extends ApiBasicResponse {
   metadata_pending?: boolean;
   /** The add joined a game already in the library (for example a wishlisted store match). */
   attached?: boolean;
+  /** The existing game when `error_code` is `duplicate_url`. */
+  existing_game_id?: number | undefined;
+  existing_title?: string | undefined;
 }
 
 // finished_version is present only when the backend auto-filled it by
@@ -1700,6 +1705,12 @@ export interface GameRecord {
   // When the F95 rating was read (UTC ISO); "" when unknown.
   rating_updated_at?: string;
   developer?: string;
+  // Portable user-authored game details (core/manual_details.py).
+  publisher?: string;
+  release_date?: string;
+  translation_status?: TranslationStatus | "";
+  development_status?: DevelopmentStatus | "";
+  user_screenshots?: string[];
   // F95 first-post details, filled from the catalog and editable in the Info tab.
   overview?: string;
   original_title?: string;

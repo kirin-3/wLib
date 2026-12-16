@@ -67,7 +67,17 @@ export const readMockGames = (): GameRecord[] => {
     return Array.isArray(games)
       ? games
           .filter((game): game is GameRecord => isRecord(game) && typeof game.id === "number" && typeof game.title === "string" && typeof game.exe_path === "string")
-          .map((game) => ({ ...game, ownership: resolveOwnership(game.ownership, game.exe_path) }))
+          .map((game) => ({
+            ...game,
+            ownership: resolveOwnership(game.ownership, game.exe_path),
+            publisher: typeof game.publisher === "string" ? game.publisher : "",
+            release_date: typeof game.release_date === "string" ? game.release_date : "",
+            translation_status: typeof game.translation_status === "string" ? game.translation_status : "",
+            development_status: typeof game.development_status === "string" ? game.development_status : "",
+            user_screenshots: Array.isArray(game.user_screenshots)
+              ? game.user_screenshots.filter((item): item is string => typeof item === "string")
+              : [],
+          }))
       : [];
   } catch {
     return [];

@@ -1033,7 +1033,9 @@ Winecfg and Winetricks use the same prefix and runner resolution as the runtime 
 
 `answer_browser_download(job_id, choice)` accepts or rejects the proposed file. `choose_browser_download_file(job_id)` opens the native archive picker. `reopen_browser_download(job_id)` rereads the thread for the same mirror and restarts the seven-day wait after the browser opens.
 
-`get_game_screenshots(game_id)` returns `success`, `screenshots` as `{thumb, full}` URL pairs, `source` (`catalog` or `library`), and `in_catalog`. An unknown game returns `success: false` and `error`. The catalog is read without requesting the thread or changing the library.
+The bridge validates personal details with `core/manual_details.py` before updating the game. A publisher can contain up to 200 characters. Release dates must be real calendar dates in `YYYY-MM-DD` format. The editor accepts up to 50 distinct HTTP or HTTPS screenshot links of at most 2,048 characters each. Invalid values return a field error and leave the saved record intact.
+
+`get_game_screenshots(game_id)` returns `success`, `screenshots` as `{thumb, full}` URL pairs, `source` (`catalog` or `library`), and `in_catalog`. An unknown game returns `success: false` and `error`. The catalog is read without requesting the thread or changing the library. User links precede the catalog or stored screenshots regardless of `source`. The bridge removes duplicates and skips known image hosts of disabled providers before preparing thumbnails or routing LC images through the extension.
 
 ### Steam shortcuts and headless launches
 

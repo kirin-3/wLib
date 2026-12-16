@@ -34,6 +34,11 @@ from core.sources.identity import (
 )
 
 from core.launch_commands import LaunchCommandError
+from core.manual_details import (
+    ManualDetailError,
+    decode_user_screenshots,
+    screenshot_provider_for_url,
+)
 from core.series import SeriesError
 from core.store_links import StoreLink, coerce_store_links, parse_store_link
 
@@ -253,10 +258,12 @@ class LibraryMixin(ApiBase):
             lc_thread_screenshots,
             screenshot_urls,
         )
+        from core.source_choices import sites_off
 
         game = get_game(game_id)
         if game is None:
             return {"success": False, "error": "Game was not found"}
+        off = sites_off()
         source_ids = {ref.site: ref.external_id for ref in sources_in_use(game)}
         f95_id = source_ids.get("f95")
         catalog = f95_thread_screenshots(f95_id) if f95_id else None
@@ -273,8 +280,19 @@ class LibraryMixin(ApiBase):
             if isinstance(stored, list)
             else []
         )
+        user_urls = decode_user_screenshots(game.get("user_screenshots"))
+        combined_urls: list[str] = []
+        seen_urls: set[str] = set()
+        for url in [*user_urls, *(catalog or library)]:
+            if url in seen_urls:
+                continue
+            provider = screenshot_provider_for_url(url)
+            if provider and provider in off:
+                continue
+            seen_urls.add(url)
+            combined_urls.append(url)
         screenshots: list[dict[str, str]] = []
-        for url in catalog or library:
+        for url in combined_urls:
             if lewdcorner.hosts_url(url):
                 if not lewdcorner.fetchable_image_url(url):
                     continue  # The extension fetches only full LC attachments.
@@ -742,7 +760,21 @@ class LibraryMixin(ApiBase):
 
         try:
             normalized_lc = lewdcorner.validated_thread_url(lc_url)
+        except ValueError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": "invalid_lc_url",
+            }
+        try:
             lc_mode = lewdcorner.normalize_mode(lc_mode)
+        except ValueError as exc:
+            return {
+                "success": False,
+                "error": str(exc),
+                "error_code": "invalid_lc_mode",
+            }
+        try:
             entered_threads, manual_links = _manual_site_links(
                 links, f95_url, normalized_lc
             )
@@ -760,12 +792,15 @@ class LibraryMixin(ApiBase):
                 "error_code": "invalid_f95_url",
             }
         lc_id = lewdcorner.extract_thread_id(normalized_lc)
-        if normalized_lc and find_game_by_lc_url(normalized_lc):
-            return self._integrity_error_response(
+        if normalized_lc and (existing_lc := find_game_by_lc_url(normalized_lc)):
+            resp = self._integrity_error_response(
                 sqlite3.IntegrityError(
                     f"LewdCorner thread already in the library: {normalized_lc}"
                 )
             )
+            resp["existing_game_id"] = existing_lc["id"]
+            resp["existing_title"] = str(existing_lc.get("title") or "")
+            return resp
         partner_id = f95_for_lc(lc_id) if lc_id else None
         partner_url = f"https://f95zone.to/threads/{partner_id}/" if partner_id else ""
         partner_game = find_game_by_f95_url(partner_url) if partner_url else None
@@ -779,11 +814,14 @@ class LibraryMixin(ApiBase):
             if candidate and not has_identity(candidate, "lc"):
                 attach_lc_id = candidate_id
             elif candidate:
-                return self._integrity_error_response(
+                resp = self._integrity_error_response(
                     sqlite3.IntegrityError(
                         f"LewdCorner partner is already in the library: {normalized_lc}"
                     )
                 )
+                resp["existing_game_id"] = candidate["id"]
+                resp["existing_title"] = str(candidate.get("title") or "")
+                return resp
 
         lc_entry = (
             lc_thread_entries([lc_id]).get(lc_id, {}) if attach_lc_id is None else {}
@@ -894,11 +932,18 @@ class LibraryMixin(ApiBase):
                         elif database.is_game_wishlisted(linked_game):
                             attach_fields["ownership"] = database.OWNERSHIP_OWNED
             if attach_id is None:
-                return {
+                dup_game = existing_thread or (
+                    get_game(linked_ids[0]) if linked_ids else None
+                )
+                dup_resp: dict[str, object] = {
                     "success": False,
                     "error": "A game with this URL is already in your library",
                     "error_code": "duplicate_url",
                 }
+                if dup_game is not None:
+                    dup_resp["existing_game_id"] = dup_game["id"]
+                    dup_resp["existing_title"] = str(dup_game.get("title") or "")
+                return dup_resp
 
         try:
             if attach_lc_id is not None:
@@ -1575,6 +1620,8 @@ class LibraryMixin(ApiBase):
                     update_game_fn(coerced_id, updated_fields) if updated_fields else {}
                 )
         except _SiteLinkError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
+        except ManualDetailError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except SeriesError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_series"}

@@ -6,9 +6,11 @@ import {
   ADD_GAME_FAILED,
   DUPLICATE_GAME,
   F95_URL_ERROR,
+  LC_URL_ERROR,
   addGameDraftKey,
   addGameErrorFromResult,
   addGameLookupText,
+  addGameOwnershipSummary,
   addGameRequired,
   addGameSaveBlock,
   addGameVersionHint,
@@ -18,11 +20,12 @@ import {
   joinNames,
   launchOptionsChanged,
   launchOptionsSummary,
+  normalizeTitleKey,
   threadStateFacts,
-  canAddToWishlist,
   f95ThreadId,
   f95UrlError,
   findExistingGame,
+  findMatchingTitles,
 } from "./addGameForm.ts";
 
 test("f95ThreadId reads F95Zone thread URLs only", () => {
@@ -46,16 +49,6 @@ test("f95UrlError accepts empty and thread URLs and waits for an LC move", () =>
   // An LC thread in the F95 field moves to the empty LC field on change.
   assert.equal(f95UrlError("https://lewdcorner.com/threads/5/", ""), "");
   assert.equal(f95UrlError("https://lewdcorner.com/threads/5/", "https://lewdcorner.com/threads/6/"), F95_URL_ERROR);
-});
-
-test("canAddToWishlist counts an F95 thread", () => {
-  const none = { links: [], sitePages: [], f95Url: "", lcUrl: "" };
-  assert.equal(canAddToWishlist(none), false);
-  assert.equal(canAddToWishlist({ ...none, f95Url: "https://f95zone.to/threads/x.1/" }), true);
-  assert.equal(canAddToWishlist({ ...none, f95Url: "not a url" }), false);
-  assert.equal(canAddToWishlist({ ...none, lcUrl: "https://lewdcorner.com/threads/2/" }), true);
-  assert.equal(canAddToWishlist({ ...none, sitePages: ["https://vndb.org/v1"] }), true);
-  assert.equal(canAddToWishlist({ ...none, links: [{ source: "dlsite", id: "RJ1", url: "" }] }), true);
 });
 
 test("addGameDraftKey ignores key order and surrounding spaces", () => {
@@ -95,32 +88,77 @@ test("addGameErrorFromResult routes each failure to its field", () => {
     { field: "form", message: DUPLICATE_GAME, gameId: undefined, value: undefined },
   );
   assert.deepEqual(
+    addGameErrorFromResult({ error_code: "invalid_title", error: "Game title is required" }, { title: "   " }, games),
+    { field: "title", message: "Game title is required", value: "" },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult({ error_code: "invalid_exe_path", error: "Game executable path must be a string" }, { exe_path: "" }, games),
+    { field: "exe", message: "Game executable path must be a string", value: "" },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult({ error_code: "invalid_ownership", error: "Ownership must be owned, wishlist, or unknown" }, { ownership: "bad" }, games),
+    { field: "ownership", message: "Ownership must be owned, wishlist, or unknown", value: "bad" },
+  );
+  assert.deepEqual(
     addGameErrorFromResult({ error_code: "invalid_f95_url" }, { f95_url: "junk " }, games),
     { field: "f95", message: F95_URL_ERROR, value: "junk" },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult({ error_code: "invalid_lc_url" }, { lc_url: "junk " }, games),
+    { field: "lc", message: LC_URL_ERROR, value: "junk" },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult({ error_code: "unknown_site", error: "wLib does not know this site or page." }, {}, games),
+    { field: "site", message: "wLib does not know this site or page." },
   );
   assert.deepEqual(
     addGameErrorFromResult({ error_code: "thread_conflict", error: "This game already has a different F95Zone thread." }, {}, games),
     { field: "site", message: "This game already has a different F95Zone thread." },
   );
+  assert.deepEqual(
+    addGameErrorFromResult(
+      { error_code: "duplicate_url", existing_game_id: 3, existing_title: "Original Work" },
+      { links: ["https://www.dlsite.com/maniax/work/=/product_id/RJ3.html"] },
+      games,
+    ),
+    { field: "site", message: "Already in your library as “Original Work”.", gameId: 3, value: undefined },
+  );
   assert.deepEqual(addGameErrorFromResult({}, {}, games), { field: "form", message: ADD_GAME_FAILED });
   assert.deepEqual(addGameErrorFromResult({ error: "disk full" }, {}, games), { field: "form", message: "Could not add the game: disk full" });
 });
 
-test("addGameSaveBlock names the first thing to fix, in form order", () => {
+test("findMatchingTitles compares normalized titles in the loaded library", () => {
+  assert.equal(normalizeTitleKey("  Shadow   Quest  "), "shadow quest");
+  const library = [
+    { id: 1, title: "Shadow Quest" },
+    { id: 2, title: "Other Game" },
+    { id: 3, title: "  SHADOW   quest " },
+  ];
+  assert.deepEqual(findMatchingTitles(library, "shadow quest").map((g) => g.id), [1, 3]);
+  assert.deepEqual(findMatchingTitles(library, "   "), []);
+  assert.deepEqual(findMatchingTitles(library, "Shadow Quest 2"), []);
+});
+
+test("addGameOwnershipSummary describes resulting ownership and install state", () => {
+  assert.equal(addGameOwnershipSummary("wishlist", ""), "Saves as Wishlist and not installed (offers Set up).");
+  assert.equal(addGameOwnershipSummary("owned", ""), "Saves as Owned and not installed (offers Set up).");
+  assert.equal(addGameOwnershipSummary("unknown", ""), "Saves as Unknown ownership and not installed (offers Set up).");
+  assert.equal(addGameOwnershipSummary("owned", "/g/game.exe"), "Saves as Owned and installed (offers Play).");
+  assert.equal(addGameOwnershipSummary("wishlist", "/g/game.exe"), "Saves as Wishlist and installed (offers Play).");
+});
+
+test("addGameSaveBlock allows title-only saves and names optional input errors", () => {
   const ready = {
-    title: "Game", exePath: "/g/game.exe", canWishlist: false,
+    title: "Game",
     f95Error: "", lcError: "", lookingUp: false, saving: false,
   };
   assert.equal(addGameSaveBlock(ready), null);
   assert.deepEqual(addGameSaveBlock({ ...ready, saving: true, title: "" }), { reason: "", field: "" });
   assert.deepEqual(addGameSaveBlock({ ...ready, lookingUp: true, title: "" }), { reason: "Waiting for the thread lookup…", field: "" });
-  assert.deepEqual(addGameSaveBlock({ ...ready, title: "  ", f95Error: "x" }), { reason: "Add a title.", field: "title" });
-  assert.equal(addGameSaveBlock({ ...ready, f95Error: "x", exePath: "" })?.field, "f95");
-  assert.equal(addGameSaveBlock({ ...ready, lcError: "x" })?.field, "lc");
-  assert.deepEqual(addGameSaveBlock({ ...ready, exePath: " " }), {
-    reason: "Choose the executable or add a thread link.", field: "exe",
-  });
-  assert.equal(addGameSaveBlock({ ...ready, exePath: "", canWishlist: true }), null);
+  assert.deepEqual(addGameSaveBlock({ ...ready, title: "", f95Error: "x" }), { reason: "Add a title.", field: "title" });
+  assert.deepEqual(addGameSaveBlock({ ...ready, title: "  \t\n ", f95Error: "x" }), { reason: "Add a title.", field: "title" });
+  assert.deepEqual(addGameSaveBlock({ ...ready, f95Error: "x" }), { reason: "Fix the F95Zone thread link.", field: "f95" });
+  assert.deepEqual(addGameSaveBlock({ ...ready, lcError: "x" }), { reason: "Fix the LewdCorner thread link.", field: "lc" });
 });
 
 test("joinNames and displayVersion read as plain text", () => {
@@ -212,16 +250,12 @@ test("launchOptionsSummary names the mode and the arguments", () => {
   assert.equal(launchOptionsSummary("custom", "Custom command", "run.sh"), "Custom command, command set");
 });
 
-test("addGameRequired marks the fields that addGameSaveBlock asks for", () => {
-  for (const canWishlist of [true, false]) {
-    const required = addGameRequired(canWishlist);
-    const base = { title: "Game", exePath: "", canWishlist, f95Error: "", lcError: "", lookingUp: false, saving: false };
-    assert.equal(required.title, true);
-    assert.equal(addGameSaveBlock({ ...base, title: "" })?.field, "title");
-    assert.equal(required.exe, addGameSaveBlock(base)?.field === "exe");
-  }
-  assert.deepEqual(addGameRequired(false), { title: true, exe: true });
-  assert.deepEqual(addGameRequired(true), { title: true, exe: false });
+test("addGameRequired marks only the title as required", () => {
+  const required = addGameRequired();
+  const base = { title: "Game", f95Error: "", lcError: "", lookingUp: false, saving: false };
+  assert.deepEqual(required, { title: true, exe: false });
+  assert.equal(addGameSaveBlock({ ...base, title: "" })?.field, "title");
+  assert.equal(addGameSaveBlock(base), null);
 });
 
 test("the Add game controller hints name Menu as Save", () => {

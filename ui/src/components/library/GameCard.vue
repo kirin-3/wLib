@@ -23,6 +23,7 @@ import CoverPlaceholder from "../CoverPlaceholder.vue";
 import type { GameRecord } from "../../services/api";
 import type { LayoutMode } from "../../utils/libraryViewState";
 import { gameCoverSrc } from "../../utils/gameCover";
+import { resolveDisplayedDevelopmentStatus } from "../../utils/manualDetails";
 import {
   formatCardRating,
   formatPlaytime,
@@ -74,6 +75,9 @@ const emit = defineEmits<{
 // Compact and banner both draw image-only tiles (cover, overlay, bottom row).
 const isImageTileLayout = computed(() => props.layoutMode === "compact" || props.layoutMode === "banner");
 const installed = computed(() => isInstalled(props.game));
+const manualStatus = computed(() =>
+  props.game.development_status ? resolveDisplayedDevelopmentStatus({ development_status: props.game.development_status }) : null,
+);
 const wishlisted = computed(() => isWishlisted(props.game));
 const updateAvailable = computed(() => hasAvailableUpdate(props.game));
 const unplayed = computed(() => hasUnplayedUpdate(props.game));
@@ -355,9 +359,17 @@ const onUpdateClick = (event: MouseEvent) => {
       <div class="card-meta mb-3">
         <span class="card-version font-mono" dir="rtl" :title="game.version || undefined"><bdi dir="ltr">{{ game.version || "Unknown" }}</bdi></span>
         <span v-if="wishlisted" class="card-fact">Wishlist</span>
-        <span v-if="game.thread_completed" class="card-fact card-fact--finished">Finished</span>
-        <span v-if="game.thread_onhold === 1" class="card-fact card-fact--onhold">On hold</span>
-        <span v-if="game.thread_abandoned === 1" class="card-fact card-fact--abandoned">Abandoned</span>
+        <span
+          v-if="manualStatus"
+          class="card-fact"
+          :class="`card-fact--${manualStatus.tone}`"
+          :title="manualStatus.attribution"
+        >{{ manualStatus.label }}</span>
+        <template v-else>
+          <span v-if="game.thread_completed" class="card-fact card-fact--finished" title="Observed from source">Finished</span>
+          <span v-if="game.thread_onhold === 1" class="card-fact card-fact--onhold" title="Observed from source">On hold</span>
+          <span v-if="game.thread_abandoned === 1" class="card-fact card-fact--abandoned" title="Observed from source">Abandoned</span>
+        </template>
         <span v-if="unplayed" class="card-fact" title="The installed version has not been played yet">Unplayed</span>
         <span
           v-if="game.playtime_seconds"

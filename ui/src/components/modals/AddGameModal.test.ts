@@ -704,3 +704,221 @@ test("AddGameModal shows a conflict note and leaves fields empty when match is a
     await ctx.cleanup();
   }
 });
+
+test("AddGameModal allows title-only saves, shows ownership state, warns without blocking same titles, and rejects exact DLsite duplicates", async () => {
+  const g = globalThis as Record<string, unknown>;
+  g.Document = class {};
+  g.ShadowRoot = class {};
+  const existingGames = [
+    {
+      id: 7,
+      title: "Nightfall",
+      f95_url: "",
+      lc_url: "",
+      links: [{ source: "dlsite" as const, id: "RJ01609862", url: "https://www.dlsite.com/maniax/work/=/product_id/RJ01609862.html" }],
+    },
+  ];
+  const savedPayloads: Record<string, unknown>[] = [];
+  const openedIds: number[] = [];
+
+  globalThis.window = {
+    pywebview: {
+      api: {
+        get_settings: async () => ({ lc_enabled: false }),
+        get_platform_capabilities: async () => ({
+          os: "linux",
+          rpgmaker_linux: false,
+          sandbox: "bwrap",
+          steam: false,
+          locale_emulator: false,
+          gamemode: false,
+          mangohud: false,
+          gamescope: false,
+        }),
+      },
+    },
+    addEventListener() {},
+    removeEventListener() {},
+    dispatchEvent() {},
+  } as unknown as Window & typeof globalThis;
+
+  const vuePlugin = vue() as Plugin;
+  const origTransform = vuePlugin.transform;
+  const clientVuePlugin: Plugin = {
+    ...vuePlugin,
+    transform:
+      origTransform && typeof origTransform === "object" && "handler" in origTransform
+        ? {
+            ...origTransform,
+            handler(code, id, opts) {
+              return origTransform.handler.call(this, code, id, { ...opts, ssr: false });
+            },
+          }
+        : typeof origTransform === "function"
+          ? function (code, id, opts) {
+              return origTransform.call(this, code, id, { ...opts, ssr: false });
+            }
+          : origTransform,
+  };
+  const server = await createServer({
+    configFile: false,
+    optimizeDeps: { noDiscovery: true },
+    plugins: [clientVuePlugin],
+    server: { middlewareMode: true, hmr: false, ws: false },
+    appType: "custom",
+  });
+  try {
+    const AddGameModal = (await server.ssrLoadModule("/src/components/modals/AddGameModal.vue")).default;
+    const { addGameErrorFromResult } = await server.ssrLoadModule("/src/utils/addGameForm.ts");
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: "/", component: { template: "<div />" } }],
+    });
+    await router.push("/");
+    await router.isReady();
+
+    const isOpen = ref(true);
+    const modalError = ref<Record<string, unknown> | null>(null);
+    const Host = defineComponent({
+      setup() {
+        return () =>
+          h(AddGameModal, {
+            modelValue: isOpen.value,
+            error: modalError.value,
+            existingGames,
+            "onUpdate:modelValue": (value: boolean) => {
+              isOpen.value = value;
+            },
+            onOpenGame: (gameId: number) => {
+              openedIds.push(gameId);
+            },
+            onSave: (payload: Record<string, unknown>) => {
+              const links = (payload.links as unknown[]) ?? [];
+              const hasDuplicateDlsite = links.some(
+                (item) => typeof item === "string" && item.includes("RJ01609862"),
+              );
+              if (hasDuplicateDlsite) {
+                modalError.value = addGameErrorFromResult(
+                  {
+                    error_code: "duplicate_url",
+                    existing_game_id: 7,
+                    existing_title: "Nightfall",
+                  },
+                  payload,
+                  existingGames,
+                );
+                return;
+              }
+              savedPayloads.push(payload);
+              isOpen.value = false;
+            },
+          });
+      },
+    });
+    const root: NodeStub = {
+      type: "div",
+      tagName: "DIV",
+      props: {},
+      children: [],
+      parent: null,
+      value: "",
+      options: [],
+      selectedIndex: -1,
+      listeners: {},
+      addEventListener() {},
+      removeEventListener() {},
+      dispatch() {},
+      focus() {},
+      querySelectorAll: () => [],
+    };
+    const app = makeNoopRenderer().createApp(Host);
+    app.use(router);
+    app.mount(root);
+    await nextTick();
+    await new Promise((resolve) => setTimeout(resolve, 15));
+
+    const findById = (id: string) => walkNodes(root).find((node) => node.props.id === id);
+    const setInput = (input: NodeStub, value: string) => {
+      input.value = value;
+      input.dispatch("input", { target: input });
+    };
+
+    // Visible ownership choice and resulting state before saving.
+    const summary = walkNodes(root).find((node) => "data-ownership-summary" in node.props);
+    assert.ok(summary);
+    assert.ok(textOf(summary).includes("Wishlist and not installed"));
+
+    const ownershipSelect = findById("add-game-ownership");
+    assert.ok(ownershipSelect && typeof ownershipSelect.props.onChange === "function");
+    ownershipSelect.value = "owned";
+    (ownershipSelect.props.onChange as (e: unknown) => void)({ target: ownershipSelect });
+    await nextTick();
+    assert.ok(textOf(walkNodes(root).find((node) => "data-ownership-summary" in node.props)!).includes("Owned and not installed"));
+
+    // Same title triggers a non-blocking warning with Open existing + Continue.
+    const titleInput = findById("add-game-title");
+    assert.ok(titleInput);
+    setInput(titleInput, "  nightfall ");
+    await nextTick();
+
+    const warning = walkNodes(root).find((node) => "data-title-warning" in node.props);
+    assert.ok(warning);
+    assert.ok(textOf(warning).includes("Nightfall"));
+    const openBtn = walkNodes(warning).find((node) => node.type === "button" && textOf(node).includes("Open existing"));
+    const continueBtn = walkNodes(warning).find((node) => node.type === "button" && textOf(node).includes("Continue"));
+    assert.ok(openBtn && continueBtn);
+    (openBtn.props.onClick as () => void)();
+    assert.deepEqual(openedIds, [7]);
+
+    (continueBtn.props.onClick as () => void)();
+    await nextTick();
+    assert.equal(walkNodes(root).find((node) => "data-title-warning" in node.props), undefined);
+
+    // Save succeeds with empty exe_path and explicit ownership.
+    const saveButton = walkNodes(root).find(
+      (node) => node.type === "button" && textOf(node).includes("Save to library"),
+    );
+    assert.ok(saveButton);
+    (saveButton.props.onClick as () => void)();
+    await nextTick();
+    assert.equal(savedPayloads.length, 1);
+    assert.equal(savedPayloads[0]!.title, "nightfall");
+    assert.equal(savedPayloads[0]!.exe_path, "");
+    assert.equal(savedPayloads[0]!.ownership, "owned");
+
+    // Reopen and attempt a different title with the existing DLsite work ID.
+    isOpen.value = true;
+    await nextTick();
+    const titleInput2 = findById("add-game-title");
+    const siteInput = findById("add-game-site-page");
+    assert.ok(titleInput2 && siteInput);
+    setInput(titleInput2, "Completely Different Title");
+    setInput(siteInput, "https://www.dlsite.com/maniax/work/=/product_id/RJ01609862.html");
+    await nextTick();
+
+    const saveButton2 = walkNodes(root).find(
+      (node) => node.type === "button" && textOf(node).includes("Save to library"),
+    );
+    assert.ok(saveButton2);
+    (saveButton2.props.onClick as () => void)();
+    await nextTick();
+
+    assert.equal(savedPayloads.length, 1, "Exact DLsite duplicate must not save");
+    const siteError = findById("add-game-site-error");
+    assert.ok(siteError);
+    assert.ok(textOf(siteError).includes("Already in your library as “Nightfall”"));
+    const openDupBtn = walkNodes(siteError).find(
+      (node) => node.type === "button" && textOf(node).includes("Open the game"),
+    );
+    assert.ok(openDupBtn);
+    (openDupBtn.props.onClick as () => void)();
+    assert.deepEqual(openedIds, [7, 7]);
+
+    app.unmount();
+  } finally {
+    await server.close();
+    delete g.window;
+    delete g.Document;
+    delete g.ShadowRoot;
+  }
+});

@@ -5293,3 +5293,217 @@ def test_filter_presets_legacy_wishlist_and_ownership_survive_backup_and_sync():
     apply_library_backup(exported)
     reloaded = get_library_filter_presets()
     assert reloaded == stored
+
+
+def test_manual_details_round_trip_merge_rules_absent_keys_and_omitted_paths(
+    tmp_path, monkeypatch
+):
+    from core.library_backup import (
+        SECTION_USER_STATE,
+        apply_library_backup,
+        build_library_backup,
+    )
+
+    db_source = str(tmp_path / "source.db")
+    db_target = str(tmp_path / "target.db")
+    monkeypatch.setattr("core.database.DB_PATH", db_source)
+    init_db()
+
+    gid = add_game(
+        "Manual Saga",
+        "/games/manual-saga/run.sh",
+        developer="Indie Dev",
+        engine="Ren'Py",
+        version="1.2",
+        ownership="owned",
+    )
+    assert gid is not None
+    update_game(
+        gid,
+        {
+            "original_title": "手動サーガ",
+            "publisher": "Indie Pub",
+            "release_date": "2024-02-29",
+            "language": "Japanese, English",
+            "translation_status": "fan",
+            "development_status": "ongoing",
+            "overview": "Hand-written description.",
+            "user_screenshots": [
+                "https://cdn.example.com/s1.png",
+                "https://cdn.example.com/s2.webp",
+            ],
+            "rating_story": 5,
+            "progress": "Chapter 2 note",
+        },
+    )
+    source_uid = str(get_all_games()[0]["sync_uid"])
+
+    # Export without executable_paths (portable details only).
+    exported = build_library_backup({"sections": [SECTION_USER_STATE]})
+    assert "executable_paths" not in exported["games"][0]
+
+    # Clean restore on fresh device: manual details survive and entry is uninstalled.
+    monkeypatch.setattr("core.database.DB_PATH", db_target)
+    init_db()
+    restored_res = apply_library_backup(exported)
+    assert (restored_res["created"], restored_res["updated"]) == (1, 0)
+    restored = get_all_games()[0]
+    assert restored["sync_uid"] == source_uid
+    assert restored["exe_path"] == ""
+    assert restored["ownership"] == "owned"
+    assert restored["original_title"] == "手動サーガ"
+    assert restored["publisher"] == "Indie Pub"
+    assert restored["release_date"] == "2024-02-29"
+    assert restored["language"] == "Japanese, English"
+    assert restored["translation_status"] == "fan"
+    assert restored["development_status"] == "ongoing"
+    assert restored["overview"] == "Hand-written description."
+    assert restored["user_screenshots"] == [
+        "https://cdn.example.com/s1.png",
+        "https://cdn.example.com/s2.webp",
+    ]
+    assert restored["rating_story"] == 5.0
+    assert restored["progress"] == "Chapter 2 note"
+
+    # Older backup without the five new keys never erases local manual details.
+    older = json.loads(json.dumps(exported))
+    for key in (
+        "publisher",
+        "release_date",
+        "translation_status",
+        "development_status",
+        "user_screenshots",
+    ):
+        older["games"][0]["metadata"].pop(key, None)
+    apply_library_backup(older, merge_mode="overwrite")
+    after_old = get_all_games()[0]
+    assert after_old["publisher"] == "Indie Pub"
+    assert after_old["release_date"] == "2024-02-29"
+    assert after_old["translation_status"] == "fan"
+    assert after_old["development_status"] == "ongoing"
+    assert after_old["user_screenshots"] == [
+        "https://cdn.example.com/s1.png",
+        "https://cdn.example.com/s2.webp",
+    ]
+
+    # Fill-missing keeps populated fields and fills cleared ones (including empty list).
+    local_id = int(str(after_old["id"]))
+    update_game(local_id, {"publisher": "", "user_screenshots": []})
+    incoming = json.loads(json.dumps(exported))
+    incoming["games"][0]["metadata"]["publisher"] = "Filled Pub"
+    incoming["games"][0]["metadata"]["release_date"] = "2025-01-01"
+    incoming["games"][0]["metadata"]["user_screenshots"] = [
+        "https://cdn.example.com/filled.png"
+    ]
+    apply_library_backup(incoming, merge_mode="fill_missing")
+    after_fill = get_all_games()[0]
+    assert after_fill["publisher"] == "Filled Pub"
+    assert after_fill["release_date"] == "2024-02-29"
+    assert after_fill["user_screenshots"] == ["https://cdn.example.com/filled.png"]
+
+    # Overwrite replaces all present manual fields.
+    apply_library_backup(incoming, merge_mode="overwrite")
+    after_overwrite = get_all_games()[0]
+    assert after_overwrite["release_date"] == "2025-01-01"
+
+
+def test_duplicate_titles_export_without_paths_clean_restore_second_sync_and_legacy_ambiguous(
+    tmp_path, monkeypatch
+):
+    from core.library_backup import (
+        SECTION_USER_STATE,
+        apply_library_backup,
+        build_library_backup,
+        build_sync_backup,
+        inspect_library_backup,
+    )
+
+    db_a = str(tmp_path / "device_a.db")
+    db_b = str(tmp_path / "device_b.db")
+
+    monkeypatch.setattr("core.database.DB_PATH", db_a)
+    init_db()
+    id_1 = add_game("Duplicate Title", "/games/dup1/game.sh", ownership="owned")
+    id_2 = add_game("Duplicate Title", "/games/dup2/game.sh", ownership="wishlist")
+    assert id_1 is not None and id_2 is not None
+    update_game(
+        id_1,
+        {
+            "progress": "Notes for original release",
+            "publisher": "Pub Alpha",
+            "release_date": "2022-05-10",
+        },
+    )
+    update_game(
+        id_2,
+        {
+            "progress": "Notes for remake",
+            "publisher": "Pub Beta",
+            "release_date": "2025-08-20",
+        },
+    )
+    a_by_id = {int(str(g["id"])): g for g in get_all_games()}
+    uid_1 = str(a_by_id[id_1]["sync_uid"])
+    uid_2 = str(a_by_id[id_2]["sync_uid"])
+    assert uid_1 and uid_2 and uid_1 != uid_2
+
+    # 1. Export without executable paths.
+    backup_file = tmp_path / "dup-no-paths.json"
+    exported = build_library_backup({"sections": [SECTION_USER_STATE]})
+    write_backup(backup_file, exported)
+    assert all("executable_paths" not in g for g in exported["games"])
+
+    # 2. Clean restore on fresh Device B.
+    monkeypatch.setattr("core.database.DB_PATH", db_b)
+    init_db()
+    restored = apply_library_backup(exported)
+    assert (restored["created"], restored["updated"], restored["ambiguous"]) == (
+        2,
+        0,
+        0,
+    )
+    b_by_uid = {str(g["sync_uid"]): g for g in get_all_games()}
+    assert set(b_by_uid) == {uid_1, uid_2}
+    assert b_by_uid[uid_1]["exe_path"] == ""
+    assert b_by_uid[uid_1]["ownership"] == "owned"
+    assert b_by_uid[uid_1]["progress"] == "Notes for original release"
+    assert b_by_uid[uid_1]["publisher"] == "Pub Alpha"
+    assert b_by_uid[uid_2]["exe_path"] == ""
+    assert b_by_uid[uid_2]["ownership"] == "wishlist"
+    assert b_by_uid[uid_2]["progress"] == "Notes for remake"
+    assert b_by_uid[uid_2]["publisher"] == "Pub Beta"
+
+    # 3. Edit one copy on Device A and run a second sync onto Device B.
+    monkeypatch.setattr("core.database.DB_PATH", db_a)
+    update_game(id_1, {"progress": "Notes for original release — updated"})
+    sync_payload = build_sync_backup("2026-12-16T12:00:00Z", "device-a")
+
+    monkeypatch.setattr("core.database.DB_PATH", db_b)
+    synced = apply_library_backup(
+        sync_payload, {"sections": ["metadata", "user_state"]}, sync=True
+    )
+    assert (synced["created"], synced["updated"], synced["ambiguous"]) == (0, 2, 0)
+    b_after_sync = {str(g["sync_uid"]): g for g in get_all_games()}
+    assert len(b_after_sync) == 2
+    assert b_after_sync[uid_1]["progress"] == "Notes for original release — updated"
+    assert b_after_sync[uid_2]["progress"] == "Notes for remake"
+
+    # 4. Legacy import (without UIDs) keeps existing ambiguous skip and report behavior.
+    legacy = json.loads(backup_file.read_text(encoding="utf-8"))
+    for item in legacy["games"]:
+        item.pop("uid", None)
+    legacy_file = tmp_path / "dup-legacy.json"
+    write_backup(legacy_file, legacy)
+    preview = inspect_library_backup(str(legacy_file))
+    assert preview["counts"]["ambiguous_games"] == 2
+    legacy_applied = apply_library_backup(legacy)
+    assert (
+        legacy_applied["created"],
+        legacy_applied["updated"],
+        legacy_applied["ambiguous"],
+        legacy_applied["skipped"],
+    ) == (0, 0, 2, 2)
+    b_after_legacy = {str(g["sync_uid"]): g for g in get_all_games()}
+    assert len(b_after_legacy) == 2
+    assert b_after_legacy[uid_1]["progress"] == "Notes for original release — updated"
+    assert b_after_legacy[uid_2]["progress"] == "Notes for remake"

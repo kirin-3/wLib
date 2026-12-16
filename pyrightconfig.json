@@ -35,6 +35,7 @@
     "core/extension_server.py",
     "core/game_match.py",
     "core/launcher.py",
+    "core/manual_details.py",
     "core/page_server.py",
     "core/render_mode.py",
     "core/ui_events.py",

@@ -180,9 +180,53 @@ def test_add_game_rejects_non_string_exe(api):
         result = api.add_game(title="T", exe_path=bad)
         assert result["success"] is False
         assert result["error_code"] == "invalid_exe_path"
-    # Wishlist (empty string) still allowed.
+    # Title-only entry (empty string exe_path, no URL or links) succeeds.
     ok = api.add_game(title="Wish", exe_path="")
     assert ok["success"] is True
+    saved = next(g for g in api.get_games() if g["id"] == ok["id"])
+    assert saved["exe_path"] == ""
+    assert saved["ownership"] == "wishlist"
+    assert saved["f95_url"] == ""
+    assert saved["lc_url"] == ""
+    assert saved["links"] == []
+
+
+def test_add_game_title_only_respects_ownership_and_rejects_blank_or_bad_optional_inputs(
+    api,
+):
+    owned = api.add_game(title="Owned Title Only", exe_path="", ownership="owned")
+    assert owned["success"] is True
+    unknown = api.add_game(title="Unknown Title Only", exe_path="", ownership="unknown")
+    assert unknown["success"] is True
+    by_id = {g["id"]: g for g in api.get_games()}
+    assert by_id[owned["id"]]["ownership"] == "owned"
+    assert by_id[unknown["id"]]["ownership"] == "unknown"
+    before_count = len(by_id)
+
+    for bad_title in ("", "   ", "\t\n", None, 123, ["Game"]):
+        res = api.add_game(title=bad_title, exe_path="")
+        assert res["success"] is False
+        assert res["error_code"] == "invalid_title"
+
+    bad_f95 = api.add_game(title="Bad F95", exe_path="", f95_url="not-a-thread")
+    assert bad_f95["success"] is False
+    assert bad_f95["error_code"] == "invalid_f95_url"
+
+    bad_lc = api.add_game(title="Bad LC", exe_path="", lc_url="https://example.com/1")
+    assert bad_lc["success"] is False
+    assert bad_lc["error_code"] == "invalid_lc_url"
+
+    bad_owner = api.add_game(title="Bad Owner", exe_path="", ownership="borrowed")
+    assert bad_owner["success"] is False
+    assert bad_owner["error_code"] == "invalid_ownership"
+
+    bad_site = api.add_game(
+        title="Bad Site", exe_path="", links=["https://example.invalid/game"]
+    )
+    assert bad_site["success"] is False
+    assert bad_site["error_code"] == "unknown_site"
+
+    assert len(api.get_games()) == before_count
 
 
 def test_scan_in_library_handles_tilde(api, tmp_path, monkeypatch):
