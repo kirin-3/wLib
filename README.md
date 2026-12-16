@@ -13,7 +13,7 @@
   <a href="#features">Features</a> ·
   <a href="https://github.com/kirin-3/wLib/wiki/Getting-Started">Getting started</a> ·
   <a href="https://github.com/kirin-3/wLib/wiki">User guide</a> ·
-  <a href="https://thekirin.net/discord">Discord</a>
+  <a href="https://github.com/users/kirin-3/projects/2">Roadmap</a>&nbsp;·&nbsp;<a href="https://thekirin.net/discord">Discord</a>
 </p>
 
 ![The wLib library with four updates marked in green on the game covers](docs/screenshots/library.png)
