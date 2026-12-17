@@ -510,6 +510,12 @@ export class MockBackend {
       case "apply_game_match":
       case "unlink_game_thread":
       case "undo_game_match":
+      case "get_match_review":
+      case "reject_match_suggestion":
+      case "approve_match_review":
+      case "undo_match_review":
+      case "set_game_match_excluded":
+      case "clear_game_match_rejections":
         return this._mockDiscover.respond(method, args, {
           addGame: (title, f95Url, lcUrl, version, links) => {
             const added = new Array<unknown>(26).fill("");
@@ -829,6 +835,7 @@ export class MockBackend {
           ownership: resolveOwnership(parsedOwnership, exePath),
           publisher: "", release_date: "", translation_status: "", development_status: "", user_screenshots: [],
           personal_bookmarks: personalBookmarks,
+          match_excluded: false, match_rejections: [],
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,

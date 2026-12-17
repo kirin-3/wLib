@@ -2440,6 +2440,57 @@ def test_source_choices_survive_sync_merge_and_exclude_state(tmp_path, monkeypat
     assert pushed["games"][0]["metadata"]["ignored_sources"] == ["vndb:v100"]
 
 
+def test_match_review_choices_sync_and_survive_files_without_them(
+    tmp_path, monkeypatch
+):
+    location = MemoryLocation()
+    sync = manager(location)
+    game_id = database.add_game("Local Choice", "/games/local.exe")
+    assert game_id is not None
+    database.update_game(
+        game_id, {"match_excluded": True, "match_rejections": ["f95:1001"]}
+    )
+    assert sync.run()["state"] == "idle"
+    pushed = json.loads(location.data)
+    assert pushed["games"][0]["metadata"]["match_excluded"] is True
+    assert pushed["games"][0]["metadata"]["match_rejections"] == ["f95:1001"]
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "device-b.db"))
+    database.init_db()
+    database.add_game("Local Choice", "/games/other.exe")
+    other = manager(location)
+    assert other.run()["state"] == "needs_choice"
+    assert other.run("merge-once")["state"] == "idle"
+    merged = database.get_all_games()[0]
+    assert merged["match_excluded"] is True
+    assert merged["match_rejections"] == ["f95:1001"]
+
+    # A rejection on device B is a change that syncs.
+    database.update_game(
+        int(str(merged["id"])), {"match_rejections": ["f95:1001", "dlsite:RJ01"]}
+    )
+    assert other.local_changed()
+    assert other.run()["state"] == "idle"
+    assert json.loads(location.data)["games"][0]["metadata"]["match_rejections"] == [
+        "f95:1001",
+        "dlsite:RJ01",
+    ]
+
+    # An older wLib writes the file without the keys: local choices stay.
+    older = json.loads(location.data)
+    for game in older["games"]:
+        del game["metadata"]["match_excluded"]
+        del game["metadata"]["match_rejections"]
+        game["metadata"]["title"] = "Local Choice Renamed"
+    older["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
+    location.change(older)
+    assert other.run()["state"] == "idle"
+    kept = database.get_all_games()[0]
+    assert kept["title"] == "Local Choice Renamed"
+    assert kept["match_excluded"] is True
+    assert kept["match_rejections"] == ["f95:1001", "dlsite:RJ01"]
+
+
 _RJ01 = "https://www.dlsite.com/maniax/work/=/product_id/RJ01000001.html"
 
 

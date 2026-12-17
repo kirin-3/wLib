@@ -71,6 +71,9 @@
     "recipe_id",
     "choices"
   ],
+  "approve_match_review": [
+    "items"
+  ],
   "attach_game_source": [
     "game_id",
     "site",
@@ -161,6 +164,9 @@
     "lc_url"
   ],
   "clear_game_cover": [
+    "game_id"
+  ],
+  "clear_game_match_rejections": [
     "game_id"
   ],
   "clear_launch_commands": [
@@ -364,6 +370,9 @@
     "game_id"
   ],
   "get_locale_emulator_status": [],
+  "get_match_review": [
+    "include_rows"
+  ],
   "get_mod_preview": [
     "game_id",
     "staged_id",
@@ -628,6 +637,11 @@
   "recheck_app_update_install": [],
   "recheck_locale_emulator_status": [],
   "recheck_sandbox_status": [],
+  "reject_match_suggestion": [
+    "game_id",
+    "key",
+    "revision"
+  ],
   "release_catalog_hold": [],
   "release_download_archive": [
     "path"
@@ -767,6 +781,10 @@
   "set_game_cover_file": [
     "game_id",
     "path"
+  ],
+  "set_game_match_excluded": [
+    "game_id",
+    "excluded"
   ],
   "set_game_mod_enabled": [
     "game_id",
@@ -909,6 +927,9 @@
   "undo_game_match": [
     "game_id",
     "added",
+    "token"
+  ],
+  "undo_match_review": [
     "token"
   ],
   "uninstall_bepinex": [

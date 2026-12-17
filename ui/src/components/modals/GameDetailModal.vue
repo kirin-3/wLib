@@ -67,6 +67,7 @@ import {
   formatMigrateToast,
   type FindLinksCatalogState,
 } from "../../utils/bulkActions";
+import { visibleRejections } from "../../utils/matchReview";
 import { folderNameFromExePath, selectedLinkFields } from "../../utils/gameMatch";
 import FindLinksReviewDialog, {
   type FindLinksReviewEntry,
@@ -812,6 +813,53 @@ const remainingStoreLinks = computed(() =>
 const showSourcesSection = computed(() =>
   hasSourcesSection(sourceRows.value, ignoredSourceRows.value, remainingStoreLinks.value),
 );
+
+// Catalog match review choices: local only and rejected matches.
+const gameIsUnlinked = computed(() => {
+  const game = props.game;
+  return Boolean(game) && !(game?.f95_url || "").trim() && !(game?.lc_url || "").trim() && !(game?.links ?? []).length;
+});
+const matchExcluded = computed(() => props.game?.match_excluded === true);
+const rejectedIds = computed(() => visibleRejections(props.game?.match_rejections ?? [], sitesOff.value));
+const matchRejectionCount = computed(() => props.game?.match_rejections?.length ?? 0);
+const showCatalogMatchChoices = computed(
+  () => gameIsUnlinked.value || matchExcluded.value || matchRejectionCount.value > 0,
+);
+const matchChoiceBusy = ref(false);
+const matchChoiceError = ref("");
+
+const setMatchExcluded = async (event: Event) => {
+  const game = props.game;
+  const input = event.target as HTMLInputElement;
+  if (!game || matchChoiceBusy.value) return;
+  const value = input.checked;
+  matchChoiceBusy.value = true;
+  matchChoiceError.value = "";
+  try {
+    const res = await api.setGameMatchExcluded(game.id, value);
+    if (res.success) gamesStore.patch(game.id, { match_excluded: value });
+    else {
+      input.checked = !value;
+      matchChoiceError.value = res.error || "Could not save.";
+    }
+  } finally {
+    matchChoiceBusy.value = false;
+  }
+};
+
+const resetMatchRejections = async () => {
+  const game = props.game;
+  if (!game || matchChoiceBusy.value) return;
+  matchChoiceBusy.value = true;
+  matchChoiceError.value = "";
+  try {
+    const res = await api.clearGameMatchRejections(game.id);
+    if (res.success) gamesStore.patch(game.id, { match_rejections: [] });
+    else matchChoiceError.value = res.error || "Could not reset.";
+  } finally {
+    matchChoiceBusy.value = false;
+  }
+};
 
 const loadGameSources = async (explicitId?: number) => {
   const id = explicitId ?? props.game?.id;
@@ -3937,7 +3985,7 @@ const removeAttachment = async (name: string) => {
 
           <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
-          <div v-if="showSourcesSection" class="space-y-3" data-testid="game-sources-section">
+          <div v-if="showSourcesSection || showCatalogMatchChoices" class="space-y-3" data-testid="game-sources-section">
             <div class="detail-heading-row">
               <h3 class="detail-group-heading">Sources</h3>
               <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
@@ -3957,10 +4005,10 @@ const removeAttachment = async (name: string) => {
                   data-testid="migrate-source-btn"
                   :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
                   :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                  :title="migrateDisabledReason || 'Find or switch this game’s source thread'"
+                  :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
                   @click="openSingleMigrate"
                 >
-                  {{ migrateBusy ? "Matching…" : "Migrate…" }}
+                  {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
                 </button>
               </div>
             </div>
@@ -4089,6 +4137,48 @@ const removeAttachment = async (name: string) => {
               >
                 <IconExternalLinkFilled class="ui-action-icon" />{{ storeLabel(link.source) }} · {{ link.id }}
               </button>
+            </div>
+
+            <div v-if="showCatalogMatchChoices" class="space-y-1" data-testid="catalog-match-choices">
+              <label class="flex items-center justify-between gap-3 text-sm">
+                <span>Keep local only</span>
+                <input
+                  type="checkbox"
+                  role="switch"
+                  class="sandbox-switch"
+                  :checked="matchExcluded"
+                  :disabled="matchChoiceBusy"
+                  aria-describedby="detail-match-excluded-note"
+                  data-testid="match-excluded-toggle"
+                  @change="setMatchExcluded"
+                />
+              </label>
+              <p id="detail-match-excluded-note" class="detail-help-text">
+                Turn this on to stop automatic suggestions for this game. You can still use Find sources.
+              </p>
+              <div v-if="matchRejectionCount" class="flex items-center gap-2" data-testid="match-rejections">
+                <details class="detail-help-text min-w-0">
+                  <summary class="cursor-pointer">
+                    {{ matchRejectionCount === 1 ? "1 rejected catalog ID" : `${matchRejectionCount} rejected catalog IDs` }}
+                  </summary>
+                  <ul class="mt-1 max-h-40 overflow-y-auto break-words">
+                    <li v-for="id in rejectedIds" :key="id">{{ id }}</li>
+                  </ul>
+                  <p v-if="rejectedIds.length < matchRejectionCount">IDs from disabled sites are hidden.</p>
+                </details>
+                <button
+                  type="button"
+                  class="source-action-btn ml-auto"
+                  :disabled="matchChoiceBusy"
+                  data-testid="match-rejections-reset"
+                  @click="resetMatchRejections"
+                >
+                  Reset
+                </button>
+              </div>
+              <p v-if="matchChoiceError" class="text-xs" style="color: var(--danger-text, var(--text-primary))" role="alert">
+                {{ matchChoiceError }}
+              </p>
             </div>
           </div>
           <div v-if="personalBookmarks.length" data-testid="overview-personal-bookmarks">

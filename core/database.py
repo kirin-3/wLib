@@ -171,6 +171,29 @@ TAG_COLOR_SWATCHES = (
     "purple",
     "pink",
 )
+# Catalog match review (core/match_review.py). Portable user choices: exported
+# with the game metadata and synced.
+MATCH_EXCLUDED_COLUMN = "match_excluded"
+MATCH_REJECTIONS_COLUMN = "match_rejections"
+MATCH_REJECTIONS_MAX = 200
+
+
+def normalize_match_rejections(value: object) -> list[str]:
+    """Deduplicated `kind:id` keys of catalog identities rejected for one game.
+
+    Kinds are lowercase; IDs keep their case but compare casefolded. The list
+    keeps the newest `MATCH_REJECTIONS_MAX` keys.
+    """
+    seen: set[str] = set()
+    cleaned: list[str] = []
+    for key in normalize_ignored_sources(value):
+        folded = key.casefold()
+        if folded not in seen:
+            seen.add(folded)
+            cleaned.append(key)
+    return cleaned[-MATCH_REJECTIONS_MAX:]
+
+
 SYNC_GAME_COLUMNS = (
     "block_network",
     "html_player",
@@ -228,6 +251,8 @@ SYNC_GAME_COLUMNS = (
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
+    MATCH_EXCLUDED_COLUMN,
+    MATCH_REJECTIONS_COLUMN,
     "series",
     "series_order",
 )
@@ -1937,6 +1962,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("thread_details_baseline", "TEXT"),
         ("primary_source", "TEXT DEFAULT ''"),
         ("ignored_sources", "TEXT DEFAULT '[]'"),
+        # Catalog match review (core/match_review.py): 1 keeps the game out of
+        # unsolicited suggestions; the JSON list holds rejected "kind:id" keys.
+        (MATCH_EXCLUDED_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
+        (MATCH_REJECTIONS_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
         # One series per game and its position label (core/series.py).
         ("series", "TEXT NOT NULL DEFAULT ''"),
         ("series_order", "TEXT NOT NULL DEFAULT ''"),
@@ -2886,6 +2915,12 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         )
         game_dict["ignored_sources"] = normalize_ignored_sources(
             game_dict.get("ignored_sources")
+        )
+        game_dict[MATCH_EXCLUDED_COLUMN] = bool(
+            _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
+        )
+        game_dict[MATCH_REJECTIONS_COLUMN] = normalize_match_rejections(
+            game_dict.get(MATCH_REJECTIONS_COLUMN)
         )
         game_id = int(cast(int, row[id_index]))
         game_dict["launch_targets"] = targets_by_game.get(game_id, [])
@@ -3952,6 +3987,8 @@ def update_game(
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
+        MATCH_EXCLUDED_COLUMN,
+        MATCH_REJECTIONS_COLUMN,
         "series",
         "series_order",
         "easyrpg_mode",
@@ -4057,6 +4094,14 @@ def update_game(
     if "ignored_sources" in safe_fields:
         safe_fields["ignored_sources"] = json.dumps(
             normalize_ignored_sources(safe_fields["ignored_sources"])
+        )
+    if MATCH_REJECTIONS_COLUMN in safe_fields:
+        safe_fields[MATCH_REJECTIONS_COLUMN] = json.dumps(
+            normalize_match_rejections(safe_fields[MATCH_REJECTIONS_COLUMN])
+        )
+    if MATCH_EXCLUDED_COLUMN in safe_fields:
+        safe_fields[MATCH_EXCLUDED_COLUMN] = _coerce_bool_int(
+            safe_fields[MATCH_EXCLUDED_COLUMN]
         )
 
     if "ownership" in safe_fields:
@@ -4441,6 +4486,12 @@ def update_game(
         safe_fields["ignored_sources"] = normalize_ignored_sources(
             safe_fields["ignored_sources"]
         )
+    if MATCH_REJECTIONS_COLUMN in safe_fields:
+        safe_fields[MATCH_REJECTIONS_COLUMN] = normalize_match_rejections(
+            safe_fields[MATCH_REJECTIONS_COLUMN]
+        )
+    if MATCH_EXCLUDED_COLUMN in safe_fields:
+        safe_fields[MATCH_EXCLUDED_COLUMN] = bool(safe_fields[MATCH_EXCLUDED_COLUMN])
     if LOCKED_FIELDS_COLUMN in safe_fields:
         safe_fields[LOCKED_FIELDS_COLUMN] = normalize_locked_fields(
             safe_fields[LOCKED_FIELDS_COLUMN]

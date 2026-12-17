@@ -4,16 +4,19 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
+from collections.abc import Set as AbstractSet
 from contextlib import closing
-from typing import cast
+from typing import Literal, cast
 
 from core import catalog_discover, database, game_match, lewdcorner
 from core.source_choices import sites_off
+from core.sources.base import THREAD_COLUMNS
 from core.sources.identity import thread_identity
 
 # Store link kinds that a Discover add copies into the library.
 _LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch", "animesharing")
+_NO_KEYS: frozenset[str] = frozenset()
 SITE_DISPLAY_ORDER = (*catalog_discover.SITE_ORDER, "fanza")
 
 
@@ -197,3 +200,150 @@ def validate_add_match(
     except (sqlite3.Error, OSError):
         return stale
     return None
+
+
+def default_identity(
+    identities: list[dict[str, str]],
+    supplied: tuple[str, str] | None,
+    *,
+    own_sites: Collection[str] = (),
+    prefer_sites: Collection[str] = (),
+) -> str:
+    """The one identity a preview selects by default ("" for none).
+
+    A site to replace comes first, then the identity that found the match,
+    then the first in site order. A site the game already has is never
+    the default, because a match fills only empty sites.
+    """
+    open_ids = [item for item in identities if item["site"] not in own_sites]
+    for item in identities:
+        if item["site"] in prefer_sites:
+            return item["key"]
+    if supplied is not None:
+        site, value = supplied
+        for item in open_ids:
+            if item["site"] == site and item["id"].casefold() == value.casefold():
+                return item["key"]
+    return open_ids[0]["key"] if open_ids else ""
+
+
+def candidate_sites(
+    f95_url: str, lc_url: str, links: list[dict[str, str]]
+) -> list[str]:
+    present: set[str] = set()
+    if f95_url:
+        present.add("f95")
+    if lc_url:
+        present.add("lc")
+    for link in links:
+        source = str(link.get("source") or "")
+        if source:
+            present.add(source)
+    return [site for site in SITE_DISPLAY_ORDER if site in present]
+
+
+def build_match_candidate(
+    conn: sqlite3.Connection,
+    scored: game_match.ScoredCandidate,
+    *,
+    exclude_id: int | None = None,
+    own_sites: Collection[str] = (),
+    prefer_sites: Collection[str] = (),
+) -> dict[str, object] | None:
+    card = match_card_from_conn(conn, scored.key)
+    if card is None:
+        return None
+    f95_url, lc_url, links = discover_card_links(
+        card, drop_claimed_lc=False, lc_requires_enabled=True
+    )
+    if not f95_url and not lc_url and not links:
+        return None
+    conflict = find_match_conflict(f95_url, lc_url, links, exclude_id=exclude_id)
+    identities = match_identities(f95_url, lc_url, links)
+    if scored.supplied is not None:
+        evidence = "id" if scored.dlsite else "group"
+    else:
+        evidence = "name" if scored.exact else "similar_name"
+    return {
+        "key": scored.key,
+        "title": str(card["title"]),
+        "version": str(card.get("version") or ""),
+        "developer": str(card.get("developer") or ""),
+        "engine": str(card.get("engine") or ""),
+        "sites": candidate_sites(f95_url, lc_url, links),
+        "score": round(scored.score, 4),
+        "f95_url": f95_url,
+        "lc_url": lc_url,
+        "links": links,
+        "identities": identities,
+        "selected": default_identity(
+            identities,
+            scored.supplied,
+            own_sites=own_sites,
+            prefer_sites=prefer_sites,
+        ),
+        "evidence": evidence,
+        "conflict": conflict,
+    }
+
+
+def build_match_result(
+    conn: sqlite3.Connection,
+    decision: game_match.Decision,
+    version: str,
+    *,
+    exclude_id: int | None = None,
+    folder: str | None = None,
+    mode: Literal["add", "replace"] | None = None,
+    removed_sites: list[str] | None = None,
+    own_sites: Collection[str] = (),
+    rejected: AbstractSet[str] = _NO_KEYS,
+) -> dict[str, object]:
+    """`rejected` holds casefolded `kind:id` keys the user rejected for the
+    game: a group sharing one is left out. The decision itself is kept, so
+    a rejected rival never turns a tie into a sure match."""
+    # A Replace row selects the thread it replaces.
+    prefer_sites: Collection[str] = removed_sites or (
+        [site for site in own_sites if site in THREAD_COLUMNS]
+        if mode == "replace"
+        else ()
+    )
+    candidates: list[dict[str, object]] = []
+    for scored in decision.candidates:
+        if rejected and not rejected.isdisjoint(
+            game_match.group_identity_keys(conn, scored.key)
+        ):
+            continue
+        candidate = build_match_candidate(
+            conn,
+            scored,
+            exclude_id=exclude_id,
+            own_sites=own_sites,
+            prefer_sites=prefer_sites,
+        )
+        if candidate is not None:
+            candidates.append(candidate)
+    status = decision.status
+    match: dict[str, object] | None = None
+    if status == "sure" and decision.match is not None:
+        match = next((c for c in candidates if c["key"] == decision.match.key), None)
+        if match is None:
+            status = "unsure" if candidates else "none"
+    elif not candidates:
+        status = "none"
+    conflict = match["conflict"] if match is not None else None
+    payload: dict[str, object] = {
+        "status": status,
+        "version": version,
+        "match": match,
+        "candidates": candidates,
+        "conflict": conflict,
+        "reasons": list(decision.reasons) if status == "unsure" else [],
+    }
+    if folder is not None:
+        payload["folder"] = folder
+    if mode is not None:
+        payload["mode"] = mode
+    if removed_sites is not None:
+        payload["removed_sites"] = removed_sites
+    return payload

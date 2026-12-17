@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bulk Find links + Review possible links dialog + Undo UI check.
-// Flow: filter "No site", Select all, Metadata -> Find links, verify sure match
+// Bulk Find or migrate sources + Review source links dialog + Undo UI check.
+// Flow: filter "No site", Select all, Metadata -> Find or migrate sources, verify sure match
 // + conflict candidate disabled + "None of these" default, pick one candidate,
-// Link selected, Undo. Also verifies Undo restores sure matches and light/dark themes.
+// Apply selected, Undo. Also verifies Undo restores sure matches and light/dark themes.
 // Run against the Vite mock app with:
 //   playwright-cli run-code --filename tests/find_links_ui_check.js
 async page => {
@@ -79,7 +79,7 @@ async page => {
       await page.locator('[data-bulk-menu="actions"]').click();
       await page.getByRole('menuitem', { name: 'Select all' }).click();
     }
-    // Open Metadata -> Find links (works in both wide bar and compact Actions menu)
+    // Open Metadata -> Find or migrate sources (works in both wide bar and compact Actions menu)
     const metaTrigger = page.locator('[data-bulk-menu="metadata"]');
     if (await metaTrigger.count()) {
       await metaTrigger.click();
@@ -87,7 +87,7 @@ async page => {
       await page.locator('[data-bulk-menu="actions"]').click();
       await page.locator('[data-bulk-group="metadata"]').click();
     }
-    const findLinksItem = page.getByRole('menuitem', { name: 'Find links', exact: true });
+    const findLinksItem = page.getByRole('menuitem', { name: 'Find or migrate sources', exact: true });
     await findLinksItem.waitFor();
     await findLinksItem.click();
   };
@@ -97,7 +97,7 @@ async page => {
     await seed('dark', '1.25');
     await openFindLinks();
 
-    const dialog = page.getByRole('dialog', { name: 'Review possible links' });
+    const dialog = page.getByRole('dialog', { name: 'Review source links' });
     await dialog.waitFor();
 
     // CelSector was auto-linked immediately (sure match), keeping version 0.9.1
@@ -119,9 +119,9 @@ async page => {
     check(await conflictRadio.isDisabled(), 'Conflict radio is disabled');
     check((await eternumCopyGroup.innerText()).includes('Already in your library as Eternum'), 'Conflict reason shown');
 
-    // Pick Quest of Shadows and click Link selected
+    // Pick Quest of Shadows and click Apply selected
     await questGroup.locator('input[type="radio"][value="g:quest1"]').check();
-    await dialog.getByRole('button', { name: 'Link selected', exact: true }).click();
+    await dialog.getByRole('button', { name: 'Apply selected', exact: true }).click();
     await dialog.waitFor({ state: 'hidden' });
 
     stored = await page.evaluate(() => JSON.parse(localStorage.getItem('wlib-mock-games') || '[]'));

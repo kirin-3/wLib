@@ -105,6 +105,9 @@ holds the identities of turned-off entries for the library markers, and
 `meta.sites_off` names the turned-off sites the index was built for.
 Index format 5 separates normalized titles and aliases (`match_titles`) from
 Discover search terms (`search_text`), which also include developers.
+Index format 6 indexes `entry_ids` and `hidden_ids` by group key: match
+previews, conflicts and rejections read every identity of one group, and a
+full scan made one candidate cost about 7 ms on the real catalog.
 `Api.discover_index` (`DiscoverIndex`) builds it first in
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
@@ -175,7 +178,8 @@ catalog is off or the index is not built.
 
 Every eligible catalog group takes part, store-only works included. The
 Discover index is the effective index: it holds only entries of sites turned
-on (turned-off identities sit in `hidden_ids`, which matching never reads), with
+on (turned-off identities sit in `hidden_ids`, which matching never reads; only a
+rejection stores them), with
 one row per trusted catalog group and one per ungrouped work. So each eligible
 group counts once, and a group whose forum entry is turned off matches only
 on its enabled entries. Forum presence never breaks a tie.
@@ -287,8 +291,84 @@ first three return `catalog_off` or `not_ready` when the index is unavailable;
   what the migrate wrote (refusing with `error_code: "thread_changed"` if edited
   since), writes the former thread URLs back first, then restores all reset
   columns (including former `skipped_version`) and `f95_post` links, and removes
-  added `user`-origin store links. Without a token, it keeps the legacy `added`
-  behavior of clearing unchanged added URLs and `user`-origin store links.
+  added `user`-origin store links. When the apply kept both threads (store
+  links only), no thread state was reset, so it restores only
+  `skipped_version`, and only while it still holds the value the apply wrote
+  (`MigrateUndoSnapshot.version_skipped`); newer update-check results stay.
+  Without a token, it keeps the legacy `added` behavior of clearing unchanged
+  added URLs and `user`-origin store links.
+
+`match_library_games` leaves out candidate groups that share a `kind:id` with
+the game's `match_rejections` (`build_match_result(rejected=...)` in
+`core/match_selection.py`). The decision is made first, so a rejected rival
+never turns a tie into a sure match. The preview builders
+(`default_identity`, `build_match_candidate`, `build_match_result`) live in
+`core/match_selection.py` so the background review can use them.
+
+### Catalog match review
+
+`core/match_review.py` suggests catalog matches for unlinked games in the
+background. It never writes links or metadata and never sends a request.
+
+- **Trigger.** `DiscoverIndex` takes `on_ready` (called when `ensure()` finds or
+  makes a current index) and `on_stale` (a build starts, or the index is turned
+  off or removed). `ApiBase` passes `_on_discover_index_ready()`, which calls
+  `match_review.request(generation)`, and `match_review.invalidate`. There is no
+  timer. The generation key is the catalog SHA-256, the index file time, the
+  sites turned off and the LC and LC Plus state; `""` while the catalog is off
+  or the index is missing, building or built for other sites.
+- **Worker.** `MatchReviewWorker` runs one daemon pass at a time
+  (`wlib-match-review`). A request for the generation that is running or done
+  starts nothing (startup calls coalesce); `recheck=True` queues one more pass
+  that matches only games whose revision changed. A new generation or
+  `invalidate()` cancels the pass and drops every row, so a pass that ends
+  after a rebuild publishes nothing. `shutdown()` (atexit) cancels and joins
+  for at most 2 s. Results stay in memory on this device.
+- **Pass.** `scan_library()` reads game IDs in batches of 200 and opens the
+  index read-only once. A game is eligible when it has no F95 or LC thread, no
+  store link (`is_unlinked`) and `match_excluded` is off. `match_game()` runs
+  the Add-mode matcher on the title, folder and executable path and leaves out
+  rejected groups. A row needs one candidate that no other game owns.
+  `game_revision()` hashes the title, path, threads, links, exclusion and
+  rejections. The worker skips games whose revision it already checked.
+  A pass discards results for rows forgotten or replaced while it was running.
+- **Events.** After a pass and after rows are dropped, `wlib-match-review` is
+  posted with `{count}`.
+
+Bridge methods in `core/api_mixins/match_review.py` (`MatchReviewMixin`):
+
+- `get_match_review(include_rows=True)` returns `{state, count, rows}` with
+  `state` `unavailable`, `running` or `ready`. Each row is
+  `{game_id, revision, title, folder, result}`. The preview revision combines
+  the game revision and index generation. The `result` field holds the
+  `match_library_games` payload (candidates with `evidence`, `score`,
+  `identities` and the default `selected`). Rows whose game changed, was
+  linked, excluded or deleted are dropped and rechecked. Reading writes
+  nothing. Deferring is closing the review: the rows stay.
+- `reject_match_suggestion(game_id, key, revision)` checks the displayed
+  revision and group before adding every identity of the group
+  (`game_match.group_identity_keys()`: `entry_ids` and `hidden_ids`) to the
+  game's `match_rejections`, so the rejection holds through new group keys,
+  new titles, regrouping and a site turned on again. Other games still see the
+  group. Rejection returns an updated revision so the user can immediately
+  approve another candidate on the same row.
+- `set_game_match_excluded(game_id, excluded)` and
+  `clear_game_match_rejections(game_id)` change the two portable choices.
+  Explicit Find sources and Migrate ignore `match_excluded`.
+- `approve_match_review(items)` takes up to 500 `{game_id, key, selected, revision}`.
+  For each row it checks again that the game is still unlinked, not local
+  only, unchanged since the pass (`changed`), that a fresh match still offers
+  the key without a rejected ID (`stale`), that no other game owns it
+  (`conflict`, the row stays for review), and that every selected identity
+  belongs to it on a site in use (`not_eligible`, `site_off`). It then calls
+  the shared implementation of `apply_game_match(mode="add")` with a final
+  check of the game revision. Returns `{applied, failed, undo_token}` even
+  if the catalog becomes unavailable after some games were linked.
+- `undo_match_review(token)` uses the same guarded restore as `undo_game_match`.
+  The last 50 approved batches hold their own snapshots, independent of the
+  200-entry migration history. A game with later thread or store link edits
+  stays in `kept`, as does a game whose thread details would be overwritten.
+  Store-only Undo preserves later update results. Restored games are offered again.
 
 The publisher stores the F95 review count in the optional
 `f95_thread_details.rating_count` snapshot column. A positive number is a

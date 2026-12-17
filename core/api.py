@@ -15,6 +15,7 @@ from core.api_mixins.extension import ExtensionMixin
 from core.api_mixins.game_tools import GameToolsMixin
 from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
+from core.api_mixins.match_review import MatchReviewMixin
 from core.api_mixins.mods import ModsMixin
 from core.api_mixins.onboarding import OnboardingMixin
 from core.api_mixins.recipes import RecipesMixin
@@ -33,6 +34,8 @@ from core.versions import normalize_version as normalize_version
 
 
 class Api(
+    # Before DiscoverMixin, which it extends.
+    MatchReviewMixin,
     DiscoverMixin,
     LibraryMixin,
     SyncMixin,

@@ -29,7 +29,7 @@ from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 5
+INDEX_FORMAT = 6
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -103,14 +103,18 @@ CREATE TABLE entry_ids (
     PRIMARY KEY (kind, value, key)
 ) WITHOUT ROWID;
 -- Identities from sites turned off on this device, of groups that still have
--- a card. Only the library markers read them (a library game stays marked);
--- they are never shown, searched, linked or added.
+-- a card. Only the library markers and match rejections read them (a library
+-- game stays marked; a rejection keeps every ID of the group); they are never
+-- shown, searched, linked or added.
 CREATE TABLE hidden_ids (
     kind TEXT NOT NULL,
     value TEXT NOT NULL,
     key TEXT NOT NULL,
     PRIMARY KEY (kind, value, key)
 ) WITHOUT ROWID;
+-- The identities of one group (match previews, conflicts and rejections).
+CREATE INDEX entry_ids_key ON entry_ids (key);
+CREATE INDEX hidden_ids_key ON hidden_ids (key);
 """
 
 _GAME_COLUMNS = 28
@@ -980,8 +984,15 @@ class DiscoverIndex:
         *,
         enabled: Callable[[], bool],
         sites_off: Callable[[], Iterable[str]] = lambda: (),
+        on_ready: Callable[[], None] | None = None,
+        on_stale: Callable[[], None] | None = None,
     ) -> None:
         self.path: Path = Path(data_dir) / INDEX_FILE
+        # `on_ready` runs when `ensure` finds or makes a current index;
+        # `on_stale` when a build starts or the index is removed. Both run on
+        # the caller's thread and must return at once.
+        self._on_ready: Callable[[], None] | None = on_ready
+        self._on_stale: Callable[[], None] | None = on_stale
         self._enabled: Callable[[], bool] = enabled
         # The effective sites turned off on this device, read at each build.
         self._sites_off: Callable[[], Iterable[str]] = sites_off
@@ -1016,10 +1027,13 @@ class DiscoverIndex:
             while True:
                 if not self._enabled() or not catalog_sha256:
                     _remove(self.path)
+                    _notify(self._on_stale)
                     return False
                 off = sites_off_key(self._sites_off())
                 if index_is_current(self.path, catalog_sha256, off.split(",")):
+                    _notify(self._on_ready)
                     return built
+                _notify(self._on_stale)
                 self._building = True
                 try:
                     result = build_index(
@@ -1048,6 +1062,16 @@ class DiscoverIndex:
         """Delete the index; used when the catalog is turned off."""
         _remove(self.path)
         self.error = ""
+        _notify(self._on_stale)
+
+
+def _notify(callback: Callable[[], None] | None) -> None:
+    if callback is None:
+        return
+    try:
+        callback()
+    except Exception as exc:  # noqa: BLE001 - a listener must not break a build
+        print(f"[wLib] Discover index listener failed: {exc}")
 
 
 # --- Queries ---------------------------------------------------------------

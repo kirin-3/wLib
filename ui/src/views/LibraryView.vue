@@ -124,6 +124,7 @@ import {
   IconLayoutListFilled,
   IconFolderPlus,
   IconPlus,
+  IconLink,
   IconSparkles,
   IconZoom,
   IconHeartFilled,
@@ -204,6 +205,16 @@ import { loadPlatformCapabilities } from "../utils/platformCapabilities";
 import { filtersPaneMode, libraryFiltersPaneOpen } from "../utils/navLayout";
 import { useWindowCssWidth } from "../utils/windowWidth";
 import { notify, notifyError, notifyUndo } from "../utils/toast";
+import {
+  approveItems,
+  formatApproveOutcome,
+  formatUndoOutcome,
+  reviewButtonLabel,
+  reviewEntries,
+  withoutCandidate,
+  withoutGame,
+  type MatchReviewEntry,
+} from "../utils/matchReview";
 import {
   addTagCsv, applyBulkGameMatches, engineSnapshot, formatMigrateToast, isUnlinkedForFindLinks, launchModeApplicable, launchModeSnapshot,
   removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
@@ -861,13 +872,15 @@ const viewSortOptions = computed(() =>
       effectiveSort.value.sortBy === field,
   ).map((field) => ({ value: field, label: SORT_FIELD_LABELS[field] })),
 );
-const addMenuItems: MenuButtonItem[] = [
+const addMenuItems = computed<MenuButtonItem[]>(() => [
   { id: "import", label: "Import folder", icon: IconFolderPlus },
   { id: "archive", label: "Install from archive", icon: IconArchive },
-];
+  ...(matchReviewCount.value ? [{ id: "suggestions", label: "Suggested matches", icon: IconLink }] : []),
+]);
 const chooseAddMenuItem = (id: string) => {
   if (id === "import") showImportModal.value = true;
   else if (id === "archive") openInstallArchive();
+  else if (id === "suggestions") void openMatchReview();
 };
 
 // Rules locked by the active smart collection tab (cleared while editing its rules,
@@ -3231,6 +3244,136 @@ const dismissOwnershipReview = async () => {
   }
 };
 
+// --- Catalog match review ------------------------------------------------------
+// Background suggestions for unlinked games (core/match_review.py). Nothing is
+// saved until the user applies; Later hides the bar until new suggestions come.
+const matchReviewCount = ref(0);
+const matchReviewHiddenAt = ref(-1);
+const matchReviewOpen = ref(false);
+const matchReviewBusy = ref(false);
+const matchReviewProgress = ref("");
+const matchReviewEntries = ref<MatchReviewEntry[]>([]);
+const showMatchReviewBar = computed(
+  () => !!matchReviewProgress.value || (matchReviewCount.value > 0 && matchReviewCount.value > matchReviewHiddenAt.value),
+);
+
+const loadMatchReviewCount = async () => {
+  try {
+    const res = await api.getMatchReview(false);
+    matchReviewCount.value = res.success ? (res.count ?? 0) : 0;
+  } catch (err) {
+    console.error("Failed to load match review", err);
+  }
+};
+
+const handleMatchReviewEvent = (event: Event) => {
+  const detail = (event as CustomEvent<{ count?: unknown }>).detail;
+  const count = typeof detail?.count === "number" ? detail.count : 0;
+  matchReviewCount.value = count;
+  if (count === 0) matchReviewHiddenAt.value = -1;
+};
+
+const openMatchReview = async () => {
+  if (matchReviewBusy.value || matchReviewProgress.value) return;
+  matchReviewBusy.value = true;
+  try {
+    const res = await api.getMatchReview(true);
+    if (!res.success) {
+      notifyError(res.error || "Could not load suggested matches.");
+      return;
+    }
+    const byId = new Map(games.value.map((game) => [game.id, game]));
+    matchReviewEntries.value = reviewEntries(res.rows ?? [], byId);
+    matchReviewCount.value = matchReviewEntries.value.length;
+    if (!matchReviewEntries.value.length) {
+      notify("No suggested matches right now.", "info");
+      return;
+    }
+    matchReviewOpen.value = true;
+  } finally {
+    matchReviewBusy.value = false;
+  }
+};
+
+const hideMatchReview = () => {
+  matchReviewHiddenAt.value = matchReviewCount.value;
+};
+
+const rejectMatchSuggestion = async (game: GameRecord, key: string) => {
+  const row = matchReviewEntries.value.find(entry => entry.game.id === game.id);
+  if (!row) return;
+  const res = await api.rejectMatchSuggestion(game.id, key, row.revision);
+  if (!res.success) {
+    notifyError(res.error || "Could not save the rejection.");
+    return;
+  }
+  matchReviewEntries.value = withoutCandidate(matchReviewEntries.value, game.id, key, res.revision);
+  matchReviewCount.value = matchReviewEntries.value.length;
+  if (!matchReviewEntries.value.length) matchReviewOpen.value = false;
+};
+
+const excludeFromMatchReview = async (game: GameRecord) => {
+  const res = await api.setGameMatchExcluded(game.id, true);
+  if (!res.success) {
+    notifyError(res.error || "Could not save the choice.");
+    return;
+  }
+  matchReviewEntries.value = withoutGame(matchReviewEntries.value, game.id);
+  matchReviewCount.value = matchReviewEntries.value.length;
+  if (!matchReviewEntries.value.length) matchReviewOpen.value = false;
+  notifyUndo(`${game.title} stays local only.`, async () => {
+    await api.setGameMatchExcluded(game.id, false);
+  });
+};
+
+const runReviewChange = async <T,>(progress: string, action: () => Promise<T>) => {
+  matchReviewProgress.value = progress;
+  try {
+    return await action();
+  } catch (err) {
+    notifyError(err instanceof Error ? err.message : "Could not update suggested matches.");
+    return null;
+  } finally {
+    matchReviewProgress.value = "";
+    void loadMatchReviewCount();
+  }
+};
+
+const applyMatchReview = async (selections: FindLinksReviewSelection[]) => {
+  if (matchReviewProgress.value) return;
+  const revisions = new Map(matchReviewEntries.value.map(entry => [entry.game.id, entry.revision]));
+  const items = approveItems(selections.flatMap(pick => {
+    const revision = revisions.get(pick.game.id);
+    return pick.action === "apply" && revision
+      ? [{ game: pick.game, key: pick.key, selected: pick.selected, revision }]
+      : [];
+  }));
+  if (!items.length) return;
+  const res = await runReviewChange("Linking selected games…", () => api.approveMatchReview(items));
+  if (!res) return;
+  if (!res.success) {
+    notifyError(res.error || "Could not link the games.");
+    return;
+  }
+  const applied = res.applied ?? [];
+  const failed = res.failed ?? [];
+  const message = formatApproveOutcome(applied.length, failed);
+  if (applied.length && res.undo_token) {
+    const token = res.undo_token;
+    notifyUndo(message, async () => {
+      const undo = await runReviewChange("Undoing selected links…", () => api.undoMatchReview(token));
+      if (!undo) return;
+      if (!undo.success) {
+        notifyError(undo.error || "Could not undo.");
+        return;
+      }
+      if (undo.kept?.length) notify(formatUndoOutcome(undo.restored?.length ?? 0, undo.kept), "info");
+    });
+  } else if (failed.length) {
+    notifyError(message);
+  }
+};
+
 // --- Random game -------------------------------------------------------------
 // The pool is what the library shows now (tab, search, filters) without
 // wishlist entries (utils/randomPick.ts).
@@ -4152,9 +4295,11 @@ onMounted(() => {
     void loadRunningGames();
     void loadLibrarySettings();
     void loadOwnershipReview();
+    void loadMatchReviewCount();
   });
 });
 useEventListener(window, "wlib-refresh-library", handleLibraryRefresh);
+useEventListener(window, "wlib-match-review", handleMatchReviewEvent);
 useEventListener(window, "wlib-playtime-tick", handlePlaytimeTick);
 useEventListener(document, "click", handleDocumentClick);
 useEventListener(document, "keydown", handleLibraryKeyboard);
@@ -5294,6 +5439,45 @@ onUnmounted(() => {
         </div>
       </div>
 
+      <!-- Catalog match review: background suggestions wait for approval -->
+      <div
+        v-if="showMatchReviewBar"
+        class="smart-edit-bar mb-3 shrink-0"
+        role="region"
+        aria-label="Suggested catalog matches"
+        data-testid="match-review-bar"
+        data-controller-group
+      >
+        <div class="smart-edit-bar-title">
+          <IconLink class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
+          <span v-if="matchReviewProgress" role="status" class="text-sm">{{ matchReviewProgress }}</span>
+          <span v-else class="text-sm">
+            The game catalog found {{ reviewButtonLabel(matchReviewCount) }} for games without a source.
+            Nothing changes until you approve.
+          </span>
+        </div>
+        <div v-if="!matchReviewProgress" class="smart-edit-bar-actions">
+          <button
+            type="button"
+            class="smart-edit-btn smart-edit-btn--primary"
+            data-controller-primary
+            data-testid="match-review-open"
+            :disabled="matchReviewBusy"
+            @click="openMatchReview"
+          >
+            {{ matchReviewBusy ? "Loading…" : "Review" }}
+          </button>
+          <button
+            type="button"
+            class="smart-edit-btn"
+            data-testid="match-review-later"
+            @click="hideMatchReview"
+          >
+            Later
+          </button>
+        </div>
+      </div>
+
       <!-- Smart collection edit mode bar -->
       <div
         v-if="smartEdit"
@@ -6152,6 +6336,18 @@ onUnmounted(() => {
         :error="addGameError"
         @save="handleAddGame"
         @open-game="openExistingFromAdd"
+      />
+      <FindLinksReviewDialog
+        v-model="matchReviewOpen"
+        :entries="matchReviewEntries"
+        review-mode
+        title="Suggested matches"
+        description="The game catalog found these games. Nothing is saved until you apply. Pick a match, leave a game at None of these to decide later, or reject a wrong match."
+        submit-label="Link selected"
+        cancel-label="Later"
+        @apply="applyMatchReview"
+        @reject="rejectMatchSuggestion"
+        @exclude="excludeFromMatchReview"
       />
       <OwnershipReviewDialog
         v-model="ownershipReviewOpen"

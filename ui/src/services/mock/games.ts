@@ -89,6 +89,10 @@ export const readMockGames = (): GameRecord[] => {
                     url: item.url,
                   }))
               : [],
+            match_excluded: game.match_excluded === true,
+            match_rejections: Array.isArray(game.match_rejections)
+              ? game.match_rejections.filter((item): item is string => typeof item === "string")
+              : [],
             metadata_locked: coerceMetadataLocked(game.metadata_locked),
             locked_fields: normalizeLockedFields(game.locked_fields),
           }))

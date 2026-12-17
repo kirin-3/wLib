@@ -22,6 +22,9 @@ import type {
   GameMatchReason,
   GameMatchResult,
   GameRecord,
+  MatchReviewApproveItem,
+  MatchReviewFailure,
+  MatchReviewRow,
   StoreLink,
 } from "../api";
 import { compareVersions } from "../../utils/versionOrder.ts";
@@ -313,6 +316,31 @@ const buildMockCandidate = (
   };
 };
 
+/** Every identity of a mock catalog group, as a rejection stores them. */
+const mockGroupKeys = (item: MockMatchCatalogItem): string[] => [
+  ...(item.f95_id !== null ? [`f95:${item.f95_id}`] : []),
+  ...(item.lc_id !== null ? [`lc:${item.lc_id}`] : []),
+  ...(item.dlsite_ids ?? []).map((id) => `dlsite:${id}`),
+  ...(item.steam_id != null ? [`steam:${item.steam_id}`] : []),
+];
+
+const isReviewEligible = (game: GameRecord): boolean =>
+  !(game.f95_url || "").trim() &&
+  !(game.lc_url || "").trim() &&
+  !(game.links ?? []).length &&
+  !game.match_excluded;
+
+const reviewRevision = (game: GameRecord): string =>
+  JSON.stringify([
+    game.title || "",
+    game.exe_path || "",
+    game.f95_url || "",
+    game.lc_url || "",
+    (game.links ?? []).map((link) => `${link.source}:${link.id}`).sort(),
+    Boolean(game.match_excluded),
+    [...(game.match_rejections ?? [])].map((key) => key.toLowerCase()).sort(),
+  ]);
+
 // The sites of the game being matched, and a site a Replace row replaces;
 // set around one `match_library_games` row.
 let ownSites = new Set<string>();
@@ -523,6 +551,7 @@ const links = (entry: MockEntry): StoreLink[] => [
 export class MockDiscover {
   private readonly created = new Set<number>();
   private undoSeq = 1;
+  private readonly reviewUndo = new Map<string, { gameId: number; token: string }[]>();
   private readonly undoSnapshots = new Map<
     string,
     { gameId: number; before: GameRecord; afterF95: string; afterLc: string }
@@ -648,6 +677,8 @@ export class MockDiscover {
       localStorage.setItem("wlib-mock-games", JSON.stringify(games));
       return { success: true, mock: true, changed_game_ids: [gid], undo_token: token, site };
     }
+    const reviewResponse = this.respondMatchReview(method, args, library, building);
+    if (reviewResponse !== undefined) return reviewResponse;
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
@@ -988,6 +1019,178 @@ export class MockDiscover {
           version_skipped: versionSkipped,
           added: { f95_url: addF95, lc_url: addLc, links: addLinks },
         };
+      }
+      default:
+        return undefined;
+    }
+  }
+
+  /** The match review mocks (get_match_review, approve/reject/undo, exclusion). */
+  private respondMatchReview(
+    method: string,
+    args: unknown[],
+    library: Parameters<MockDiscover["respond"]>[2],
+    building: boolean,
+  ): unknown {
+    const save = (games: GameRecord[]) => localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+    const updateGame = (gameId: number, patch: Partial<GameRecord>): boolean => {
+      const games = readMockGames();
+      const index = games.findIndex((item) => item.id === gameId);
+      if (index === -1) return false;
+      games[index] = { ...games[index]!, ...patch };
+      save(games);
+      return true;
+    };
+    const rowFor = (game: GameRecord, games: GameRecord[]): MatchReviewRow | null => {
+      if (!isReviewEligible(game)) return null;
+      const folder = folderForExe(game.exe_path || "");
+      const result = mockMatchOne(game.title || "", folder, game.exe_path || "", games, readMockSettings().lc_enabled, game.id);
+      const rejected = new Set((game.match_rejections ?? []).map((key) => key.toLowerCase()));
+      const candidates = result.candidates.filter((cand) => {
+        const item = allMockMatchItems().find((entry) => entry.key === cand.key);
+        return !item || !mockGroupKeys(item).some((key) => rejected.has(key.toLowerCase()));
+      });
+      if (!candidates.some((cand) => !cand.conflict)) return null;
+      const match = result.match && candidates.some((c) => c.key === result.match?.key) ? result.match : null;
+      return {
+        game_id: game.id,
+        revision: reviewRevision(game),
+        title: game.title || "",
+        folder,
+        result: {
+          ...result,
+          status: match ? result.status : "unsure",
+          match,
+          candidates,
+          folder,
+          mode: "add",
+        },
+      };
+    };
+    switch (method) {
+      case "get_match_review": {
+        let mockCase = "";
+        try {
+          mockCase = localStorage.getItem("wlib-mock-match-review") || "";
+        } catch {
+          mockCase = "";
+        }
+        if (!library.catalogEnabled || building || mockCase === "unavailable") {
+          return { success: true, mock: true, state: "unavailable", count: 0, rows: [] };
+        }
+        const games = readMockGames();
+        const rows = mockCase === "empty" ? [] : games.flatMap((game) => rowFor(game, games) ?? []);
+        return {
+          success: true,
+          mock: true,
+          state: mockCase === "running" ? "running" : "ready",
+          count: rows.length,
+          rows: args[0] === false ? [] : rows,
+        };
+      }
+      case "set_game_match_excluded": {
+        const gameId = Number(args[0]);
+        if (typeof args[1] !== "boolean") return { success: false, error: "Invalid value" };
+        if (!updateGame(gameId, { match_excluded: args[1] })) {
+          return { success: false, error: "Game not found", error_code: "not_found" };
+        }
+        return { success: true, mock: true, changed_game_ids: [gameId], excluded: args[1] };
+      }
+      case "clear_game_match_rejections": {
+        const gameId = Number(args[0]);
+        const game = readMockGames().find((item) => item.id === gameId);
+        if (!game) return { success: false, error: "Game not found", error_code: "not_found" };
+        const cleared = (game.match_rejections ?? []).length;
+        if (cleared) updateGame(gameId, { match_rejections: [] });
+        return { success: true, mock: true, changed_game_ids: cleared ? [gameId] : [], cleared };
+      }
+      case "reject_match_suggestion": {
+        if (!library.catalogEnabled) return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
+        const gameId = Number(args[0]);
+        const item = allMockMatchItems().find((entry) => entry.key === args[1]);
+        if (!item) return { success: false, error: "This game is no longer in the catalog", error_code: "unknown_game" };
+        const game = readMockGames().find((entry) => entry.id === gameId);
+        if (!game) return { success: false, error: "Game not found", error_code: "not_found" };
+        if (args[2] !== reviewRevision(game)) return { success: false, error: "This suggestion is no longer current", error_code: "stale" };
+        const current = game.match_rejections ?? [];
+        const known = new Set(current.map((key) => key.toLowerCase()));
+        const added = mockGroupKeys(item).filter((key) => !known.has(key.toLowerCase()));
+        const patch = { match_rejections: [...current, ...added].slice(-200) };
+        if (added.length) updateGame(gameId, patch);
+        return { success: true, mock: true, changed_game_ids: added.length ? [gameId] : [], rejected: added, revision: reviewRevision({ ...game, ...patch }) };
+      }
+      case "approve_match_review": {
+        if (!library.catalogEnabled) return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };
+        if (!Array.isArray(args[0])) return { success: false, error: "Invalid review items" };
+        const applied: number[] = [];
+        const failed: MatchReviewFailure[] = [];
+        const tokens: { gameId: number; token: string }[] = [];
+        for (const raw of args[0] as MatchReviewApproveItem[]) {
+          const games = readMockGames();
+          const game = games.find((entry) => entry.id === Number(raw.game_id));
+          if (!game) {
+            failed.push({ game_id: Number(raw.game_id) || null, error: "Game not found", error_code: "not_found" });
+            continue;
+          }
+          if (game.match_excluded) {
+            failed.push({ game_id: game.id, error: "The game is marked local only", error_code: "excluded" });
+            continue;
+          }
+          if (raw.revision !== reviewRevision(game)) {
+            failed.push({ game_id: game.id, error: "The game changed after the review", error_code: "changed" });
+            continue;
+          }
+          const row = rowFor(game, games);
+          const cand = row?.result.candidates.find((entry) => entry.key === raw.key);
+          if (!row || !cand) {
+            failed.push({ game_id: game.id, error: "This suggestion is no longer current", error_code: "stale" });
+            continue;
+          }
+          if (cand.conflict) {
+            failed.push({ game_id: game.id, error: `Already in your library as ${cand.conflict.title}`, error_code: "conflict", conflict: cand.conflict });
+            continue;
+          }
+          if (!raw.selected.length) {
+            failed.push({ game_id: game.id, error: "No link was selected", error_code: "nothing_selected" });
+            continue;
+          }
+          const response = this.respond("apply_game_match", [game.id, raw.key, "add", false, raw.selected], library) as {
+            success?: boolean;
+            error?: string;
+            error_code?: string;
+            undo_token?: string;
+            changed_game_ids?: number[];
+          };
+          if (!response?.success || !response.changed_game_ids?.length) {
+            failed.push({ game_id: game.id, error: response?.error || "Nothing was saved", error_code: response?.error_code || "unchanged" });
+            continue;
+          }
+          applied.push(game.id);
+          tokens.push({ gameId: game.id, token: response.undo_token || "" });
+        }
+        let undoToken = "";
+        if (tokens.length) {
+          undoToken = `mock-review-${this.undoSeq++}`;
+          this.reviewUndo.set(undoToken, tokens);
+        }
+        return { success: true, mock: true, applied, failed, changed_game_ids: applied, undo_token: undoToken };
+      }
+      case "undo_match_review": {
+        const entries = this.reviewUndo.get(String(args[0] || ""));
+        if (!entries) return { success: false, error: "Undo information is no longer available", error_code: "undo_expired" };
+        this.reviewUndo.delete(String(args[0]));
+        const restored: number[] = [];
+        const kept: MatchReviewFailure[] = [];
+        for (const entry of entries) {
+          const response = this.respond("undo_game_match", [entry.gameId, null, entry.token], library) as {
+            success?: boolean;
+            error?: string;
+            error_code?: string;
+          };
+          if (response?.success) restored.push(entry.gameId);
+          else kept.push({ game_id: entry.gameId, error: response?.error || "Could not undo", error_code: response?.error_code || "failed" });
+        }
+        return { success: true, mock: true, restored, kept, changed_game_ids: restored };
       }
       default:
         return undefined;

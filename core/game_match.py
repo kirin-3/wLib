@@ -496,6 +496,24 @@ def _group_ids(conn: sqlite3.Connection, key: str) -> dict[str, set[str]]:
     return found
 
 
+def group_identity_keys(conn: sqlite3.Connection, key: str) -> dict[str, str]:
+    """Every `kind:id` identity of one group, shown or from a site turned off.
+
+    Maps the casefolded key to the key as the index stores it.
+    """
+    found: dict[str, str] = {}
+    for table in ("entry_ids", "hidden_ids"):
+        for kind, value in cast(
+            list[tuple[str, str]],
+            conn.execute(
+                f"SELECT kind, value FROM {table} WHERE key = ?", (key,)
+            ).fetchall(),
+        ):
+            identity = f"{kind.strip().lower()}:{value.strip()}"
+            _ = found.setdefault(identity.casefold(), identity)
+    return found
+
+
 def _conflicts(
     conn: sqlite3.Connection,
     key: str,

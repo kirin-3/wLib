@@ -10,7 +10,7 @@ import os
 import subprocess
 import sys
 import threading
-from collections.abc import Callable, Generator, Mapping, Sequence
+from collections.abc import Callable, Generator, Iterator, Mapping, Sequence
 from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
@@ -67,6 +67,8 @@ from core.api_mixins.types import (
 
 if TYPE_CHECKING:
     from webview import Window
+
+    from core.match_review import ScanItem
 
     from core.game_files import GameHooks, MoveJob, MoveOutcome
     from core.dlsite_purchases import PurchaseRead
@@ -482,16 +484,27 @@ class ApiBase:
         )
         from core.catalog_discover import DiscoverIndex
         from core.game_match import ExactNameCache
+        from core.match_review import MatchReviewWorker
 
+        self._game_match_cache: ExactNameCache = ExactNameCache()
+        # Read-only suggestions for unlinked games, one pass per index
+        # generation (core/match_review.py). Held in memory only.
+        self.match_review: MatchReviewWorker = hide_from_js(
+            MatchReviewWorker(
+                self._scan_match_review, on_change=self._post_match_review_count
+            )
+        )
+        _ = atexit.register(self.match_review.shutdown)
         # Device-local Discover index, built on the catalog thread.
         self.discover_index: DiscoverIndex = hide_from_js(
             DiscoverIndex(
                 get_data_dir(),
                 enabled=self._catalog_enabled,
                 sites_off=source_choices.sites_off,
+                on_ready=self._on_discover_index_ready,
+                on_stale=self.match_review.invalidate,
             )
         )
-        self._game_match_cache: ExactNameCache = ExactNameCache()
         if not self._catalog_enabled() or not self.catalog.installed_sha256():
             self.discover_index.remove()
         # Games Discover created in this session; only these may be discarded.
@@ -502,6 +515,10 @@ class ApiBase:
 
         self._migrate_undo_lock: threading.Lock = threading.Lock()
         self._migrate_undo_store: OrderedDict[str, MigrateUndoSnapshot] = OrderedDict()
+        # Keep each review batch independent of the smaller migration history.
+        self._match_review_undo_store: OrderedDict[
+            str, tuple[MigrateUndoSnapshot, ...]
+        ] = OrderedDict()
         from core.storage_cleanup import (
             StorageCleanupService,
             measure_all_actions,
@@ -1206,6 +1223,38 @@ class ApiBase:
         )
         self.source_resolver.enqueue(None)
         self._refresh_synced_library()
+
+    def _match_review_generation(self) -> str:
+        """The key of the usable index and the choices a review pass read ("" for none)."""
+        if not self._catalog_enabled() or not self.discover_index.ready():
+            return ""
+        sha256 = self.catalog.installed_sha256()
+        if not sha256 or not self.discover_index.is_current(sha256):
+            return ""
+        try:
+            built = self.discover_index.path.stat().st_mtime_ns
+        except OSError:
+            return ""
+        off = ",".join(sorted(source_choices.sites_off()))
+        lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
+        lc_plus = database.lc_plus_effective()
+        return f"{sha256}|{built}|{off}|{int(lc_enabled)}|{int(lc_plus)}"
+
+    def _on_discover_index_ready(self) -> None:
+        """Runs on the index thread: start a review pass for a new generation."""
+        _ = self.match_review.request(self._match_review_generation())
+
+    def _scan_match_review(
+        self, _generation: str, cancel: threading.Event, checked: Mapping[int, str]
+    ) -> Iterator[ScanItem]:
+        from core.match_review import scan_library
+
+        return scan_library(
+            self.discover_index.path, self._game_match_cache, cancel, checked
+        )
+
+    def _post_match_review_count(self, count: int) -> None:
+        self._post_ui_event("wlib-match-review", {"count": count})
 
     def _invalidate_discover_index(self) -> None:
         """Rebuild the offline Discover index when effective provider choices change."""

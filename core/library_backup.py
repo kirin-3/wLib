@@ -131,6 +131,9 @@ METADATA_FIELDS = (
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
+    # Catalog match review choices (wLib 1.1.0 ignores both keys).
+    database.MATCH_EXCLUDED_COLUMN,
+    database.MATCH_REJECTIONS_COLUMN,
     "links",
 )
 USER_STATE_FIELDS = (
@@ -243,6 +246,7 @@ BOOLEAN_GAME_FIELDS = (
     "block_network",
     "is_favorite",
     database.METADATA_LOCKED_COLUMN,
+    database.MATCH_EXCLUDED_COLUMN,
 )
 INTEGER_GAME_FIELDS = ("playtime_seconds",)
 REAL_GAME_FIELDS = (
@@ -1767,6 +1771,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return database.normalize_primary_source(value)
     if field == "ignored_sources":
         return json.dumps(database.normalize_ignored_sources(value))
+    if field == database.MATCH_REJECTIONS_COLUMN:
+        return json.dumps(database.normalize_match_rejections(value))
     if field in database.THREAD_STATE_COLUMNS:
         # NULL keeps the "not known yet" state.
         return database.coerce_thread_state(value)
@@ -2532,6 +2538,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         "aliases",
         "external_links",
         "ignored_sources",
+        database.MATCH_REJECTIONS_COLUMN,
         database.LOCKED_FIELDS_COLUMN,
     ):
         return _coerce_text(local_value).strip() in ("", "[]")

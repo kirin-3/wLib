@@ -19,6 +19,12 @@ class MigrateUndoSnapshot:
     columns: dict[str, object]
     f95_post_links: tuple[StoreLink, ...]
     added_links: tuple[tuple[str, str], ...]
+    # The `skipped_version` the apply wrote ("" for none). Undo of a change
+    # that kept both threads restores only this value, and only while it
+    # still holds.
+    version_skipped: str = ""
+    # Review Undo must not reset thread details edited after approval.
+    review_after: dict[str, object] | None = None
 
 
 class ProgressStatus(TypedDict):

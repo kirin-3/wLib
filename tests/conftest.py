@@ -94,6 +94,28 @@ def _stop_source_resolvers(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _stop_match_review_workers(monkeypatch):
+    """Stop each test's background match review pass before the next test.
+
+    A pass starts whenever a test makes a usable Discover index; it reads the
+    library and posts `wlib-match-review`, so it must not reach the next test.
+    """
+    from core.match_review import MatchReviewWorker
+
+    created: list[MatchReviewWorker] = []
+    real_init = MatchReviewWorker.__init__
+
+    def tracking_init(self: MatchReviewWorker, *args: object, **kwargs: object):
+        real_init(self, *args, **kwargs)  # pyright: ignore[reportArgumentType]
+        created.append(self)
+
+    monkeypatch.setattr(MatchReviewWorker, "__init__", tracking_init)
+    yield
+    for worker in created:
+        worker.shutdown()
+
+
+@pytest.fixture(autouse=True)
 def _no_catalog_startup_check(monkeypatch):
     """Api() would otherwise start a real catalog download on every construction."""
     from core.catalog import CatalogClient

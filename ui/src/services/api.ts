@@ -1735,6 +1735,10 @@ export interface GameRecord {
   latest_site?: string;
   primary_source?: string;
   ignored_sources?: string[];
+  /** Local only: no unsolicited catalog suggestions. Explicit search still works. */
+  match_excluded?: boolean;
+  /** Rejected catalog identities (`kind:id`); groups sharing one are never suggested. */
+  match_rejections?: string[];
   // One series per game ("" none) and its free position label.
   series?: string;
   series_order?: string;
@@ -2834,6 +2838,79 @@ export interface UndoGameMatchResponse extends ApiBasicResponse {
     lc_url: boolean;
     links: number;
   };
+}
+
+/** `unavailable`: catalog off or its index not ready; `running`: a pass is checking games. */
+export type MatchReviewState = "unavailable" | "running" | "ready";
+
+/** One background suggestion for an unlinked game. Nothing is saved until approval. */
+export interface MatchReviewRow {
+  game_id: number;
+  /** The game values the suggestion was made from; approval checks them again. */
+  revision: string;
+  title: string;
+  folder: string;
+  result: GameMatchResult;
+}
+
+export interface MatchReviewResponse extends ApiBasicResponse {
+  state?: MatchReviewState;
+  count?: number;
+  rows?: MatchReviewRow[];
+}
+
+export interface MatchReviewApproveItem {
+  revision: string;
+  game_id: number;
+  key: string;
+  /** Identity keys to store. */
+  selected: string[];
+}
+
+export type MatchReviewErrorCode =
+  | "not_found"
+  | "stale"
+  | "changed"
+  | "excluded"
+  | "linked"
+  | "conflict"
+  | "nothing_selected"
+  | "not_eligible"
+  | "site_off"
+  | "game_busy"
+  | "unchanged"
+  | "failed";
+
+export interface MatchReviewFailure {
+  game_id: number | null;
+  error: string;
+  error_code: MatchReviewErrorCode | string;
+  conflict?: GameMatchConflict;
+}
+
+export interface ApproveMatchReviewResponse extends ApiBasicResponse {
+  applied?: number[];
+  failed?: MatchReviewFailure[];
+  undo_token?: string;
+}
+
+export interface UndoMatchReviewResponse extends ApiBasicResponse {
+  restored?: number[];
+  /** Games edited since the approval keep their newer links. */
+  kept?: MatchReviewFailure[];
+}
+
+export interface RejectMatchSuggestionResponse extends ApiBasicResponse {
+  revision?: string;
+  rejected?: string[];
+}
+
+export interface SetGameMatchExcludedResponse extends ApiBasicResponse {
+  excluded?: boolean;
+}
+
+export interface ClearGameMatchRejectionsResponse extends ApiBasicResponse {
+  cleared?: number;
 }
 
 export interface CollectionsResponse extends ApiBasicResponse {
@@ -3966,6 +4043,36 @@ class ApiService {
       added ?? null,
       token ?? "",
     );
+  }
+
+  /** Background catalog suggestions for unlinked games; reading changes nothing. */
+  async getMatchReview(includeRows = true): Promise<MatchReviewResponse> {
+    return this.invoke<MatchReviewResponse>("get_match_review", includeRows);
+  }
+
+  /** Never suggest this catalog group, or one sharing an ID with it, for the game. */
+  async rejectMatchSuggestion(gameId: number, key: string, revision: string): Promise<RejectMatchSuggestionResponse> {
+    return this.invokeLibraryChange<RejectMatchSuggestionResponse>("reject_match_suggestion", gameId, key, revision);
+  }
+
+  /** Saves the selected identities of approved suggestions, each checked again. */
+  async approveMatchReview(items: MatchReviewApproveItem[]): Promise<ApproveMatchReviewResponse> {
+    return this.invokeLibraryChange<ApproveMatchReviewResponse>("approve_match_review", items);
+  }
+
+  /** Undoes an approved batch; a game edited since then keeps its newer links. */
+  async undoMatchReview(token: string): Promise<UndoMatchReviewResponse> {
+    return this.invokeLibraryChange<UndoMatchReviewResponse>("undo_match_review", token);
+  }
+
+  /** Local only: keep the game out of unsolicited suggestions. */
+  async setGameMatchExcluded(gameId: number, excluded: boolean): Promise<SetGameMatchExcludedResponse> {
+    return this.invokeLibraryChange<SetGameMatchExcludedResponse>("set_game_match_excluded", gameId, excluded);
+  }
+
+  /** Forgets every catalog match rejected for the game. */
+  async clearGameMatchRejections(gameId: number): Promise<ClearGameMatchRejectionsResponse> {
+    return this.invokeLibraryChange<ClearGameMatchRejectionsResponse>("clear_game_match_rejections", gameId);
   }
 
   async exportLibraryBackup(

@@ -10,6 +10,7 @@ import {
   formatMatchReasons,
   toggleSelection,
 } from "../utils/gameMatch";
+import { formatMatchEvidence } from "../utils/matchReview";
 import MatchIdentityPicker from "./MatchIdentityPicker.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { compareVersions } from "../utils/versionOrder";
@@ -46,12 +47,28 @@ const props = defineProps<{
   entries: FindLinksReviewEntry[];
   title?: string | undefined;
   submitLabel?: string | undefined;
+  /** Background suggestions: show evidence, Not this game and Keep local only. */
+  reviewMode?: boolean | undefined;
+  description?: string | undefined;
+  cancelLabel?: string | undefined;
 }>();
 const emit = defineEmits<{
   (event: "apply", selections: FindLinksReviewSelection[]): void;
+  (event: "reject", game: GameRecord, key: string): void;
+  (event: "exclude", game: GameRecord): void;
 }>();
 
 const dialog = useTemplateRef<HTMLElement>("dialog");
+// Keep large reviews responsive and keep picks across pages.
+const pageSize = 50;
+const page = ref(0);
+const pageCount = computed(() => props.reviewMode ? Math.max(1, Math.ceil(props.entries.length / pageSize)) : 1);
+const shownEntries = computed(() => props.reviewMode
+  ? props.entries.slice(page.value * pageSize, (page.value + 1) * pageSize)
+  : props.entries);
+const rowsPanel = useTemplateRef<HTMLElement>("rowsPanel");
+watch(page, () => rowsPanel.value?.scrollTo?.(0, 0));
+watch(pageCount, count => { page.value = Math.min(page.value, count - 1); });
 const picks = ref<Record<number, string>>({});
 // Selected identity keys of each game's picked candidate.
 const identityPicks = ref<Record<number, string[]>>({});
@@ -144,9 +161,10 @@ const close = () => {
 useModalKeyboard(dialog, () => isOpen.value, close);
 
 watch(
-  () => [isOpen.value, props.entries] as const,
-  async ([open]) => {
+  () => isOpen.value,
+  async (open) => {
     if (!open) return;
+    page.value = 0;
     resetPicks();
     await nextTick();
     dialog.value?.focus();
@@ -154,8 +172,32 @@ watch(
   { immediate: true },
 );
 
+// Rows can change while the dialog is open (a review rejection): keep the
+// picks that still exist, so other rows keep their choices.
+watch(
+  () => props.entries,
+  () => {
+    if (!isOpen.value) return;
+    const nextPicks: Record<number, string> = {};
+    const nextIdentities: Record<number, string[]> = {};
+    for (const entry of props.entries) {
+      const id = entry.game.id;
+      const pick = picks.value[id] ?? "";
+      const stillThere =
+        pick === UNLINK_PICK || entry.result.candidates.some((cand) => cand.key === pick && !cand.conflict);
+      nextPicks[id] = stillThere ? pick : "";
+      const identities = identityPicks.value[id];
+      if (stillThere && identities) nextIdentities[id] = identities;
+    }
+    picks.value = nextPicks;
+    identityPicks.value = nextIdentities;
+  },
+);
+
 const chosenCount = computed(
-  () => props.entries.filter((entry) => Boolean(picks.value[entry.game.id])).length,
+  () => props.entries.filter(({ game }) =>
+    picks.value[game.id] === UNLINK_PICK || Boolean(picks.value[game.id] && identityPicks.value[game.id]?.length),
+  ).length,
 );
 
 const setPick = (gameId: number, key: string) => {
@@ -224,7 +266,10 @@ const submit = () => {
                 {{ title || "Review source links" }}
               </h3>
               <p class="mt-1 text-xs" style="color: var(--text-muted)">
-                Pick a catalog match for each game you want to update, unlink a dead thread, or leave it at None of these.
+                {{
+                  description ||
+                    "Pick a catalog match for each game you want to update, unlink a dead thread, or leave it at None of these."
+                }}
               </p>
             </div>
           </div>
@@ -239,9 +284,14 @@ const submit = () => {
           </button>
         </div>
 
-        <div class="px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
+        <nav v-if="pageCount > 1" aria-label="Suggested matches pages" class="flex items-center justify-between gap-2 px-6 pt-3">
+          <button type="button" class="ui-card-btn" :disabled="page === 0" @click="page--">Previous</button>
+          <span class="text-sm" aria-live="polite">Page {{ page + 1 }} of {{ pageCount }}</span>
+          <button type="button" class="ui-card-btn" :disabled="page + 1 >= pageCount" @click="page++">Next</button>
+        </nav>
+        <div ref="rowsPanel" class="px-6 py-4 overflow-y-auto flex-1 min-h-0 space-y-4">
           <fieldset
-            v-for="entry in entries"
+            v-for="entry in shownEntries"
             :key="entry.game.id"
             role="radiogroup"
             :aria-label="entry.game.title"
@@ -264,7 +314,18 @@ const submit = () => {
                   {{ entry.folder }}
                 </div>
               </div>
+              <button
+                v-if="reviewMode"
+                type="button"
+                class="review-row-action shrink-0"
+                data-review-exclude
+                title="Do not suggest catalog matches for this game"
+                @click="emit('exclude', entry.game)"
+              >
+                Keep local only
+              </button>
               <span
+                v-else
                 class="review-mode-tag shrink-0"
                 :class="`review-mode-tag--${rowModeLabel(entry).toLowerCase()}`"
                 data-review-mode-tag
@@ -301,10 +362,14 @@ const submit = () => {
                 No catalog matches found.
               </p>
 
-              <label
+              <div
                 v-for="cand in entry.result.candidates"
                 :key="cand.key"
-                class="review-option"
+                class="flex items-start gap-2"
+                :data-review-candidate="cand.key"
+              >
+              <label
+                class="review-option flex-1 min-w-0"
                 :class="{ 'review-option--disabled': !!cand.conflict }"
               >
                 <input
@@ -332,11 +397,30 @@ const submit = () => {
                       — will be skipped
                     </span>
                   </span>
+                  <span
+                    v-if="reviewMode && formatMatchEvidence(cand.evidence)"
+                    class="block text-xs review-versions"
+                    data-review-evidence
+                  >
+                    {{ formatMatchEvidence(cand.evidence) }}
+                  </span>
                   <span v-if="cand.conflict" class="block text-xs review-conflict">
                     Already in your library as {{ cand.conflict.title }}
                   </span>
                 </span>
               </label>
+              <button
+                v-if="reviewMode"
+                type="button"
+                class="review-row-action shrink-0 mt-1"
+                data-review-reject
+                :aria-label="`Not this game: ${cand.title}`"
+                title="Never suggest this catalog game for this library game"
+                @click="emit('reject', entry.game, cand.key)"
+              >
+                Not this game
+              </button>
+              </div>
               <MatchIdentityPicker
                 v-if="pickedCandidate(entry) && !pickedCandidate(entry)!.conflict"
                 class="pl-7"
@@ -380,20 +464,22 @@ const submit = () => {
           style="border-top: 1px solid var(--border); background: var(--bg-inset)"
         >
           <span class="text-xs" style="color: var(--text-muted)">
-            {{ chosenCount }} selected
+            {{ chosenCount }} selected<span v-if="reviewMode && chosenCount > 500">. Select up to 500 games at a time.</span>
           </span>
           <div class="flex items-center gap-3">
             <button
               type="button"
               class="px-4 py-2 rounded-lg text-sm font-medium review-cancel"
+              data-review-cancel
               @click="close"
             >
-              Cancel
+              {{ cancelLabel || "Cancel" }}
             </button>
             <button
               type="button"
               class="ui-btn-solid px-5 py-2 rounded-lg text-sm font-bold"
               style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
+              :disabled="reviewMode && (!chosenCount || chosenCount > 500)"
               @click="submit"
             >
               {{ submitLabel || "Apply selected" }}
@@ -503,6 +589,24 @@ const submit = () => {
 
 .review-cancel {
   color: var(--text-secondary);
+}
+
+.review-row-action {
+  padding: 0.2rem 0.55rem;
+  border-radius: 0.45rem;
+  font-size: 0.72rem;
+  font-weight: 600;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+}
+.review-row-action:hover {
+  color: var(--text-primary);
+  background: var(--bg-overlay);
+}
+.review-row-action:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
 }
 .review-cancel:hover {
   color: var(--text-primary);

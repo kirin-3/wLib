@@ -22,6 +22,7 @@ from core import (
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.types import MigrateUndoSnapshot
 from core.catalog_discover import LibraryIdentity
+from core.match_review import game_revision, rejected_keys
 from core.sources.base import THREAD_COLUMNS, SourceRef
 from core.sources.identity import game_identities, source_in_use, thread_identity
 from core.versions import actionable_remote_version, compare_versions
@@ -143,7 +144,7 @@ class DiscoverMixin(LibraryMixin):
                 "download": self._download_state(card),
                 # The identities Wishlist can save, and the one it saves by default.
                 "identities": identities,
-                "selected": self._default_identity(identities, None),
+                "selected": match_selection.default_identity(identities, None),
             },
         }
 
@@ -275,7 +276,7 @@ class DiscoverMixin(LibraryMixin):
             *match_selection.discover_card_links(card)
         )
         if selected is None:
-            default = self._default_identity(identities, None)
+            default = match_selection.default_identity(identities, None)
             chosen = [default] if default else []
         elif isinstance(selected, list) and all(
             isinstance(item, str) for item in cast(list[object], selected)
@@ -381,149 +382,6 @@ class DiscoverMixin(LibraryMixin):
             games.discard(game)
         return {"success": True, "removed": True}
 
-    @staticmethod
-    def _default_identity(
-        identities: list[dict[str, str]],
-        supplied: tuple[str, str] | None,
-        *,
-        own_sites: Collection[str] = (),
-        prefer_sites: Collection[str] = (),
-    ) -> str:
-        """The one identity a preview selects by default ("" for none).
-
-        A site to replace comes first, then the identity that found the match,
-        then the first in site order. A site the game already has is never
-        the default, because a match fills only empty sites.
-        """
-        open_ids = [item for item in identities if item["site"] not in own_sites]
-        for item in identities:
-            if item["site"] in prefer_sites:
-                return item["key"]
-        if supplied is not None:
-            site, value = supplied
-            for item in open_ids:
-                if item["site"] == site and item["id"].casefold() == value.casefold():
-                    return item["key"]
-        return open_ids[0]["key"] if open_ids else ""
-
-    @staticmethod
-    def _candidate_sites(
-        f95_url: str, lc_url: str, links: list[dict[str, str]]
-    ) -> list[str]:
-        present: set[str] = set()
-        if f95_url:
-            present.add("f95")
-        if lc_url:
-            present.add("lc")
-        for link in links:
-            source = str(link.get("source") or "")
-            if source:
-                present.add(source)
-        return [site for site in match_selection.SITE_DISPLAY_ORDER if site in present]
-
-    def _build_match_candidate(
-        self,
-        conn: sqlite3.Connection,
-        scored: game_match.ScoredCandidate,
-        *,
-        exclude_id: int | None = None,
-        own_sites: Collection[str] = (),
-        prefer_sites: Collection[str] = (),
-    ) -> dict[str, object] | None:
-        card = match_selection.match_card_from_conn(conn, scored.key)
-        if card is None:
-            return None
-        f95_url, lc_url, links = match_selection.discover_card_links(
-            card, drop_claimed_lc=False, lc_requires_enabled=True
-        )
-        if not f95_url and not lc_url and not links:
-            return None
-        conflict = match_selection.find_match_conflict(
-            f95_url, lc_url, links, exclude_id=exclude_id
-        )
-        identities = match_selection.match_identities(f95_url, lc_url, links)
-        if scored.supplied is not None:
-            evidence = "id" if scored.dlsite else "group"
-        else:
-            evidence = "name" if scored.exact else "similar_name"
-        return {
-            "key": scored.key,
-            "title": str(card["title"]),
-            "version": str(card.get("version") or ""),
-            "developer": str(card.get("developer") or ""),
-            "engine": str(card.get("engine") or ""),
-            "sites": self._candidate_sites(f95_url, lc_url, links),
-            "score": round(scored.score, 4),
-            "f95_url": f95_url,
-            "lc_url": lc_url,
-            "links": links,
-            "identities": identities,
-            "selected": self._default_identity(
-                identities,
-                scored.supplied,
-                own_sites=own_sites,
-                prefer_sites=prefer_sites,
-            ),
-            "evidence": evidence,
-            "conflict": conflict,
-        }
-
-    def _build_match_result(
-        self,
-        conn: sqlite3.Connection,
-        decision: game_match.Decision,
-        version: str,
-        *,
-        exclude_id: int | None = None,
-        folder: str | None = None,
-        mode: Literal["add", "replace"] | None = None,
-        removed_sites: list[str] | None = None,
-        own_sites: Collection[str] = (),
-    ) -> dict[str, object]:
-        # A Replace row selects the thread it replaces.
-        prefer_sites: Collection[str] = removed_sites or (
-            [site for site in own_sites if site in THREAD_COLUMNS]
-            if mode == "replace"
-            else ()
-        )
-        candidates: list[dict[str, object]] = []
-        for scored in decision.candidates:
-            candidate = self._build_match_candidate(
-                conn,
-                scored,
-                exclude_id=exclude_id,
-                own_sites=own_sites,
-                prefer_sites=prefer_sites,
-            )
-            if candidate is not None:
-                candidates.append(candidate)
-        status = decision.status
-        match: dict[str, object] | None = None
-        if status == "sure" and decision.match is not None:
-            match = next(
-                (c for c in candidates if c["key"] == decision.match.key), None
-            )
-            if match is None:
-                status = "unsure" if candidates else "none"
-        elif not candidates:
-            status = "none"
-        conflict = match["conflict"] if match is not None else None
-        payload: dict[str, object] = {
-            "status": status,
-            "version": version,
-            "match": match,
-            "candidates": candidates,
-            "conflict": conflict,
-            "reasons": list(decision.reasons) if status == "unsure" else [],
-        }
-        if folder is not None:
-            payload["folder"] = folder
-        if mode is not None:
-            payload["mode"] = mode
-        if removed_sites is not None:
-            payload["removed_sites"] = removed_sites
-        return payload
-
     def _group_partner_decision(
         self,
         conn: sqlite3.Connection,
@@ -578,7 +436,9 @@ class DiscoverMixin(LibraryMixin):
                     exact=True,
                     supplied=(partner_site, partner_id),
                 )
-                candidate = self._build_match_candidate(conn, scored, exclude_id=gid)
+                candidate = match_selection.build_match_candidate(
+                    conn, scored, exclude_id=gid
+                )
                 if candidate is None:
                     continue
                 if partner_site == "f95" and not candidate.get("f95_url"):
@@ -675,7 +535,9 @@ class DiscoverMixin(LibraryMixin):
                         name=name,
                         folder=folder,
                     )
-                    results.append(self._build_match_result(conn, decision, version))
+                    results.append(
+                        match_selection.build_match_result(conn, decision, version)
+                    )
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
         return {"success": True, "results": results}
@@ -811,7 +673,7 @@ class DiscoverMixin(LibraryMixin):
                                 if ref.site not in THREAD_COLUMNS
                             ],
                         )
-                    results[str(gid)] = self._build_match_result(
+                    results[str(gid)] = match_selection.build_match_result(
                         conn,
                         decision,
                         version,
@@ -820,6 +682,7 @@ class DiscoverMixin(LibraryMixin):
                         mode=mode,
                         removed_sites=removed_sites,
                         own_sites={ref.site for ref in own},
+                        rejected=rejected_keys(game),
                     )
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
@@ -854,6 +717,19 @@ class DiscoverMixin(LibraryMixin):
         only the preview's default identity is stored. An empty list
         stores nothing. Each key must belong to the match.
         """
+        return self._apply_game_match(game_id, key, mode, allow_live, selected)
+
+    def _apply_game_match(
+        self,
+        game_id: object,
+        key: object,
+        mode: object,
+        allow_live: object,
+        selected: object,
+        *,
+        review_revision: str = "",
+        review_undo: list[MigrateUndoSnapshot] | None = None,
+    ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -906,7 +782,7 @@ class DiscoverMixin(LibraryMixin):
         eligible = {item["key"] for item in identities}
         if selected is None:
             own_sites = {ref.site for ref in game_identities(game)}
-            default = self._default_identity(
+            default = match_selection.default_identity(
                 identities,
                 None,
                 own_sites=own_sites,
@@ -1009,6 +885,16 @@ class DiscoverMixin(LibraryMixin):
         if add_lc:
             updates["lc_url"] = add_lc
 
+        if review_revision:
+            # The match and owner lookups can take time. Do not apply a
+            # review to a game changed while those checks were running.
+            current = database.get_games_by_ids([gid])
+            if not current or game_revision(current[0]) != review_revision:
+                return {
+                    "success": False,
+                    "error_code": "changed",
+                    "error": "The game changed after the review",
+                }
         snapshot_state = database.snapshot_thread_reset_state(gid)
         if snapshot_state is None:
             return {
@@ -1055,20 +941,29 @@ class DiscoverMixin(LibraryMixin):
         if changed:
             after_f95 = add_f95 if add_f95 else existing_f95
             after_lc = add_lc if add_lc else existing_lc
-            undo_token = self._store_migrate_undo(
-                MigrateUndoSnapshot(
-                    game_id=gid,
-                    before_f95_url=existing_f95,
-                    before_lc_url=existing_lc,
-                    after_f95_url=after_f95,
-                    after_lc_url=after_lc,
-                    columns=snapshot_cols,
-                    f95_post_links=tuple(snapshot_f95_posts),
-                    added_links=tuple(
-                        (link["source"], link["id"]) for link in links_to_add
-                    ),
-                )
+            after_state = (
+                database.snapshot_thread_reset_state(gid)
+                if review_undo is not None and updates
+                else None
             )
+            snapshot = MigrateUndoSnapshot(
+                review_after=after_state[0] if after_state else None,
+                game_id=gid,
+                before_f95_url=existing_f95,
+                before_lc_url=existing_lc,
+                after_f95_url=after_f95,
+                after_lc_url=after_lc,
+                columns=snapshot_cols,
+                f95_post_links=tuple(snapshot_f95_posts),
+                added_links=tuple(
+                    (link["source"], link["id"]) for link in links_to_add
+                ),
+                version_skipped=version_skipped,
+            )
+            if review_undo is None:
+                undo_token = self._store_migrate_undo(snapshot)
+            else:
+                review_undo.append(snapshot)
             self._game_links_changed(gid)
         return {
             "success": True,
@@ -1194,6 +1089,16 @@ class DiscoverMixin(LibraryMixin):
         self, game_id: object = None, added: object = None, token: object = ""
     ) -> dict[str, object]:
         """Undo an `apply_game_match` or `unlink_game_thread`, if still unchanged."""
+        return self._undo_game_match(game_id, added, token)
+
+    def _undo_game_match(
+        self,
+        game_id: object,
+        added: object = None,
+        token: object = "",
+        *,
+        review_snapshot: MigrateUndoSnapshot | None = None,
+    ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -1220,9 +1125,11 @@ class DiscoverMixin(LibraryMixin):
         if busy:
             return {"success": False, "error": busy, "error_code": "game_busy"}
 
-        if resolved_token:
-            with self._migrate_undo_lock:
-                snapshot = self._migrate_undo_store.get(resolved_token)
+        if resolved_token or review_snapshot is not None:
+            snapshot = review_snapshot
+            if snapshot is None:
+                with self._migrate_undo_lock:
+                    snapshot = self._migrate_undo_store.get(resolved_token)
             if snapshot is None or snapshot.game_id != gid:
                 return {
                     "success": False,
@@ -1241,6 +1148,28 @@ class DiscoverMixin(LibraryMixin):
                     "error": "The game's threads changed after the migrate",
                     "error_code": "thread_changed",
                 }
+            if review_snapshot is not None:
+                # Review starts from an unlinked game. A later store link
+                # edit protects the entire row, including any added thread.
+                links = {
+                    (link["source"], link["id"])
+                    for link in database.get_game_links(gid)
+                }
+                if snapshot.review_after is not None and any(
+                    game.get(field) != value
+                    for field, value in snapshot.review_after.items()
+                ):
+                    return {
+                        "success": False,
+                        "error_code": "details_changed",
+                        "error": "The game's thread details changed after approval",
+                    }
+                if links != set(snapshot.added_links):
+                    return {
+                        "success": False,
+                        "error_code": "links_changed",
+                        "error": "The game's links changed after approval",
+                    }
             url_updates: dict[str, object] = {}
             if not self._thread_field_matches(
                 "f95", current_f95, snapshot.before_f95_url
@@ -1248,12 +1177,32 @@ class DiscoverMixin(LibraryMixin):
                 url_updates["f95_url"] = snapshot.before_f95_url
             if not self._thread_field_matches("lc", current_lc, snapshot.before_lc_url):
                 url_updates["lc_url"] = snapshot.before_lc_url
+            threads_kept = self._thread_field_matches(
+                "f95", snapshot.before_f95_url, snapshot.after_f95_url
+            ) and self._thread_field_matches(
+                "lc", snapshot.before_lc_url, snapshot.after_lc_url
+            )
             try:
                 if url_updates:
                     _ = database.update_game(gid, url_updates)
-                _ = database.restore_thread_reset_state(
-                    gid, snapshot.columns, snapshot.f95_post_links
-                )
+                if not threads_kept:
+                    _ = database.restore_thread_reset_state(
+                        gid, snapshot.columns, snapshot.f95_post_links
+                    )
+                elif snapshot.version_skipped and (
+                    str(game.get("skipped_version") or "").strip()
+                    == snapshot.version_skipped
+                ):
+                    # Store links only: no thread state was reset, so newer
+                    # update-check results stay. Only the skip goes back.
+                    _ = database.update_game(
+                        gid,
+                        {
+                            "skipped_version": str(
+                                snapshot.columns.get("skipped_version") or ""
+                            )
+                        },
+                    )
                 removed_links = (
                     database.remove_game_links(
                         gid, list(snapshot.added_links), origin="user"
@@ -1268,8 +1217,9 @@ class DiscoverMixin(LibraryMixin):
                     "success": False,
                     "error": str(exc) or "Could not undo game migration",
                 }
-            with self._migrate_undo_lock:
-                _ = self._migrate_undo_store.pop(resolved_token, None)
+            if resolved_token:
+                with self._migrate_undo_lock:
+                    _ = self._migrate_undo_store.pop(resolved_token, None)
             self._game_links_changed(gid)
             return {
                 "success": True,
