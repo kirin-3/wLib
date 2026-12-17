@@ -231,7 +231,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
   }
   const ignoredSet = new Set(game.ignored_sources || []);
   const allEntries = buildMockEntries(game);
-  const off = readMockSettings().sources_off;
+  const off = readMockSettings().effective_sources_off;
   const siteOff = (entry: MockSourceEntry) => off.includes(entry.site);
   const turnedOff = (entry: MockSourceEntry) =>
     siteOff(entry) || (entry.origin === "own" && entry.site !== "f95" && !sourceInUse(game, entry.site));

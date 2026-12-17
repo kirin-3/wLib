@@ -79,6 +79,10 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   save_backup_keep: "all",
   catalog_enabled: true,
   sources_off: [],
+  sources_override_enabled: false,
+  sources_off_override: [],
+  effective_sources_off: [],
+  local_only: false,
   providers: [
     { id: "f95", display_name: "F95Zone", capabilities: ["identify", "values", "version", "thread_states", "builds"] },
     { id: "lc", display_name: "LewdCorner", capabilities: ["identify", "values", "version", "thread_states", "builds"] },
@@ -297,6 +301,25 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         .map((provider) => provider.id)
         .filter((id) => (source.sources_off as unknown[]).includes(id))
       : [],
+    sources_override_enabled: source.sources_override_enabled === true,
+    sources_off_override: Array.isArray(source.sources_off_override)
+      ? DEFAULT_MOCK_SETTINGS.providers
+        .map((provider) => provider.id)
+        .filter((id) => (source.sources_off_override as unknown[]).includes(id))
+      : [],
+    effective_sources_off: (() => {
+      const normalize = (raw: unknown): string[] => (
+        Array.isArray(raw)
+          ? DEFAULT_MOCK_SETTINGS.providers
+            .map((provider) => provider.id)
+            .filter((id) => (raw as unknown[]).includes(id))
+          : []
+      );
+      return source.sources_override_enabled === true
+        ? normalize(source.sources_off_override)
+        : normalize(source.sources_off);
+    })(),
+    local_only: source.local_only === true,
     providers: DEFAULT_MOCK_SETTINGS.providers,
     source_tags_enabled: source.source_tags_enabled !== false,
     lc_enabled: source.lc_enabled === true,

@@ -29,6 +29,8 @@ from core.archive_formats import ARCHIVE_SUFFIXES as _ARCHIVE_SUFFIXES
 from core.downloads import roots, seeding, torrent_settings
 from core.downloads.bencode import TorrentMeta, parse_torrent
 from core.downloads.transfer import DownloadError
+from core.network_policy import explicit_network_scope
+from core.source_choices import local_only
 
 LOW_DISK_BYTES = 512 * 1024 * 1024
 PEER_HINT_SECONDS = 20.0
@@ -241,6 +243,13 @@ class _Job:
             archive_path, folder_path = (
                 (path, "") if payload_kind == "archive" else ("", path)
             )
+        restricted = local_only()
+        seed_suspended = bool(
+            restricted and self.stage == "done" and self.seed_state == "seeding"
+        )
+        seed_prompt_suppressed = bool(
+            restricted and self.stage == "done" and self.seed_state == "awaiting_answer"
+        )
         return {
             "job_id": self.id,
             "game_id": self.game_id,
@@ -254,10 +263,14 @@ class _Job:
             "error": self.error,
             "archive_path": archive_path,
             "folder_path": folder_path,
-            "peers": self.peers,
-            "upload_speed": self.upload_speed,
+            "peers": 0 if (restricted and self.stage == "done") else self.peers,
+            "upload_speed": (
+                0 if (restricted and self.stage == "done") else self.upload_speed
+            ),
             "ratio": (self.uploaded / self.total) if self.total else 0.0,
             "seed_state": self.seed_state,
+            "seed_suspended": seed_suspended,
+            "seed_prompt_suppressed": seed_prompt_suppressed,
             "paused": self.paused,
             "payload_kind": payload_kind,
             "installed": self.installed,
@@ -312,6 +325,8 @@ class TorrentSupervisor:
         self._closing = False
         self._engine_missing = False
         self._restarts: list[float] = []
+        self._restart_timer: threading.Timer | None = None
+        self._permitted_jobs: set[str] = set()
         self._open: set[Path] = set()
         self._last_disk_check = 0.0
         # The download queue's share of the shared limit (KiB/s, 0 = unlimited).
@@ -392,6 +407,20 @@ class TorrentSupervisor:
             _log(f"helper exited with code {proc.returncode}")
             if self._engine_missing:
                 return
+            if local_only():
+                # Never restart the helper or contact peers/trackers
+                # automatically under Local only. Any one-time permit expires
+                # on crash so a fresh user action is required.
+                self._permitted_jobs.clear()
+                for job in self._jobs.values():
+                    job.restarting = False
+                    job.speed = job.upload_speed = job.peers = 0
+                    job.last_status_at = None
+                    if job.stage == "downloading":
+                        job.paused = True
+                        job.stage = job.phase = "paused"
+                        self._save_state(job)
+                return
             delay = self._count_restart()
         self._schedule_restart(delay)
 
@@ -426,15 +455,24 @@ class TorrentSupervisor:
         return self._backoff[min(len(self._restarts) - 1, len(self._backoff) - 1)]
 
     def _schedule_restart(self, delay: float | None) -> None:
-        if delay is None:
+        if delay is None or local_only():
             return
         timer = threading.Timer(delay, self._restart)
         timer.daemon = True
+        with self._lock:
+            if self._restart_timer is not None:
+                self._restart_timer.cancel()
+            self._restart_timer = timer
         timer.start()
 
     def _restart(self) -> None:
         with self._lock:
+            self._restart_timer = None
             if self._closing or self._gave_up:
+                return
+            if local_only():
+                for job in self._jobs.values():
+                    job.restarting = False
                 return
             if self._spawn() or self._engine_missing:
                 return
@@ -473,8 +511,13 @@ class TorrentSupervisor:
                 if job is not None:
                     job.removed.set()
 
-    @staticmethod
-    def _wants_helper(job: _Job) -> bool:
+    def _wants_helper(self, job: _Job) -> bool:
+        if local_only():
+            return (
+                job.stage == "downloading"
+                and not job.paused
+                and job.id in self._permitted_jobs
+            )
         if job.stage in ("downloading", "paused"):
             return True
         return job.stage == "done" and job.seed_state in ("seeding", "awaiting_answer")
@@ -563,12 +606,19 @@ class TorrentSupervisor:
     def _on_finished(self, job: _Job) -> None:
         if job.stage not in ("downloading", "paused"):
             return
+        self._permitted_jobs.discard(job.id)
         job.bytes = job.total
         job.stage = "done"
         job.phase = "finished"
         job.speed = 0
         job.error = ""
         job.last_status_at = None
+        if local_only():
+            # Under Local only, a confirmed one-time transfer never starts
+            # automatic seeding and never alters the saved seeding preference.
+            # Installation remains immediately available.
+            self._end_seeding(job)
+            return
         decision = seeding.decide_after_finish(torrent_settings.seed_mode())
         if decision == seeding.ASK:
             job.seed_state, job.phase = "awaiting_answer", "awaiting_seed_answer"
@@ -593,6 +643,10 @@ class TorrentSupervisor:
         self, job: _Job, item: dict[str, object], now: float
     ) -> None:
         if job.seed_state not in ("seeding", "awaiting_answer"):
+            return
+        if local_only():
+            job.upload_speed = job.peers = 0
+            job.last_status_at = None
             return
         job.upload_speed = _int(item.get("up"))
         job.peers = _int(item.get("peers"))
@@ -655,6 +709,7 @@ class TorrentSupervisor:
             self._fail(job, str(event.get("message") or "Torrent download failed"))
 
     def _fail(self, job: _Job, message: str) -> None:
+        self._permitted_jobs.discard(job.id)
         if job.added:
             # Drop it from the helper so a retry can add it again.
             _ = self._send({"cmd": "remove", "id": job.id})
@@ -746,12 +801,15 @@ class TorrentSupervisor:
         paused: bool = False,
         job_id: str = "",
         root: Path | None = None,
+        allow_network_once: bool = False,
     ) -> str:
         """Start a job: `fetch` returns the `.torrent` bytes (it may raise DownloadError).
 
         With `paused` the torrent is fetched, checked and added to the helper
         paused; it moves data only after `resume()` (the download queue's slot).
         """
+        if local_only() and not allow_network_once:
+            raise DownloadError("Local only is enabled on this device.")
         target_root = root if root is not None else roots.current_root()
         if not roots.is_available(target_root):
             raise DownloadError(roots.MSG_ROOT_MISSING)
@@ -770,12 +828,27 @@ class TorrentSupervisor:
             job.area = roots.torrent_area(target_root)
             job.paused = paused
             self._jobs[job.id] = job
-        threading.Thread(target=self._run, args=(job, fetch), daemon=True).start()
+            if allow_network_once:
+                self._permitted_jobs.add(job.id)
+        threading.Thread(
+            target=self._run,
+            args=(job, fetch, allow_network_once),
+            daemon=True,
+        ).start()
         return job.id
 
-    def _run(self, job: _Job, fetch: Callable[[], bytes]) -> None:
+    def _run(
+        self,
+        job: _Job,
+        fetch: Callable[[], bytes],
+        allow_network_once: bool = False,
+    ) -> None:
         try:
-            data = fetch()
+            if allow_network_once:
+                with explicit_network_scope():
+                    data = fetch()
+            else:
+                data = fetch()
             if job.cancel.is_set():
                 raise DownloadError("cancelled")
             try:
@@ -857,6 +930,8 @@ class TorrentSupervisor:
             job.stage = "paused" if job.paused else "downloading"
             job.phase = job.stage
             self._save_state(job)
+            if local_only() and (job.paused or job.id not in self._permitted_jobs):
+                return
             if not self._spawn():
                 self._fail(job, MSG_UNAVAILABLE)
                 return
@@ -896,6 +971,7 @@ class TorrentSupervisor:
 
     def pause(self, job_id: str) -> bool:
         with self._lock:
+            self._permitted_jobs.discard(job_id)
             job = self._jobs.get(job_id)
             if job is not None and job.stage == "fetching":
                 # No helper torrent yet: `_prepare` adds it paused.
@@ -904,6 +980,9 @@ class TorrentSupervisor:
             if job is None or job.stage != "downloading":
                 return False
             job.auto_paused = False
+            if local_only() and job.added:
+                _ = self._send({"cmd": "remove", "id": job.id})
+                job.added = False
             self._set_paused(job, True)
             self._save_state(job)
             return True
@@ -921,9 +1000,13 @@ class TorrentSupervisor:
             return True  # `_schedule_restart` has a timer; `ready` adds the job.
         return self._spawn()
 
-    def resume(self, job_id: str) -> bool:
+    def resume(self, job_id: str, *, allow_network_once: bool = False) -> bool:
         """Resume a paused job, or retry a failed one that still has its folder."""
         with self._lock:
+            if local_only() and not allow_network_once:
+                return False
+            if allow_network_once:
+                self._permitted_jobs.add(job_id)
             job = self._jobs.get(job_id)
             if job is not None and job.stage == "fetching":
                 # Takes back a pause given during the fetch.
@@ -972,6 +1055,7 @@ class TorrentSupervisor:
         job = self._jobs.get(job_id)
         if job is None or job.stage not in (*ACTIVE_STAGES, "failed"):
             return None
+        self._permitted_jobs.discard(job_id)
         job.cancel.set()
         job.stage = job.phase = "cancelled"
         job.error = ""
@@ -1085,6 +1169,8 @@ class TorrentSupervisor:
             if not seed:
                 self._end_seeding(job)
                 return True
+            if local_only():
+                return False
             job.seed_state, job.phase = "seeding", "seeding"
             job.last_status_at = None
             job.paused = False
@@ -1158,10 +1244,66 @@ class TorrentSupervisor:
             _ = self._jobs.pop(job_id, None)
             return True
 
+    def apply_policy(self) -> None:
+        """Suspend or resume torrent activity when Local only changes."""
+        with self._lock:
+            if local_only():
+                if self._restart_timer is not None:
+                    self._restart_timer.cancel()
+                    self._restart_timer = None
+                self._permitted_jobs.clear()
+                for job in self._jobs.values():
+                    job.restarting = False
+                    if job.stage == "done" and job.seed_state in (
+                        "seeding",
+                        "awaiting_answer",
+                    ):
+                        if job.added:
+                            _ = self._send({"cmd": "remove", "id": job.id})
+                            job.added = False
+                        job.upload_speed = job.peers = 0
+                        job.last_status_at = None
+                        job.paused = True
+                        self._save_state(job)
+                    elif job.stage in ("downloading", "paused"):
+                        if job.added:
+                            _ = self._send({"cmd": "remove", "id": job.id})
+                            job.added = False
+                        job.speed = job.upload_speed = job.peers = 0
+                        if job.stage == "downloading":
+                            job.paused = True
+                            job.stage = job.phase = "paused"
+                            self._save_state(job)
+                return
+            to_seed: list[_Job] = []
+            for job in list(self._jobs.values()):
+                if job.stage != "done" or job.seed_state != "seeding":
+                    continue
+                if seeding.limit_reached(
+                    job.uploaded,
+                    job.total,
+                    job.seeding_seconds,
+                    torrent_settings.seed_ratio(),
+                    torrent_settings.seed_hours(),
+                ):
+                    self._end_seeding(job)
+                    continue
+                job.paused = False
+                job.last_status_at = None
+                self._save_state(job)
+                to_seed.append(job)
+            if to_seed and self._spawn() and self._ready:
+                for job in to_seed:
+                    if not job.added and job.folder is not None:
+                        self._add_to_helper(job)
+
     def shutdown(self) -> None:
         """Ask the helper to save and exit; used when wLib quits."""
         with self._lock:
             self._closing = True
+            if self._restart_timer is not None:
+                self._restart_timer.cancel()
+                self._restart_timer = None
             proc = self._proc
             _ = self._send({"cmd": "shutdown"})
         if proc is not None:
@@ -1259,9 +1401,10 @@ class TorrentSupervisor:
                 with self._lock:
                     self._jobs[job.id] = job
         with self._lock:
+            self._permitted_jobs.clear()
             for job in list(self._jobs.values()):
                 self._delete_if_unused(job)
-        if resumed:
+        if resumed and not local_only():
             self._start_helper_after_load()
 
     def _start_helper_after_load(self) -> None:

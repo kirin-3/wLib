@@ -34,6 +34,7 @@ from core.downloads.queue import (
 from core.downloads.manager import RESUMABLE_HOSTS, DownloadManager, Resolve
 from core.downloads.torrents import MSG_LOW_DISK, TorrentSupervisor
 from core.downloads.transfer import DownloadError, delete_part
+from core.network_policy import has_explicit_scope
 
 _TORRENT_DETAIL_KEYS = (
     "stage",
@@ -43,6 +44,8 @@ _TORRENT_DETAIL_KEYS = (
     "ratio",
     "ratio_target",
     "seed_state",
+    "seed_suspended",
+    "seed_prompt_suppressed",
     "archive_path",
     "folder_path",
     "payload_kind",
@@ -196,10 +199,12 @@ class TorrentWorker:
             fetch,
             paused=True,
             job_id=job.id,
+            allow_network_once=has_explicit_scope(),
             **extra_root,
         )
 
     def start(self, job: QueueJob) -> None:
+        allow_once = has_explicit_scope()
         root = self._root(job)
         if not roots.is_available(root):
             raise DownloadError(roots.MSG_ROOT_MISSING)
@@ -230,19 +235,20 @@ class TorrentWorker:
                 self._fetch_for(self._rpdl_id(job)),
                 paused=False,
                 job_id=job.id,
+                allow_network_once=allow_once,
                 **extra_root,
             )
             return
         if snapshot.get("stage") == "fetching":
             # Prepared paused, or paused during the fetch: it moves data
             # once the `.torrent` arrives.
-            _ = supervisor.resume(job.id)
+            _ = supervisor.resume(job.id, allow_network_once=allow_once)
             return
         if snapshot.get("stage") == "done":
             # A finished torrent has nothing to resume: the next tick reads
             # its "done" stage and makes the job ready.
             return
-        if not supervisor.resume(job.id):
+        if not supervisor.resume(job.id, allow_network_once=allow_once):
             refreshed = self._snapshot(job.id) or {}
             # "done": it finished between the snapshot and the resume.
             if refreshed.get("stage") not in ("downloading", "done"):

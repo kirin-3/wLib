@@ -23,8 +23,12 @@ from datetime import UTC, datetime
 from http.client import HTTPResponse
 from pathlib import Path
 from typing import Protocol, cast
-from urllib.request import Request, urlopen
+from urllib.request import Request
 
+from core.network_policy import open_game_request as urlopen
+
+from core.network_policy import explicit_network_scope
+from core.source_choices import automatic_network_allowed
 from core.catalog_format import (
     MANIFEST_GENERATED_AT,
     MANIFEST_KEY,
@@ -151,6 +155,7 @@ class CatalogClient:
         *,
         app_version: str,
         enabled: Callable[[], bool] = lambda: True,
+        network_allowed: Callable[[], bool] = automatic_network_allowed,
         opener: Opener = _urllib_open,
         clock: Callable[[], float] = time.time,
         on_installed: Callable[[], object] | None = None,
@@ -161,6 +166,7 @@ class CatalogClient:
         self._startup_callback_done: bool = False
         self._app_version: str = app_version
         self._enabled: Callable[[], bool] = enabled
+        self._network_allowed: Callable[[], bool] = network_allowed
         self._opener: Opener = opener
         self._clock: Callable[[], float] = clock
         self._lock: threading.Lock = threading.Lock()
@@ -270,14 +276,20 @@ class CatalogClient:
             "checking": self._checking,
         }
 
-    def start_background(self, *, force: bool = False) -> bool:
+    def start_background(
+        self, *, force: bool = False, allow_network_once: bool = False
+    ) -> bool:
         """Start a check on a daemon thread; False if one is already running."""
         with self._lock:
             if self._checking:
                 return False
             self._checking = True
         try:
-            threading.Thread(target=self._run_check, args=(force,), daemon=True).start()
+            threading.Thread(
+                target=self._run_check,
+                args=(force, allow_network_once),
+                daemon=True,
+            ).start()
         except Exception as exc:
             # A catalog problem must never stop the app from starting.
             print(f"[wLib] Could not start the catalog check: {exc}")
@@ -286,7 +298,7 @@ class CatalogClient:
             return False
         return True
 
-    def _run_check(self, force: bool) -> None:
+    def _run_check(self, force: bool, allow_network_once: bool = False) -> None:
         if not self._startup_callback_done:
             # Once per start, the callback also sees a snapshot that an
             # earlier run installed; the callback decides if it has work.
@@ -294,7 +306,11 @@ class CatalogClient:
             if self.installed_sha256():
                 self._call_on_installed()
         try:
-            _ = self.check(force=force, _claimed=True)
+            _ = self.check(
+                force=force,
+                allow_network_once=allow_network_once,
+                _claimed=True,
+            )
         except Exception as exc:  # never let a catalog problem escape the thread
             print(f"[wLib] Catalog check failed: {exc}")
 
@@ -307,7 +323,11 @@ class CatalogClient:
             print(f"[wLib] Catalog install callback failed: {exc}")
 
     def check(
-        self, *, force: bool = False, _claimed: bool = False
+        self,
+        *,
+        force: bool = False,
+        allow_network_once: bool = False,
+        _claimed: bool = False,
     ) -> dict[str, object]:
         """Fetch the manifest and install a newer snapshot when there is one."""
         if not _claimed:
@@ -319,14 +339,21 @@ class CatalogClient:
                     }
                 self._checking = True
         try:
-            return self._check(force)
+            return self._check(force, allow_network_once=allow_network_once)
         finally:
             with self._lock:
                 self._checking = False
 
-    def _check(self, force: bool) -> dict[str, object]:
+    def _may_dispatch(self, *, allow_network_once: bool) -> bool:
+        return bool(allow_network_once or self._network_allowed())
+
+    def _check(
+        self, force: bool, *, allow_network_once: bool = False
+    ) -> dict[str, object]:
         if not self._enabled():
             return {"success": True, "skipped": "disabled"}
+        if not self._may_dispatch(allow_network_once=allow_network_once):
+            return {"success": True, "skipped": "local_only"}
         sidecar = self._read_sidecar()
         last = _parse_time(sidecar.get("last_check"))
         interval = (
@@ -338,11 +365,23 @@ class CatalogClient:
             return {"success": True, "skipped": "recent"}
         sidecar["last_check"] = _utc_now(self._clock)
         try:
-            updated = self._update(sidecar)
+            if allow_network_once:
+                with explicit_network_scope():
+                    updated = self._update(sidecar, allow_network_once=True)
+            else:
+                updated = self._update(sidecar, allow_network_once=False)
+        except CatalogError as exc:
+            if str(exc) == "Local only is enabled":
+                return {"success": True, "skipped": "local_only"}
+            sidecar["last_error"] = str(exc) or type(exc).__name__
+            self._write_sidecar_if_enabled(sidecar)
+            return {"success": False, "error": sidecar["last_error"]}
         except Exception as exc:
             sidecar["last_error"] = str(exc) or type(exc).__name__
             self._write_sidecar_if_enabled(sidecar)
             return {"success": False, "error": sidecar["last_error"]}
+        if not self._may_dispatch(allow_network_once=allow_network_once):
+            return {"success": True, "skipped": "local_only"}
         sidecar["last_error"] = None
         self._write_sidecar_if_enabled(sidecar)
         if updated:
@@ -367,7 +406,11 @@ class CatalogClient:
         digest = cast(dict[str, object], snapshot).get(SNAPSHOT_SHA256)
         return digest if isinstance(digest, str) else ""
 
-    def _fetch_manifest(self, url: str) -> dict[str, object]:
+    def _fetch_manifest(
+        self, url: str, *, allow_network_once: bool = False
+    ) -> dict[str, object]:
+        if not self._may_dispatch(allow_network_once=allow_network_once):
+            raise CatalogError("Local only is enabled")
         with closing(self._opener(url, self._headers())) as response:
             data = response.read(MAX_MANIFEST_BYTES + 1)
         if len(data) > MAX_MANIFEST_BYTES:
@@ -380,9 +423,11 @@ class CatalogClient:
             raise CatalogError("The catalog manifest is not an object")
         return cast(dict[str, object], manifest)
 
-    def _update(self, sidecar: dict[str, object]) -> bool:
+    def _update(
+        self, sidecar: dict[str, object], *, allow_network_once: bool = False
+    ) -> bool:
         url = manifest_url()
-        manifest = self._fetch_manifest(url)
+        manifest = self._fetch_manifest(url, allow_network_once=allow_network_once)
         version = manifest.get(MANIFEST_SCHEMA_VERSION)
         if not isinstance(version, int) or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise CatalogError("The published catalog needs a newer version of wLib")
@@ -443,7 +488,13 @@ class CatalogClient:
         os.close(db_fd)
         try:
             with os.fdopen(xz_fd, "wb") as target:
-                self._download(snapshot_url(url, path), target, size, digest)
+                self._download(
+                    snapshot_url(url, path),
+                    target,
+                    size,
+                    digest,
+                    allow_network_once=allow_network_once,
+                )
             limit = snapshot.get(SNAPSHOT_UNCOMPRESSED_SIZE)
             db_digest = self._decompress(
                 xz_tmp,
@@ -451,7 +502,9 @@ class CatalogClient:
                 limit if isinstance(limit, int) else MAX_UNCOMPRESSED_BYTES,
             )
             self._verify(db_tmp)
-            if not self._enabled():
+            if not self._enabled() or not self._may_dispatch(
+                allow_network_once=allow_network_once
+            ):
                 return False
             _replace_retrying(db_tmp, self.catalog_path)
             self._sync_dir()
@@ -467,11 +520,23 @@ class CatalogClient:
         sidecar[SIDECAR_DB_SHA256] = db_digest
         return True
 
-    def _download(self, url: str, target: _Writable, size: int, digest: str) -> None:
+    def _download(
+        self,
+        url: str,
+        target: _Writable,
+        size: int,
+        digest: str,
+        *,
+        allow_network_once: bool = False,
+    ) -> None:
+        if not self._may_dispatch(allow_network_once=allow_network_once):
+            raise CatalogError("Local only is enabled")
         hasher = hashlib.sha256()
         received = 0
         with closing(self._opener(url, self._headers())) as response:
             while chunk := response.read(_CHUNK):
+                if not self._may_dispatch(allow_network_once=allow_network_once):
+                    raise CatalogError("Local only is enabled")
                 received += len(chunk)
                 if received > size or received > MAX_SNAPSHOT_BYTES:
                     raise CatalogError(

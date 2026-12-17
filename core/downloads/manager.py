@@ -314,6 +314,9 @@ class DownloadManager:
             return job
 
     def _spawn(self, job: _Job, work: Callable[[_Signals], None]) -> None:
+        from core.network_policy import explicit_network_scope, has_explicit_scope
+
+        permitted = has_explicit_scope()
         with self._lock:
             previous = job.thread
             if previous is not None:
@@ -328,7 +331,11 @@ class DownloadManager:
                 # run two transfers of one job (they would share a part file).
                 if previous is not None:
                     previous.join()
-                work(signals)
+                if permitted:
+                    with explicit_network_scope():
+                        work(signals)
+                else:
+                    work(signals)
 
             thread = threading.Thread(target=target, daemon=True)
             job.thread = thread

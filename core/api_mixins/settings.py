@@ -25,7 +25,16 @@ from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
 from core.api_mixins.base import ApiBase
 from core import display_server, lewdcorner, render_mode, source_tags
-from core.source_choices import SOURCES_OFF_SETTING, normalize_sources_off
+from core.source_choices import (
+    ALL_POLICY_SETTINGS,
+    LOCAL_ONLY_SETTING,
+    SOURCES_OFF_OVERRIDE_SETTING,
+    SOURCES_OFF_SETTING,
+    SOURCES_OVERRIDE_ENABLED_SETTING,
+    build_policy,
+    current_policy,
+    normalize_sources_off,
+)
 from core.api_mixins.types import (
     OpenPathResult,
     URLResponseContext,
@@ -95,10 +104,21 @@ class SettingsMixin(ApiBase):
         except Exception as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
 
-    def check_catalog_now(self) -> dict[str, object]:
+    def check_catalog_now(
+        self, allow_network_once: object = False
+    ) -> dict[str, object]:
+        from core.network_policy import require_explicit_network_action
+
         if not self._catalog_enabled():
             return {"success": False, "error": "The game catalog is turned off"}
-        started = self._start_catalog(force=True)
+        if blocked := require_explicit_network_action(
+            action="catalog check",
+            allow_network_once=allow_network_once,
+        ):
+            return blocked
+        started = self._start_catalog(
+            force=True, allow_network_once=allow_network_once is True
+        )
         return {**self.get_catalog_status(), "started": started}
 
     def get_settings(self) -> dict[str, object]:
@@ -124,6 +144,9 @@ class SettingsMixin(ApiBase):
             )
             folders, default_folder = get_library_folders()
             in_app_download_folder = download_roots.configured_folder()
+            policy = build_policy(
+                {key: get_setting_fn(key) for key in ALL_POLICY_SETTINGS}
+            )
 
             return {
                 "proton_path": str(get_setting_fn("proton_path") or ""),
@@ -200,10 +223,17 @@ class SettingsMixin(ApiBase):
                     get_setting_fn("storage_recount_after_changes") == "true"
                 ),
                 "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
-                # Sites turned off in Settings (design D11), in provider order.
+                # Sites turned off in Settings (design D11), in provider order,
+                # plus device-local override and Local only policy.
                 SOURCES_OFF_SETTING: normalize_sources_off(
                     get_setting_fn(SOURCES_OFF_SETTING)
                 ),
+                SOURCES_OVERRIDE_ENABLED_SETTING: policy.override_enabled,
+                SOURCES_OFF_OVERRIDE_SETTING: normalize_sources_off(
+                    get_setting_fn(SOURCES_OFF_OVERRIDE_SETTING)
+                ),
+                "effective_sources_off": policy.effective_sources_off_list,
+                LOCAL_ONLY_SETTING: policy.local_only,
                 "providers": [
                     {
                         "id": provider.id,
@@ -250,12 +280,21 @@ class SettingsMixin(ApiBase):
             "lc_plus_check": self._lc_plus_check(),
         }
 
-    def check_lc_plus(self) -> dict[str, object]:
+    def check_lc_plus(self, allow_network_once: object = False) -> dict[str, object]:
         """ "Check now": detect the LC Plus tier and return the new LC Plus state."""
         from core import lewdcorner_plus
         from core.database import get_setting
+        from core.network_policy import require_explicit_network_action
 
-        detection = lewdcorner_plus.detect("check_now")
+        if blocked := require_explicit_network_action(
+            action="LewdCorner Plus check",
+            site="lc",
+            allow_network_once=allow_network_once,
+        ):
+            return {**blocked, **self._lc_plus_settings(get_setting)}
+        detection = lewdcorner_plus.detect(
+            "check_now", allow_network_once=allow_network_once is True
+        )
         status = self._lc_plus_settings(get_setting)
         skipped = detection["skipped"]
         if skipped and skipped != "running":
@@ -266,10 +305,13 @@ class SettingsMixin(ApiBase):
                 "no_candidates": "The game catalog has no LC Plus threads to check",
                 "no_extension": "Open a browser with the wLib extension and its LewdCorner switch on",
                 "failed": "LewdCorner did not answer. Try again later",
+                "provider_disabled": "LewdCorner is turned off in Settings.",
+                "local_only": "Local only is enabled on this device.",
             }
             return {
                 "success": False,
                 "code": skipped,
+                "error_code": skipped,
                 "error": errors.get(skipped, "Could not check LC Plus"),
                 **status,
             }
@@ -429,6 +471,43 @@ class SettingsMixin(ApiBase):
                     "error": "Sources must be a list of sites",
                 }
             sources_off = normalize_sources_off(items)
+        sources_override_enabled: bool | None = None
+        if SOURCES_OVERRIDE_ENABLED_SETTING in settings_map:
+            raw_override_enabled = settings_map[SOURCES_OVERRIDE_ENABLED_SETTING]
+            if not isinstance(raw_override_enabled, bool):
+                return {
+                    "success": False,
+                    "field": SOURCES_OVERRIDE_ENABLED_SETTING,
+                    "error": "Device override must be true or false",
+                }
+            sources_override_enabled = raw_override_enabled
+        sources_off_override: list[str] | None = None
+        if SOURCES_OFF_OVERRIDE_SETTING in settings_map:
+            raw_override = settings_map[SOURCES_OFF_OVERRIDE_SETTING]
+            override_items = (
+                cast(list[object], raw_override)
+                if isinstance(raw_override, list)
+                else None
+            )
+            if override_items is None or not all(
+                isinstance(item, str) for item in override_items
+            ):
+                return {
+                    "success": False,
+                    "field": SOURCES_OFF_OVERRIDE_SETTING,
+                    "error": "Device override sources must be a list of sites",
+                }
+            sources_off_override = normalize_sources_off(override_items)
+        local_only_value: bool | None = None
+        if LOCAL_ONLY_SETTING in settings_map:
+            raw_local_only = settings_map[LOCAL_ONLY_SETTING]
+            if not isinstance(raw_local_only, bool):
+                return {
+                    "success": False,
+                    "field": LOCAL_ONLY_SETTING,
+                    "error": "Local only must be true or false",
+                }
+            local_only_value = raw_local_only
         lc_plus_mode: str | None = None
         if lewdcorner.LC_PLUS_MODE in settings_map:
             raw_mode = settings_map[lewdcorner.LC_PLUS_MODE]
@@ -817,13 +896,17 @@ class SettingsMixin(ApiBase):
                 source_tags_changed = now_on != was_on
             if save_backup_keep is not None:
                 update_setting_fn("save_backup_keep", save_backup_keep)
-            sites_changed: frozenset[str] = frozenset()
+            policy_before = current_policy()
             if sources_off is not None:
-                was_off = set(
-                    normalize_sources_off(get_setting_fn(SOURCES_OFF_SETTING))
-                )
-                sites_changed = frozenset(was_off ^ set(sources_off))
                 pending[SOURCES_OFF_SETTING] = json.dumps(sources_off)
+            if sources_override_enabled is not None:
+                pending[SOURCES_OVERRIDE_ENABLED_SETTING] = (
+                    "true" if sources_override_enabled else "false"
+                )
+            if sources_off_override is not None:
+                pending[SOURCES_OFF_OVERRIDE_SETTING] = json.dumps(sources_off_override)
+            if local_only_value is not None:
+                pending[LOCAL_ONLY_SETTING] = "true" if local_only_value else "false"
             fill_lc = False
             lc_changed = False
             detect_lc_plus = False
@@ -856,30 +939,50 @@ class SettingsMixin(ApiBase):
                 if "custom_play_statuses" in settings_map
                 else None,
             )
+            policy_after = current_policy()
+            sites_changed = (
+                policy_before.effective_sources_off ^ policy_after.effective_sources_off
+            )
+            local_only_changed = policy_before.local_only != policy_after.local_only
             if "html_builtin_player" in pending:
                 self._schedule_steam_sync()
             if source_tags_changed:
                 # LC, DLsite and VNDB tags join or leave every game's tags.
                 self.source_resolver.enqueue(None)
             if sites_changed:
+                self._game_match_cache.clear()
+                self._invalidate_discover_index()
+                if not local_only_changed:
+                    # Fail queued jobs of a turned-off site now, not at the next tick.
+                    self._download_queue.apply_policy()
                 threading.Thread(
                     target=self._apply_sources_off_change,
                     args=(sites_changed,),
                     daemon=True,
                 ).start()
+            if local_only_changed:
+                self._apply_local_only_change(policy_after.local_only)
+            if sites_changed or local_only_changed:
+                self._post_ui_event(
+                    "wlib-network-policy-changed",
+                    {
+                        "local_only": policy_after.local_only,
+                        "effective_sources_off": policy_after.effective_sources_off_list,
+                    },
+                )
             if fill_lc or lc_changed:
                 threading.Thread(
                     target=self._apply_lc_setting_change,
                     kwargs={"turned_on": fill_lc},
                     daemon=True,
                 ).start()
-            if detect_lc_plus:
+            if detect_lc_plus and policy_after.automatic_site_allowed("lc"):
                 self._start_lc_plus_detection("settings")
             if catalog_change is False:
                 self.catalog.remove()
                 self.discover_index.remove()
                 self._game_match_cache.clear()
-            elif catalog_change is True:
+            elif catalog_change is True and policy_after.automatic_game_network_allowed:
                 _ = self._start_catalog(force=True)
             if any(key in torrent_values for key in torrent_settings.HELPER_KEYS):
                 from core.downloads.torrents import supervisor as torrent_supervisor

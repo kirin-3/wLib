@@ -15,6 +15,7 @@ import {addedNotice, FAILURE_ACTION_LABELS} from '../../utils/downloadQueue';
 import {SITE_SETTINGS_ROUTE} from '../../utils/extensionSiteSettings';
 import {notify} from '../../utils/toast';
 import {confirmAction} from '../../utils/confirm';
+import {isLocalOnly} from '../../utils/networkPolicy';
 import {copyText} from '../../utils/copyText';
 import {useModalKeyboard} from '../../utils/modalKeyboard';
 import {onRadioGroupKeydown, radioTabStop} from '../../utils/radioGroup';
@@ -39,6 +40,7 @@ const loading = ref(false);
 const rpdl = ref<RpdlSearchResponse | null>(null);
 const rpdlLoading = ref(false);
 const rpdlError = ref('');
+const RPDL_LOCAL_ONLY_NOTE = 'Local only is on. Choose Search RPDL to search once.';
 const chosenTorrent = ref<RpdlTorrent | null>(null);
 // Set once the user picks something, so a late RPDL answer never changes the choice.
 let userChose = false;
@@ -94,7 +96,7 @@ function onRpdlToggle(event: Event) {
   rpdlUserToggled = true;
   rpdlOpen.value = details.open;
 }
-const rpdlSummaryInfo = computed(() => rpdlSummary(rpdl.value, {loading: rpdlLoading.value, error: rpdlError.value, chosen: !!chosenTorrent.value}));
+const rpdlSummaryInfo = computed(() => rpdlSummary(rpdl.value, {loading: rpdlLoading.value, error: rpdlError.value, chosen: !!chosenTorrent.value, localOnly: rpdlError.value === RPDL_LOCAL_ONLY_NOTE}));
 const onlySuitablePatches = computed(() => !modMode.value && wishlisted.value && ordered.value.suitable.length > 0
   && ordered.value.suitable.every(build => !canSelect(build)));
 const close = () => { generation++; rpdlGeneration++; pickerSession++; if (passwordCopyTimer) { clearTimeout(passwordCopyTimer); passwordCopyTimer = null; } passwordCopied.value = false; if (game.value) void api.closeUpdateDownloadLinks(game.value.id); downloads.close(); };
@@ -150,7 +152,9 @@ function openPicker() {
   exportNotice.value = ''; exportError.value = ''; sentMessage.value = '';
   void loadLinks(downloads.initialSite.value);
   if (modMode.value) { rpdl.value = null; return; }
-  void loadRpdl(false);
+  // Under Local only the thread read asks once; RPDL waits for its own Retry.
+  if (isLocalOnly()) { rpdl.value = null; rpdlLoading.value = false; rpdlError.value = RPDL_LOCAL_ONLY_NOTE; }
+  else void loadRpdl(false);
   void loadExportSettings();
 }
 function selectSite(site: DownloadSite) {
@@ -563,11 +567,11 @@ async function copyArchivePassword() {
             <div v-if="rpdlLoading" class="flex items-center gap-2 text-sm py-2" style="color: var(--text-muted)">
               <IconLoader2 class="w-4 h-4 animate-spin" aria-hidden="true" />Searching RPDL…
             </div>
-            <div v-else-if="rpdlError" class="callout callout-danger" role="alert">
+            <div v-else-if="rpdlError" class="callout" :class="rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'callout-warn' : 'callout-danger'" :role="rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'status' : 'alert'">
               <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
               <div class="flex-1 min-w-0">
                 <p>{{ rpdlError }}</p>
-                <button type="button" class="ui-card-btn modal-btn mt-3" @click="loadRpdl(true)"><IconRefresh class="w-4 h-4" aria-hidden="true" />Retry</button>
+                <button type="button" class="ui-card-btn modal-btn mt-3" @click="loadRpdl(true)"><IconRefresh class="w-4 h-4" aria-hidden="true" />{{ rpdlError === RPDL_LOCAL_ONLY_NOTE ? 'Search RPDL' : 'Retry' }}</button>
               </div>
             </div>
             <p v-else-if="!rpdl?.results?.length" class="text-sm" style="color: var(--text-muted)">No matching torrents on RPDL.</p>

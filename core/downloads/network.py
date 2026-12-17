@@ -9,6 +9,8 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
+from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
+
 
 def cloudflare_refusal(exc: HTTPError) -> bool:
     """True when Cloudflare refused the client signature (HTTP 403, error code: 1010)."""
@@ -53,6 +55,10 @@ class _Redirect(HTTPRedirectHandler):
     ) -> Request | None:
         if not allowed(newurl, self.domains):
             raise URLError("redirect to an unrelated host refused")
+        try:
+            assert_network_allowed(url=newurl)
+        except NetworkPolicyBlockedError as exc:
+            raise URLError(exc.message) from exc
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
@@ -64,6 +70,10 @@ def open_host(
 ) -> HTTPResponse:
     if not allowed(request.full_url, domains):
         raise URLError("unrelated host refused")
+    try:
+        assert_network_allowed(url=request.full_url)
+    except NetworkPolicyBlockedError as exc:
+        raise URLError(exc.message) from exc
     if user_agent and not request.has_header("User-agent"):
         request.add_header("User-Agent", user_agent)
     return cast(

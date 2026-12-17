@@ -1155,11 +1155,17 @@ class LibraryMixin(ApiBase):
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not add game"}
 
+        from core.source_choices import automatic_site_allowed
+
         self.cover_cache.wake()
         self._schedule_steam_sync()
         # Discover adds from catalog data only and sends no F95 request.
+        # Under Local only or when F95 is off, skip background F95 backfill.
         metadata_pending = (
-            fetch_metadata and bool(normalized_url) and game_id is not None
+            fetch_metadata
+            and bool(normalized_url)
+            and game_id is not None
+            and automatic_site_allowed("f95")
         )
         if metadata_pending:
             assert game_id is not None
@@ -1885,9 +1891,16 @@ class LibraryMixin(ApiBase):
 
         return {"success": True, "modified_at": modified_at}
 
-    def lookup_thread_details(self, url: str) -> dict[str, object]:
+    def lookup_thread_details(
+        self, url: str, allow_network_once: object = False
+    ) -> dict[str, object]:
         """Read thread metadata for a new archive install through the paced scraper."""
         from core.f95zone import extract_thread_id, split_thread_title
+        from core.network_policy import (
+            explicit_network_scope,
+            require_explicit_network_action,
+            request_allowed,
+        )
 
         normalized = normalize_thread_url(url)
         if not extract_thread_id(normalized):
@@ -1895,8 +1908,23 @@ class LibraryMixin(ApiBase):
                 "success": False,
                 "error": "A valid F95Zone thread URL is required.",
             }
+        if blocked := require_explicit_network_action(
+            action="F95Zone thread lookup",
+            site="f95",
+            allow_network_once=allow_network_once,
+        ):
+            return blocked
         try:
-            metadata = self.scraper.get_thread_metadata(normalized)
+            if allow_network_once is True:
+                with explicit_network_scope(sites=("f95",)):
+                    metadata = self.scraper.get_thread_metadata(normalized)
+            else:
+                metadata = self.scraper.get_thread_metadata(normalized)
+            allowed, code, message = request_allowed(
+                site="f95", allow_once=allow_network_once is True
+            )
+            if not allowed:
+                return {"success": False, "error": message, "error_code": code}
             if not metadata.get("success"):
                 return {
                     "success": False,

@@ -16,6 +16,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Literal, TypedDict
 
 from core import database, extension_bridge, game_lookup, lewdcorner
+from core.network_policy import NetworkPolicyBlockedError, explicit_network_scope
+from core.source_choices import local_only, site_enabled
 
 logger = logging.getLogger(__name__)
 
@@ -52,8 +54,12 @@ def _parse_time(value: str | None) -> datetime | None:
         return None
 
 
-def skip_reason(trigger: Trigger) -> str:
+def skip_reason(trigger: Trigger, *, allow_network_once: bool = False) -> str:
     """Why a detection would not run now, or "" when it can run."""
+    if not site_enabled("lc"):
+        return "provider_disabled"
+    if local_only() and not allow_network_once:
+        return "local_only"
     if not lewdcorner.setting_enabled(database.get_setting("lc_enabled")):
         return "lc_off"
     if lewdcorner.plus_mode(database.get_setting(lewdcorner.LC_PLUS_MODE)) != "auto":
@@ -86,12 +92,12 @@ def _store(signal: str | None) -> None:
             logger.exception("LC Plus listener failed")
 
 
-def detect(trigger: Trigger) -> Detection:
+def detect(trigger: Trigger, *, allow_network_once: bool = False) -> Detection:
     """Run one detection unless another runs or a skip rule applies."""
     if not _single_flight.acquire(blocking=False):
         return {"result": None, "skipped": "running"}
     try:
-        reason = skip_reason(trigger)
+        reason = skip_reason(trigger, allow_network_once=allow_network_once)
         if reason:
             return {"result": None, "skipped": reason}
         candidates = game_lookup.premium_lc_threads(MAX_CANDIDATES)
@@ -104,12 +110,27 @@ def detect(trigger: Trigger) -> Detection:
         read = False
         failed = False
         for thread_id in candidates:
+            if not site_enabled("lc") or (local_only() and not allow_network_once):
+                return {
+                    "result": None,
+                    "skipped": "local_only" if local_only() else "provider_disabled",
+                }
             try:
-                response = extension_bridge.fetch(
-                    f"https://lewdcorner.com/threads/{thread_id}/",
-                    site="lc",
-                    background=True,
-                )
+                if allow_network_once:
+                    with explicit_network_scope(sites=("lc",)):
+                        response = extension_bridge.fetch(
+                            f"https://lewdcorner.com/threads/{thread_id}/",
+                            site="lc",
+                            background=True,
+                        )
+                else:
+                    response = extension_bridge.fetch(
+                        f"https://lewdcorner.com/threads/{thread_id}/",
+                        site="lc",
+                        background=True,
+                    )
+            except NetworkPolicyBlockedError as exc:
+                return {"result": None, "skipped": exc.code}
             except extension_bridge.BridgeUnavailable:
                 logger.info(
                     "LC Plus check stopped: no extension can fetch from LewdCorner"
@@ -119,6 +140,11 @@ def detect(trigger: Trigger) -> Detection:
                 failed = True
                 logger.info("LC Plus check: thread %s failed (%s)", thread_id, exc)
                 continue
+            if not site_enabled("lc") or (local_only() and not allow_network_once):
+                return {
+                    "result": None,
+                    "skipped": "local_only" if local_only() else "provider_disabled",
+                }
             read = True
             signal = lewdcorner.tier_signal(response.body, response.status)
             # Never log the page body: it is the user's signed-in page.
@@ -133,16 +159,23 @@ def detect(trigger: Trigger) -> Detection:
                 break
         if not read:
             return {"result": None, "skipped": "failed" if failed else "no_extension"}
+        if not site_enabled("lc"):
+            return {"result": None, "skipped": "provider_disabled"}
         _store(signal)
         return {"result": signal or "", "skipped": ""}
     finally:
         _single_flight.release()
 
 
-def start(trigger: Trigger) -> None:
+def start(trigger: Trigger, *, allow_network_once: bool = False) -> None:
     """Run a detection in a background thread."""
+    if trigger != "check_now" and (not site_enabled("lc") or local_only()):
+        return
     threading.Thread(
-        target=detect, kwargs={"trigger": trigger}, name="lc-plus-detect", daemon=True
+        target=detect,
+        kwargs={"trigger": trigger, "allow_network_once": allow_network_once},
+        name="lc-plus-detect",
+        daemon=True,
     ).start()
 
 

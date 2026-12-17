@@ -27,7 +27,7 @@ def sources_env(tmp_path, monkeypatch):
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
 
     catalog_path = tmp_path / "catalog.db"
     conn = sqlite3.connect(catalog_path)
@@ -352,7 +352,7 @@ def test_sources_off_setting_drops_site_values_and_brings_them_back(
     monkeypatch.setattr(
         threading,
         "Thread",
-        lambda target, args=(), kwargs=None, daemon=None: type(
+        lambda target, args=(), kwargs=None, daemon=None, name=None: type(
             "T", (), {"start": lambda self: started.append(target(*args))}
         )(),
     )

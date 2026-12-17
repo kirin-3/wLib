@@ -26,7 +26,9 @@ from http.client import HTTPResponse
 from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from core.network_policy import open_game_request as urlopen
 
 from core.app_version import APP_VERSION
 from core.sources.base import SourceValues, format_rating
@@ -124,6 +126,12 @@ def request_url(app_ids: Sequence[str]) -> str:
 
 def _get(url: str) -> object:
     """One paced GET. Raises SteamError or SteamRefused."""
+    from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
+
+    try:
+        assert_network_allowed(site="steam", url=url)
+    except NetworkPolicyBlockedError as exc:
+        raise SteamError(exc.message) from exc
     request = Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
     )

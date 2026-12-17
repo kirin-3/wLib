@@ -21,7 +21,9 @@ from dataclasses import dataclass, field
 from http.client import HTTPResponse
 from typing import cast
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from core.network_policy import open_game_request as urlopen
 
 from core.app_version import APP_VERSION
 from core.sources.base import DevStatus, SourceValues, format_rating
@@ -105,6 +107,12 @@ def _wait_turn(now: Callable[[], float] = time.monotonic) -> None:
 
 def _post(query: Mapping[str, object]) -> object:
     """One paced POST to `/vn`. Raises VndbError or VndbRateLimited."""
+    from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
+
+    try:
+        assert_network_allowed(site="vndb", url=API_URL)
+    except NetworkPolicyBlockedError as exc:
+        raise VndbError(exc.message) from exc
     request = Request(
         API_URL,
         data=json.dumps(query).encode("utf-8"),

@@ -896,8 +896,8 @@ test('RPDL bridge methods have browser mocks and forward arguments to the deskto
     await api.answerSeedPrompt('a',true,true);
     await api.stopSeeding('a');
     assert.deepEqual(calls,[
-      ['connect','kim','pw'],['disconnect'],['find',3,'1.0',true],['start',3,9,'1.0','old'],
-      ['pause','a'],['resume','a'],['answer','a',true,true],['stop','a'],
+      ['connect','kim','pw'],['disconnect'],['find',3,'1.0',true,false],['start',3,9,'1.0','old',false],
+      ['pause','a'],['resume','a',false],['answer','a',true,true],['stop','a'],
     ]);
   } finally { await bridge.close(); delete globalThis.window; }
 });
@@ -910,7 +910,38 @@ test("selected update checks forward game ids to the bridge", async () => {
   try {
     const { api } = await server.ssrLoadModule("/src/services/api.ts");
     await api.checkAllUpdates([2, 5]);
-    assert.deepEqual(calls, [[[2, 5]]]);
+    // game ids, refresh info, allow_network_once (false until the user allows it once)
+    assert.deepEqual(calls, [[[2, 5], false, false]]);
+  } finally { await server.close(); delete globalThis.window; }
+});
+
+test("Local only: an explicit network action asks once and Cancel starts nothing", async () => {
+  const calls = [];
+  const held = { success: false, error: "Local only is enabled.", error_code: "local_only_confirm", network_action: "download retry" };
+  globalThis.window = { pywebview: { api: {
+    retry_download: async (...args) => { calls.push(args); return args[args.length - 1] === true ? { success: true } : held; },
+  } }, dispatchEvent() {} };
+  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  try {
+    const { api } = await server.ssrLoadModule("/src/services/api.ts");
+    const { confirmQueue, resolveConfirmation } = await server.ssrLoadModule("/src/utils/confirm.ts");
+
+    const cancelled = api.retryDownload("job1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(confirmQueue.length, 1);
+    assert.match(confirmQueue[0].title, /Allow network access once/);
+    assert.match(confirmQueue[0].message, /download retry/);
+    resolveConfirmation(false);
+    const declined = await cancelled;
+    assert.equal(declined.success, false);
+    assert.equal(declined.error_code, "local_only_declined");
+    assert.deepEqual(calls, [["job1", false]]);
+
+    const allowed = api.retryDownload("job1");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    resolveConfirmation(true);
+    assert.deepEqual(await allowed, { success: true });
+    assert.deepEqual(calls, [["job1", false], ["job1", false], ["job1", true]]);
   } finally { await server.close(); delete globalThis.window; }
 });
 

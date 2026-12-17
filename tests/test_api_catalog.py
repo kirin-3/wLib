@@ -819,7 +819,7 @@ def test_on_catalog_installed_runs_one_time_f95_fill(f95_metadata_catalog, monke
     game_id = database.add_game("Existing", "", "https://f95zone.to/threads/400/")
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
 
     # First callback fills existing game and records the device-local settings.
     api._on_catalog_installed()

@@ -21,7 +21,8 @@ import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } 
 import { confirmAction } from "../utils/confirm";
 import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../utils/sourceSites";
 import { PROVIDER_ORDER } from "../utils/gameSources";
-import { setSitesOff } from "../composables/useSitesOff";
+import { setNetworkPolicy } from "../composables/useSitesOff";
+import { effectiveSourcesOff } from "../utils/networkPolicy";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { formatLibraryFreeSpace } from "../utils/installArchive";
 import type { LibraryFolder } from "../services/api";
@@ -169,17 +170,41 @@ const saveSourceTags = async (event: Event) => {
   if (!(await saveNow(sourceTagsStatus, { source_tags_enabled: sourceTagsEnabled.value }))) sourceTagsEnabled.value = previous;
   sourceTagsSaving.value = false;
 };
-// Settings → Sources: one switch per site (`sources_off`, design D11).
+// Settings → Sources: shared sites (`sources_off`), device override, and Local only.
 const siteProviders = ref<SourceProvider[]>([]);
 const siteRows = computed(() => siteSwitches(siteProviders.value));
 const sitesOff = ref<string[]>([]);
+const sourcesOverrideEnabled = ref(false);
+const sourcesOffOverride = ref<string[]>([]);
+const localOnly = ref(false);
 const siteSaving = ref(false);
+const overrideToggleSaving = ref(false);
+const overrideSiteSaving = ref(false);
+const localOnlySaving = ref(false);
+const overrideToggleStatus = useSaveStatus();
+const localOnlyStatus = useSaveStatus();
 // One save status per site row, so "Saved" shows on the switch that changed.
 const siteStatus: Record<string, ReturnType<typeof useSaveStatus>> = Object.fromEntries(
   PROVIDER_ORDER.map((id) => [id, useSaveStatus()]),
 );
+const overrideSiteStatus: Record<string, ReturnType<typeof useSaveStatus>> = Object.fromEntries(
+  PROVIDER_ORDER.map((id) => [id, useSaveStatus()]),
+);
 const siteRowStatus = (id: string) => siteStatus[id] ?? siteStatus.f95!;
-const lcSiteOn = computed(() => !sitesOff.value.includes("lc"));
+const overrideSiteRowStatus = (id: string) => overrideSiteStatus[id] ?? overrideSiteStatus.f95!;
+const effectiveOff = computed(() =>
+  effectiveSourcesOff(sitesOff.value, sourcesOverrideEnabled.value, sourcesOffOverride.value),
+);
+const lcSiteOn = computed(() => !effectiveOff.value.includes("lc"));
+const syncUiNetworkPolicy = () => {
+  setNetworkPolicy({ sitesOff: effectiveOff.value, localOnly: localOnly.value });
+};
+// Sync can change the shared list while this page shows a device override.
+// Keep the masked list current so "Use shared sites" restores the latest choices.
+useEventListener(window, "wlib-network-policy-changed", (event) => {
+  const shared = (event as CustomEvent<{ sources_off?: string[] }>).detail?.sources_off;
+  if (!siteSaving.value && Array.isArray(shared)) sitesOff.value = [...shared];
+});
 const saveSiteOn = async (site: string, event: Event) => {
   const input = event.target as HTMLInputElement;
   const on = input.checked;
@@ -191,12 +216,65 @@ const saveSiteOn = async (site: string, event: Event) => {
   sitesOff.value = withSiteOn(previous, site, on);
   siteSaving.value = true;
   if (await saveNow(siteRowStatus(site), { sources_off: sitesOff.value })) {
-    setSitesOff(sitesOff.value);
+    syncUiNetworkPolicy();
   } else {
     sitesOff.value = previous;
     input.checked = !on;
   }
   siteSaving.value = false;
+};
+const saveOverrideEnabled = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const enabled = input.checked;
+  const previous = sourcesOverrideEnabled.value;
+  sourcesOverrideEnabled.value = enabled;
+  overrideToggleSaving.value = true;
+  if (await saveNow(overrideToggleStatus, { sources_override_enabled: enabled })) {
+    syncUiNetworkPolicy();
+  } else {
+    sourcesOverrideEnabled.value = previous;
+    input.checked = previous;
+  }
+  overrideToggleSaving.value = false;
+};
+const restoreSharedSites = async () => {
+  const previous = sourcesOverrideEnabled.value;
+  sourcesOverrideEnabled.value = false;
+  overrideToggleSaving.value = true;
+  if (await saveNow(overrideToggleStatus, { sources_override_enabled: false })) {
+    syncUiNetworkPolicy();
+  } else {
+    sourcesOverrideEnabled.value = previous;
+  }
+  overrideToggleSaving.value = false;
+};
+const saveOverrideSiteOn = async (site: string, event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const on = input.checked;
+  const previous = sourcesOffOverride.value;
+  sourcesOffOverride.value = withSiteOn(previous, site, on);
+  overrideSiteSaving.value = true;
+  if (await saveNow(overrideSiteRowStatus(site), { sources_off_override: sourcesOffOverride.value })) {
+    syncUiNetworkPolicy();
+  } else {
+    sourcesOffOverride.value = previous;
+    input.checked = !on;
+  }
+  overrideSiteSaving.value = false;
+};
+const saveLocalOnly = async (event: Event) => {
+  const input = event.target as HTMLInputElement;
+  const next = input.checked;
+  const previous = localOnly.value;
+  localOnly.value = next;
+  localOnlySaving.value = true;
+  if (await saveNow(localOnlyStatus, { local_only: next })) {
+    syncUiNetworkPolicy();
+  } else {
+    localOnly.value = previous;
+    input.checked = previous;
+  }
+  localOnlySaving.value = false;
 };
 const lcValues = reactive({ lc_enabled: false });
 const lcSaving = reactive({ lc_enabled: false });
@@ -668,8 +746,17 @@ const applySettings = (data: SettingsResponse) => {
   siteProviders.value = [...(data.providers || [])];
   if (!siteSaving.value) {
     sitesOff.value = [...(data.sources_off || [])];
-    setSitesOff(sitesOff.value);
   }
+  if (!overrideToggleSaving.value) {
+    sourcesOverrideEnabled.value = data.sources_override_enabled === true;
+  }
+  if (!overrideSiteSaving.value) {
+    sourcesOffOverride.value = [...(data.sources_off_override || [])];
+  }
+  if (!localOnlySaving.value) {
+    localOnly.value = data.local_only === true;
+  }
+  syncUiNetworkPolicy();
   for (const { key } of lcSettings) if (!lcSaving[key]) lcValues[key] = !!data[key];
   if (!sourceTagsSaving.value) sourceTagsEnabled.value = data.source_tags_enabled !== false;
   if (!lcPlusSaving.value) applyLcPlus(data);
@@ -3097,13 +3184,99 @@ const browseUrm = async () => {
 
         <CatalogSettings />
 
-        <SettingsGroup id="source-sites" title="Sites">
+        <SettingsGroup id="network-policy" title="Network on this device">
+          <SettingRow
+            data-settings-row="local_only" data-settings-bound
+            data-keywords="local only offline network automatic traffic catalog covers screenshots downloads seeding device"
+            v-show="settingsRowVisible('local_only')" data-testid="settings-local-only"
+            label="Local only (this device only)" label-id="settings-local-only-label" control-id="settings-local-only"
+            help="Stop automatic game network requests on this device, including catalog checks, update checks, covers, screenshots, previews, queued transfers and seeding. Cached files and local workflows stay usable. App updates and library sync keep their own controls."
+            :save-state="localOnlyStatus.state.value" :save-error="localOnlyStatus.error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                id="settings-local-only"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="settings-local-only-label"
+                :checked="localOnly"
+                :disabled="settingsLoading || !!settingsLoadError || localOnlySaving"
+                class="sr-only peer"
+                @change="saveLocalOnly"
+              />
+              <div class="ui-toggle"></div>
+            </label>
+          </SettingRow>
+
+          <SettingRow
+            data-settings-row="sources_override_enabled" data-settings-bound :data-settings-context="sourcesOverrideEnabled || undefined"
+            data-keywords="sources sites override device local shared synchronized restore"
+            v-show="settingsRowVisible('sources_override_enabled')" data-testid="settings-sources-override-enabled"
+            label="Use different sites on this device (this device only)" label-id="settings-sources-override-enabled-label" control-id="settings-sources-override-enabled"
+            help="Replace the synchronized Sites list on this computer alone. Turn this off at any time to restore the latest synchronized choices without losing stored links."
+            :save-state="overrideToggleStatus.state.value" :save-error="overrideToggleStatus.error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                id="settings-sources-override-enabled"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="settings-sources-override-enabled-label"
+                :checked="sourcesOverrideEnabled"
+                :disabled="settingsLoading || !!settingsLoadError || overrideToggleSaving"
+                class="sr-only peer"
+                @change="saveOverrideEnabled"
+              />
+              <div class="ui-toggle"></div>
+            </label>
+            <template v-if="sourcesOverrideEnabled" #after>
+              <div class="space-y-3 pt-2" data-testid="settings-device-sites-override">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <p class="text-xs" style="color: var(--text-muted)">
+                    Active on this device only. Synced library changes never overwrite this list.
+                  </p>
+                  <button
+                    type="button"
+                    class="ui-card-btn shrink-0"
+                    data-testid="settings-restore-shared-sites"
+                    :disabled="settingsLoading || !!settingsLoadError || overrideToggleSaving"
+                    @click="restoreSharedSites"
+                  >Use shared sites</button>
+                </div>
+              </div>
+            </template>
+          </SettingRow>
+          <template v-if="sourcesOverrideEnabled">
+            <SettingRow v-for="site in siteRows" :key="`override-${site.id}`"
+              :data-settings-row="`site-override-${site.id}`" data-settings-bound :data-keywords="`device override sources sites ${site.label} ${site.id}`"
+              v-show="settingsRowVisible(`site-override-${site.id}`)" :data-testid="`settings-site-override-${site.id}`"
+              :label="`${site.label} (this device)`" :label-id="`settings-site-override-${site.id}-label`" :control-id="`settings-site-override-${site.id}`" :help="site.help"
+              :save-state="overrideSiteRowStatus(site.id).state.value" :save-error="overrideSiteRowStatus(site.id).error.value">
+              <label class="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  :id="`settings-site-override-${site.id}`"
+                  type="checkbox"
+                  role="switch"
+                  :aria-labelledby="`settings-site-override-${site.id}-label`"
+                  :checked="!sourcesOffOverride.includes(site.id)"
+                  :disabled="settingsLoading || !!settingsLoadError || overrideSiteSaving"
+                  class="sr-only peer"
+                  @change="saveOverrideSiteOn(site.id, $event)"
+                />
+                <div class="ui-toggle"></div>
+              </label>
+            </SettingRow>
+          </template>
+        </SettingsGroup>
+
+        <SettingsGroup id="source-sites" title="Sites (synced with library)">
           <template #actions><SettingsHelpLink page="Getting-Started" anchor="sources" /></template>
           <p class="text-xs" style="color: var(--text-muted)">
-            A site that is off gives no values, versions or downloads to any game. Its links stay on your games, so turning it on again uses them at once.
+            Synchronized across devices in backups and library sync. A site that is off gives no values, versions or downloads to any game. Its links stay on your games, so turning it on again uses them at once.
+          </p>
+          <p v-if="sourcesOverrideEnabled" class="text-xs font-medium" style="color: var(--warning-text)" data-testid="settings-shared-sites-masked-note">
+            This device is currently using its own site override above. Edits here still update your shared library list for other devices.
           </p>
           <SettingRow v-for="site in siteRows" :key="site.id"
-            :data-settings-row="`site-${site.id}`" data-settings-bound :data-keywords="`sources sites turn off ${site.label} ${site.id}`"
+            :data-settings-row="`site-${site.id}`" data-settings-bound :data-keywords="`sources sites shared synced turn off ${site.label} ${site.id}`"
             v-show="settingsRowVisible(`site-${site.id}`)" :data-testid="`settings-site-${site.id}`"
             :label="site.label" :label-id="`settings-site-${site.id}-label`" :control-id="`settings-site-${site.id}`" :help="site.help"
             :save-state="siteRowStatus(site.id).state.value" :save-error="siteRowStatus(site.id).error.value">

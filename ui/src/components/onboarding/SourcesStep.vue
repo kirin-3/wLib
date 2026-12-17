@@ -5,7 +5,7 @@ import { IconInfoCircle, IconWorld } from "@tabler/icons-vue";
 import { api } from "../../services/api";
 import { useSaveStatus } from "../../composables/useSaveStatus";
 import { useOnboarding } from "../../composables/useOnboarding";
-import { setSitesOff } from "../../composables/useSitesOff";
+import { loadSitesOff } from "../../composables/useSitesOff";
 import { confirmAction } from "../../utils/confirm";
 import { PROVIDER_ORDER } from "../../utils/gameSources";
 import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../../utils/sourceSites";
@@ -38,7 +38,8 @@ const onSite = async (site: string, event: Event) => {
   });
   if (ok) {
     onboarding.setSitesOff(next);
-    setSitesOff(next);
+    // The effective choices can differ from the shared setup list.
+    await loadSitesOff(true);
   } else {
     input.checked = !on;
   }

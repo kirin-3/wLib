@@ -18,8 +18,13 @@ _FEED_URL = (
 
 
 def _fetch(url: str) -> extension_bridge.BridgeResponse:
+    from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
+
     try:
+        assert_network_allowed(site="lc", url=url)
         return extension_bridge.fetch(url, site="lc")
+    except NetworkPolicyBlockedError as exc:
+        raise lc.LcUpdateError(exc.code) from exc
     except extension_bridge.BridgeUnavailable as exc:
         raise lc.LcUpdateError("lc_extension_unavailable") from exc
     except extension_bridge.BridgeFailed as exc:

@@ -648,10 +648,16 @@ class AccountReader:
         self._preview: dict[str, object] | None = None
         self._finished_at: float = 0.0
 
-    def start(self) -> dict[str, object]:
+    def start(self, *, allow_network_once: bool = False) -> dict[str, object]:
         import threading
         import uuid
 
+        from core.source_choices import local_only, site_enabled
+
+        if not site_enabled("f95"):
+            return _error("provider_disabled", "F95Zone is turned off in Settings.")
+        if local_only() and not allow_network_once:
+            return _error("local_only", "Local only is enabled on this device.")
         with self._lock:
             if self._state == "running":
                 return _error("busy", "wLib is already reading your F95 lists.")
@@ -667,7 +673,10 @@ class AccountReader:
             self._cancel.clear()
             read_id = self._read_id
             self._thread = threading.Thread(
-                target=self._run, args=(read_id,), name="f95-list-read", daemon=True
+                target=self._run,
+                args=(read_id, allow_network_once),
+                name="f95-list-read",
+                daemon=True,
             )
             self._thread.start()
         return {"success": True, "read_id": read_id}
@@ -677,16 +686,53 @@ class AccountReader:
             if self._read_id == read_id:
                 self._progress = dict(item)
 
-    def _run(self, read_id: str) -> None:
+    def _run(self, read_id: str, allow_network_once: bool = False) -> None:
         import logging
 
+        from core.network_policy import (
+            NetworkPolicyBlockedError,
+            explicit_network_scope,
+        )
+        from core.source_choices import local_only, site_enabled
+
         try:
-            result = read_lists(
-                self._fetch,
-                cancelled=self._cancel.is_set,
-                progress=lambda item: self._on_progress(read_id, item),
-            )
+
+            def _do_read() -> ListReadResult:
+                return read_lists(
+                    self._fetch,
+                    cancelled=lambda: (
+                        self._cancel.is_set()
+                        or not site_enabled("f95")
+                        or (local_only() and not allow_network_once)
+                    ),
+                    progress=lambda item: self._on_progress(read_id, item),
+                )
+
+            if allow_network_once:
+                with explicit_network_scope(sites=("f95",)):
+                    result = _do_read()
+            else:
+                result = _do_read()
+            if not site_enabled("f95"):
+                self._finish(
+                    read_id,
+                    "error",
+                    error=_error(
+                        "provider_disabled", "F95Zone is turned off in Settings."
+                    ),
+                )
+                return
+            if local_only() and not allow_network_once:
+                self._finish(
+                    read_id,
+                    "error",
+                    error=_error("local_only", "Local only is enabled on this device."),
+                )
+                return
             preview = build_preview(result)
+        except NetworkPolicyBlockedError as exc:
+            self._finish(read_id, "error", error=_error(exc.code, exc.message))
+            return
         except ListReadError as exc:
             self._finish(
                 read_id,

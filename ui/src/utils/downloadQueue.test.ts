@@ -4,6 +4,7 @@ import test from "node:test";
 import type { DownloadFailureCode, DownloadQueueJob, DownloadQueueState, UpdateDownloadJob } from "../services/api";
 import {
   FAILURE_ACTION_LABELS,
+  awaitsSeedAnswer,
   installLabel,
   isModJob,
   installRequestForJob,
@@ -262,7 +263,23 @@ test("the install dialog opens by itself only in the four right cases", () => {
 test("hold words", () => {
   assert.match(holdText("game"), /when the game closes/);
   assert.match(holdText("battery"), /mains power/);
+  assert.match(holdText("local_only"), /Local only/);
   assert.equal(holdText(""), "");
+  assert.equal(stateText(job({ state: "held", reason: "local_only" })), "Waiting because Local only is on");
+  assert.equal(stateText(job({ state: "held", reason: "battery" })), "Waiting while on battery");
+});
+
+test("Local only: an unanswered seeding question does not block installation", () => {
+  const asking = job({ kind: "torrent", state: "ready", details: { stage: "done", seed_state: "awaiting_answer" } });
+  assert.equal(awaitsSeedAnswer(asking), true);
+  assert.deepEqual(rowActions(asking), []);
+  const suppressed = job({
+    kind: "torrent",
+    state: "ready",
+    details: { stage: "done", seed_state: "awaiting_answer", seed_prompt_suppressed: true },
+  });
+  assert.equal(awaitsSeedAnswer(suppressed), false);
+  assert.deepEqual(rowActions(suppressed), ["install", "remove"]);
 });
 
 test("chart points and text alternative", () => {

@@ -3,6 +3,7 @@
 // device across restarts), and the search text and scroll position (kept only
 // while the app runs). None of this is exported or synced.
 import type { DiscoverCard, DiscoverQuery, DiscoverSite, DiscoverSort, DiscoverStatus, DiscoverTagOption } from "../services/api";
+import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 import {
   filterValueState,
   toggleExcludedFilterValue,
@@ -460,7 +461,9 @@ export const discoverCoverUrl = (url: string): string => {
     if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return "";
     if (/(^|\.)lewdcorner\.com$/i.test(parsed.hostname)) return "";
     if (parsed.hostname === "attachments.f95zone.to") parsed.hostname = "preview.f95zone.to";
-    return parsed.toString();
+    const address = parsed.toString();
+    // Local only, or the cover's site turned off: the card shows the placeholder.
+    return isRemoteMediaAllowed(address) ? address : "";
   } catch {
     return "";
   }

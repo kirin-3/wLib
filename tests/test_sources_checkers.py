@@ -326,7 +326,7 @@ def test_ryuugames_update_check_sets_latest_site_and_source_state(
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
 
     catalog_path = tmp_path / "catalog.db"
     conn = sqlite3.connect(catalog_path)

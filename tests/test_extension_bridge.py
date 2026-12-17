@@ -392,6 +392,35 @@ def test_resolve_requires_capable_extension_and_preserves_fragment():
     assert results[0]["url"].endswith("#key")
 
 
+def test_policy_changed_during_pacing_stops_extension_resolve():
+    from core import database
+    from core.network_policy import NetworkPolicyBlockedError
+
+    database.init_db()
+    sent = []
+    conn = _fake_conn(sent)
+    bridge._register_connection(conn)
+    bridge._handle_message(
+        conn,
+        {
+            "type": "hello",
+            "protocol": 2,
+            "can_fetch": True,
+            "can_resolve": True,
+            "f95_user_handoff": True,
+        },
+    )
+
+    def paced(send):
+        database.update_setting("local_only", "true")
+        send()
+
+    with pytest.raises(NetworkPolicyBlockedError, match="Local only"):
+        bridge.resolve("https://f95zone.to/dl/1/?fake", "mega", start=paced)
+    assert not sent
+    assert not bridge._pending_resolves
+
+
 def test_resolve_disconnect_wakes_waiter():
     sent = []
     conn = _fake_conn(sent)

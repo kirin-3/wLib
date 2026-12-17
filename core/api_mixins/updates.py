@@ -35,10 +35,16 @@ class _SingleCheckProgress:
 
 
 class UpdatesMixin(ApiBase):
-    def check_game_for_updates(self, game_id: object) -> Mapping[str, object]:
+    def check_game_for_updates(
+        self, game_id: object, allow_network_once: object = False
+    ) -> Mapping[str, object]:
         """Check the version sources of one library game."""
         from dataclasses import replace
 
+        from core.network_policy import (
+            explicit_network_scope,
+            require_explicit_network_action,
+        )
         from core.sources.base import CheckOptions, CheckServices
         from core.sources.game_sources import sources_for_game, sources_for_games
         from core.sources.identity import has_check_source
@@ -68,6 +74,11 @@ class UpdatesMixin(ApiBase):
                     "error": "This game has no update source",
                     "error_code": "no_version_source",
                 }
+            if blocked := require_explicit_network_action(
+                action="update check",
+                allow_network_once=allow_network_once,
+            ):
+                return blocked
 
             progress = _SingleCheckProgress()
             sink = UpdateCheckSink(self, progress)
@@ -80,15 +91,23 @@ class UpdatesMixin(ApiBase):
                 single=True,
             )
             earlier: dict[str, Mapping[int, object]] = {}
-            for checker in checkers(
-                CheckServices(self.scraper, self._f95_pages(), sources_for_games)
-            ):
-                selected = checker.select([game], catalog_enabled=catalog_enabled)
-                if selected:
-                    run = checker.run(
-                        selected, sink, replace(options, earlier_results=earlier)
-                    )
-                    earlier[checker.site] = run.game_results
+
+            def _run_all() -> None:
+                for checker in checkers(
+                    CheckServices(self.scraper, self._f95_pages(), sources_for_games)
+                ):
+                    selected = checker.select([game], catalog_enabled=catalog_enabled)
+                    if selected:
+                        run = checker.run(
+                            selected, sink, replace(options, earlier_results=earlier)
+                        )
+                        earlier[checker.site] = run.game_results
+
+            if allow_network_once is True:
+                with explicit_network_scope():
+                    _run_all()
+            else:
+                _run_all()
             result = progress.result
             if result.get("error"):
                 return {"success": False, **result}
@@ -224,6 +243,10 @@ class UpdatesMixin(ApiBase):
         from datetime import datetime, timedelta
 
         from core.database import get_connection
+        from core.source_choices import local_only
+
+        if local_only():
+            return {"triggered": False, "reason": "Local only is enabled"}
 
         get_connection_fn = get_connection
 

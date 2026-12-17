@@ -196,6 +196,28 @@ function mockScreenshotUrls(url: string): { thumb: string; full: string } {
   return { thumb: url.replace("attachments.f95zone.to", "preview.f95zone.to"), full: url.replace("preview.f95zone.to", "attachments.f95zone.to") };
 }
 
+const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
+  "check_all_updates",
+  "check_catalog_now",
+  "check_game_for_updates",
+  "check_lc_plus",
+  "find_rpdl_torrents",
+  "get_rpdl_magnet",
+  "get_update_download_links",
+  "lookup_thread_details",
+  "resume_all_downloads",
+  "resume_download",
+  "retry_download",
+  "save_rpdl_torrent",
+  "send_rpdl_torrent_to_watch_folder",
+  "start_dlsite_purchase_read",
+  "start_download_now",
+  "start_f95_account_read",
+  "start_mod_download",
+  "start_rpdl_download",
+  "start_update_download",
+]);
+
 export class MockBackend {
   _mockRunningGames = new Set<number>();
   _mockCompanionRuns = new Set<string>();
@@ -456,6 +478,17 @@ export class MockBackend {
       throw new Error(`Mock failure: ${method}`);
     }
 
+    // Explicit network actions under Local only wait for one-time approval,
+    // which `api.ts` sends as the last argument (as the backend does).
+    if (MOCK_EXPLICIT_NETWORK_METHODS.has(method) && readMockSettings().local_only && args[args.length - 1] !== true) {
+      return {
+        success: false,
+        mock: true,
+        error: "Local only is enabled. Confirm this one-time action to use the network without turning off Local only.",
+        error_code: "local_only_confirm",
+      };
+    }
+
     switch (method) {
       case "plan_game_uninstall":
       case "uninstall_games":
@@ -653,7 +686,7 @@ export class MockBackend {
       case "get_game_screenshots": {
         const game = readMockGames().find(item => item.id === args[0]);
         if (!game) return { success: false, error: "Game was not found" };
-        const off = new Set(readMockSettings().sources_off ?? []);
+        const off = new Set(readMockSettings().effective_sources_off ?? []);
         const screenshotProviders: Record<string, string> = {
           "f95zone.to": "f95", "lewdcorner.com": "lc", "dlsite.com": "dlsite", "dlsite.jp": "dlsite",
           "vndb.org": "vndb", "ryuugames.com": "ryuugames", "steamstatic.com": "steam",
@@ -1545,6 +1578,22 @@ export class MockBackend {
             return { success: false, field: "sources_off", error: "Sources must be a list of sites" };
           }
         }
+        if (Object.prototype.hasOwnProperty.call(payload, "sources_override_enabled")) {
+          if (typeof payload.sources_override_enabled !== "boolean") {
+            return { success: false, field: "sources_override_enabled", error: "Device override must be true or false" };
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, "sources_off_override")) {
+          const off = payload.sources_off_override;
+          if (!Array.isArray(off) || !off.every((site) => typeof site === "string")) {
+            return { success: false, field: "sources_off_override", error: "Device override sources must be a list of sites" };
+          }
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, "local_only")) {
+          if (typeof payload.local_only !== "boolean") {
+            return { success: false, field: "local_only", error: "Local only must be true or false" };
+          }
+        }
         if (Object.prototype.hasOwnProperty.call(payload, "locale_emulator_path")) {
           const path = typeof payload.locale_emulator_path === "string" ? payload.locale_emulator_path.trim() : null;
           if (path === null) return { success: false, error: "Setting 'locale_emulator_path' must be a string" };
@@ -2213,7 +2262,7 @@ export class MockBackend {
         const game = readMockGames().find(item => item.id === args[0]);
         if (!game) return {success:false, error:"Game not found"};
         const mockSettings = readMockSettings();
-        const sites = downloadSites(game, { lc_plus: mockSettings.lc_plus, sites_off: mockSettings.sources_off });
+        const sites = downloadSites(game, { lc_plus: mockSettings.lc_plus, sites_off: mockSettings.effective_sources_off });
         const site = args[1] || defaultDownloadSite(game, sites);
         const option = sites.find(item => item.site === site);
         if (!option) return {success:false, sites, error:"This game has no available thread for downloads"};

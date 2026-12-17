@@ -15,7 +15,7 @@ from contextlib import closing, contextmanager, suppress
 from dataclasses import replace
 from typing import TYPE_CHECKING, Literal, cast
 
-from core import database, lewdcorner, lewdcorner_updates, ui_events
+from core import database, lewdcorner, lewdcorner_updates, source_choices, ui_events
 from core.controllers import ControllerWatcher
 from core.database import (
     init_db,
@@ -224,6 +224,11 @@ class ApiBase:
         }
         # Make sure our database is initialized
         init_db()
+        # Load provider and network policy before starting any background service
+        # (torrents, download queue, catalog, cover cache, source resolver).
+        from core.source_choices import load_policy as _load_network_policy
+
+        _ = _load_network_policy()
         try:
             from core.database import get_all_game_ids as _list_game_ids_for_prune
             from core.game_attachments import (
@@ -310,6 +315,8 @@ class ApiBase:
         )
         self._update_running: bool = False
         self._update_cancelled: bool = False
+        self._update_automatic: bool = False
+        self._update_allow_once: bool = False
         self._update_outcome: str = "idle"
         self._update_error: str = ""
         self._update_total: int = 0
@@ -478,7 +485,11 @@ class ApiBase:
 
         # Device-local Discover index, built on the catalog thread.
         self.discover_index: DiscoverIndex = hide_from_js(
-            DiscoverIndex(get_data_dir(), enabled=self._catalog_enabled)
+            DiscoverIndex(
+                get_data_dir(),
+                enabled=self._catalog_enabled,
+                sites_off=source_choices.sites_off,
+            )
         )
         self._game_match_cache: ExactNameCache = ExactNameCache()
         if not self._catalog_enabled() or not self.catalog.installed_sha256():
@@ -1175,8 +1186,60 @@ class ApiBase:
         self._refresh_synced_library()
 
     def _on_sync_pull(self) -> None:
+        from core.source_choices import current_policy
+
+        self._game_match_cache.clear()
+        self._invalidate_discover_index()
+        self._download_queue.apply_policy()
+        policy = current_policy()
+        self._post_ui_event(
+            "wlib-network-policy-changed",
+            {
+                "local_only": policy.local_only,
+                "effective_sources_off": policy.effective_sources_off_list,
+                "sources_off": [
+                    site
+                    for site in source_choices.BUILTIN_PROVIDER_ORDER
+                    if site in policy.shared_sources_off
+                ],
+            },
+        )
         self.source_resolver.enqueue(None)
         self._refresh_synced_library()
+
+    def _invalidate_discover_index(self) -> None:
+        """Rebuild the offline Discover index when effective provider choices change."""
+        if not self._catalog_enabled():
+            self.discover_index.remove()
+            return
+        sha256 = self.catalog.installed_sha256()
+        if not sha256:
+            self.discover_index.remove()
+            return
+        if self.discover_index.is_current(sha256):
+            return
+        self.discover_index.remove()
+        threading.Thread(
+            target=self.discover_index.ensure,
+            args=(self.catalog.catalog_path, sha256),
+            name="wlib-discover-index",
+            daemon=True,
+        ).start()
+
+    def _apply_local_only_change(self, enabled: bool) -> None:
+        """Apply a Local only policy toggle to running services and queued work."""
+        if enabled:
+            with self._update_lock:
+                if self._update_running and self._update_automatic:
+                    self._update_cancelled = True
+        self._download_queue.apply_policy(local_only_changed=True)
+        from core.downloads.torrents import supervisor as torrent_supervisor
+
+        torrent_supervisor.apply_policy()
+        if not enabled:
+            self.cover_cache.wake()
+            if self._catalog_enabled():
+                _ = self._start_catalog()
 
     @staticmethod
     def _sources_resolved_once() -> bool:
@@ -1211,25 +1274,29 @@ class ApiBase:
     def _fetch_added_game_metadata(
         self, game_id: int, normalized_url: str, needs_metadata_backfill: bool
     ) -> None:
-        try:
-            metadata_result = (
-                self._coerce_string_key_dict(
-                    self.scraper.get_thread_metadata(normalized_url)
-                )
-                or {}
-            )
+        from core.source_choices import automatic_site_allowed
 
-            if metadata_result.get("success"):
-                _ = self._record_f95_page_values(
-                    normalized_url, metadata_result, enqueue=False
+        try:
+            if automatic_site_allowed("f95"):
+                metadata_result = (
+                    self._coerce_string_key_dict(
+                        self.scraper.get_thread_metadata(normalized_url)
+                    )
+                    or {}
                 )
-                _ = self._update_thread_edit_metadata_for_url(
-                    normalized_url, metadata_result
-                )
-                if needs_metadata_backfill:
-                    _ = self._backfill_missing_metadata_for_url(
+                # Recheck policy before persisting so a late/stale response
+                # after disabling F95 or enabling Local only is discarded.
+                if metadata_result.get("success") and automatic_site_allowed("f95"):
+                    _ = self._record_f95_page_values(
+                        normalized_url, metadata_result, enqueue=False
+                    )
+                    _ = self._update_thread_edit_metadata_for_url(
                         normalized_url, metadata_result
                     )
+                    if needs_metadata_backfill:
+                        _ = self._backfill_missing_metadata_for_url(
+                            normalized_url, metadata_result
+                        )
         except Exception as e:
             print(f"Failed to fetch metadata for game {game_id}: {e}")
         finally:
@@ -1540,11 +1607,20 @@ class ApiBase:
         return changed_ids
 
     def _start_lc_plus_detection(
-        self, trigger: Literal["settings", "connect", "check_now"]
+        self,
+        trigger: Literal["settings", "connect", "check_now"],
+        *,
+        allow_network_once: bool = False,
     ) -> None:
         from core import lewdcorner_plus
+        from core.source_choices import automatic_site_allowed, site_enabled
 
-        lewdcorner_plus.start(trigger)
+        if trigger != "check_now":
+            if not automatic_site_allowed("lc"):
+                return
+        elif not site_enabled("lc"):
+            return
+        lewdcorner_plus.start(trigger, allow_network_once=allow_network_once)
 
     def _lc_plus_turned_on(self) -> None:
         """A detection found Plus: fill Premium LC threads in the background."""
@@ -1874,6 +1950,7 @@ class ApiBase:
         self,
         game_ids: Sequence[int] | None = None,
         refresh_info: bool = False,
+        allow_network_once: object = False,
         *,
         automatic: bool = False,
         skip_archived: bool = False,
@@ -1892,9 +1969,29 @@ class ApiBase:
         a pass.
         """
         from core.database import get_all_games, get_setting
+        from core.network_policy import (
+            explicit_network_scope,
+            require_explicit_network_action,
+        )
+        from core.source_choices import local_only
         from core.sources import registry
         from core.sources.base import CheckOptions, CheckServices
         from core.sources.game_sources import sources_for_games
+
+        if automatic and local_only():
+            return {
+                "success": False,
+                "error": "Local only is enabled on this device.",
+                "error_code": "local_only",
+            }
+        if not automatic:
+            if blocked := require_explicit_network_action(
+                action="F95 info refresh" if refresh_info else "update check",
+                site="f95" if refresh_info else "",
+                allow_network_once=allow_network_once,
+            ):
+                return blocked
+        allow_once = allow_network_once is True and not automatic
 
         wanted_ids: set[int] | None = None
         if game_ids is not None:
@@ -1963,6 +2060,8 @@ class ApiBase:
                 return {"success": False, "error": "Update check already in progress"}
             self._update_running = True
             self._update_cancelled = False
+            self._update_automatic = bool(automatic)
+            self._update_allow_once = allow_once
             self._update_outcome = "running"
             self._update_error = ""
             self._update_total = len(distinct_selected_ids)
@@ -1997,18 +2096,29 @@ class ApiBase:
                 feed_cursor = ""
                 batch_error_payload: Mapping[str, object] = {}
                 earlier: dict[str, Mapping[int, object]] = {}
-                for checker, selected in selected_by_checker:
-                    if self._update_cancelled_now():
-                        return
-                    run = checker.run(
-                        selected,
-                        sink,
-                        replace(options, earlier_results=dict(earlier)),
-                    )
-                    earlier[checker.site] = run.game_results
-                    feed_cursor = run.feed_cursor or feed_cursor
-                    if run.batch_error:
-                        batch_error_payload = run.batch_error_payload
+
+                def _run_checkers() -> None:
+                    nonlocal feed_cursor, batch_error_payload
+                    for checker, selected in selected_by_checker:
+                        if self._update_cancelled_now():
+                            return
+                        if not allow_once and local_only():
+                            return
+                        run = checker.run(
+                            selected,
+                            sink,
+                            replace(options, earlier_results=dict(earlier)),
+                        )
+                        earlier[checker.site] = run.game_results
+                        feed_cursor = run.feed_cursor or feed_cursor
+                        if run.batch_error:
+                            batch_error_payload = run.batch_error_payload
+
+                if allow_once:
+                    with explicit_network_scope():
+                        _run_checkers()
+                else:
+                    _run_checkers()
 
                 if self._update_cancelled_now():
                     return
@@ -2583,7 +2693,11 @@ class ApiBase:
         except sqlite3.Error:
             return False
 
-    def _start_catalog(self, *, force: bool = False) -> bool:
+    def _start_catalog(
+        self, *, force: bool = False, allow_network_once: bool = False
+    ) -> bool:
+        from core.source_choices import automatic_network_allowed
+
         # Gate every catalog download trigger (startup, save_settings off->on,
         # check_catalog_now) so a new install never contacts the catalog server
         # until the onboarding catalog step or skip/finish releases the hold.
@@ -2592,6 +2706,20 @@ class ApiBase:
                 return False
         if not self._catalog_enabled():
             return False
+        if not automatic_network_allowed() and not allow_network_once:
+            # Keep an installed catalog snapshot usable offline without sending
+            # any manifest request.
+            sha256 = self.catalog.installed_sha256()
+            if sha256 and not self.discover_index.is_current(sha256):
+                threading.Thread(
+                    target=self.discover_index.ensure,
+                    args=(self.catalog.catalog_path, sha256),
+                    name="wlib-discover-index",
+                    daemon=True,
+                ).start()
+            return False
+        if allow_network_once:
+            return self.catalog.start_background(force=force, allow_network_once=True)
         return self.catalog.start_background(force=force)
 
     def _release_catalog_hold(self) -> tuple[bool, bool]:

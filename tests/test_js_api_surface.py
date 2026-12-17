@@ -120,7 +120,7 @@ PYTHON_ONLY_METHODS = (
 
 API_TS = Path(__file__).resolve().parent.parent / "ui" / "src" / "services" / "api.ts"
 INVOKE_RE = re.compile(
-    r'\binvoke(?:LibraryChange)?\s*(?:<[^()"]*?>)?\s*\(\s*"([a-z0-9_]+)"'
+    r'\binvoke(?:LibraryChange|Network)?\s*(?:<[^()"]*?>)?\s*\(\s*"([a-z0-9_]+)"'
 )
 
 

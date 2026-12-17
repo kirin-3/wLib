@@ -9,6 +9,8 @@ from collections.abc import Mapping, Sequence
 from typing import cast, final, override
 
 from core import database, extension_bridge, game_lookup, lewdcorner, lewdcorner_updates
+from core.network_policy import request_allowed
+from core.source_choices import site_enabled
 from core.api_mixins.types import GameRecord
 from core.f95zone import extract_thread_id
 from core.sources.base import (
@@ -75,7 +77,9 @@ class LcVersionChecker:
         from core.sources.identity import uses_source
 
         lc_results: dict[int, LcCheckResultLike] = {}
-        if not selected:
+        if not selected or not site_enabled(self.site):
+            return CheckRunResult()
+        if not request_allowed(site=self.site)[0]:
             return CheckRunResult()
         progress = sink.progress
         lc_games: dict[int, Mapping[str, object]] = {
@@ -115,7 +119,9 @@ class LcVersionChecker:
                 feed_error = exc
         feed = feed_read.items
         for game_id, game in lc_games.items():
-            if progress.is_cancelled():
+            if progress.is_cancelled() or not site_enabled(self.site):
+                return CheckRunResult(game_results=lc_results)
+            if not request_allowed(site=self.site)[0]:
                 return CheckRunResult(game_results=lc_results)
             url = lc_urls[game_id]
             thread_id = lewdcorner.extract_thread_id(url)
@@ -128,6 +134,8 @@ class LcVersionChecker:
                 feed_error=feed_error,
                 single=options.single,
             )
+            if not site_enabled(self.site) or not request_allowed(site=self.site)[0]:
+                return CheckRunResult(game_results=lc_results)
             lc_results[game_id] = result
             if game_id in lc_only:
                 error_code = result.error.code if result.error else ""
@@ -218,6 +226,8 @@ class F95VersionChecker:
         options: CheckOptions,
     ) -> CheckRunResult:
         progress = sink.progress
+        if not site_enabled(self.site) or not request_allowed(site=self.site)[0]:
+            return CheckRunResult()
         lc_results = cast(
             Mapping[int, LcCheckResultLike], options.earlier_results.get("lc", {})
         )
@@ -275,8 +285,12 @@ class F95VersionChecker:
             if not game:
                 return True
 
-            if progress.is_cancelled():
-                return False  # Stop checking
+            if (
+                progress.is_cancelled()
+                or not site_enabled(self.site)
+                or not request_allowed(site=self.site)[0]
+            ):
+                return False  # Stop checking and discard stale results
 
             result_dict = _string_key_dict(result)
             if result_dict is None:
@@ -555,14 +569,23 @@ class RyuugamesVersionChecker:
         progress = sink.progress
         refs = [(game, _ryuugames_ref(game)) for game in selected]
         wanted = [(game, ref) for game, ref in refs if ref is not None]
-        if not wanted or progress.is_cancelled():
+        if (
+            not wanted
+            or progress.is_cancelled()
+            or not site_enabled(self.site)
+            or not request_allowed(site=self.site)[0]
+        ):
             return CheckRunResult()
         try:
             read = ryuugames.post_versions([ref.external_id for _, ref in wanted])
         except Exception:
             read = ryuugames.PostVersions(failed={ref.external_id for _, ref in wanted})
         for game, ref in wanted:
-            if progress.is_cancelled():
+            if (
+                progress.is_cancelled()
+                or not site_enabled(self.site)
+                or not request_allowed(site=self.site)[0]
+            ):
                 break
             progress.set_current(str(game.get("title") or ""))
             try:
@@ -715,7 +738,12 @@ class LiveValuesChecker(ABC):
         options: CheckOptions,
     ) -> CheckRunResult:
         progress = sink.progress
-        if not selected or progress.is_cancelled():
+        if (
+            not selected
+            or progress.is_cancelled()
+            or not site_enabled(self.site)
+            or not request_allowed(site=self.site)[0]
+        ):
             return CheckRunResult()
         if options.single and not self.single_reads:
             return CheckRunResult()
@@ -724,9 +752,21 @@ class LiveValuesChecker(ABC):
             if not wanted:
                 return CheckRunResult()
             read = self.read([ref.external_id for _, ref in wanted], progress)
+            if (
+                progress.is_cancelled()
+                or not site_enabled(self.site)
+                or not request_allowed(site=self.site)[0]
+            ):
+                return CheckRunResult()
             read_at = database.utc_now_iso()
             game_results: dict[int, object] = {}
             for game_id, ref in wanted:
+                if (
+                    progress.is_cancelled()
+                    or not site_enabled(self.site)
+                    or not request_allowed(site=self.site)[0]
+                ):
+                    break
                 try:
                     if self.store(game_id, ref, read, sink, options, read_at):
                         game_results[game_id] = ref.external_id

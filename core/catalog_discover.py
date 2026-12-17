@@ -29,10 +29,13 @@ from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 3
+INDEX_FORMAT = 4
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
+# The effective sites turned off on this device when the index was built,
+# sorted and comma-separated. An index is current only for the same set.
+META_SITES_OFF = "sites_off"
 
 SITE_ORDER: tuple[str, ...] = (
     "f95",
@@ -93,6 +96,15 @@ CREATE TABLE tags (key TEXT PRIMARY KEY, name TEXT NOT NULL, count INTEGER NOT N
 -- Every identity of every entry of a group (its own entry IDs and the store
 -- IDs its first posts state), for the library markers.
 CREATE TABLE entry_ids (
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    key TEXT NOT NULL,
+    PRIMARY KEY (kind, value, key)
+) WITHOUT ROWID;
+-- Identities from sites turned off on this device, of groups that still have
+-- a card. Only the library markers read them (a library game stays marked);
+-- they are never shown, searched, linked or added.
+CREATE TABLE hidden_ids (
     kind TEXT NOT NULL,
     value TEXT NOT NULL,
     key TEXT NOT NULL,
@@ -776,17 +788,41 @@ def _identity(kind: str, value: str) -> tuple[str, str]:
     return kind, value
 
 
+def sites_off_key(sites_off: Iterable[str]) -> str:
+    """The `META_SITES_OFF` value of a set of turned-off sites."""
+    return ",".join(sorted({site for site in sites_off if site in SITE_BITS}))
+
+
+def _entry_identities(
+    entry: Entry, steam: Mapping[Node, list[str]]
+) -> set[tuple[str, str]]:
+    """An entry's own identity, the store IDs its post states and its Steam links."""
+    found = {(entry.site, entry.id)}
+    for kind, values in entry.stated.items():
+        found.update((kind, value) for value in values)
+    found.update(("steam", value) for value in steam.get((entry.site, entry.id), ()))
+    return found
+
+
 def build_index(
     catalog_path: str | os.PathLike[str],
     target: str | os.PathLike[str],
     *,
     catalog_sha256: str = "",
+    sites_off: Iterable[str] = (),
 ) -> BuildResult:
     """Build the index from a catalog file into `target`, replacing it atomically.
 
-    Raises `sqlite3.Error` or `OSError` on failure; `target` is then unchanged.
+    Only entries of enabled sites make cards, tags, search text, covers and
+    links (filtered before a group collapses into its card, so a turned-off
+    partner leaks nothing). A group with only turned-off entries has no card.
+    The identities of turned-off entries (and turned-off kinds stated by
+    enabled ones) of a group with a card go to `hidden_ids` for the library
+    markers. Raises `sqlite3.Error` or `OSError` on failure; `target` is then
+    unchanged.
     """
     started = time.monotonic()
+    off = frozenset(site for site in sites_off if site in SITE_BITS)
     source = Path(catalog_path)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as conn:
         tables = _tables(conn)
@@ -817,14 +853,28 @@ def build_index(
             tag_counts: dict[str, int] = defaultdict(int)
             rows: list[tuple[object, ...]] = []
             identities: list[tuple[str, str, str]] = []
+            hidden: list[tuple[str, str, str]] = []
             for key, members in groups.items():
-                row, tags, ids = _card(key, members, steam)
+                enabled = [entry for entry in members if entry.site not in off]
+                if not enabled:
+                    continue
+                row, tags, ids = _card(key, enabled, steam)
                 rows.append(row)
                 for tag, name in tags.items():
                     tag_counts[tag] += 1
                     if tag not in tag_names or (name[1] and not tag_names[tag][1]):
                         tag_names[tag] = name
-                identities.extend((*_identity(kind, value), key) for kind, value in ids)
+                shown = {item for item in ids if item[0] not in off}
+                kept = {item for item in ids if item[0] in off}
+                for entry in members:
+                    if entry.site in off:
+                        kept.update(_entry_identities(entry, steam))
+                identities.extend(
+                    (*_identity(kind, value), key) for kind, value in shown
+                )
+                hidden.extend(
+                    (*_identity(kind, value), key) for kind, value in kept - shown
+                )
             with out:
                 _ = out.executemany(
                     f"INSERT INTO games VALUES ({', '.join('?' * _GAME_COLUMNS)})",
@@ -833,6 +883,10 @@ def build_index(
                 _ = out.executemany(
                     "INSERT OR IGNORE INTO entry_ids (kind, value, key) VALUES (?, ?, ?)",
                     identities,
+                )
+                _ = out.executemany(
+                    "INSERT OR IGNORE INTO hidden_ids (kind, value, key) VALUES (?, ?, ?)",
+                    hidden,
                 )
                 _ = out.executemany(
                     "INSERT INTO tags (key, name, count) VALUES (?, ?, ?)",
@@ -846,6 +900,7 @@ def build_index(
                     (
                         (META_FORMAT, str(INDEX_FORMAT)),
                         (META_CATALOG_SHA256, catalog_sha256),
+                        (META_SITES_OFF, sites_off_key(off)),
                         (
                             META_BUILT_AT,
                             datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
@@ -858,7 +913,7 @@ def build_index(
         _remove(temporary)
         raise
     return BuildResult(
-        games=len(groups),
+        games=len(rows),
         entries=len(entries),
         seconds=time.monotonic() - started,
         size=final.stat().st_size,
@@ -890,12 +945,16 @@ def index_meta(path: str | os.PathLike[str]) -> dict[str, str]:
         return {}
 
 
-def index_is_current(path: str | os.PathLike[str], catalog_sha256: str) -> bool:
-    """True when the index exists, has this layout and was built from this catalog."""
+def index_is_current(
+    path: str | os.PathLike[str], catalog_sha256: str, sites_off: Iterable[str] = ()
+) -> bool:
+    """True when the index exists, has this layout and was built from this
+    catalog for this set of turned-off sites."""
     meta = index_meta(path)
     return (
         meta.get(META_FORMAT) == str(INDEX_FORMAT)
         and meta.get(META_CATALOG_SHA256) == catalog_sha256
+        and meta.get(META_SITES_OFF, "") == sites_off_key(sites_off)
     )
 
 
@@ -905,9 +964,17 @@ class DiscoverIndex:
     `ensure` runs on the catalog thread; the bridge reads `state` and `path`.
     """
 
-    def __init__(self, data_dir: str, *, enabled: Callable[[], bool]) -> None:
+    def __init__(
+        self,
+        data_dir: str,
+        *,
+        enabled: Callable[[], bool],
+        sites_off: Callable[[], Iterable[str]] = lambda: (),
+    ) -> None:
         self.path: Path = Path(data_dir) / INDEX_FILE
         self._enabled: Callable[[], bool] = enabled
+        # The effective sites turned off on this device, read at each build.
+        self._sites_off: Callable[[], Iterable[str]] = sites_off
         # One build at a time. remove() does not wait for a build: the
         # setting is saved first, and a build checks it again after writing.
         self._lock: threading.Lock = threading.Lock()
@@ -923,34 +990,49 @@ class DiscoverIndex:
     def ready(self) -> bool:
         return not self._building and self.path.is_file()
 
+    def is_current(self, catalog_sha256: str) -> bool:
+        return bool(catalog_sha256) and index_is_current(
+            self.path, catalog_sha256, self._sites_off()
+        )
+
     def ensure(self, catalog_path: str | os.PathLike[str], catalog_sha256: str) -> bool:
-        """Build the index unless it is current; True when a build ran and succeeded."""
+        """Build the index unless it is current; True when a build ran and succeeded.
+
+        A site change saved during a build (a late save) builds again at once,
+        so the index never stays on an old site set.
+        """
         with self._lock:
-            if not self._enabled() or not catalog_sha256:
-                _remove(self.path)
-                return False
-            if index_is_current(self.path, catalog_sha256):
-                return False
-            self._building = True
-            try:
-                result = build_index(
-                    catalog_path, self.path, catalog_sha256=catalog_sha256
+            built = False
+            while True:
+                if not self._enabled() or not catalog_sha256:
+                    _remove(self.path)
+                    return False
+                off = sites_off_key(self._sites_off())
+                if index_is_current(self.path, catalog_sha256, off.split(",")):
+                    return built
+                self._building = True
+                try:
+                    result = build_index(
+                        catalog_path,
+                        self.path,
+                        catalog_sha256=catalog_sha256,
+                        sites_off=off.split(","),
+                    )
+                except (sqlite3.Error, OSError) as exc:
+                    self.error = str(exc) or type(exc).__name__
+                    print(f"[wLib] Could not build the Discover index: {self.error}")
+                    return False
+                finally:
+                    self._building = False
+                self.error = ""
+                print(
+                    f"[wLib] Discover index: {result.games} games from {result.entries} "
+                    + f"entries in {result.seconds:.1f} s ({result.size // 1024} KiB)"
                 )
-            except (sqlite3.Error, OSError) as exc:
-                self.error = str(exc) or type(exc).__name__
-                print(f"[wLib] Could not build the Discover index: {self.error}")
-                return False
-            finally:
-                self._building = False
-            self.error = ""
-            print(
-                f"[wLib] Discover index: {result.games} games from {result.entries} "
-                + f"entries in {result.seconds:.1f} s ({result.size // 1024} KiB)"
-            )
-            if not self._enabled():
-                _remove(self.path)
-                return False
-            return True
+                if not self._enabled():
+                    _remove(self.path)
+                    return False
+                built = True
 
     def remove(self) -> None:
         """Delete the index; used when the catalog is turned off."""
@@ -1185,7 +1267,11 @@ def _library_marks(
         conn.execute(
             "SELECT e.key, l.game_id, l.rank, l.kind, g.f95_id, g.lc_id "
             + "FROM temp.library_ids l "
-            + "JOIN entry_ids e ON e.kind = l.kind AND e.value = l.value "
+            # hidden_ids: a library game stays marked when the site it is
+            # linked by is turned off on this device.
+            + "JOIN (SELECT kind, value, key FROM entry_ids "
+            + "UNION SELECT kind, value, key FROM hidden_ids) e "
+            + "ON e.kind = l.kind AND e.value = l.value "
             + "JOIN games g ON g.key = e.key "
             + "ORDER BY l.rank DESC, l.game_id"
         ).fetchall(),

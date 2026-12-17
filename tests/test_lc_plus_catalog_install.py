@@ -14,7 +14,9 @@ def test_catalog_install_starts_lc_plus_detection(monkeypatch):
         monkeypatch.setattr(api, name, lambda *_a, **_kw: 0)
     monkeypatch.setattr(api.source_resolver, "enqueue", lambda *_a, **_kw: None)
     triggers = []
-    monkeypatch.setattr(lewdcorner_plus, "start", triggers.append)
+    monkeypatch.setattr(
+        lewdcorner_plus, "start", lambda trigger, **_kwargs: triggers.append(trigger)
+    )
 
     api._on_catalog_installed()
 

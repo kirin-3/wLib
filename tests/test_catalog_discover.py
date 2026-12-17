@@ -843,3 +843,130 @@ def test_discover_marks_owned_without_path_as_in_library_and_hides_it(
     assert "f95:100" not in {
         str(game["key"]) for game in cast(list[dict[str, object]], visible)
     }
+
+
+# --- Effective site selection (respect-source-and-network-preferences 3.1) ---
+
+
+def _ids(index: Path, table: str, key: str) -> set[tuple[str, str]]:
+    with closing(sqlite3.connect(index)) as conn:
+        return set(
+            cast(
+                list[tuple[str, str]],
+                conn.execute(
+                    f"SELECT kind, value FROM {table} WHERE key = ?", (key,)
+                ).fetchall(),
+            )
+        )
+
+
+def _search_keys(index: Path, text: str) -> list[str]:
+    found = catalog_discover.search(
+        index, catalog_discover.parse_query({"search": text})
+    )
+    return [str(game["key"]) for game in cast(list[dict[str, object]], found["games"])]
+
+
+def test_mixed_group_uses_only_enabled_entries(tmp_path: Path) -> None:
+    index = tmp_path / "discover-index.db"
+    _ = build_index(
+        make_catalog(tmp_path), index, catalog_sha256="abc", sites_off=["f95"]
+    )
+    games = _games(index)
+    # The F95-only group has no card; the F95 + LC group shows its LC entry.
+    assert "f95:200" not in games
+    card = games["f95:100"]
+    assert card["sites"] == catalog_discover.SITE_BITS["lc"]
+    assert card["f95_id"] is None and card["lc_id"] == 300
+    assert card["title"] == "Echo Park LC"
+    assert card["rating"] is None and card["rating_count"] is None
+    assert "attachments.f95zone.to" not in str(card["cover_url"])
+    # F95 tags give neither filter options nor matches.
+    assert card["tags"] == "|bigtits|lconlytag|"
+    with closing(sqlite3.connect(index)) as conn:
+        tags = {str(row[0]) for row in conn.execute("SELECT key FROM tags").fetchall()}
+    assert "sandbox" not in tags
+    # Links and actions come only from enabled entries; the F95 identities
+    # (its own thread and the store IDs its post states) stay for markers.
+    assert _ids(index, "entry_ids", "f95:100") == {("lc", "300")}
+    assert _ids(index, "hidden_ids", "f95:100") >= {
+        ("f95", "100"),
+        ("steam", "943700"),
+        ("dlsite", "RJ01234567"),
+    }
+    with closing(sqlite3.connect(index)) as conn:
+        meta = dict(conn.execute("SELECT key, value FROM meta").fetchall())
+    assert meta[catalog_discover.META_SITES_OFF] == "f95"
+
+
+def test_disabled_only_aliases_are_not_searchable(tmp_path: Path) -> None:
+    index = tmp_path / "discover-index.db"
+    catalog = make_catalog(tmp_path)
+    _ = build_index(catalog, index, catalog_sha256="abc")
+    assert _search_keys(index, "echo town") == ["f95:100"]
+    assert _search_keys(index, "solo f95") == ["f95:200"]
+    _ = build_index(catalog, index, catalog_sha256="abc", sites_off=["f95"])
+    assert _search_keys(index, "echo town") == []
+    assert _search_keys(index, "solo f95") == []
+    # The group stays findable by its enabled entry.
+    assert _search_keys(index, "echo park lc") == ["f95:100"]
+
+
+def test_library_marker_survives_a_turned_off_site(tmp_path: Path) -> None:
+    index = tmp_path / "discover-index.db"
+    _ = build_index(
+        make_catalog(tmp_path), index, catalog_sha256="abc", sites_off=["f95"]
+    )
+    found = catalog_discover.search(
+        index,
+        catalog_discover.parse_query({"search": "echo park"}),
+        [("f95", "100", 7, 1)],
+    )
+    games = cast(list[dict[str, object]], found["games"])
+    assert [game["key"] for game in games] == ["f95:100"]
+    assert games[0]["library"] == {"game_id": 7, "state": "in_library"}
+    card = catalog_discover.game_card(index, "f95:100", [("f95", "100", 7, 1)])
+    assert card is not None
+    assert card["entry_ids"] == [{"kind": "lc", "value": "300"}]
+
+
+def test_index_is_current_only_for_its_site_selection(tmp_path: Path) -> None:
+    index = tmp_path / "discover-index.db"
+    catalog = make_catalog(tmp_path)
+    _ = build_index(catalog, index, catalog_sha256="abc", sites_off=["vndb", "f95"])
+    assert index_is_current(index, "abc", ["f95", "vndb"])
+    assert index_is_current(index, "abc", ["vndb", "f95", "unknown"])
+    assert not index_is_current(index, "abc")
+    assert not index_is_current(index, "abc", ["f95"])
+
+
+def test_late_site_save_during_a_build_builds_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    catalog = make_catalog(tmp_path)
+    off: list[str] = []
+    calls: list[list[str]] = []
+    real_build = catalog_discover.build_index
+
+    def build(*args: object, **kwargs: object) -> object:
+        sites = sorted(cast(list[str], kwargs.get("sites_off") or []))
+        calls.append([site for site in sites if site])
+        result = real_build(*args, **kwargs)  # pyright: ignore[reportArgumentType]
+        if len(calls) == 1:
+            # The user turns F95 off while the first build runs.
+            off.append("f95")
+        return result
+
+    monkeypatch.setattr(catalog_discover, "build_index", build)
+    manager = catalog_discover.DiscoverIndex(
+        str(tmp_path), enabled=lambda: True, sites_off=lambda: list(off)
+    )
+    assert manager.ensure(catalog, "sha") is True
+    assert calls == [[], ["f95"]]
+    assert manager.is_current("sha")
+    assert "f95:200" not in _games(manager.path)
+    assert manager.ensure(catalog, "sha") is False
+    off.clear()
+    assert not manager.is_current("sha")
+    assert manager.ensure(catalog, "sha") is True
+    assert "f95:200" in _games(manager.path)

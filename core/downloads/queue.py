@@ -39,6 +39,8 @@ from typing import Protocol, cast, final
 
 from core.downloads import failures, queue_settings, roots
 from core.downloads.pacing import split_limit
+from core.network_policy import explicit_network_scope, provider_display_name
+from core.source_choices import BUILTIN_PROVIDER_ORDER, local_only, site_enabled
 
 PREPARING = "preparing"
 QUEUED = "queued"
@@ -54,6 +56,7 @@ WAITING_STATES = (PREPARING, QUEUED, RETRY_WAIT, HELD)
 # `reason` values
 REASON_GAME = "game"
 REASON_BATTERY = "battery"
+REASON_LOCAL_ONLY = "local_only"
 REASON_BROWSER_CHECK = "browser_check"
 REASON_BROWSER_DOWNLOAD = "browser_download"
 BROWSER_KIND = "browser"
@@ -305,6 +308,9 @@ class DownloadQueue:
         self._pause_on_battery = queue_settings.pause_on_battery()
         self._hold = ""
         self._hold_override = False
+        # In-memory one-operation permits granted under Local only. Never saved
+        # to disk; cleared on completion, failure, pause, removal, or restart.
+        self._permitted_jobs: set[str] = set()
         self._ticks = 0
         self._history: deque[float] = deque(maxlen=HISTORY_SAMPLES)
         self._side_speed: dict[str, deque[float]] = {}
@@ -364,7 +370,58 @@ class DownloadQueue:
     def _transient_attention(job: QueueJob) -> bool:
         return job.state == ATTENTION and job.reason == REASON_BROWSER_CHECK
 
+    @staticmethod
+    def _job_site(job: QueueJob) -> str:
+        raw = str(job.source.get("site") or "").strip().lower()
+        if raw:
+            return raw
+        return "f95" if job.kind == "host" else ""
+
+    @classmethod
+    def _disabled_site_for(cls, job: QueueJob) -> str:
+        site = cls._job_site(job)
+        if site in BUILTIN_PROVIDER_ORDER and not site_enabled(site):
+            return site
+        return ""
+
+    def job_site(self, job_id: str) -> str:
+        """The provider id a job downloads from ('' when it has none)."""
+        with self._lock:
+            job = self._jobs.get(job_id)
+            return self._job_site(job) if job is not None else ""
+
+    def authorize_job(self, job_id: str) -> None:
+        """Grant an in-memory one-operation permit for `job_id` under Local only."""
+        with self._lock:
+            self._permitted_jobs.add(job_id)
+
+    def revoke_job(self, job_id: str) -> None:
+        with self._lock:
+            self._permitted_jobs.discard(job_id)
+
+    def is_job_permitted(self, job_id: str) -> bool:
+        with self._lock:
+            return job_id in self._permitted_jobs
+
+    def _fail_provider_disabled(self, job: QueueJob, site: str) -> None:
+        self._permitted_jobs.discard(job.id)
+        job.error_code = "provider_disabled"
+        job.error_text = f"{provider_display_name(site)} is turned off in Settings."
+        job.retry_at = None
+        self._set_state(job, ATTENTION)
+        self._save(job, "error_code", "error_text", "retry_at")
+
     def _needs_tick(self) -> bool:
+        if local_only():
+            return any(
+                job.kind != BROWSER_KIND
+                and (
+                    job.state in (RUNNING, PREPARING)
+                    or self._transient_attention(job)
+                    or (job.state == QUEUED and job.id in self._permitted_jobs)
+                )
+                for job in self._jobs.values()
+            )
         return any(
             job.kind != BROWSER_KIND
             and (
@@ -563,6 +620,7 @@ class DownloadQueue:
             self._save(job, "bytes_done", "bytes_total", "source")
 
     def _finish(self, job: QueueJob, now: float) -> None:
+        self._permitted_jobs.discard(job.id)
         job.finished_at = now
         job.error_code = job.error_text = ""
         job.retries = 0
@@ -583,13 +641,20 @@ class DownloadQueue:
         )
 
     def _fail(self, job: QueueJob, message: str, now: float) -> None:
+        self._permitted_jobs.discard(job.id)
         code = failures.classify(message)
         job.error_code, job.error_text = code, message
-        if failures.retryable(code) and job.retries < len(RETRY_DELAYS):
+        if (
+            not local_only()
+            and failures.retryable(code)
+            and job.retries < len(RETRY_DELAYS)
+        ):
             job.retry_at = now + RETRY_DELAYS[job.retries]
             job.retries += 1
             self._set_state(job, RETRY_WAIT)
         else:
+            # Under Local only, a failed one-time operation never schedules an
+            # automatic retry and never consumes the job's retry budget.
             job.retry_at = None
             self._set_state(job, ATTENTION)
         self._save(
@@ -604,8 +669,13 @@ class DownloadQueue:
         )
 
     def _check_retries(self, now: float) -> None:
+        if local_only():
+            return
         for job in self._ordered():
             if job.state == RETRY_WAIT and (job.retry_at or 0) <= now:
+                if disabled := self._disabled_site_for(job):
+                    self._fail_provider_disabled(job, disabled)
+                    continue
                 job.retry_at = None
                 self._set_state(job, QUEUED)
                 self._save(job, "retry_at")
@@ -613,6 +683,8 @@ class DownloadQueue:
     # --- holds (D9) -------------------------------------------------------
 
     def _hold_reason(self) -> str:
+        if local_only():
+            return REASON_LOCAL_ONLY
         if self._pause_while_playing:
             try:
                 if any(True for _ in self._running_games()):
@@ -628,13 +700,43 @@ class DownloadQueue:
         return ""
 
     def _hold_active(self) -> bool:
+        if self._hold == REASON_LOCAL_ONLY:
+            return True
         return bool(self._hold) and not self._hold_override
 
     def _evaluate_holds(self) -> None:
+        for job in list(self._jobs.values()):
+            if job.kind == BROWSER_KIND or job.state not in (
+                RUNNING,
+                PREPARING,
+                QUEUED,
+                HELD,
+            ):
+                continue
+            if disabled := self._disabled_site_for(job):
+                if job.state in (RUNNING, PREPARING):
+                    self._stop_running(job)
+                self._fail_provider_disabled(job, disabled)
         reason = self._hold_reason()
         if not reason:
             self._hold_override = False
         self._hold = reason
+        if self._hold == REASON_LOCAL_ONLY:
+            for job in self._running():
+                if job.id not in self._permitted_jobs:
+                    self._stop_running(job)
+                    self._set_state(job, HELD, REASON_LOCAL_ONLY)
+            for job in self._jobs.values():
+                if job.kind == BROWSER_KIND:
+                    continue
+                if job.state == PREPARING and job.id not in self._permitted_jobs:
+                    self._stop_running(job)
+                    self._set_state(job, HELD, REASON_LOCAL_ONLY)
+                elif job.state == QUEUED and job.id not in self._permitted_jobs:
+                    self._set_state(job, HELD, REASON_LOCAL_ONLY)
+                elif job.state == HELD and job.reason != REASON_LOCAL_ONLY:
+                    self._set_state(job, HELD, REASON_LOCAL_ONLY)
+            return
         if self._hold_active():
             for job in self._running():
                 if job.can_continue:
@@ -652,7 +754,7 @@ class DownloadQueue:
 
     def hold_keeps_running(self) -> list[str]:
         with self._lock:
-            if not self._hold_active():
+            if not self._hold_active() or self._hold == REASON_LOCAL_ONLY:
                 return []
             return [
                 job.id
@@ -663,7 +765,8 @@ class DownloadQueue:
     # --- slots ------------------------------------------------------------
 
     def _fill_slots(self, now: float) -> None:
-        if self._hold_active():
+        local_hold = self._hold == REASON_LOCAL_ONLY
+        if self._hold_active() and not local_hold:
             return
         running = len(self._running())
         for job in self._ordered():
@@ -671,10 +774,21 @@ class DownloadQueue:
                 break
             if job.kind == BROWSER_KIND or job.state != QUEUED:
                 continue
+            if local_hold and job.id not in self._permitted_jobs:
+                continue
+            if disabled := self._disabled_site_for(job):
+                self._fail_provider_disabled(job, disabled)
+                continue
             self._start(job, now)
             running += 1
 
     def _start(self, job: QueueJob, now: float) -> None:
+        if disabled := self._disabled_site_for(job):
+            self._fail_provider_disabled(job, disabled)
+            return
+        if local_only() and job.id not in self._permitted_jobs:
+            self._set_state(job, HELD, REASON_LOCAL_ONLY)
+            return
         job.started_at = now
         job.previous_error = job.error_code or job.previous_error
         job.error_code = job.error_text = ""
@@ -682,7 +796,11 @@ class DownloadQueue:
         self._save(job, "error_code", "error_text")
         previous_source = dict(job.source)
         try:
-            self._worker(job).start(job)
+            if job.id in self._permitted_jobs:
+                with explicit_network_scope():
+                    self._worker(job).start(job)
+            else:
+                self._worker(job).start(job)
         except Exception as exc:
             self._fail(job, str(exc) or type(exc).__name__, now)
         finally:
@@ -742,7 +860,11 @@ class DownloadQueue:
     def _prepare_job(self, job: QueueJob, context: object) -> None:
         """Register `job` with its worker to begin preparation. Call with the lock held."""
         try:
-            self._worker(job).prepare(job, context)
+            if job.id in self._permitted_jobs:
+                with explicit_network_scope():
+                    self._worker(job).prepare(job, context)
+            else:
+                self._worker(job).prepare(job, context)
             if job.kind == BROWSER_KIND:
                 job.details = dict(self._worker(job).snapshot(job).details)
         except Exception as exc:
@@ -758,10 +880,20 @@ class DownloadQueue:
         context: object = None,
         *,
         replaces: str | None = None,
+        allow_network_once: bool = False,
     ) -> QueueJob:
         """Add a job at the end (or in the place of `replaces`) and prepare it."""
         if kind not in self._workers:
             raise QueueError("Unknown download kind")
+        site = (
+            str(source.get("site") or ("f95" if kind == "host" else "")).strip().lower()
+        )
+        if site in BUILTIN_PROVIDER_ORDER and not site_enabled(site):
+            raise QueueError(
+                f"{provider_display_name(site)} is turned off in Settings."
+            )
+        if kind != BROWSER_KIND and local_only() and not allow_network_once:
+            raise QueueError("Local only is enabled on this device.")
         with self._lock:
             replaced = self._jobs.get(replaces) if replaces else None
             if replaces and replaced is None:
@@ -849,6 +981,8 @@ class DownloadQueue:
             row = job.row()
             self._store.insert(row)
             self._jobs[job.id] = job
+            if allow_network_once and kind != BROWSER_KIND:
+                self._permitted_jobs.add(job.id)
             if replaced is not None:
                 _ = self._jobs.pop(replaced.id, None)
                 self._store.delete(replaced.id)
@@ -886,20 +1020,20 @@ class DownloadQueue:
         self.poke()
         return True
 
-    def start_now(self, job_id: str) -> str:
+    def start_now(self, job_id: str, *, allow_network_once: bool = False) -> str:
         """Give a waiting or paused job priority for a download slot.
 
         Returns "started", "yielded" (a running job gave up its slot),
         or "first" (the selected job is next in line).
         """
         with self._lock:
-            outcome = self._start_now(job_id)
+            outcome = self._start_now(job_id, allow_network_once=allow_network_once)
         # Also on "first": a waiting job needs the tick thread, or nothing
         # starts it when the hold clears or a slot opens.
         self.poke()
         return outcome
 
-    def _start_now(self, job_id: str) -> str:
+    def _start_now(self, job_id: str, *, allow_network_once: bool = False) -> str:
         """The body of start_now. Call with the lock held."""
         job = self._jobs.get(job_id)
         if job is None:
@@ -911,6 +1045,14 @@ class DownloadQueue:
             PAUSED,
         ):
             raise QueueError("The download cannot start now")
+        if disabled := self._disabled_site_for(job):
+            raise QueueError(
+                f"{provider_display_name(disabled)} is turned off in Settings."
+            )
+        if local_only() and not allow_network_once:
+            raise QueueError("Local only is enabled on this device.")
+        if allow_network_once:
+            self._permitted_jobs.add(job.id)
         job.user_action = True
         if job.state == PAUSED and job.reason == REASON_PREPARING:
             self._set_state(job, PREPARING)
@@ -922,7 +1064,9 @@ class DownloadQueue:
         self._set_state(job, QUEUED)
         # The cached hold can be older than this click (no tick ran since the unplug).
         self._evaluate_holds()
-        if self._hold_active():
+        if self._hold_active() and not (
+            self._hold == REASON_LOCAL_ONLY and job.id in self._permitted_jobs
+        ):
             return "first"
         running = self._running()
         if len(running) > self._max_active:
@@ -959,6 +1103,7 @@ class DownloadQueue:
     def _pause(self, job: QueueJob) -> bool:
         if job.kind == BROWSER_KIND:
             return False
+        self._permitted_jobs.discard(job.id)
         if job.state == RUNNING:
             self._stop_running(job)
             self._set_state(job, PAUSED)
@@ -973,11 +1118,17 @@ class DownloadQueue:
             return True
         return False
 
-    def resume(self, job_id: str) -> bool:
+    def resume(self, job_id: str, *, allow_network_once: bool = False) -> bool:
         with self._lock:
             job = self._jobs.get(job_id)
             if job is None or job.kind == BROWSER_KIND or job.state != PAUSED:
                 return False
+            if self._disabled_site_for(job):
+                return False
+            if local_only() and not allow_network_once:
+                return False
+            if allow_network_once:
+                self._permitted_jobs.add(job.id)
             job.user_action = True
             self._set_state(
                 job, PREPARING if job.reason == REASON_PREPARING else QUEUED
@@ -993,14 +1144,20 @@ class DownloadQueue:
         self.poke()
         return count
 
-    def resume_all(self) -> int:
+    def resume_all(self, *, allow_network_once: bool = False) -> int:
         with self._lock:
+            if local_only() and not allow_network_once:
+                return 0
             paused = [
                 job
                 for job in self._ordered()
-                if job.kind != BROWSER_KIND and job.state == PAUSED
+                if job.kind != BROWSER_KIND
+                and job.state == PAUSED
+                and not self._disabled_site_for(job)
             ]
             for job in paused:
+                if allow_network_once:
+                    self._permitted_jobs.add(job.id)
                 self._set_state(
                     job, PREPARING if job.reason == REASON_PREPARING else QUEUED
                 )
@@ -1009,7 +1166,7 @@ class DownloadQueue:
         self.poke()
         return len(paused)
 
-    def retry(self, job_id: str) -> bool:
+    def retry(self, job_id: str, *, allow_network_once: bool = False) -> bool:
         """Retry a failed job, or one that waits for an automatic retry, at once."""
         with self._lock:
             job = self._jobs.get(job_id)
@@ -1019,6 +1176,12 @@ class DownloadQueue:
                 or job.state not in (ATTENTION, RETRY_WAIT)
             ):
                 return False
+            if self._disabled_site_for(job):
+                return False
+            if local_only() and not allow_network_once:
+                return False
+            if allow_network_once:
+                self._permitted_jobs.add(job.id)
             job.user_action = True
             job.retries = 0
             job.retry_at = None
@@ -1039,7 +1202,7 @@ class DownloadQueue:
     def resume_now(self) -> bool:
         """Override the current hold until its reason ends."""
         with self._lock:
-            if not self._hold:
+            if not self._hold or self._hold == REASON_LOCAL_ONLY:
                 return False
             self._hold_override = True
             self._evaluate_holds()
@@ -1049,6 +1212,7 @@ class DownloadQueue:
 
     def remove(self, job_id: str) -> bool:
         with self._lock:
+            self._permitted_jobs.discard(job_id)
             job = self._jobs.pop(job_id, None)
             if job is None:
                 return False
@@ -1065,6 +1229,7 @@ class DownloadQueue:
         with self._lock:
             jobs = [job for job in self._jobs.values() if job.game_id == game_id]
             for job in jobs:
+                self._permitted_jobs.discard(job.id)
                 _ = self._jobs.pop(job.id, None)
                 self._store.delete(job.id)
             if jobs:
@@ -1166,6 +1331,24 @@ class DownloadQueue:
             self._shares.clear()
             self._apply_shares()
             self._evaluate_holds()
+            self._fill_slots(self._clock())
+        self.poke()
+
+    def apply_policy(self, *, local_only_changed: bool = False) -> None:
+        """Re-evaluate holds and slots after a Local only or site-policy change.
+
+        Turning Local only on or off drops every one-time permit. A change of
+        the site list alone keeps them: a confirmed transfer of an enabled
+        site goes on, and a job of a turned-off site fails in `_evaluate_holds`.
+        """
+        with self._lock:
+            if local_only_changed:
+                self._permitted_jobs.clear()
+            if local_only():
+                self._hold_override = False
+            self._evaluate_holds()
+            if not local_only():
+                self._check_retries(self._clock())
             self._fill_slots(self._clock())
         self.poke()
 
@@ -1481,6 +1664,7 @@ class DownloadQueue:
             except Exception as exc:
                 _log(f"{worker.kind} staging cleanup failed: {type(exc).__name__}")
         with self._lock:
+            self._permitted_jobs.clear()
             self._limit_kib = queue_settings.limit_kib()
             restarted: list[QueueJob] = []
             for job in saved:

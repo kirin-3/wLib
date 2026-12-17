@@ -902,6 +902,9 @@ def _fetch(
     url: str, timeout: float, site: Site, conn: BridgeConnection | None = None
 ) -> BridgeResponse:
     global _last_lc_request
+    from core.network_policy import assert_network_allowed
+
+    assert_network_allowed(site=site, url=url)
     if conn is None:
         conn = _newest_eligible(site)
     if conn is None:
@@ -975,6 +978,9 @@ def fetch_image(url: str, *, background: bool, timeout: float = 60) -> ImageResp
     counts toward 120 fetches per rolling hour; foreground (open details)
     uses the normal LC gap and goes before waiting background fetches."""
     global _last_lc_request
+    from core.network_policy import assert_network_allowed
+
+    assert_network_allowed(site="lc", url=url)
     if _newest_lc_image_fetcher() is None:
         raise BridgeUnavailable("no extension with LewdCorner image support connected")
     if background:
@@ -983,6 +989,7 @@ def fetch_image(url: str, *, background: bool, timeout: float = 60) -> ImageResp
     else:
         _lc_request_lock.acquire_foreground()
     try:
+        assert_network_allowed(site="lc", url=url)
         if background:
             # Another background fetch may have used the hour while this one waited.
             _check_background_limit()
@@ -1046,6 +1053,11 @@ def _newest_resolver(site: Site) -> BridgeConnection | None:
 
 def open_download(url: str) -> str | None:
     """Ask the newest hand-off extension to keep a browser-download window."""
+    from core.network_policy import request_allowed
+
+    allowed, _code, _msg = request_allowed(url=url)
+    if not allowed:
+        return None
     with _lock:
         conn = next(
             (conn for conn in _connections if not conn.closed and conn.can_f95_handoff),
@@ -1099,6 +1111,9 @@ def resolve(
 ) -> dict[str, object]:
     """Resolve one link, releasing the site's pacing slot after sending it."""
     global _last_lc_request
+    from core.network_policy import assert_network_allowed
+
+    assert_network_allowed(site=site, url=url)
     if site == "lc" and _newest_resolver(site) is None:
         raise BridgeUnavailable(
             "no extension with LewdCorner download resolution connected"
@@ -1125,7 +1140,12 @@ def resolve(
             payload = json.dumps(
                 {"type": "resolve", "id": request_id, "url": url, "host": host}
             )
-            send = lambda: conn.send_text(payload)  # noqa: E731
+
+            def send() -> None:
+                # Both the site pacer and another resolve can hold us across a save.
+                assert_network_allowed(site=site, url=url)
+                conn.send_text(payload)
+
             if site == "lc":
                 with _lc_request_lock:
                     _wait_lc_gap()
@@ -1164,6 +1184,7 @@ def resolve(
                     abandon()
                     raise BridgeFailed("extension did not resolve in time")
                 _ = item.event.wait(min(remaining, 0.1))
+            assert_network_allowed(site=site, url=url)
             if item.result is None:
                 raise BridgeFailed(item.error)
             return item.result

@@ -211,6 +211,14 @@ The Info tab saves publisher, release date, translation status, development stat
 - **Frozen rating display**. `shownRating()` (`utils/gameSources.ts`) uses the game's stored `rating` and `rating_count` tuple instead of overriding from live source rows while `rating` is locked.
 - **Saving lock changes**. Each toggle uses `useSaveStatus` and `api.updateGame()`. Field saves send the entire list, so other toggles and Reset wait for a pending lock save. A failed save restores the previous choice and shows one inline `<FieldSaveFeedback>` error next to the changed control. In browser mocks, `localStorage["wlib-mock-lock-save-fail"]` (`"1"`, `"metadata_locked"`, or `"locked_fields"`) simulates a save failure.
 
+## Network policy in the renderer
+
+`utils/networkPolicy.ts` holds the device's effective policy (`networkPolicyState`: `localOnly` and the effective `sitesOff`). `composables/useSitesOff.ts` fills it from `get_settings()` (`local_only`, `effective_sources_off`) and from the `wlib-network-policy-changed` event, so every view follows a change at once. After a sync pull the event also includes the shared `sources_off` list. Settings refreshes that list even while a device override masks it, so **Use shared sites** immediately restores the current choices. `isRemoteMediaAllowed(url)` is true for loopback, inline and local file URLs, false for every other URL under Local only, and false for a turned-off site's hosts (`providerForMediaUrl`). The shared media helpers use it, so an uncached remote image shows the placeholder and never a live fallback: `gameCoverSrc` and `coverCardSources` (`utils/gameCover.ts`: cached and local copies still show), `displayScreenshots` (`utils/screenshots.ts`, Game Detail and the Discover preview) and `discoverCoverUrl` (`utils/discoverView.ts`, Discover cards and the preview hero). The checks are reactive, so turning Local only off brings the images back without a reload.
+
+These checks are not the only guard: `core/renderer_network_guard.py` wraps pywebview's Qt request interceptor before the window opens and blocks every request of the main window that `network_policy.renderer_url_allowed()` refuses, including requests the Vue code does not know about (CSS images, embedded pages) and requests made before the settings arrive.
+
+Explicit network actions go through `ApiService.invokeNetwork(method, action, args)`. Under Local only the backend answers `error_code: "local_only_confirm"`; the helper asks with `confirmAction(localOnlyConfirmPrompt(...))` ("Allow network access once?", **Allow once** / **Cancel**) and repeats the call with `allow_network_once=true` as the last argument. Cancel returns `error_code: "local_only_declined"` and starts nothing, so callers show the error like any other failure. Downloads under Local only show the `local_only` hold banner (without **Resume now**), rows say "Waiting because Local only is on", and a finished torrent whose seeding question is suppressed (`details.seed_prompt_suppressed`) offers **Install** at once. The download picker reads the thread after one confirmation and leaves the RPDL search for **Search RPDL**, so opening it asks only once.
+
 ## Game screenshot gallery
 
 Game Detail waits for `get_game_screenshots` before loading images, including user links. The bridge filters disabled providers, puts user links first and removes duplicates. Catalog screenshots follow, with stored thread screenshots as a fallback. F95 thumbnails use the preview host and fall back to full images on error. The lightbox uses full images.
@@ -771,7 +779,8 @@ duplicate/attachment rules as the backend.
 
 `utils/gameCover.ts` provides `gameCoverSrc` and `gameCoverError`. The library
 (grid, compact, banner and list), Updates, game detail and the screenshot lightbox prefer
-`cover_local_url`, falling back once to `cover_image_path` after a load error.
+`cover_local_url`, falling back once to `cover_image_path` after a load error. A remote
+fallback is used only when `isRemoteMediaAllowed()` allows it (see "Network policy in the renderer").
 The backend supplies the local URL. The game detail cover field offers
 “Choose image file…” and “Remove local cover”, which apply immediately, refresh
 the library and show inline errors without saving other form edits.

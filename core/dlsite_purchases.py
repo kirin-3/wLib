@@ -192,7 +192,13 @@ class PurchaseReader:
         self._preview: dict[str, object] | None = None
         self._finished_at: float = 0.0
 
-    def start(self) -> dict[str, object]:
+    def start(self, *, allow_network_once: bool = False) -> dict[str, object]:
+        from core.source_choices import local_only, site_enabled
+
+        if not site_enabled("dlsite"):
+            return _error("provider_disabled", "DLsite is turned off in Settings.")
+        if local_only() and not allow_network_once:
+            return _error("local_only", "Local only is enabled on this device.")
         with self._lock:
             if self._state == "running":
                 return _error("busy", "wLib is already reading your DLsite purchases.")
@@ -208,7 +214,7 @@ class PurchaseReader:
             read_id = self._read_id
             thread = threading.Thread(
                 target=self._run,
-                args=(read_id,),
+                args=(read_id, allow_network_once),
                 name="dlsite-purchase-read",
                 daemon=True,
             )
@@ -220,15 +226,41 @@ class PurchaseReader:
             if self._read_id == read_id:
                 self._progress = dict(item)
 
-    def _run(self, read_id: str) -> None:
+    def _run(self, read_id: str, allow_network_once: bool = False) -> None:
+        from core.network_policy import (
+            NetworkPolicyBlockedError,
+            explicit_network_scope,
+        )
+        from core.source_choices import local_only, site_enabled
+
         try:
 
             def progress(item: Mapping[str, object]) -> None:
                 self._on_progress(read_id, item)
 
-            result = self._read(cancelled=self._cancel.is_set, progress=progress)
+            def _do_read() -> PurchaseRead:
+                return self._read(
+                    cancelled=lambda: (
+                        self._cancel.is_set()
+                        or not site_enabled("dlsite")
+                        or (local_only() and not allow_network_once)
+                    ),
+                    progress=progress,
+                )
+
+            if allow_network_once:
+                with explicit_network_scope(sites=("dlsite",)):
+                    result = _do_read()
+            else:
+                result = _do_read()
             if self._cancel.is_set():
                 raise ReadCancelled
+            if not site_enabled("dlsite"):
+                raise DlsiteError(
+                    "DLsite is turned off in Settings.", "provider_disabled"
+                )
+            if local_only() and not allow_network_once:
+                raise DlsiteError("Local only is enabled on this device.", "local_only")
             if dlsite_account.load_session() is None:
                 # Signed out during the read: sign-out keeps no purchase.
                 raise DlsiteError(dlsite_account.NOT_CONNECTED_MESSAGE, "not_connected")
@@ -239,6 +271,9 @@ class PurchaseReader:
                 store = database.replace_dlsite_purchases
             store(list(result.games.values()))
             preview = self._on_stored(result) if self._on_stored is not None else {}
+        except NetworkPolicyBlockedError as exc:
+            self._finish(read_id, "error", error=_error(exc.code, exc.message))
+            return
         except ReadCancelled:
             self._finish(
                 read_id,

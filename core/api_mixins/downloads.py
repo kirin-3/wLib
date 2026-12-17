@@ -27,6 +27,23 @@ def _save_wishlist_download_version(job: QueueJob) -> None:
         _ = database.update_game(job.game_id, {"latest_version": job.version})
 
 
+def _network_gate(
+    action: str, allow_network_once: object, site: str = ""
+) -> tuple[dict[str, object] | None, bool]:
+    """Check an explicit download action against the device's network policy.
+
+    Returns `(blocked_payload, permit)`. `permit` is True only for a confirmed
+    one-time operation under Local only; it never enables a disabled provider.
+    """
+    from core.network_policy import require_explicit_network_action
+    from core.source_choices import local_only
+
+    blocked = require_explicit_network_action(
+        action=action, site=site, allow_network_once=allow_network_once
+    )
+    return blocked, blocked is None and allow_network_once is True and local_only()
+
+
 class DownloadsMixin(ApiBase):
     def browse_archive_file(self, start_path: str = "") -> str:
         """Opens a native file dialog to select a game archive (.zip/.7z/.rar/tar)."""
@@ -82,16 +99,31 @@ class DownloadsMixin(ApiBase):
         }
 
     def get_update_download_links(
-        self, game_id: int, site: str = ""
+        self, game_id: int, site: object = "", allow_network_once: object = False
     ) -> dict[str, object]:
-        return self._update_downloads.get_links(game_id, site)
+        from core.network_policy import explicit_network_scope
+
+        wanted = site if isinstance(site, str) else ""
+        blocked, permit = _network_gate(
+            "download link check", allow_network_once, wanted
+        )
+        if blocked is not None:
+            return blocked
+        if permit:
+            with explicit_network_scope():
+                return self._update_downloads.get_links(game_id, wanted)
+        return self._update_downloads.get_links(game_id, wanted)
 
     def close_update_download_links(self, game_id: int) -> dict[str, object]:
         self._update_downloads.clear(game_id)
         return {"success": True}
 
     def start_update_download(
-        self, game_id: int, link_id: str, replaces: object = None
+        self,
+        game_id: int,
+        link_id: str,
+        replaces: object = None,
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Add the chosen mirror to the download queue (`replaces`: a failed job's id)."""
         from core.downloads.transfer import DownloadError
@@ -101,16 +133,25 @@ class DownloadsMixin(ApiBase):
                 "success": False,
                 "error": "Close the game before downloading an update",
             }
+        blocked, permit = _network_gate("download", allow_network_once)
+        if blocked is not None:
+            return blocked
         replaced = replaces if isinstance(replaces, str) and replaces else None
         try:
-            job = self._update_downloads.start(game_id, link_id, replaced)
+            job = self._update_downloads.start(
+                game_id, link_id, replaced, allow_network_once=permit
+            )
         except (DownloadError, QueueError) as exc:
             return {"success": False, "error": str(exc)}
         _save_wishlist_download_version(job)
         return {"success": True, "job_id": job.id}
 
     def start_mod_download(
-        self, game_id: object, link_id: object, replaces: object = None
+        self,
+        game_id: object,
+        link_id: object,
+        replaces: object = None,
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Add a mirror of a mod build to the queue (Mods tab, "Get mod from thread")."""
         from core.downloads.transfer import DownloadError
@@ -118,9 +159,14 @@ class DownloadsMixin(ApiBase):
         wanted = self._coerce_db_id(game_id)
         if wanted is None or not isinstance(link_id, str):
             return {"success": False, "error": "Choose a game and a download link"}
+        blocked, permit = _network_gate("mod download", allow_network_once)
+        if blocked is not None:
+            return blocked
         replaced = replaces if isinstance(replaces, str) and replaces else None
         try:
-            job = self._update_downloads.start(wanted, link_id, replaced, mod=True)
+            job = self._update_downloads.start(
+                wanted, link_id, replaced, mod=True, allow_network_once=permit
+            )
         except (DownloadError, QueueError) as exc:
             return {"success": False, "error": str(exc)}
         return {"success": True, "job_id": job.id}
@@ -166,7 +212,10 @@ class DownloadsMixin(ApiBase):
         seeding = [
             job
             for job in supervisor.status()
-            if job.get("stage") == "done" and job.get("seed_state") == "seeding"
+            if job.get("stage") == "done"
+            and job.get("seed_state") == "seeding"
+            # Local only stops sharing: a suspended torrent is not seeding.
+            and job.get("seed_suspended") is not True
         ]
         return {"success": True, **status, "seeding": seeding}
 
@@ -178,14 +227,21 @@ class DownloadsMixin(ApiBase):
         self._download_queue.reorder(cast(list[str], job_ids))
         return {"success": True}
 
-    def start_download_now(self, job_id: object = None) -> dict[str, object]:
+    def start_download_now(
+        self, job_id: object = None, allow_network_once: object = False
+    ) -> dict[str, object]:
         from core.downloads.queue import QueueError
 
         wanted = self._queue_job_id(job_id)
         if wanted is None:
             return {"success": False, "error": _NOT_FOUND}
+        blocked, permit = _network_gate(
+            "download", allow_network_once, self._download_queue.job_site(wanted)
+        )
+        if blocked is not None:
+            return blocked
         try:
-            outcome = self._download_queue.start_now(wanted)
+            outcome = self._download_queue.start_now(wanted, allow_network_once=permit)
         except QueueError as exc:
             return {"success": False, "error": str(exc)}
         return {"success": True, "outcome": outcome}
@@ -198,25 +254,49 @@ class DownloadsMixin(ApiBase):
             return {"success": False, "error": "This download cannot be paused"}
         return {"success": True}
 
-    def resume_download(self, job_id: object = None) -> dict[str, object]:
+    def resume_download(
+        self, job_id: object = None, allow_network_once: object = False
+    ) -> dict[str, object]:
         wanted = self._queue_job_id(job_id)
         if wanted is None:
             return {"success": False, "error": _NOT_FOUND}
-        if not self._download_queue.resume(wanted):
+        blocked, permit = _network_gate(
+            "download", allow_network_once, self._download_queue.job_site(wanted)
+        )
+        if blocked is not None:
+            return blocked
+        if not self._download_queue.resume(wanted, allow_network_once=permit):
             return {"success": False, "error": "This download is not paused"}
         return {"success": True}
 
     def pause_all_downloads(self) -> dict[str, object]:
         return {"success": True, "count": self._download_queue.pause_all()}
 
-    def resume_all_downloads(self) -> dict[str, object]:
-        return {"success": True, "count": self._download_queue.resume_all()}
+    def resume_all_downloads(
+        self, allow_network_once: object = False
+    ) -> dict[str, object]:
+        blocked, permit = _network_gate(
+            "resume of all paused downloads", allow_network_once
+        )
+        if blocked is not None:
+            return blocked
+        return {
+            "success": True,
+            "count": self._download_queue.resume_all(allow_network_once=permit),
+        }
 
-    def retry_download(self, job_id: object = None) -> dict[str, object]:
+    def retry_download(
+        self, job_id: object = None, allow_network_once: object = False
+    ) -> dict[str, object]:
         wanted = self._queue_job_id(job_id)
         if wanted is None:
             return {"success": False, "error": _NOT_FOUND}
-        if not self._download_queue.retry(wanted):
+        blocked, permit = _network_gate(
+            "download retry", allow_network_once, self._download_queue.job_site(wanted)
+        )
+        if blocked is not None:
+            return blocked
+        if not self._download_queue.retry(wanted, allow_network_once=permit):
             return {"success": False, "error": "This download has not failed"}
         return {"success": True}
 
@@ -439,25 +519,36 @@ class DownloadsMixin(ApiBase):
         return {"success": True}
 
     def find_rpdl_torrents(
-        self, game_id: object = None, version: object = None, refresh: object = None
+        self,
+        game_id: object = None,
+        version: object = None,
+        refresh: object = None,
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Search RPDL for a game and score the results; works without an account."""
+        from contextlib import nullcontext
+
         from core.downloads import accounts, rpdl_match
         from core.downloads.hosts import rpdl
         from core.downloads.transfer import DownloadError
+        from core.network_policy import explicit_network_scope
 
         coerced_id = self._coerce_db_id(game_id)
         game = database.get_game(coerced_id) if coerced_id is not None else None
         if not game:
             return {"success": False, "error": "Game not found"}
+        blocked, permit = _network_gate("RPDL search", allow_network_once)
+        if blocked is not None:
+            return blocked
         wanted = refresh is True
         try:
-            found = rpdl_match.find(
-                lambda query: rpdl.search(query, refresh=wanted),
-                str(game.get("title") or ""),
-                str(game.get("developer") or ""),
-                version if isinstance(version, str) else None,
-            )
+            with explicit_network_scope() if permit else nullcontext():
+                found = rpdl_match.find(
+                    lambda query: rpdl.search(query, refresh=wanted),
+                    str(game.get("title") or ""),
+                    str(game.get("developer") or ""),
+                    version if isinstance(version, str) else None,
+                )
         except rpdl.RpdlError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.kind}
         except DownloadError as exc:
@@ -471,6 +562,7 @@ class DownloadsMixin(ApiBase):
         torrent_id: object = None,
         version: object = None,
         replaces: object = None,
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Add an RPDL torrent to the download queue (`replaces`: a failed job's id)."""
         from core.downloads import credentials
@@ -502,6 +594,9 @@ class DownloadsMixin(ApiBase):
                 "error": rpdl.SIGN_IN_MESSAGE,
                 "error_code": rpdl.KIND_SIGN_IN,
             }
+        blocked, permit = _network_gate("torrent download", allow_network_once)
+        if blocked is not None:
+            return blocked
         wanted_id = torrent_id
 
         def fetch() -> bytes:
@@ -516,6 +611,7 @@ class DownloadsMixin(ApiBase):
                 {"rpdl_id": wanted_id},
                 TorrentContext(fetch),
                 replaces=replaces if isinstance(replaces, str) and replaces else None,
+                allow_network_once=permit,
             )
         except QueueError as exc:
             return {"success": False, "error": str(exc)}
@@ -528,6 +624,7 @@ class DownloadsMixin(ApiBase):
         kind: str,
         export: Callable[[bytes], dict[str, object]],
         folder: str = "",
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Shared sign-in check, checked fetch and error mapping for the RPDL exports.
 
@@ -538,6 +635,10 @@ class DownloadsMixin(ApiBase):
         from core.downloads import credentials
         from core.downloads.hosts import rpdl
         from core.downloads.transfer import DownloadError
+
+        from contextlib import nullcontext
+
+        from core.network_policy import explicit_network_scope
 
         log = logging.getLogger("wlib.torrent_export")
         if (
@@ -555,8 +656,12 @@ class DownloadsMixin(ApiBase):
                 "error": rpdl.SIGN_IN_MESSAGE,
                 "error_code": rpdl.KIND_SIGN_IN,
             }
+        blocked, permit = _network_gate("RPDL torrent fetch", allow_network_once)
+        if blocked is not None:
+            return blocked
         try:
-            data = self._fetch_checked_rpdl_torrent(torrent_id)
+            with explicit_network_scope() if permit else nullcontext():
+                data = self._fetch_checked_rpdl_torrent(torrent_id)
             result = export(data)
         except rpdl.RpdlError as exc:
             log.info("RPDL torrent %s %s failed: %s", torrent_id, kind, exc.kind)
@@ -593,7 +698,10 @@ class DownloadsMixin(ApiBase):
         return {"success": True, "path": write_torrent(folder, name, data)}
 
     def save_rpdl_torrent(
-        self, torrent_id: object = None, folder: object = None
+        self,
+        torrent_id: object = None,
+        folder: object = None,
+        allow_network_once: object = False,
     ) -> dict[str, object]:
         """Write the chosen RPDL torrent's `.torrent` file into a folder the user picked."""
         if (
@@ -608,9 +716,12 @@ class DownloadsMixin(ApiBase):
             "save",
             lambda data: self._write_rpdl_torrent(folder, wanted, data),
             folder,
+            allow_network_once,
         )
 
-    def get_rpdl_magnet(self, torrent_id: object = None) -> dict[str, object]:
+    def get_rpdl_magnet(
+        self, torrent_id: object = None, allow_network_once: object = False
+    ) -> dict[str, object]:
         """A magnet link for the chosen RPDL torrent. It holds the passkey: never log it."""
         from core.downloads.torrent_export import magnet_link
 
@@ -618,10 +729,11 @@ class DownloadsMixin(ApiBase):
             torrent_id,
             "magnet",
             lambda data: {"success": True, "magnet": magnet_link(data)},
+            allow_network_once=allow_network_once,
         )
 
     def send_rpdl_torrent_to_watch_folder(
-        self, torrent_id: object = None
+        self, torrent_id: object = None, allow_network_once: object = False
     ) -> dict[str, object]:
         """Write the `.torrent` file into the watch folder. Never starts an in-app download."""
         from core.downloads import torrent_settings
@@ -642,6 +754,7 @@ class DownloadsMixin(ApiBase):
             "send",
             lambda data: self._write_rpdl_torrent(folder, wanted, data),
             folder,
+            allow_network_once,
         )
         if result.get("success"):
             result["folder"] = folder

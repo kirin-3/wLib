@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { reactive } from "vue";
+import { isRemoteMediaAllowed } from "./networkPolicy.ts";
 
 interface CoverGame {
   cover_local_url?: string;
@@ -26,7 +27,10 @@ export function isLewdCornerMedia(url: string): boolean {
 
 export function gameCoverSrc(game: CoverGame | null | undefined): string {
   return [game?.cover_local_url, game?.cover_cache_url, game?.cover_image_path]
-    .find((url): url is string => !!url && !failedSources.has(url) && !isLewdCornerMedia(url)) || "";
+    .find((url): url is string =>
+      !!url && !failedSources.has(url) && !isLewdCornerMedia(url) &&
+      // Local only or a turned-off site: no live fallback, the placeholder shows.
+      isRemoteMediaAllowed(url)) || "";
 }
 
 export function gameCoverError(event: Event, game: CoverGame): boolean {
@@ -54,7 +58,8 @@ export interface CoverCardSources {
 // one) gets a still frame drawn from the original, so it never plays when the
 // animation setting says it must not.
 export function coverCardSources(game: CoverGame | null | undefined): CoverCardSources {
-  const usable = (url: string | undefined): string => (url && !failedSources.has(url) ? url : "");
+  const usable = (url: string | undefined): string =>
+    url && !failedSources.has(url) && isRemoteMediaAllowed(url) ? url : "";
   const still = usable(game?.cover_card_still_url);
   const original = gameCoverSrc(game);
   if (still) return { still, anim: usable(game?.cover_card_anim_url) || original, original, frame: false };

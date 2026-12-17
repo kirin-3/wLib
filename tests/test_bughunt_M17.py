@@ -17,7 +17,7 @@ class LateFinishSupervisor(FakeSupervisor):
         super().__init__()
         self.late = False
 
-    def resume(self, job_id: str) -> bool:
+    def resume(self, job_id: str, *, allow_network_once: bool = False) -> bool:
         if not self.late:
             return super().resume(job_id)
         self.resumed.append(job_id)

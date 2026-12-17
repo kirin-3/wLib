@@ -14,9 +14,12 @@ from html.parser import HTMLParser
 from http.client import HTTPException, HTTPResponse
 from typing import Protocol, cast, override
 from urllib.error import HTTPError, URLError
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from core.network_policy import open_game_request as urlopen
 
 from core import extension_bridge, lewdcorner
+from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
 from core.store_links import StoreLink, parse_store_link
 from .f95_rating import attribute as _attribute
 from .f95_rating import blocks as _blocks
@@ -213,6 +216,10 @@ def _decode_body(body: bytes, charset: str | None) -> str:
 
 
 def _urllib_f95_get(url: str) -> tuple[int, str]:
+    try:
+        assert_network_allowed(site="f95", url=url)
+    except NetworkPolicyBlockedError as exc:
+        raise _F95RequestError(exc.code, exc.message) from exc
     request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
     try:
         with cast(
@@ -266,6 +273,10 @@ def _f95_get_via_extension(url: str) -> tuple[int, str]:
     """Fetch one F95 URL through the connected extension, paced like HTTP."""
 
     def _transport() -> tuple[int, str]:
+        try:
+            assert_network_allowed(site="f95", url=url)
+        except NetworkPolicyBlockedError as exc:
+            raise _F95RequestError(exc.code, exc.message) from exc
         try:
             response = extension_bridge.fetch(url, timeout=30)
         except extension_bridge.BridgeFailed as exc:
@@ -877,6 +888,7 @@ class Scraper:
         the browser's F95 login. Any failure keeps the guest page.
         """
         try:
+            assert_network_allowed(site="f95", url=url)
             if not extension_bridge.is_available():
                 return guest_html
             ext_status, ext_body = _f95_get_via_extension(url)
@@ -1074,6 +1086,7 @@ class Scraper:
 
 def f95_get_bytes(url: str, max_bytes: int) -> bytes:
     def transport() -> bytes:
+        assert_network_allowed(url=url)
         logging.getLogger(__name__).info("Downloading cover image")
         request = Request(url, headers={"User-Agent": "Mozilla/5.0"})
         with cast(
@@ -1104,7 +1117,10 @@ def _fetch_lc_thread_download_links(url: str) -> dict[str, object]:
             "error": "Invalid LewdCorner thread URL",
         }
     try:
+        assert_network_allowed(site="lc", url=thread)
         response = extension_bridge.fetch(thread, site="lc")
+    except NetworkPolicyBlockedError as exc:
+        return {"success": False, "code": exc.code, "error": exc.message}
     except (extension_bridge.BridgeFailed, extension_bridge.BridgeUnavailable):
         return {
             "success": False,
@@ -1150,6 +1166,10 @@ def fetch_thread_download_links(
             "code": "invalid_url",
             "error": "Invalid F95Zone thread URL",
         }
+    try:
+        assert_network_allowed(site="f95", url=f95_url)
+    except NetworkPolicyBlockedError as exc:
+        return {"success": False, "code": exc.code, "error": exc.message}
     if not extension_bridge.is_available():
         return {
             "success": False,
@@ -1215,6 +1235,7 @@ def resolve_download_link(
     site: lewdcorner.Site = "f95",
 ) -> dict[str, object]:
     """Pace only the start of a browser resolve, not its user interaction."""
+    assert_network_allowed(site=site, url=url)
     return extension_bridge.resolve(
         url,
         host,

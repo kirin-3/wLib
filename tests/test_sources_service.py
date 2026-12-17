@@ -33,7 +33,7 @@ def env_with_catalog(tmp_path, monkeypatch):
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
 
     catalog_path = tmp_path / "catalog.db"
     conn = sqlite3.connect(catalog_path)
@@ -321,7 +321,7 @@ def test_first_start_waits_for_first_catalog_install(tmp_path, monkeypatch):
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
 
     game_id = database.add_game("Pending Game", "", "https://f95zone.to/threads/100/")
     assert game_id is not None

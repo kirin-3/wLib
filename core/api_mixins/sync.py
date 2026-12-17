@@ -260,9 +260,21 @@ class SyncMixin(ApiBase):
         self._refresh_synced_library()
         return {"success": True, **payload}
 
-    def start_f95_account_read(self) -> dict[str, object]:
+    def start_f95_account_read(
+        self, allow_network_once: object = False
+    ) -> dict[str, object]:
         """Start reading the signed-in F95 Watched games and Bookmarks lists."""
-        return self.f95_account_reader.start()
+        from core.network_policy import require_explicit_network_action
+
+        if blocked := require_explicit_network_action(
+            action="F95Zone account read",
+            site="f95",
+            allow_network_once=allow_network_once,
+        ):
+            return blocked
+        return self.f95_account_reader.start(
+            allow_network_once=allow_network_once is True
+        )
 
     def get_f95_account_read_status(self) -> dict[str, object]:
         return self.f95_account_reader.status()

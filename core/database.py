@@ -27,10 +27,11 @@ from core.host_platform import (
     windows_known_folder,
 )
 from core.source_choices import (
+    ALL_POLICY_SETTINGS,
     SOURCES_OFF_SETTING,
-    forget_sites_off,
+    forget_policy,
     normalize_ignored_sources as normalize_ignored_sources,
-    register_reader,
+    register_policy_reader,
 )
 from core.store_links import (
     LINK_ORIGINS,
@@ -152,6 +153,9 @@ GENERAL_SETTINGS_KEYS = (
     "onboarding",
     # Sites turned off in Settings, a JSON list of provider ids (design D11).
     # wLib 1.1.0 ignores it and keeps using every site.
+    # Device-local policy keys (`sources_override_enabled`, `sources_off_override`,
+    # `local_only`) stay out of GENERAL_SETTINGS_KEYS so they are never exported
+    # or synced and never bump sync timestamps.
     SOURCES_OFF_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
@@ -4958,8 +4962,8 @@ def update_settings(
         conn.commit()
     if _settings_snapshot.get() is not None:
         _ = _settings_snapshot.set(None)
-    if SOURCES_OFF_SETTING in values:
-        forget_sites_off()
+    if any(key in values for key in ALL_POLICY_SETTINGS):
+        forget_policy()
 
 
 def get_save_backup_keep() -> int | None:
@@ -5881,5 +5885,26 @@ def repick_latest_for_sites(sites: Collection[str]) -> list[int]:
     return changed
 
 
-# `core.sources.identity` reads the sites turned off in Settings through this.
-register_reader(lambda: get_setting(SOURCES_OFF_SETTING), lambda: DB_PATH)
+def _read_policy_settings() -> dict[str, object]:
+    """Read shared and device-local provider/network policy settings in one query."""
+    # Never seed the process-wide policy cache from a caller's older settings snapshot.
+    placeholders = ", ".join("?" for _ in ALL_POLICY_SETTINGS)
+    with closing(get_connection()) as conn:
+        try:
+            rows = cast(
+                list[tuple[str, str]],
+                conn.execute(
+                    f"SELECT key, value FROM settings WHERE key IN ({placeholders})",
+                    ALL_POLICY_SETTINGS,
+                ).fetchall(),
+            )
+        except sqlite3.OperationalError as exc:
+            # Before schema initialization there are no stored preferences.
+            if str(exc) == "no such table: settings":
+                return {}
+            raise
+    return {key: value for key, value in rows}
+
+
+# `core.source_choices` reads the effective provider and network policy here.
+register_policy_reader(_read_policy_settings, lambda: DB_PATH)

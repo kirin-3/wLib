@@ -139,7 +139,7 @@ def catalog(
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
     conn = _write_catalog(tmp_path / "catalog.db")
     yield conn
     conn.close()
@@ -456,7 +456,7 @@ def test_first_pass_waits_for_the_first_catalog_install(tmp_path, monkeypatch):
         CatalogClient, "start_background", lambda self, force=False: True
     )
     monkeypatch.setattr(CatalogClient, "installed_sha256", lambda self: "sha-1")
-    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger: None)
+    monkeypatch.setattr(lewdcorner_plus, "start", lambda _trigger, **_kwargs: None)
     game_id = _f95_game()
     api = Api()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)

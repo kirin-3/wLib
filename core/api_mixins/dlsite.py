@@ -15,9 +15,21 @@ _log = logging.getLogger("wlib.dlsite")
 
 
 class DlsiteMixin(ApiBase):
-    def start_dlsite_purchase_read(self) -> dict[str, object]:
+    def start_dlsite_purchase_read(
+        self, allow_network_once: object = False
+    ) -> dict[str, object]:
         """Start reading the signed-in DLsite account's purchases."""
-        return self.dlsite_purchase_reader.start()
+        from core.network_policy import require_explicit_network_action
+
+        if blocked := require_explicit_network_action(
+            action="DLsite purchase read",
+            site="dlsite",
+            allow_network_once=allow_network_once,
+        ):
+            return blocked
+        return self.dlsite_purchase_reader.start(
+            allow_network_once=allow_network_once is True
+        )
 
     def get_dlsite_purchase_read_status(self) -> dict[str, object]:
         return self.dlsite_purchase_reader.status()

@@ -203,13 +203,23 @@ def open_response(
     403 and 404 apart. Cookies go only to `dlsite.com` hosts, also after a
     redirect to a file host.
     """
+    from core.network_policy import (
+        GameRequestGuard,
+        NetworkPolicyBlockedError,
+        assert_network_allowed,
+    )
+
+    try:
+        assert_network_allowed(site="dlsite", url=url)
+    except NetworkPolicyBlockedError as exc:
+        raise DlsiteError(exc.message, exc.code) from exc
     if not is_dlsite_host(url):
         raise ValueError("Only HTTPS DLsite URLs use the DLsite session")
     session = load_session()
     if session is None:
         raise DlsiteError(NOT_CONNECTED_MESSAGE, "not_connected")
     jar = _jar(session["cookies"])
-    opener = build_opener(HTTPCookieProcessor(jar))
+    opener = build_opener(HTTPCookieProcessor(jar), GameRequestGuard("dlsite"))
     prepared = Request(url, data=body, method=method)
     prepared.add_header("User-Agent", session["user_agent"] or "Mozilla/5.0")
     for name, value in (headers or {}).items():

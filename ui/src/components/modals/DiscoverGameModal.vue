@@ -23,6 +23,7 @@ import {
 } from "@tabler/icons-vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
+import { displayScreenshots } from "../../utils/screenshots";
 import { api, type DiscoverGameDetails, type GameRecord } from "../../services/api";
 import { gamesStore } from "../../composables/useGamesStore";
 import { useUpdateDownloads } from "../../composables/useUpdateDownloads";
@@ -133,7 +134,8 @@ const downloadDescribedBy = computed(() => {
   return ids.length ? ids.join(" ") : undefined;
 });
 const cover = computed(() => (game.value && !coverFailed.value ? discoverCoverUrl(game.value.cover_url) : ""));
-const shownShots = computed(() => screenshots.value.filter((image) => !failedShots.value.has(image.full)));
+// displayScreenshots: no raw LC URLs, and no remote images under Local only or from a turned-off site.
+const shownShots = computed(() => displayScreenshots(screenshots.value).filter((image) => !failedShots.value.has(image.full)));
 // The wide image at the top: the cover, else the first screenshot. A cover
 // that is still loading keeps the full frame; only a cover that is missing or
 // failed hands the frame to a screenshot. With neither, a thin band of the

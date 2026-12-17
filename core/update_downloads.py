@@ -505,6 +505,7 @@ class UpdateDownloads:
         replaces: str | None = None,
         *,
         mod: bool = False,
+        allow_network_once: bool = False,
     ) -> QueueJob:
         """Add the chosen mirror to the download queue; it resolves at once.
 
@@ -512,10 +513,16 @@ class UpdateDownloads:
         game's own download and is added as a mod when it is ready.
         """
         from core.downloads.workers import HostContext
+        from core.network_policy import provider_display_name
+        from core.source_choices import site_enabled
 
         if self.queue is None:
             raise DownloadError("Downloads are not ready yet")
         link = self._find(game_id, link_id)
+        if not site_enabled(link.key.site):
+            raise DownloadError(
+                f"{provider_display_name(link.key.site)} is turned off in Settings."
+            )
         if link.key.part:
             raise DownloadError("Split archives are not supported yet; open in browser")
         url, host = link.url, link.key.host
@@ -542,6 +549,7 @@ class UpdateDownloads:
             source,
             HostContext(resolve),
             replaces=replaces,
+            allow_network_once=allow_network_once,
         )
 
     def relink(self, job: QueueJob, user_action: bool = False) -> Resolve:
@@ -550,6 +558,16 @@ class UpdateDownloads:
         Raises DownloadError when the thread cannot be read or no longer offers the mirror.
         A DLsite purchase reads its file links again (no thread, no browser).
         """
+        from core.network_policy import provider_display_name
+        from core.source_choices import site_enabled
+
+        site = build_site(job.source.get("site")) or (
+            "dlsite" if job.source.get("host") == "dlsite" else "f95"
+        )
+        if not site_enabled(site):
+            raise DownloadError(
+                f"{provider_display_name(site)} is turned off in Settings."
+            )
         if job.source.get("host") == "dlsite":
             workno = str(job.source.get("workno") or "")
             site_id = str(job.source.get("site_id") or "")
@@ -674,7 +692,19 @@ class UpdateDownloads:
     def reopen_browser(
         self, job: QueueJob, open_url: Callable[[str], Mapping[str, object]]
     ) -> tuple[dict[str, object], str]:
+        from core.network_policy import provider_display_name
+        from core.source_choices import site_enabled
+
+        site = build_site(job.source.get("site")) or "f95"
+        if not site_enabled(site):
+            raise DownloadError(
+                f"{provider_display_name(site)} is turned off in Settings."
+            )
         chosen = self._find_saved_mirror(job, refresh=True)
+        if not site_enabled(chosen.key.site):
+            raise DownloadError(
+                f"{provider_display_name(chosen.key.site)} is turned off in Settings."
+            )
         response, open_id = self._open_browser_url(chosen.url, open_url)
         if response.get("success"):
             self._track_browser_row(job, open_id)
@@ -722,7 +752,14 @@ class UpdateDownloads:
         mod: bool = False,
     ) -> tuple[dict[str, object], QueueJob | None]:
         """Open the mirror; an uninstalled game, or any game's mod, also gets a browser row."""
+        from core.network_policy import provider_display_name
+        from core.source_choices import site_enabled
+
         link = self._find(game_id, link_id)
+        if not site_enabled(link.key.site):
+            raise DownloadError(
+                f"{provider_display_name(link.key.site)} is turned off in Settings."
+            )
         response, open_id = self._open_browser_url(link.url, open_url)
         if not response.get("success"):
             return response, None

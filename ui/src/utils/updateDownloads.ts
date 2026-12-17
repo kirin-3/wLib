@@ -134,6 +134,8 @@ export function downloadFailureMessage(error: string, site?: DownloadSite): stri
   const lcMessage = lcDownloadFailureMessage(error, site);
   if (lcMessage) return lcMessage;
   const lower = error.toLowerCase();
+  // Local only: the user cancelled the one-time prompt, or turned a site off. No hint about mirrors.
+  if (lower.includes("local only") || lower.includes("turned off in settings")) return error;
   // Most specific first: several messages also mention the browser or extension.
   if (lower.includes("disk space")) return `${error}. Free up space and retry.`;
   if (lower.includes("could not save the download")) return `${error}. Check the wLib data folder and retry.`;

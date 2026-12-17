@@ -607,9 +607,25 @@ class CoverCacheService:
             self._lc_cap_thread.start()
             return path
 
+    @staticmethod
+    def _automatic_fetch_allowed(url: str) -> bool:
+        """True when Local only and the URL's site allow an unattended fetch."""
+        from core.network_policy import request_allowed
+
+        allowed, _code, _message = request_allowed(url=url)
+        return allowed
+
     def _fill(self) -> None:
         from core import extension_bridge
         from core.scraper import f95_get_bytes
+        from core.source_choices import local_only
+
+        if local_only():
+            # Local copies stay readable; nothing is fetched, nothing counts
+            # as a failure, and no retry timer runs. Leaving Local only wakes
+            # the cache again.
+            self._failed.clear()
+            return
 
         # URLs still waiting on a retry; a failure for any other URL (the game
         # was removed or its cover changed) is dropped after the pass, or its
@@ -636,6 +652,10 @@ class CoverCacheService:
                 delete_cached_cover(game.get("cover_cache"))
                 database.clear_game_cover_cache(game_id)
             if not url:
+                continue
+            if not self._automatic_fetch_allowed(url):
+                # A turned-off site (or a Local only switch during the pass):
+                # skip without a failure; the cache wakes when the policy changes.
                 continue
             if lewdcorner.hosts_url(url):
                 # Other LC images (thumbnails, proxy images) are never fetched.
@@ -693,6 +713,8 @@ class CoverCacheService:
         if failure is not None and time.monotonic() < failure[1]:
             waiting.add(url)
             return True
+        if not self._automatic_fetch_allowed(url):
+            return True
         try:
             data = download(url)
             if not image_looks_complete(data):
@@ -701,6 +723,8 @@ class CoverCacheService:
             with self._store_lock:
                 if self.disabled or self._stop.is_set():
                     return False
+                if not self._automatic_fetch_allowed(url):
+                    return True
                 name = store_cached_cover(data)
                 try:
                     if not database.set_game_cover_cache(game_id, url, name):
@@ -717,6 +741,8 @@ class CoverCacheService:
         ):
             raise
         except Exception as exc:
+            if not self._automatic_fetch_allowed(url):
+                return True
             count = (failure[0] if failure else 0) + 1
             delay = min(RETRY_BASE_SECONDS * (1 << (count - 1)), RETRY_MAX_SECONDS)
             self._failed[url] = (count, time.monotonic() + delay)
@@ -726,6 +752,10 @@ class CoverCacheService:
 
     def _next_retry_in(self) -> float | None:
         from core import extension_bridge
+        from core.source_choices import local_only
+
+        if local_only():
+            return None
 
         # LC URLs wait without a timer while no extension can fetch them (its
         # connection wakes the cache), and at least until the hourly limit ends.

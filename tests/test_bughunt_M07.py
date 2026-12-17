@@ -22,7 +22,16 @@ class FakeSupervisor:
         return dict(job) if job is not None else None
 
     def start(
-        self, game_id, title, version, rpdl_id, fetch, *, paused=False, job_id=""
+        self,
+        game_id,
+        title,
+        version,
+        rpdl_id,
+        fetch,
+        *,
+        paused=False,
+        job_id="",
+        allow_network_once=False,
     ):
         del fetch
         self.jobs[job_id] = {
@@ -38,7 +47,7 @@ class FakeSupervisor:
         }
         return job_id
 
-    def resume(self, job_id: str) -> bool:
+    def resume(self, job_id: str, *, allow_network_once: bool = False) -> bool:
         self.resumed.append(job_id)
         job = self.jobs.get(job_id)
         if job is None or job["stage"] != "paused":

@@ -29,7 +29,11 @@ export const SECTION_TITLES: Record<SectionId, string> = {
 
 /** A finished torrent whose seeding question is still open. */
 export const awaitsSeedAnswer = (job: DownloadQueueJob): boolean =>
-  job.state === "ready" && job.kind === "torrent" && job.details.seed_state === "awaiting_answer";
+  job.state === "ready" &&
+  job.kind === "torrent" &&
+  job.details.seed_state === "awaiting_answer" &&
+  // Local only: no sharing starts, so installation needs no seeding answer.
+  job.details.seed_prompt_suppressed !== true;
 
 export const isUnfinished = (job: DownloadQueueJob): boolean => job.state !== "ready";
 
@@ -114,7 +118,13 @@ export function formatSeconds(seconds: number): string {
   return rest ? `${hours} h ${rest} min` : `${hours} h`;
 }
 
-const HOLD_WORDS = { game: "while a game runs", battery: "while on battery" } as const;
+const HOLD_WORDS = { game: "while a game runs", battery: "while on battery", local_only: "because Local only is on" } as const;
+
+function holdWords(reason: string): string {
+  if (reason === "battery") return HOLD_WORDS.battery;
+  if (reason === "local_only") return HOLD_WORDS.local_only;
+  return HOLD_WORDS.game;
+}
 
 /** The state of a download, in words. */
 export function stateText(job: DownloadQueueJob): string {
@@ -128,7 +138,7 @@ export function stateText(job: DownloadQueueJob): string {
     case "retry_wait":
       return job.retry_in !== null && job.retry_in > 0 ? `Retrying in ${formatSeconds(job.retry_in)}` : "Retrying soon";
     case "held":
-      return `Waiting ${job.reason === "battery" ? HOLD_WORDS.battery : HOLD_WORDS.game}`;
+      return `Waiting ${holdWords(job.reason)}`;
     case "running": {
       if (job.details.restarting) return "Torrent engine stopped, restarting";
       if (stage === "resolving") return "Getting the download link";
@@ -364,6 +374,9 @@ export function forecastText(forecast: DownloadForecast): { text: string; warnin
 export function holdText(hold: DownloadQueueSummary["hold"]): string {
   if (hold === "game") return "Downloads wait while a game runs. They continue when the game closes.";
   if (hold === "battery") return "Downloads wait while the computer runs on battery. They continue on mains power.";
+  if (hold === "local_only") {
+    return "Downloads wait because Local only is on for this device. Partial files are kept. Choose Download now or Resume on a download to allow it once, or turn off Local only in Settings.";
+  }
   return "";
 }
 
@@ -489,7 +502,7 @@ export function stateChangeAnnouncement(previous: DownloadQueueJob | undefined, 
     case "paused": return `${name} is paused.`;
     case "attention": return sectionOf(job) === "browser" ? `${name} is waiting for your browser download.` : `${name} needs you.`;
     case "ready": return `${name} is ready to install.`;
-    case "held": return `${name} waits ${job.reason === "battery" ? HOLD_WORDS.battery : HOLD_WORDS.game}.`;
+    case "held": return `${name} waits ${holdWords(job.reason)}.`;
     case "retry_wait": return `${name} retries soon.`;
     default: return `${name} is waiting.`;
   }

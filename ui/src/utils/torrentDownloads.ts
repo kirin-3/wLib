@@ -64,10 +64,13 @@ export function torrentDetails(job: UpdateDownloadJob): string {
 }
 
 export const isSeeding = (job: UpdateDownloadJob): boolean =>
-  isTorrentJob(job) && job.stage === "done" && job.seed_state === "seeding";
+  isTorrentJob(job) && job.stage === "done" && job.seed_state === "seeding" && job.seed_suspended !== true;
 
 export const needsSeedAnswer = (job: UpdateDownloadJob): boolean =>
-  isTorrentJob(job) && job.stage === "done" && job.seed_state === "awaiting_answer";
+  isTorrentJob(job) &&
+  job.stage === "done" &&
+  job.seed_state === "awaiting_answer" &&
+  job.seed_prompt_suppressed !== true;
 
 /** "Seeding · ratio 0.4 of 1.0 · ↑ 120 KiB/s" for the Updates view. */
 export function seedingLabel(job: UpdateDownloadJob): string {
@@ -197,9 +200,10 @@ export interface RpdlSummary {
 /** The closed RPDL section's summary line: "RPDL torrents (2)" and a short state. */
 export function rpdlSummary(
   response: RpdlSearchResponse | null,
-  status: { loading: boolean; error: string; chosen: boolean },
+  status: { loading: boolean; error: string; chosen: boolean; localOnly?: boolean | undefined },
 ): RpdlSummary {
   if (status.loading) return { count: 0, state: "Searching…", tone: "muted" };
+  if (status.error && status.localOnly) return { count: 0, state: "Not searched", tone: "muted" };
   if (status.error) return { count: 0, state: "Search failed", tone: "warn" };
   const results = response?.success ? response.results ?? [] : [];
   if (!results.length) return { count: 0, state: "No matches", tone: "muted" };

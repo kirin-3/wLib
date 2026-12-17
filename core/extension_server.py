@@ -684,6 +684,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
         failed fetch is a 404. A URL that LC answered with no usable image is
         a 404 with no request for 24 hours."""
         from core.extension_bridge import BridgeFailed, BridgeUnavailable
+        from core.network_policy import NetworkPolicyBlockedError, request_allowed
         from core.game_covers import (
             COVER_TYPES,
             LC_COPY_TOUCH_AFTER_SECONDS,
@@ -715,6 +716,10 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             elif api.lc_image_failures.active(url):
                 self.send_error(404)
                 return
+            elif not request_allowed(site="lc", url=url)[0]:
+                # Local only or LewdCorner turned off: only kept copies are served.
+                self.send_error(404)
+                return
             else:
                 try:
                     data = fetch_lc_image(url, background=False)
@@ -725,13 +730,22 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                     if str(exc) in LC_FAILURE_CODES:
                         api.lc_image_failures.add(url)
                     raise
+                if not request_allowed(site="lc", url=url)[0]:
+                    self.send_error(404)
+                    return
                 stored = api.cover_cache.store_lc_screenshot(key, data)
                 content_type = COVER_TYPES[
                     stored.suffix[1:]
                     if stored is not None
                     else validate_image_bytes(data)
                 ]
-        except (OSError, ValueError, BridgeFailed, BridgeUnavailable) as exc:
+        except (
+            OSError,
+            ValueError,
+            BridgeFailed,
+            BridgeUnavailable,
+            NetworkPolicyBlockedError,
+        ) as exc:
             logging.getLogger(__name__).info(
                 "LewdCorner screenshot %s not served: %s", key, exc
             )

@@ -317,7 +317,7 @@ onBeforeUnmount(() => {
           <p>{{ hold }}</p>
           <p v-if="queue?.hold_keeps_running.length" class="text-xs mt-1" style="color: var(--text-muted)">Downloads that cannot continue later keep running.</p>
         </div>
-        <button type="button" class="tool-btn" data-testid="resume-now" @click="downloads.resumeNow()">Resume now</button>
+        <button v-if="queue?.hold !== 'local_only'" type="button" class="tool-btn" data-testid="resume-now" @click="downloads.resumeNow()">Resume now</button>
       </div>
 
       <template v-if="queue && jobs.length">

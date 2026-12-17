@@ -26,7 +26,9 @@ from http.client import HTTPResponse
 from typing import cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlsplit
-from urllib.request import Request, urlopen
+from urllib.request import Request
+
+from core.network_policy import open_game_request as urlopen
 
 from core import download_links
 from core.app_version import APP_VERSION
@@ -123,6 +125,12 @@ _pacer = _Pacer()
 
 def _get_json(url: str) -> object:
     """One paced GET of a JSON answer. Raises RyuugamesError."""
+    from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
+
+    try:
+        assert_network_allowed(site="ryuugames", url=url)
+    except NetworkPolicyBlockedError as exc:
+        raise RyuugamesError(exc.message) from exc
     request = Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
     )

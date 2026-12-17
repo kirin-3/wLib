@@ -132,7 +132,16 @@ def test_start_runs_a_torrent_job(api, store, monkeypatch, exe, expected):
 
     class FakeSupervisor(_EmptySupervisor):
         def start(
-            self, game_id, title, version, rpdl_id, fetch, *, paused=False, job_id=""
+            self,
+            game_id,
+            title,
+            version,
+            rpdl_id,
+            fetch,
+            *,
+            paused=False,
+            job_id="",
+            allow_network_once=False,
         ):
             started.update(
                 game_id=game_id,
@@ -222,7 +231,7 @@ def test_torrent_controls_report_failures(api, monkeypatch):
             calls.append(("pause", job_id))
             return job_id == "ok"
 
-        def resume(self, job_id):
+        def resume(self, job_id, *, allow_network_once=False):
             return job_id == "ok"
 
         def status(self):

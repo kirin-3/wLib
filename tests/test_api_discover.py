@@ -375,3 +375,81 @@ def test_sites_turned_off_hide_games_found_only_on_them(tmp_path, monkeypatch) -
     assert {
         game["key"] for game in cast(list[dict[str, object]], chosen["games"])
     } == keys
+
+
+# --- Effective site selection (respect-source-and-network-preferences 3.1) ---
+
+
+def _wait_ready(api: Api) -> None:
+    import time
+
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if api.discover_index.ready() and api.discover_index.is_current("sha"):
+            return
+        time.sleep(0.02)
+    raise AssertionError("The Discover index was not rebuilt")
+
+
+def test_site_change_rebuilds_the_index_and_stale_keys_fail(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path, monkeypatch)
+    try:
+        assert api.get_discover_game("f95:200")["success"] is True
+        assert api.save_settings({"sources_off": ["f95"]})["success"] is True
+        _wait_ready(api)
+
+        # A preview key of a group that now has only turned-off entries.
+        stale = api.get_discover_game("f95:200")
+        assert stale["success"] is False and stale["error_code"] == "unknown_game"
+        assert api.add_discover_game("f95:200")["error_code"] == "unknown_game"
+
+        # A mixed group shows its enabled entry only, with no F95 action.
+        mixed = api.get_discover_game("f95:100")
+        game = cast(dict[str, object], mixed["game"])
+        assert game["f95_id"] is None and game["sites"] == ["lc"]
+        assert "f95" not in {
+            str(row.get("site"))
+            for row in cast(list[dict[str, object]], game.get("found_on") or [])
+        }
+        found = api.search_discover({"search": "echo town"})
+        assert found["success"] is True and found["total"] == 0
+
+        # A device override changes the index the same way, and clearing it
+        # restores the shared selection.
+        assert api.save_settings({"sources_off": []})["success"] is True
+        _wait_ready(api)
+        assert api.get_discover_game("f95:200")["success"] is True
+        assert (
+            api.save_settings(
+                {"sources_override_enabled": True, "sources_off_override": ["f95"]}
+            )["success"]
+            is True
+        )
+        _wait_ready(api)
+        assert api.get_discover_game("f95:200")["error_code"] == "unknown_game"
+        assert api.save_settings({"sources_override_enabled": False})["success"] is True
+        _wait_ready(api)
+        assert api.get_discover_game("f95:200")["success"] is True
+    finally:
+        api.source_resolver.shutdown()
+        api._download_queue.close()  # pyright: ignore[reportPrivateUsage]
+
+
+def test_add_from_a_mixed_group_keeps_turned_off_partners_out(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path, monkeypatch)
+    try:
+        assert api.save_settings({"sources_off": ["f95", "steam"]})["success"] is True
+        _wait_ready(api)
+        added = api.add_discover_game("dlsite:RJ01234567")
+        assert added["success"] is True
+        game_id = cast(int, added["game_id"])
+        stored = get_game(game_id)
+        assert stored is not None and not stored.get("f95_url")
+        assert {source for source, _id in _links(game_id)} <= {"dlsite", "vndb"}
+    finally:
+        api.source_resolver.shutdown()
+        api._download_queue.close()  # pyright: ignore[reportPrivateUsage]
