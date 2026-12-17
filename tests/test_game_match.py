@@ -7,14 +7,18 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from core import catalog_discover
+import pytest
+
+from core import catalog_discover, game_match
 from core.game_match import (
     ExactNameCache,
     ScoredCandidate,
     decide,
     dlsite_codes,
     folder_name_for_exe,
+    match_against_conn,
     match_name,
+    open_index,
     query_name,
     similarity,
     squash,
@@ -396,7 +400,17 @@ def _build_fixture_index(path: Path, *, built_at: str = "2026-12-01T00:00:00Z") 
         ]
         conn.executemany(
             f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",
-            rows,
+            [
+                (
+                    *row,
+                    "\n".join(
+                        line
+                        for line in str(row[-1]).splitlines()
+                        if squash(line) != squash(str(row[3]))
+                    ),
+                )
+                for row in rows
+            ],
         )
         conn.executemany(
             "INSERT INTO entry_ids (kind, value, key) VALUES (?, ?, ?)",
@@ -460,19 +474,31 @@ def test_unknown_dlsite_code_falls_back_to_name_rules(tmp_path):
     assert decision.candidates == ()
 
     # Unknown code + real game title -> falls back to matching the title
-    decision2, _ = match_name(idx, folder="RJ01355199 CelSector")
+    decision2, _ = match_name(idx, folder="RJ01355199 Shared Series Part 1")
     assert decision2.status == "sure"
     assert decision2.match is not None
-    assert decision2.match.key == "g:celsector"
+    assert decision2.match.key == "g:shared_1"
 
 
-def test_store_only_copy_does_not_block_threaded_match(tmp_path):
+def test_unknown_dlsite_code_conflicts_with_a_group_that_lists_another_work(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    # The title is unique, but its group lists DLsite RJ01409751, not the code.
+    decision, _ = match_name(idx, folder="RJ01355199 Solo DLsite Work")
+    assert decision.status == "unsure"
+    assert decision.reasons == ("conflict",)
+    assert [c.key for c in decision.candidates] == ["dlsite:RJ01409751"]
+
+
+def test_same_title_on_independent_listings_goes_to_review(tmp_path):
+    # A forum group and a separate DLsite work share a title: forum presence
+    # never breaks the tie (this fixture used to give the forum group).
     idx = _build_fixture_index(tmp_path / "discover-index.db")
     decision, version = match_name(idx, folder="CelSector-0.9.1-pc")
     assert version == "0.9.1"
-    assert decision.status == "sure"
-    assert decision.match is not None
-    assert decision.match.key == "g:celsector"
+    assert decision.status == "unsure"
+    assert decision.match is None
+    assert decision.reasons == ("tie",)
+    assert {c.key for c in decision.candidates} == {"g:celsector", "dlsite:RJ09999999"}
 
 
 def test_alternate_title_matches_and_shared_alt_title_is_unsure(tmp_path):
@@ -508,25 +534,25 @@ def test_exact_name_cache_rebuilds_when_built_at_changes(tmp_path):
     )
     cache = ExactNameCache()
 
-    first, _ = match_name(idx, folder="CelSector", cache=cache)
+    first, _ = match_name(idx, folder="Dual Edition Adventure", cache=cache)
     assert first.status == "sure"
 
     # Replace index with a new built_at and a new title
     _build_fixture_index(idx, built_at="2026-12-02T00:00:00Z")
     with closing(sqlite3.connect(idx)) as conn:
         conn.execute(
-            "UPDATE games SET title = 'Brand New Title', search_text = 'brand new title' "
-            "WHERE key = 'g:celsector'"
+            "UPDATE games SET title = 'Brand New Title', search_text = 'brand new title', match_titles = 'brand new title' "
+            "WHERE key = 'g:dual_rj'"
         )
         conn.commit()
 
     second, _ = match_name(idx, folder="Brand New Title", cache=cache)
     assert second.status == "sure"
     assert second.match is not None
-    assert second.match.key == "g:celsector"
+    assert second.match.key == "g:dual_rj"
 
     cache.clear()
-    third, _ = match_name(idx, folder="CelSector", cache=cache)
+    third, _ = match_name(idx, folder="Dual Edition Adventure", cache=cache)
     assert third.status == "none"
 
 
@@ -536,3 +562,331 @@ def test_developer_name_is_not_a_title(tmp_path):
     decision, _ = match_name(idx, folder="DevS")
     assert decision.status != "sure"
     assert all(c.key != "g:succubus" or c.score < 1.0 for c in decision.candidates)
+
+
+# --- Change 06: all eligible groups, review reasons -------------------------
+
+
+def _row(
+    key: str,
+    title: str,
+    search_text: str,
+    *,
+    developer: str = "",
+    f95_id: int | None = None,
+    steam_id: int | None = None,
+    vndb_id: str = "",
+    dlsite_id: str = "",
+) -> tuple[object, ...]:
+    sites = 0
+    for site, value in (
+        ("f95", f95_id),
+        ("steam", steam_id),
+        ("vndb", vndb_id),
+        ("dlsite", dlsite_id),
+    ):
+        if value:
+            sites |= catalog_discover.SITE_BITS[site]
+    return (
+        key,
+        title,
+        squash(title),
+        developer,
+        "",
+        "",
+        "",
+        sites,
+        f95_id,
+        None,
+        "",
+        dlsite_id,
+        vndb_id,
+        None,
+        steam_id,
+        "",
+        None,
+        "",
+        "ongoing",
+        "",
+        None,
+        None,
+        None,
+        None,
+        "",
+        100,
+        search_text,
+        "\n".join(
+            line
+            for line in search_text.splitlines()
+            if squash(line) != squash(developer)
+        ),
+    )
+
+
+def _add_rows(
+    idx: Path,
+    rows: list[tuple[object, ...]],
+    ids: list[tuple[str, str, str]] = (),  # pyright: ignore[reportArgumentType]
+    hidden: list[tuple[str, str, str]] = (),  # pyright: ignore[reportArgumentType]
+) -> None:
+    with closing(sqlite3.connect(idx)) as conn:
+        conn.executemany(
+            f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",
+            rows,
+        )
+        conn.executemany("INSERT INTO entry_ids VALUES (?, ?, ?)", ids)
+        conn.executemany("INSERT INTO hidden_ids VALUES (?, ?, ?)", hidden)
+        conn.commit()
+
+
+def test_unique_japanese_alias_of_a_vndb_only_entry_is_sure(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    _add_rows(
+        idx,
+        [
+            _row(
+                "vndb:v77",
+                "Mirror Forest Manor",
+                "mirror forest manor\n鏡の森の館",
+                vndb_id="v77",
+            )
+        ],
+        [("vndb", "v77", "vndb:v77")],
+    )
+    decision, _ = match_name(idx, folder="鏡の森の館")
+    assert decision.status == "sure"
+    assert decision.match is not None
+    assert decision.match.key == "vndb:v77"
+
+
+def test_mixed_group_with_a_disabled_forum_matches_on_steam_evidence(tmp_path):
+    # The effective index keeps only the enabled Steam entry of the group; the
+    # turned-off F95 thread is in hidden_ids, which matching never reads.
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    _add_rows(
+        idx,
+        [_row("g:mixed", "Harbor Lights", "harbor lights", steam_id=4242)],
+        [("steam", "4242", "g:mixed")],
+        [("f95", "9090", "g:mixed")],
+    )
+    decision, _ = match_name(idx, folder="Harbor Lights v1.2")
+    assert decision.status == "sure"
+    assert decision.match is not None
+    assert decision.match.key == "g:mixed"
+
+    # A name that only the disabled forum entry used finds nothing.
+    hidden_title, _ = match_name(idx, folder="Forum Only Name")
+    assert hidden_title.status == "none"
+
+
+def test_developer_only_query_never_matches_a_store_only_work(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    _add_rows(
+        idx,
+        [
+            _row(
+                "dlsite:RJ02000001",
+                "Moonlit Bath",
+                "moonlit bath\nstudio kumo",
+                developer="Studio Kumo",
+                dlsite_id="RJ02000001",
+            )
+        ],
+        [("dlsite", "RJ02000001", "dlsite:RJ02000001")],
+    )
+    decision, _ = match_name(idx, folder="Studio Kumo")
+    assert decision.status != "sure"
+    assert all(c.score < 1.0 for c in decision.candidates)
+
+
+def test_two_work_ids_of_different_groups_are_not_linked(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    decision, _ = match_name(idx, folder="RJ01409751", path="/games/RJ01077714/x")
+    assert decision.status == "unsure"
+    assert decision.reasons == ("several_ids",)
+    assert {c.key for c in decision.candidates} == {"dlsite:RJ01409751", "g:dual_rj"}
+
+
+def test_known_store_id_that_disagrees_blocks_the_sure_match(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    with closing(open_index(idx)) as conn:
+        cache = ExactNameCache()
+        conflict, _ = match_against_conn(
+            conn,
+            idx,
+            cache,
+            folder="Dual Edition Adventure",
+            known_ids=[("dlsite", "RJ05555555")],
+        )
+        agree, _ = match_against_conn(
+            conn,
+            idx,
+            cache,
+            folder="Dual Edition Adventure",
+            known_ids=[("dlsite", "rj01077715")],
+        )
+        other_kind, _ = match_against_conn(
+            conn,
+            idx,
+            cache,
+            folder="Dual Edition Adventure",
+            known_ids=[("steam", "1")],
+        )
+        code_conflict, _ = match_against_conn(
+            conn,
+            idx,
+            cache,
+            folder="RJ01409751",
+            known_ids=[("dlsite", "RJ05555555")],
+        )
+    assert conflict.status == "unsure"
+    assert conflict.reasons == ("conflict",)
+    assert [c.key for c in conflict.candidates] == ["g:dual_rj"]
+    assert agree.status == "sure"
+    # The group has no Steam ID, so a Steam link of the game is no conflict.
+    assert other_kind.status == "sure"
+    assert code_conflict.status == "unsure"
+    assert code_conflict.reasons == ("conflict",)
+
+
+def test_decide_threshold_and_margin_boundaries():
+    def pair(best: float, second: float) -> tuple[ScoredCandidate, ScoredCandidate]:
+        return (
+            ScoredCandidate(key="a", title="Alpha", score=best),
+            ScoredCandidate(key="b", title="Beta", score=second),
+        )
+
+    assert decide(pair(0.92, 0.82), query_length=9).status == "sure"
+    low = decide(pair(0.9199, 0.5), query_length=9)
+    assert (low.status, low.reasons) == ("unsure", ("low_score",))
+    close = decide(pair(0.95, 0.8501), query_length=9)
+    assert (close.status, close.reasons) == ("unsure", ("close_score",))
+    tie = decide(pair(0.95, 0.95), query_length=9)
+    assert (tie.status, tie.reasons) == ("unsure", ("tie",))
+    lone = decide([ScoredCandidate(key="a", title="Alpha", score=0.93)], query_length=9)
+    assert lone.status == "sure"
+
+
+def test_decide_short_name_and_truncated_search_need_review():
+    exact = ScoredCandidate(key="g:lab", title="Lab", score=1.0, exact=True)
+    short = decide([exact], query_length=3)
+    assert (short.status, short.reasons) == ("unsure", ("short_name",))
+    assert short.candidates == (exact,)
+
+    best = ScoredCandidate(key="a", title="Alpha", score=0.96)
+    runner = ScoredCandidate(key="b", title="Beta", score=0.6)
+    capped = decide([best, runner], query_length=9, truncated=True)
+    assert (capped.status, capped.reasons) == ("unsure", ("truncated",))
+    assert capped.candidates[0] == best
+
+    # The exact name map is complete, so a capped fuzzy search never matters.
+    assert decide([exact], query_length=9, truncated=True).status == "sure"
+
+
+def test_decide_candidate_list_is_cut_to_three():
+    ties = [
+        ScoredCandidate(key=f"g:{n}", title="Same", score=1.0, exact=True)
+        for n in range(5)
+    ]
+    result = decide(ties, query_length=4)
+    assert result.status == "unsure"
+    assert result.reasons == ("tie", "more_candidates")
+    assert [c.key for c in result.candidates] == ["g:0", "g:1", "g:2"]
+
+
+def test_capped_fuzzy_search_needs_review(tmp_path, monkeypatch: pytest.MonkeyPatch):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    rows = [
+        _row(
+            f"steam:{n}",
+            f"Velvet Garden Story {n:02d} Remix Bonus Pack",
+            f"velvet garden story {n:02d} remix bonus pack",
+            steam_id=n,
+        )
+        for n in range(1, 4)
+    ]
+    rows.append(
+        _row("steam:99", "Velvet Garden Story", "velvet garden story", steam_id=99)
+    )
+    _add_rows(idx, rows)
+    query = "Velvet Garden Storyx"
+    complete, _ = match_name(idx, folder=query)
+    assert complete.status == "sure"
+    assert complete.match is not None
+    assert complete.match.key == "steam:99"
+
+    monkeypatch.setattr(game_match, "FUZZY_PREFILTER_LIMIT", 2)
+    capped, _ = match_name(idx, folder=query)
+    assert capped.status == "unsure"
+    assert "truncated" in capped.reasons
+
+
+def test_edition_label_matches_that_edition_not_the_base_work(tmp_path):
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    _add_rows(
+        idx,
+        [
+            _row(
+                "dlsite:RJ03000001", "不気味照明", "不気味照明", dlsite_id="RJ03000001"
+            ),
+            _row(
+                "dlsite:RJ03000002",
+                "不気味照明(Mac版)",
+                "不気味照明(mac版)",
+                dlsite_id="RJ03000002",
+            ),
+            _row("vndb:v6508", "Futaba Channel", "futaba channel", vndb_id="v6508"),
+            _row(
+                "vndb:v15799",
+                "Futaba Channel 4.5",
+                "futaba channel 4.5",
+                vndb_id="v15799",
+            ),
+            _row("f95:8101", "Sister Quest", "sister quest", f95_id="8101"),
+            _row("f95:8102", "Sister Quest 2", "sister quest 2", f95_id="8102"),
+        ],
+    )
+    mac, version = match_name(idx, folder="不気味照明(Mac版) v1.0")
+    assert mac.match is not None and mac.match.key == "dlsite:RJ03000002"
+    assert version == "1.0"
+    base, _ = match_name(idx, folder="不気味照明 v1.0")
+    assert base.match is not None and base.match.key == "dlsite:RJ03000001"
+    sequel, _ = match_name(idx, folder="Futaba Channel 4.5 v1.0")
+    assert sequel.match is not None and sequel.match.key == "vndb:v15799"
+    numbered, _ = match_name(idx, name="Sister Quest 2")
+    assert numbered.match is not None and numbered.match.key == "f95:8102"
+
+
+def test_disagreeing_exact_title_and_folder_need_review(tmp_path: Path) -> None:
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    decision, version = match_name(
+        idx, name="Dual Edition Adventure", folder="Shared Series Part 1 v1.2"
+    )
+    assert version == "1.2"
+    assert decision.status == "unsure"
+    assert "conflict" in decision.reasons
+    assert {c.key for c in decision.candidates} == {"g:dual_rj", "g:shared_1"}
+
+
+def test_fuzzy_runner_up_missing_one_query_word_still_counts(tmp_path: Path) -> None:
+    idx = _build_fixture_index(tmp_path / "discover-index.db")
+    _add_rows(
+        idx,
+        [
+            _row(
+                "steam:80",
+                "Midnight Adventure GardenX",
+                "midnight adventure gardenx",
+                steam_id=80,
+            ),
+            _row(
+                "steam:81",
+                "Midnight Adventure Gardem",
+                "midnight adventure gardem",
+                steam_id=81,
+            ),
+        ],
+    )
+    decision, _ = match_name(idx, folder="Midnight Adventure Garden")
+    assert decision.status == "unsure"
+    assert len(decision.candidates) == 2

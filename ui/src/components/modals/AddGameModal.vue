@@ -7,8 +7,10 @@ import {
   api,
   CONSERVATIVE_PLATFORM_CAPABILITIES,
   type BookmarkCandidate,
+  type CatalogMatchSelection,
   type GameMatchCandidate,
   type GameMatchConflict,
+  type GameMatchReason,
   type GameOwnership,
   type GameRecord,
   type PersonalBookmark,
@@ -19,7 +21,10 @@ import { gamesStore } from "../../composables/useGamesStore";
 import { OWNERSHIP_LABELS, OWNERSHIP_VALUES } from "../../utils/ownership";
 import {
   computeAddGameFieldFill,
+  formatMatchReasons,
+  toggleSelection,
   folderNameFromExePath,
+  candidateIdentities,
   formatCandidateLabel,
 } from "../../utils/gameMatch";
 import { commandLineArgsPlaceholder, getLaunchModeOptions, launchModeHelp } from "../../utils/launchMode";
@@ -30,6 +35,7 @@ import { useControllerActions } from "../../utils/controllerActions";
 import { openInstallArchive } from "../../utils/installArchive";
 import PathStatus from "../PathStatus.vue";
 import CoverImage from "../CoverImage.vue";
+import MatchIdentityPicker from "../MatchIdentityPicker.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { gameCoverSrc } from "../../utils/gameCover";
 
@@ -77,6 +83,7 @@ import {
 } from "../../utils/personalBookmarks";
 
 interface AddGamePayload {
+  catalog_match?: CatalogMatchSelection;
   links: (StoreLink | string)[];
   personal_bookmarks: PersonalBookmark[];
   title: string;
@@ -353,9 +360,56 @@ const lookupFor = ref<{ source: "f95" | "lc"; url: string } | null>(null);
 // Browse or path inspection failed (a bridge exception, not a missing file).
 const exeError = ref("");
 const matchCandidates = ref<GameMatchCandidate[]>([]);
+const matchReasons = ref<GameMatchReason[]>([]);
 const matchConflict = ref<GameMatchConflict | null>(null);
+// The applied match: its selected identities and the field values it filled,
+// so a changed selection replaces only what the match filled.
+const appliedMatch = ref<{
+  candidate: GameMatchCandidate;
+  filled: { f95Url: string; lcUrl: string; addedPages: string[] };
+} | null>(null);
+// Sites the user entered before the match: shown, never replaced.
+const matchLockedSites = computed(() => {
+  const filled = appliedMatch.value?.filled;
+  const locked: string[] = links.value.map(link => link.source);
+  if (f95Url.value.trim() && f95Url.value !== filled?.f95Url) locked.push("f95");
+  if (lcUrl.value.trim() && lcUrl.value !== filled?.lcUrl) locked.push("lc");
+  return locked;
+});
 const lcSuggested = ref("");
 const lcSuggestedFor = ref("");
+// A catalog partner thread of the entered one: offered, saved only when chosen.
+const partnerOffer = ref<{ site: "f95" | "lc"; url: string } | null>(null);
+// Catalog-only store links of an extension add: saved only when chosen.
+const suggestedLinks = ref<StoreLink[]>([]);
+const suggestedIdentities = computed(() =>
+  suggestedLinks.value.map((link) => ({ key: `${link.source}:${link.id}`, site: link.source, id: link.id, url: link.url })),
+);
+const chosenSuggestions = computed(() =>
+  suggestedIdentities.value
+    .filter((item) => links.value.some((link) => `${link.source}:${link.id}` === item.key))
+    .map((item) => item.key),
+);
+const toggleSuggestedLink = (key: string) => {
+  const link = suggestedLinks.value.find((item) => `${item.source}:${item.id}` === key);
+  if (!link) return;
+  links.value = chosenSuggestions.value.includes(key)
+    ? links.value.filter((item) => `${item.source}:${item.id}` !== key)
+    : [...links.value, link];
+};
+const acceptPartnerOffer = () => {
+  const offer = partnerOffer.value;
+  if (!offer) return;
+  if (offer.site === "f95" && !f95Url.value.trim()) {
+    f95Url.value = offer.url;
+  } else if (offer.site === "lc" && !lcUrl.value.trim()) {
+    lcUrl.value = offer.url;
+    // Clearing an accepted partner later records it as dismissed.
+    lcSuggested.value = offer.url;
+    lcSuggestedFor.value = f95Url.value.trim();
+  }
+  partnerOffer.value = null;
+};
 const threadCompleted = ref<boolean>();
 // The thread's On Hold and Abandoned prefixes, when the page or catalog gave them.
 const threadOnhold = ref<boolean>();
@@ -524,17 +578,14 @@ const lookupPartner = async (source: "f95" | "lc") => {
   try {
     const result = await api.lookupLcPartner(url);
     if (request !== partnerRequest || !isOpen.value || f95 !== f95Url.value.trim() || lc !== lcUrl.value.trim()) return;
-    // The partner thread's link, when the lookup filled it.
+    // The partner thread stays a suggestion: it is saved only when chosen.
     const partner: string[] = [];
-    if (source === "lc" && !f95) {
-      f95Url.value = result.f95_url || "";
-      if (f95Url.value) partner.push("F95Zone link");
+    partnerOffer.value = null;
+    if (source === "lc" && !f95 && result.f95_url) {
+      partnerOffer.value = { site: "f95", url: result.f95_url };
     }
     if (source === "f95" && !lc && result.lc_url) {
-      lcUrl.value = result.lc_url;
-      lcSuggested.value = result.lc_url;
-      lcSuggestedFor.value = f95;
-      partner.push("LewdCorner link");
+      partnerOffer.value = { site: "lc", url: result.lc_url };
     }
     lookupFor.value = { source, url };
     const entry = result.catalog_entry;
@@ -643,8 +694,17 @@ watch(
       lcTouched.value = !!lcUrl.value.trim();
       lookup.value = null;
       lookupFor.value = null;
-      lcSuggested.value = readQueryValue(query.lcSuggested);
-      lcSuggestedFor.value = f95Url.value;
+      // The page's catalog partners: offered, never filled in.
+      lcSuggested.value = "";
+      lcSuggestedFor.value = "";
+      const offeredLc = readQueryValue(query.lcSuggested);
+      const offeredF95 = readQueryValue(query.f95Suggested);
+      partnerOffer.value = offeredLc && !lcUrl.value.trim()
+        ? { site: "lc", url: offeredLc }
+        : offeredF95 && !f95Url.value.trim()
+          ? { site: "f95", url: offeredF95 }
+          : null;
+      suggestedLinks.value = readStoreLinks(queryText(query.suggestedLinks));
       const completed = readQueryValue(query.threadCompleted);
       threadCompleted.value = completed ? completed === "true" : undefined;
       const onhold = readQueryValue(query.threadOnhold);
@@ -693,6 +753,8 @@ watch(
     lcUrl.value = "";
     lcSuggested.value = "";
     lcSuggestedFor.value = "";
+    partnerOffer.value = null;
+    suggestedLinks.value = [];
     threadCompleted.value = undefined;
     threadOnhold.value = undefined;
     threadAbandoned.value = undefined;
@@ -735,7 +797,9 @@ watch(
     lcTouched.value = false;
     exeError.value = "";
     matchCandidates.value = [];
+    matchReasons.value = [];
     matchConflict.value = null;
+    appliedMatch.value = null;
     acknowledgedTitleKey.value = "";
   },
 );
@@ -822,8 +886,41 @@ const modalRef = useTemplateRef<HTMLElement>("modalRef");
 // The thread link fills most fields, so the dialog opens with focus there.
 useModalKeyboard(modalRef, () => isOpen.value, () => void requestClose(), () => f95Input.value);
 
-const applyMatchCandidate = (candidate: GameMatchCandidate) => {
+// Only links still filled by the preview belong to the match. Typed
+// replacements and links entered before browsing remain independent.
+const currentMatch = computed<CatalogMatchSelection | undefined>(() => {
+  const applied = appliedMatch.value;
+  if (!applied) return undefined;
+  const { filled, candidate } = applied;
+  const selected = candidateIdentities(candidate).filter(item => {
+    if (item.site === "f95") return filled.f95Url && filled.f95Url === f95Url.value;
+    if (item.site === "lc") return filled.lcUrl && filled.lcUrl === lcUrl.value;
+    return filled.addedPages.includes(item.url) && submittedSiteLinks.value.includes(item.url);
+  }).map(item => item.key);
+  return selected.length ? { key: candidate.key, selected } : undefined;
+});
+
+const clearMatchFill = () => {
+  // Undo the previous match's fill where the user left it unchanged.
+  const previous = appliedMatch.value?.filled;
+  if (previous) {
+    if (previous.f95Url && f95Url.value === previous.f95Url) f95Url.value = "";
+    if (previous.lcUrl && lcUrl.value === previous.lcUrl) lcUrl.value = "";
+    if (previous.addedPages.length) {
+      otherSitePages.value = otherSitePages.value.split(/\r?\n/)
+        .filter(line => !previous.addedPages.includes(line.trim())).join("\n");
+    }
+  }
+  appliedMatch.value = null;
+  partnerOffer.value = null;
+};
+
+const applyMatchCandidate = (
+  candidate: GameMatchCandidate,
+  selected?: string[],
+) => {
   if (candidate.conflict) return;
+  clearMatchFill();
   const fill = computeAddGameFieldFill(
     {
       f95Url: f95Url.value,
@@ -832,11 +929,21 @@ const applyMatchCandidate = (candidate: GameMatchCandidate) => {
       links: links.value,
     },
     candidate,
+    selected,
   );
   f95Url.value = fill.f95Url;
   lcUrl.value = fill.lcUrl;
   otherSitePages.value = fill.otherSitePages;
+  appliedMatch.value = {
+    candidate,
+    filled: {
+      f95Url: fill.filledF95 ? fill.f95Url : "",
+      lcUrl: fill.filledLc ? fill.lcUrl : "",
+      addedPages: fill.addedPages,
+    },
+  };
   matchCandidates.value = [];
+  matchReasons.value = [];
   matchConflict.value = null;
   if (fill.filledF95) {
     void lookupPartner("f95");
@@ -852,7 +959,9 @@ const inspectExePath = async () => {
   const path = exePath.value.trim();
   const request = ++inspectRequest;
   matchCandidates.value = [];
+  matchReasons.value = [];
   matchConflict.value = null;
+  clearMatchFill();
   if (!path) return;
   try {
     const guess = await api.inspectGamePath(path);
@@ -877,6 +986,7 @@ const inspectExePath = async () => {
         }
       } else if (result.status === "unsure" && result.candidates.length) {
         matchCandidates.value = result.candidates;
+        matchReasons.value = result.reasons ?? [];
       }
     } catch {
       // Offline catalog match is optional; ignore errors so manual entry stays clean.
@@ -1003,6 +1113,7 @@ const save = () => {
   submittedPages.value = otherSitePages.value;
   isSubmitting.value = true;
   emit("save", {
+    ...(currentMatch.value ? { catalog_match: currentMatch.value } : {}),
     links: [...links.value, ...submittedSiteLinks.value],
     personal_bookmarks: personalBookmarks.value.map((item) => ({ ...item })),
     title: title.value.trim(),
@@ -1132,6 +1243,27 @@ const save = () => {
           <!-- One live line for the catalog lookup of either thread link. It stays in
                the page so screen readers announce each change; empty, it takes no room. -->
           <p id="add-game-lookup-status" role="status" class="add-game-hint add-game-lookup">{{ lookupText }}</p>
+          <div v-if="suggestedLinks.length" class="add-game-match-candidates" data-suggested-links>
+            <p class="add-game-hint">The catalog links these pages to this game. They are saved only if you select them.</p>
+            <MatchIdentityPicker
+              :identities="suggestedIdentities"
+              :selected="chosenSuggestions"
+              @toggle="toggleSuggestedLink"
+            />
+          </div>
+          <div
+            v-if="partnerOffer && !(partnerOffer.site === 'f95' ? f95Url.trim() : lcUrl.trim())"
+            class="add-game-match-candidates"
+            data-partner-offer
+          >
+            <p class="add-game-hint">
+              The catalog pairs this thread with {{ partnerOffer.site === "f95" ? "an F95Zone" : "a LewdCorner" }} thread:
+              {{ partnerOffer.url }}. It is not saved unless you add it.
+            </p>
+            <button type="button" class="ui-card-btn" data-partner-accept @click="acceptPartnerOffer">
+              Add this link too
+            </button>
+          </div>
 
           <div>
             <label for="add-game-site-page" class="add-game-label settings-field-label">Other site pages</label>
@@ -1285,11 +1417,29 @@ const save = () => {
           </div>
 
           <div
+            v-else-if="appliedMatch"
+            class="add-game-match-candidates"
+            data-match-applied
+          >
+            <p class="add-game-hint">
+              Catalog match: {{ formatCandidateLabel(appliedMatch.candidate) }}. Selected links are saved; partners are not.
+            </p>
+            <MatchIdentityPicker
+              :identities="candidateIdentities(appliedMatch.candidate)"
+              :selected="currentMatch?.selected ?? []"
+              :locked-sites="matchLockedSites"
+              @toggle="applyMatchCandidate(appliedMatch.candidate, toggleSelection(appliedMatch.candidate, currentMatch?.selected ?? [], $event))"
+            />
+          </div>
+
+          <div
             v-else-if="matchCandidates.length"
             class="add-game-match-candidates"
             data-match-candidates
           >
-            <p class="add-game-hint">Possible catalog matches:</p>
+            <p class="add-game-hint">
+              Possible catalog matches<template v-if="matchReasons.length"> ({{ formatMatchReasons(matchReasons) }})</template>:
+            </p>
             <div class="add-game-match-list">
               <button
                 v-for="cand in matchCandidates"

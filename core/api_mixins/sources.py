@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from collections.abc import Mapping
 from typing import cast
 
@@ -34,6 +35,41 @@ def _coerce_game_id(raw: object) -> int | None:
     except (TypeError, ValueError):
         return None
     return gid if gid > 0 else None
+
+
+def _attach_problem(game: Mapping[str, object], ref: SourceRef) -> str:
+    """Why a catalog partner cannot be saved to the game ("" when it can).
+
+    A partner fills only an empty site, and never one another game owns.
+    """
+    from core.store_links import link_from_id
+
+    gid = int(str(game["id"]))
+    if ref.site == "f95":
+        if str(game.get("f95_url") or "").strip():
+            return "The game already has an F95Zone thread"
+        if database.find_game_by_f95_url(ref.url, exclude_id=gid):
+            return "Another game in your library has this thread"
+        return ""
+    if ref.site == "lc":
+        if str(game.get("lc_url") or "").strip():
+            return "The game already has a LewdCorner thread"
+        if database.find_game_by_lc_url(ref.url, exclude_id=gid):
+            return "Another game in your library has this thread"
+        return ""
+    link = link_from_id(ref.site, ref.external_id)
+    if link is None:
+        return "This link cannot be saved"
+    links = cast(list[Mapping[str, object]], game.get("links") or [])
+    if any(str(item.get("source") or "") == ref.site for item in links):
+        return "The game already has a link for this site"
+    if [
+        other
+        for other in database.find_games_by_links([cast(Mapping[str, object], link)])
+        if other != gid
+    ]:
+        return "Another game in your library has this link"
+    return ""
 
 
 def _dev_status(
@@ -107,6 +143,10 @@ class SourcesMixin(ApiBase):
                         src_vals.get("rating_count")
                     ),
                     "dev_status": _dev_status(provider, ref, states.get(ref.site)),
+                    # A catalog partner the user can save to the game.
+                    "attachable": ref.origin == "group"
+                    and ref.site not in off
+                    and not _attach_problem(game, ref),
                 }
             )
 
@@ -248,6 +288,72 @@ class SourcesMixin(ApiBase):
             "changed": changed,
             "previous": previous,
         }
+
+    def attach_game_source(
+        self, game_id: object, site: object, external_id: object
+    ) -> dict[str, object]:
+        """Save a catalog partner the game shows as a source to the game itself.
+
+        Only a partner the game currently derives (its catalog group, the LC
+        rules, not cleared or ignored) on a site the game has no own identity
+        for, and that no other game owns, is saved.
+        """
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+        normalized_site = str(site or "").strip().lower()
+        ext_id = str(external_id or "").strip()
+        if normalized_site not in PROVIDER_IDS or not ext_id:
+            return {"success": False, "error": "Invalid source identity"}
+        detail = sources_for_games_detailed([game]).get(gid)
+        ref = next(
+            (
+                item
+                for item in (detail.sources if detail is not None else [])
+                if item.origin == "group"
+                and item.site == normalized_site
+                and item.external_id == ext_id
+            ),
+            None,
+        )
+        if ref is None or ref.site in sites_off():
+            return {
+                "success": False,
+                "error": "This source is not a catalog partner of the game",
+                "error_code": "not_eligible",
+            }
+        if problem := _attach_problem(game, ref):
+            return {"success": False, "error": problem, "error_code": "conflict"}
+        from core.store_links import link_from_id
+
+        try:
+            if ref.site == "f95":
+                _ = database.update_game(gid, {"f95_url": ref.url})
+            elif ref.site == "lc":
+                _ = database.update_game(
+                    gid,
+                    {"lc_url": ref.url, "lc_mode": lewdcorner.mode_for_write(ref.url)},
+                )
+            else:
+                link = link_from_id(ref.site, ref.external_id)
+                if link is None:
+                    return {"success": False, "error": "This link cannot be saved"}
+                database.add_game_links(
+                    gid, [cast(Mapping[str, object], link)], origin="user"
+                )
+        except (sqlite3.Error, ValueError) as exc:
+            return {"success": False, "error": str(exc) or "Could not save the source"}
+        _ = self.source_resolver.resolve_now([gid])
+        self.cover_cache.wake()
+        self._schedule_steam_sync()
+        return {"success": True, "changed_game_ids": [gid]}
 
     def reset_game_fields(self, game_id: object, fields: object) -> dict[str, object]:
         gid = _coerce_game_id(game_id)

@@ -1512,7 +1512,9 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
     assert "pre_launch_command" not in add_payload
     assert "post_exit_command" not in add_payload
     assert add_payload["lc_url"] == lc
-    assert add_payload["url"] == "https://f95zone.to/threads/101/"
+    # The F95 partner is a suggestion, not a saved identity.
+    assert add_payload["url"] == ""
+    assert add_payload["f95_suggested"] == "https://f95zone.to/threads/101/"
     assert add_payload["title"] == "F95"
     assert add_payload["engine"] == "Ren'Py"
     assert (add_payload["thread_onhold"], add_payload["thread_abandoned"]) == (
@@ -1599,7 +1601,8 @@ def test_extension_lc_check_open_add_wishlist_and_attach(
     assert status == 200 and wishlisted["success"]
     game_id = wishlisted["id"]
     assert database.get_game(game_id)["lc_url"] == lc
-    assert database.get_game(game_id)["f95_url"] == "https://f95zone.to/threads/101/"
+    # Only the page's LC thread is saved; the F95 partner stays derived.
+    assert database.get_game(game_id)["f95_url"] == ""
     status, checked = send(
         "GET",
         "/api/check?"
@@ -1886,3 +1889,127 @@ def test_extension_lc_developer_falls_back_to_the_title(
         "https://lewdcorner.com/threads/31/", title="BreedVille [v0.10.0] [Redsky]"
     )
     assert payload["developer"] == "Catalog Dev"
+
+
+def test_extension_saves_only_page_identities(
+    monkeypatch, tmp_path, extension_server, posted_events
+):
+    """Add and Wishlist keep the page's own IDs; catalog partners are suggestions."""
+    import sqlite3
+
+    from catalog_server.store import CATALOG_SCHEMA
+    from core import database
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "ids-library.db"))
+    api = Api()
+    monkeypatch.setattr(api.cover_cache, "wake", lambda: None)
+    monkeypatch.setattr(server_module, "api_ref", api)
+    monkeypatch.setattr(server_module, "window_ref", MagicMock())
+    monkeypatch.setattr(
+        api.scraper, "get_thread_metadata", lambda *_args: {"success": False}
+    )
+    dlsite = "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html"
+    with sqlite3.connect(tmp_path / "catalog.db") as conn:
+        conn.executescript(CATALOG_SCHEMA)
+        conn.execute(
+            "INSERT INTO dlsite_works (product_id, title, url, first_seen, last_seen)"
+            " VALUES ('RJ123', 'Work', ?, '', '')",
+            (dlsite,),
+        )
+        conn.execute(
+            "INSERT INTO vndb_vns (vn_id, title, url, first_seen, last_seen)"
+            " VALUES ('v1', 'Work', 'https://vndb.org/v1', '', '')"
+        )
+        conn.execute(
+            "INSERT INTO ryuu_posts (post_id, title, raw_title, rj_codes, url, first_seen, last_seen)"
+            """ VALUES (42, 'Ryuu work', 'Ryuu work', '["RJ123"]',"""
+            " 'https://www.ryuugames.com/work/', '', '')"
+        )
+        conn.execute(
+            "INSERT INTO links VALUES ('vndb', 'v1', 'dlsite', 'RJ123', 'vndb')"
+        )
+
+    def send(method, path, body=None):
+        with closing(
+            HTTPConnection(*extension_server.server_address, timeout=3)
+        ) as connection:
+            connection.request(
+                method,
+                path,
+                None if body is None else json.dumps(body),
+                headers={
+                    "Host": "localhost:8183",
+                    "Origin": "chrome-extension://wlib",
+                    "X-wLib-Extension": PAIRED_EXTENSION_TOKEN,
+                },
+            )
+            reply = connection.getresponse()
+            return reply.status, json.loads(reply.read())
+
+    page_body = {
+        "url": dlsite,
+        "title": "Work",
+        "links": [{"source": "dlsite", "id": "RJ123", "url": dlsite}],
+    }
+
+    def links_of(game_id):
+        return {
+            (link["source"], link["id"]) for link in database.get_game_links(game_id)
+        }
+
+    # Add: the page's link is filled in, the catalog's VNDB partner is a suggestion.
+    status, reply = send("POST", "/api/add", page_body)
+    assert status == 200, reply
+    add_payload = _last_add_payload(posted_events)
+    assert [(link["source"], link["id"]) for link in add_payload["links"]] == [
+        ("dlsite", "RJ123")
+    ]
+    assert [
+        (link["source"], link["id"]) for link in add_payload["suggested_links"]
+    ] == [("vndb", "v1")]
+    assert add_payload["url"] == "" and add_payload["lc_url"] == ""
+
+    # Wishlist from a grouped page: only the page's ID is saved.
+    status, wished = send("POST", "/api/wishlist", page_body)
+    assert status == 200 and wished["success"]
+    assert links_of(wished["id"]) == {("dlsite", "RJ123")}
+    database.delete_game(wished["id"])
+
+    # A catalog-only ID that a library game holds makes the page that game.
+    existing = database.add_game("VN", "")
+    database.replace_game_links(existing, "user", [{"url": "https://vndb.org/v1"}])
+    status, duplicate = send("POST", "/api/wishlist", page_body)
+    assert status == 409 and duplicate["error_code"] == "duplicate_url"
+    assert links_of(existing) == {("vndb", "v1")}
+    database.delete_game(existing)
+
+    # A Ryuugames post that names a DLsite work saves both of its own IDs.
+    status, ryuu = send(
+        "POST",
+        "/api/wishlist",
+        {
+            "url": "https://www.ryuugames.com/work/",
+            "title": "Ryuu work",
+            "links": [
+                {
+                    "source": "ryuugames",
+                    "id": "42",
+                    "url": "https://www.ryuugames.com/?p=42",
+                }
+            ],
+        },
+    )
+    assert status == 200 and ryuu["success"]
+    assert links_of(ryuu["id"]) == {("ryuugames", "42"), ("dlsite", "RJ123")}
+    database.delete_game(ryuu["id"])
+
+    # Without the catalog the page's own link is all there is.
+    database.update_setting("catalog_enabled", "0")
+    status, _ = send("POST", "/api/add", page_body)
+    add_payload = _last_add_payload(posted_events)
+    assert [(link["source"], link["id"]) for link in add_payload["links"]] == [
+        ("dlsite", "RJ123")
+    ]
+    assert add_payload["suggested_links"] == []
+    status, wished = send("POST", "/api/wishlist", page_body)
+    assert status == 200 and links_of(wished["id"]) == {("dlsite", "RJ123")}

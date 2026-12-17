@@ -46,13 +46,17 @@ export function useDiscoverWishlist(options: WishlistOptions = {}) {
     await onUndone?.();
   };
 
-  /** Adds the game; `onUndone` runs after Undo removed it again. */
+  /**
+   * Adds the game; `onUndone` runs after Undo removed it again. `selected`
+   * lists the identity keys to save (default: the preview's default).
+   */
   const addToWishlist = async (
     key: string,
     title: string,
     onUndone?: () => void | Promise<void>,
+    selected?: string[],
   ): Promise<WishlistResult> => {
-    const result = await api.addDiscoverGame(key);
+    const result = await api.addDiscoverGame(key, selected);
     if (!result.success) return { added: false, error: result.error || "Could not add the game." };
     const message = `${title} is on your wishlist.`;
     if (result.created === true && typeof result.game_id === "number") {

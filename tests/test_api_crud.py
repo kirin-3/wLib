@@ -1258,7 +1258,7 @@ def test_lc_add_is_not_a_duplicate_of_another_f95_thread_with_its_link(monkeypat
     assert len(get_all_games()) == 2
 
 
-def test_hand_entered_link_keeps_the_catalog_links_of_an_lc_add(monkeypatch):
+def test_lc_add_saves_hand_entered_links_and_derives_catalog_links(monkeypatch):
     from core import database, game_lookup
 
     lc = "https://lewdcorner.com/threads/300/"
@@ -1278,4 +1278,4 @@ def test_hand_entered_link_keeps_the_catalog_links_of_an_lc_add(monkeypatch):
     made = Api().add_game("LC game", "", lc_url=lc, links=[vndb], fetch_metadata=False)
     assert made["success"], made
     stored = {link["source"] for link in database.get_game_links(made["id"])}
-    assert stored == {"vndb", "dlsite"}
+    assert stored == {"vndb"}

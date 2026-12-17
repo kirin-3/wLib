@@ -258,7 +258,7 @@ def _write_index(idx_path: Path) -> None:
         ]
         idx.executemany(
             f"INSERT INTO games VALUES ({','.join('?' * catalog_discover._GAME_COLUMNS)})",
-            rows,
+            [(*row, row[2]) for row in rows],
         )
         idx.executemany(
             "INSERT INTO entry_ids (kind, value, key) VALUES (?, ?, ?)",
@@ -388,6 +388,72 @@ def test_group_partner_wins_over_title_match_and_falls_back_when_none(
         assert cast(dict[str, object], plain_res["match"])["key"] == "g:title"
     finally:
         conn.close()
+
+
+@pytest.mark.parametrize("second_group", [False, True])
+def test_group_partner_requires_review_on_conflicting_store_evidence(
+    tmp_path, monkeypatch, second_group
+):
+    with closing(_make_catalog_and_index(tmp_path)) as conn:
+        if second_group:
+            conn.execute(
+                "INSERT INTO game_groups (group_key, src, id) VALUES ('g:title', 'steam', '555002')"
+            )
+            conn.commit()
+        api = _api(tmp_path, monkeypatch)
+        gid = database.add_game("Partner Target", "/games/Ryuu/Game.exe")
+        database.replace_game_links(
+            gid,
+            "page",
+            [
+                {
+                    "source": "ryuugames",
+                    "id": "42",
+                    "url": "https://www.ryuugames.com/?p=42",
+                },
+                {
+                    "source": "steam",
+                    "id": "555002",
+                    "url": "https://store.steampowered.com/app/555002/",
+                },
+            ],
+        )
+        response = api.match_library_games([gid])
+        result = cast(dict[str, dict[str, object]], response["results"])[str(gid)]
+        assert result["status"] == "unsure"
+        assert result["match"] is None
+        assert "conflict" in cast(list[str], result["reasons"])
+        candidates = cast(list[dict[str, str]], result["candidates"])
+        expected = {"g:partner", "g:title"} if second_group else {"g:partner"}
+        assert {c["key"] for c in candidates} == expected
+
+
+def test_group_partner_disagrees_with_exact_folder_code(tmp_path, monkeypatch):
+    with closing(_make_catalog_and_index(tmp_path)):
+        api = _api(tmp_path, monkeypatch)
+        with closing(sqlite3.connect(api.discover_index.path)) as idx:
+            idx.execute(
+                "INSERT INTO entry_ids (kind, value, key) VALUES ('dlsite', 'RJ123456', 'g:title')"
+            )
+            idx.commit()
+        gid = database.add_game("Partner Target", "/games/RJ123456/Game.exe")
+        database.replace_game_links(
+            gid,
+            "page",
+            [
+                {
+                    "source": "ryuugames",
+                    "id": "42",
+                    "url": "https://www.ryuugames.com/?p=42",
+                }
+            ],
+        )
+        response = api.match_library_games([gid])
+        result = cast(dict[str, dict[str, object]], response["results"])[str(gid)]
+        assert result["status"] == "unsure"
+        assert result["reasons"] == ["conflict"]
+        candidates = cast(list[dict[str, str]], result["candidates"])
+        assert {c["key"] for c in candidates} == {"g:partner", "g:title"}
 
 
 def test_apply_replace_guard_busy_conflict_and_version_skip_rules(

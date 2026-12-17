@@ -7,7 +7,6 @@ from core.api import Api
 def test_catalog_install_starts_lc_plus_detection(monkeypatch):
     api = Api()
     for name in (
-        "_fill_lc_threads_from_catalog",
         "_fill_missing_f95_from_catalog",
         "_fill_thread_details_from_catalog",
     ):

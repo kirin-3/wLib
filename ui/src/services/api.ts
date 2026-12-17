@@ -251,7 +251,14 @@ export interface GameGuess {
   exe_path: string;
 }
 
+export interface CatalogMatchSelection {
+  key: string;
+  selected: string[];
+}
+
 export interface ImportGameInput extends GameGuess {
+  catalog_match?: CatalogMatchSelection;
+
   f95_url?: string | undefined;
   lc_url?: string | undefined;
   links?: StoreLink[] | undefined;
@@ -2587,6 +2594,8 @@ export interface GameSource {
   rating_count: number | null;
   /** A status source's last status (VNDB): "" when never read. */
   dev_status?: "" | "completed" | "abandoned" | "ongoing";
+  /** A catalog partner (`origin` "group") the user can save to the game. */
+  attachable?: boolean;
 }
 
 export interface GameSourcesResponse extends ApiBasicResponse {
@@ -2701,6 +2710,10 @@ export interface DiscoverGameDetails extends Omit<DiscoverCard, "sites"> {
   dlsite_genres?: string[];
   /** Download is offered when available; `reason` explains a disabled one. */
   download: { available: boolean; reason: string };
+  /** Identities Wishlist can save (`key` is `site:id`), in site order. */
+  identities?: GameMatchIdentity[];
+  /** The identity Wishlist saves by default ("" for none). */
+  selected?: string;
 }
 
 export interface DiscoverGameResponse extends ApiBasicResponse {
@@ -2726,17 +2739,46 @@ export interface GameMatchConflict {
   title: string;
 }
 
+/** One identity a match can store: `key` is `site:id`. */
+export interface GameMatchIdentity {
+  key: string;
+  site: string;
+  id: string;
+  url: string;
+}
+
+/** What found a candidate: a work ID, a catalog partner, an exact or a similar name. */
+export type GameMatchEvidence = "id" | "group" | "name" | "similar_name";
+
 export interface GameMatchCandidate {
   key: string;
   title: string;
   version?: string;
+  developer?: string;
+  engine?: string;
   sites: string[];
   score: number;
   f95_url: string;
   lc_url: string;
   links: StoreLink[];
+  /** Eligible identities in site order. Only selected ones are stored. */
+  identities?: GameMatchIdentity[];
+  /** The default selected identity key, "" when none can be added. */
+  selected?: string;
+  evidence?: GameMatchEvidence;
   conflict: GameMatchConflict | null;
 }
+
+/** Why an unsure match needs review. */
+export type GameMatchReason =
+  | "tie"
+  | "close_score"
+  | "low_score"
+  | "short_name"
+  | "conflict"
+  | "several_ids"
+  | "truncated"
+  | "more_candidates";
 
 export type GameMatchStatus = "sure" | "unsure" | "none";
 export type GameMatchMode = "add" | "replace";
@@ -2747,6 +2789,7 @@ export interface GameMatchResult {
   match: GameMatchCandidate | null;
   candidates: GameMatchCandidate[];
   conflict: GameMatchConflict | null;
+  reasons?: GameMatchReason[];
   folder?: string;
   mode?: GameMatchMode;
   removed_sites?: string[];
@@ -3106,6 +3149,7 @@ class ApiService {
     original_title = "",
     ownership: GameOwnership | "" = "",
     personal_bookmarks?: PersonalBookmark[],
+    catalog_match?: CatalogMatchSelection,
   ): Promise<AddGameResponse> {
     return this.invokeLibraryChange(
       "add_game",
@@ -3136,7 +3180,8 @@ class ApiService {
       thread_states_seen_at,
       original_title,
       ownership,
-      ...(personal_bookmarks !== undefined ? [personal_bookmarks] : []),
+      ...(catalog_match ? [personal_bookmarks ?? null, catalog_match] :
+        personal_bookmarks !== undefined ? [personal_bookmarks] : []),
     );
   }
 
@@ -3210,6 +3255,8 @@ class ApiService {
           "",
           game.links || [],
           game.lc_url || "",
+          // Keep the optional match after the existing add_game arguments.
+          ...(game.catalog_match ? ["", "", null, [], null, null, "", "", "", null, game.catalog_match] : []),
         );
         if (result?.success) added++;
         else errors.push(`${game.title}: ${result?.error || "Unknown error"}`);
@@ -3841,8 +3888,12 @@ class ApiService {
   }
 
   /** Adds the game as wishlisted from catalog data (no F95 request). */
-  async addDiscoverGame(key: string): Promise<DiscoverAddResponse> {
-    return this.invoke<DiscoverAddResponse>("add_discover_game", key);
+  /**
+   * Adds a catalog game as wishlisted. `selected` lists the identity keys to
+   * save (default: the preview's default); catalog partners stay derived.
+   */
+  async addDiscoverGame(key: string, selected?: string[]): Promise<DiscoverAddResponse> {
+    return this.invoke<DiscoverAddResponse>("add_discover_game", key, selected ?? null);
   }
 
   /** Removes a game Discover added for a download that never started; the backend decides. */
@@ -3867,12 +3918,17 @@ class ApiService {
     );
   }
 
-  /** Links or replaces a catalog match onto a library game. */
+  /**
+   * Links or replaces a catalog match onto a library game. `selected` lists the
+   * identity keys to store (default: the candidate's default identity; `[]`
+   * stores nothing).
+   */
   async applyGameMatch(
     gameId: number,
     key: string,
     mode?: GameMatchMode,
     allowLive?: boolean,
+    selected?: string[],
   ): Promise<ApplyGameMatchResponse> {
     return this.invokeLibraryChange<ApplyGameMatchResponse>(
       "apply_game_match",
@@ -3880,6 +3936,7 @@ class ApiService {
       key,
       mode ?? "add",
       allowLive ?? false,
+      selected ?? null,
     );
   }
 
@@ -4472,6 +4529,20 @@ class ApiService {
       site,
       externalId,
       ignored,
+    );
+  }
+
+  /** Saves a catalog partner the game shows as a source to the game itself. */
+  async attachGameSource(
+    gameId: number,
+    site: string,
+    externalId: string,
+  ): Promise<ApiBasicResponse> {
+    return this.invokeLibraryChange<ApiBasicResponse>(
+      "attach_game_source",
+      gameId,
+      site,
+      externalId,
     );
   }
 

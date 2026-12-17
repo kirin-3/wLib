@@ -433,7 +433,7 @@ def test_lc_prefill(lc_catalog):
     assert lookup_lc_partner(premium_f95) == {}
 
 
-def test_lc_automatic_fill_and_dismissal(lc_catalog, monkeypatch):
+def test_lc_partners_are_offered_and_saved_only_on_request(lc_catalog, monkeypatch):
     from core.api import Api
 
     api = Api()
@@ -449,19 +449,45 @@ def test_lc_automatic_fill_and_dismissal(lc_catalog, monkeypatch):
     claimed = database.add_game(
         "Claimed", "", lc_url="https://lewdcorner.com/threads/21/"
     )
-    assert api._fill_lc_threads_from_catalog() == 0
+
+    def lc_row(game_id):
+        sources = api.get_game_sources(game_id)["sources"]
+        return next((row for row in sources if row["site"] == "lc"), None)
+
+    assert lc_row(free) is None  # "Use LewdCorner" is off
     database.update_setting("lc_enabled", "1")
-    assert api._fill_lc_threads_from_catalog() == 0
-    database.delete_game(claimed)
-    assert api._fill_lc_threads_from_catalog() == 1
-    assert database.get_game(free)["lc_url"].endswith("/21/")
-    assert database.get_game(existing)["lc_url"].endswith("/99/")
-    assert database.get_game(plus)["lc_url"] == ""
-    database.update_game(free, {"lc_url": ""})
-    database.update_setting("lc_plus_mode", "yes")
-    assert api._fill_lc_threads_from_catalog() == 1
-    assert database.get_game(plus)["lc_url"].endswith("/22/")
+    # A preference change or catalog install writes no thread.
+    api._apply_lc_setting_change(turned_on=True)
     assert database.get_game(free)["lc_url"] == ""
+
+    # Claimed by another game: shown, but no attachment is offered.
+    row = lc_row(free)
+    assert row is not None and row["origin"] == "group" and row["external_id"] == "21"
+    assert row["attachable"] is False
+    assert api.attach_game_source(free, "lc", "21")["error_code"] == "conflict"
+    database.delete_game(claimed)
+    assert lc_row(free)["attachable"] is True
+
+    # Premium without LC Plus: no suggestion. An existing pair stays.
+    assert lc_row(plus) is None
+    assert lc_row(existing)["origin"] == "own"
+    assert database.get_game(existing)["lc_url"].endswith("/99/")
+
+    # Saved only on request; another site's partner cannot be saved.
+    assert api.attach_game_source(free, "lc", "22")["error_code"] == "not_eligible"
+    assert api.attach_game_source(free, "lc", "21")["success"] is True
+    assert database.get_game(free)["lc_url"].endswith("/21/")
+    assert lc_row(free)["origin"] == "own"
+
+    # A cleared thread is not suggested again; Plus offers the Premium one.
+    database.update_game(free, {"lc_url": ""})
+    assert database.get_game(free)["lc_dismissed"] == "21"
+    assert lc_row(free) is None
+    database.update_setting("lc_plus_mode", "yes")
+    premium = lc_row(plus)
+    assert premium is not None and premium["external_id"] == "22"
+    assert premium["attachable"] is True
+    assert database.get_game(plus)["lc_url"] == ""
 
 
 def test_lc_catalog_fill_keeps_f95_and_edits(lc_catalog, monkeypatch):
@@ -498,7 +524,7 @@ def test_lc_catalog_fill_keeps_f95_and_edits(lc_catalog, monkeypatch):
     assert database.get_game(lc_only)["overview"] == "Atlas overview"
     assert database.get_game(lc_only)["thread_completed"] == 1
     assert database.get_game(lc_only)["engine"] == "Ren'Py"
-    assert database.get_game_links(lc_only)[0]["id"] == "987"
+    assert database.get_game_links(lc_only) == []
     assert database.get_game(off)["tags"] == ""
     database.update_game(lc_only, {"overview": "My own text"})
     lc_catalog.execute(
@@ -576,14 +602,16 @@ def test_lc_settings_trigger_catalog_fill(lc_catalog, monkeypatch):
     assert api.save_settings({"lc_enabled": True})["success"]
     assert api.source_resolver.wait_idle()
     assert api.get_settings()["lc_enabled"] is True
-    assert database.get_game(free)["lc_url"].endswith("/21/")
-    assert database.get_game(free)["lc_mode"] == "on"
+    # The catalog partner is offered, never written by the setting change.
+    assert database.get_game(free)["lc_url"] == ""
+    assert _lc_offer(api, free) == "21"
     # The same change fills LC data now, not at the next catalog install.
     assert database.get_game(both)["overview"] == "Atlas overview"
     assert database.get_game(premium)["lc_url"] == ""
     assert api.save_settings({"lc_plus": True})["success"]
     assert api.get_settings()["lc_plus"] is True
-    assert database.get_game(premium)["lc_url"].endswith("/22/")
+    assert database.get_game(premium)["lc_url"] == ""
+    assert _lc_offer(api, premium) == "22"
     # Turning discovery off does not recompute the newest version.
     refreshes.clear()
     assert api.save_settings({"lc_enabled": False})["success"]
@@ -763,7 +791,8 @@ def test_lc_plus_mode_setting_saves_and_fills(lc_catalog, monkeypatch):
         "1",
     )
     assert api.get_settings()["lc_plus"] is True
-    assert database.get_game(premium)["lc_url"].endswith("/22/")
+    assert database.get_game(premium)["lc_url"] == ""
+    assert _lc_offer(api, premium) == "22"
 
     assert api.save_settings({"lc_plus_mode": "no"})["success"]
     assert (database.get_setting("lc_plus_mode"), database.get_setting("lc_plus")) == (
@@ -910,7 +939,7 @@ def test_catalog_fills_keep_the_state_rows_in_step(lc_catalog, monkeypatch):
     assert database.get_game(lc_only)["thread_completed"] == 1
     assert rows(lc_only)["lc"]["dev_status"] == "completed"
 
-    assert api._fill_lc_threads_from_catalog() == 1
+    assert api.attach_game_source(free, "lc", "21")["success"] is True
     assert rows(free)["lc"]["external_id"] == "21"
     with closing(database.get_connection()) as conn:
         for game_id in (lc_only, free):
@@ -1156,3 +1185,60 @@ def test_removed_catalog_sources_handles_current_removed_unknown_and_missing_tab
         ("f95", "101"),
         ("ryuugames", "43"),
     }
+
+
+def _lc_offer(api, game_id):
+    """The LC partner the game shows as a catalog source, or None."""
+    rows = api.get_game_sources(game_id)["sources"]
+    return next(
+        (
+            row["external_id"]
+            for row in rows
+            if row["site"] == "lc" and row["origin"] == "group"
+        ),
+        None,
+    )
+
+
+def test_explicit_lc_add_does_not_save_catalog_store_links(lc_catalog, monkeypatch):
+    from core.api import Api
+
+    database.update_setting("lc_enabled", "1")
+    api = Api()
+    monkeypatch.setattr(api.catalog, "installed_sha256", lambda: "installed")
+    result = api.add_game(
+        "Atlas",
+        "",
+        lc_url="https://lewdcorner.com/threads/23/",
+        links=[],
+        fetch_metadata=False,
+    )
+    assert result["success"]
+    game_id = result["id"]
+    assert database.get_game_links(game_id) == []
+    api._fill_thread_details_from_catalog()
+    assert database.get_game_links(game_id) == []
+    sources = api.get_game_sources(game_id)["sources"]
+    assert any(
+        row["site"] == "steam"
+        and row["external_id"] == "987"
+        and row["origin"] == "group"
+        for row in sources
+    )
+
+
+def test_strict_f95_partner_of_explicit_lc_is_derived_without_game_groups(lc_catalog):
+    from core.api import Api
+
+    api = Api()
+    game_id = database.add_game(
+        "LC only", "", lc_url="https://lewdcorner.com/threads/21/"
+    )
+    sources = api.get_game_sources(game_id)["sources"]
+    assert any(
+        row["site"] == "f95"
+        and row["external_id"] == "101"
+        and row["origin"] == "group"
+        for row in sources
+    )
+    assert not database.get_game(game_id)["f95_url"]

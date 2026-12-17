@@ -45,6 +45,15 @@ test("LC thread identity survives extension add and takes priority over store li
   const query = extensionAddQuery({ lc_url: lc, lc_suggested: lc, title: "Game", thread_completed: false });
   assert.equal(query.lcurl, lc);
   assert.equal(query.lcSuggested, lc);
+  const partners = extensionAddQuery({
+    url: f95,
+    title: "Game",
+    f95_suggested: f95,
+    suggested_links: [link],
+  });
+  assert.equal(partners.f95Suggested, f95);
+  assert.deepEqual(JSON.parse(partners.suggestedLinks ?? "[]"), [link]);
+  assert.equal(extensionAddQuery({ url: f95, title: "Game" }).suggestedLinks, undefined);
   assert.equal(query.threadCompleted, "false");
   assert.equal(gamePage({ f95_url: f95, lc_url: lc, links: [link] })?.url, f95);
   assert.equal(gamePage({ lc_url: lc, links: [link] })?.url, lc);

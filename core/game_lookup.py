@@ -26,6 +26,8 @@ from core.tag_keys import tag_key
 
 class PageResolution(TypedDict):
     ids: list[StoreLink]
+    # The IDs the page supplied or states itself (no catalog link expansion).
+    page_ids: list[StoreLink]
     catalog_entry: dict[str, object]
     matches: list[int]
     attach_lc_available: bool
@@ -104,12 +106,20 @@ def _current(conn: sqlite3.Connection, source: str, identity: str) -> bool:
 
 def _catalog_page(
     url: str, page: StoreLink | None, supplied: list[StoreLink]
-) -> tuple[dict[str, object], list[StoreLink]]:
+) -> tuple[dict[str, object], list[StoreLink], list[StoreLink]]:
+    """The page's catalog entry, all its IDs, and the IDs the page itself states.
+
+    The stated IDs are the page's own link and the IDs its post names (a
+    Ryuugames post's DLsite, Steam and VNDB IDs). The catalog's `links`
+    expansion adds the rest: duplicate evidence and suggestions, never IDs the
+    page supplied.
+    """
     if database.get_setting("catalog_enabled") == "0":
-        return {}, []
+        return {}, [], []
     path = Path(database.DB_PATH).parent / CATALOG_FILE
     entry: dict[str, object] = {}
     extra: list[StoreLink] = []
+    stated: list[StoreLink] = []
     try:
         with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
             conn.row_factory = sqlite3.Row
@@ -132,7 +142,7 @@ def _catalog_page(
                     if row is not None:
                         page = link_from_id("ryuugames", str(cast(object, row[0])))
             if page is None:
-                return {}, []
+                return {}, [], []
             extra.append(page)
             source, identity = page["source"], page["id"]
             tables = _CATALOG_TABLES
@@ -194,6 +204,7 @@ def _catalog_page(
                 # A Steam store page: the catalog's `steam_apps` row, when the
                 # snapshot has one, fills the Add dialog (else the page values).
                 entry = _steam_page_entry(conn, path, identity)
+            stated = list(extra)
             # Only expand the page's own ID. IDs discovered here are never
             # recursively expanded, even when several releases share a VN.
             if expand_links:
@@ -223,8 +234,8 @@ def _catalog_page(
                     ):
                         extra.append(link)
     except (sqlite3.Error, OSError, ValueError):
-        return {}, []
-    return entry, extra
+        return {}, [], []
+    return entry, extra, stated
 
 
 def _steam_page_entry(
@@ -601,6 +612,7 @@ def resolve_page(url: str, ids: Sequence[str] = ()) -> PageResolution:
         f95_url = f"https://f95zone.to/threads/{partner}/" if partner else ""
         entry = lc_thread_entries([lc_id]).get(lc_id, {})
         expanded = cast(list[StoreLink], entry.get("links", []))
+        stated = list(expanded)
         thread_game = database.find_game_by_lc_url(url)
         if thread_game is None and f95_url:
             thread_game = database.find_game_by_f95_url(f95_url)
@@ -612,11 +624,14 @@ def resolve_page(url: str, ids: Sequence[str] = ()) -> PageResolution:
         page = parse_store_link(url)
         if page is not None:
             supplied.insert(0, page)
-        entry, expanded = _catalog_page(url, page, supplied)
+        entry, expanded, stated = _catalog_page(url, page, supplied)
         thread_game = database.find_game_by_f95_url(url)
 
     unique = {(link["source"], link["id"]): link for link in supplied + expanded}
     links = list(unique.values())
+    page_ids = list(
+        {(link["source"], link["id"]): link for link in supplied + stated}.values()
+    )
     matches = (
         [int(str(thread_game["id"]))]
         if thread_game
@@ -624,6 +639,7 @@ def resolve_page(url: str, ids: Sequence[str] = ()) -> PageResolution:
     )
     return {
         "ids": links,
+        "page_ids": page_ids,
         "catalog_entry": entry,
         "matches": matches,
         "attach_lc_available": attach_lc,

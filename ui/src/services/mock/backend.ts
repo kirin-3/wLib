@@ -30,7 +30,7 @@ import { readMockCompanions, writeMockCompanions } from "./companions";
 import { MOCK_CATALOG_SOURCES, MOCK_DIAGNOSTICS, MOCK_DIAGNOSTICS_REPORT, MOCK_DIAGNOSTICS_TOOLS, MOCK_SCREENSHOT_SET_B } from "./fixtures";
 import { withMockChangedGameIds } from "./changedGames";
 import { MockGameFiles } from "./gameFiles";
-import { MockDiscover } from "./discover";
+import { MockDiscover, validateMockAddMatch } from "./discover";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { isRecord, readMockGames } from "./games";
@@ -47,6 +47,7 @@ import {
   mockGetGameSources,
   mockResetGameFields,
   mockSetGamePrimarySource,
+  mockAttachGameSource,
   mockSetGameSourceIgnored,
 } from "./sources";
 import { MockStorage } from "./storage";
@@ -745,6 +746,10 @@ export class MockBackend {
       }
       case "add_game": {
         const games = readMockGames();
+        if (args[28] != null) {
+          const problem = validateMockAddMatch(args[28], games);
+          if (problem) return problem;
+        }
         const lcInput = normalizeLcThreadUrl(args[17]);
         if (args[17] && !lcInput) {
           return { success: false, error_code: "invalid_lc_url", error: "The URL is not a LewdCorner thread" };
@@ -3285,6 +3290,8 @@ export class MockBackend {
         return mockGetGameSources(Number(args[0]));
       case "set_game_primary_source":
         return mockSetGamePrimarySource(Number(args[0]), String(args[1] ?? ""));
+      case "attach_game_source":
+        return mockAttachGameSource(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""));
       case "set_game_source_ignored":
         return mockSetGameSourceIgnored(
           Number(args[0]),

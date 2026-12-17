@@ -970,3 +970,13 @@ def test_late_site_save_during_a_build_builds_again(
     assert not manager.is_current("sha")
     assert manager.ensure(catalog, "sha") is True
     assert "f95:200" in _games(manager.path)
+
+
+def test_secondary_developer_is_searchable_but_not_a_match(index: Path) -> None:
+    from core.game_match import match_name
+
+    # Japanese and English circle names are both in Discover search.
+    decision, _ = match_name(index, folder="サークル")
+    assert decision.status == "none"
+    alternate, _ = match_name(index, folder="日本語タイトル")
+    assert alternate.status == "sure"

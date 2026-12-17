@@ -220,7 +220,7 @@ def _write_index(path: Path) -> None:
         ]
         conn.executemany(
             f"INSERT INTO games VALUES ({', '.join('?' * catalog_discover._GAME_COLUMNS)})",
-            rows,
+            [(*row, row[2]) for row in rows],
         )
         conn.executemany(
             "INSERT INTO entry_ids (kind, value, key) VALUES (?, ?, ?)",
@@ -361,6 +361,8 @@ def test_match_library_games_skips_linked_and_uses_parent_for_x64(
 
 # --- Task 2.3: apply_game_match & undo_game_match ---------------------------
 
+CELSECTOR_ALL = ["f95:1001", "lc:2001", "dlsite:RJ01111111", "steam:555001"]
+
 
 def test_apply_fills_threads_and_store_links_with_user_origin_and_keeps_version(
     tmp_path, monkeypatch
@@ -369,7 +371,7 @@ def test_apply_fills_threads_and_store_links_with_user_origin_and_keeps_version(
     api = _api(tmp_path, monkeypatch)
     gid = add_game("CelSector", "/games/CelSector/Game.exe", version="0.8.0")
 
-    res = api.apply_game_match(gid, "g:celsector")
+    res = api.apply_game_match(gid, "g:celsector", selected=CELSECTOR_ALL)
     assert res["success"] is True
     added = cast(dict[str, object], res["added"])
     assert added["f95_url"] == "https://f95zone.to/threads/1001/"
@@ -402,7 +404,7 @@ def test_apply_keeps_existing_store_link_for_same_source(tmp_path, monkeypatch):
         origin="user",
     )
 
-    res = api.apply_game_match(gid, "g:celsector")
+    res = api.apply_game_match(gid, "g:celsector", selected=CELSECTOR_ALL)
     assert res["success"] is True
     added = cast(dict[str, object], res["added"])
     added_sources = {
@@ -424,11 +426,15 @@ def test_apply_follows_lc_enabled_and_lc_plus_rules(tmp_path, monkeypatch):
     # LC turned off -> only F95 + store links
     update_setting("lc_enabled", "0")
     g1 = add_game("CelSector", "/games/CelSector/Game.exe")
-    res1 = api.apply_game_match(g1, "g:celsector")
+    res1 = api.apply_game_match(
+        g1, "g:celsector", selected=["f95:1001", "dlsite:RJ01111111", "steam:555001"]
+    )
     assert res1["success"] is True
     game1 = cast(dict[str, object], get_game(g1))
     assert game1["f95_url"] == "https://f95zone.to/threads/1001/"
     assert not game1["lc_url"]
+    refused = api.apply_game_match(g1, "g:celsector", selected=["lc:2001"])
+    assert refused["error_code"] == "not_eligible"
     assert {(link["source"], link["id"]) for link in get_game_links(g1)} == {
         ("dlsite", "RJ01111111"),
         ("steam", "555001"),
@@ -447,7 +453,7 @@ def test_apply_follows_lc_enabled_and_lc_plus_rules(tmp_path, monkeypatch):
     # With LC Plus -> Premium LC thread is added too
     api.undo_game_match(g2, res2["added"])
     update_setting("lc_plus_mode", "yes")
-    res3 = api.apply_game_match(g2, "g:eternum")
+    res3 = api.apply_game_match(g2, "g:eternum", selected=["f95:1002", "lc:2002"])
     assert res3["success"] is True
     game3 = cast(dict[str, object], get_game(g2))
     assert game3["lc_url"] == "https://lewdcorner.com/threads/2002/"
@@ -523,7 +529,7 @@ def test_undo_only_clears_unchanged_added_fields_and_links(tmp_path, monkeypatch
         origin="user",
     )
 
-    applied = api.apply_game_match(gid, "g:celsector")
+    applied = api.apply_game_match(gid, "g:celsector", selected=CELSECTOR_ALL)
     assert applied["success"] is True
 
     # User edits F95 URL to a different thread before clicking Undo.
@@ -563,3 +569,145 @@ def test_apply_and_undo_queue_the_source_resolver(tmp_path, monkeypatch):
     assert undo["success"] is True
     assert undo["changed_game_ids"] == [gid]
     assert queued == [[gid], [gid]]
+
+
+# --- Change 06: selected identity ------------------------------------------
+
+
+def test_candidates_list_eligible_identities_and_one_selected(tmp_path, monkeypatch):
+    update_setting("lc_enabled", "1")
+    api = _api(tmp_path, monkeypatch)
+    resp = api.match_game_names(
+        [{"folder": "CelSector-0.9.1-pc"}, {"folder": "RJ01111111"}]
+    )
+    by_name, by_code = cast(list[dict[str, object]], resp["results"])
+    match = cast(dict[str, object], by_name["match"])
+    keys = [
+        cast(dict[str, str], item)["key"]
+        for item in cast(list[object], match["identities"])
+    ]
+    assert keys == ["f95:1001", "lc:2001", "dlsite:RJ01111111", "steam:555001"]
+    assert match["selected"] == "f95:1001"
+    assert match["evidence"] == "name"
+    assert match["developer"] == "DevC"
+    assert match["engine"] == "Ren'Py"
+    assert by_name["reasons"] == []
+
+    # The DLsite code that found the group is the default selection.
+    code_match = cast(dict[str, object], by_code["match"])
+    assert code_match["selected"] == "dlsite:RJ01111111"
+    assert code_match["evidence"] == "id"
+
+
+def test_unsure_result_explains_why(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    resp = api.match_game_names([{"folder": "Lab"}, {"folder": "Alpha"}])
+    for result in cast(list[dict[str, object]], resp["results"]):
+        if result["status"] == "unsure":
+            assert result["reasons"]
+
+
+def test_library_default_skips_sites_the_game_has_and_conflicts_block(
+    tmp_path, monkeypatch
+):
+    update_setting("lc_enabled", "1")
+    api = _api(tmp_path, monkeypatch)
+    steam_url = "https://store.steampowered.com/app/555001/"
+    agrees = add_game("CelSector", "/games/CelSector/Game.exe")
+    database.add_game_links(
+        agrees, [{"source": "steam", "id": "555001", "url": steam_url}], origin="user"
+    )
+    disagrees = add_game("CelSector", "/games/Other/CelSector/Game.exe")
+    database.add_game_links(
+        disagrees,
+        [
+            {
+                "source": "steam",
+                "id": "777",
+                "url": "https://store.steampowered.com/app/777/",
+            }
+        ],
+        origin="user",
+    )
+    resp = api.match_library_games([agrees, disagrees])
+    results = cast(dict[str, dict[str, object]], resp["results"])
+    ok = results[str(agrees)]
+    assert ok["status"] == "sure"
+    assert cast(dict[str, object], ok["match"])["selected"] == "f95:1001"
+    bad = results[str(disagrees)]
+    assert bad["status"] == "unsure"
+    assert bad["reasons"] == ["conflict"]
+
+
+def test_apply_stores_only_the_selection(tmp_path, monkeypatch):
+    update_setting("lc_enabled", "1")
+    api = _api(tmp_path, monkeypatch)
+
+    # Default: the one default identity, partners stay derived.
+    g_default = add_game("CelSector", "/games/A/CelSector/Game.exe")
+    res = api.apply_game_match(g_default, "g:celsector")
+    assert res["success"] is True
+    game = cast(dict[str, object], get_game(g_default))
+    assert game["f95_url"] == "https://f95zone.to/threads/1001/"
+    assert not game["lc_url"]
+    assert get_game_links(g_default) == []
+    _ = api.undo_game_match(g_default, res["added"], token=res["undo_token"])
+
+    # Only Steam selected: only Steam is stored.
+    g_steam = add_game("CelSector", "/games/B/CelSector/Game.exe")
+    res = api.apply_game_match(g_steam, "g:celsector", selected=["steam:555001"])
+    assert res["success"] is True
+    game = cast(dict[str, object], get_game(g_steam))
+    assert not game["f95_url"] and not game["lc_url"]
+    assert [(link["source"], link["id"]) for link in get_game_links(g_steam)] == [
+        ("steam", "555001")
+    ]
+    _ = api.undo_game_match(g_steam, res["added"], token=res["undo_token"])
+
+    # An empty selection stores nothing.
+    g_none = add_game("CelSector", "/games/C/CelSector/Game.exe")
+    res = api.apply_game_match(g_none, "g:celsector", selected=[])
+    assert res["success"] is True
+    assert res["changed_game_ids"] == []
+    assert get_game_links(g_none) == []
+
+    # A key outside the match and a bad value are refused.
+    assert (
+        api.apply_game_match(g_none, "g:celsector", selected=["f95:1002"])["error_code"]
+        == "not_eligible"
+    )
+    assert (
+        api.apply_game_match(g_none, "g:celsector", selected="f95:1001")["success"]
+        is False
+    )
+
+
+def test_add_rechecks_preview_membership_policy_and_late_conflicts(
+    tmp_path, monkeypatch
+):
+    api = _api(tmp_path, monkeypatch)
+    match = {"key": "g:celsector", "selected": ["steam:555001"]}
+    args = {
+        "title": "CelSector",
+        "exe_path": "",
+        "links": ["https://store.steampowered.com/app/555001/"],
+        "fetch_metadata": False,
+    }
+    for invalid in (
+        "bad",
+        {"key": "g:eternum", "selected": match["selected"]},
+        {**match, "selected": ["f95:1001"]},
+    ):
+        assert (
+            api.add_game(**args, catalog_match=invalid)["error_code"] == "stale_match"
+        )
+    update_setting("sources_off", '["steam"]')
+    assert api.add_game(**args, catalog_match=match)["error_code"] == "stale_match"
+    update_setting("sources_off", "[]")
+    owner = add_game("Now claimed", "", "https://f95zone.to/threads/1001/")
+    assert api.add_game(**args, catalog_match=match)["error_code"] == "conflict"
+    assert get_game_links(owner) == []
+    database.delete_game(owner)
+    result = api.add_game(**args, catalog_match=match)
+    assert result["success"]
+    assert [link["id"] for link in get_game_links(result["id"])] == ["555001"]

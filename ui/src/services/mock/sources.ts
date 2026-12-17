@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type {
+  ApiBasicResponse,
   GameRecord,
   GameSource,
   GameSourcesResponse,
   SourceActionResponse,
+  StoreLink,
 } from "../api";
 import { readMockGames } from "./games";
 import { readMockSettings } from "./settings";
@@ -274,6 +276,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     rating_count: ignored ? null : entry.values.rating_count ?? null,
     // VNDB is the status source; the mock VN is finished.
     dev_status: !ignored && entry.site === "vndb" ? "completed" : "",
+    attachable: !ignored && entry.origin === "group" && !siteOff(entry),
   });
 
   return {
@@ -322,6 +325,33 @@ export const mockSetGamePrimarySource = (
   games[index] = updated;
   writeMockGames(games);
   return { success: true, changed: true, previous };
+};
+
+/** Save a catalog partner to the mock game: a thread column or a store link. */
+export const mockAttachGameSource = (
+  gameId: number,
+  site: string,
+  externalId: string,
+): ApiBasicResponse => {
+  const games = readMockGames();
+  const index = games.findIndex((item) => item.id === gameId);
+  const game = games[index];
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
+  const entry = buildMockEntries(game).find(
+    (item) => item.origin === "group" && item.site === site && item.external_id === externalId,
+  );
+  if (!entry) {
+    return { success: false, error: "This source is not a catalog partner of the game", error_code: "not_eligible" };
+  }
+  const updated: GameRecord =
+    site === "f95"
+      ? { ...game, f95_url: entry.url }
+      : site === "lc"
+        ? { ...game, lc_url: entry.url }
+        : { ...game, links: [...(game.links ?? []), { source: site as StoreLink["source"], id: externalId, url: entry.url }] };
+  games[index] = updated;
+  writeMockGames(games);
+  return { success: true };
 };
 
 export const mockSetGameSourceIgnored = (

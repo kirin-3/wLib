@@ -464,7 +464,6 @@ def test_first_pass_waits_for_the_first_catalog_install(tmp_path, monkeypatch):
     assert database.get_setting("source_tags_merged_once") in (None, "")
 
     _write_catalog(tmp_path / "catalog.db").close()
-    monkeypatch.setattr(api, "_fill_lc_threads_from_catalog", lambda *_a, **_kw: 0)
     monkeypatch.setattr(api, "_fill_thread_details_from_catalog", lambda *_a, **_kw: 0)
     api._on_catalog_installed()  # pyright: ignore[reportPrivateUsage]
     assert api.source_resolver.wait_idle()

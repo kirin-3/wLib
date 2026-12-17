@@ -1474,7 +1474,7 @@ class ApiBase:
         _ = self.discover_index.ensure(
             self.catalog.catalog_path, self.catalog.installed_sha256()
         )
-        _ = self._fill_lc_threads_from_catalog()
+        # Catalog LC partners stay derived (game sources): never written here.
         if (
             self._catalog_enabled()
             and database.get_setting(CATALOG_F95_FILL_DONE_SETTING) != "1"
@@ -1631,9 +1631,8 @@ class ApiBase:
         ).start()
 
     def _apply_lc_setting_change(self, *, turned_on: bool) -> None:
-        """Fill newly discoverable LC threads and re-resolve source fields."""
+        """Re-resolve source fields; LC partners become derived offers, never writes."""
         if turned_on:
-            _ = self._fill_lc_threads_from_catalog()
             _ = self._fill_thread_details_from_catalog()
         self.source_resolver.enqueue(None)
 
@@ -1678,21 +1677,6 @@ class ApiBase:
             self._refresh_synced_library()
         return len(changed)
 
-    def _fill_lc_threads_from_catalog(self) -> int:
-        from core import lewdcorner
-        from core.game_lookup import lc_partners
-
-        if not self._catalog_enabled() or not lewdcorner.setting_enabled(
-            database.get_setting("lc_enabled")
-        ):
-            return 0
-        partners = {f95: (lc, tier) for f95, lc, tier in lc_partners()}
-        count = database.fill_lc_threads(partners)
-        print(f"[wLib] Filled {count} LewdCorner threads from the catalog")
-        if count:
-            self._refresh_synced_library()
-        return count
-
     def _fill_thread_details_from_catalog(self, game_ids: Sequence[int] = ()) -> int:
         """Apply catalog details while preserving values the user changed."""
         import sqlite3
@@ -1707,7 +1691,6 @@ class ApiBase:
             lc_thread_entries,
         )
         from core.sources.identity import uses_source
-        from core.store_links import coerce_store_links, parse_store_link
         from core.thread_details import (
             BASELINE_COLUMN,
             LC_FILL_FIELDS,
@@ -1796,7 +1779,6 @@ class ApiBase:
                     if f95
                     else {}
                 )
-                game_changed = False
                 lc_entry = lc_entries.get(lc_id)
                 game_id = int(str(game["id"]))
                 if lc_entry:
@@ -1814,32 +1796,6 @@ class ApiBase:
                                 if field == "thread_completed"
                                 else value
                             )
-                    links = coerce_store_links(entry.get("links"))
-                    if links:
-                        existing = cast(
-                            list[tuple[str, str, str, str]],
-                            conn.execute(
-                                "SELECT source, external_id, url, origin FROM game_links WHERE game_id = ?",
-                                (game_id,),
-                            ).fetchall(),
-                        )
-                        known = {
-                            (source, identity)
-                            for source, identity, _url, _origin in existing
-                        }
-                        if any(
-                            (link["source"], link["id"]) not in known for link in links
-                        ):
-                            page_links = [
-                                link
-                                for _source, _identity, url, origin in existing
-                                if origin == "page" and (link := parse_store_link(url))
-                            ]
-                            database.replace_game_links(
-                                game_id, "page", [*page_links, *links], connection=conn
-                            )
-                            game_changed = True
-
                 updates = merge_thread_details(game, combined) if combined else {}
                 baseline = game.get("f95_tags")
                 if (
@@ -1886,7 +1842,7 @@ class ApiBase:
                     )
                     if database.LEGACY_STATE_COLUMNS & updates.keys():
                         state_ids.append(game_id)
-                if game_changed or (updates and set(updates) != {BASELINE_COLUMN}):
+                if updates and set(updates) != {BASELINE_COLUMN}:
                     changed += 1
             if state_ids:
                 # The F95 and LC state rows follow the thread flags written here.

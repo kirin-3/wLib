@@ -42,7 +42,10 @@ const imports = {
     buildImportRowMatchState: () => ({ kind: "none", chosen: null, candidates: [], conflict: null, removed: false }),
     chunkArray: (items) => (items.length ? [items] : []),
     folderNameFromExePath: () => "",
+    candidateIdentities: () => [],
     formatCandidateLabel: () => "",
+    formatMatchReasons: () => "",
+    toggleImportRowIdentity: (s) => s,
     removeImportRowMatch: (s) => s,
     selectImportRowCandidate: (s) => s,
     sharedMatchRows: () => new Set(),
@@ -51,6 +54,7 @@ const imports = {
   "../../utils/toast": { notify() {}, notifyError: assert.fail },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../PathStatus.vue": {},
+  "../MatchIdentityPicker.vue": {},
 };
 const compiled = {};
 new Function("require", "exports", outputText)(

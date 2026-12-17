@@ -94,6 +94,8 @@ export interface SourceRowViewModel {
   canStopIgnoring: boolean;
   /** The game's own link of any site but F95. */
   canTurnOff: boolean;
+  /** A catalog partner the user can save to the game. */
+  canAttach: boolean;
 }
 
 const DEV_STATUS_LABELS: Record<string, string> = {
@@ -218,6 +220,7 @@ export const buildSourceRows = (sources: GameSource[]): SourceRowViewModel[] => 
     canIgnore: item.origin === "group" && !item.site_off,
     canStopIgnoring: false,
     canTurnOff: item.origin === "own" && item.site !== "f95" && !item.site_off,
+    canAttach: item.origin === "group" && !!item.attachable && !item.site_off,
   }));
 };
 
@@ -244,6 +247,7 @@ export const buildIgnoredSourceRows = (ignored: GameSource[]): SourceRowViewMode
       canIgnore: false,
       canStopIgnoring: true,
       canTurnOff: false,
+      canAttach: false,
     }));
 };
 

@@ -9,8 +9,11 @@ import {
   folderNameFromExePath,
   formatCandidateLabel,
   formatCandidateSites,
+  defaultSelection,
+  formatMatchReasons,
   removeImportRowMatch,
   selectImportRowCandidate,
+  toggleImportRowIdentity,
   sharedMatchRows,
   toImportGameInput,
   toImportGameInputs,
@@ -68,11 +71,32 @@ test("import row state handles sure, removed, unsure selection, and conflict", (
   const linked = buildImportRowMatchState(sureResult);
   assert.equal(linked.kind, "linked");
   assert.equal(linked.chosen?.key, "g:celsector");
+  // Only the default identity is selected; partners stay suggestions.
+  assert.deepEqual(linked.selected, ["f95:1001"]);
   const withLinks = toImportGameInput(guess, linked);
   assert.equal(withLinks.f95_url, cel.f95_url);
-  assert.equal(withLinks.lc_url, cel.lc_url);
+  assert.equal(withLinks.lc_url, "");
   assert.equal(withLinks.version, "0.9.1");
-  assert.equal(withLinks.links?.length, 1);
+  assert.deepEqual(withLinks.links, []);
+
+  // Change the selection: Steam instead of F95.
+  const steamOnly = toggleImportRowIdentity(
+    toggleImportRowIdentity(linked, "steam:555001"),
+    "f95:1001",
+  );
+  assert.deepEqual(steamOnly.selected, ["steam:555001"]);
+  const steamInput = toImportGameInput(guess, steamOnly);
+  assert.deepEqual(steamInput.catalog_match, { key: cel.key, selected: ["steam:555001"] });
+  assert.equal(steamInput.f95_url, "");
+  assert.deepEqual(steamInput.links?.map((link) => link.id), ["555001"]);
+  // A key outside the match is ignored.
+  assert.deepEqual(toggleImportRowIdentity(steamOnly, "f95:4").selected, ["steam:555001"]);
+
+  // Clearing every identity imports the game without links.
+  const cleared = toggleImportRowIdentity(steamOnly, "steam:555001");
+  assert.deepEqual(cleared.selected, []);
+  assert.equal(toImportGameInput(guess, cleared).catalog_match, undefined);
+  assert.equal(toImportGameInput(guess, cleared).f95_url, undefined);
 
   const removed = removeImportRowMatch(linked);
   assert.equal(removed.kind, "none");
@@ -116,12 +140,22 @@ test("computeAddGameFieldFill fills only empty link fields", () => {
     { f95Url: "", lcUrl: "", otherSitePages: "", links: [] },
     cel,
   );
+  // One selected identity by default.
   assert.equal(emptyFill.f95Url, cel.f95_url);
-  assert.equal(emptyFill.lcUrl, cel.lc_url);
-  assert.equal(emptyFill.otherSitePages, "https://store.steampowered.com/app/555001/");
+  assert.equal(emptyFill.lcUrl, "");
+  assert.equal(emptyFill.otherSitePages, "");
   assert.equal(emptyFill.filledF95, true);
-  assert.equal(emptyFill.filledLc, true);
-  assert.equal(emptyFill.filledSitePages, true);
+  assert.equal(emptyFill.filledLc, false);
+  assert.equal(emptyFill.addedPages.length, 0);
+
+  const chosenFill = computeAddGameFieldFill(
+    { f95Url: "", lcUrl: "", otherSitePages: "", links: [] },
+    cel,
+    ["lc:2001", "steam:555001"],
+  );
+  assert.equal(chosenFill.f95Url, "");
+  assert.equal(chosenFill.lcUrl, cel.lc_url);
+  assert.equal(chosenFill.otherSitePages, "https://store.steampowered.com/app/555001/");
 
   const typedFill = computeAddGameFieldFill(
     {
@@ -131,7 +165,9 @@ test("computeAddGameFieldFill fills only empty link fields", () => {
       links: [],
     },
     cel,
+    ["f95:1001", "lc:2001"],
   );
+  // The typed F95 URL stays.
   assert.equal(typedFill.f95Url, "https://f95zone.to/threads/999/");
   assert.equal(typedFill.filledF95, false);
   assert.equal(typedFill.lcUrl, cel.lc_url);
@@ -140,7 +176,7 @@ test("computeAddGameFieldFill fills only empty link fields", () => {
     typedFill.otherSitePages,
     "https://www.dlsite.com/maniax/work/=/product_id/RJ01111111.html",
   );
-  assert.equal(typedFill.filledSitePages, false);
+  assert.equal(typedFill.addedPages.length, 0);
 });
 
 test("chunkArray splits selections into 500-item chunks", () => {
@@ -175,4 +211,17 @@ test("two folders that match the same game: only the first keeps the links", () 
     [games[1]!.exe_path]: sure(candidate({ key: "b", f95_url: "", lc_url: "" })),
   };
   assert.deepEqual([...sharedMatchRows(games.slice(0, 2), linkOnly)], [games[1]!.exe_path]);
+});
+
+test("default selection prefers the payload's choice and reasons read as words", () => {
+  assert.deepEqual(defaultSelection(candidate({ selected: "steam:555001" })), ["steam:555001"]);
+  assert.deepEqual(defaultSelection(candidate({ selected: "" })), []);
+  // Older payloads without `identities` derive them from the links.
+  assert.deepEqual(defaultSelection(candidate()), ["f95:1001"]);
+  assert.deepEqual(defaultSelection(null), []);
+  assert.equal(
+    formatMatchReasons(["tie", "more_candidates"]),
+    "Several games have this name · More games match than shown",
+  );
+  assert.equal(formatMatchReasons(undefined), "");
 });

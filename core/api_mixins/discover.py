@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import secrets
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from contextlib import closing, suppress
 from typing import Literal, cast
 
@@ -16,6 +16,7 @@ from core import (
     f95zone,
     game_lookup,
     game_match,
+    match_selection,
     lewdcorner,
 )
 from core.api_mixins.library import LibraryMixin
@@ -30,9 +31,6 @@ _CATALOG_OFF = "The game catalog is turned off"
 _UNKNOWN_GAME = "This game is no longer in the catalog"
 _MAX_MATCH_ITEMS = 500
 _MIGRATE_UNDO_MAX = 200
-# Store link kinds that a Discover add copies into the library.
-_LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch", "animesharing")
-_SITE_DISPLAY_ORDER = (*catalog_discover.SITE_ORDER, "fanza")
 
 
 class DiscoverMixin(LibraryMixin):
@@ -134,9 +132,19 @@ class DiscoverMixin(LibraryMixin):
             details = catalog_discover.entry_details(self.catalog.catalog_path, card)
         except (sqlite3.Error, OSError, ValueError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
+        identities = match_selection.match_identities(
+            *match_selection.discover_card_links(card)
+        )
         return {
             "success": True,
-            "game": {**card, **details, "download": self._download_state(card)},
+            "game": {
+                **card,
+                **details,
+                "download": self._download_state(card),
+                # The identities Wishlist can save, and the one it saves by default.
+                "identities": identities,
+                "selected": self._default_identity(identities, None),
+            },
         }
 
     def get_discover_screenshots(self, key: object = "") -> dict[str, object]:
@@ -179,59 +187,46 @@ class DiscoverMixin(LibraryMixin):
                 screenshots.append(screenshot_urls(url))
         return {"success": True, "screenshots": screenshots}
 
-    @staticmethod
-    def _discover_card_links(
-        card: Mapping[str, object],
-        *,
-        drop_claimed_lc: bool = True,
-        lc_requires_enabled: bool = False,
-    ) -> tuple[str, str, list[dict[str, str]]]:
-        """Thread URLs and store links for a Discover card, with LC rules applied."""
-        from core.store_links import link_from_id
+    def _discover_add_arguments(
+        self, card: dict[str, object], chosen: Collection[str] | None = None
+    ) -> dict[str, object]:
+        """`add_game` arguments for a Discover card, from catalog data only.
 
-        f95_id = str(card["f95_id"]) if card.get("f95_id") is not None else ""
-        lc_id = str(card["lc_id"]) if card.get("lc_id") is not None else ""
-        f95_url = f"https://f95zone.to/threads/{f95_id}/" if f95_id else ""
-        lc_url = f"https://lewdcorner.com/threads/{lc_id}/" if lc_id else ""
-        if lc_url and (f95_url or lc_requires_enabled):
-            # The library's rules for LC threads: "Use LewdCorner" on, LC Plus
-            # for a Premium thread, and (on Discover add) not yet claimed.
-            premium = str(card.get("lc_tier") or "").casefold() == "premium"
-            if (
-                not lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
-                or (premium and not database.lc_plus_effective())
-                or (
-                    drop_claimed_lc
-                    and bool(f95_url)
-                    and bool(database.find_game_by_lc_url(lc_url))
-                )
-            ):
-                lc_url = ""
-        links: list[dict[str, str]] = []
-        seen: set[tuple[str, str]] = set()
-        for item in cast(list[dict[str, str]], card.get("entry_ids") or []):
-            if item["kind"] in _LINK_KINDS and (
-                link := link_from_id(item["kind"], item["value"])
-            ):
-                identity = (link["source"], link["id"])
-                if identity not in seen:
-                    seen.add(identity)
-                    links.append(cast(dict[str, str], cast(object, link)))
-        return f95_url, lc_url, links
-
-    def _discover_add_arguments(self, card: dict[str, object]) -> dict[str, object]:
-        """`add_game` arguments for a Discover card, from catalog data only."""
+        Only the identities in `chosen` (keys `site:id`; all when None) are
+        saved. The other catalog identities go in `match_links` and the
+        metadata, never in the game's links.
+        """
         from core.game_lookup import (
             combined_thread_entry,
             f95_thread_entries,
             lc_thread_entries,
         )
 
-        f95_url, lc_url, links = self._discover_card_links(card)
+        f95_url, lc_url, all_links = match_selection.discover_card_links(card)
+        keep = (
+            None
+            if chosen is None
+            else {
+                item["key"]
+                for item in match_selection.match_identities(f95_url, lc_url, all_links)
+            }
+            & set(chosen)
+        )
+        links = [
+            link
+            for link in all_links
+            if keep is None or f"{link['source']}:{link['id']}" in keep
+        ]
+        partner_lc_url = lc_url
+        if keep is not None:
+            if not any(key.startswith("f95:") for key in keep):
+                f95_url = ""
+            if not any(key.startswith("lc:") for key in keep):
+                lc_url = ""
         f95_id = str(card["f95_id"]) if card.get("f95_id") is not None else ""
         lc_id = str(card["lc_id"]) if card.get("lc_id") is not None else ""
         f95_entry = f95_thread_entries([f95_id]).get(f95_id, {}) if f95_id else {}
-        lc_entry = lc_thread_entries([lc_id]).get(lc_id, {}) if lc_url else {}
+        lc_entry = lc_thread_entries([lc_id]).get(lc_id, {}) if partner_lc_url else {}
         entry = combined_thread_entry(f95_entry, lc_entry)
         arguments: dict[str, object] = {
             "title": str(entry.get("title") or card.get("title") or ""),
@@ -253,11 +248,16 @@ class DiscoverMixin(LibraryMixin):
         arguments["ownership"] = database.OWNERSHIP_WISHLIST
         return arguments
 
-    def add_discover_game(self, key: object = "") -> dict[str, object]:
+    def add_discover_game(
+        self, key: object = "", selected: object = None
+    ) -> dict[str, object]:
         """Add a catalog game as wishlisted; `{game_id, created}`.
 
-        A game that already matches a library game is not added again.
-        Sends no F95 request: the fields come from the catalog.
+        `selected` lists the identity keys (`site:id`, from the preview's
+        `identities`) to save; without it the preview's default is saved.
+        Unselected catalog partners stay derived. A game that already matches a
+        library game by any identity is not added again. Sends no F95 request:
+        the fields come from the catalog.
         """
         if problem := self._discover_unavailable():
             return problem
@@ -271,6 +271,24 @@ class DiscoverMixin(LibraryMixin):
                 "error": _UNKNOWN_GAME,
                 "error_code": "unknown_game",
             }
+        identities = match_selection.match_identities(
+            *match_selection.discover_card_links(card)
+        )
+        if selected is None:
+            default = self._default_identity(identities, None)
+            chosen = [default] if default else []
+        elif isinstance(selected, list) and all(
+            isinstance(item, str) for item in cast(list[object], selected)
+        ):
+            chosen = list(dict.fromkeys(cast(list[str], selected)))
+            if not set(chosen) <= {item["key"] for item in identities}:
+                return {
+                    "success": False,
+                    "error": "A selected link does not belong to this game",
+                    "error_code": "not_eligible",
+                }
+        else:
+            return {"success": False, "error": "Invalid selected links"}
         library = card.get("library")
         if isinstance(library, dict):
             from core.database import get_game
@@ -278,20 +296,26 @@ class DiscoverMixin(LibraryMixin):
 
             game_id = cast(int, cast(dict[str, object], library)["game_id"])
             stored = get_game(game_id)
-            # A match by store links alone (no thread) gets the F95 thread
-            # attached by the add below; any other match is the game itself.
+            # A match by store links alone (no thread) gets a selected F95
+            # thread attached by the add below; any other match is the game
+            # itself.
             if (
-                card.get("f95_id") is None
+                not any(item.startswith("f95:") for item in chosen)
                 or not stored
                 or has_identity(stored, "f95")
                 or has_identity(stored, "lc")
             ):
                 return {"success": True, "game_id": game_id, "created": False}
         try:
-            arguments = self._discover_add_arguments(card)
+            arguments = self._discover_add_arguments(card, chosen)
+            _f95, _lc, partner_links = match_selection.discover_card_links(card)
         except (sqlite3.Error, OSError, KeyError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
-        result = self.add_game(**arguments, fetch_metadata=False)  # pyright: ignore[reportArgumentType]
+        result = self.add_game(
+            **arguments,  # pyright: ignore[reportArgumentType]
+            fetch_metadata=False,
+            match_links=partner_links,
+        )
         if not result.get("success"):
             return result
         game_id = cast(int, result["id"])
@@ -358,58 +382,29 @@ class DiscoverMixin(LibraryMixin):
         return {"success": True, "removed": True}
 
     @staticmethod
-    def _match_card_from_conn(
-        conn: sqlite3.Connection, key: str
-    ) -> dict[str, object] | None:
-        row = cast(
-            tuple[str, str, str, int | None, int | None, str] | None,
-            conn.execute(
-                "SELECT key, title, version, f95_id, lc_id, lc_tier FROM games WHERE key = ?",
-                (key,),
-            ).fetchone(),
-        )
-        if row is None:
-            return None
-        ids = cast(
-            list[tuple[str, str]],
-            conn.execute(
-                "SELECT kind, value FROM entry_ids WHERE key = ? ORDER BY kind, value",
-                (key,),
-            ).fetchall(),
-        )
-        return {
-            "key": row[0],
-            "title": row[1],
-            "version": row[2],
-            "f95_id": row[3],
-            "lc_id": row[4],
-            "lc_tier": row[5],
-            "entry_ids": [{"kind": kind, "value": value} for kind, value in ids],
-        }
-
-    @staticmethod
-    def _find_match_conflict(
-        f95_url: str,
-        lc_url: str,
-        links: list[dict[str, str]],
+    def _default_identity(
+        identities: list[dict[str, str]],
+        supplied: tuple[str, str] | None,
         *,
-        exclude_id: int | None = None,
-    ) -> dict[str, object] | None:
-        if f95_url:
-            if owner := database.find_game_by_f95_url(f95_url, exclude_id=exclude_id):
-                return {"id": owner["id"], "title": str(owner.get("title") or "")}
-        if lc_url:
-            if owner := database.find_game_by_lc_url(lc_url, exclude_id=exclude_id):
-                return {"id": owner["id"], "title": str(owner.get("title") or "")}
-        if links:
-            for owner_id in database.find_games_by_links(
-                links, f95_url=f95_url, lc_url=lc_url
-            ):
-                if exclude_id is not None and owner_id == exclude_id:
-                    continue
-                if owner := database.get_game(owner_id):
-                    return {"id": owner["id"], "title": str(owner.get("title") or "")}
-        return None
+        own_sites: Collection[str] = (),
+        prefer_sites: Collection[str] = (),
+    ) -> str:
+        """The one identity a preview selects by default ("" for none).
+
+        A site to replace comes first, then the identity that found the match,
+        then the first in site order. A site the game already has is never
+        the default, because a match fills only empty sites.
+        """
+        open_ids = [item for item in identities if item["site"] not in own_sites]
+        for item in identities:
+            if item["site"] in prefer_sites:
+                return item["key"]
+        if supplied is not None:
+            site, value = supplied
+            for item in open_ids:
+                if item["site"] == site and item["id"].casefold() == value.casefold():
+                    return item["key"]
+        return open_ids[0]["key"] if open_ids else ""
 
     @staticmethod
     def _candidate_sites(
@@ -424,7 +419,7 @@ class DiscoverMixin(LibraryMixin):
             source = str(link.get("source") or "")
             if source:
                 present.add(source)
-        return [site for site in _SITE_DISPLAY_ORDER if site in present]
+        return [site for site in match_selection.SITE_DISPLAY_ORDER if site in present]
 
     def _build_match_candidate(
         self,
@@ -432,27 +427,44 @@ class DiscoverMixin(LibraryMixin):
         scored: game_match.ScoredCandidate,
         *,
         exclude_id: int | None = None,
+        own_sites: Collection[str] = (),
+        prefer_sites: Collection[str] = (),
     ) -> dict[str, object] | None:
-        card = self._match_card_from_conn(conn, scored.key)
+        card = match_selection.match_card_from_conn(conn, scored.key)
         if card is None:
             return None
-        f95_url, lc_url, links = self._discover_card_links(
+        f95_url, lc_url, links = match_selection.discover_card_links(
             card, drop_claimed_lc=False, lc_requires_enabled=True
         )
         if not f95_url and not lc_url and not links:
             return None
-        conflict = self._find_match_conflict(
+        conflict = match_selection.find_match_conflict(
             f95_url, lc_url, links, exclude_id=exclude_id
         )
+        identities = match_selection.match_identities(f95_url, lc_url, links)
+        if scored.supplied is not None:
+            evidence = "id" if scored.dlsite else "group"
+        else:
+            evidence = "name" if scored.exact else "similar_name"
         return {
             "key": scored.key,
             "title": str(card["title"]),
             "version": str(card.get("version") or ""),
+            "developer": str(card.get("developer") or ""),
+            "engine": str(card.get("engine") or ""),
             "sites": self._candidate_sites(f95_url, lc_url, links),
             "score": round(scored.score, 4),
             "f95_url": f95_url,
             "lc_url": lc_url,
             "links": links,
+            "identities": identities,
+            "selected": self._default_identity(
+                identities,
+                scored.supplied,
+                own_sites=own_sites,
+                prefer_sites=prefer_sites,
+            ),
+            "evidence": evidence,
             "conflict": conflict,
         }
 
@@ -466,10 +478,23 @@ class DiscoverMixin(LibraryMixin):
         folder: str | None = None,
         mode: Literal["add", "replace"] | None = None,
         removed_sites: list[str] | None = None,
+        own_sites: Collection[str] = (),
     ) -> dict[str, object]:
+        # A Replace row selects the thread it replaces.
+        prefer_sites: Collection[str] = removed_sites or (
+            [site for site in own_sites if site in THREAD_COLUMNS]
+            if mode == "replace"
+            else ()
+        )
         candidates: list[dict[str, object]] = []
         for scored in decision.candidates:
-            candidate = self._build_match_candidate(conn, scored, exclude_id=exclude_id)
+            candidate = self._build_match_candidate(
+                conn,
+                scored,
+                exclude_id=exclude_id,
+                own_sites=own_sites,
+                prefer_sites=prefer_sites,
+            )
             if candidate is not None:
                 candidates.append(candidate)
         status = decision.status
@@ -489,6 +514,7 @@ class DiscoverMixin(LibraryMixin):
             "match": match,
             "candidates": candidates,
             "conflict": conflict,
+            "reasons": list(decision.reasons) if status == "unsure" else [],
         }
         if folder is not None:
             payload["folder"] = folder
@@ -517,6 +543,7 @@ class DiscoverMixin(LibraryMixin):
         ignored_keys = set(
             database.normalize_ignored_sources(game.get("ignored_sources"))
         )
+        choices: dict[str, game_match.ScoredCandidate] = {}
         for own_ref in own:
             partners = partners_by_identity.get((own_ref.site, own_ref.external_id), ())
             for partner_site, partner_id in partners:
@@ -545,7 +572,11 @@ class DiscoverMixin(LibraryMixin):
                 if row is None:
                     continue
                 scored = game_match.ScoredCandidate(
-                    key=row[0], title=row[1], score=1.0, exact=True
+                    key=row[0],
+                    title=row[1],
+                    score=1.0,
+                    exact=True,
+                    supplied=(partner_site, partner_id),
                 )
                 candidate = self._build_match_candidate(conn, scored, exclude_id=gid)
                 if candidate is None:
@@ -554,10 +585,20 @@ class DiscoverMixin(LibraryMixin):
                     continue
                 if partner_site == "lc" and not candidate.get("lc_url"):
                     continue
-                return game_match.Decision(
-                    status="sure", match=scored, candidates=(scored,)
-                )
-        return None
+                _ = choices.setdefault(scored.key, scored)
+        if not choices:
+            return None
+        return game_match.decide_partners(
+            conn,
+            list(choices.values()),
+            known_ids=[
+                (ref.site, ref.external_id)
+                for ref in own
+                if ref.site not in THREAD_COLUMNS
+            ],
+            name=str(game.get("title") or ""),
+            path=str(game.get("exe_path") or ""),
+        )
 
     def _own_live_exclude_keys(
         self,
@@ -764,6 +805,11 @@ class DiscoverMixin(LibraryMixin):
                             folder=folder,
                             path=exe_path,
                             exclude_keys=exclude_keys,
+                            known_ids=[
+                                (ref.site, ref.external_id)
+                                for ref in own
+                                if ref.site not in THREAD_COLUMNS
+                            ],
                         )
                     results[str(gid)] = self._build_match_result(
                         conn,
@@ -773,6 +819,7 @@ class DiscoverMixin(LibraryMixin):
                         folder=folder,
                         mode=mode,
                         removed_sites=removed_sites,
+                        own_sites={ref.site for ref in own},
                     )
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
@@ -798,8 +845,15 @@ class DiscoverMixin(LibraryMixin):
         key: object = "",
         mode: object = "add",
         allow_live: object = False,
+        selected: object = None,
     ) -> dict[str, object]:
-        """Link or replace a catalog match onto a library game."""
+        """Link or replace a catalog match onto a library game.
+
+        `selected` lists the identity keys (`site:id`, from the candidate's
+        `identities`) to store; the others stay catalog partners. Without it,
+        only the preview's default identity is stored. An empty list
+        stores nothing. Each key must belong to the match.
+        """
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -836,10 +890,10 @@ class DiscoverMixin(LibraryMixin):
                 "error": _UNKNOWN_GAME,
                 "error_code": "unknown_game",
             }
-        f95_url, lc_url, links = self._discover_card_links(
+        f95_url, lc_url, links = match_selection.discover_card_links(
             card, drop_claimed_lc=False, lc_requires_enabled=True
         )
-        if conflict := self._find_match_conflict(
+        if conflict := match_selection.find_match_conflict(
             f95_url, lc_url, links, exclude_id=gid
         ):
             return {
@@ -848,6 +902,42 @@ class DiscoverMixin(LibraryMixin):
                 "error_code": "conflict",
                 "conflict": conflict,
             }
+        identities = match_selection.match_identities(f95_url, lc_url, links)
+        eligible = {item["key"] for item in identities}
+        if selected is None:
+            own_sites = {ref.site for ref in game_identities(game)}
+            default = self._default_identity(
+                identities,
+                None,
+                own_sites=own_sites,
+                prefer_sites=(
+                    [site for site in own_sites if site in THREAD_COLUMNS]
+                    if mode_value == "replace"
+                    else ()
+                ),
+            )
+            chosen = {default} if default else set[str]()
+        elif isinstance(selected, list) and all(
+            isinstance(item, str) for item in cast(list[object], selected)
+        ):
+            chosen = set(cast(list[str], selected))
+            if not chosen <= eligible:
+                return {
+                    "success": False,
+                    "error": "A selected link does not belong to this game",
+                    "error_code": "not_eligible",
+                }
+        else:
+            return {"success": False, "error": "Invalid selected links"}
+        if not any(
+            item["site"] == "f95" and item["key"] in chosen for item in identities
+        ):
+            f95_url = ""
+        if not any(
+            item["site"] == "lc" and item["key"] in chosen for item in identities
+        ):
+            lc_url = ""
+        links = [link for link in links if f"{link['source']}:{link['id']}" in chosen]
         existing_f95 = str(game.get("f95_url") or "").strip()
         existing_lc = str(game.get("lc_url") or "").strip()
         existing_f95_ref = thread_identity("f95", existing_f95)

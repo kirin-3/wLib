@@ -193,6 +193,8 @@ async function checkAddGameModal(scenario: "save" | "archive") {
         developer: "Yumiyanomori",
         tags: ["Married Person", "Married Woman"],
         links: [dlsiteLink],
+        // A catalog-only partner: offered, never saved unless selected.
+        suggested_links: [{ source: "vndb", id: "v99", url: "https://vndb.org/v99" }],
       }),
     });
     await router.isReady();
@@ -305,6 +307,10 @@ async function checkAddGameModal(scenario: "save" | "archive") {
       return;
     }
 
+    const suggestion = nodes.find((node) => node.props["data-identity"] === "vndb:v99");
+    assert.ok(suggestion, "catalog suggestion shown");
+    assert.equal(suggestion.props["aria-pressed"], false);
+
     // Click "Save to library" and verify original_title reaches add_game.
     const saveButton = nodes.find(
       (node) => node.type === "button" && textOf(node).includes("Save to library"),
@@ -316,6 +322,8 @@ async function checkAddGameModal(scenario: "save" | "archive") {
 
     assert.equal(savedPayloads.length, 1);
     assert.equal(savedPayloads[0]!.title, "Summer Witches!");
+    // Only the page's own link is saved.
+    assert.deepEqual(savedPayloads[0]!.links, [dlsiteLink]);
     assert.equal(savedPayloads[0]!.original_title, "なつまじょ！ -二人の魔女と真夏の田舎生活-");
     assert.equal(addGameCalls.length, 1);
     assert.equal(addGameCalls[0]![0], "Summer Witches!");
@@ -516,6 +524,11 @@ async function runMatchScenario(options: {
         findById,
         lookupCalls,
         matchCalls,
+        changeExe: async (path: string) => {
+          setInput(exeInput, path);
+          (onChange as (e: unknown) => void)({ target: exeInput });
+          await nextTick();
+        },
         cleanup: async () => {
           container.unmount();
           await server.close();
@@ -537,7 +550,7 @@ async function runMatchScenario(options: {
   }
 }
 
-test("AddGameModal fills empty link fields from a sure match and starts catalog lookup", async () => {
+test("AddGameModal fills only the selected identity from a sure match and starts catalog lookup", async () => {
   const ctx = await runMatchScenario({
     exePath: "/games/Eternum-0.8-pc/Eternum.exe",
     guessTitle: "Eternum",
@@ -566,13 +579,13 @@ test("AddGameModal fills empty link fields from a sure match and starts catalog 
     },
   });
   try {
+    // One selected identity; the LC thread and Steam stay catalog partners.
     assert.equal(ctx.findById("add-game-f95-url")?.value, "https://f95zone.to/threads/94189/");
-    assert.equal(ctx.findById("add-game-lc-url")?.value, "https://lewdcorner.com/threads/12004/");
-    assert.equal(
-      ctx.findById("add-game-site-page")?.value,
-      "https://store.steampowered.com/app/2901100/",
-    );
+    assert.equal(ctx.findById("add-game-lc-url")?.value ?? "", "");
+    assert.equal(ctx.findById("add-game-site-page")?.value ?? "", "");
     assert.deepEqual(ctx.lookupCalls, ["https://f95zone.to/threads/94189/"]);
+    await ctx.changeExe("");
+    assert.equal(ctx.findById("add-game-f95-url")?.value ?? "", "");
   } finally {
     await ctx.cleanup();
   }
@@ -606,8 +619,9 @@ test("AddGameModal keeps a typed F95 URL when a sure match arrives", async () =>
     },
   });
   try {
+    // The typed URL stays selected; the match fills nothing else by default.
     assert.equal(ctx.findById("add-game-f95-url")?.value, "https://f95zone.to/threads/77777/");
-    assert.equal(ctx.findById("add-game-lc-url")?.value, "https://lewdcorner.com/threads/12004/");
+    assert.equal(ctx.findById("add-game-lc-url")?.value ?? "", "");
   } finally {
     await ctx.cleanup();
   }
@@ -1178,5 +1192,85 @@ test("AddGameModal confirms unknown hosts as bookmarks, cancels cleanly with foc
     delete g.window;
     delete g.Document;
     delete g.ShadowRoot;
+  }
+});
+
+test("AddGameModal lets the user change and clear the selected identity", async () => {
+  const ctx = await runMatchScenario({
+    exePath: "/games/Eternum-0.8-pc/Eternum.exe",
+    guessTitle: "Eternum",
+    matchResponse: {
+      success: true,
+      results: [
+        {
+          status: "sure",
+          version: "0.8",
+          conflict: null,
+          match: {
+            key: "g:eternum",
+            title: "Eternum",
+            sites: ["f95", "lc", "steam"],
+            score: 1,
+            f95_url: "https://f95zone.to/threads/94189/",
+            lc_url: "https://lewdcorner.com/threads/12004/",
+            links: [
+              { source: "steam", id: "2901100", url: "https://store.steampowered.com/app/2901100/" },
+            ],
+            identities: [
+              { key: "f95:94189", site: "f95", id: "94189", url: "https://f95zone.to/threads/94189/" },
+              { key: "lc:12004", site: "lc", id: "12004", url: "https://lewdcorner.com/threads/12004/" },
+              { key: "steam:2901100", site: "steam", id: "2901100", url: "https://store.steampowered.com/app/2901100/" },
+            ],
+            selected: "f95:94189",
+            conflict: null,
+          },
+          candidates: [],
+        },
+      ],
+    },
+  });
+  const chip = (key: string) => {
+    const node = walkNodes(ctx.root).find((item) => item.props["data-identity"] === key);
+    assert.ok(node, `chip ${key}`);
+    return node;
+  };
+  const click = async (key: string) => {
+    (chip(key).props.onClick as () => void)();
+    await nextTick();
+  };
+  try {
+    assert.equal(chip("f95:94189").props["aria-pressed"], true);
+    assert.equal(chip("steam:2901100").props["aria-pressed"], false);
+
+    // Swap F95 for Steam: the match's F95 fill is undone, Steam is filled.
+    await click("steam:2901100");
+    await click("f95:94189");
+    assert.equal(ctx.findById("add-game-f95-url")?.value ?? "", "");
+    assert.equal(
+      ctx.findById("add-game-site-page")?.value,
+      "https://store.steampowered.com/app/2901100/",
+    );
+
+    // Clear the last one: no link from the match is left.
+    await click("steam:2901100");
+    assert.equal(ctx.findById("add-game-f95-url")?.value ?? "", "");
+    assert.equal(ctx.findById("add-game-site-page")?.value ?? "", "");
+
+    // Only the preview URL is removed when another page was typed after it.
+    await click("steam:2901100");
+    const pages = ctx.findById("add-game-site-page");
+    assert.ok(pages);
+    const typed = "https://vndb.org/v17";
+    pages.value += "\n" + typed;
+    pages.dispatch("input", { target: pages });
+    await nextTick();
+    await click("steam:2901100");
+    assert.equal(pages.value, typed);
+    await click("steam:2901100");
+    assert.equal(pages.value, typed + "\nhttps://store.steampowered.com/app/2901100/");
+    await ctx.changeExe("");
+    assert.equal(pages.value, typed);
+  } finally {
+    await ctx.cleanup();
   }
 });

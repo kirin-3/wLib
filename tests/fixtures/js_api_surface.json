@@ -1,6 +1,7 @@
 {
   "add_discover_game": [
-    "key"
+    "key",
+    "selected"
   ],
   "add_game": [
     "title",
@@ -30,7 +31,8 @@
     "thread_states_seen_at",
     "original_title",
     "ownership",
-    "personal_bookmarks"
+    "personal_bookmarks",
+    "catalog_match"
   ],
   "add_game_attachment": [
     "game_id",
@@ -58,7 +60,8 @@
     "game_id",
     "key",
     "mode",
-    "allow_live"
+    "allow_live",
+    "selected"
   ],
   "apply_ownership_review": [
     "game_ids"
@@ -67,6 +70,11 @@
     "game_id",
     "recipe_id",
     "choices"
+  ],
+  "attach_game_source": [
+    "game_id",
+    "site",
+    "external_id"
   ],
   "backup_game_saves": [
     "game_id"

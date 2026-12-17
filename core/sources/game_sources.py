@@ -7,6 +7,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from core import database, game_lookup, lewdcorner
 from core.sources.base import SourceRef
+from core.store_links import coerce_store_links
 from core.source_choices import sites_off
 from core.sources.identity import source_in_use, sources_in_use
 from core.sources.registry import get_provider, provider_order
@@ -79,6 +80,35 @@ def sources_for_games_detailed(
         else {}
     )
 
+    # Older catalogs may have no group for a strict one-to-one thread
+    # pair. Derive both directions without writing either partner.
+    own_lc_ids = [value for site, value in all_identities if site == "lc"]
+    all_lc = set(own_lc_ids)
+    strict_lc: dict[str, tuple[str, str]] = {}
+    if (
+        "lc" not in off
+        and "f95" not in off
+        and (
+            own_lc_ids
+            or (lc_enabled and any(site == "f95" for site, _ in all_identities))
+        )
+    ):
+        for f95_id, lc_id, tier in game_lookup.lc_partners():
+            if lc_enabled:
+                strict_lc[f95_id] = (lc_id, tier)
+            if lc_id in all_lc:
+                partners_by_identity.setdefault(("lc", lc_id), []).append(
+                    ("f95", f95_id)
+                )
+
+    # Catalog-only store IDs from LC used to be copied into game_links.
+    # Keep them available for metadata and explicit attachment instead.
+    if own_lc_ids:
+        for lc_id, entry in game_lookup.lc_thread_entries(own_lc_ids).items():
+            partners = partners_by_identity.setdefault(("lc", lc_id), [])
+            for link in coerce_store_links(entry.get("links")):
+                partners.append((link["source"], link["id"]))
+
     result: dict[int, GameSourcesDetail] = {}
     for game_id, own in own_by_game.items():
         game = game_by_id[game_id]
@@ -101,6 +131,9 @@ def sources_for_games_detailed(
                 if partner_site == "lc":
                     if not lc_enabled or not source_in_use(game, candidate, off=off):
                         continue
+                    # A thread the user cleared is not suggested again.
+                    if partner_id == str(game.get("lc_dismissed") or ""):
+                        continue
                     tier = lc_tiers.get(partner_id, "")
                     if tier.casefold() == "premium" and not lc_plus:
                         continue
@@ -116,6 +149,27 @@ def sources_for_games_detailed(
                 if provider.id in by_site:
                     continue
                 by_site[provider.id] = candidate
+
+        own_f95 = next((ref for ref in own if ref.site == "f95"), None)
+        strict = strict_lc.get(own_f95.external_id) if own_f95 else None
+        lc_provider = get_provider("lc")
+        if strict is not None and "lc" not in by_site and lc_provider is not None:
+            lc_id, tier = strict
+            candidate = SourceRef(
+                site="lc",
+                external_id=lc_id,
+                url=lc_provider.url_for_id(lc_id),
+                origin="group",
+            )
+            if (
+                source_in_use(game, candidate, off=off)
+                and lc_id != str(game.get("lc_dismissed") or "")
+                and (tier.casefold() != "premium" or lc_plus)
+            ):
+                if candidate.key in ignored_keys:
+                    _ = ignored_refs.setdefault(candidate.key, candidate)
+                else:
+                    by_site["lc"] = candidate
 
         active = sorted(by_site.values(), key=lambda ref: provider_order(ref.site))
         ignored = sorted(

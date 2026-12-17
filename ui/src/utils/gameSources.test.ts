@@ -275,3 +275,14 @@ test("the rating score drops the review count", () => {
   assert.equal(ratingScore("4.5/5"), "4.5/5");
   assert.equal(ratingScore(""), "");
 });
+
+test("only an attachable catalog partner can be saved to the game", () => {
+  const rows = buildSourceRows([
+    makeSource({ site: "f95", external_id: "1", origin: "own", primary: true }),
+    makeSource({ site: "lc", external_id: "21", origin: "group", attachable: true }),
+    makeSource({ site: "dlsite", external_id: "RJ1", origin: "group", attachable: false }),
+    makeSource({ site: "steam", external_id: "5", origin: "group", attachable: true, site_off: true }),
+  ]);
+  const can = Object.fromEntries(rows.map((row) => [row.site, row.canAttach]));
+  assert.deepEqual(can, { f95: false, lc: true, dlsite: false, steam: false });
+});

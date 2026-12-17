@@ -67,7 +67,7 @@ import {
   formatMigrateToast,
   type FindLinksCatalogState,
 } from "../../utils/bulkActions";
-import { folderNameFromExePath } from "../../utils/gameMatch";
+import { folderNameFromExePath, selectedLinkFields } from "../../utils/gameMatch";
 import FindLinksReviewDialog, {
   type FindLinksReviewEntry,
   type FindLinksReviewSelection,
@@ -750,7 +750,8 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
       }
     }
   } else if (pick.mode === "replace") {
-    const cand = entry.result.candidates.find((c) => c.key === pick.key);
+    const found = entry.result.candidates.find((c) => c.key === pick.key);
+    const cand = found ? selectedLinkFields(found, pick.selected) : null;
     const existingF95 = (game.f95_url || "").trim();
     const existingLc = (game.lc_url || "").trim();
     if (cand?.f95_url && existingF95 && cand.f95_url !== existingF95 && !removedSites.has("f95")) {
@@ -776,7 +777,8 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
     const result = await api.withLibraryBatch(() =>
       applyBulkGameMatches(
         [pick],
-        (gameId, key, mode, allowLive) => api.applyGameMatch(gameId, key, mode, allowLive),
+        (gameId, key, mode, allowLive, selected) =>
+        api.applyGameMatch(gameId, key, mode, allowLive, selected),
         (gameId, added, token) => api.undoGameMatch(gameId, added, token),
         (gameId, site, allowLive) => api.unlinkGameThread(gameId, site, allowLive),
       ),
@@ -901,6 +903,26 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
       const previous = result.previous;
       notifyUndo(sourceChoiceMessage(source, ignored), () => undoSourceAction(gameId, previous));
     }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
+
+// Save a catalog partner to the game: it becomes the game's own source.
+const attachSource = async (source: SourceRowViewModel) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  sourcesBusy.value = true;
+  try {
+    const result = await api.attachGameSource(gameId, source.site, source.externalId);
+    if (!result.success) {
+      notifyError(result.error || "Could not save the source.");
+      return;
+    }
+    await loadGameSources(gameId);
+    notify(`Saved ${source.displayName} to this game.`, "success");
   } catch (error) {
     notifyError(String(error));
   } finally {
@@ -3994,6 +4016,17 @@ const removeAttachment = async (name: string) => {
                     @click="toggleIgnoreSource(source, !source.turnedOff)"
                   >
                     {{ source.turnedOff ? "Turn on" : "Turn off" }}
+                  </button>
+                  <button
+                    v-if="source.canAttach"
+                    type="button"
+                    class="source-action-btn"
+                    aria-describedby="detail-sources-help"
+                    :disabled="sourcesBusy"
+                    data-source-attach
+                    @click="attachSource(source)"
+                  >
+                    Save to game
                   </button>
                   <button
                     v-if="source.canIgnore"

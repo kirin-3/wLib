@@ -94,6 +94,7 @@ Sends scraped metadata directly to wLib to preemptively fill the "Add Game" moda
   ```
 
 - **Store pages:** The body also accepts `pageUrl` and `links: [{source, id, url}]`. A title and either an F95 thread URL or at least one valid HTTP(S) link are required. With a catalog, metadata for the page’s own ID takes priority over fallback page metadata. Without it, the extension’s title and cover are used.
+- **Saved and suggested identities:** The payload keeps only the page's own identities: `url` is the page's F95 thread, `lc_url` its LC thread, and `links` the links the page supplied plus the IDs it states itself (`resolve_page(...)["page_ids"]`: the store page's own link, the IDs a Ryuugames post names, the stated links of the LC thread; for an F95 page without links, the F95 post's own store links). A catalog partner thread goes in `lc_suggested` (F95 page) or `f95_suggested` (LC page), and catalog-only store IDs (the `links` table expansion, partner posts) in `suggested_links`. The Add dialog shows them as offers ("Add this link too" and partner chips); they are saved only when the user selects them. Request bodies and responses are unchanged, so older extensions (bridge protocol 1) keep working.
 - **Action:** Emits `wlib-extension-add` payload to the Vue frontend, which catches the event and displays the UI form pre-populated with the data above.
 - **Errors:** `{"success": false, "error": "..."}` with HTTP 400 for an invalid body or `Content-Length`, HTTP 413 for a body over the 1 MB limit, or HTTP 503 while the app window is not ready yet.
 - **Response:**
@@ -106,7 +107,7 @@ Sends scraped metadata directly to wLib to preemptively fill the "Add Game" moda
 ### 4. Save to Wishlist
 **`POST /api/wishlist`**
 Saves the thread or store page directly as a library game with an empty executable path. The body uses the same 1 MB limit and origin rules as `/api/add`.
-- **Request Body (JSON):** Also accepts `pageUrl` and `links` with the same catalog enrichment as `/api/add`. `title`, `url`, `version`, `coverImage`, `tags`, `rating`, `developer`, and `engine` are string fields. `tags` is a comma-separated string.
+- **Request Body (JSON):** Also accepts `pageUrl` and `links` with the same catalog enrichment as `/api/add`. Only the page's own identities are saved (see `/api/add`). The suggestions are duplicate evidence only: `suggested_links` go to `add_game(match_links=...)`, and a library game that owns the `lc_suggested` thread answers HTTP 409 `duplicate_url`, so a page of a game already in wLib never adds a second game. `title`, `url`, `version`, `coverImage`, `tags`, `rating`, `developer`, and `engine` are string fields. `tags` is a comma-separated string.
   ```json
   {
     "title": "Example Visual Novel",

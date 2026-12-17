@@ -20,7 +20,7 @@ from typing import TYPE_CHECKING, Protocol, cast, override
 from urllib.parse import urlsplit
 
 from core import lewdcorner, ui_events
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 
 from core.api import APP_VERSION
 from core.app_log import RepeatLimiter
@@ -398,11 +398,20 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 "An F95 or LewdCorner thread URL or store link is required"
             )
 
+        # The page's own identities are saved. Its catalog partner thread is a
+        # suggestion (the Add dialog offers it) and duplicate evidence only.
+        page_supplied = list(links)
         partner = lookup_lc_partner(lc_url or f95_url) if lc_url or f95_url else {}
-        payload["url"] = f95_url or partner.get("f95_url", "")
-        payload["lc_url"] = lc_url or partner.get("lc_url", "")
-        if partner.get("lc_url"):
-            payload["lc_suggested"] = partner["lc_url"]
+        partner_f95 = "" if f95_url else partner.get("f95_url", "")
+        partner_lc = "" if lc_url else partner.get("lc_url", "")
+        payload["url"] = f95_url
+        payload["lc_url"] = lc_url
+        _ = payload.pop("lc_suggested", None)
+        _ = payload.pop("f95_suggested", None)
+        if partner_lc:
+            payload["lc_suggested"] = partner_lc
+        if partner_f95:
+            payload["f95_suggested"] = partner_f95
         resolved = resolve_page(
             page_url, [f"{link['source']}:{link['id']}" for link in links]
         )
@@ -430,13 +439,13 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 if prefixes:
                     payload["thread_onhold"] = flags.onhold
                     payload["thread_abandoned"] = flags.abandoned
-            f95_id = extract_thread_id(payload["url"])
+            f95_id = extract_thread_id(partner_f95)
             entry = combined_thread_entry(
                 f95_thread_entries([f95_id]).get(f95_id, {}), resolved["catalog_entry"]
             )
             expanded = coerce_store_links(entry.get("links"))
-        elif payload["lc_url"]:
-            lc_id = lewdcorner.extract_thread_id(payload["lc_url"])
+        elif partner_lc:
+            lc_id = lewdcorner.extract_thread_id(partner_lc)
             f95_id = extract_thread_id(f95_url)
             fallback = combined_thread_entry(
                 f95_thread_entries([f95_id]).get(f95_id, {}),
@@ -450,8 +459,13 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                 ):
                     payload[key] = value
             entry = resolved["catalog_entry"]
-            if not links:
-                links = coerce_store_links(fallback.get("links"))
+            expanded = coerce_store_links(
+                [*expanded, *cast(list[object], fallback.get("links") or [])]
+            )
+            if not page_supplied:
+                # The F95 post's own store links, as a thread add reads them.
+                own = f95_thread_entries([f95_id]).get(f95_id, {})
+                page_supplied = coerce_store_links(own.get("links"))
         else:
             entry = resolved["catalog_entry"]
         if not lc_url:
@@ -476,7 +490,17 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             for key in _THREAD_STATE_KEYS:
                 payload[key] = entry.get(key)
         payload["pageUrl"] = page_url
-        payload["links"] = coerce_store_links([*links, *expanded])
+        # Saved: what the page supplied or states itself. Catalog-only IDs
+        # are suggestions for the Add dialog and duplicate evidence for
+        # Wishlist, never saved without a choice.
+        page_links = coerce_store_links([*page_supplied, *resolved["page_ids"]])
+        page_keys = {(link["source"], link["id"]) for link in page_links}
+        payload["links"] = page_links
+        payload["suggested_links"] = [
+            link
+            for link in coerce_store_links([*links, *expanded])
+            if (link["source"], link["id"]) not in page_keys
+        ]
         if not str(payload.get("title") or "").strip():
             raise ValueError(
                 "A title and an F95 or LewdCorner thread URL or store link are required"
@@ -1180,38 +1204,62 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                             else {}
                         )
                         payload = self._prepare_game_payload(body)
-                        wishlist_response = api_ref.add_game(
-                            title=str(payload.get("title") or ""),
-                            exe_path="",
-                            f95_url=str(payload.get("url") or ""),
-                            version=str(payload.get("version") or ""),
-                            cover_image=str(payload.get("coverImage") or ""),
-                            tags=", ".join(
-                                str(item)
-                                for item in cast(list[object], payload["tags"])
+                        from core.database import (
+                            find_game_by_lc_url as find_lc_game,
+                        )
+
+                        partner_game = (
+                            find_lc_game(payload["lc_suggested"])
+                            if payload.get("lc_suggested")
+                            else None
+                        )
+                        # The page's catalog partner thread is already a
+                        # library game: it is this game.
+                        wishlist_response = (
+                            {
+                                "success": False,
+                                "error": "Game is already in wLib",
+                                "error_code": "duplicate_url",
+                                "existing_game_id": partner_game["id"],
+                            }
+                            if partner_game
+                            else api_ref.add_game(
+                                title=str(payload.get("title") or ""),
+                                exe_path="",
+                                f95_url=str(payload.get("url") or ""),
+                                version=str(payload.get("version") or ""),
+                                cover_image=str(payload.get("coverImage") or ""),
+                                tags=", ".join(
+                                    str(item)
+                                    for item in cast(list[object], payload["tags"])
+                                )
+                                if isinstance(payload.get("tags"), list)
+                                else str(payload.get("tags") or ""),
+                                rating=str(payload.get("rating") or ""),
+                                developer=str(payload.get("developer") or ""),
+                                engine=str(payload.get("engine") or ""),
+                                links=payload.get("links"),
+                                lc_url=str(payload.get("lc_url") or ""),
+                                thread_completed=cast(
+                                    bool | None, payload.get("thread_completed")
+                                ),
+                                screenshots=payload.get("screenshots"),
+                                thread_onhold=cast(
+                                    bool | None, payload.get("thread_onhold")
+                                ),
+                                thread_abandoned=cast(
+                                    bool | None, payload.get("thread_abandoned")
+                                ),
+                                thread_states_seen_at=str(
+                                    payload.get("thread_states_seen_at") or ""
+                                ),
+                                original_title=str(payload.get("original_title") or ""),
+                                ownership=OWNERSHIP_WISHLIST,
+                                match_links=cast(
+                                    list[Mapping[str, str]],
+                                    payload.get("suggested_links") or [],
+                                ),
                             )
-                            if isinstance(payload.get("tags"), list)
-                            else str(payload.get("tags") or ""),
-                            rating=str(payload.get("rating") or ""),
-                            developer=str(payload.get("developer") or ""),
-                            engine=str(payload.get("engine") or ""),
-                            links=payload.get("links"),
-                            lc_url=str(payload.get("lc_url") or ""),
-                            thread_completed=cast(
-                                bool | None, payload.get("thread_completed")
-                            ),
-                            screenshots=payload.get("screenshots"),
-                            thread_onhold=cast(
-                                bool | None, payload.get("thread_onhold")
-                            ),
-                            thread_abandoned=cast(
-                                bool | None, payload.get("thread_abandoned")
-                            ),
-                            thread_states_seen_at=str(
-                                payload.get("thread_states_seen_at") or ""
-                            ),
-                            original_title=str(payload.get("original_title") or ""),
-                            ownership=OWNERSHIP_WISHLIST,
                         )
                         added_id = wishlist_response.get("id")
                         if (

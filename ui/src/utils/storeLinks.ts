@@ -72,7 +72,9 @@ export interface ExtensionGameDetail {
   tags?: string[] | string;
   rating?: string | number;
   lc_url?: string;
+  /** Catalog partner threads of the page: offered, never saved unasked. */
   lc_suggested?: string;
+  f95_suggested?: string;
   thread_completed?: boolean;
   thread_onhold?: boolean;
   thread_abandoned?: boolean;
@@ -81,6 +83,8 @@ export interface ExtensionGameDetail {
   developer?: string;
   engine?: string;
   links?: StoreLink[];
+  /** Catalog-only store links of the page's game: suggestions in the Add dialog. */
+  suggested_links?: StoreLink[];
   // Image URLs read from an LC page (the first post's images after the cover).
   screenshots?: string[];
 }
@@ -89,6 +93,8 @@ export function extensionAddQuery(data: ExtensionGameDetail): Record<string, str
     ...(data.original_title ? { originalTitle: data.original_title } : {}),
     ...(data.lc_url ? { lcurl: data.lc_url } : {}),
     ...(data.lc_suggested ? { lcSuggested: data.lc_suggested } : {}),
+    ...(data.f95_suggested ? { f95Suggested: data.f95_suggested } : {}),
+    ...(data.suggested_links?.length ? { suggestedLinks: JSON.stringify(readStoreLinks(data.suggested_links)) } : {}),
     ...(typeof data.thread_completed === "boolean" ? { threadCompleted: String(data.thread_completed) } : {}),
     ...(typeof data.thread_onhold === "boolean" ? { threadOnhold: String(data.thread_onhold) } : {}),
     ...(typeof data.thread_abandoned === "boolean" ? { threadAbandoned: String(data.thread_abandoned) } : {}),

@@ -33,6 +33,7 @@ import { libraryOpenQuery } from "../../utils/storeLinks";
 import { notify } from "../../utils/toast";
 import { copyLink } from "../../utils/copyLink";
 import { useDiscoverWishlist } from "../../composables/useDiscoverWishlist";
+import MatchIdentityPicker from "../MatchIdentityPicker.vue";
 import {
   DISCOVER_STATUS_LABELS,
   discoverActions,
@@ -57,6 +58,15 @@ const close = () => emit("close");
 useModalKeyboard(dialog, () => isOpen.value, close);
 
 const game = ref<DiscoverGameDetails | null>(null);
+// The identity keys Wishlist saves; the other listings stay catalog partners.
+const wishlistSelection = ref<string[]>([]);
+const toggleWishlistIdentity = (key: string) => {
+  const identities = game.value?.identities ?? [];
+  const next = wishlistSelection.value.includes(key)
+    ? wishlistSelection.value.filter((item) => item !== key)
+    : [...wishlistSelection.value, key];
+  wishlistSelection.value = identities.map((item) => item.key).filter((item) => next.includes(item));
+};
 const screenshots = ref<{ thumb: string; full: string }[]>([]);
 const failedShots = ref(new Set<string>());
 // Thumbnails and the cover fade in once loaded; until then a still frame of the
@@ -92,6 +102,10 @@ async function load(key: string): Promise<void> {
     return;
   }
   game.value = details.game;
+  // Wishlist saves the default identity unless the user picks others.
+  const fallback = details.game.identities?.[0]?.key ?? "";
+  const chosen = details.game.selected ?? fallback;
+  wishlistSelection.value = chosen ? [chosen] : [];
   screenshots.value = shots.success ? (shots.screenshots ?? []) : [];
 }
 
@@ -237,7 +251,8 @@ async function wishlist(): Promise<void> {
   busy.value = "wishlist";
   actionError.value = "";
   try {
-    const result = await addToWishlist(value.key, value.title, () => afterUndo(key));
+    const selected = value.identities ? wishlistSelection.value : undefined;
+    const result = await addToWishlist(value.key, value.title, () => afterUndo(key), selected);
     if (!result.added) {
       if (props.gameKey === key) actionError.value = result.error;
       return;
@@ -591,6 +606,19 @@ const retryLoad = () => {
                     </div>
                   </li>
                 </ul>
+                <div
+                  v-if="actions?.wishlist && (game.identities?.length ?? 0) > 1"
+                  class="discover-save-choice"
+                  data-discover-save-choice
+                >
+                  <p class="discover-sublabel">Wishlist saves</p>
+                  <MatchIdentityPicker
+                    :identities="game.identities ?? []"
+                    :selected="wishlistSelection"
+                    @toggle="toggleWishlistIdentity"
+                  />
+                  <p class="discover-save-hint">Unselected sites stay linked through the catalog and are not saved.</p>
+                </div>
               </section>
             </div>
           </div>
@@ -1141,5 +1169,16 @@ const retryLoad = () => {
   .discover-sections {
     padding: 1rem;
   }
+}
+.discover-save-choice {
+  margin-top: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.discover-save-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 </style>

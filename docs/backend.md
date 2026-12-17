@@ -99,10 +99,12 @@ format 3 (`INDEX_FORMAT`) adds the Steam, itch.io and Anime-Sharing sites
 (`steam_id`, `itch_id`, `animesharing_id`; Anime-Sharing only for threads
 placed in a group), their covers after DLsite, VNDB and Ryuugames, and the VNDB
 development status as the status of a group without an F95 or LC status.
-Index format 4 builds only from the device's effective sites (see
+Index format 4 introduced builds based only on the device's effective sites (see
 [catalog.md](catalog.md), "Discover index and site choices"): `hidden_ids`
 holds the identities of turned-off entries for the library markers, and
 `meta.sites_off` names the turned-off sites the index was built for.
+Index format 5 separates normalized titles and aliases (`match_titles`) from
+Discover search terms (`search_text`), which also include developers.
 `Api.discover_index` (`DiscoverIndex`) builds it first in
 `_on_catalog_installed`, on the catalog thread, when the file is missing, has an
 older layout (`meta.format`), was built from another snapshot
@@ -140,17 +142,26 @@ catalog is off or the index is not built.
   and full-size hosts), else the LC ones as local `lc-images` addresses from
   `LcImageKeys` (LC images of a game that also has an F95 thread need "Use
   LewdCorner").
-- `add_discover_game(key)` returns `{game_id, created}`. A game that already
-  matches a library game returns that game, except a match by store links
-  alone, which gets the F95 thread attached if the existing game has none.
+- `get_discover_game(key)` also returns `identities` (`{key, site, id, url}`
+  with `key` = `site:id`, the eligible thread and store identities under the
+  library's LC rules, in site order) and `selected`, the default identity
+  Wishlist saves (the first one).
+- `add_discover_game(key, selected=None)` returns `{game_id, created}`.
+  `selected` lists the identity keys to save; without it the default is saved,
+  an empty list saves a title-only wish, and a key outside `identities` gives
+  `not_eligible`. Unselected catalog partners stay derived (game sources) and
+  supply catalog values; they are never saved. A game that already matches a
+  library game by any identity (the card's `library` mark, which also reads
+  `hidden_ids`) returns that game, except when the selection holds the F95
+  thread and the match has no F95 or LC thread: the thread is attached.
   In `add_game()` and Discover, a store link is ignored as a match when both
   games have different F95 threads or both have different LC threads. An LC
-  add counts its catalog F95 partner as its F95 thread for this check. With
-  no eligible match, Discover calls
-  `add_game(..., fetch_metadata=False)` with an empty executable and the
-  catalog fields, the store links of every entry, and the LC thread under the
-  library's LC rules ("Find LewdCorner threads", LC Plus for Premium, not yet claimed;
-  an LC-only game always keeps its thread). No F95 request is sent: the
+  add counts its catalog F95 partner as its F95 thread for this check.
+  Discover passes every catalog store link as `add_game(match_links=...)`, a
+  Python-only argument used to find the same game but never saved. With no
+  eligible match, Discover calls `add_game(..., fetch_metadata=False)` with an
+  empty executable, the catalog fields and only the selected thread and store
+  links. No F95 request is sent: the
   rating and review count, the catalog fills and the Completed state come
   from the catalog.
 - `discard_discover_game(game_id)` deletes a game only when Discover created
@@ -162,45 +173,78 @@ catalog is off or the index is not built.
 `core/game_match.py` matches local folder names and library titles to rows in
 `discover-index.db` without sending any network request.
 
+Every eligible catalog group takes part, store-only works included. The
+Discover index is the effective index: it holds only entries of sites turned
+on (turned-off identities sit in `hidden_ids`, which matching never reads), with
+one row per trusted catalog group and one per ungrouped work. So each eligible
+group counts once, and a group whose forum entry is turned off matches only
+on its enabled entries. Forum presence never breaks a tie.
+
 Matching runs in three steps:
 
 1. **DLsite work code**: `dlsite_codes()` finds `RJ`/`RE`/`VJ`/`BJ` codes
    (6 or 8 digits, any letter case) with alphanumeric/digit lookarounds so codes
-   followed by `_` still match. Lookup queries `entry_ids` (`kind = 'dlsite'`)
-   across all rows (including DLsite-only games without a thread). A unique key
-   is `sure`; multiple keys are `unsure`; an unknown code falls back to the name
-   rules on the rest of the name.
+   followed by `_` still match. Lookup queries `entry_ids` (`kind = 'dlsite'`,
+   which also lists alternate editions a group states). A unique key is `sure`;
+   codes that name several keys are `unsure` (`several_ids`); an unknown code
+   falls back to the name rules on the rest of the name.
 2. **Exact squashed name**: `query_name()` strips versions/platforms via
    `guess_title_and_version()` and removes `[...]`, `(...)` and `【...】` text.
    `squash()` runs NFKD + `casefold()` and keeps `str.isalnum()` characters of
    every script (preserving CJK). `ExactNameCache` caches a thread-safe map of
-   squashed `title` and `search_text` lines for rows with `f95_id` or `lc_id`
-   only, rebuilt when `meta.built_at` changes and cleared when the catalog is
-   turned off. `search_text` also lists each group's developers, so a line whose
-   squashed form equals any row's `developer` (and not the row's own title) is
-   left out here and in the fuzzy score: a folder named after a developer must
-   not match that developer's game.
-3. **Fuzzy title score**: when step 2 misses, a SQL prefilter queries rows with
-   an F95 or LC thread via `search_text LIKE ?` on up to the 3 longest words
-   (3+ characters, `LIMIT 200`), then scores each row with `similarity()` (Dice
-   coefficient on squashed character pairs with a 0.85 prefix floor, best over
-   `title` and every `search_text` line).
+   squashed `match_titles` lines of every row, rebuilt when
+   `meta.built_at` changes (each index build, including one for a changed set
+   of turned-off sites) and cleared when the catalog is turned off.
+   `_exact_variants()` looks names up most specific first and stops at the
+   first hit: the text as it is, then without only a trailing version (a
+   `v`/`ver` mark or a dotted number; a bare `2` stays, it is usually a
+   sequel), then the guessed title with its brackets kept, then the fully
+   cleaned name. So an edition label such as `(Mac版)` or `4.5` finds that
+   edition, not the base work.
+   An alias remains valid even if a different game's developer uses that name.
+3. **Fuzzy title score**: when step 2 misses, a SQL prefilter queries rows via
+   `match_titles LIKE ?` for any of the 3 longest words (3+ characters, ordered by
+   key, capped at `FUZZY_PREFILTER_LIMIT` = 200 rows), then scores each row with
+   `similarity()` (Dice coefficient on squashed character pairs with a 0.85
+   prefix floor, best over the `match_titles` lines). A search that
+   reaches the cap is `truncated`.
 
-**Sure rule (`decide()`)**: a unique DLsite match is always `sure`. For name
+**Sure rule (`decide()`)**: a unique DLsite match is `sure` unless identities conflict. For name
 matches, a squashed query shorter than 4 characters is never `sure`. Otherwise
 a match is `sure` when one unique exact match exists, or when the best fuzzy
-score is at least `0.92` and leads the second candidate by at least `0.1`. Any
-other non-empty result is `unsure` with up to 3 candidates in score order; no
-eligible candidate gives `none`.
+score is at least `0.92`, leads the second candidate by at least `0.1`, and
+the fuzzy search was complete. Any other non-empty result is `unsure` with up
+to 3 candidates in score order; no eligible candidate gives `none`.
 
-**Conflict and link rules**: `_discover_card_links()` builds candidate
+**Evidence conflicts**: `match_against_conn(known_ids=...)` takes the store
+identities the item already has (`match_library_games` passes each game's
+non-thread identities). A sure match whose group lists IDs of the same kind
+but not the known one becomes `unsure` (`conflict`). DLsite codes in the name,
+folder or path that the catalog does not know count the same way against a
+name match. When the title and folder each give a different strong match, the
+user chooses between them. Migration also checks all usable group partners
+against saved store IDs and work codes. Different partner groups need review.
+
+**Review reasons**: an `unsure` decision carries `reasons` (also in the bridge
+payload): `tie` (equal best names or scores), `close_score` (runner-up within
+the margin), `low_score` (best under `0.92`), `short_name`, `conflict`,
+`several_ids`, `truncated` and `more_candidates` (more candidates than the 3
+shown).
+
+**Conflict and link rules**: `discover_card_links()` in `core/match_selection.py` builds candidate
 `f95_url`, `lc_url` and store `links` using the library LC rules ("Use
-LewdCorner" on, LC Plus for Premium threads). `_find_match_conflict()` checks
+LewdCorner" on, LC Plus for Premium threads). `find_match_conflict()` checks
 `find_game_by_f95_url`, `find_game_by_lc_url` and `find_games_by_links` against
 other library games (`exclude_id` for existing games). Conflicting matches are
 reported with `{id, title}` and are never applied. Applied store links use
 origin `user`, and existing threads or store links for the same source are
 never replaced.
+
+For file and folder saves, `add_game(catalog_match={key, selected})` calls
+`validate_add_match` before attaching a link or merging. It checks each selected
+identity against the submitted fields, the current index and the device's source
+preferences. A changed selection returns `stale_match`. A newly claimed identity
+returns `conflict`. A manual entry or a cleared proposal needs no catalog.
 
 Five bridge methods in `core/api_mixins/discover.py` expose the matcher and migration flow (the
 first three return `catalog_off` or `not_ready` when the index is unavailable;
@@ -216,13 +260,13 @@ first three return `catalog_off` or `not_ready` when the index is unavailable;
   Games with a current thread in use stay in `skipped` unless `include_live` is
   true (per-game Migrate, `mode: "replace"`). It first checks catalog-group
   partners of all own identities (including off sites and removed threads) for a
-  usable F95 or LC thread as a sure match, then falls back to DLsite codes in
-  the title and executable path, then title, then executable folder (walking
+  usable F95 or LC thread. With no partner it checks DLsite codes in
+  the title and executable path, then compares title and executable folder (walking
   past generic subfolders `game`, `bin`, `x64`, `x86`, `windows`, `linux`,
   `www`, `data`). Returns `{results, skipped}` keyed by string game ID, with
   `mode`, `removed_sites`, and candidate `version` values.
-- `apply_game_match(game_id, key, mode="add", allow_live=False)` rebuilds the
-  links from the catalog key, refuses busy games (`_game_busy_reason()`) and
+- `apply_game_match(game_id, key, mode="add", allow_live=False, selected=None)`
+  rebuilds only selected links from the catalog key (one default when omitted), refuses busy games (`_game_busy_reason()`) and
   conflicts, snapshots the columns `update_game()` resets plus `f95_post` links
   into a bounded server-side undo map, and writes the new links with origin
   `user`. With `mode="replace"`, it replaces an existing same-site thread only

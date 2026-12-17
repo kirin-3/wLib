@@ -181,6 +181,8 @@ export type GameMatchApplyEntry =
       key: string;
       mode?: GameMatchMode | undefined;
       allowLive?: boolean | undefined;
+      /** Identity keys to store; undefined stores the match's default identity. */
+      selected?: string[] | undefined;
     }
   | {
       game: GameRecord;
@@ -222,6 +224,7 @@ export async function applyBulkGameMatches(
     key: string,
     mode: GameMatchMode,
     allowLive: boolean,
+    selected: string[] | undefined,
   ) => Promise<{
     success?: boolean | undefined;
     error?: string | undefined;
@@ -273,6 +276,7 @@ export async function applyBulkGameMatches(
         entry.key,
         entry.mode ?? "add",
         !!entry.allowLive,
+        entry.selected,
       );
       if (result.success) {
         if (result.undo_token) tokensByGame.set(game.id, [result.undo_token]);

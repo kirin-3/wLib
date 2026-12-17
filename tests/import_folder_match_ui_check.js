@@ -32,6 +32,8 @@ async page => {
         { title: 'Summertime Saga', version: '0.20.16', engine: "Ren'Py", exe_path: '/scan/SummertimeSaga-0.20.16-pc/SummertimeSaga.exe' },
         { title: 'Eternum', version: '0.8', engine: "Ren'Py", exe_path: '/scan/Eternum-0.8-pc/Eternum.exe' },
         { title: 'Quest', version: '1.2', engine: 'RPGM', exe_path: '/scan/Quest-1.2/Game.exe' },
+        // A second build of CelSector in the same batch: added without links.
+        { title: 'CelSector', version: '0.9.2', engine: "Ren'Py", exe_path: '/scan/CelSector-0.9.2-pc/CelSector.exe' },
       ]));
       localStorage.setItem('wlib-mock-settings', JSON.stringify({
         catalog_enabled: true,
@@ -56,7 +58,8 @@ async page => {
   try {
     // 1. Check dark theme rendering and states
     let dialog = await openImportAndScan('dark');
-    check(await dialog.locator('[data-match-kind="linked"]').count() === 2, 'Dark: two sure linked rows');
+    check(await dialog.locator('[data-match-kind="linked"]').count() === 3, 'Dark: three sure linked rows');
+    check(await dialog.locator('[data-match-kind="shared"]').count() === 1, 'Dark: same-batch duplicate row noted');
     check(
       await dialog.locator('[data-match-kind="conflict"]').innerText() === 'Already in your library as Eternum',
       'Dark: conflict note shown',
@@ -65,8 +68,18 @@ async page => {
 
     // 2. Check light theme rendering + full import flow
     dialog = await openImportAndScan('light');
-    const celLinkedText = await dialog.locator('li').filter({ hasText: 'CelSector' }).locator('[data-match-kind="linked"]').innerText();
+    const celLinkedText = await dialog.locator('li').filter({ hasText: 'CelSector' }).first().locator('[data-match-kind="linked"]').innerText();
     check(celLinkedText.includes('Linked: CelSector · F95 · LC · Steam'), `CelSector label: ${celLinkedText}`);
+
+    // Only one identity is selected by default; the rest are partners.
+    const celRow = dialog.locator('li').filter({ hasText: 'CelSector' }).first();
+    const pressed = await celRow.locator('[data-identity][aria-pressed="true"]').evaluateAll(els => els.map(e => e.dataset.identity));
+    check(JSON.stringify(pressed) === '["f95:184321"]', `CelSector default selection: ${JSON.stringify(pressed)}`);
+    // Save LC and Steam too.
+    await celRow.locator('[data-identity="lc:24510"]').click();
+    await celRow.locator('[data-identity="steam:2901100"]').click();
+    const pressed2 = await celRow.locator('[data-identity][aria-pressed="true"]').count();
+    check(pressed2 === 3, `CelSector three identities selected: ${pressed2}`);
 
     // Remove match on Summertime Saga
     await dialog.getByRole('button', { name: 'Remove match for Summertime Saga' }).click();
@@ -78,8 +91,8 @@ async page => {
     // Pick candidate on Quest unsure row
     await dialog.locator('[data-match-kind="unsure"] select').selectOption('g:quest1');
 
-    // Import all 4 games
-    await dialog.getByRole('button', { name: 'Add 4 games' }).click();
+    // Import all 5 games
+    await dialog.getByRole('button', { name: 'Add 5 games' }).click();
     await dialog.waitFor({ state: 'hidden' });
 
     const games = await page.evaluate(() => JSON.parse(localStorage.getItem('wlib-mock-games') || '[]'));
@@ -98,8 +111,18 @@ async page => {
     const et = byExe['/scan/Eternum-0.8-pc/Eternum.exe'];
     check(et && !et.f95_url && !et.lc_url && !(et.links && et.links.length), `Conflict row imported without links: ${JSON.stringify(et)}`);
 
+    // No automatic merge: the library Eternum is unchanged and the folder is a new game.
+    const existing = games.find(g => g.id === 1);
+    check(existing && existing.exe_path === '/existing/Eternum/Eternum.exe' && existing.version === '0.7', `Existing Eternum unchanged: ${JSON.stringify(existing)}`);
+    check(games.filter(g => g.title === 'Eternum').length === 2, 'Conflict row is a separate game');
+
     const quest = byExe['/scan/Quest-1.2/Game.exe'];
     check(quest && quest.f95_url === 'https://f95zone.to/threads/210001/', `Selected unsure candidate imported with F95: ${JSON.stringify(quest)}`);
+    check(!(quest.links && quest.links.length) && !quest.lc_url, `Unsure pick saves only its default identity: ${JSON.stringify(quest)}`);
+
+    const cel2 = byExe['/scan/CelSector-0.9.2-pc/CelSector.exe'];
+    check(cel2 && !cel2.f95_url && !cel2.lc_url && !(cel2.links && cel2.links.length), `Same-batch duplicate imported without links: ${JSON.stringify(cel2)}`);
+    check(cel2.version === '0.9.2', `Duplicate row keeps its own version: ${cel2.version}`);
   } finally {
     await page.evaluate(({ ks, vals }) => {
       ks.forEach((k, i) => {

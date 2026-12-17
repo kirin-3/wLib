@@ -348,7 +348,6 @@ def test_first_start_waits_for_first_catalog_install(tmp_path, monkeypatch):
     )
     conn.commit()
     conn.close()
-    monkeypatch.setattr(api, "_fill_lc_threads_from_catalog", lambda *_a, **_kw: 0)
     monkeypatch.setattr(api, "_fill_missing_f95_from_catalog", lambda *_a, **_kw: 0)
     monkeypatch.setattr(api, "_fill_thread_details_from_catalog", lambda *_a, **_kw: 0)
     api._on_catalog_installed()

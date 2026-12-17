@@ -12,7 +12,7 @@ import sqlite3
 import threading
 import unicodedata
 from collections import Counter
-from collections.abc import Collection, Sequence
+from collections.abc import Collection, Iterable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -38,6 +38,13 @@ GENERIC_FOLDER_NAMES: frozenset[str] = frozenset(
 
 _EPSILON = 1e-9
 _BRACKETED_RE = re.compile(r"\[[^\]]*\]|\([^)]*\)|【[^】]*】")
+# One trailing version token: "Game 4.5 v1.0" -> "Game 4.5".
+# A trailing version needs a "v"/"ver" mark or a dot: a bare number such as
+# "Title 2" is usually a sequel, not a version.
+_TRAILING_VERSION_RE = re.compile(
+    r"[\s._-]+(?:v(?:er)?\.?\s?\d+(?:\.\d+)*|\d+(?:\.\d+)+)[a-z]?\s*$",
+    re.IGNORECASE,
+)
 _DLSITE_CODE_RE = re.compile(
     r"(?<![A-Za-z0-9])((?:RJ|RE|VJ|BJ)\d{6}(?:\d{2})?)(?!\d)",
     re.IGNORECASE,
@@ -51,6 +58,28 @@ class ScoredCandidate:
     score: float
     exact: bool = False
     dlsite: bool = False
+    # The `(site, id)` identity that found this group (a DLsite code in the
+    # name, or a catalog partner of the game's own identity), if any. The
+    # preview selects it by default.
+    supplied: tuple[str, str] | None = None
+
+
+ReviewReason = Literal[
+    "tie",
+    "close_score",
+    "low_score",
+    "short_name",
+    "conflict",
+    "several_ids",
+    "truncated",
+    "more_candidates",
+]
+"""Why a match needs review: `tie` (equal best names or scores), `close_score`
+(a runner-up within the margin), `low_score` (best fuzzy score under the sure
+score), `short_name` (fewer than four normalized characters), `conflict` (an
+exact ID disagrees with the match), `several_ids` (exact IDs name several
+groups), `truncated` (the capped fuzzy search may have missed a competitor)
+and `more_candidates` (more candidates than the three shown)."""
 
 
 @dataclass(frozen=True)
@@ -58,6 +87,7 @@ class Decision:
     status: Literal["sure", "unsure", "none"]
     match: ScoredCandidate | None
     candidates: tuple[ScoredCandidate, ...]
+    reasons: tuple[ReviewReason, ...] = ()
 
 
 def squash(text: str) -> str:
@@ -122,19 +152,40 @@ def similarity(a: str, b: str) -> float:
     return _similarity_squashed(squash(a), squash(b))
 
 
+def _ordered(candidates: Sequence[ScoredCandidate]) -> list[ScoredCandidate]:
+    return sorted(
+        candidates,
+        key=lambda c: (-c.score, not c.exact, c.title.casefold(), c.key),
+    )
+
+
+def _review(ordered: Sequence[ScoredCandidate], *reasons: ReviewReason) -> Decision:
+    found: list[ReviewReason] = list(reasons)
+    if len(ordered) > MAX_CANDIDATES:
+        found.append("more_candidates")
+    return Decision(
+        status="unsure",
+        match=None,
+        candidates=tuple(ordered[:MAX_CANDIDATES]),
+        reasons=tuple(dict.fromkeys(found)),
+    )
+
+
 def decide(
     candidates: Sequence[ScoredCandidate],
     *,
     query_length: int = MIN_SURE_LENGTH,
+    truncated: bool = False,
 ) -> Decision:
-    """Apply the sure rule to scored candidates."""
+    """Apply the sure rule to scored candidates, one candidate per group.
+
+    `truncated` says the fuzzy search stopped at its cap, so a fuzzy best
+    cannot be shown to be unique. No site or provider ever breaks a tie.
+    """
     if not candidates:
         return Decision(status="none", match=None, candidates=())
 
-    ordered = sorted(
-        candidates,
-        key=lambda c: (-c.score, not c.exact, c.title.casefold(), c.key),
-    )
+    ordered = _ordered(candidates)
     top = tuple(ordered[:MAX_CANDIDATES])
 
     # A DLsite work code match is sure when unique, regardless of title length.
@@ -144,26 +195,34 @@ def decide(
             return Decision(
                 status="sure", match=dlsite_hits[0], candidates=(dlsite_hits[0],)
             )
-        return Decision(
-            status="unsure", match=None, candidates=tuple(dlsite_hits[:MAX_CANDIDATES])
-        )
+        return _review(dlsite_hits, "several_ids")
 
     if query_length < MIN_SURE_LENGTH:
-        return Decision(status="unsure", match=None, candidates=top)
+        return _review(ordered, "short_name")
 
     exact_hits = [c for c in ordered if c.exact]
     if exact_hits:
         if len(exact_hits) == 1:
             return Decision(status="sure", match=exact_hits[0], candidates=top)
-        return Decision(status="unsure", match=None, candidates=top)
+        return _review(ordered, "tie")
 
     best = ordered[0]
     second = ordered[1] if len(ordered) > 1 else None
-    if best.score >= SURE_FUZZY_SCORE - _EPSILON and (
-        second is None or best.score - second.score >= SURE_FUZZY_MARGIN - _EPSILON
+    reason: ReviewReason | None = None
+    if best.score < SURE_FUZZY_SCORE - _EPSILON:
+        reason = "low_score"
+    elif second is not None and abs(best.score - second.score) <= _EPSILON:
+        reason = "tie"
+    elif (
+        second is not None and best.score - second.score < SURE_FUZZY_MARGIN - _EPSILON
     ):
+        reason = "close_score"
+    if reason is None and not truncated:
         return Decision(status="sure", match=best, candidates=top)
-    return Decision(status="unsure", match=None, candidates=top)
+    reasons: list[ReviewReason] = [reason] if reason else []
+    if truncated:
+        reasons.append("truncated")
+    return _review(ordered, *reasons)
 
 
 def folder_name_for_exe(exe_path: str) -> str:
@@ -192,28 +251,12 @@ def _like(word: str) -> str:
 
 @dataclass(frozen=True)
 class NameIndex:
-    """Exact squashed names of threaded rows, and the squashed developer names.
-
-    `search_text` holds every title and every developer of a game group, in no
-    marked order. A line whose squashed form is a developer name (and not the
-    row's own title) is not a title, so it must not match a folder name.
-    """
+    """Every eligible title and alias mapped to its distinct catalog groups."""
 
     exact: dict[str, frozenset[str]]
-    developers: frozenset[str]
-
-    def title_lines(self, title: str, search_text: str) -> list[str]:
-        """Squashed title and alternate titles of one row, developers left out."""
-        own = squash(title)
-        names = [own] if own else []
-        for line in search_text.splitlines():
-            sq = squash(line)
-            if sq and (sq == own or sq not in self.developers):
-                names.append(sq)
-        return names
 
 
-_EMPTY_INDEX = NameIndex(exact={}, developers=frozenset())
+_EMPTY_INDEX = NameIndex(exact={})
 
 
 class ExactNameCache:
@@ -258,30 +301,15 @@ class ExactNameCache:
 
 
 def _build_exact_map(conn: sqlite3.Connection) -> NameIndex:
-    developers = frozenset(
-        sq
-        for (developer,) in cast(
-            list[tuple[str | None]],
-            conn.execute("SELECT DISTINCT developer FROM games").fetchall(),
-        )
-        if developer and (sq := squash(developer))
-    )
-    names = NameIndex(exact={}, developers=developers)
     buckets: dict[str, set[str]] = {}
-    rows = cast(
-        list[tuple[str, str, str]],
-        conn.execute(
-            "SELECT key, title, search_text FROM games "
-            + "WHERE f95_id IS NOT NULL OR lc_id IS NOT NULL"
-        ).fetchall(),
-    )
-    for key, title, search_text in rows:
-        for sq in names.title_lines(title, search_text):
-            buckets.setdefault(sq, set()).add(key)
-    return NameIndex(
-        exact={sq: frozenset(keys) for sq, keys in buckets.items()},
-        developers=developers,
-    )
+    for key, titles in cast(
+        Iterable[tuple[str, str]],
+        conn.execute("SELECT key, match_titles FROM games"),
+    ):
+        for line in titles.splitlines():
+            if sq := squash(line):
+                buckets.setdefault(sq, set()).add(key)
+    return NameIndex(exact={sq: frozenset(keys) for sq, keys in buckets.items()})
 
 
 def open_index(path: str | os.PathLike[str]) -> sqlite3.Connection:
@@ -313,19 +341,30 @@ def _lookup_dlsite(
         return None
     placeholders = ", ".join("?" * len(codes))
     rows = cast(
-        list[tuple[str]],
+        list[tuple[str, str]],
         conn.execute(
-            f"SELECT DISTINCT key FROM entry_ids WHERE kind = 'dlsite' AND value IN ({placeholders})",
+            "SELECT key, value FROM entry_ids WHERE kind = 'dlsite' "
+            + f"AND value IN ({placeholders}) ORDER BY key, value",
             list(codes),
         ).fetchall(),
     )
-    keys = [key for (key,) in rows if key not in exclude_keys]
-    if not keys:
+    code_by_key: dict[str, str] = {}
+    for key, value in rows:
+        if key not in exclude_keys:
+            _ = code_by_key.setdefault(key, value)
+    if not code_by_key:
         return None
-    titles = _titles_for_keys(conn, keys)
+    titles = _titles_for_keys(conn, list(code_by_key))
     candidates = [
-        ScoredCandidate(key=key, title=titles[key], score=1.0, exact=True, dlsite=True)
-        for key in keys
+        ScoredCandidate(
+            key=key,
+            title=titles[key],
+            score=1.0,
+            exact=True,
+            dlsite=True,
+            supplied=("dlsite", code),
+        )
+        for key, code in code_by_key.items()
         if key in titles
     ]
     if not candidates:
@@ -335,10 +374,15 @@ def _lookup_dlsite(
 
 def _fuzzy_rows(
     conn: sqlite3.Connection, clean_name: str
-) -> list[tuple[str, str, str]]:
+) -> tuple[list[tuple[str, str, str]], bool]:
+    """Rows whose search text holds the name's longest words; `(rows, truncated)`.
+
+    At most `FUZZY_PREFILTER_LIMIT` rows are read. `truncated` is true when
+    the cap was reached, so a row past it may score as well as the best one.
+    """
     normalized = normalize_text(clean_name)
     if not normalized:
-        return []
+        return [], False
     words = [
         word
         for word in dict.fromkeys(normalized.split())
@@ -348,24 +392,45 @@ def _fuzzy_rows(
     if not longest:
         longest = [normalized]
 
-    def run(joiner: str) -> list[tuple[str, str, str]]:
-        clauses = joiner.join("search_text LIKE ? ESCAPE '\\'" for _ in longest)
-        args: list[object] = [_like(word) for word in longest]
-        args.append(FUZZY_PREFILTER_LIMIT)
-        return cast(
-            list[tuple[str, str, str]],
-            conn.execute(
-                "SELECT key, title, search_text FROM games "
-                + f"WHERE (f95_id IS NOT NULL OR lc_id IS NOT NULL) AND ({clauses}) "
-                + "LIMIT ?",
-                args,
-            ).fetchall(),
-        )
+    # A close runner-up may have a typo in one word even if the best
+    # contains every word. Include it before checking the winning margin.
+    clauses = " OR ".join("match_titles LIKE ? ESCAPE '\\'" for _ in longest)
+    args: list[object] = [_like(word) for word in longest]
+    args.append(FUZZY_PREFILTER_LIMIT + 1)
+    rows = cast(
+        list[tuple[str, str, str]],
+        conn.execute(
+            "SELECT key, title, match_titles FROM games "
+            + f"WHERE {clauses} ORDER BY key LIMIT ?",
+            args,
+        ).fetchall(),
+    )
+    truncated = len(rows) > FUZZY_PREFILTER_LIMIT
+    return rows[:FUZZY_PREFILTER_LIMIT], truncated
 
-    rows = run(" AND ")
-    if not rows and len(longest) > 1:
-        rows = run(" OR ")
-    return rows
+
+def _exact_variants(text: str, cleaned: str) -> list[str]:
+    """Squashed names to look up exactly, most specific first.
+
+    The text as it is, then without only its trailing version, then the
+    guessed title with its brackets kept, then the fully cleaned name
+    (`cleaned`, squashed).
+    """
+    plain = " ".join(text.split()).strip(" -._")
+    without_version = _TRAILING_VERSION_RE.sub("", plain).strip(" -._")
+    bracketed = " ".join(guess_title_and_version(plain)[0].split())
+    return list(
+        dict.fromkeys(
+            name
+            for name in (
+                squash(plain),
+                squash(without_version),
+                squash(bracketed),
+                cleaned,
+            )
+            if name
+        )
+    )
 
 
 def _lookup_name(
@@ -382,8 +447,12 @@ def _lookup_name(
     if not sq:
         return Decision(status="none", match=None, candidates=())
 
-    exact_keys = names.exact.get(sq)
-    if exact_keys:
+    # The most specific name with an exact match wins: an edition label such
+    # as "(Mac版)" or "(Demo)" names that edition, not the base work.
+    for variant in _exact_variants(without_codes, sq):
+        exact_keys = names.exact.get(variant)
+        if not exact_keys:
+            continue
         ordered_keys = sorted(key for key in exact_keys if key not in exclude_keys)
         titles = _titles_for_keys(conn, ordered_keys)
         exact_candidates = [
@@ -392,25 +461,96 @@ def _lookup_name(
             if key in titles
         ]
         if exact_candidates:
-            return decide(exact_candidates, query_length=len(sq))
+            return decide(exact_candidates, query_length=len(variant))
 
     if len(sq) < 2:
         return Decision(status="none", match=None, candidates=())
 
     scored: list[ScoredCandidate] = []
-    for key, title, search_text in _fuzzy_rows(conn, clean_name):
+    rows, truncated = _fuzzy_rows(conn, clean_name)
+    for key, title, titles in rows:
         if key in exclude_keys:
             continue
         best = max(
             (
                 _similarity_squashed(sq, line)
-                for line in names.title_lines(title, search_text)
+                for line in map(squash, titles.splitlines())
             ),
             default=0.0,
         )
         if best >= MIN_CANDIDATE_SCORE:
             scored.append(ScoredCandidate(key=key, title=title, score=best))
-    return decide(scored, query_length=len(sq))
+    return decide(scored, query_length=len(sq), truncated=truncated)
+
+
+def _group_ids(conn: sqlite3.Connection, key: str) -> dict[str, set[str]]:
+    """Every identity of one group, by kind, casefolded."""
+    found: dict[str, set[str]] = {}
+    for kind, value in cast(
+        list[tuple[str, str]],
+        conn.execute(
+            "SELECT kind, value FROM entry_ids WHERE key = ?", (key,)
+        ).fetchall(),
+    ):
+        found.setdefault(kind, set()).add(value.casefold())
+    return found
+
+
+def _conflicts(
+    conn: sqlite3.Connection,
+    key: str,
+    known_ids: Collection[tuple[str, str]],
+) -> bool:
+    """True when the group holds IDs of a known kind but not the known one."""
+    if not known_ids:
+        return False
+    group = _group_ids(conn, key)
+    wanted: dict[str, set[str]] = {}
+    for kind, value in known_ids:
+        if value:
+            wanted.setdefault(kind, set()).add(value.casefold())
+    return any(
+        kind in group and not (values & group[kind]) for kind, values in wanted.items()
+    )
+
+
+def _checked(
+    conn: sqlite3.Connection,
+    decision: Decision,
+    known_ids: Collection[tuple[str, str]],
+) -> Decision:
+    """Turn a sure decision into review when exact evidence disagrees with it."""
+    if decision.status != "sure" or decision.match is None:
+        return decision
+    if not _conflicts(conn, decision.match.key, known_ids):
+        return decision
+    candidates = decision.candidates or (decision.match,)
+    return Decision(
+        status="unsure",
+        match=None,
+        candidates=candidates,
+        reasons=("conflict",),
+    )
+
+
+def decide_partners(
+    conn: sqlite3.Connection,
+    partners: Sequence[ScoredCandidate],
+    *,
+    known_ids: Collection[tuple[str, str]],
+    name: str,
+    path: str,
+) -> Decision:
+    """A group partner outranks a title guess, but never a conflicting identity."""
+    codes = [*dlsite_codes(name), *dlsite_codes(path)]
+    alternatives = _lookup_dlsite(conn, codes, exclude_keys={p.key for p in partners})
+    if alternatives:
+        return _review(_ordered([*partners, *alternatives.candidates]), "conflict")
+    if len(partners) > 1:
+        return _review(_ordered(partners), "conflict")
+    return _checked(
+        conn, decide(partners), [*known_ids, *(("dlsite", code) for code in codes)]
+    )
 
 
 def match_against_conn(
@@ -422,8 +562,16 @@ def match_against_conn(
     folder: str = "",
     path: str = "",
     exclude_keys: Collection[str] = (),
+    known_ids: Collection[tuple[str, str]] = (),
 ) -> tuple[Decision, str]:
-    """Match one item against an open Discover index; returns `(decision, version)`."""
+    """Match one item against an open Discover index; returns `(decision, version)`.
+
+    `known_ids` are `(kind, value)` store identities the item already has
+    (for example its DLsite link). A match whose group has other IDs of the
+    same kind is a conflict and needs review. DLsite codes in the name, folder
+    or path that the catalog does not know count the same way against a name
+    match.
+    """
     _folder_clean, folder_version = query_name(folder) if folder else ("", "")
     _name_clean, name_version = query_name(name) if name else ("", "")
     version = folder_version or name_version
@@ -433,46 +581,54 @@ def match_against_conn(
     )
     if codes:
         if hit := _lookup_dlsite(conn, codes, exclude_keys=exclude_keys):
-            return hit, version
+            return _checked(conn, hit, known_ids), version
 
+    # A code the catalog does not know is still exact evidence against a
+    # group that lists another DLsite work.
+    name_known = [*known_ids, *(("dlsite", code) for code in codes)]
     names = cache.get(conn, index_path)
     primary = (
         _lookup_name(conn, names, name, exclude_keys=exclude_keys)
         if name
         else Decision("none", None, ())
     )
-    if primary.status == "sure":
+    primary = _checked(conn, primary, name_known)
+    if not folder or squash(folder) == squash(name):
         return primary, version
 
-    if folder:
-        name_sq = squash(_DLSITE_CODE_RE.sub(" ", query_name(name)[0])) if name else ""
-        folder_sq = squash(_DLSITE_CODE_RE.sub(" ", query_name(folder)[0]))
-        if folder_sq and folder_sq != name_sq:
-            secondary = _lookup_name(conn, names, folder, exclude_keys=exclude_keys)
-            if secondary.status == "sure":
-                return secondary, version
-            if secondary.candidates:
-                merged: dict[str, ScoredCandidate] = {
-                    c.key: c for c in primary.candidates
-                }
-                for c in secondary.candidates:
-                    existing = merged.get(c.key)
-                    if existing is None or c.score > existing.score:
-                        merged[c.key] = c
-                ordered = sorted(
-                    merged.values(),
-                    key=lambda c: (-c.score, not c.exact, c.title.casefold(), c.key),
-                )
-                return (
-                    Decision(
-                        status="unsure",
-                        match=None,
-                        candidates=tuple(ordered[:MAX_CANDIDATES]),
-                    ),
-                    version,
-                )
+    secondary = _checked(
+        conn,
+        _lookup_name(conn, names, folder, exclude_keys=exclude_keys),
+        name_known,
+    )
+    if not secondary.candidates:
+        return primary, version
+    if not primary.candidates:
+        return secondary, version
+    # Neither an exact disagreement nor a known conflict can be resolved by
+    # simply taking whichever input was searched first.
+    first = primary.match
+    second = secondary.match
+    conflict = "conflict" in primary.reasons or "conflict" in secondary.reasons
+    if first and second:
+        if first.key == second.key:
+            return primary, version
+        conflict = True
+    elif not conflict:
+        if first and not any(c.exact for c in secondary.candidates):
+            return primary, version
+        if second and not any(c.exact for c in primary.candidates):
+            return secondary, version
 
-    return primary, version
+    merged: dict[str, ScoredCandidate] = {c.key: c for c in primary.candidates}
+    for c in secondary.candidates:
+        existing = merged.get(c.key)
+        if existing is None or c.score > existing.score:
+            merged[c.key] = c
+    reasons: list[ReviewReason] = [*primary.reasons, *secondary.reasons]
+    if conflict:
+        reasons.append("conflict")
+    return _review(_ordered(list(merged.values())), *reasons), version
 
 
 def match_name(

@@ -795,8 +795,10 @@ class LibraryMixin(ApiBase):
         original_title: str = "",
         ownership: object = "",
         personal_bookmarks: object = None,
+        catalog_match: object = None,
         *,
         fetch_metadata: bool = True,
+        match_links: Sequence[Mapping[str, str]] = (),
     ) -> dict[str, object]:
         import sqlite3
 
@@ -866,6 +868,22 @@ class LibraryMixin(ApiBase):
                 "error": "The URL is not an F95Zone thread",
                 "error_code": "invalid_f95_url",
             }
+        if catalog_match is not None:
+            # Directly entered links remain valid without an index. Only a
+            # selection from a match preview needs to survive a fresh lookup.
+            from core.match_selection import validate_add_match
+
+            submitted = {
+                f"{link['source']}:{link['id']}"
+                for link in [*_existing_site_links(links), *manual_links]
+            }
+            for site, url in (("f95", f95_url), ("lc", normalized_lc)):
+                if ref := thread_identity(site, url):
+                    submitted.add(ref.key)
+            if problem := validate_add_match(
+                self.discover_index, self._catalog_enabled(), catalog_match, submitted
+            ):
+                return problem
         lc_id = lewdcorner.extract_thread_id(normalized_lc)
         if normalized_lc and (existing_lc := find_game_by_lc_url(normalized_lc)):
             resp = self._integrity_error_response(
@@ -972,8 +990,6 @@ class LibraryMixin(ApiBase):
 
         normalized_launch_mode = normalize_launch_mode(launch_mode)
         incoming_links = _existing_site_links(links)
-        if not incoming_links and entry:
-            incoming_links = coerce_store_links(entry.get("links"))
         manual_keys = {(link["source"], link["id"]) for link in manual_links}
         incoming_links = [
             link
@@ -981,8 +997,10 @@ class LibraryMixin(ApiBase):
             if (link["source"], link["id"]) not in manual_keys
         ]
         # An LC add is its catalog F95 partner's game, as resolve_page() reads it.
+        # `match_links` (Python callers only): catalog partners of the add,
+        # used to find the same game in the library but never saved.
         linked_ids = find_games_by_links(
-            [*incoming_links, *manual_links],
+            [*incoming_links, *manual_links, *coerce_store_links(list(match_links))],
             f95_url=normalized_url or partner_url,
             lc_url=normalized_lc,
         )

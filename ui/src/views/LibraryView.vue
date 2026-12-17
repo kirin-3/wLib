@@ -141,7 +141,7 @@ import {
   IconPuzzle,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
-import type { CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
+import type { CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
 import { ownershipReviewBannerSummary } from "../utils/ownershipReview";
@@ -214,7 +214,7 @@ import FindLinksReviewDialog, {
   type FindLinksReviewEntry,
   type FindLinksReviewSelection,
 } from "../components/FindLinksReviewDialog.vue";
-import { chunkArray, folderNameFromExePath } from "../utils/gameMatch";
+import { chunkArray, defaultSelection, folderNameFromExePath } from "../utils/gameMatch";
 import { isEngine } from "../utils/engines";
 import BulkWineDialog, { type WineChoice } from "../components/BulkWineDialog.vue";
 import { isPendingRemoval, scheduleRemoval } from "../utils/pendingRemovals";
@@ -281,6 +281,7 @@ import { downloadReviewIds, openDownloadReview } from "../utils/downloadReview";
 import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
 
 interface AddGamePayload {
+  catalog_match?: CatalogMatchSelection;
   links?: (StoreLink | string)[];
   personal_bookmarks?: PersonalBookmark[];
   title: string;
@@ -2047,7 +2048,8 @@ const runBulkGameMatchApply = async (
   const result = await api.withLibraryBatch(() =>
     applyBulkGameMatches(
       entries,
-      (gameId, key, mode, allowLive) => api.applyGameMatch(gameId, key, mode, allowLive),
+      (gameId, key, mode, allowLive, selected) =>
+        api.applyGameMatch(gameId, key, mode, allowLive, selected),
       (gameId, added, token) => api.undoGameMatch(gameId, added, token),
       (gameId, site, allowLive) => api.unlinkGameThread(gameId, site, allowLive),
     ),
@@ -2100,7 +2102,11 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
       const mode = result.mode === "replace" ? "replace" : "add";
       const conflict = result.conflict ?? result.match?.conflict ?? null;
       if (mode === "add" && result.status === "sure" && result.match && !conflict) {
-        sureEntries.push({ game, action: "apply", key: result.match.key, mode: "add" });
+        const selected = defaultSelection(result.match);
+        // A sure match that adds nothing new (every site taken) needs no write.
+        if (selected.length) {
+          sureEntries.push({ game, action: "apply", key: result.match.key, mode: "add", selected });
+        }
       } else {
         reviewEntries.push({
           game,
@@ -3616,6 +3622,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.original_title || "",
       gameData.ownership || "",
       gameData.personal_bookmarks,
+      gameData.catalog_match,
     );
     if (result && result.success === false) {
       addGameError.value = addGameErrorFromResult(result, gameData, games.value);

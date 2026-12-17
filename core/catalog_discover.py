@@ -29,7 +29,7 @@ from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 4
+INDEX_FORMAT = 5
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -86,7 +86,8 @@ CREATE TABLE games (
     score REAL,
     released_at TEXT NOT NULL,
     updated_ts INTEGER NOT NULL,
-    search_text TEXT NOT NULL
+    search_text TEXT NOT NULL,
+    match_titles TEXT NOT NULL
 );
 CREATE INDEX games_title ON games (sort_title, key);
 CREATE INDEX games_updated ON games (updated_ts DESC, sort_title, key);
@@ -112,7 +113,7 @@ CREATE TABLE hidden_ids (
 ) WITHOUT ROWID;
 """
 
-_GAME_COLUMNS = 27
+_GAME_COLUMNS = 28
 _LEWDCORNER_HOSTS = ("lewdcorner.com",)
 _DATE_RE = re.compile(r"^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?")
 _PRODUCT_CODE_RE = re.compile(r"(?:RJ|VJ|BJ)\d+", re.I)
@@ -733,6 +734,14 @@ def _card(
     rating = f95.rating if f95 else None
     count = f95.rating_count if f95 else None
     weighted = weighted_rating(rating, count)
+    # Keep title evidence separate. A secondary creator can be absent from
+    # the displayed developer field, or be another game's valid alias.
+    match_titles = dict.fromkeys(
+        text
+        for entry in ordered
+        for value in entry.titles
+        if (text := normalize_text(value))
+    )
     search = dict.fromkeys(
         text
         for entry in ordered
@@ -775,6 +784,7 @@ def _card(
         _first(entry.released_at for entry in ordered if entry.released_at <= today),
         max((entry.updated_ts for entry in ordered), default=0),
         "\n".join(search),
+        "\n".join(match_titles),
     )
     return row, tags, identities
 
@@ -903,7 +913,7 @@ def build_index(
                         (META_SITES_OFF, sites_off_key(off)),
                         (
                             META_BUILT_AT,
-                            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                            datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
                         ),
                     ),
                 )

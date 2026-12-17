@@ -2255,7 +2255,16 @@ def test_synced_lc_dismissal_prevents_automatic_fill(tmp_path, monkeypatch):
     assert manager(MemoryLocation(remote)).run("merge-once")["state"] == "idle"
     assert database.get_game(local_id)["lc_dismissed"] == "21"
     assert database.get_game(local_id)["lc_url"] == ""
-    assert database.fill_lc_threads({"101": ("21", "Free")}) == 0
+    # The cleared thread is not suggested again on this device.
+    from core.sources.game_sources import sources_for_games_detailed
+
+    monkeypatch.setattr(
+        "core.game_lookup.catalog_group_partners",
+        lambda identities: {("f95", "101"): [("lc", "21")]},
+    )
+    game = database.get_game(local_id)
+    detail = sources_for_games_detailed([game])[local_id]
+    assert all(ref.site != "lc" for ref in detail.sources)
 
 
 def test_thread_states_sync_between_data_directories(tmp_path, monkeypatch):

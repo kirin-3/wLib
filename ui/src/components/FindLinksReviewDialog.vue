@@ -3,7 +3,14 @@
 import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
 import { IconLink, IconX } from "@tabler/icons-vue";
 import type { GameMatchCandidate, GameMatchMode, GameMatchResult, GameRecord } from "../services/api";
-import { formatCandidateLabel } from "../utils/gameMatch";
+import {
+  defaultSelection,
+  candidateIdentities,
+  formatCandidateLabel,
+  formatMatchReasons,
+  toggleSelection,
+} from "../utils/gameMatch";
+import MatchIdentityPicker from "./MatchIdentityPicker.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 import { compareVersions } from "../utils/versionOrder";
 
@@ -21,6 +28,8 @@ export type FindLinksReviewSelection =
       key: string;
       mode: GameMatchMode;
       allowLive: boolean;
+      /** Identity keys to store; the rest stay catalog partners. */
+      selected: string[];
     }
   | {
       game: GameRecord;
@@ -44,6 +53,8 @@ const emit = defineEmits<{
 
 const dialog = useTemplateRef<HTMLElement>("dialog");
 const picks = ref<Record<number, string>>({});
+// Selected identity keys of each game's picked candidate.
+const identityPicks = ref<Record<number, string[]>>({});
 
 const entryMode = (entry: FindLinksReviewEntry): GameMatchMode =>
   entry.result.mode === "replace" ? "replace" : "add";
@@ -95,6 +106,35 @@ const resetPicks = () => {
     }
   }
   picks.value = next;
+  identityPicks.value = {};
+  for (const entry of props.entries) {
+    const key = next[entry.game.id];
+    const cand = entry.result.candidates.find((c) => c.key === key);
+    if (cand) identityPicks.value[entry.game.id] = defaultSelection(cand);
+  }
+};
+
+const pickedCandidate = (entry: FindLinksReviewEntry): GameMatchCandidate | null =>
+  entry.result.candidates.find((c) => c.key === picks.value[entry.game.id]) ?? null;
+
+const toggleIdentity = (entry: FindLinksReviewEntry, key: string) => {
+  const cand = pickedCandidate(entry);
+  if (!cand) return;
+  identityPicks.value = {
+    ...identityPicks.value,
+    [entry.game.id]: toggleSelection(cand, identityPicks.value[entry.game.id] ?? [], key),
+  };
+};
+
+/** Sites the game has that a pick in this mode cannot replace. */
+const lockedSites = (entry: FindLinksReviewEntry): string[] => {
+  const own = [
+    ...((entry.game.f95_url || "").trim() ? ["f95"] : []),
+    ...((entry.game.lc_url || "").trim() ? ["lc"] : []),
+    ...(entry.game.links ?? []).map((link) => link.source),
+  ];
+  if (entryMode(entry) !== "replace") return own;
+  return own.filter((site) => site !== "f95" && site !== "lc");
 };
 
 const close = () => {
@@ -120,6 +160,9 @@ const chosenCount = computed(
 
 const setPick = (gameId: number, key: string) => {
   picks.value = { ...picks.value, [gameId]: key };
+  const entry = props.entries.find((item) => item.game.id === gameId);
+  const cand = entry?.result.candidates.find((c) => c.key === key) ?? null;
+  identityPicks.value = { ...identityPicks.value, [gameId]: defaultSelection(cand) };
 };
 
 const submit = () => {
@@ -140,12 +183,15 @@ const submit = () => {
     }
     const candidate = entry.result.candidates.find((c) => c.key === pick);
     if (!candidate || candidate.conflict) continue;
+    const selected = identityPicks.value[entry.game.id] ?? defaultSelection(candidate);
+    if (!selected.length) continue;
     selections.push({
       game: entry.game,
       action: "apply",
       key: pick,
       mode: entryMode(entry),
       allowLive: !!entry.allowLive,
+      selected,
     });
   }
   emit("apply", selections);
@@ -291,6 +337,22 @@ const submit = () => {
                   </span>
                 </span>
               </label>
+              <MatchIdentityPicker
+                v-if="pickedCandidate(entry) && !pickedCandidate(entry)!.conflict"
+                class="pl-7"
+                :identities="candidateIdentities(pickedCandidate(entry)!)"
+                :selected="identityPicks[entry.game.id] ?? []"
+                :locked-sites="lockedSites(entry)"
+                @toggle="toggleIdentity(entry, $event)"
+              />
+              <p
+                v-if="entry.result.status === 'unsure' && entry.result.reasons?.length"
+                class="text-xs"
+                style="color: var(--text-muted)"
+                data-match-reasons
+              >
+                {{ formatMatchReasons(entry.result.reasons) }}
+              </p>
 
               <label v-if="canUnlink(entry)" class="review-option">
                 <input

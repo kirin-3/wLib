@@ -3,6 +3,8 @@ import type {
   GameGuess,
   GameMatchCandidate,
   GameMatchConflict,
+  GameMatchIdentity,
+  GameMatchReason,
   GameMatchResult,
   ImportGameInput,
   StoreLink,
@@ -52,6 +54,82 @@ export function formatCandidateLabel(
   return base;
 }
 
+export const MATCH_REASON_LABELS: Record<GameMatchReason, string> = {
+  tie: "Several games have this name",
+  close_score: "Another game is almost as close",
+  low_score: "No close name",
+  short_name: "Name too short to be sure",
+  conflict: "The links or names point to different games",
+  several_ids: "IDs point to different games",
+  truncated: "Too many similar names to be sure",
+  more_candidates: "More games match than shown",
+};
+
+/** Plain words for why an unsure match needs review. */
+export function formatMatchReasons(reasons: readonly GameMatchReason[] | undefined): string {
+  return (reasons ?? [])
+    .map((reason) => MATCH_REASON_LABELS[reason])
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** A candidate's eligible identities; derived from its links for older payloads. */
+export function candidateIdentities(candidate: GameMatchCandidate): GameMatchIdentity[] {
+  if (candidate.identities) return candidate.identities;
+  const threadId = (url: string) => /\/threads\/(?:[^/]*\.)?(\d+)/.exec(url)?.[1] ?? "";
+  const found: GameMatchIdentity[] = [];
+  for (const [site, url] of [
+    ["f95", candidate.f95_url],
+    ["lc", candidate.lc_url],
+  ] as const) {
+    const id = url ? threadId(url) : "";
+    if (id) found.push({ key: `${site}:${id}`, site, id, url });
+  }
+  for (const link of candidate.links) {
+    found.push({ key: `${link.source}:${link.id}`, site: link.source, id: link.id, url: link.url });
+  }
+  return found;
+}
+
+/** The identity keys a preview selects by default for a candidate. */
+export function defaultSelection(candidate: GameMatchCandidate | null): string[] {
+  if (!candidate) return [];
+  if (candidate.selected !== undefined) return candidate.selected ? [candidate.selected] : [];
+  const first = candidateIdentities(candidate)[0];
+  return first ? [first.key] : [];
+}
+
+/** Toggle one identity of `candidate` in `selected`; keys outside the candidate are ignored. */
+export function toggleSelection(
+  candidate: GameMatchCandidate,
+  selected: readonly string[],
+  key: string,
+): string[] {
+  const identities = candidateIdentities(candidate);
+  if (!identities.some((identity) => identity.key === key)) return [...selected];
+  const next = selected.includes(key)
+    ? selected.filter((item) => item !== key)
+    : [...selected, key];
+  // Keep site order so the payload and the labels are stable.
+  return identities.map((identity) => identity.key).filter((item) => next.includes(item));
+}
+
+/** `f95_url`, `lc_url` and `links` of only the selected identities. */
+export function selectedLinkFields(
+  candidate: GameMatchCandidate,
+  selected: readonly string[],
+): { f95_url: string; lc_url: string; links: StoreLink[] } {
+  const chosen = candidateIdentities(candidate).filter((identity) =>
+    selected.includes(identity.key),
+  );
+  const urlFor = (site: string) => chosen.find((identity) => identity.site === site)?.url ?? "";
+  return {
+    f95_url: urlFor("f95"),
+    lc_url: urlFor("lc"),
+    links: candidate.links.filter((link) => selected.includes(`${link.source}:${link.id}`)),
+  };
+}
+
 export function folderNameFromExePath(exePath: string): string {
   const trimmed = (exePath || "").trim();
   if (!trimmed) return "";
@@ -71,41 +149,49 @@ export interface ImportRowMatchState {
   candidates: GameMatchCandidate[];
   conflict: GameMatchConflict | null;
   removed: boolean;
+  /** Identity keys of `chosen` to store; the rest stay catalog partners. */
+  selected: string[];
+  reasons: GameMatchReason[];
 }
+
+const EMPTY_ROW: ImportRowMatchState = {
+  kind: "none",
+  chosen: null,
+  candidates: [],
+  conflict: null,
+  removed: false,
+  selected: [],
+  reasons: [],
+};
 
 export function buildImportRowMatchState(result: GameMatchResult | undefined): ImportRowMatchState {
   if (!result || result.status === "none") {
-    return { kind: "none", chosen: null, candidates: [], conflict: null, removed: false };
+    return { ...EMPTY_ROW };
   }
+  const reasons = result.reasons ?? [];
   if (result.status === "sure" && result.match) {
     const conflict = result.conflict ?? result.match.conflict ?? null;
     if (conflict) {
       return {
+        ...EMPTY_ROW,
         kind: "conflict",
-        chosen: null,
         candidates: result.candidates,
         conflict,
-        removed: false,
+        reasons,
       };
     }
     return {
+      ...EMPTY_ROW,
       kind: "linked",
       chosen: result.match,
       candidates: result.candidates,
-      conflict: null,
-      removed: false,
+      selected: defaultSelection(result.match),
     };
   }
   if (result.candidates.length > 0) {
-    return {
-      kind: "unsure",
-      chosen: null,
-      candidates: result.candidates,
-      conflict: null,
-      removed: false,
-    };
+    return { ...EMPTY_ROW, kind: "unsure", candidates: result.candidates, reasons };
   }
-  return { kind: "none", chosen: null, candidates: [], conflict: null, removed: false };
+  return { ...EMPTY_ROW };
 }
 
 export function removeImportRowMatch(state: ImportRowMatchState): ImportRowMatchState {
@@ -114,7 +200,17 @@ export function removeImportRowMatch(state: ImportRowMatchState): ImportRowMatch
     kind: "none",
     chosen: null,
     removed: true,
+    selected: [],
   };
+}
+
+/** Select or clear one identity of the row's chosen match. */
+export function toggleImportRowIdentity(
+  state: ImportRowMatchState,
+  key: string,
+): ImportRowMatchState {
+  if (!state.chosen) return state;
+  return { ...state, selected: toggleSelection(state.chosen, state.selected, key) };
 }
 
 export function selectImportRowCandidate(
@@ -122,13 +218,13 @@ export function selectImportRowCandidate(
   key: string,
 ): ImportRowMatchState {
   if (!key) {
-    return { ...state, chosen: null };
+    return { ...state, chosen: null, selected: [] };
   }
   const found = state.candidates.find((candidate) => candidate.key === key) ?? null;
   if (!found || found.conflict) {
     return state;
   }
-  return { ...state, chosen: found };
+  return { ...state, chosen: found, selected: defaultSelection(found) };
 }
 
 export function toImportGameInput(
@@ -136,25 +232,20 @@ export function toImportGameInput(
   state: ImportRowMatchState | undefined,
 ): ImportGameInput {
   const chosen = state?.chosen;
-  if (!chosen || chosen.conflict) {
+  if (!chosen || chosen.conflict || !state.selected.length) {
     return { ...game };
   }
   return {
     ...game,
-    f95_url: chosen.f95_url,
-    lc_url: chosen.lc_url,
-    links: chosen.links,
+    ...selectedLinkFields(chosen, state.selected),
+    catalog_match: { key: chosen.key, selected: [...state.selected] },
   };
 }
 
-/** Identities a chosen match would give a game: its catalog key, threads and store links. */
-function matchIdentities(candidate: GameMatchCandidate): string[] {
-  return [
-    `key:${candidate.key}`,
-    ...(candidate.f95_url ? [`f95:${candidate.f95_url}`] : []),
-    ...(candidate.lc_url ? [`lc:${candidate.lc_url}`] : []),
-    ...candidate.links.map((link) => `link:${link.source}:${link.id}`),
-  ];
+/** Identities a chosen match would give a game: its catalog key and the selected identities. */
+function matchIdentities(candidate: GameMatchCandidate, selected: readonly string[]): string[] {
+  if (!selected.length) return [];
+  return [`key:${candidate.key}`, ...selected];
 }
 
 /**
@@ -168,9 +259,10 @@ export function sharedMatchRows(
   const used = new Set<string>();
   const shared = new Set<string>();
   for (const game of games) {
-    const chosen = states[game.exe_path]?.chosen;
+    const state = states[game.exe_path];
+    const chosen = state?.chosen;
     if (!chosen || chosen.conflict) continue;
-    const identities = matchIdentities(chosen);
+    const identities = matchIdentities(chosen, state.selected);
     if (identities.some((identity) => used.has(identity))) {
       shared.add(game.exe_path);
       continue;
@@ -204,28 +296,38 @@ export interface AddGameLinkFill {
   otherSitePages: string;
   filledF95: boolean;
   filledLc: boolean;
-  filledSitePages: boolean;
+  addedPages: string[];
 }
 
+/**
+ * Automatic suggestions fill empty fields. An explicit choice can append a
+ * store page. Keep the added URLs separate so edits to other lines survive.
+ */
 export function computeAddGameFieldFill(
   current: AddGameLinkFields,
   candidate: GameMatchCandidate,
+  selected?: readonly string[],
 ): AddGameLinkFill {
-  const filledF95 = !current.f95Url.trim() && Boolean(candidate.f95_url);
-  const filledLc = !current.lcUrl.trim() && Boolean(candidate.lc_url);
-  const filledSitePages =
-    !current.otherSitePages.trim() &&
-    current.links.length === 0 &&
-    candidate.links.length > 0;
+  const picked = selectedLinkFields(candidate, selected ?? defaultSelection(candidate));
+  const filledF95 = !current.f95Url.trim() && Boolean(picked.f95_url);
+  const filledLc = !current.lcUrl.trim() && Boolean(picked.lc_url);
+  const typed = current.otherSitePages.split(/\r?\n/).map(line => line.trim()).filter(Boolean);
+  const canAppend = selected !== undefined || (!typed.length && !current.links.length);
+  const addedPages = canAppend
+    ? picked.links
+        .filter(link => !current.links.some(existing => existing.source === link.source))
+        .map(link => link.url)
+        .filter(url => !typed.includes(url))
+    : [];
   return {
-    f95Url: filledF95 ? candidate.f95_url : current.f95Url,
-    lcUrl: filledLc ? candidate.lc_url : current.lcUrl,
-    otherSitePages: filledSitePages
-      ? candidate.links.map((link) => link.url).join("\n")
+    f95Url: filledF95 ? picked.f95_url : current.f95Url,
+    lcUrl: filledLc ? picked.lc_url : current.lcUrl,
+    otherSitePages: addedPages.length
+      ? [current.otherSitePages.trimEnd(), ...addedPages].filter(Boolean).join("\n")
       : current.otherSitePages,
     filledF95,
     filledLc,
-    filledSitePages,
+    addedPages,
   };
 }
 
