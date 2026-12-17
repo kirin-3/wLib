@@ -77,13 +77,13 @@ async (page) => {
     const hintId = await updateMain.getAttribute("aria-describedby");
     check(hintId === "game-detail-update-hint" && (await page.locator(`#${hintId}`).textContent()) === "Saves are kept", "The update button must say that saves are kept");
     check(await tab("Overview").getAttribute("aria-selected") === "true", "Overview must open by default");
-    // The header row keeps the play status and the primary thread. Copy link and
+    // The header row keeps play status, ownership and the primary thread. Copy link and
     // Check for updates are in More, and the check result shows in the header row.
     const headerRow = dialog.locator(".game-actions");
-    check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Open F95 thread"]), "The header row must hold only the status and Open F95 thread");
+    check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Owned", "Open F95 thread"]), "The header row must hold only play status, ownership and Open F95 thread");
     await dialog.getByRole("button", { name: "More actions" }).click();
     const moreItems = (await dialog.getByRole("menu", { name: "Game actions" }).getByRole("menuitem").allInnerTexts()).map(text => text.trim());
-    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Copy F95 thread link", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
+    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Copy F95 thread link", "Open folder", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
     check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === "Check for updates", "The first safe item must take focus");
     await dialog.getByRole("menuitem", { name: "Check for updates" }).click();
     const checkStatus = dialog.getByTestId("update-check-status");

@@ -12,6 +12,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from core import database, f95zone, lewdcorner
 from core.f95_rating import parse_f95_rating_text_count, parse_f95_review_count
+from core.metadata_locks import effective_locked_fields
 from core.source_tags import clean_tags
 from core.sources.base import (
     RESOLVED_FIELDS,
@@ -228,6 +229,7 @@ def apply_choice(
     or `{}` when nothing needs to change.
     """
     forced_set = force_fields or frozenset()
+    locked = effective_locked_fields(row)
     baseline = _decode_baseline(row.get(BASELINE_COLUMN))
     new_baseline: dict[str, object] = {
         key: baseline[key] for key in _ALL_BASELINE_KEYS if key in baseline
@@ -235,7 +237,7 @@ def apply_choice(
     updates: dict[str, object] = {}
 
     for field in RESOLVED_FIELDS:
-        if field not in chosen:
+        if field not in chosen or field in locked:
             continue
         new_raw = chosen.get(field)
         new_text = str(normalize_detail(field, new_raw))

@@ -36,6 +36,7 @@
     "core/game_match.py",
     "core/launcher.py",
     "core/manual_details.py",
+    "core/metadata_locks.py",
     "core/page_server.py",
     "core/personal_bookmarks.py",
     "core/render_mode.py",

@@ -8,6 +8,7 @@ from typing import cast
 
 from core import database, lewdcorner
 from core.api_mixins.base import ApiBase
+from core.metadata_locks import effective_locked_fields, is_metadata_locked
 from core.sources.base import RESOLVED_FIELDS, Capability, SourceProvider, SourceRef
 from core.sources.game_sources import sources_for_games_detailed
 from core.source_choices import sites_off
@@ -276,6 +277,21 @@ class SourcesMixin(ApiBase):
         valid_fields = [field for field in raw_fields if field in RESOLVED_FIELDS]
         if not valid_fields:
             return {"success": False, "error": "No resettable fields specified"}
+
+        locked = effective_locked_fields(game)
+        blocked_fields = [field for field in valid_fields if field in locked]
+        if blocked_fields:
+            reason = (
+                "Turn off Lock all metadata before resetting protected fields."
+                if is_metadata_locked(game)
+                else "Unlock protected fields before resetting to source values."
+            )
+            return {
+                "success": False,
+                "error": reason,
+                "error_code": "field_locked",
+                "locked_fields": blocked_fields,
+            }
 
         previous = snapshot_game_undo_fields(game, valid_fields)
         resolved = self.source_resolver.resolve_now(

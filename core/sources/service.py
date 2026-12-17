@@ -14,6 +14,7 @@ from typing import cast, final
 
 from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
+from core.metadata_locks import is_field_locked
 from core.sources.base import RESOLVED_FIELDS, Capability, SourceRef, SourceValues
 from core.sources.game_sources import sources_for_games
 from core.sources.identity import (
@@ -161,6 +162,8 @@ def merge_game_tags(
     LC is off for the game. With the setting off every last list becomes
     empty. F95 tags keep their own triggers (`f95-tag-refresh`).
     """
+    if is_field_locked(row, "tags"):
+        return {}
     last = last_lists(row.get("f95_tags"), row.get(SOURCE_TAGS_COLUMN))
     active_sites = {ref.site for ref in active_refs}
     answers: dict[str, list[str]] = {}

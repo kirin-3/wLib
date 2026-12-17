@@ -17,6 +17,8 @@ import type { GameOwnership } from "../utils/ownership";
 export type { GameOwnership } from "../utils/ownership";
 import type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
 export type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
+import type { LockableField } from "../utils/metadataLocks";
+export type { LockableField } from "../utils/metadataLocks";
 export type { LaunchMode } from "../utils/launchMode";
 export { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../utils/platformPolicy";
 
@@ -1744,6 +1746,9 @@ export interface GameRecord {
   user_screenshots?: string[];
   // Portable user-managed web bookmarks (core/personal_bookmarks.py).
   personal_bookmarks?: PersonalBookmark[];
+  // Portable per-game and per-field metadata locks (core/metadata_locks.py).
+  metadata_locked?: boolean | number;
+  locked_fields?: LockableField[];
   // F95 first-post details, filled from the catalog and editable in the Info tab.
   overview?: string;
   original_title?: string;

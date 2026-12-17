@@ -429,3 +429,102 @@ def test_fill_empty_f95_tags_keeps_other_source_tags():
     assert fill_empty_f95_tags(
         ["moe", "Watched on F95"], [], ["3dcg"], [], {"dlsite": ["moe"]}
     ) == (["3dcg", "moe", "Watched on F95"], ["3dcg"], [])
+
+
+def test_locked_tags_block_f95_first_list_and_empty_list_refresh_until_unlock():
+    from core import database
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.sources.f95_checks import fill_empty_tags
+
+    database.init_db()
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    try:
+        # 1. First-list path: f95_tags is NULL and tags is empty while locked.
+        first_url = "https://f95zone.to/threads/first-locked.701/"
+        first_id = database.add_game(
+            "First Locked", "/games/first.exe", first_url, tags=""
+        )
+        assert first_id is not None
+        _ = database.update_game(first_id, {"locked_fields": ["tags"]})
+
+        # Refresh F95 info and backfill must leave displayed tags empty and
+        # f95_tags baseline NULL, while version tracking still advances.
+        changes = api._refresh_f95_info_for_url(  # pyright: ignore[reportPrivateUsage]
+            first_url, {"tags": ["3dcg", "rpg"], "rating": 4.5}
+        )
+        assert "tags" not in changes.get(first_id, {})
+        assert (
+            api._backfill_missing_metadata_for_url(  # pyright: ignore[reportPrivateUsage]
+                first_url, {"tags": ["3dcg", "rpg"]}
+            )
+            == 0
+        )
+        stored_ver = database.store_thread_update(
+            first_id, "f95", first_url, ("1.2", "2026-12-16T00:00:00Z")
+        )
+        assert stored_ver is not None
+        first_row = database.get_game(first_id) or {}
+        assert first_row["tags"] == ""
+        assert first_row["f95_tags"] is None
+        assert first_row["latest_version"] == "1.2"
+
+        # 2. Empty-list path: f95_tags is "" with user tag while locked.
+        empty_url = "https://f95zone.to/threads/empty-locked.702/"
+        empty_id = database.add_game(
+            "Empty Locked", "/games/empty.exe", empty_url, tags="my-pick"
+        )
+        assert empty_id is not None
+        _ = database.update_game(
+            empty_id,
+            {
+                "f95_tags": "",
+                "tags_user_edited": 1,
+                "locked_fields": ["tags"],
+            },
+        )
+        assert fill_empty_tags(empty_url, ["3dcg", "rpg"]) == []
+        _ = api._refresh_f95_info_for_url(  # pyright: ignore[reportPrivateUsage]
+            empty_url, {"tags": ["3dcg", "rpg"]}
+        )
+        empty_row = database.get_game(empty_id) or {}
+        assert empty_row["tags"] == "my-pick"
+        assert empty_row["f95_tags"] == ""
+        assert empty_row["user_f95_tags"] == ""
+
+        # 3. Unlock and merge: preserves user additions and removals.
+        _ = api.update_game(empty_id, {"locked_fields": []})
+        _ = api._refresh_f95_info_for_url(  # pyright: ignore[reportPrivateUsage]
+            empty_url, {"tags": ["3dcg", "rpg"]}
+        )
+        after_first = database.get_game(empty_id) or {}
+        assert after_first["tags"] == "3dcg, rpg, my-pick"
+        assert after_first["f95_tags"] == "3dcg, rpg"
+
+        # User removes "rpg", locks tags, F95 adds "sandbox" -> stays frozen.
+        _ = api.update_game(
+            empty_id,
+            {"tags": "3dcg, my-pick", "tags_user_edited": 1, "locked_fields": ["tags"]},
+        )
+        _ = api._refresh_f95_info_for_url(  # pyright: ignore[reportPrivateUsage]
+            empty_url, {"tags": ["3dcg", "rpg", "sandbox"]}
+        )
+        frozen = database.get_game(empty_id) or {}
+        assert frozen["tags"] == "3dcg, my-pick"
+        assert frozen["f95_tags"] == "3dcg, rpg"
+
+        # Unlock and refresh again -> "rpg" stays removed, "my-pick" stays, "sandbox" arrives.
+        _ = api.update_game(empty_id, {"locked_fields": []})
+        _ = api._refresh_f95_info_for_url(  # pyright: ignore[reportPrivateUsage]
+            empty_url, {"tags": ["3dcg", "rpg", "sandbox"]}
+        )
+        merged = database.get_game(empty_id) or {}
+        assert merged["tags"] == "3dcg, sandbox, my-pick"
+        assert merged["f95_tags"] == "3dcg, rpg, sandbox"
+    finally:
+        api.source_resolver.shutdown()

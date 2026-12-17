@@ -202,6 +202,15 @@ The Game Detail "More actions" menu ("Move…", "Uninstall…") and the bulk Mai
 
 The Info tab saves publisher, release date, translation status, development status and screenshot links on the existing game. Invalid edits stay in the field with an error. Overview, grid cards and list rows prefer the user's development status and label it **Your status**. Clearing it reveals the observed status again. This leaves source flags, ratings and play status independent.
 
+## Metadata locks
+
+`utils/metadataLocks.ts` mirrors `core/metadata_locks.py` (`LOCKABLE_FIELDS`, `fieldLockState`, `toggleLockedField`, `resetDisabledReason`, `fieldLockDescription`, `lockAllDescription`, tested in `metadataLocks.test.ts`).
+
+- **Whole-game and field toggles** (`GameDetailModal.vue`). The Info tab starts with a **Metadata protection** card holding a **Lock all metadata** switch (`role="switch"`, `aria-describedby="detail-lock-all-desc"`) and quick locks for **Tags**, **Screenshots** and **Site rating** (which also appear on Overview beside the rating card, screenshots heading and tags heading). Each descriptive field on the Info tab (`title`, `developer`, `original_title`, `aliases`, `language`, `overview`, `engine`, `cover_image_path`, `external_links`) shows a lock button (`aria-pressed`, `aria-describedby`). While **Lock all metadata** is on, individual toggles are disabled and masked while preserving saved field locks underneath.
+- **Reset guards and unlock semantics**. **Reset** stays disabled while the field is locked (individually or by **Lock all metadata**) and names which switch is active via `aria-describedby` and tooltip. Unlocking a manually edited field keeps the manual value and re-enables **Reset** as a separate undoable action.
+- **Frozen rating display**. `shownRating()` (`utils/gameSources.ts`) uses the game's stored `rating` and `rating_count` tuple instead of overriding from live source rows while `rating` is locked.
+- **Saving lock changes**. Each toggle uses `useSaveStatus` and `api.updateGame()`. Field saves send the entire list, so other toggles and Reset wait for a pending lock save. A failed save restores the previous choice and shows one inline `<FieldSaveFeedback>` error next to the changed control. In browser mocks, `localStorage["wlib-mock-lock-save-fail"]` (`"1"`, `"metadata_locked"`, or `"locked_fields"`) simulates a save failure.
+
 ## Game screenshot gallery
 
 Game Detail waits for `get_game_screenshots` before loading images, including user links. The bridge filters disabled providers, puts user links first and removes duplicates. Catalog screenshots follow, with stored thread screenshots as a fallback. F95 thumbnails use the preview host and fall back to full images on error. The lightbox uses full images.

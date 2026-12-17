@@ -1317,7 +1317,8 @@ class ApiBase:
             _ = conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, engine, tags, tags_user_edited, user_f95_tags, source_tags FROM games WHERE f95_url = ?",
+                "SELECT id, engine, tags, tags_user_edited, user_f95_tags, source_tags, "
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             games = cast(list[sqlite3.Row], cursor.fetchall())
@@ -1329,12 +1330,17 @@ class ApiBase:
                 game_id = cast(object, game["id"])
                 if not isinstance(game_id, int):
                     continue
+                game_lock_row: dict[str, object] = {
+                    "metadata_locked": cast(object, game["metadata_locked"]),
+                    "locked_fields": cast(object, game["locked_fields"]),
+                }
 
                 # Older scrapes stored a non-engine prefix such as "VN" or a
                 # placeholder; replace it. An empty engine follows the sources.
                 if (
                     engine_value
                     and engine_current
+                    and not database.is_field_locked(game_lock_row, "engine")
                     and (
                         self._is_missing_text(engine_current)
                         or normalize_prefix_label(engine_current) in NON_ENGINE_PREFIXES
@@ -1346,6 +1352,7 @@ class ApiBase:
                 if (
                     tags_value
                     and not tags_user_edited
+                    and not database.is_field_locked(game_lock_row, "tags")
                     and only_other_source_tags(tags_current, others)
                 ):
                     # The game has no tags of its own: the thread's tags come
@@ -1468,7 +1475,8 @@ class ApiBase:
             rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
-                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited, source_tags "
+                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited, source_tags, "
+                    + "metadata_locked, locked_fields "
                     + f"FROM games WHERE {where}",
                     params,
                 ).fetchall(),
@@ -1497,10 +1505,15 @@ class ApiBase:
                 tags_user_edited = bool(cast(object, row["tags_user_edited"]))
                 current_tags = str(cast(object, row["tags"]) or "")
                 others = parse_source_tags(cast(object, row["source_tags"]))
+                row_locks: dict[str, object] = {
+                    "metadata_locked": cast(object, row["metadata_locked"]),
+                    "locked_fields": cast(object, row["locked_fields"]),
+                }
                 if (
                     tags_val
                     and baseline is None
                     and not tags_user_edited
+                    and not database.is_field_locked(row_locks, "tags")
                     and only_other_source_tags(current_tags, others)
                 ):
                     tags, _, _ = merge_f95_tags(
@@ -1652,6 +1665,8 @@ class ApiBase:
                 "f95_tags",
                 "user_f95_tags",
                 "source_tags",
+                database.METADATA_LOCKED_COLUMN,
+                database.LOCKED_FIELDS_COLUMN,
                 BASELINE_COLUMN,
                 *THREAD_DETAIL_FIELDS,
                 *LC_FILL_FIELDS,
@@ -1754,6 +1769,7 @@ class ApiBase:
                 if (
                     f95_entry
                     and "tags" not in updates
+                    and not database.is_field_locked(game, "tags")
                     and isinstance(baseline, str)
                     and not baseline.strip()
                 ):

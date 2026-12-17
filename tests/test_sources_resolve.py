@@ -257,3 +257,97 @@ def test_refresh_f95_info_stores_page_values_and_keeps_undo(tmp_path, monkeypatc
     assert f95_vals["developer"] == "Page Dev"
     assert f95_vals["rating"] == "4.7/5 (88 reviews)"
     assert f95_vals["rating_count"] == 88
+
+
+def test_apply_choice_respects_locks_for_pinned_blanks_and_rating_tuple():
+    # Pinning an identical value keeps both value and baseline unchanged when
+    # a newer snapshot supplies a different title.
+    pinned_row = {
+        "title": "Catalog Title",
+        "developer": "Old Dev",
+        "overview": "",
+        "rating": "4.2/5 (100 reviews)",
+        "rating_count": 100,
+        "rating_updated_at": "2026-10-01T00:00:00Z",
+        "metadata_locked": 0,
+        "locked_fields": ["title", "overview", "rating"],
+        BASELINE_COLUMN: json.dumps({"title": "Catalog Title", "developer": "Old Dev"}),
+    }
+    chosen = {
+        "title": "New Snapshot Title",
+        "developer": "New Dev",
+        "overview": "First overview from source",
+        "rating": "4.9/5 (900 reviews)",
+        "rating_count": 900,
+        "rating_updated_at": "2026-12-01T00:00:00Z",
+    }
+    updates = apply_choice(pinned_row, chosen)
+    # Only unlocked developer changes.
+    assert updates["developer"] == "New Dev"
+    assert "title" not in updates
+    assert "overview" not in updates
+    assert "rating" not in updates
+    assert "rating_count" not in updates
+    assert "rating_updated_at" not in updates
+    # Baseline for locked title stays unchanged; locked blank overview records
+    # no baseline; locked rating records no baseline.
+    baseline = json.loads(str(updates[BASELINE_COLUMN]))
+    assert baseline["title"] == "Catalog Title"
+    assert baseline["developer"] == "New Dev"
+    assert "overview" not in baseline
+    assert "rating" not in baseline
+
+    # Even force_fields cannot bypass a lock (e.g. Refresh F95 info or reset).
+    forced = apply_choice(
+        pinned_row,
+        chosen,
+        force_fields=frozenset({"title", "overview", "rating"}),
+    )
+    assert "title" not in forced
+    assert "overview" not in forced
+    assert "rating" not in forced
+    assert "rating_count" not in forced
+
+    # Whole-game lock suppresses every field and leaves baseline untouched.
+    game_locked = {
+        **pinned_row,
+        "metadata_locked": 1,
+        "locked_fields": [],
+    }
+    assert apply_choice(game_locked, chosen) == {}
+
+
+def test_merge_thread_details_respects_locks():
+    from core.thread_details import merge_thread_details
+
+    row = {
+        "aliases": "[]",
+        "external_links": "[]",
+        "version": "",
+        "thread_completed": 0,
+        "metadata_locked": 0,
+        "locked_fields": ["aliases"],
+        BASELINE_COLUMN: None,
+    }
+    catalog = {
+        "aliases": ["Alias One"],
+        "external_links": ["https://example.com/dev"],
+        "version": "1.2",
+        "thread_completed": 1,
+    }
+    updates = merge_thread_details(row, catalog)
+    assert "aliases" not in updates
+    assert json.loads(str(updates["external_links"])) == ["https://example.com/dev"]
+    assert updates["version"] == "1.2"
+    assert updates["thread_completed"] == "1"
+    baseline = json.loads(str(updates[BASELINE_COLUMN]))
+    assert "aliases" not in baseline
+
+    # Under whole-game lock, descriptive details stay suppressed while
+    # operational version and thread_completed still update.
+    locked_all = {**row, "metadata_locked": 1, "locked_fields": []}
+    updates_all = merge_thread_details(locked_all, catalog)
+    assert "aliases" not in updates_all
+    assert "external_links" not in updates_all
+    assert updates_all["version"] == "1.2"
+    assert updates_all["thread_completed"] == "1"

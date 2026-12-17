@@ -409,3 +409,23 @@ def test_the_vndb_row_shows_its_status_and_new_sites_have_rows(sources_env):
     database.upsert_game_source_state(game_id, "vndb", "v18", "group")
     rows = {row["site"]: row for row in api.get_game_sources(game_id)["sources"]}
     assert rows["vndb"]["dev_status"] == ""
+
+
+def test_source_undo_preserves_later_locked_edit_and_its_baseline(sources_env):
+    game_id = database.add_game("F95 Title", "", "https://f95zone.to/threads/100/")
+    assert game_id is not None
+    api = Api()
+    try:
+        api.source_resolver.resolve_now([game_id])
+        changed = api.set_game_primary_source(game_id, "dlsite")
+        assert changed["changed"]
+        assert api.update_game(game_id, {"locked_fields": ["title"]})["success"]
+        assert api.update_game(game_id, {"title": "My pinned title"})["success"]
+        assert api.update_game(game_id, changed["previous"])["success"]
+        row = database.get_game(game_id)
+        assert row["primary_source"] == ""
+        assert row["developer"] == "F95 Dev"
+        assert row["title"] == "My pinned title"
+        assert json.loads(row[BASELINE_COLUMN])["title"] == "DLsite EN Title"
+    finally:
+        api.source_resolver.shutdown()

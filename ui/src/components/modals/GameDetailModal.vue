@@ -44,6 +44,8 @@ import {
   IconHeartFilled,
   IconHistory,
   IconDots,
+  IconLock,
+  IconLockOpen2,
   IconX,
   IconDeviceGamepad2Filled,
 } from "@tabler/icons-vue";
@@ -119,6 +121,19 @@ import {
   type DevelopmentStatus,
   type TranslationStatus,
 } from "../../utils/manualDetails";
+import {
+  LOCKABLE_FIELDS,
+  coerceMetadataLocked,
+  fieldLockButtonLabel,
+  fieldLockDescription,
+  fieldLockState,
+  lockAllDescription,
+  lockFieldLabel,
+  normalizeLockedFields,
+  resetDisabledReason,
+  toggleLockedField,
+  type LockableField,
+} from "../../utils/metadataLocks";
 import { easyrpgReasonText, normalizeEasyrpgMode, type EasyRpgMode } from "../../utils/easyrpg";
 import type {
   AutoLaunchRuntime,
@@ -893,15 +908,92 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
   }
 };
 
-const resetFieldToSource = async (field: string) => {
+const metadataLocked = ref(false);
+const lockedFields = ref<LockableField[]>([]);
+const OVERVIEW_LOCK_FIELDS: readonly LockableField[] = ["tags", "screenshots", "rating"];
+type LockKey = LockableField | "metadata_locked";
+const lockStatus = Object.fromEntries(
+  [...LOCKABLE_FIELDS, "metadata_locked"].map(key => [key, useSaveStatus()]),
+) as Record<LockKey, ReturnType<typeof useSaveStatus>>;
+// Every field writes the full list. Keep only one write in flight so a slower
+// response or rollback cannot undo a newer choice.
+const lockBusy = computed(() => Object.values(lockStatus).some(status => status.state.value === "saving"));
+let lockGeneration = 0;
+const clearLockStates = () => {
+  lockGeneration++;
+  for (const status of Object.values(lockStatus)) status.clear();
+};
+
+const lockFeedbackOf = (key: LockKey) => ({
+  state: lockStatus[key].state.value,
+  error: lockStatus[key].error.value,
+});
+const lockStatusOf = (key: LockKey): { state: FieldSaveState; error: string } => {
+  const fb = lockFeedbackOf(key);
+  return fb.state === "error" ? { state: "idle", error: "" } : fb;
+};
+const lockHasError = (key: LockKey): boolean => lockStatus[key].state.value === "error";
+const showLockError = (field: LockableField, message: string) => {
+  lockStatus[field].clear();
+  lockStatus[field].error.value = message;
+  lockStatus[field].state.value = "error";
+};
+
+const lockStateOf = (field: LockableField) =>
+  fieldLockState(metadataLocked.value, lockedFields.value, field);
+const isFieldProtected = (field: LockableField): boolean => lockStateOf(field).locked;
+const resetGuardReason = (field: LockableField): string =>
+  resetDisabledReason(field, lockStateOf(field));
+const lockAllSummary = computed(() =>
+  lockAllDescription(metadataLocked.value, lockedFields.value.length),
+);
+
+const toggleLock = async (key: LockKey) => {
   const gameId = props.game?.id;
-  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  if (typeof gameId !== "number" || lockBusy.value || sourcesBusy.value) return;
+  if (key !== "metadata_locked" && metadataLocked.value) return;
+  const generation = lockGeneration;
+  const previousMaster = metadataLocked.value;
+  const previousFields = lockedFields.value;
+  const patch = key === "metadata_locked"
+    ? { metadata_locked: !previousMaster }
+    : { locked_fields: toggleLockedField(previousFields, key) };
+  if (patch.locked_fields) lockedFields.value = patch.locked_fields;
+  else metadataLocked.value = patch.metadata_locked;
+
+  const saved = await lockStatus[key].run(async () => {
+    const result = await api.updateGame(gameId, patch);
+    if (!result.success) throw new Error(result.error || "Could not save metadata lock.");
+  });
+  if (generation !== lockGeneration || !isCurrentGame(gameId)) return;
+  if (!saved) {
+    if (key === "metadata_locked") metadataLocked.value = previousMaster;
+    else lockedFields.value = previousFields;
+    return;
+  }
+  gamesStore.patch(gameId, patch);
+  void loadGameSources(gameId);
+  if (key === "metadata_locked" || key === "screenshots") void loadScreenshots();
+};
+
+const resetFieldToSource = async (field: LockableField) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value || lockBusy.value) return;
+  const guardReason = resetGuardReason(field);
+  if (guardReason) {
+    showLockError(field, guardReason);
+    return;
+  }
   const expectedSourceValue = sourceUserSet.value[field];
   sourcesBusy.value = true;
   try {
     const result = await api.resetGameFields(gameId, [field]);
     if (!result.success) {
-      notifyError(result.error || "Could not reset field.");
+      if (result.error_code === "field_locked") {
+        showLockError(field, result.error || "Unlock this field before resetting.");
+      } else {
+        notifyError(result.error || "Could not reset field.");
+      }
       return;
     }
     // Show the source value in the field at once, and take it as the saved
@@ -1385,6 +1477,8 @@ const gameRating = computed(() =>
     rating: pageRating.value,
     rating_count: pageRatingCount.value,
     rating_site: props.game?.rating_site ?? "",
+    metadata_locked: metadataLocked.value,
+    locked_fields: lockedFields.value,
   }),
 );
 const repeatsShownRating = (source: { site: string; externalId: string }) =>
@@ -1899,6 +1993,10 @@ const refreshUntouchedFields = (g: GameRecord) => {
     quickBaseline[key] = value;
   }
   savedQuickFields.value = quickBaseline;
+  if (!lockBusy.value) {
+    metadataLocked.value = coerceMetadataLocked(g.metadata_locked);
+    lockedFields.value = normalizeLockedFields(g.locked_fields);
+  }
 };
 
 watch(
@@ -1950,6 +2048,9 @@ watch(
         playStatus.value = normalizePlayStatus(g.play_status, g.status);
         ownership.value = gameOwnership(g);
         isFavorite.value = !!g.is_favorite;
+        metadataLocked.value = coerceMetadataLocked(g.metadata_locked);
+        lockedFields.value = normalizeLockedFields(g.locked_fields);
+        clearLockStates();
         engine.value = normalizeEngine(g.engine);
         runJapaneseLocale.value = g.run_japanese_locale ? true : false;
         runWayland.value = g.run_wayland ? true : false;
@@ -2486,6 +2587,7 @@ useEventListener(window, "pointerup", () => {
   scheduleHeaderSettle();
 });
 onBeforeUnmount(() => window.clearTimeout(settleTimer));
+onBeforeUnmount(clearLockStates);
 const scrollDetailToTop = () => {
   const body = scrollBody.value;
   if (!body) return;
@@ -3742,7 +3844,28 @@ const removeAttachment = async (name: string) => {
               class="summary-card"
               :class="{ 'col-span-2 sm:col-span-1': index === summaryItems.length - 1 && summaryItems.length % 2 === 1 }"
             >
-              <p class="summary-label">{{ item.label }}</p>
+              <div class="summary-card-head">
+                <p class="summary-label">{{ item.label }}</p>
+                <button
+                  v-if="index === 0"
+                  type="button"
+                  class="field-lock-btn field-lock-btn--compact"
+                  :class="{ 'field-lock-btn--active': lockStateOf('rating').locked }"
+                  data-testid="overview-lock-field-rating"
+                  :data-locked="lockStateOf('rating').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('rating').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('rating').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('rating', lockStateOf('rating'))"
+                  aria-describedby="detail-lock-desc-rating"
+                  :title="fieldLockDescription('rating', lockStateOf('rating'))"
+                  @click="toggleLock('rating')"
+                >
+                  <IconLock v-if="lockStateOf('rating').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('rating').locked ? "Locked" : "Lock" }}</span>
+                </button>
+              </div>
               <p class="summary-value" :style="item.accent">
                 <IconStarFilled
                   v-if="item.showStar"
@@ -3751,6 +3874,12 @@ const removeAttachment = async (name: string) => {
                 {{ item.value }}
               </p>
               <p v-if="item.subtext" class="summary-subtext">{{ item.subtext }}</p>
+              <FieldSaveFeedback
+                v-if="index === 0 && lockHasError('rating')"
+                v-bind="lockFeedbackOf('rating')"
+                class="mt-1"
+                data-testid="overview-lock-error-rating"
+              />
             </div>
           </div>
 
@@ -3946,7 +4075,34 @@ const removeAttachment = async (name: string) => {
           </div>
           <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
           <div v-if="game.f95_url || gameScreenshots.length">
-            <h3 class="detail-group-heading mb-3">Screenshots</h3>
+            <div class="instant-save-heading mb-3">
+              <h3 class="detail-group-heading">Screenshots</h3>
+              <FieldSaveFeedback v-bind="lockStatusOf('screenshots')" class="ml-auto" />
+              <button
+                type="button"
+                class="field-lock-btn"
+                :class="{ 'field-lock-btn--active': lockStateOf('screenshots').locked }"
+                data-testid="overview-lock-field-screenshots"
+                :data-locked="lockStateOf('screenshots').locked ? 'true' : 'false'"
+                :data-lock-direct="lockStateOf('screenshots').direct ? 'true' : 'false'"
+                :aria-pressed="lockStateOf('screenshots').locked"
+                :disabled="metadataLocked || lockBusy || sourcesBusy"
+                :aria-label="fieldLockButtonLabel('screenshots', lockStateOf('screenshots'))"
+                aria-describedby="detail-lock-desc-screenshots"
+                :title="fieldLockDescription('screenshots', lockStateOf('screenshots'))"
+                @click="toggleLock('screenshots')"
+              >
+                <IconLock v-if="lockStateOf('screenshots').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{{ lockStateOf('screenshots').locked ? "Locked" : "Lock" }}</span>
+              </button>
+            </div>
+            <FieldSaveFeedback
+              v-if="lockHasError('screenshots')"
+              v-bind="lockFeedbackOf('screenshots')"
+              class="mb-2"
+              data-testid="overview-lock-error-screenshots"
+            />
             <div v-if="gameScreenshots.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
               <button
                 v-for="(image, index) in gameScreenshots"
@@ -4034,7 +4190,32 @@ const removeAttachment = async (name: string) => {
             <div class="instant-save-heading mb-3">
               <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
               <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" data-testid="tags-save-status" />
+              <FieldSaveFeedback v-bind="lockStatusOf('tags')" class="ml-auto" />
+              <button
+                type="button"
+                class="field-lock-btn"
+                :class="{ 'field-lock-btn--active': lockStateOf('tags').locked }"
+                data-testid="overview-lock-field-tags"
+                :data-locked="lockStateOf('tags').locked ? 'true' : 'false'"
+                :data-lock-direct="lockStateOf('tags').direct ? 'true' : 'false'"
+                :aria-pressed="lockStateOf('tags').locked"
+                :disabled="metadataLocked || lockBusy || sourcesBusy"
+                :aria-label="fieldLockButtonLabel('tags', lockStateOf('tags'))"
+                aria-describedby="detail-lock-desc-tags"
+                :title="fieldLockDescription('tags', lockStateOf('tags'))"
+                @click="toggleLock('tags')"
+              >
+                <IconLock v-if="lockStateOf('tags').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{{ lockStateOf('tags').locked ? "Locked" : "Lock" }}</span>
+              </button>
             </div>
+            <FieldSaveFeedback
+              v-if="lockHasError('tags')"
+              v-bind="lockFeedbackOf('tags')"
+              class="mb-2"
+              data-testid="overview-lock-error-tags"
+            />
             <div>
               <p v-if="!tags.length" class="text-xs mb-2" style="color: var(--text-muted)">No tags yet.</p>
               <div class="flex flex-wrap gap-1.5 mb-2">
@@ -4819,47 +5000,161 @@ const removeAttachment = async (name: string) => {
         </section>
 
         <section v-show="activeTab === 'Info'" id="game-detail-panel-Info" role="tabpanel" aria-labelledby="game-detail-tab-Info" tabindex="0" class="space-y-6">
+          <div class="metadata-lock-card" data-testid="metadata-protection-card">
+            <div class="metadata-lock-card-head">
+              <div class="min-w-0">
+                <h3 class="detail-group-heading">Metadata protection</h3>
+                <p id="detail-lock-all-desc" class="text-xs mt-1" style="color: var(--text-muted)">
+                  {{ lockAllSummary }}
+                </p>
+              </div>
+              <div class="flex items-center gap-2 shrink-0">
+                <FieldSaveFeedback v-bind="lockStatusOf('metadata_locked')" data-testid="lock-feedback-metadata_locked" />
+                <button
+                  type="button"
+                  role="switch"
+                  class="field-lock-btn field-lock-btn--master"
+                  :class="{ 'field-lock-btn--active': metadataLocked }"
+                  data-testid="lock-all-metadata-toggle"
+                  :aria-checked="metadataLocked"
+                  aria-describedby="detail-lock-all-desc"
+                  :disabled="lockBusy || sourcesBusy"
+                  @click="toggleLock('metadata_locked')"
+                >
+                  <IconLock v-if="metadataLocked" class="h-4 w-4" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-4 w-4" aria-hidden="true" />
+                  <span>{{ metadataLocked ? "All metadata locked" : "Lock all metadata" }}</span>
+                </button>
+              </div>
+            </div>
+            <FieldSaveFeedback
+              v-if="lockHasError('metadata_locked')"
+              v-bind="lockFeedbackOf('metadata_locked')"
+              class="mt-2"
+              data-testid="lock-error-metadata_locked"
+            />
+            <div class="metadata-lock-extra-row" role="group" aria-label="Additional metadata locks">
+              <div v-for="extraField in OVERVIEW_LOCK_FIELDS" :key="extraField" class="inline-flex flex-col">
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf(extraField).locked }"
+                  :data-testid="`lock-field-${extraField}`"
+                  :data-locked="lockStateOf(extraField).locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf(extraField).direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf(extraField).locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel(extraField, lockStateOf(extraField))"
+                  :aria-describedby="`detail-lock-desc-${extraField}`"
+                  :title="fieldLockDescription(extraField, lockStateOf(extraField))"
+                  @click="toggleLock(extraField)"
+                >
+                  <IconLock v-if="lockStateOf(extraField).locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockFieldLabel(extraField) }}</span>
+                </button>
+                <p :id="`detail-lock-desc-${extraField}`" class="sr-only">
+                  {{ fieldLockDescription(extraField, lockStateOf(extraField)) }}
+                </p>
+                <FieldSaveFeedback
+                  v-if="lockHasError(extraField)"
+                  v-bind="lockFeedbackOf(extraField)"
+                  class="mt-1"
+                  :data-testid="`lock-error-${extraField}`"
+                />
+              </div>
+            </div>
+          </div>
+
           <div class="grid grid-cols-2 gap-4">
             <div class="col-span-2">
               <div class="field-label-row">
                 <label for="detail-title" class="modal-label !mb-0">Title</label>
                 <FieldSaveFeedback v-bind="statusOf('title')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('title').state !== 'idle'" v-bind="lockStatusOf('title')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('title').locked }"
+                  data-testid="lock-field-title"
+                  :data-locked="lockStateOf('title').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('title').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('title').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('title', lockStateOf('title'))"
+                  aria-describedby="detail-lock-desc-title"
+                  :title="fieldLockDescription('title', lockStateOf('title'))"
+                  @click="toggleLock('title')"
+                >
+                  <IconLock v-if="lockStateOf('title').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('title').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.title"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('title', sourceUserSet.title)"
-                  :aria-label="resetTooltip('title', sourceUserSet.title)"
+                  data-testid="reset-field-title"
+                  :data-reset-locked="isFieldProtected('title') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('title')"
+                  :aria-describedby="isFieldProtected('title') ? 'detail-lock-desc-title' : undefined"
+                  :title="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
+                  :aria-label="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
                   @click="resetFieldToSource('title')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-title" class="sr-only">{{ resetGuardReason('title') || fieldLockDescription('title', lockStateOf('title')) }}</p>
               <input v-model="title" id="detail-title" type="text" class="modal-input w-full" :aria-invalid="invalidAttr('title')" @blur="commitText('title')" @keydown.enter.prevent="commitText('title')" />
               <FieldSaveFeedback v-if="hasError('title')" v-bind="feedbackOf('title')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('title')" v-bind="lockFeedbackOf('title')" class="mt-1" data-testid="lock-error-title" />
             </div>
 
             <div class="col-span-2">
               <div class="field-label-row">
                 <label for="detail-developer" class="modal-label !mb-0">Developer</label>
                 <FieldSaveFeedback v-bind="statusOf('developer')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('developer').state !== 'idle'" v-bind="lockStatusOf('developer')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('developer').locked }"
+                  data-testid="lock-field-developer"
+                  :data-locked="lockStateOf('developer').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('developer').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('developer').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('developer', lockStateOf('developer'))"
+                  aria-describedby="detail-lock-desc-developer"
+                  :title="fieldLockDescription('developer', lockStateOf('developer'))"
+                  @click="toggleLock('developer')"
+                >
+                  <IconLock v-if="lockStateOf('developer').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('developer').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.developer"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('developer', sourceUserSet.developer)"
-                  :aria-label="resetTooltip('developer', sourceUserSet.developer)"
+                  data-testid="reset-field-developer"
+                  :data-reset-locked="isFieldProtected('developer') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('developer')"
+                  :aria-describedby="isFieldProtected('developer') ? 'detail-lock-desc-developer' : undefined"
+                  :title="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
+                  :aria-label="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
                   @click="resetFieldToSource('developer')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-developer" class="sr-only">{{ resetGuardReason('developer') || fieldLockDescription('developer', lockStateOf('developer')) }}</p>
               <input v-model="developer" id="detail-developer" type="text" placeholder="Creator or studio" class="modal-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
               <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('developer')" v-bind="lockFeedbackOf('developer')" class="mt-1" data-testid="lock-error-developer" />
             </div>
 
             <div class="col-span-2 sm:col-span-1">
@@ -4912,51 +5207,120 @@ const removeAttachment = async (name: string) => {
               <div class="field-label-row">
                 <label for="detail-original-title" class="modal-label !mb-0">Original title</label>
                 <FieldSaveFeedback v-bind="statusOf('original_title')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('original_title').state !== 'idle'" v-bind="lockStatusOf('original_title')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('original_title').locked }"
+                  data-testid="lock-field-original_title"
+                  :data-locked="lockStateOf('original_title').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('original_title').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('original_title').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('original_title', lockStateOf('original_title'))"
+                  aria-describedby="detail-lock-desc-original_title"
+                  :title="fieldLockDescription('original_title', lockStateOf('original_title'))"
+                  @click="toggleLock('original_title')"
+                >
+                  <IconLock v-if="lockStateOf('original_title').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('original_title').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.original_title"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('original_title', sourceUserSet.original_title)"
-                  :aria-label="resetTooltip('original_title', sourceUserSet.original_title)"
+                  data-testid="reset-field-original_title"
+                  :data-reset-locked="isFieldProtected('original_title') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('original_title')"
+                  :aria-describedby="isFieldProtected('original_title') ? 'detail-lock-desc-original_title' : undefined"
+                  :title="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
+                  :aria-label="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
                   @click="resetFieldToSource('original_title')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-original_title" class="sr-only">{{ resetGuardReason('original_title') || fieldLockDescription('original_title', lockStateOf('original_title')) }}</p>
               <input v-model="originalTitle" id="detail-original-title" type="text" placeholder="Title in the original language" class="modal-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
               <FieldSaveFeedback v-if="hasError('original_title')" v-bind="feedbackOf('original_title')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('original_title')" v-bind="lockFeedbackOf('original_title')" class="mt-1" data-testid="lock-error-original_title" />
             </div>
 
             <div class="col-span-2">
               <div class="field-label-row">
                 <label for="detail-aliases" class="modal-label !mb-0">Aliases</label>
-                <FieldSaveFeedback v-bind="statusOf('aliases')" />
+                <FieldSaveFeedback v-bind="statusOf('aliases')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('aliases').state !== 'idle'" v-bind="lockStatusOf('aliases')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('aliases').locked }"
+                  data-testid="lock-field-aliases"
+                  :data-locked="lockStateOf('aliases').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('aliases').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('aliases').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('aliases', lockStateOf('aliases'))"
+                  aria-describedby="detail-lock-desc-aliases"
+                  :title="fieldLockDescription('aliases', lockStateOf('aliases'))"
+                  @click="toggleLock('aliases')"
+                >
+                  <IconLock v-if="lockStateOf('aliases').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('aliases').locked ? "Locked" : "Lock" }}</span>
+                </button>
               </div>
+              <p id="detail-lock-desc-aliases" class="sr-only">{{ fieldLockDescription('aliases', lockStateOf('aliases')) }}</p>
               <textarea v-model="aliasesText" id="detail-aliases" rows="2" placeholder="Other titles, one per line" class="modal-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
               <FieldSaveFeedback v-if="hasError('aliases')" v-bind="feedbackOf('aliases')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('aliases')" v-bind="lockFeedbackOf('aliases')" class="mt-1" data-testid="lock-error-aliases" />
             </div>
 
             <div class="col-span-2">
               <div class="field-label-row">
                 <label for="detail-language" class="modal-label !mb-0">Language</label>
                 <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('language').state !== 'idle'" v-bind="lockStatusOf('language')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('language').locked }"
+                  data-testid="lock-field-language"
+                  :data-locked="lockStateOf('language').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('language').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('language').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('language', lockStateOf('language'))"
+                  aria-describedby="detail-lock-desc-language"
+                  :title="fieldLockDescription('language', lockStateOf('language'))"
+                  @click="toggleLock('language')"
+                >
+                  <IconLock v-if="lockStateOf('language').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('language').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.language"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('language', sourceUserSet.language)"
-                  :aria-label="resetTooltip('language', sourceUserSet.language)"
+                  data-testid="reset-field-language"
+                  :data-reset-locked="isFieldProtected('language') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('language')"
+                  :aria-describedby="isFieldProtected('language') ? 'detail-lock-desc-language' : undefined"
+                  :title="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
+                  :aria-label="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
                   @click="resetFieldToSource('language')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-language" class="sr-only">{{ resetGuardReason('language') || fieldLockDescription('language', lockStateOf('language')) }}</p>
               <input v-model="language" id="detail-language" type="text" placeholder="English, Japanese" class="modal-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
               <FieldSaveFeedback v-if="hasError('language')" v-bind="feedbackOf('language')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('language')" v-bind="lockFeedbackOf('language')" class="mt-1" data-testid="lock-error-language" />
               <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
                 Filter tags: {{ languageTags.join(", ") }}
               </p>
@@ -4966,21 +5330,45 @@ const removeAttachment = async (name: string) => {
               <div class="field-label-row">
                 <label for="detail-overview" class="modal-label !mb-0">Overview</label>
                 <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('overview').state !== 'idle'" v-bind="lockStatusOf('overview')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('overview').locked }"
+                  data-testid="lock-field-overview"
+                  :data-locked="lockStateOf('overview').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('overview').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('overview').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('overview', lockStateOf('overview'))"
+                  aria-describedby="detail-lock-desc-overview"
+                  :title="fieldLockDescription('overview', lockStateOf('overview'))"
+                  @click="toggleLock('overview')"
+                >
+                  <IconLock v-if="lockStateOf('overview').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('overview').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.overview"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('overview', sourceUserSet.overview)"
-                  :aria-label="resetTooltip('overview', sourceUserSet.overview)"
+                  data-testid="reset-field-overview"
+                  :data-reset-locked="isFieldProtected('overview') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('overview')"
+                  :aria-describedby="isFieldProtected('overview') ? 'detail-lock-desc-overview' : undefined"
+                  :title="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
+                  :aria-label="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
                   @click="resetFieldToSource('overview')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-overview" class="sr-only">{{ resetGuardReason('overview') || fieldLockDescription('overview', lockStateOf('overview')) }}</p>
               <textarea v-model="overview" id="detail-overview" rows="6" placeholder="What the game is about" class="modal-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
               <FieldSaveFeedback v-if="hasError('overview')" v-bind="feedbackOf('overview')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('overview')" v-bind="lockFeedbackOf('overview')" class="mt-1" data-testid="lock-error-overview" />
             </div>
 
             <div>
@@ -5023,19 +5411,42 @@ const removeAttachment = async (name: string) => {
               <div class="field-label-row">
                 <label for="detail-engine" class="modal-label !mb-0">Engine</label>
                 <FieldSaveFeedback v-bind="statusOf('engine')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('engine').state !== 'idle'" v-bind="lockStatusOf('engine')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('engine').locked }"
+                  data-testid="lock-field-engine"
+                  :data-locked="lockStateOf('engine').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('engine').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('engine').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('engine', lockStateOf('engine'))"
+                  aria-describedby="detail-lock-desc-engine"
+                  :title="fieldLockDescription('engine', lockStateOf('engine'))"
+                  @click="toggleLock('engine')"
+                >
+                  <IconLock v-if="lockStateOf('engine').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('engine').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.engine"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy"
-                  :title="resetTooltip('engine', sourceUserSet.engine)"
-                  :aria-label="resetTooltip('engine', sourceUserSet.engine)"
+                  data-testid="reset-field-engine"
+                  :data-reset-locked="isFieldProtected('engine') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || lockBusy || isFieldProtected('engine')"
+                  :aria-describedby="isFieldProtected('engine') ? 'detail-lock-desc-engine' : undefined"
+                  :title="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
+                  :aria-label="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
                   @click="resetFieldToSource('engine')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-engine" class="sr-only">{{ resetGuardReason('engine') || fieldLockDescription('engine', lockStateOf('engine')) }}</p>
               <button
                 id="detail-engine"
                 type="button"
@@ -5053,6 +5464,7 @@ const removeAttachment = async (name: string) => {
                 />
               </button>
               <FieldSaveFeedback v-if="hasError('engine')" v-bind="feedbackOf('engine')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('engine')" v-bind="lockFeedbackOf('engine')" class="mt-1" data-testid="lock-error-engine" />
               <div
                 v-if="engineMenuOpen"
                 class="engine-menu"
@@ -5080,19 +5492,42 @@ const removeAttachment = async (name: string) => {
               <div class="field-label-row">
                 <label for="detail-cover" class="modal-label !mb-0">Cover image URL</label>
                 <FieldSaveFeedback v-bind="statusOf('cover_image')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('cover_image_path').state !== 'idle'" v-bind="lockStatusOf('cover_image_path')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('cover_image_path').locked }"
+                  data-testid="lock-field-cover_image_path"
+                  :data-locked="lockStateOf('cover_image_path').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('cover_image_path').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('cover_image_path').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('cover_image_path', lockStateOf('cover_image_path'))"
+                  aria-describedby="detail-lock-desc-cover_image_path"
+                  :title="fieldLockDescription('cover_image_path', lockStateOf('cover_image_path'))"
+                  @click="toggleLock('cover_image_path')"
+                >
+                  <IconLock v-if="lockStateOf('cover_image_path').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('cover_image_path').locked ? "Locked" : "Lock" }}</span>
+                </button>
                 <button
                   v-if="sourceUserSet.cover_image_path"
                   type="button"
                   class="field-reset-btn"
-                  :disabled="sourcesBusy || moving"
-                  :title="resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
-                  :aria-label="resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                  data-testid="reset-field-cover_image_path"
+                  :data-reset-locked="isFieldProtected('cover_image_path') ? 'true' : 'false'"
+                  :disabled="sourcesBusy || moving || isFieldProtected('cover_image_path')"
+                  :aria-describedby="isFieldProtected('cover_image_path') ? 'detail-lock-desc-cover_image_path' : undefined"
+                  :title="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                  :aria-label="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
                   @click="resetFieldToSource('cover_image_path')"
                 >
                   <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
                   <span>Reset</span>
                 </button>
               </div>
+              <p id="detail-lock-desc-cover_image_path" class="sr-only">{{ resetGuardReason('cover_image_path') || fieldLockDescription('cover_image_path', lockStateOf('cover_image_path')) }}</p>
               <input
                 v-model="coverImage" id="detail-cover"
                 type="text"
@@ -5104,6 +5539,7 @@ const removeAttachment = async (name: string) => {
                 @keydown.enter.prevent="commitText('cover_image')"
               />
               <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('cover_image_path')" v-bind="lockFeedbackOf('cover_image_path')" class="mt-1" data-testid="lock-error-cover_image_path" />
               <div class="flex flex-wrap gap-2 mt-2">
                 <button type="button" class="modal-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
                 <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
@@ -5310,10 +5746,31 @@ const removeAttachment = async (name: string) => {
             <div>
               <div class="field-label-row">
                 <label for="detail-links" class="modal-label !mb-0">Developer links</label>
-                <FieldSaveFeedback v-bind="statusOf('external_links')" />
+                <FieldSaveFeedback v-bind="statusOf('external_links')" class="ml-auto" />
+                <FieldSaveFeedback v-if="lockStatusOf('external_links').state !== 'idle'" v-bind="lockStatusOf('external_links')" />
+                <button
+                  type="button"
+                  class="field-lock-btn"
+                  :class="{ 'field-lock-btn--active': lockStateOf('external_links').locked }"
+                  data-testid="lock-field-external_links"
+                  :data-locked="lockStateOf('external_links').locked ? 'true' : 'false'"
+                  :data-lock-direct="lockStateOf('external_links').direct ? 'true' : 'false'"
+                  :aria-pressed="lockStateOf('external_links').locked"
+                  :disabled="metadataLocked || lockBusy || sourcesBusy"
+                  :aria-label="fieldLockButtonLabel('external_links', lockStateOf('external_links'))"
+                  aria-describedby="detail-lock-desc-external_links"
+                  :title="fieldLockDescription('external_links', lockStateOf('external_links'))"
+                  @click="toggleLock('external_links')"
+                >
+                  <IconLock v-if="lockStateOf('external_links').locked" class="h-3.5 w-3.5" aria-hidden="true" />
+                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{{ lockStateOf('external_links').locked ? "Locked" : "Lock" }}</span>
+                </button>
               </div>
+              <p id="detail-lock-desc-external_links" class="sr-only">{{ fieldLockDescription('external_links', lockStateOf('external_links')) }}</p>
               <textarea v-model="linksText" id="detail-links" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
               <FieldSaveFeedback v-if="hasError('external_links')" v-bind="feedbackOf('external_links')" class="mt-1" />
+              <FieldSaveFeedback v-if="lockHasError('external_links')" v-bind="lockFeedbackOf('external_links')" class="mt-1" data-testid="lock-error-external_links" />
               <div v-if="detailLinks.length" class="flex flex-wrap gap-2 mt-2">
                 <button v-for="url in detailLinks" :key="url" type="button" class="modal-toolbar-action ui-action-btn" :title="url" @click="api.openInBrowser(url)">
                   <IconExternalLinkFilled class="ui-action-icon" />{{ linkLabel(url) }}
@@ -6618,6 +7075,87 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   color: var(--brand-text);
   border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
   background: var(--bg-overlay);
+}
+
+.summary-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.metadata-lock-card {
+  padding: 0.875rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+}
+
+.metadata-lock-card-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.75rem;
+}
+
+.metadata-lock-extra-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.75rem;
+  padding-top: 0.75rem;
+  border-top: 1px solid var(--border);
+}
+
+.field-lock-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  min-height: var(--detail-target);
+  padding: 0.25rem 0.625rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.field-lock-btn--compact {
+  min-height: 1.75rem;
+  padding: 0.15rem 0.45rem;
+  font-size: 0.7rem;
+}
+
+.field-lock-btn--master {
+  padding: 0.35rem 0.75rem;
+  font-size: 0.8rem;
+}
+
+.field-lock-btn--active {
+  color: var(--brand-text);
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+  background: color-mix(in srgb, var(--brand) 14%, var(--bg-raised));
+}
+
+.field-lock-btn:hover:not(:disabled) {
+  color: var(--brand-text);
+  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
+  background: var(--bg-overlay);
+}
+
+.field-lock-btn:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.field-lock-btn:disabled {
+  color: var(--text-muted);
+  background: var(--bg-raised);
+  border: 1px dashed var(--border);
+  cursor: not-allowed;
 }
 
 .launch-target-row {

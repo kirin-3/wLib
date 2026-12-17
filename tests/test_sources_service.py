@@ -485,3 +485,86 @@ def test_resolve_keeps_the_state_of_an_inactive_lc_thread(env_with_catalog):
     assert states["lc"]["latest_version"] == "0.4"
     assert states["lc"]["field_values"] == {}
     assert "f95" in states
+
+
+def test_resolve_games_respects_lock_placed_mid_refresh(env_with_catalog, monkeypatch):
+    from core.sources.registry import get_provider
+
+    _conn, _path = env_with_catalog
+    game_id = database.add_game(
+        "Old Title",
+        "/games/mid/game.exe",
+        "https://f95zone.to/threads/100/",
+        cover_image="https://old/cover.jpg",
+    )
+    assert game_id is not None
+
+    f95_provider = get_provider("f95")
+    assert f95_provider is not None
+    orig_catalog_values = f95_provider.catalog_values
+    locked_mid_flight = False
+
+    def racing_catalog_values(refs):
+        nonlocal locked_mid_flight
+        values = orig_catalog_values(refs)
+        if not locked_mid_flight:
+            locked_mid_flight = True
+            # Simulate user locking cover after refresh began and before commit.
+            _ = database.update_game(game_id, {"locked_fields": ["cover_image_path"]})
+        return values
+
+    monkeypatch.setattr(f95_provider, "catalog_values", racing_catalog_values)
+    _ = resolve_games([game_id])
+
+    row = database.get_game(game_id)
+    assert row is not None
+    # Cover stayed at the user's pre-refresh value because resolve_games
+    # re-read locks inside BEGIN IMMEDIATE.
+    assert row["cover_image_path"] == "https://old/cover.jpg"
+    # Operational source observation still recorded the fresh cover in
+    # game_source_state so unlocking can resolve fresh data later.
+    states = database.get_game_source_states([game_id])[game_id]
+    assert states["f95"]["field_values"]["cover_image_path"] != "https://old/cover.jpg"
+
+
+def test_reset_game_fields_refuses_locked_and_respect_locks_guards_auto_write(
+    env_with_catalog,
+):
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    _conn, _path = env_with_catalog
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    game_id = database.add_game(
+        "Custom Title",
+        "/games/locked-reset/game.exe",
+        "https://f95zone.to/threads/100/",
+        engine="",
+    )
+    assert game_id is not None
+    _ = database.update_game(game_id, {"locked_fields": ["title", "engine"]})
+
+    # Automatic download/install metadata patch respects locks while still
+    # writing operational install fields like version.
+    _ = database.update_game(
+        game_id,
+        {"engine": "Ren'Py", "version": "2.0"},
+        respect_locks=True,
+    )
+    row = database.get_game(game_id)
+    assert row is not None
+    assert row["engine"] == ""
+    assert row["version"] == "2.0"
+
+    api = Api()
+    try:
+        refused = api.reset_game_fields(game_id, ["title"])
+        assert refused["success"] is False
+        assert refused["error_code"] == "field_locked"
+        assert refused["locked_fields"] == ["title"]
+    finally:
+        api.source_resolver.shutdown()

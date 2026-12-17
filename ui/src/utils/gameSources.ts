@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord, GameSource, SourceProvider, StoreLink } from "../services/api";
+import { isFieldLocked } from "./metadataLocks.ts";
 
 export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 export const PROVIDER_SITES = new Set<string>(PROVIDER_ORDER);
@@ -159,9 +160,10 @@ export const ratingScore = (rating: string): string => rating.replace(/\s*\([^)]
  */
 export const shownRating = (
   sources: GameSource[],
-  game: Partial<Pick<GameRecord, "rating" | "rating_count" | "rating_site">> | null | undefined,
+  game: Partial<Pick<GameRecord, "rating" | "rating_count" | "rating_site" | "metadata_locked" | "locked_fields">> | null | undefined,
 ): ShownRating => {
-  const chosen = ratedSource(sources);
+  const locked = isFieldLocked(game?.metadata_locked, game?.locked_fields, "rating");
+  const chosen = locked ? undefined : ratedSource(sources);
   if (chosen) {
     return {
       label: sourceRatingLabel(chosen.site, chosen.display_name),

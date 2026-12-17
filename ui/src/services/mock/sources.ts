@@ -8,6 +8,7 @@ import type {
 import { readMockGames } from "./games";
 import { readMockSettings } from "./settings";
 import { sourceInUse } from "../../utils/gameSources.ts";
+import { coerceMetadataLocked, isFieldLocked, isLockableField } from "../../utils/metadataLocks.ts";
 
 const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 const DISPLAY_NAMES: Record<string, string> = {
@@ -211,6 +212,7 @@ const chooseValues = (
 
 const snapshotPrevious = (game: GameRecord): Record<string, unknown> => {
   const prev: Record<string, unknown> = {
+    thread_details_baseline: null,
     primary_source: game.primary_source || "",
     ignored_sources: Array.isArray(game.ignored_sources)
       ? [...game.ignored_sources]
@@ -310,6 +312,9 @@ export const mockSetGamePrimarySource = (
   const chosen = chooseValues(activeEntries, normalized);
   const updatedMap = updated as unknown as Record<string, unknown>;
   for (const field of RESOLVED_FIELDS) {
+    if (isLockableField(field) && isFieldLocked(updated.metadata_locked, updated.locked_fields, field)) {
+      continue;
+    }
     if (chosen[field] && !(field in userSet)) {
       updatedMap[field] = chosen[field];
     }
@@ -365,6 +370,18 @@ export const mockResetGameFields = (
   const game = games[index];
   if (!game) {
     return { success: false, error: "Game not found", error_code: "game_not_found" };
+  }
+  const blocked = fields.filter(
+    (field) => isLockableField(field) && isFieldLocked(game.metadata_locked, game.locked_fields, field),
+  );
+  if (blocked.length > 0) {
+    return {
+      success: false,
+      error: coerceMetadataLocked(game.metadata_locked)
+        ? "Turn off Lock all metadata before resetting protected fields."
+        : "Unlock protected fields before resetting to source values.",
+      error_code: "field_locked",
+    };
   }
   const previous = snapshotPrevious(game);
   const info = mockGetGameSources(gameId);

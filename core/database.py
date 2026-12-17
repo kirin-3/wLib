@@ -19,7 +19,7 @@ from typing import NamedTuple, Protocol, TypedDict, cast
 from urllib.parse import urlsplit
 
 from core.f95_rating import parse_f95_rating_text_count
-from core.f95zone import normalize_thread_url, thread_urls_match
+from core.f95zone import extract_thread_id, normalize_thread_url, thread_urls_match
 from core.host_platform import (
     WINDOWS_FOLDER_DOWNLOADS,
     get_data_dir,
@@ -48,6 +48,20 @@ from core.manual_details import (
     coerce_manual_field as coerce_manual_field,
     decode_user_screenshots as decode_user_screenshots,
     validate_manual_fields as validate_manual_fields,
+)
+from core.metadata_locks import (
+    LOCKABLE_FIELDS as LOCKABLE_FIELDS,
+    LOCKED_FIELDS_COLUMN as LOCKED_FIELDS_COLUMN,
+    METADATA_LOCKED_COLUMN as METADATA_LOCKED_COLUMN,
+    MetadataLockError as MetadataLockError,
+    coerce_metadata_locked as coerce_metadata_locked,
+    effective_locked_fields as effective_locked_fields,
+    encode_locked_fields as encode_locked_fields,
+    is_field_locked as is_field_locked,
+    is_valid_imported_metadata_locked as is_valid_imported_metadata_locked,
+    normalize_locked_fields as normalize_locked_fields,
+    validate_locked_fields as validate_locked_fields,
+    validate_metadata_locked as validate_metadata_locked,
 )
 from core.personal_bookmarks import (
     PersonalBookmark as PersonalBookmark,
@@ -205,6 +219,8 @@ SYNC_GAME_COLUMNS = (
     *THREAD_DETAIL_FIELDS,
     *MANUAL_DETAIL_FIELDS,
     "personal_bookmarks",
+    METADATA_LOCKED_COLUMN,
+    LOCKED_FIELDS_COLUMN,
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
@@ -2007,6 +2023,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("user_screenshots", "TEXT NOT NULL DEFAULT '[]'"),
         # Portable user-managed web bookmarks (core/personal_bookmarks.py).
         ("personal_bookmarks", "TEXT NOT NULL DEFAULT '[]'"),
+        # Portable per-game and per-field metadata locks (core/metadata_locks.py).
+        (METADATA_LOCKED_COLUMN, "BOOLEAN DEFAULT 0"),
+        (LOCKED_FIELDS_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
     ]
 
     for col_name, col_type in new_columns:
@@ -2906,6 +2925,12 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         )
         game_dict["personal_bookmarks"] = decode_personal_bookmarks(
             game_dict.get("personal_bookmarks")
+        )
+        game_dict[METADATA_LOCKED_COLUMN] = int(
+            coerce_metadata_locked(game_dict.get(METADATA_LOCKED_COLUMN))
+        )
+        game_dict[LOCKED_FIELDS_COLUMN] = normalize_locked_fields(
+            game_dict.get(LOCKED_FIELDS_COLUMN)
         )
         for text_field in (
             "publisher",
@@ -3870,6 +3895,39 @@ def normalize_easyrpg_mode(value: object) -> str:
     return text if text in ("on", "off") else ""
 
 
+def _decode_baseline_dict(raw: object) -> dict[str, object]:
+    if isinstance(raw, str) and raw.strip():
+        try:
+            decoded = cast(object, json.loads(raw))
+        except ValueError:
+            return {}
+        if isinstance(decoded, dict):
+            return {
+                str(key): value
+                for key, value in cast(dict[object, object], decoded).items()
+            }
+    return {}
+
+
+def _restore_unlocked_baseline(
+    snapshot: object, current: object, locks: Mapping[str, object]
+) -> str | None:
+    """Undo only the baseline entries for fields the undo can restore."""
+    merged = {
+        key: value
+        for key, value in _decode_baseline_dict(snapshot).items()
+        if not is_field_locked(locks, key)
+    }
+    merged.update(
+        {
+            key: value
+            for key, value in _decode_baseline_dict(current).items()
+            if is_field_locked(locks, key)
+        }
+    )
+    return json.dumps(merged, ensure_ascii=False) if merged else None
+
+
 def update_game(
     game_id: int,
     fields: Mapping[str, object],
@@ -3878,6 +3936,8 @@ def update_game(
     f95_post_links: Sequence[Mapping[str, object]] = (),
     expected_lc_thread_id: str = "",
     user_links: Sequence[Mapping[str, object]] | None = None,
+    respect_locks: bool = False,
+    snapshot_screenshots: Sequence[str] | None = None,
 ) -> dict[str, object]:
     """Update arbitrary fields on a game row. `fields` is a dict of column->value.
 
@@ -3947,6 +4007,8 @@ def update_game(
         *THREAD_DETAIL_FIELDS,
         *MANUAL_DETAIL_FIELDS,
         "personal_bookmarks",
+        METADATA_LOCKED_COLUMN,
+        LOCKED_FIELDS_COLUMN,
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
@@ -4038,6 +4100,14 @@ def update_game(
             validate_personal_bookmarks(safe_fields["personal_bookmarks"]),
             ensure_ascii=False,
         )
+    if METADATA_LOCKED_COLUMN in safe_fields:
+        safe_fields[METADATA_LOCKED_COLUMN] = int(
+            validate_metadata_locked(safe_fields[METADATA_LOCKED_COLUMN])
+        )
+    if LOCKED_FIELDS_COLUMN in safe_fields:
+        safe_fields[LOCKED_FIELDS_COLUMN] = encode_locked_fields(
+            validate_locked_fields(safe_fields[LOCKED_FIELDS_COLUMN])
+        )
     if BASELINE_COLUMN in safe_fields:
         safe_fields[BASELINE_COLUMN] = normalize_baseline(safe_fields[BASELINE_COLUMN])
     if "primary_source" in safe_fields:
@@ -4110,6 +4180,52 @@ def update_game(
         conn.row_factory = sqlite3.Row
         cursor = conn.cursor()
         _ = conn.execute("BEGIN IMMEDIATE")
+        if respect_locks or snapshot_screenshots:
+            lock_row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    f"SELECT {METADATA_LOCKED_COLUMN}, {LOCKED_FIELDS_COLUMN}, {BASELINE_COLUMN} FROM games WHERE id = ?",
+                    (game_id,),
+                ).fetchone(),
+            )
+            if lock_row is not None:
+                lock_map: dict[str, object] = {
+                    METADATA_LOCKED_COLUMN: cast(
+                        object, lock_row[METADATA_LOCKED_COLUMN]
+                    ),
+                    LOCKED_FIELDS_COLUMN: cast(object, lock_row[LOCKED_FIELDS_COLUMN]),
+                }
+                if (
+                    snapshot_screenshots
+                    and "screenshots" not in safe_fields
+                    and not is_field_locked(lock_map, "screenshots")
+                    and is_field_locked({**lock_map, **safe_fields}, "screenshots")
+                ):
+                    safe_fields["screenshots"] = json.dumps(
+                        snapshot_screenshots, ensure_ascii=False
+                    )
+                if respect_locks and BASELINE_COLUMN in safe_fields:
+                    safe_fields[BASELINE_COLUMN] = _restore_unlocked_baseline(
+                        safe_fields[BASELINE_COLUMN],
+                        cast(object, lock_row[BASELINE_COLUMN]),
+                        lock_map,
+                    )
+                for key in list(safe_fields):
+                    if respect_locks and is_field_locked(lock_map, key):
+                        _ = safe_fields.pop(key, None)
+                if not safe_fields:
+                    if user_links is not None:
+                        replace_game_links(
+                            game_id,
+                            "user",
+                            user_links,
+                            connection=conn,
+                            replace_all=True,
+                        )
+                        conn.commit()
+                    else:
+                        conn.rollback()
+                    return {}
         if expected_lc_thread_id:
             row = cast(
                 tuple[object] | None,
@@ -4136,12 +4252,22 @@ def update_game(
             row = cast(
                 sqlite3.Row | None,
                 conn.execute(
-                    "SELECT lc_url, screenshots, f95_url FROM games WHERE id = ?",
+                    f"SELECT lc_url, screenshots, f95_url, {METADATA_LOCKED_COLUMN}, {LOCKED_FIELDS_COLUMN} FROM games WHERE id = ?",
                     (game_id,),
                 ).fetchone(),
             )
             old_id = lewdcorner.extract_thread_id(cast(object, row[0])) if row else ""
             new_id = lewdcorner.extract_thread_id(lc_url)
+            lc_lock_row: dict[str, object] = {
+                METADATA_LOCKED_COLUMN: safe_fields.get(
+                    METADATA_LOCKED_COLUMN,
+                    cast(object, row[METADATA_LOCKED_COLUMN]) if row else 0,
+                ),
+                LOCKED_FIELDS_COLUMN: safe_fields.get(
+                    LOCKED_FIELDS_COLUMN,
+                    cast(object, row[LOCKED_FIELDS_COLUMN]) if row else "[]",
+                ),
+            }
             if old_id != new_id or "lc_mode" in safe_fields:
                 safe_fields["lc_mode"] = lewdcorner.mode_for_write(
                     lc_url, safe_fields.get("lc_mode") == "off"
@@ -4153,6 +4279,11 @@ def update_game(
                 safe_fields["lc_thread_completed"] = None
                 safe_fields["lc_thread_completed_at"] = None
                 refresh_winner = True
+                if not new_id:
+                    _ = conn.execute(
+                        "DELETE FROM game_source_state WHERE game_id = ? AND source = 'lc' AND external_id = ?",
+                        (game_id, old_id),
+                    )
                 # Without an F95 thread the states came from the old LC thread.
                 f95_after = safe_fields.get("f95_url", row[2] if row else "")
                 if not str(f95_after or "").strip():
@@ -4161,7 +4292,11 @@ def update_game(
                     if "thread_completed" not in safe_fields:
                         safe_fields["thread_completed"] = 0
                 # LC screenshots show the old thread; F95 and other ones stay.
-                if row is not None and "screenshots" not in safe_fields:
+                if (
+                    row is not None
+                    and "screenshots" not in safe_fields
+                    and not is_field_locked(lc_lock_row, "screenshots")
+                ):
                     stored = _decode_game_screenshots(cast(object, row[1]))
                     kept = [url for url in stored if not lewdcorner.hosts_url(url)]
                     if kept != stored:
@@ -4189,11 +4324,28 @@ def update_game(
             raise sqlite3.IntegrityError("duplicate f95_url")
 
         if "f95_url" in safe_fields:
-            _ = cursor.execute("SELECT f95_url FROM games WHERE id = ?", (game_id,))
+            _ = cursor.execute(
+                f"SELECT f95_url, {METADATA_LOCKED_COLUMN}, {LOCKED_FIELDS_COLUMN}, {BASELINE_COLUMN} FROM games WHERE id = ?",
+                (game_id,),
+            )
             stored_url_row = cast(sqlite3.Row | None, cursor.fetchone())
             stored_url = (
                 str(stored_url_row[0] or "") if stored_url_row is not None else ""
             )
+            f95_lock_row: dict[str, object] = {
+                METADATA_LOCKED_COLUMN: safe_fields.get(
+                    METADATA_LOCKED_COLUMN,
+                    cast(object, stored_url_row[METADATA_LOCKED_COLUMN])
+                    if stored_url_row is not None
+                    else 0,
+                ),
+                LOCKED_FIELDS_COLUMN: safe_fields.get(
+                    LOCKED_FIELDS_COLUMN,
+                    cast(object, stored_url_row[LOCKED_FIELDS_COLUMN])
+                    if stored_url_row is not None
+                    else "[]",
+                ),
+            }
             # The stored thread metadata, latest/skipped versions, completion
             # flag, and screenshots describe the old thread, not a new one.
             # Keep them when the URL is only an equivalent variant of the
@@ -4211,11 +4363,37 @@ def update_game(
                 safe_fields["thread_main_post_checked_at"] = None
                 safe_fields["thread_completed"] = 0
                 _reset_thread_states(safe_fields, force=True)
-                safe_fields["screenshots"] = "[]"
+                if not normalize_thread_url(safe_fields["f95_url"]):
+                    old_f95_id = extract_thread_id(stored_url)
+                    if old_f95_id:
+                        _ = conn.execute(
+                            "DELETE FROM game_source_state WHERE game_id = ? AND source = 'f95' AND external_id = ?",
+                            (game_id, old_f95_id),
+                        )
+                if "screenshots" not in safe_fields and not is_field_locked(
+                    f95_lock_row, "screenshots"
+                ):
+                    safe_fields["screenshots"] = "[]"
                 # The old thread's details too; the catalog fills the new ones.
                 for field in THREAD_DETAIL_FIELDS:
-                    safe_fields[field] = thread_detail_column_value(field, "")
-                safe_fields[BASELINE_COLUMN] = None
+                    if field not in safe_fields and not is_field_locked(
+                        f95_lock_row, field
+                    ):
+                        safe_fields[field] = thread_detail_column_value(field, "")
+                if BASELINE_COLUMN not in safe_fields:
+                    existing_base = _decode_baseline_dict(
+                        cast(object, stored_url_row[BASELINE_COLUMN])
+                        if stored_url_row is not None
+                        else None
+                    )
+                    kept_base = {
+                        key: val
+                        for key, val in existing_base.items()
+                        if is_field_locked(f95_lock_row, key)
+                    }
+                    safe_fields[BASELINE_COLUMN] = (
+                        json.dumps(kept_base, ensure_ascii=False) if kept_base else None
+                    )
                 # Store links read from the old thread's first post.
                 _ = conn.execute(
                     "DELETE FROM game_links WHERE game_id = ? AND origin = 'f95_post'",
@@ -4323,6 +4501,10 @@ def update_game(
         safe_fields["ignored_sources"] = normalize_ignored_sources(
             safe_fields["ignored_sources"]
         )
+    if LOCKED_FIELDS_COLUMN in safe_fields:
+        safe_fields[LOCKED_FIELDS_COLUMN] = normalize_locked_fields(
+            safe_fields[LOCKED_FIELDS_COLUMN]
+        )
     return safe_fields
 
 
@@ -4386,18 +4568,52 @@ def restore_thread_reset_state(
     columns: Mapping[str, object],
     f95_post_links: Sequence[Mapping[str, object]],
 ) -> bool:
-    """Restore raw thread-reset column values and `f95_post` links after URL restore."""
+    """Restore raw thread-reset column values and `f95_post` links after URL restore.
+
+    Descriptive columns currently protected by a metadata lock keep their
+    stored values and baseline entries rather than being overwritten by the
+    pre-migration snapshot.
+    """
     allowed = [col for col in THREAD_RESET_COLUMNS if col in columns]
     if not allowed:
         return False
-    set_clause = ", ".join(f"{col} = ?" for col in allowed)
-    values = tuple(columns[col] for col in allowed) + (game_id,)
     with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
         _ = conn.execute("BEGIN IMMEDIATE")
-        cursor = conn.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
-        if not cursor.rowcount:
+        current_row = cast(
+            sqlite3.Row | None,
+            conn.execute(
+                f"SELECT {METADATA_LOCKED_COLUMN}, {LOCKED_FIELDS_COLUMN}, {BASELINE_COLUMN} "
+                + "FROM games WHERE id = ?",
+                (game_id,),
+            ).fetchone(),
+        )
+        if current_row is None:
             conn.rollback()
             return False
+        lock_map: dict[str, object] = {
+            METADATA_LOCKED_COLUMN: cast(object, current_row[METADATA_LOCKED_COLUMN]),
+            LOCKED_FIELDS_COLUMN: cast(object, current_row[LOCKED_FIELDS_COLUMN]),
+        }
+        to_write: dict[str, object] = {}
+        for col in allowed:
+            if col == BASELINE_COLUMN:
+                to_write[BASELINE_COLUMN] = _restore_unlocked_baseline(
+                    columns.get(BASELINE_COLUMN),
+                    cast(object, current_row[BASELINE_COLUMN]),
+                    lock_map,
+                )
+                continue
+            if is_field_locked(lock_map, col):
+                continue
+            to_write[col] = columns[col]
+        if to_write:
+            set_clause = ", ".join(f"{col} = ?" for col in to_write)
+            values = tuple(to_write.values()) + (game_id,)
+            cursor = conn.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
+            if not cursor.rowcount:
+                conn.rollback()
+                return False
         replace_game_links(
             game_id, "f95_post", f95_post_links, connection=conn, replace_all=False
         )

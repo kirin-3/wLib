@@ -125,6 +125,8 @@ METADATA_FIELDS = (
     *THREAD_DETAIL_FIELDS,
     *database.MANUAL_DETAIL_FIELDS,
     "personal_bookmarks",
+    database.METADATA_LOCKED_COLUMN,
+    database.LOCKED_FIELDS_COLUMN,
     # Kept with the details so the catalog never overwrites restored edits.
     BASELINE_COLUMN,
     "primary_source",
@@ -240,6 +242,7 @@ BOOLEAN_GAME_FIELDS = (
     "sandbox_enabled",
     "block_network",
     "is_favorite",
+    database.METADATA_LOCKED_COLUMN,
 )
 INTEGER_GAME_FIELDS = ("playtime_seconds",)
 REAL_GAME_FIELDS = (
@@ -1755,6 +1758,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return database.coerce_manual_field(field, value)
     if field == "personal_bookmarks":
         return database.coerce_personal_bookmarks(value)
+    if field == database.LOCKED_FIELDS_COLUMN:
+        return database.encode_locked_fields(database.normalize_locked_fields(value))
     if field == BASELINE_COLUMN:
         # NULL means "never filled from the catalog".
         return normalize_baseline(value)
@@ -1805,6 +1810,20 @@ def _import_fields_for_game(
             # Only an explicit empty list is a deletion. A corrupt list with
             # no usable entries must not clear the local bookmarks.
             _ = fields.pop("personal_bookmarks", None)
+        if database.METADATA_LOCKED_COLUMN in metadata_section and not (
+            database.is_valid_imported_metadata_locked(
+                metadata_section.get(database.METADATA_LOCKED_COLUMN)
+            )
+        ):
+            _ = fields.pop(database.METADATA_LOCKED_COLUMN, None)
+        if database.LOCKED_FIELDS_COLUMN in metadata_section:
+            incoming_locked = metadata_section.get(database.LOCKED_FIELDS_COLUMN)
+            if not isinstance(incoming_locked, list) or (
+                incoming_locked and fields.get(database.LOCKED_FIELDS_COLUMN) == "[]"
+            ):
+                # Only an explicit empty list clears field locks; a corrupt or
+                # unrecognized-only list keeps existing local locks intact.
+                _ = fields.pop(database.LOCKED_FIELDS_COLUMN, None)
         # An empty title means the source could not read it, not a request to
         # clear the local title. New games still get the insert default.
         if not _coerce_text(
@@ -2513,6 +2532,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         "aliases",
         "external_links",
         "ignored_sources",
+        database.LOCKED_FIELDS_COLUMN,
     ):
         return _coerce_text(local_value).strip() in ("", "[]")
     if field == "launch_mode":
@@ -2699,12 +2719,17 @@ def _merge_imported_lc_tags(
     row = cast(
         sqlite3.Row | None,
         cursor.execute(
-            "SELECT tags, f95_tags, source_tags, user_f95_tags, tags_user_edited "
+            "SELECT tags, f95_tags, source_tags, user_f95_tags, tags_user_edited, "
+            + f"{database.METADATA_LOCKED_COLUMN}, {database.LOCKED_FIELDS_COLUMN} "
             + "FROM games WHERE id = ?",
             (game_id,),
         ).fetchone(),
     )
     if row is None:
+        return
+    if database.is_field_locked(
+        {str(key): cast(object, row[key]) for key in row.keys()}, "tags"
+    ):
         return
     last = source_tags.last_lists(
         cast(object, row["f95_tags"]), cast(object, row["source_tags"])

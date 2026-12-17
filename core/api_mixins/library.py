@@ -38,6 +38,13 @@ from core.manual_details import (
     decode_user_screenshots,
     screenshot_provider_for_url,
 )
+from core.metadata_locks import (
+    LOCKED_FIELDS_COLUMN,
+    METADATA_LOCKED_COLUMN,
+    MetadataLockError,
+    effective_locked_fields,
+    is_field_locked,
+)
 from core.personal_bookmarks import (
     PersonalBookmark,
     PersonalBookmarkError,
@@ -60,6 +67,17 @@ class _SiteLinkError(ValueError):
         super().__init__(message)
         self.code: str = code
         self.bookmark_candidate: dict[str, str] | None = bookmark_candidate
+
+
+def _catalog_gallery(game: Mapping[str, object]) -> list[str] | None:
+    """Use the same provider preference for displaying and pinning a gallery."""
+    ids = {ref.site: ref.external_id for ref in sources_in_use(game)}
+    f95 = game_lookup.f95_thread_screenshots(ids["f95"]) if "f95" in ids else None
+    if not f95 and "lc" in ids:
+        lc = game_lookup.lc_thread_screenshots(ids["lc"])
+        if lc or f95 is None:
+            return lc
+    return f95
 
 
 def _resolve_ryuugames_permalink(url: str) -> StoreLink | None:
@@ -288,24 +306,15 @@ class LibraryMixin(ApiBase):
     def get_game_screenshots(self, game_id: int) -> dict[str, object]:
         from core.database import get_game
         from core.game_covers import LC_IMAGE_ADDRESS
-        from core.game_lookup import (
-            f95_thread_screenshots,
-            lc_thread_screenshots,
-            screenshot_urls,
-        )
+        from core.game_lookup import screenshot_urls
         from core.source_choices import sites_off
 
         game = get_game(game_id)
         if game is None:
             return {"success": False, "error": "Game was not found"}
         off = sites_off()
-        source_ids = {ref.site: ref.external_id for ref in sources_in_use(game)}
-        f95_id = source_ids.get("f95")
-        catalog = f95_thread_screenshots(f95_id) if f95_id else None
-        if not catalog and (lc_id := source_ids.get("lc")):
-            lc_catalog = lc_thread_screenshots(lc_id)
-            if lc_catalog or catalog is None:
-                catalog = lc_catalog
+        screenshots_locked = is_field_locked(game, "screenshots")
+        catalog = None if screenshots_locked else _catalog_gallery(game)
         try:
             stored = cast(object, json.loads(str(game.get("screenshots") or "[]")))
         except ValueError:
@@ -318,7 +327,8 @@ class LibraryMixin(ApiBase):
         user_urls = decode_user_screenshots(game.get("user_screenshots"))
         combined_urls: list[str] = []
         seen_urls: set[str] = set()
-        for url in [*user_urls, *(catalog or library)]:
+        source_gallery = library if screenshots_locked else (catalog or library)
+        for url in [*user_urls, *source_gallery]:
             if url in seen_urls:
                 continue
             provider = screenshot_provider_for_url(url)
@@ -1606,12 +1616,6 @@ class LibraryMixin(ApiBase):
                 }
             updated_fields["title"] = title.strip()
 
-        def update_game_fn(
-            game_id: int, fields: dict[str, object]
-        ) -> dict[str, object]:
-            # This bridge call is the Game Detail form: the one writer of commands.
-            return update_game(game_id, fields, allow_launch_commands=True)
-
         try:
             stored = get_game(coerced_id)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
@@ -1673,10 +1677,24 @@ class LibraryMixin(ApiBase):
         }
         from core.thread_details import BASELINE_COLUMN
 
+        before_locked = effective_locked_fields(stored)
         triggers_source_resolve = BASELINE_COLUMN not in updated_fields and (
             has_links_update
             or any(key in updated_fields for key in source_trigger_keys)
         )
+
+        snapshot_screens = None
+        if (
+            "screenshots" not in before_locked
+            and (
+                METADATA_LOCKED_COLUMN in updated_fields
+                or LOCKED_FIELDS_COLUMN in updated_fields
+            )
+            and is_field_locked({**stored, **updated_fields}, "screenshots")
+            and self._catalog_enabled()
+        ):
+            # Catalog images take precedence over the last thread-page copy.
+            snapshot_screens = _catalog_gallery(stored)
 
         try:
             if has_links_update:
@@ -1690,16 +1708,18 @@ class LibraryMixin(ApiBase):
                     *_existing_site_links(cast(list[object], raw_links)),
                     *manual_links,
                 ]
-                applied_fields = update_game(
-                    coerced_id,
-                    updated_fields,
-                    user_links=links_to_save,
-                    allow_launch_commands=True,
-                )
             else:
-                applied_fields = (
-                    update_game_fn(coerced_id, updated_fields) if updated_fields else {}
-                )
+                links_to_save = None
+            # Source Undo carries the resolver baseline. Keep subsequent locks
+            # intact, but allow ordinary edits to protected fields.
+            applied_fields = update_game(
+                coerced_id,
+                updated_fields,
+                user_links=links_to_save,
+                allow_launch_commands=True,
+                respect_locks=BASELINE_COLUMN in updated_fields,
+                snapshot_screenshots=snapshot_screens,
+            )
         except _SiteLinkError as exc:
             err_resp: dict[str, object] = {
                 "success": False,
@@ -1713,6 +1733,8 @@ class LibraryMixin(ApiBase):
             return {"success": False, "error": str(exc), "error_code": exc.code}
         except ManualDetailError as exc:
             return {"success": False, "error": str(exc), "error_code": exc.code}
+        except MetadataLockError as exc:
+            return {"success": False, "error": str(exc), "error_code": exc.code}
         except SeriesError as exc:
             return {"success": False, "error": str(exc), "error_code": "invalid_series"}
         except LaunchCommandError as exc:
@@ -1725,6 +1747,14 @@ class LibraryMixin(ApiBase):
             return self._integrity_error_response(exc)
         except (sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
             return {"success": False, "error": str(exc) or "Could not update game"}
+
+        if BASELINE_COLUMN not in updated_fields and (
+            METADATA_LOCKED_COLUMN in applied_fields
+            or LOCKED_FIELDS_COLUMN in applied_fields
+        ):
+            after_locked = effective_locked_fields({**stored, **applied_fields})
+            if before_locked - after_locked:
+                triggers_source_resolve = True
 
         if triggers_source_resolve:
             self.source_resolver.enqueue([coerced_id])

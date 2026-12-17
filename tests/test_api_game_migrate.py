@@ -656,3 +656,126 @@ def test_replace_keeps_live_other_site_thread(tmp_path, monkeypatch):
         assert game["lc_url"] == "https://lewdcorner.com/threads/2999/"
     finally:
         conn.close()
+
+
+def test_ignore_and_unlink_while_locked_reset_stale_observations_then_reconcile_on_unlock(
+    tmp_path, monkeypatch
+):
+    """Ignoring or unlinking while locked clears stale observations without touching frozen values, then unlock re-resolves."""
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        # Add a DLsite catalog entry with tag mapping and partner link to F95 1005.
+        conn.executescript(
+            """
+            INSERT INTO meta (key, value) VALUES ('built_at', '2026-12-01T00:00:00Z');
+            INSERT INTO f95_tag_names (id, name) VALUES (1, 'moe'), (2, 'rpg');
+            INSERT INTO tag_map (site, tag_id, name, action, target) VALUES
+              ('dlsite', '001', 'Moe', 'tag', 'moe'),
+              ('dlsite', '*', '', 'keep', '');
+            INSERT INTO dlsite_works (product_id, title, title_en, circle, circle_en, genres_en, url, first_seen, last_seen) VALUES
+              ('RJ9001', 'タイトル', 'DLsite Title', 'サークル', 'DLsite Circle', '["Moe"]', 'https://www.dlsite.com/maniax/work/=/product_id/RJ9001.html', '2026-01-01', '2026-12-01');
+            INSERT INTO game_groups (group_key, src, id) VALUES
+              ('g:locked-combo', 'f95', '1005'),
+              ('g:locked-combo', 'dlsite', 'RJ9001');
+            """
+        )
+        conn.commit()
+
+        api = _api(tmp_path, monkeypatch)
+        try:
+            gid = database.add_game(
+                "Frozen User Title",
+                "/games/LockedCombo/Game.exe",
+                f95_url="https://f95zone.to/threads/1005/",
+                tags="3dcg, moe, my-tag",
+                screenshots=["https://attachments.f95zone.to/frozen-keep.jpg"],
+                user_links=[
+                    {
+                        "source": "dlsite",
+                        "id": "RJ9001",
+                        "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ9001.html",
+                    }
+                ],
+            )
+            assert gid is not None
+            _ = database.update_game(
+                gid,
+                {
+                    "f95_tags": "3dcg",
+                    "source_tags": json.dumps({"dlsite": ["moe"]}),
+                    "f95_latest_version": "1.0",
+                    "latest_version": "1.0",
+                    "latest_site": "f95",
+                    "overview": "Frozen user overview",
+                    "locked_fields": ["title", "overview", "tags", "screenshots"],
+                },
+            )
+            database.upsert_game_source_state(
+                gid,
+                "f95",
+                "1005",
+                "own",
+                field_values={"title": "Removed Old Thread", "overview": "Stale F95"},
+                values_at="2026-12-01T00:00:00Z",
+                latest_version="1.0",
+            )
+            database.upsert_game_source_state(
+                gid,
+                "dlsite",
+                "RJ9001",
+                "own",
+                field_values={"title": "DLsite Title", "tags": ["moe"]},
+                values_at="2026-12-01T00:00:00Z",
+            )
+
+            # 1. Ignore DLsite while tags are locked: visible tags and edit baseline stay frozen.
+            ignored_res = api.set_game_source_ignored(gid, "dlsite", "RJ9001", True)
+            assert ignored_res["success"] is True
+            row = cast(dict[str, object], database.get_game(gid))
+            assert row["tags"] == "3dcg, moe, my-tag"
+            assert json.loads(str(row["source_tags"])) == {"dlsite": ["moe"]}
+
+            # 2. Unlink removed F95 thread while locked: stale F95 observation clears,
+            # while frozen title, overview, tags and screenshots stay intact.
+            unlinked = api.unlink_game_thread(gid, "f95")
+            assert unlinked["success"] is True
+            assert api.source_resolver.wait_idle(timeout=5.0)
+            after_unlink = cast(dict[str, object], database.get_game(gid))
+            assert after_unlink["f95_url"] == ""
+            assert after_unlink["f95_latest_version"] == ""
+            assert after_unlink["title"] == "Frozen User Title"
+            assert after_unlink["overview"] == "Frozen user overview"
+            assert after_unlink["tags"] == "3dcg, moe, my-tag"
+            assert json.loads(str(after_unlink["screenshots"])) == [
+                "https://attachments.f95zone.to/frozen-keep.jpg"
+            ]
+            states_after_unlink = database.get_game_source_states([gid]).get(gid, {})
+            assert "f95" not in states_after_unlink
+
+            # 3. Unlock tags -> reconciles against active sources (DLsite is ignored),
+            # dropping "moe" while keeping F95's last "3dcg" and user's "my-tag".
+            _ = api.update_game(
+                gid, {"locked_fields": ["title", "overview", "screenshots"]}
+            )
+            assert api.source_resolver.wait_idle(timeout=5.0)
+            after_unlock_tags = cast(dict[str, object], database.get_game(gid))
+            assert after_unlock_tags["tags"] == "3dcg, my-tag"
+            assert json.loads(str(after_unlock_tags["source_tags"])) == {"dlsite": []}
+            # Locked title/overview still frozen.
+            assert after_unlock_tags["title"] == "Frozen User Title"
+            assert after_unlock_tags["overview"] == "Frozen user overview"
+
+            # 4. Re-enable DLsite and unlock remaining fields -> manually edited title
+            # retains implicit edit protection (no baseline -> user-set), while
+            # DLsite's "moe" tag returns on active source reconciliation.
+            _ = api.set_game_source_ignored(gid, "dlsite", "RJ9001", False)
+            _ = api.update_game(gid, {"locked_fields": []})
+            assert api.source_resolver.wait_idle(timeout=5.0)
+            final = cast(dict[str, object], database.get_game(gid))
+            assert final["title"] == "Frozen User Title"
+            assert "moe" in str(final["tags"])
+            assert "my-tag" in str(final["tags"])
+        finally:
+            api.source_resolver.shutdown()
+    finally:
+        conn.close()

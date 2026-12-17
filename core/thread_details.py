@@ -13,6 +13,8 @@ import json
 from collections.abc import Mapping
 from typing import cast
 
+from core.metadata_locks import effective_locked_fields
+
 THREAD_DETAIL_FIELDS: tuple[str, ...] = (
     "overview",
     "original_title",
@@ -107,6 +109,7 @@ def merge_thread_details(
 ) -> dict[str, object]:
     """Column updates that apply `catalog` to a game row; {} when nothing changes."""
     raw_baseline = _decoded(current.get(BASELINE_COLUMN))
+    locked = effective_locked_fields(current)
     baseline = (
         cast(dict[str, object], raw_baseline)
         if isinstance(raw_baseline, dict)
@@ -123,6 +126,8 @@ def merge_thread_details(
         *(f for f in THREAD_DETAIL_FIELDS if f in catalog),
         *(f for f in LC_FILL_FIELDS if f in catalog),
     ):
+        if field in locked:
+            continue
         new = normalize_detail(field, catalog.get(field))
         stored = normalize_detail(field, current.get(field))
         base_val = (

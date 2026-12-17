@@ -1,0 +1,222 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Run with playwright-cli run-code --filename tests/metadata_locks_ui_check.js.
+// Verifies whole-game and field lock toggles, nested lock preservation,
+// accessible descriptions, reset guards, unlock vs explicit reset, inline save
+// failure recovery, Overview lock sync, and light/dark/scaled/TV layouts.
+async page => {
+  const prevGames = await page.evaluate(() => localStorage.getItem('wlib-mock-games'));
+  const prevSettings = await page.evaluate(() => localStorage.getItem('wlib-mock-settings'));
+  const prevFail = await page.evaluate(() => localStorage.getItem('wlib-mock-lock-save-fail'));
+  const prevTheme = await page.evaluate(() => localStorage.getItem('wlib-theme'));
+  const prevScale = await page.evaluate(() => localStorage.getItem('wlib-interface-scale'));
+  const prevTv = await page.evaluate(() => localStorage.getItem('wlib-tv-mode'));
+  const url = page.url();
+  const fail = message => { throw Error(message); };
+  const check = (cond, message) => { if (!cond) fail(message); };
+
+  const pageErrors = [];
+  const onError = error => pageErrors.push(error.message);
+  page.on('pageerror', onError);
+  const images = /^https:\/\/example\.com\//;
+  const image = route => route.fulfill({
+    contentType: 'image/svg+xml',
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64"/>',
+  });
+  await page.route(images, image);
+
+  try {
+    await page.evaluate(() => {
+      localStorage.removeItem('wlib-mock-lock-save-fail');
+      localStorage.setItem('wlib-mock-games', JSON.stringify([
+        {
+          id: 901,
+          title: 'Source Title',
+          exe_path: '/games/lock-demo/game.exe',
+          ownership: 'owned',
+          f95_url: 'https://f95zone.to/threads/lock-demo.90100/',
+          developer: 'Studio Source',
+          engine: "Ren'Py",
+          cover_image_path: 'https://example.com/cover.jpg',
+          overview: 'Initial overview',
+          language: 'English',
+          rating: '4.6/5 (312 reviews)',
+          rating_count: 312,
+          rating_site: 'f95',
+          tags: '3dcg, rpg',
+          screenshots: ['https://example.com/s1.jpg'],
+          metadata_locked: false,
+          locked_fields: [],
+        },
+      ]));
+    });
+    await page.goto(new URL('/#/', url).toString());
+    await page.reload();
+    await page.getByRole('heading', { name: 'Your library' }).waitFor();
+
+    // Open Game Detail -> Info tab.
+    const card = page.locator('[data-game-id="901"]').first();
+    await card.waitFor();
+    await card.getByText('Source Title', { exact: true }).first().click();
+    const detail = page.getByRole('dialog');
+    await detail.waitFor();
+    await detail.getByRole('tab', { name: 'Info' }).click();
+
+    // 1. Edit Title manually so Reset appears.
+    const titleInput = detail.locator('#detail-title');
+    await titleInput.fill('Manual Custom Title');
+    await titleInput.press('Enter');
+    const resetTitleBtn = detail.getByTestId('reset-field-title');
+    await resetTitleBtn.waitFor();
+    check(!(await resetTitleBtn.isDisabled()), 'Unlocked edited title should have enabled Reset');
+
+    // 2. Lock title and cover individually; Reset on title must disable with explanation.
+    const lockTitleBtn = detail.getByTestId('lock-field-title');
+    const lockCoverBtn = detail.getByTestId('lock-field-cover_image_path');
+    const lockDevBtn = detail.getByTestId('lock-field-developer');
+
+    // A failed list save must roll back before another field can submit the list.
+    await page.evaluate(() => {
+      window.pywebview = { api: { update_game: () => new Promise(resolve => {
+        window.failTitleLock = () => {
+          delete window.pywebview;
+          resolve({ success: false, error: 'Failed to save title lock.' });
+        };
+      }) } };
+    });
+    await lockTitleBtn.click();
+    await page.waitForFunction(() => !!window.failTitleLock);
+    check(await lockCoverBtn.isDisabled(), 'Another field could save a pending lock');
+    await page.evaluate(() => window.failTitleLock());
+    await detail.getByTestId('lock-error-title').waitFor();
+    check(await lockTitleBtn.getAttribute('aria-pressed') === 'false', 'Failed lock did not roll back');
+    await lockTitleBtn.click();
+    check((await lockTitleBtn.getAttribute('aria-pressed')) === 'true', 'Title lock did not activate');
+    check(await resetTitleBtn.isDisabled(), 'Locked title must disable Reset');
+    check((await resetTitleBtn.getAttribute('data-reset-locked')) === 'true', 'Reset missing data-reset-locked');
+    const titleDescId = await resetTitleBtn.getAttribute('aria-describedby');
+    check(!!titleDescId, 'Disabled Reset must have aria-describedby');
+    const titleDescText = await detail.locator(`#${titleDescId}`).textContent();
+    check(/unlock title/i.test(titleDescText || ''), `Unexpected direct lock description: ${titleDescText}`);
+
+    await lockCoverBtn.click();
+    check((await lockCoverBtn.getAttribute('aria-pressed')) === 'true', 'Cover lock did not activate');
+
+    // 3. Toggle Lock all metadata ON -> masks and preserves nested field locks.
+    const lockAllBtn = detail.getByTestId('lock-all-metadata-toggle');
+    await lockAllBtn.click();
+    check((await lockAllBtn.getAttribute('aria-checked')) === 'true', 'Lock all metadata did not turn on');
+    check(await lockCoverBtn.isDisabled(), 'Individual lock must disable under Lock all metadata');
+    check(await lockDevBtn.isDisabled(), 'Unlocked individual field must disable under Lock all metadata');
+    check((await lockDevBtn.getAttribute('data-locked')) === 'true', 'Developer must appear protected under Lock all');
+    const masterDescText = await detail.locator('#detail-lock-all-desc').textContent();
+    check(/2 individual field locks/i.test(masterDescText || ''), `Expected nested count in lock-all desc: ${masterDescText}`);
+    const titleMasterDesc = await detail.locator(`#${titleDescId}`).textContent();
+    check(/Lock all metadata/i.test(titleMasterDesc || ''), `Expected Lock all metadata in reset desc: ${titleMasterDesc}`);
+
+    // 4. Turn Lock all metadata OFF -> title and cover stay locked, developer unlocks.
+    await lockAllBtn.click();
+    check((await lockAllBtn.getAttribute('aria-checked')) === 'false', 'Lock all metadata did not turn off');
+    check((await lockTitleBtn.getAttribute('data-lock-direct')) === 'true', 'Title lock was not preserved');
+    check((await lockCoverBtn.getAttribute('data-lock-direct')) === 'true', 'Cover lock was not preserved');
+    check((await lockDevBtn.getAttribute('data-locked')) === 'false', 'Developer did not unlock after Lock all off');
+    check(!(await lockDevBtn.isDisabled()), 'Developer lock button stayed disabled after Lock all off');
+
+    // 5. Unlock title -> manual edit remains until explicit Reset.
+    await lockTitleBtn.click();
+    check((await lockTitleBtn.getAttribute('aria-pressed')) === 'false', 'Title did not unlock');
+    check((await titleInput.inputValue()) === 'Manual Custom Title', 'Unlocking title overwrote manual edit');
+    check(!(await resetTitleBtn.isDisabled()), 'Unlocking title did not re-enable Reset');
+
+    // Explicit Reset restores source value.
+    await resetTitleBtn.click();
+    await page.waitForFunction(
+      () => document.querySelector('#detail-title')?.value === 'Source Title',
+      null,
+      { timeout: 5000 },
+    );
+
+    // 6. Inline save failure restores previous state without toast.
+    await page.evaluate(() => localStorage.setItem('wlib-mock-lock-save-fail', 'metadata_locked'));
+    await lockAllBtn.click();
+    const masterErr = detail.getByTestId('lock-error-metadata_locked');
+    await masterErr.waitFor();
+    check((await lockAllBtn.getAttribute('aria-checked')) === 'false', 'Failed lock-all toggle did not revert');
+
+    await page.evaluate(() => localStorage.setItem('wlib-mock-lock-save-fail', 'locked_fields'));
+    await lockDevBtn.click();
+    const devErr = detail.getByTestId('lock-error-developer');
+    await devErr.waitFor();
+    check((await lockDevBtn.getAttribute('aria-pressed')) === 'false', 'Failed field lock toggle did not revert');
+    await page.evaluate(() => localStorage.removeItem('wlib-mock-lock-save-fail'));
+
+    // 7. Overview locks sync with Info locks.
+    await detail.getByRole('tab', { name: 'Overview' }).click();
+    const overviewRatingLock = detail.getByTestId('overview-lock-field-rating');
+    const overviewTagsLock = detail.getByTestId('overview-lock-field-tags');
+    const overviewScreensLock = detail.getByTestId('overview-lock-field-screenshots');
+    await overviewRatingLock.click();
+    await overviewTagsLock.click();
+    await overviewScreensLock.click();
+    check((await overviewRatingLock.getAttribute('aria-pressed')) === 'true', 'Overview rating lock failed');
+    check((await overviewTagsLock.getAttribute('aria-pressed')) === 'true', 'Overview tags lock failed');
+    check((await overviewScreensLock.getAttribute('aria-pressed')) === 'true', 'Overview screenshots lock failed');
+
+    await detail.getByRole('tab', { name: 'Info' }).click();
+    check((await detail.getByTestId('lock-field-rating').getAttribute('aria-pressed')) === 'true', 'Info rating lock out of sync');
+    check((await detail.getByTestId('lock-field-tags').getAttribute('aria-pressed')) === 'true', 'Info tags lock out of sync');
+    check((await detail.getByTestId('lock-field-screenshots').getAttribute('aria-pressed')) === 'true', 'Info screenshots lock out of sync');
+
+    // 8. Check light, dark, scaled, and TV layouts.
+    for (const cfg of [
+      { theme: 'light', scale: '100', tv: 'off' },
+      { theme: 'dark', scale: '100', tv: 'off' },
+      { theme: 'dark', scale: '130', tv: 'off' },
+      { theme: 'dark', scale: '100', tv: 'on' },
+    ]) {
+      await page.evaluate(({ theme, scale, tv }) => {
+        localStorage.setItem('wlib-theme', theme);
+        localStorage.setItem('wlib-interface-scale', scale);
+        localStorage.setItem('wlib-tv-mode', tv);
+      }, cfg);
+      await page.reload();
+      await card.getByText('Source Title', { exact: true }).first().click();
+      await detail.getByRole('tab', { name: 'Info' }).click();
+      const protection = detail.getByTestId('metadata-protection-card');
+      await protection.waitFor();
+      const layout = await protection.evaluate(el => ({
+        light: document.documentElement.classList.contains('light'),
+        tv: document.documentElement.classList.contains('tv-mode'),
+        scale: Number(document.documentElement.style.getPropertyValue('--ui-scale')),
+        overflow: el.scrollWidth - el.clientWidth,
+      }));
+      check(layout.light === (cfg.theme === 'light') && layout.tv === (cfg.tv === 'on') &&
+        layout.scale === (layout.tv ? 1.5 : Number(cfg.scale) / 100) && layout.overflow <= 1,
+        'Unexpected protection layout ' + JSON.stringify({ cfg, layout }));
+      for (const key of ['rating', 'tags', 'screenshots', 'cover_image_path']) {
+        check(await detail.getByTestId('lock-field-' + key).getAttribute('aria-pressed') === 'true',
+          'Lock lost after reload for ' + key);
+      }
+    }
+
+    check(pageErrors.length === 0, `Page errors: ${pageErrors.join('; ')}`);
+    return { ok: true, checked: ['field-locks', 'nested-lock-all', 'reset-guards', 'unlock-vs-reset', 'inline-errors', 'overview-sync', 'layouts'] };
+  } finally {
+    page.off('pageerror', onError);
+    await page.unroute(images, image);
+    await page.evaluate(({ prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv }) => {
+      if (prevGames === null) localStorage.removeItem('wlib-mock-games');
+      else localStorage.setItem('wlib-mock-games', prevGames);
+      if (prevSettings === null) localStorage.removeItem('wlib-mock-settings');
+      else localStorage.setItem('wlib-mock-settings', prevSettings);
+      if (prevFail === null) localStorage.removeItem('wlib-mock-lock-save-fail');
+      else localStorage.setItem('wlib-mock-lock-save-fail', prevFail);
+      if (prevTheme === null) localStorage.removeItem('wlib-theme');
+      else localStorage.setItem('wlib-theme', prevTheme);
+      if (prevScale === null) localStorage.removeItem('wlib-interface-scale');
+      else localStorage.setItem('wlib-interface-scale', prevScale);
+      if (prevTv === null) localStorage.removeItem('wlib-tv-mode');
+      else localStorage.setItem('wlib-tv-mode', prevTv);
+    }, { prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv });
+    await page.reload();
+  }
+}

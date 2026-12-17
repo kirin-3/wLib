@@ -19,6 +19,11 @@ import {
   parseUserScreenshotLines,
   releaseDateError,
 } from "../../utils/manualDetails";
+import {
+  isFieldLocked,
+  isLockableField,
+  validateLockedFieldsInput,
+} from "../../utils/metadataLocks";
 import { mockAttachmentList, readMockAttachments, writeMockAttachments } from "./attachments";
 import { rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
 import { readMockCompanions, writeMockCompanions } from "./companions";
@@ -665,10 +670,11 @@ export class MockBackend {
           }
           return true;
         });
+        const screensLocked = isFieldLocked(game.metadata_locked, game.locked_fields, "screenshots");
         return {
           success: true,
           screenshots: combined.map(mockScreenshotUrls),
-          source: (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
+          source: !screensLocked && (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
           in_catalog: !!(game.f95_url || game.lc_url),
         };
       }
@@ -913,9 +919,54 @@ export class MockBackend {
           }
           fields.personal_bookmarks = checkedBookmarks.bookmarks;
         }
+        if ("metadata_locked" in fields || "locked_fields" in fields) {
+          const failHook = localStorage.getItem("wlib-mock-lock-save-fail") || "";
+          if (
+            failHook === "1" ||
+            (failHook === "metadata_locked" && "metadata_locked" in fields) ||
+            (failHook === "locked_fields" && "locked_fields" in fields)
+          ) {
+            return {
+              success: false,
+              error: "Could not save metadata lock.",
+              error_code: "lock_save_failed",
+            };
+          }
+        }
+        if ("metadata_locked" in fields) {
+          const rawLocked = fields.metadata_locked;
+          if (typeof rawLocked !== "boolean" && rawLocked !== 0 && rawLocked !== 1) {
+            return {
+              success: false,
+              error: "Metadata lock must be true or false.",
+              error_code: "invalid_metadata_locked",
+            };
+          }
+          fields.metadata_locked = Boolean(rawLocked);
+        }
+        if ("locked_fields" in fields) {
+          const checkedLocks = validateLockedFieldsInput(fields.locked_fields);
+          if (!checkedLocks.ok) {
+            return {
+              success: false,
+              error: checkedLocks.error,
+              error_code: "invalid_locked_fields",
+            };
+          }
+          fields.locked_fields = checkedLocks.fields;
+        }
         let filledFinishedVersion: string | undefined;
         const nextGames = games.map((game) => {
           if (game.id !== Number(args[0])) return game;
+          if ("thread_details_baseline" in fields) {
+            // Source Undo restores only fields that are still unlocked.
+            delete fields.thread_details_baseline;
+            for (const key of Object.keys(fields)) {
+              if (isLockableField(key) && isFieldLocked(game.metadata_locked, game.locked_fields, key)) {
+                delete fields[key];
+              }
+            }
+          }
           const merged: Record<string, unknown> = { ...game, ...fields };
           if ("exe_path" in fields && !("ownership" in fields)) {
             const installed = isInstalledPath(fields.exe_path);

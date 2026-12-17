@@ -4694,7 +4694,7 @@ def install_archive(
                 )
                 if new_override != os.path.normpath(old_override):
                     fields["save_path_override"] = new_override
-            _ = _db.update_game(int(game_id), fields)
+            _ = _db.update_game(int(game_id), fields, respect_locks=True)
             library_updated = True
             if old_root_for_targets and os.path.isdir(destination):
                 try:

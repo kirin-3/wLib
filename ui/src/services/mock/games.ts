@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { GameRecord } from "../api";
 import { resolveOwnership } from "../../utils/ownership";
+import { coerceMetadataLocked, normalizeLockedFields } from "../../utils/metadataLocks";
 
 export const RECENT_ACTIVITY_MOCK_GAMES: GameRecord[] = [
   {
@@ -88,6 +89,8 @@ export const readMockGames = (): GameRecord[] => {
                     url: item.url,
                   }))
               : [],
+            metadata_locked: coerceMetadataLocked(game.metadata_locked),
+            locked_fields: normalizeLockedFields(game.locked_fields),
           }))
       : [];
   } catch {

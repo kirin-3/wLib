@@ -16,6 +16,7 @@ from core import database
 from core.database import is_archived
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.f95zone import normalize_thread_url
+from core.metadata_locks import is_field_locked
 from core.source_tags import parse_source_tags
 from core.versions import has_update, normalize_version
 
@@ -76,13 +77,30 @@ def fill_empty_tags(url: str, tags: object) -> list[int]:
     with closing(database.get_connection()) as conn, conn:
         _ = conn.execute("BEGIN IMMEDIATE")
         rows = cast(
-            list[tuple[int, object, object, object, object]],
+            list[tuple[int, object, object, object, object, object, object]],
             conn.execute(
-                "SELECT id, tags, f95_tags, user_f95_tags, source_tags FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
+                "SELECT id, tags, f95_tags, user_f95_tags, source_tags, "
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
                 (normalized_url,),
             ).fetchall(),
         )
-        for game_id, current, baseline, kept, source_lists in rows:
+        for (
+            game_id,
+            current,
+            baseline,
+            kept,
+            source_lists,
+            metadata_locked,
+            locked_fields,
+        ) in rows:
+            if is_field_locked(
+                {
+                    "metadata_locked": metadata_locked,
+                    "locked_fields": locked_fields,
+                },
+                "tags",
+            ):
+                continue
             merged = fill_empty_f95_tags(
                 split_tags(current) or [],
                 split_tags(baseline),
@@ -161,7 +179,7 @@ def update_thread_edit_metadata(
             """SELECT id, f95_url, lc_url, lc_mode, thread_main_post_last_edit_at,
                       thread_main_post_checked_at, thread_completed, screenshots,
                       thread_onhold, thread_abandoned, thread_states_at, play_status,
-                      lc_thread_completed
+                      lc_thread_completed, metadata_locked, locked_fields
                FROM games WHERE f95_url = ?""",
             (normalized_url,),
         )
@@ -207,7 +225,13 @@ def update_thread_edit_metadata(
             fields.update(state_fields)
             if newly_abandoned and abandoned_ids is not None:
                 abandoned_ids.append(game_id)
-            if has_screenshots:
+            if has_screenshots and not is_field_locked(
+                {
+                    "metadata_locked": cast(object, game["metadata_locked"]),
+                    "locked_fields": cast(object, game["locked_fields"]),
+                },
+                "screenshots",
+            ):
                 try:
                     stored_raw = cast(object, game["screenshots"])
                     parsed_screenshots = cast(
@@ -443,14 +467,24 @@ class F95PageStore:
         changes: dict[int, dict[str, object]] = {}
         with closing(get_connection()) as conn:
             conn.row_factory = sqlite3.Row
+            _ = conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             _ = cursor.execute(
-                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags FROM games WHERE f95_url = ?",
+                "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags, "
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ?",
                 (normalized_url,),
             )
             for game in cast(list[sqlite3.Row], cursor.fetchall()):
                 game_id = cast(object, game["id"])
                 if not isinstance(game_id, int):
+                    continue
+                if is_field_locked(
+                    {
+                        "metadata_locked": cast(object, game["metadata_locked"]),
+                        "locked_fields": cast(object, game["locked_fields"]),
+                    },
+                    "tags",
+                ):
                     continue
                 fields: dict[str, object] = {}
                 previous: dict[str, object] = {}
