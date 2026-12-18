@@ -13,6 +13,7 @@ import sqlite3
 from collections.abc import Mapping, Sequence
 
 from core import f95zone, lewdcorner
+from core.source_choices import sites_off
 from core.sources.base import DEV_STATUSES, THREAD_COLUMNS, DevStatus, SourceRef
 from core.sources.identity import source_in_use
 
@@ -108,14 +109,29 @@ def legacy_site_state(
     `core.sources.state.legacy_from_rows()` reads these rows back to the same
     columns.
     """
-    external_id = thread_id(game, site)
+    off = sites_off()
+    f95_id = thread_id(game, "f95")
+    external_id = f95_id if site == "f95" else thread_id(game, site)
     if not external_id:
         return None
-    same_thread = row is not None and text(row.get("external_id")) == external_id
-    f95_id = thread_id(game, "f95")
-    f95_on = bool(f95_id) and source_in_use(
-        game, SourceRef("f95", f95_id, text(game.get(THREAD_COLUMNS["f95"])))
+    return _site_state(game, site, external_id, row, _uses_f95(game, f95_id, off), off)
+
+
+def _uses_f95(game: Mapping[str, object], f95_id: str, off: frozenset[str]) -> bool:
+    return bool(f95_id) and source_in_use(
+        game, SourceRef("f95", f95_id, text(game.get(THREAD_COLUMNS["f95"]))), off=off
     )
+
+
+def _site_state(
+    game: Mapping[str, object],
+    site: str,
+    external_id: str,
+    row: StateRow | None,
+    f95_on: bool,
+    off: frozenset[str],
+) -> dict[str, str]:
+    same_thread = row is not None and text(row.get("external_id")) == external_id
     if site == "f95":
         state = {
             "external_id": external_id,
@@ -139,10 +155,12 @@ def legacy_site_state(
         "latest_version": text(game.get("lc_latest_version")),
         "latest_at": text(game.get("lc_latest_at")),
     }
-    lc_on = source_in_use(
-        game, SourceRef("lc", external_id, text(game.get(THREAD_COLUMNS["lc"])))
-    )
     if not f95_on:
+        lc_on = source_in_use(
+            game,
+            SourceRef("lc", external_id, text(game.get(THREAD_COLUMNS["lc"]))),
+            off=off,
+        )
         # LC decides the thread flags of an LC-only game; they are its status
         # (its LC Completed flag is not read back for it).
         state["dev_status"] = status_from_flags(game)
@@ -238,13 +256,19 @@ def reconcile_legacy_state(
         tuple(THREAD_COLUMNS),
     )
     writes: list[tuple[object, ...]] = []
+    # Read the same device policy for the entire transaction. Both rows
+    # depend on the same per-game F95 decision, including ignored links.
+    off = sites_off()
     for game in games:
         game_id = int(str(game["id"]))
+        f95_id = thread_id(game, "f95")
+        f95_on = _uses_f95(game, f95_id, off)
         for site in THREAD_COLUMNS:
-            row = rows.get((game_id, site))
-            wanted = legacy_site_state(game, site, row)
-            if wanted is None:
+            external_id = f95_id if site == "f95" else thread_id(game, site)
+            if not external_id:
                 continue
+            row = rows.get((game_id, site))
+            wanted = _site_state(game, site, external_id, row, f95_on, off)
             if row is not None and all(
                 row.get(key) == wanted[key] for key in ("external_id", *_STATE_KEYS)
             ):
