@@ -44,6 +44,7 @@ import { applyMockSeriesFields, respondMockSeries } from "./series";
 import { MockF95Account } from "./f95Account";
 import { MockDlsiteAccount, mockDlsiteAccount } from "./dlsiteAccount";
 import {
+  mockGetGameFieldExplanations,
   mockGetGameSources,
   mockResetGameFields,
   mockSetGamePrimarySource,
@@ -3370,6 +3371,8 @@ export class MockBackend {
         return { success: true, mock: true };
       case "get_game_sources":
         return mockGetGameSources(Number(args[0]));
+      case "get_game_field_explanations":
+        return mockGetGameFieldExplanations(Number(args[0]));
       case "set_game_primary_source":
         return mockSetGamePrimarySource(Number(args[0]), String(args[1] ?? ""));
       case "attach_game_source":

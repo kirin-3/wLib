@@ -21,6 +21,7 @@ import pytest
 
 from core import database
 from core.api import Api
+from core.sources.evidence_storage import FieldOrigin
 from core.api_mixins.base import (
     SOURCE_TAGS_MERGED_ONCE_SETTING,
     SOURCES_RESOLVED_ONCE_SETTING,
@@ -36,6 +37,21 @@ JPG = b"\xff\xd8\xff\xe0" + b"\x00" * 64 + b"\xff\xd9"
 TIME_RE = re.compile(
     r"^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})?$"
 )
+
+
+def applied_rating(game_id: int, site: str, external_id: str, value: str) -> None:
+    """Record that a resolve pass applied `value` from this listing.
+
+    The rating site comes only from this origin, never from equal values.
+    """
+    database.record_field_origins(
+        game_id,
+        {
+            "rating": FieldOrigin(
+                "rating", site, external_id, "catalog", "", "automatic", value
+            )
+        },
+    )
 
 
 def _name(index: int, extension: str) -> str:
@@ -101,6 +117,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
     database.upsert_game_source_state(
         alpha, "f95", "100", "own", field_values={"rating": "4.5"}
     )
+    applied_rating(alpha, "f95", "100", "4.5")
     _ = database.add_game_launch_target(alpha, "Part two", "/games/alpha/part2", 1)
     _ = database.add_game_launch_target(alpha, "Config", "/games/alpha/config", 0)
 
@@ -121,6 +138,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
     database.upsert_game_source_state(
         beta, "lc", "200", "own", field_values={"rating": "3.9"}
     )
+    applied_rating(beta, "lc", "200", "3.9")
 
     # 3. Cached remote cover, DLsite link with its own rating, primary source.
     gamma = add("Gamma Cached", rating="4.5/5")
@@ -146,6 +164,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
         "own",
         field_values={"rating": "4.5/5", "rating_count": 120},
     )
+    applied_rating(gamma, "dlsite", "RJ01", "4.5/5")
 
     # 4. Remote cover only (not cached), store links, a group rating source.
     delta = add("Delta Remote", rating="7.2")
@@ -170,6 +189,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
     database.upsert_game_source_state(
         delta, "vndb", "v18", "group", field_values={"rating": "7.2"}
     )
+    applied_rating(delta, "vndb", "v18", "7.2")
 
     # 5. Missing local cover file; an ignored group source; a differing rating.
     epsilon = add(
@@ -180,6 +200,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
     database.upsert_game_source_state(
         epsilon, "vndb", "v19", "group", field_values={"rating": "2.0"}
     )
+    applied_rating(epsilon, "vndb", "v19", "2.0")
     database.upsert_game_source_state(
         epsilon, "f95", "500", "own", field_values={"rating": "3.0"}
     )
@@ -200,6 +221,7 @@ def build_fixture_library(data_dir: Path) -> dict[str, int]:
     database.upsert_game_source_state(
         zeta, "steam", "456", "own", field_values={"rating": "8.0"}
     )
+    applied_rating(zeta, "steam", "456", "8.0")
     database.update_settings({"sources_off": json.dumps(["steam"])})
 
     # 7. No rating, no cover, both thread kinds, screenshots.

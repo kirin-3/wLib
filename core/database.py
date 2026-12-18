@@ -11,12 +11,22 @@ import re
 import time
 import os
 import json
-from collections.abc import Callable, Collection, Generator, Mapping, Sequence
+from collections.abc import (
+    Callable,
+    Collection,
+    Generator,
+    Iterable,
+    Mapping,
+    Sequence,
+)
 from contextlib import closing, contextmanager, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import NamedTuple, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, NamedTuple, Protocol, TypedDict, cast
 from urllib.parse import urlsplit
+
+if TYPE_CHECKING:
+    from core.field_evidence import FieldOrigin, Observation
 
 from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import extract_thread_id, normalize_thread_url, thread_urls_match
@@ -1043,6 +1053,70 @@ def prune_game_source_states(
     )
 
 
+def get_field_evidence(
+    game_ids: Sequence[int],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> dict[int, list[Observation]]:
+    """Stored per-field observations by game id (`source_field_evidence`)."""
+    from core.sources.evidence_storage import read_evidence
+
+    if connection is not None:
+        return read_evidence(game_ids, connection=connection)
+    with closing(get_connection()) as conn:
+        return read_evidence(game_ids, connection=conn)
+
+
+def record_field_evidence(
+    game_id: int,
+    observations: Iterable[Observation],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> int:
+    """Keep each usable observation that is fresher than the stored one.
+
+    Missing values, failed reads and partial responses never erase a stored
+    observation. Device-local: no sync trigger watches the table.
+    """
+    from core.sources.evidence_storage import record_observations
+
+    if connection is None:
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            return record_observations(game_id, observations, connection=conn)
+    return record_observations(game_id, observations, connection=connection)
+
+
+def get_field_origins(
+    game_ids: Sequence[int],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> dict[int, dict[str, FieldOrigin]]:
+    """Where each applied field value came from (`game_field_origins`)."""
+    from core.sources.evidence_storage import read_origins
+
+    if connection is not None:
+        return read_origins(game_ids, connection=connection)
+    with closing(get_connection()) as conn:
+        return read_origins(game_ids, connection=conn)
+
+
+def record_field_origins(
+    game_id: int,
+    origins: Mapping[str, FieldOrigin],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> int:
+    """Store where newly accepted field values came from (device-local)."""
+    from core.sources.evidence_storage import record_origins
+
+    if connection is None:
+        with closing(get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            return record_origins(game_id, origins, connection=conn)
+    return record_origins(game_id, origins, connection=connection)
+
+
 def find_game_by_f95_url(
     url: object, exclude_id: int | None = None
 ) -> dict[str, object] | None:
@@ -1813,6 +1887,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             _ = cursor.execute(
                 f"ALTER TABLE game_source_state ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             )
+
+    # Device-local per-field source evidence and applied origins
+    # (metadata-resolution foundations). Additive, never exported or synced,
+    # and watched by no sync trigger; older wLib ignores both tables.
+    from core.sources.evidence_storage import create_tables as create_evidence_tables
+
+    create_evidence_tables(cursor)
 
     # Device-local cache of the signed-in DLsite account's game purchases
     # (design D2). Never exported, synced or backed up; older wLib ignores it.
@@ -3586,7 +3667,7 @@ def get_cover_cache_work() -> list[dict[str, object]]:
         rows = cast(
             list[sqlite3.Row],
             conn.execute(
-                "SELECT id, cover_image_path, cover_cache, cover_cache_url FROM games WHERE COALESCE(cover_image_path, '') != '' OR cover_cache IS NOT NULL"
+                "SELECT id, cover_image_path, cover_cache, cover_cache_url, ignored_sources, lc_mode FROM games WHERE COALESCE(cover_image_path, '') != '' OR cover_cache IS NOT NULL"
             ).fetchall(),
         )
         return [

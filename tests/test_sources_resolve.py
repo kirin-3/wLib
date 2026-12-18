@@ -1,5 +1,6 @@
 # pyright: reportMissingImports=false
 # SPDX-License-Identifier: GPL-3.0-or-later
+import itertools
 import json
 
 
@@ -13,6 +14,9 @@ from core.sources import (
     merge_source_values,
     user_set_fields,
 )
+from core.sources.evidence import Observation, freshest
+from core.sources.fields import AcquisitionPath
+from core.sources.selection import Candidate, SelectionInputs, select_fields
 from core.thread_details import BASELINE_COLUMN
 
 
@@ -351,3 +355,145 @@ def test_merge_thread_details_respects_locks():
     assert "external_links" not in updates_all
     assert updates_all["version"] == "1.2"
     assert updates_all["thread_completed"] == "1"
+
+
+# --- Shared selector (metadata-resolution foundations, task 2.1) ---
+
+_F95 = SourceRef("f95", "100", "https://f95zone.to/threads/100/")
+_DLSITE = SourceRef(
+    "dlsite", "RJ01", "https://www.dlsite.com/maniax/work/=/product_id/RJ01.html"
+)
+_VNDB = SourceRef("vndb", "v1", "https://vndb.org/v1")
+
+
+def test_selection_ignores_input_order():
+    values = {
+        "f95": {"developer": "F95 Dev", "rating": "4.0/5", "rating_count": None},
+        "dlsite": {
+            "title": "DL Title",
+            "rating": "4.6/5 (12 reviews)",
+            "rating_count": 12,
+        },
+        "vndb": {"title": "VN Title", "overview": "VN overview"},
+    }
+    expected = choose({}, [_F95, _DLSITE, _VNDB], values)
+    assert expected["title"] == "DL Title"
+    for refs in itertools.permutations([_F95, _DLSITE, _VNDB]):
+        shuffled = dict(reversed(list(values.items())))
+        assert choose({}, list(refs), shuffled) == expected
+        assert choose({"primary_source": "vndb"}, list(refs), values)["title"] == (
+            "VN Title"
+        )
+
+
+def test_rating_and_count_stay_paired():
+    values = {
+        # The selected rating has no count; another provider has one.
+        "f95": {"rating": "4.0/5", "rating_count": None},
+        "dlsite": {"rating": "4.6/5 (12 reviews)", "rating_count": 12},
+    }
+    chosen = choose({}, [_F95, _DLSITE], values)
+    assert (chosen["rating"], chosen["rating_count"]) == ("4.0/5", None)
+    chosen = choose({"primary_source": "dlsite"}, [_F95, _DLSITE], values)
+    assert (chosen["rating"], chosen["rating_count"]) == ("4.6/5 (12 reviews)", 12)
+
+
+def test_empty_candidates_retain_the_library_value():
+    decisions = select_fields(
+        SelectionInputs([], current={"title": "Mine", "rating": "", "overview": ""})
+    )
+    assert decisions["title"].reason == "retained"
+    assert decisions["title"].value == "Mine"
+    assert not decisions["title"].has_candidate
+    assert decisions["overview"].value == ""
+    assert choose({"title": "Mine"}, [], {}) == {}
+
+
+def test_explicit_primary_selected_protected_and_automatic_reasons():
+    candidates = [
+        Candidate("f95", "100", {"title": "F95 Title", "overview": "F95 text"}),
+        Candidate("vndb", "v1", {"title": "VN Title", "developer": "VN Dev"}),
+    ]
+    automatic = select_fields(SelectionInputs(candidates))
+    assert automatic["title"].reason == "automatic"
+    assert automatic["title"].site == "f95"
+    # A default is shown as automatic, never as an explicit primary.
+    inherited = select_fields(SelectionInputs(candidates, explicit_primary="vndb"))
+    assert (inherited["title"].site, inherited["title"].reason) == ("vndb", "inherited")
+    # The explicit primary lacks an overview: the built-in order fills it.
+    assert (inherited["overview"].site, inherited["overview"].reason) == (
+        "f95",
+        "automatic",
+    )
+    selected = select_fields(
+        SelectionInputs(candidates, field_choice={"title": "vndb"})
+    )
+    assert (selected["title"].site, selected["title"].reason) == ("vndb", "selected")
+    protected = select_fields(
+        SelectionInputs(
+            candidates, protected=frozenset({"title"}), current={"title": "Mine"}
+        )
+    )
+    assert protected["title"].reason == "protected"
+    assert (protected["title"].value, protected["title"].candidate) == (
+        "Mine",
+        "F95 Title",
+    )
+    restricted = select_fields(
+        SelectionInputs(candidates, restricted=frozenset({("f95", "title")}))
+    )
+    assert restricted["title"].site == "vndb"
+
+
+def test_equal_observation_times_resolve_the_same_way_in_any_order():
+    at = "2026-11-10T00:00:00Z"
+    catalog = Observation("f95", "100", "title", AcquisitionPath.CATALOG, at, "Copy")
+    page = Observation("f95", "100", "title", AcquisitionPath.PAGE, at, "Direct")
+    unknown = Observation("f95", "100", "title", AcquisitionPath.LIVE, "", "No time")
+    other = Observation("f95", "099", "title", AcquisitionPath.PAGE, at, "Other id")
+    for items in itertools.permutations([catalog, page, unknown]):
+        assert freshest(items) == page
+    # Same time and path: the smaller listing identity is the stable tie break.
+    for items in itertools.permutations([page, other]):
+        assert freshest(items) == other
+    # A known time outranks an unknown one, whatever the path.
+    assert freshest([unknown, catalog]) == catalog
+    assert freshest([]) is None
+
+
+def test_invalid_observation_time_cannot_displace_a_known_time():
+    known = Observation(
+        "vndb",
+        "v1",
+        "title",
+        AcquisitionPath.CATALOG,
+        "2026-01-01T11:00:00Z",
+        "Original",
+    )
+    invalid = Observation(
+        "vndb", "v1", "title", AcquisitionPath.LIVE, "unknown", "Older"
+    )
+    assert freshest([invalid, known]) == known
+
+
+def test_restricted_purchase_does_not_supply_projection_values():
+    from core.sources.field_state import overlay_evidence
+
+    purchase = Observation(
+        "dlsite",
+        "RJ123456",
+        "title",
+        AcquisitionPath.PURCHASE,
+        "2026-01-02",
+        "Personal",
+    )
+    catalog = Observation(
+        "dlsite", "RJ123456", "title", AcquisitionPath.CATALOG, "2026-01-01", "Public"
+    )
+    allowed = frozenset({AcquisitionPath.CATALOG})
+    hidden, _ = overlay_evidence({"title": "Personal"}, [purchase], allowed)
+    assert not hidden
+    shown, evidence = overlay_evidence(
+        {"title": "Personal"}, [purchase, catalog], allowed
+    )
+    assert shown["title"] == "Public" and evidence["title"].path == "catalog"

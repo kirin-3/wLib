@@ -29,7 +29,7 @@ from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 6
+INDEX_FORMAT = 7
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -686,6 +686,37 @@ def _sort_title(title: str) -> str:
     return normalize_text(title) or title.casefold()
 
 
+# The card fields the shared selector decides (`core/sources/selection.py`).
+CARD_FIELDS: tuple[str, ...] = ("title", "developer", "cover_image_path", "engine")
+
+
+def card_fields(entries: Iterable[Entry]) -> dict[str, str]:
+    """A group's title, developer, cover and engine through the shared selector.
+
+    Discover inputs: catalog evidence only, no personal choice (no primary,
+    no per-field choice) and covers the window may load (`card_cover_url`
+    already empties a LewdCorner image, so it gives no candidate). With the
+    same inputs the library and Add Game choose the same values.
+    """
+    from core.sources.selection import Candidate, SelectionInputs, select_fields
+
+    candidates = [
+        Candidate(
+            entry.site,
+            entry.id,
+            {
+                "title": entry.title,
+                "developer": entry.developer,
+                "cover_image_path": entry.cover,
+                "engine": entry.engine,
+            },
+        )
+        for entry in entries
+    ]
+    decisions = select_fields(SelectionInputs(candidates, fields=CARD_FIELDS))
+    return {name: decisions[name].value for name in CARD_FIELDS}
+
+
 def _card(
     key: str, members: list[Entry], steam: Mapping[Node, list[str]]
 ) -> tuple[tuple[object, ...], dict[str, tuple[str, bool]], set[tuple[str, str]]]:
@@ -694,8 +725,9 @@ def _card(
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     ordered = [by_site[site] for site in SITE_ORDER if site in by_site]
     f95, lc = by_site.get("f95"), by_site.get("lc")
-    title = _first(entry.title for entry in ordered)
-    developer = _first(entry.developer for entry in ordered)
+    shown = card_fields(ordered)
+    title = shown["title"]
+    developer = shown["developer"]
     version, latest = lewdcorner.pick_latest(
         (f95.version, f"{f95.updated_ts:020d}") if f95 else None,
         (lc.version, f"{lc.updated_ts:020d}") if lc else None,
@@ -711,11 +743,7 @@ def _card(
             None,
         )
         version, version_site = (other.version, other.site) if other else ("", "")
-    cover = _first(
-        by_site[site].cover
-        for site in ("f95", "dlsite", "vndb", "ryuugames", "steam", "itch", "lc")
-        if site in by_site
-    )
+    cover = shown["cover_image_path"]
     # Tag key -> (display name, from F95). The F95 name wins; an LC slug
     # shows with spaces.
     tags: dict[str, tuple[str, bool]] = {}
@@ -734,7 +762,7 @@ def _card(
     vndb = by_site.get("vndb")
     # Without a thread status, VNDB's development status.
     status = thread.status if thread else (vndb.status if vndb else "")
-    engine = (f95.engine if f95 else "") or (lc.engine if lc else "")
+    engine = shown["engine"]
     rating = f95.rating if f95 else None
     count = f95.rating_count if f95 else None
     weighted = weighted_rating(rating, count)
@@ -1515,7 +1543,10 @@ def _https_url(value: object) -> str:
 
 
 def entry_details(
-    catalog_path: str | os.PathLike[str], card: Mapping[str, object]
+    catalog_path: str | os.PathLike[str],
+    card: Mapping[str, object],
+    *,
+    lc_plus: bool = False,
 ) -> dict[str, object]:
     """Preview details of a group's entries, read from the catalog.
 
@@ -1582,7 +1613,10 @@ def entry_details(
                 [int(ids["f95"])],
             )
         lc: dict[str, object] = {}
-        if "lc" in ids and "lc_thread_details" in tables:
+        premium = any(
+            str(entry.get("tier") or "").casefold() == "premium" for entry in entries
+        )
+        if "lc" in ids and "lc_thread_details" in tables and (lc_plus or not premium):
             lc = _one(
                 conn,
                 "SELECT overview, languages, language, release_text FROM lc_thread_details "
@@ -1598,20 +1632,27 @@ def entry_details(
                 + "WHERE w.product_id = ?",
                 [ids["dlsite"]],
             )
-    overview = (
-        str(f95.get("overview") or "").strip() or str(lc.get("overview") or "").strip()
+    from core.sources.selection import Candidate, SelectionInputs, select_fields
+
+    descriptions = select_fields(
+        SelectionInputs(
+            [
+                Candidate(site, ids[site], data)
+                for site, data in (("f95", f95), ("lc", lc))
+                if data
+            ],
+            fields=("overview", "original_title", "language"),
+        )
     )
-    if overview:
-        details["overview"] = overview
-    original = str(f95.get("original_title") or "").strip()
-    if original:
-        details["original_title"] = original
+    for name in ("overview", "original_title"):
+        if descriptions[name].has_candidate:
+            details[name] = descriptions[name].value
     aliases = _strings(f95.get("aliases"))
     if aliases:
         details["aliases"] = aliases
     languages = _strings(f95.get("languages")) or _strings(lc.get("languages"))
     if not languages:
-        single = str(f95.get("language") or lc.get("language") or "").strip()
+        single = descriptions["language"].value
         languages = [single] if single else []
     if languages:
         details["languages"] = languages

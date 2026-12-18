@@ -207,6 +207,41 @@ For F95 and LC the legacy `games` columns (`f95_latest_version`, `f95_latest_at`
 
 `idx_game_source_state_source(source, external_id)` indexes lookups by source identity.
 
+`field_values` and `values_at` are the compatibility projection of the field evidence below: the resolver prefers `source_field_evidence` and reads `field_values` only for fields that have no evidence yet.
+
+### Table: `source_field_evidence`
+
+Device-local, added after wLib 1.1.0 (metadata-resolution foundations, `core/sources/evidence_storage.py`). The current, freshest observation of each field of each exact listing a game uses. Never exported, synced or backed up, and no sync trigger watches it, so writing it never moves `sync_local_modified_at`. Older wLib ignores the table. Deleting a game cascades to its rows.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `game_id` | `INTEGER NOT NULL` | References `games.id` with `ON DELETE CASCADE`. |
+| `source` | `TEXT NOT NULL` | Provider id. |
+| `external_id` | `TEXT NOT NULL` | Normalized listing ID at that provider. |
+| `scope` | `TEXT NOT NULL DEFAULT ''` | `''` for the listing's own (selected) edition; another qualifier (such as `release:<id>`) is kept but never selected. |
+| `field` | `TEXT NOT NULL` | A resolved field (`title`, `developer`, `cover_image_path`, `rating`, `engine`, `overview`, `original_title`, `language`). Primary key is `(game_id, source, external_id, scope, field)`. |
+| `path` | `TEXT NOT NULL` | `catalog`, `page`, `live`, `purchase`, `extension`, or `unknown` (seeded from a `game_source_state` row written before field evidence). |
+| `observed_at` | `TEXT NOT NULL DEFAULT ''` | ISO time the source was observed: the catalog row's `last_seen` (detail fields: `fetched_at`), or the read time. Never the snapshot publication time. `''` when unknown. |
+| `value` | `TEXT NOT NULL DEFAULT ''` | JSON: a string, or `{"rating", "rating_count"}` for the rating pair. |
+| `availability` | `TEXT NOT NULL DEFAULT 'usable'` | Stored rows are usable observations; missing, failed and partial reads are never stored and never erase a row. |
+
+**Retention**: one row per key; an observation replaces the stored one only when it is fresher (a known time beats an unknown one, a later time wins, equal times prefer direct evidence to a catalog copy). A resolve pass with the catalog on removes the rows of listings that are no longer an identity or an active source of the game. Availability changes that depend on the device (a site turned off, LC Plus, a removed catalog listing) are evaluated when reading, not stored.
+
+### Table: `game_field_origins`
+
+Device-local, added after wLib 1.1.0. Where each applied field value came from. Same export, sync and trigger rules as `source_field_evidence`; deleting a game cascades. A field without a row has an unknown origin: values applied before this table existed stay unknown until a resolve pass accepts a value again.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `game_id` | `INTEGER NOT NULL` | References `games.id` with `ON DELETE CASCADE`. |
+| `field` | `TEXT NOT NULL` | Resolved field. Primary key is `(game_id, field)`. |
+| `source`, `external_id`, `scope` | `TEXT NOT NULL` | The listing the accepted value came from. |
+| `path`, `observed_at` | `TEXT NOT NULL` | The evidence the value came from (`unknown` and `''` for a projection value). |
+| `reason` | `TEXT NOT NULL` | Selector reason when accepted: `selected`, `inherited` or `automatic`. |
+| `value` | `TEXT NOT NULL DEFAULT ''` | The normalized accepted value; when the game's value differs, the user changed it since. |
+
+A row changes only when the baseline rules accept the chosen value (written, or equal and recorded in `thread_details_baseline`). Locked fields, user edits and intentional blanks keep their row. The rating site shown in the library (`rating_site`) comes from this row only.
+
 ### Table: `game_links`
 
 Store identities are added by `init_db()` without changing `games.f95_url`.

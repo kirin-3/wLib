@@ -2640,9 +2640,54 @@ export interface GameSourcesResponse extends ApiBasicResponse {
   game_id?: number;
   primary_source?: string;
   effective_primary?: string;
+  /** True only for a primary the user saved; a shown default is never saved. */
+  primary_explicit?: boolean;
   sources?: GameSource[];
   ignored_sources?: GameSource[];
   user_set?: Record<string, string>;
+}
+
+/** Why a shared field shows its value (metadata-resolution foundations). */
+export type FieldDecisionReason = "protected" | "selected" | "inherited" | "automatic" | "retained";
+
+/** How wLib obtained an observation; "unknown" for values stored before field evidence. */
+export type FieldEvidencePath = "" | "catalog" | "page" | "live" | "purchase" | "extension" | "unknown";
+
+export interface FieldOriginInfo {
+  site: string;
+  external_id: string;
+  path: FieldEvidencePath;
+  /** ISO time the value was observed at its source; "" when unknown. */
+  observed_at: string;
+  reason: FieldDecisionReason;
+  /** True while the game's stored value is still the value applied from this origin. */
+  current: boolean;
+}
+
+export interface FieldExplanation {
+  field: string;
+  reason: FieldDecisionReason;
+  /** The value the field shows (the library value when protected or retained). */
+  value: string;
+  rating_count: number | null;
+  /** The winning candidate's value, also when the field is protected. */
+  candidate: string;
+  /** "" when no eligible candidate exists (`retained`). */
+  site: string;
+  display_name: string;
+  external_id: string;
+  path: FieldEvidencePath;
+  observed_at: string;
+  /** Where the stored value was last applied from; null when unknown. */
+  origin: FieldOriginInfo | null;
+}
+
+export interface GameFieldExplanationsResponse extends ApiBasicResponse {
+  game_id?: number;
+  primary_source?: string;
+  effective_primary?: string;
+  primary_explicit?: boolean;
+  fields?: FieldExplanation[];
 }
 
 export interface SourceActionResponse extends ApiBasicResponse {
@@ -4784,6 +4829,11 @@ class ApiService {
 
   async getGameSources(gameId: number): Promise<GameSourcesResponse> {
     return this.invoke<GameSourcesResponse>("get_game_sources", gameId);
+  }
+
+  /** Why each shared field shows its value. Local data only: never a network request. */
+  async getGameFieldExplanations(gameId: number): Promise<GameFieldExplanationsResponse> {
+    return this.invoke<GameFieldExplanationsResponse>("get_game_field_explanations", gameId);
   }
 
   async setGamePrimarySource(gameId: number, site: string): Promise<SourceActionResponse> {

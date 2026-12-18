@@ -559,10 +559,51 @@ def f95_thread_entries(thread_ids: Sequence[str]) -> dict[str, dict[str, object]
     return _catalog_thread_entries("f95", thread_ids)
 
 
+# Thread entry keys the shared selector decides, by resolved field name.
+_ENTRY_FIELDS: dict[str, str] = {
+    "title": "title",
+    "developer": "developer",
+    "cover_image_path": "coverImage",
+    "engine": "engine",
+}
+
+
 def combined_thread_entry(
     f95: dict[str, object], lc: dict[str, object]
 ) -> dict[str, object]:
+    """One Add Game draft entry from an F95 and an LC catalog thread entry.
+
+    Title, developer, cover and engine come from the shared selector with the
+    library's inputs (no personal choice), so a draft shows what the library
+    would choose; the other keys keep their own rules (F95 first).
+    """
+    from core.sources.selection import Candidate, SelectionInputs, select_fields
+
+    from core.source_choices import sites_off
+
+    off = sites_off()
+    if "f95" in off:
+        f95 = {}
+    if "lc" in off or (
+        str(lc.get("tier") or "").casefold() == "premium"
+        and not database.lc_plus_effective()
+    ):
+        lc = {}
     entry = {**lc, **{key: value for key, value in f95.items() if value}}
+    candidates = [
+        Candidate(
+            site,
+            str(source.get("thread_id") or source.get("id") or ""),
+            {name: source.get(key) for name, key in _ENTRY_FIELDS.items()},
+        )
+        for site, source in (("f95", f95), ("lc", lc))
+        if source
+    ]
+    decisions = select_fields(SelectionInputs(candidates, fields=tuple(_ENTRY_FIELDS)))
+    for name, key in _ENTRY_FIELDS.items():
+        decision = decisions[name]
+        if decision.has_candidate:
+            entry[key] = decision.value
     # F95 prefix data decides the thread states, also when it says "not set".
     for key in ("thread_completed", "thread_onhold", "thread_abandoned"):
         if f95.get(key) is not None:
@@ -932,6 +973,34 @@ def _source_select_columns(
     return ", ".join([required, *(column for column in optional if column in columns)])
 
 
+# Catalog thread fields read from the detail table (its own `fetched_at`).
+_DETAIL_FIELDS = frozenset({"overview", "original_title", "language"})
+
+
+def _stamp_observed(
+    values: SourceValues,
+    row_seen: object,
+    detail_seen: object = None,
+    detail_fields: frozenset[str] | None = None,
+) -> None:
+    """Record when the catalog builder observed each value (`observed_at`).
+
+    Base fields take the row's `last_seen`; fields from a detail table take
+    its `fetched_at`. Unknown times are left out: never the snapshot time.
+    """
+    row_at = _clean_text(row_seen)
+    detail_at = _clean_text(detail_seen)
+    observed: dict[str, str] = {}
+    for name in values:
+        if name in ("rating_count", "values_at", "observed_at"):
+            continue
+        at = detail_at if detail_fields and name in detail_fields else row_at
+        if at:
+            observed[name] = at
+    if observed:
+        values["observed_at"] = observed
+
+
 def _add_catalog_rating(
     values: SourceValues, rating: object, raw_count: object, *, scale: int = 1
 ) -> None:
@@ -1184,6 +1253,7 @@ def source_catalog_values(
                         "original_title",
                         "rating_count",
                         "developer",
+                        "fetched_at",
                     ):
                         if col in detail_cols:
                             select_extra.append(f"d.{col} AS detail_{col}")
@@ -1264,6 +1334,17 @@ def source_catalog_values(
                             )
                             if lc_tags:
                                 values["tags"] = lc_tags
+                        _stamp_observed(
+                            values,
+                            data.get("last_seen"),
+                            data.get("detail_fetched_at"),
+                            _DETAIL_FIELDS
+                            | (
+                                frozenset({"developer"})
+                                if _clean_text(data.get("detail_developer"))
+                                else frozenset[str]()
+                            ),
+                        )
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["thread_id"])] = values
@@ -1275,7 +1356,14 @@ def source_catalog_values(
                     conn,
                     "dlsite_works",
                     "product_id, title, title_en, circle, circle_en, cover_url",
-                    ("rating", "rating_count", "description", "genre_ids", "genres_en"),
+                    (
+                        "rating",
+                        "rating_count",
+                        "description",
+                        "genre_ids",
+                        "genres_en",
+                        "last_seen",
+                    ),
                 )
                 dlsite_map = tag_names.sites.get("dlsite")
                 ids_str = sorted(
@@ -1320,6 +1408,7 @@ def source_catalog_values(
                             values["tags"] = mapped_source_tags(
                                 dlsite_map, genre_ids, genre_names
                             )
+                        _stamp_observed(values, data.get("last_seen"))
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["product_id"])] = values
@@ -1331,7 +1420,7 @@ def source_catalog_values(
                     conn,
                     "vndb_vns",
                     "vn_id, title, alttitle, developers, cover_url",
-                    ("rating", "votecount", "description", "tag_ids"),
+                    ("rating", "votecount", "description", "tag_ids", "last_seen"),
                 )
                 vndb_map = tag_names.sites.get("vndb")
                 ids_str = sorted(
@@ -1377,6 +1466,7 @@ def source_catalog_values(
                         tag_ids = _strings(data.get("tag_ids"))
                         if vndb_map is not None and tag_ids:
                             values["tags"] = mapped_source_tags(vndb_map, tag_ids, [])
+                        _stamp_observed(values, data.get("last_seen"))
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["vn_id"])] = values
@@ -1388,7 +1478,7 @@ def source_catalog_values(
                     conn,
                     "ryuu_posts",
                     "post_id, title, developer, cover_url",
-                    ("original_title", "language", "description"),
+                    ("original_title", "language", "description", "last_seen"),
                 )
                 ids = _sqlite_ids([str(v) for v in external_ids])
                 for offset in range(0, len(ids), 500):
@@ -1423,6 +1513,7 @@ def source_catalog_values(
                             values["language"] = language
                         if overview:
                             values["overview"] = overview
+                        _stamp_observed(values, data.get("last_seen"))
                         if built_at:
                             values["values_at"] = built_at
                         results[str(data["post_id"])] = values
@@ -1521,7 +1612,9 @@ def _later_site_values(
         "itch": ("title", "developers", "cover_url", "description", "tag_slugs"),
         "animesharing": ("title", "maker"),
     }[site]
-    select = ", ".join([key, *(column for column in wanted if column in columns)])
+    select = ", ".join(
+        [key, *(column for column in (*wanted, "last_seen") if column in columns)]
+    )
     ids: list[object]
     if site == "itch":
         ids = [
@@ -1577,6 +1670,7 @@ def _later_site_values(
             tag_ids = _id_strings(data.get("tag_ids") or data.get("tag_slugs"))
             if site_map is not None and tag_ids:
                 values["tags"] = mapped_source_tags(site_map, tag_ids, [])
+            _stamp_observed(values, data.get("last_seen"))
             if built_at:
                 values["values_at"] = built_at
             results[str(data[key])] = values
@@ -1702,7 +1796,25 @@ _REMOVED_SOURCE_TABLES: dict[str, tuple[str, str]] = {
     "f95": ("f95_threads", "thread_id"),
     "lc": ("lc_threads", "thread_id"),
     "ryuugames": ("ryuu_posts", "post_id"),
+    "dlsite": ("dlsite_works", "product_id"),
+    "vndb": ("vndb_vns", "vn_id"),
+    **_LATER_SITE_TABLES,
 }
+
+
+def unavailable_metadata_sources(
+    identities: Sequence[tuple[str, str]],
+) -> set[tuple[str, str]]:
+    """Exact withdrawn or access-restricted listings, including own links."""
+    unavailable = removed_catalog_sources(identities)
+    lc_ids = [ext for site, ext in identities if site == "lc"]
+    if lc_ids and not database.lc_plus_effective():
+        unavailable.update(
+            ("lc", ext)
+            for ext, tier in lc_thread_tiers(lc_ids).items()
+            if tier.casefold() == "premium"
+        )
+    return unavailable
 
 
 def removed_catalog_sources(
@@ -1710,8 +1822,7 @@ def removed_catalog_sources(
 ) -> set[tuple[str, str]]:
     """Return the `(site, id)` pairs whose catalog row has `removed_at` set.
 
-    Checks `f95_threads`, `lc_threads` and `ryuu_posts` in one chunked read-only
-    query per table. Returns an empty set when the catalog is off, missing or
+    Checks all eight providers in one chunked read-only query per table. Returns an empty set when the catalog is off, missing or
     unreadable, and skips tables absent from an older snapshot.
     """
     if not identities or database.get_setting("catalog_enabled") == "0":
@@ -1739,7 +1850,11 @@ def removed_catalog_sources(
                     conn, table
                 ):
                     continue
-                ids = _sqlite_ids(raw_ids)
+                ids: Sequence[str | int] = (
+                    sorted(set(raw_ids))
+                    if site in {"dlsite", "vndb", "itch"}
+                    else _sqlite_ids(raw_ids)
+                )
                 for offset in range(0, len(ids), 500):
                     chunk = ids[offset : offset + 500]
                     marks = ",".join("?" for _ in chunk)

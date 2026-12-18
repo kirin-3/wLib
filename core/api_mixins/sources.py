@@ -15,8 +15,18 @@ from core.sources.game_sources import sources_for_games_detailed
 from core.source_choices import sites_off
 from core.sources.identity import game_identities, source_in_use
 from core.sources.registry import PROVIDER_IDS, get_provider, provider_order
-from core.sources.resolve import choose, effective_primary, user_set_fields
-from core.sources.service import snapshot_game_undo_fields, source_values_for_game
+from core.sources.resolve import (
+    choose,
+    decide,
+    effective_primary,
+    user_set_fields,
+    values_equal,
+)
+from core.sources.service import (
+    effective_source_state,
+    snapshot_game_undo_fields,
+    source_values_for_game,
+)
 
 
 def _load_game_with_links(game_id: int) -> dict[str, object] | None:
@@ -25,16 +35,6 @@ def _load_game_with_links(game_id: int) -> dict[str, object] | None:
         return None
     game["links"] = database.get_game_links(game_id)
     return game
-
-
-def _coerce_game_id(raw: object) -> int | None:
-    if isinstance(raw, bool):
-        return None
-    try:
-        gid = int(str(raw))
-    except (TypeError, ValueError):
-        return None
-    return gid if gid > 0 else None
 
 
 def _attach_problem(game: Mapping[str, object], ref: SourceRef) -> str:
@@ -91,7 +91,7 @@ class SourcesMixin(ApiBase):
     """Bridge methods exposed for the Game Details Sources section and field resets."""
 
     def get_game_sources(self, game_id: object) -> dict[str, object]:
-        gid = _coerce_game_id(game_id)
+        gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
         game = _load_game_with_links(gid)
@@ -174,9 +174,98 @@ class SourcesMixin(ApiBase):
             "game_id": gid,
             "primary_source": stored_primary,
             "effective_primary": active_primary,
+            # True only for a primary the user saved; a built-in default is
+            # shown but never saved as the primary.
+            "primary_explicit": bool(stored_primary)
+            and stored_primary == active_primary,
             "sources": source_rows,
             "ignored_sources": ignored_rows,
             "user_set": user_set,
+        }
+
+    def get_game_field_explanations(self, game_id: object) -> dict[str, object]:
+        """Why each shared field shows its value, from local data only.
+
+        Reads the library, the stored evidence and the local catalog; it never
+        sends a request, enables a site or reveals values of a source the game
+        cannot use (sites turned off, ignored or restricted sources give no
+        candidate).
+        """
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+        detail = sources_for_games_detailed([game]).get(gid)
+        active = detail.sources if detail is not None else []
+        stored_primary = database.normalize_primary_source(game.get("primary_source"))
+        values, evidence = effective_source_state(game, active)
+        from core.sources.field_state import blocked_cover, unavailable_origins
+
+        by_game = database.get_field_origins([gid])
+        origins = by_game.get(gid, {})
+        blocked = unavailable_origins(by_game)
+        if blocked_cover(game, origins, blocked):
+            game["cover_image_path"] = ""
+        chosen = choose(game, active, values, primary=stored_primary)
+        protected = (effective_locked_fields(game) & set(RESOLVED_FIELDS)) | set(
+            user_set_fields(game, chosen)
+        )
+        decisions, _candidates = decide(
+            game,
+            active,
+            values,
+            primary=stored_primary,
+            evidence=evidence,
+            protected=frozenset(protected),
+        )
+        fields: list[dict[str, object]] = []
+        for name in RESOLVED_FIELDS:
+            decision = decisions[name]
+            provider = get_provider(decision.site) if decision.site else None
+            origin = origins.get(name)
+            if origin and (origin.site, origin.external_id) in blocked:
+                origin = None
+            fields.append(
+                {
+                    "field": name,
+                    "reason": decision.reason,
+                    "value": decision.value,
+                    "rating_count": decision.rating_count,
+                    "candidate": decision.candidate,
+                    "site": decision.site,
+                    "display_name": provider.display_name if provider else "",
+                    "external_id": decision.external_id,
+                    "path": decision.path,
+                    "observed_at": decision.observed_at,
+                    # Where the stored value was last applied from; None when
+                    # unknown (applied before field origins were kept).
+                    "origin": {
+                        "site": origin.site,
+                        "external_id": origin.external_id,
+                        "path": origin.path,
+                        "observed_at": origin.observed_at,
+                        "reason": origin.reason,
+                        "current": values_equal(name, game.get(name), origin.value),
+                    }
+                    if origin is not None
+                    else None,
+                }
+            )
+        active_primary = effective_primary(active, stored_primary)
+        return {
+            "success": True,
+            "game_id": gid,
+            "primary_source": stored_primary,
+            "effective_primary": active_primary,
+            "primary_explicit": bool(stored_primary)
+            and stored_primary == active_primary,
+            "fields": fields,
         }
 
     def set_game_primary_source(
@@ -352,7 +441,7 @@ class SourcesMixin(ApiBase):
         return {"success": True, "changed_game_ids": [gid]}
 
     def reset_game_fields(self, game_id: object, fields: object) -> dict[str, object]:
-        gid = _coerce_game_id(game_id)
+        gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
         game = _load_game_with_links(gid)

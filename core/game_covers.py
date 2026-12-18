@@ -647,10 +647,17 @@ class CoverCacheService:
         waiting: set[str] = set()
         # LC covers go after the F95 ones, so LC pacing never delays them.
         lc_work: list[tuple[int, str]] = []
-        for game in database.get_cover_cache_work():
+        from core.sources.field_state import blocked_cover, unavailable_origins
+
+        work = database.get_cover_cache_work()
+        origins = database.get_field_origins([int(str(game["id"])) for game in work])
+        blocked = unavailable_origins(origins)
+        for game in work:
             if self.disabled or self._stop.is_set():
                 return
             game_id = int(str(game["id"]))
+            if blocked_cover(game, origins.get(game_id, {}), blocked):
+                continue
             url = str(game.get("cover_image_path") or "")
             with self._store_lock:
                 if self.disabled or self._stop.is_set():

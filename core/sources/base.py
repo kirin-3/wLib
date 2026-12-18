@@ -9,6 +9,7 @@ from enum import StrEnum
 from typing import Literal, Protocol, TypedDict, cast
 
 from core.source_choices import BUILTIN_PROVIDER_ORDER
+from core.sources.fields import FieldContract
 
 # These providers keep their URL in the legacy games row.
 THREAD_COLUMNS: dict[str, str] = {"f95": "f95_url", "lc": "lc_url"}
@@ -209,6 +210,10 @@ class SourceValues(TypedDict, total=False):
     # only when the source has a tag list; it does not join the field choice.
     tags: list[str]
     values_at: str
+    # When each field was observed at the source, by field name ('' or absent
+    # when unknown). Catalog reads give the row's `last_seen` (detail fields
+    # their `fetched_at`), never the snapshot publication time.
+    observed_at: dict[str, str]
 
 
 def format_rating(rating: float, count: int | None = None) -> str:
@@ -227,6 +232,9 @@ class SourceProvider(Protocol):
     display_name: str
     order: int
     capabilities: frozenset[Capability]
+    # What each supported field is and how it can be read (`core/sources/fields.py`).
+    # A field outside this mapping is unsupported at this provider.
+    fields: Mapping[str, FieldContract]
 
     def identify(self, url: str) -> SourceRef | None:
         """Identify a URL belonging to this site, or return None."""

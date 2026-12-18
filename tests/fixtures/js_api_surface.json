@@ -341,6 +341,9 @@
   "get_game_companion_tools": [
     "game_id"
   ],
+  "get_game_field_explanations": [
+    "game_id"
+  ],
   "get_game_mod_status": [
     "game_id"
   ],

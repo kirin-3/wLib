@@ -259,8 +259,9 @@ def rating_catalog(started, tmp_path, monkeypatch):
     ) -> None:
         with closing(sqlite3.connect(tmp_path / "catalog.db")) as catalog, catalog:
             catalog.execute(
-                "INSERT OR REPLACE INTO f95_threads (thread_id, title, rating, url, first_seen, last_seen) VALUES (?, 'T', ?, 'u', '', '')",
-                (thread_id, rating),
+                "INSERT OR REPLACE INTO f95_threads (thread_id, title, rating, url, first_seen, last_seen) VALUES (?, 'T', ?, 'u', '', ?)",
+                # The builder observed the thread when it built the snapshot.
+                (thread_id, rating, BUILT_AT),
             )
             if rating_count is not None:
                 catalog.execute(

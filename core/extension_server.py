@@ -1185,6 +1185,7 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         wishlist_response = self._attach_lc(body.get("url"))
                     else:
                         from core.sources.base import SourceValues
+                        from core.sources.fields import AcquisitionPath
                         from core.sources.resolve import (
                             extract_f95_page_values,
                             extract_lc_page_values,
@@ -1269,12 +1270,20 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
                         ):
                             if raw_lc_id:
                                 _ = store_page_values_for_game(
-                                    added_id, "lc", raw_lc_id, raw_page_values
+                                    added_id,
+                                    "lc",
+                                    raw_lc_id,
+                                    raw_page_values,
+                                    path=AcquisitionPath.EXTENSION,
                                 )
                                 api_ref.source_resolver.enqueue([added_id])
                             elif raw_f95_id:
                                 _ = store_page_values_for_game(
-                                    added_id, "f95", raw_f95_id, raw_page_values
+                                    added_id,
+                                    "f95",
+                                    raw_f95_id,
+                                    raw_page_values,
+                                    path=AcquisitionPath.EXTENSION,
                                 )
                                 api_ref.source_resolver.enqueue([added_id])
                     if wishlist_response.get("attached") is True and not (

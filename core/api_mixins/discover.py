@@ -235,7 +235,9 @@ class DiscoverMixin(LibraryMixin):
                     "error": _UNKNOWN_GAME,
                     "error_code": "unknown_game",
                 }
-            details = catalog_discover.entry_details(self.catalog.catalog_path, card)
+            details = catalog_discover.entry_details(
+                self.catalog.catalog_path, card, lc_plus=database.lc_plus_effective()
+            )
         except (sqlite3.Error, OSError, ValueError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
         identities = match_selection.match_identities(
@@ -278,6 +280,11 @@ class DiscoverMixin(LibraryMixin):
         lc_allowed = f95_id is None or lewdcorner.setting_enabled(
             database.get_setting("lc_enabled")
         )
+        if (
+            str(card.get("lc_tier") or "").casefold() == "premium"
+            and not database.lc_plus_effective()
+        ):
+            lc_allowed = False
         if not urls and lc_id is not None and lc_allowed:
             urls = lc_thread_screenshots(str(lc_id))
         screenshots: list[dict[str, str]] = []

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import assert from "node:assert/strict";
 import test from "node:test";
-import { pickNext, primaryCandidate, focusCandidates } from "./spatialFocus.ts";
+import { directionalCandidates, pickNext, primaryCandidate, focusCandidates } from "./spatialFocus.ts";
 const rect = (left: number, top: number) => ({ left, top, right: left + 10, bottom: top + 10 });
 test("moves in a grid and stays at the edge", () => {
   const center = rect(20, 20), up = rect(20, 0), down = rect(20, 40), left = rect(0, 20), right = rect(40, 20);
@@ -41,4 +41,25 @@ test("keyboard-only skip controls are no directional focus candidates", () => {
   const root = { querySelectorAll: () => [skip, button] };
   Object.assign(globalThis, { getComputedStyle: () => ({ visibility: "visible" }) });
   assert.deepEqual(focusCandidates(root as unknown as HTMLElement), [button]);
+});
+
+test("a focusable wrapper of the focused control is never a direction target", () => {
+  // Game details: a link in a Sources row, its row's button far to the right,
+  // and a focusable scroll region that holds both.
+  type Node = { name: string; children: Node[]; contains(other: Node): boolean };
+  const node = (name: string, children: Node[] = []): Node => ({
+    name,
+    children,
+    contains(other) { return other === this || this.children.some(child => child.contains(other)); },
+  });
+  const link = node("link"), button = node("Make primary"), region = node("region", [link, button]);
+  assert.deepEqual(directionalCandidates(link, [region, link, button]).map(item => item.name), ["Make primary"]);
+  // Without the filter the wrapper would win: its box starts behind the link.
+  const linkBox = { left: 290, top: 576, right: 393, bottom: 612 };
+  const regionBox = { left: 217, top: 265, right: 1063, bottom: 1235 };
+  const buttonBox = { left: 868, top: 576, right: 972, bottom: 612 };
+  assert.equal(pickNext(linkBox, [regionBox, buttonBox], "right"), regionBox);
+  assert.equal(pickNext(linkBox, [buttonBox], "right"), buttonBox);
+  // The wrapper itself still moves focus to what it holds.
+  assert.deepEqual(directionalCandidates(region, [region, link, button]).map(item => item.name), ["link", "Make primary"]);
 });

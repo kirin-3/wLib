@@ -27,6 +27,7 @@ from core.sources.base import (
     SourceValues,
     VersionChecker,
 )
+from core.sources.fields import PROVIDER_FIELDS, FieldContract
 from core.store_links import link_from_id, parse_store_link
 from core.source_choices import normalize_ignored_sources, sites_off
 from core.sources.identity import (
@@ -50,6 +51,8 @@ class F95Provider:
             Capability.BUILDS,
         }
     )
+
+    fields: Mapping[str, FieldContract] = PROVIDER_FIELDS["f95"]
 
     def identify(self, url: str) -> SourceRef | None:
         return thread_identity(self.id, url)
@@ -104,6 +107,8 @@ class LcProvider:
         }
     )
 
+    fields: Mapping[str, FieldContract] = PROVIDER_FIELDS["lc"]
+
     def identify(self, url: str) -> SourceRef | None:
         return thread_identity(self.id, url)
 
@@ -154,6 +159,7 @@ class _StoreLinkProvider:
     display_name: str
     order: int
     capabilities: frozenset[Capability]
+    fields: Mapping[str, FieldContract]
 
     def __init__(
         self,
@@ -166,6 +172,7 @@ class _StoreLinkProvider:
         self.display_name = display_name
         self.order = order
         self.capabilities = capabilities
+        self.fields = PROVIDER_FIELDS.get(site_id, {})
 
     def identify(self, url: str) -> SourceRef | None:
         link = parse_store_link(url)

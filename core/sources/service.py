@@ -15,8 +15,27 @@ from typing import cast, final
 from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.metadata_locks import is_field_locked
-from core.sources.base import RESOLVED_FIELDS, Capability, SourceRef, SourceValues
+from core import game_lookup
+from core.source_choices import sites_off
+from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
+from core.sources.evidence import Observation, observations_from_values
+from core.sources.evidence_storage import (
+    has_evidence,
+    prune_evidence,
+    read_evidence,
+    record_observations,
+    record_origins,
+)
+from core.sources.field_state import (
+    allowed_paths,
+    origins_for,
+    overlay_evidence,
+    reads_own_values,
+    seed_observations,
+)
+from core.sources.fields import AcquisitionPath
 from core.sources.game_sources import sources_for_games
+from core.sources.selection import FieldEvidence, chosen_values
 from core.sources.identity import (
     game_identities,
     has_identity,
@@ -25,8 +44,8 @@ from core.sources.identity import (
 )
 from core.sources.registry import get_provider
 from core.sources.resolve import (
-    apply_choice,
-    choose,
+    apply_choice_detailed,
+    decide,
     merge_source_values,
 )
 from core.source_tags import (
@@ -51,23 +70,8 @@ _PAGE_SITES = frozenset({"f95", "lc"})
 def _read_values(
     ref: SourceRef, owned: frozenset[str], row: Mapping[str, object] | None = None
 ) -> bool:
-    """Whether the row holds values wLib read itself, kept with the catalog off.
-
-    F95 and LC page reads, DLsite works the signed-in account owns (the
-    purchase read gives their values, design D3), and sources of a provider
-    with `live_values` that an update check read live (`live_at`).
-    """
-    if ref.site in _PAGE_SITES or (
-        ref.site == "dlsite" and ref.external_id.upper() in owned
-    ):
-        return True
-    provider = get_provider(ref.site)
-    return (
-        row is not None
-        and bool(str(row.get("live_at") or ""))
-        and provider is not None
-        and Capability.LIVE_VALUES in provider.capabilities
-    )
+    """Whether the row holds values wLib read itself, kept with the catalog off."""
+    return reads_own_values(ref, owned, row)
 
 
 def _owned_dlsite_worknos() -> frozenset[str]:
@@ -202,6 +206,76 @@ def merge_game_tags(
     return updates
 
 
+def _links_in(
+    conn: sqlite3.Connection, ids: Sequence[int]
+) -> dict[int, list[StoreLink]]:
+    if not ids:
+        return {}
+    marks = ",".join("?" for _ in ids)
+    rows = cast(
+        list[tuple[int, str, str, str]],
+        conn.execute(
+            f"SELECT game_id, source, external_id, url FROM game_links WHERE game_id IN ({marks}) ORDER BY id",
+            list(ids),
+        ).fetchall(),
+    )
+    links: dict[int, list[StoreLink]] = {}
+    for gid, source, external_id, url in rows:
+        links.setdefault(gid, []).append(
+            {"source": source, "id": external_id, "url": url}
+        )
+    return links
+
+
+# The game columns that decide which sources a game uses (with its links).
+_ELIGIBILITY_COLUMNS = (
+    "f95_url",
+    "lc_url",
+    "lc_mode",
+    "lc_dismissed",
+    "ignored_sources",
+)
+
+
+def _eligibility_key(game: Mapping[str, object]) -> tuple[object, ...]:
+    raw_links = game.get("links")
+    links = (
+        sorted(
+            (str(item.get("source") or ""), str(item.get("id") or ""))
+            for item in cast(list[Mapping[str, object]], raw_links)
+        )
+        if isinstance(raw_links, list)
+        else []
+    )
+    return (*(game.get(column) for column in _ELIGIBILITY_COLUMNS), tuple(links))
+
+
+@dataclass(frozen=True)
+class _Eligibility:
+    """The device settings that decide eligibility, read at one moment."""
+
+    off: frozenset[str]
+    lc_enabled: bool
+    lc_plus: bool
+
+    @classmethod
+    def now(cls) -> _Eligibility:
+        return cls(
+            frozenset(sites_off()),
+            lewdcorner.setting_enabled(database.get_setting("lc_enabled")),
+            database.lc_plus_effective(),
+        )
+
+
+def _catalog_observations(ref: SourceRef, values: SourceValues) -> list[Observation]:
+    return observations_from_values(
+        ref.site,
+        ref.external_id,
+        cast(Mapping[str, object], values),
+        AcquisitionPath.CATALOG,
+    )
+
+
 def resolve_games(
     game_ids: Sequence[int] | None = None,
     *,
@@ -212,8 +286,11 @@ def resolve_games(
     """Resolve shared metadata fields for the requested games (or all games).
 
     Reads catalog data read-only outside the write lock, then re-reads each
-    batch inside `BEGIN IMMEDIATE` so concurrent user edits are never overwritten.
-    Never sends any network request.
+    batch inside `BEGIN IMMEDIATE` so concurrent user edits are never
+    overwritten. Eligibility (sites turned off, LC settings, ignored and
+    removed identities) is checked again inside the transaction: a source
+    that stopped being eligible meanwhile gives no value. Never sends any
+    network request.
     """
     result = ResolveResult()
     target_ids = _load_target_ids(game_ids)
@@ -222,9 +299,7 @@ def resolve_games(
 
     chunk_size = max(1, int(batch_size))
     catalog_on = _catalog_available()
-    owned = _owned_dlsite_worknos()
-    lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
-    lc_plus = database.lc_plus_effective()
+    before = _Eligibility.now()
     tags_enabled = source_tags_enabled(database.get_setting(SOURCE_TAGS_SETTING))
 
     for offset in range(0, len(target_ids), chunk_size):
@@ -234,10 +309,10 @@ def resolve_games(
             continue
 
         sources_by_game = sources_for_games(
-            chunk_games, lc_enabled=lc_enabled, lc_plus=lc_plus
+            chunk_games, lc_enabled=before.lc_enabled, lc_plus=before.lc_plus
         )
-        links_by_id: dict[int, object] = {
-            int(str(game["id"])): game.get("links") for game in chunk_games
+        loaded_by_id: dict[int, Mapping[str, object]] = {
+            int(str(game["id"])): game for game in chunk_games
         }
 
         # Fetch catalog values once per provider for the whole chunk, outside
@@ -248,6 +323,7 @@ def resolve_games(
                 refs_by_site.setdefault(ref.site, []).append(ref)
 
         catalog_by_site: dict[str, dict[str, SourceValues]] = {}
+        withdrawn: set[tuple[str, str]] = set()
         if catalog_on:
             for site, refs in refs_by_site.items():
                 provider = get_provider(site)
@@ -269,16 +345,53 @@ def resolve_games(
                     ).fetchall(),
                 )
             }
+            fresh_links = _links_in(conn, list(fresh_rows))
             existing_states = database.get_game_source_states(
                 list(fresh_rows), connection=conn
             )
+            stored_evidence = read_evidence(list(fresh_rows), connection=conn)
+            # Settings changed while the catalog was read: decide again.
+            now = _Eligibility.now()
+            if catalog_on != _catalog_available():
+                # A catalog toggle invalidates the batch, including group links.
+                continue
+            owned = _owned_dlsite_worknos()
+            if catalog_on:
+                withdrawn = game_lookup.unavailable_metadata_sources(
+                    [
+                        (ref.site, ref.external_id)
+                        for refs in refs_by_site.values()
+                        for ref in refs
+                    ]
+                )
 
             for gid, fresh_row in fresh_rows.items():
+                linked: dict[str, object] = {
+                    **fresh_row,
+                    "links": fresh_links.get(gid, []),
+                }
                 active_refs = sources_by_game.get(gid, [])
+                loaded = loaded_by_id.get(gid)
+                if now != before or (
+                    loaded is not None
+                    and _eligibility_key(loaded) != _eligibility_key(linked)
+                ):
+                    eligible = {
+                        ref.key
+                        for ref in sources_for_games(
+                            [linked], lc_enabled=now.lc_enabled, lc_plus=now.lc_plus
+                        ).get(gid, [])
+                    }
+                    # Only sources read before the transaction can give values.
+                    active_refs = [ref for ref in active_refs if ref.key in eligible]
                 game_states = existing_states.get(gid, {})
                 effective_values: dict[str, SourceValues] = {}
-
+                evidence_by_site: dict[str, dict[str, FieldEvidence]] = {}
                 for ref in active_refs:
+                    if (ref.site, ref.external_id) in withdrawn:
+                        continue
+                    evidence_written = False
+                    cat_vals: SourceValues | None = None
                     existing = game_states.get(ref.site)
                     same_id = (
                         existing is not None
@@ -294,6 +407,9 @@ def resolve_games(
                         if same_id and existing is not None
                         else ""
                     )
+                    state_row = existing if same_id else None
+                    own_reads = _read_values(ref, owned, state_row)
+                    base: SourceValues | None = None
 
                     if catalog_on:
                         cat_vals = catalog_by_site.get(ref.site, {}).get(
@@ -306,9 +422,7 @@ def resolve_games(
                                 stored_at,
                                 cat_vals,
                                 cat_at,
-                                replace_on_newer=not _read_values(
-                                    ref, owned, existing if same_id else None
-                                ),
+                                replace_on_newer=not own_reads,
                             )
                             needs_upsert = (
                                 not same_id
@@ -327,45 +441,96 @@ def resolve_games(
                                     values_at=merged_at,
                                     connection=conn,
                                 )
-                            effective_values[ref.site] = cast(
+                            # First evidence for this listing: keep what the
+                            # projection row knew, so a catalog copy cannot
+                            # replace a fresher page read stored before.
+                            if stored_vals and not has_evidence(
+                                gid, ref.site, ref.external_id, connection=conn
+                            ):
+                                evidence_written = (
+                                    record_observations(
+                                        gid,
+                                        seed_observations(
+                                            ref,
+                                            stored_vals,
+                                            stored_at,
+                                            own_reads=own_reads,
+                                        ),
+                                        connection=conn,
+                                    )
+                                    > 0
+                                ) or evidence_written
+                            evidence_written = (
+                                record_observations(
+                                    gid,
+                                    _catalog_observations(ref, cat_vals),
+                                    connection=conn,
+                                )
+                                > 0
+                            ) or evidence_written
+                            base = cast(
                                 SourceValues,
                                 cast(object, {**merged, "values_at": merged_at}),
                             )
-                        elif stored_vals and _read_values(
-                            ref, owned, existing if same_id else None
-                        ):
-                            effective_values[ref.site] = cast(
+                        elif stored_vals and own_reads:
+                            base = cast(
                                 SourceValues,
                                 cast(object, {**stored_vals, "values_at": stored_at}),
                             )
-                    else:
+                    elif stored_vals and own_reads:
                         # Spec: when the catalog is off/missing/unreadable,
                         # catalog sources give no values and change nothing.
-                        if stored_vals and _read_values(
-                            ref, owned, existing if same_id else None
-                        ):
-                            effective_values[ref.site] = cast(
-                                SourceValues,
-                                cast(object, {**stored_vals, "values_at": stored_at}),
+                        base = cast(
+                            SourceValues,
+                            cast(object, {**stored_vals, "values_at": stored_at}),
+                        )
+                    paths = allowed_paths(
+                        ref,
+                        catalog_on=catalog_on,
+                        owned=owned,
+                        row=state_row,
+                        withdrawn=(ref.site, ref.external_id) in withdrawn,
+                    )
+                    observations = [
+                        obs
+                        for obs in stored_evidence.get(gid, [])
+                        if obs.site == ref.site and obs.external_id == ref.external_id
+                    ]
+                    if evidence_written:
+                        observations = [
+                            obs
+                            for obs in read_evidence([gid], connection=conn).get(
+                                gid, []
                             )
+                            if obs.site == ref.site
+                            and obs.external_id == ref.external_id
+                        ]
+                    # A purchase may be newer than the public listing but
+                    # no longer accessible. Keep the eligible catalog fallback.
+                    if cat_vals and any(obs.path not in paths for obs in observations):
+                        observations.extend(_catalog_observations(ref, cat_vals))
+                    if not paths or (base is None and not observations):
+                        continue
+                    values, evidence = overlay_evidence(base, observations, paths)
+                    if values is not None:
+                        effective_values[ref.site] = values
+                        evidence_by_site[ref.site] = evidence
 
                 if catalog_on:
                     # Rows of every identity stay, active or not (an LC
                     # thread keeps its version while LC is off for it).
-                    # `fresh_row` has no links; the loaded game has them, so
-                    # a turned-off own link keeps its row too (design D7).
-                    linked: dict[str, object] = {
-                        **fresh_row,
-                        "links": links_by_id.get(gid),
-                    }
-                    kept_sites = [
-                        *(ref.site for ref in active_refs),
-                        *(ref.site for ref in game_identities(linked)),
-                    ]
+                    # A turned-off own link keeps its row too (design D7).
+                    identities = [*active_refs, *game_identities(linked)]
+                    kept_sites = [ref.site for ref in identities]
                     if set(game_states) - set(kept_sites):
                         database.prune_game_source_states(
                             gid, kept_sites, connection=conn
                         )
+                    prune_evidence(
+                        gid,
+                        [(ref.site, ref.external_id) for ref in identities],
+                        connection=conn,
+                    )
 
                 tag_updates = merge_game_tags(
                     fresh_row,
@@ -379,9 +544,28 @@ def resolve_games(
 
                 updates: dict[str, object] = {}
                 if effective_values:
-                    chosen = choose(fresh_row, active_refs, effective_values)
+                    decisions, candidates = decide(
+                        fresh_row,
+                        active_refs,
+                        effective_values,
+                        evidence=evidence_by_site,
+                    )
+                    chosen = chosen_values(decisions, candidates)
                     forced = force_fields.get(gid) if force_fields else None
-                    updates = apply_choice(fresh_row, chosen, force_fields=forced)
+                    if forced and loaded is not None:
+                        # A reset cannot authorize overwriting a later edit.
+                        forced = frozenset(
+                            name
+                            for name in forced
+                            if loaded.get(name) == fresh_row.get(name)
+                        )
+                    updates, accepted = apply_choice_detailed(
+                        fresh_row, chosen, force_fields=forced
+                    )
+                    # Only accepted values move their origin (device-local).
+                    _ = record_origins(
+                        gid, origins_for(decisions, accepted), connection=conn
+                    )
                 updates.update(tag_updates)
                 if not updates:
                     continue
@@ -413,11 +597,15 @@ def resolve_games(
     return result
 
 
-def source_values_for_game(
+def effective_source_state(
     game: Mapping[str, object],
     sources: Sequence[SourceRef],
-) -> dict[str, SourceValues]:
-    """Read current effective `SourceValues` per active source for one game (read-only)."""
+) -> tuple[dict[str, SourceValues], dict[str, dict[str, FieldEvidence]]]:
+    """Current effective values and their evidence per active source (read-only).
+
+    The same rules as a resolve pass, without writing anything and without
+    any network request: catalog values are read from the local catalog.
+    """
     raw_id = game.get("id")
     gid = int(str(raw_id)) if raw_id is not None else -1
     catalog_on = _catalog_available()
@@ -425,13 +613,25 @@ def source_values_for_game(
     stored_states = (
         database.get_game_source_states([gid]).get(gid, {}) if gid > 0 else {}
     )
+    stored_evidence = database.get_field_evidence([gid]).get(gid, []) if gid > 0 else []
+    withdrawn: set[tuple[str, str]] = (
+        game_lookup.unavailable_metadata_sources(
+            [(ref.site, ref.external_id) for ref in sources]
+        )
+        if catalog_on and sources
+        else set()
+    )
     effective: dict[str, SourceValues] = {}
+    evidence_by_site: dict[str, dict[str, FieldEvidence]] = {}
     for ref in sources:
+        if (ref.site, ref.external_id) in withdrawn:
+            continue
         existing = stored_states.get(ref.site)
         same_id = (
             existing is not None
             and str(existing.get("external_id") or "") == ref.external_id
         )
+        state_row = existing if same_id else None
         stored_vals: Mapping[str, object] = (
             cast(Mapping[str, object], existing.get("field_values") or {})
             if same_id and existing is not None
@@ -442,11 +642,18 @@ def source_values_for_game(
             if same_id and existing is not None
             else ""
         )
+        own_reads = _read_values(ref, owned, state_row)
+        observations = [
+            obs
+            for obs in stored_evidence
+            if obs.site == ref.site and obs.external_id == ref.external_id
+        ]
         cat_vals: SourceValues = {}
         if catalog_on:
             provider = get_provider(ref.site)
             if provider is not None:
                 cat_vals = provider.catalog_values([ref]).get(ref.external_id, {})
+        base: SourceValues | None = None
         if cat_vals:
             cat_at = str(cat_vals.get("values_at") or "")
             merged, merged_at = merge_source_values(
@@ -454,20 +661,41 @@ def source_values_for_game(
                 stored_at,
                 cat_vals,
                 cat_at,
-                replace_on_newer=not _read_values(
-                    ref, owned, existing if same_id else None
-                ),
+                replace_on_newer=not own_reads,
             )
-            effective[ref.site] = cast(
-                SourceValues, cast(object, {**merged, "values_at": merged_at})
-            )
-        elif stored_vals and (
-            catalog_on or _read_values(ref, owned, existing if same_id else None)
-        ):
-            effective[ref.site] = cast(
+            base = cast(SourceValues, cast(object, {**merged, "values_at": merged_at}))
+            if stored_vals and not observations:
+                observations = seed_observations(
+                    ref, stored_vals, stored_at, own_reads=own_reads
+                )
+            observations = [*observations, *_catalog_observations(ref, cat_vals)]
+        elif stored_vals and (catalog_on or own_reads):
+            base = cast(
                 SourceValues, cast(object, {**stored_vals, "values_at": stored_at})
             )
-    return effective
+        paths = allowed_paths(
+            ref,
+            catalog_on=catalog_on,
+            owned=owned,
+            row=state_row,
+            withdrawn=(ref.site, ref.external_id) in withdrawn,
+        )
+        if base is None and not observations:
+            continue
+        values, evidence = overlay_evidence(base, observations, paths)
+        if values is not None:
+            effective[ref.site] = values
+            evidence_by_site[ref.site] = evidence
+    return effective, evidence_by_site
+
+
+def source_values_for_game(
+    game: Mapping[str, object],
+    sources: Sequence[SourceRef],
+) -> dict[str, SourceValues]:
+    """Read current effective `SourceValues` per active source for one game (read-only)."""
+    values, _evidence = effective_source_state(game, sources)
+    return values
 
 
 def snapshot_game_undo_fields(

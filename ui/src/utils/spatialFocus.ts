@@ -34,6 +34,12 @@ export function focusCandidates(root: HTMLElement): HTMLElement[] {
 export function primaryCandidate<T extends { primary: boolean }>(candidates: readonly T[]): T | null {
   return candidates.find(candidate => candidate.primary) ?? candidates[0] ?? null;
 }
+// A focusable wrapper that holds the focused control (a scroll region with
+// tabindex) is never a target in a direction: its box surrounds the control, so
+// it would score as the nearest one and swallow moves to the side.
+export function directionalCandidates<T extends { contains(other: T): boolean }>(active: T, candidates: readonly T[]): T[] {
+  return candidates.filter(candidate => candidate !== active && !candidate.contains(active));
+}
 export function moveFocus(direction: Direction): HTMLElement | null {
   const root = scopeRoot(), candidates = focusCandidates(root);
   const active = document.activeElement;
@@ -41,7 +47,7 @@ export function moveFocus(direction: Direction): HTMLElement | null {
   if (!(active instanceof HTMLElement) || !candidates.includes(active)) {
     target = primaryCandidate(candidates.map(element => ({ element, primary: element.hasAttribute("data-controller-primary") })))?.element ?? null;
   } else {
-    const boxes = candidates.filter(el => el !== active).map(element => ({ element, ...focusRect(element) }));
+    const boxes = directionalCandidates(active, candidates).map(element => ({ element, ...focusRect(element) }));
     target = pickNext(focusRect(active), boxes, direction)?.element ?? null;
   }
   if (target) {

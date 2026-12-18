@@ -18,6 +18,8 @@ from typing import cast
 
 from core import database, game_lookup
 from core.sources.base import SourceValues
+from core.sources.evidence import observations_from_values
+from core.sources.fields import AcquisitionPath
 from core.sources.game_sources import sources_for_games_detailed
 from core.sources.identity import game_identities
 from core.sources.resolve import merge_source_values
@@ -269,7 +271,21 @@ def record_purchase_values(
             merged, merged_at = merge_source_values(
                 stored, stored_at, incoming, read_at
             )
+            # The purchase read is direct evidence, per field, with its time.
+            evidence_written = database.record_field_evidence(
+                game_id,
+                observations_from_values(
+                    "dlsite",
+                    external_id,
+                    cast(Mapping[str, object], incoming),
+                    AcquisitionPath.PURCHASE,
+                    observed_at=read_at,
+                ),
+                connection=conn,
+            )
             if same and merged == stored and merged_at == stored_at:
+                if evidence_written:
+                    changed.append(game_id)
                 continue
             database.upsert_game_source_state(
                 game_id,

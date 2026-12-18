@@ -35,8 +35,9 @@ async (page) => {
     }
     await source('DLsite').click();
     await source('VNDB').click();
-    // The Filters badge counts one per chip, the same as the chip row.
-    check(await page.getByRole('button', {name:/^Filters/}).getAttribute('aria-label') === 'Filters, 2 active', 'each included source should count as one filter');
+    // The Filters badge counts active sections (docs/frontend.md): two
+    // included sources are one Sources section, while the chip row shows a chip each.
+    check(await page.getByRole('button', {name:/^Filters/}).getAttribute('aria-label') === 'Filters, 1 active', 'the included sources should count as one section');
     await page.getByRole('button', {name:'Save as smart collection', exact:true}).click();
     await page.getByLabel('Smart collection name').fill('Sources test');
     await page.getByRole('button', {name:'Save', exact:true}).click();

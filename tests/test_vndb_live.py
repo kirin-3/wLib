@@ -70,7 +70,9 @@ def test_live_values_equal_the_catalog_values_of_the_same_vn(tmp_path, monkeypat
     for vid, item in ITEMS.items():
         live = dict(vndb.parse_vn(item).values)
         stored = {
-            key: value for key, value in catalog[vid].items() if key != "values_at"
+            key: value
+            for key, value in catalog[vid].items()
+            if key not in ("values_at", "observed_at")
         }
         stored.pop("tags", None)  # The fixture catalog has no tag map.
         assert live == stored, vid

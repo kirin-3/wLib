@@ -4,6 +4,7 @@ import pytest
 
 from core.api import Api
 from core.database import add_game, get_all_games, init_db, update_setting
+from core.sources.evidence_storage import FieldOrigin
 from api_patching import patch_api_name
 
 
@@ -1153,6 +1154,16 @@ def test_game_ratings_report_their_source_and_preserve_user_ratings():
     )
     database.update_game(game_id, {"rating": "4.5/5", "rating_count": 120})
     api = Api()
+    # Without a recorded origin, an equal value names no site.
+    assert api.get_games()[0]["rating_site"] == ""
+    database.record_field_origins(
+        game_id,
+        {
+            "rating": FieldOrigin(
+                "rating", "dlsite", "RJ01", "catalog", "", "automatic", "4.5/5"
+            )
+        },
+    )
     assert api.get_games()[0]["rating_site"] == "dlsite"
     assert api.update_game(game_id, {"rating": "2.5/5"})["success"]
     assert api.get_games()[0]["rating_site"] == ""
@@ -1200,7 +1211,7 @@ def test_hand_entered_site_links_route_threads_and_validate_atomically():
     assert database.get_game_links(game_id) == []
 
 
-def test_rating_site_skips_a_source_whose_rating_differs():
+def test_rating_site_follows_the_applied_origin_not_provider_order():
     from core import database
 
     f95 = "https://f95zone.to/threads/100/"
@@ -1225,6 +1236,14 @@ def test_rating_site_skips_a_source_whose_rating_differs():
         game_id, "dlsite", "RJ01", "own", field_values={"rating": "4.5/5"}
     )
     database.update_game(game_id, {"rating": "4.5/5"})
+    database.record_field_origins(
+        game_id,
+        {
+            "rating": FieldOrigin(
+                "rating", "dlsite", "RJ01", "catalog", "", "automatic", "4.5/5"
+            )
+        },
+    )
     assert Api().get_games()[0]["rating_site"] == "dlsite"
 
 

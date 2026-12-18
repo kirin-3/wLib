@@ -339,6 +339,13 @@ def test_catalog_values_for_each_provider_and_removed_rows(fixture_catalog):
         "original_title": "原作",
         "language": "English",
         "values_at": "2026-11-20T12:00:00Z",
+        # Detail fields carry the detail row's `fetched_at`; the thread row
+        # has no `last_seen`, so its fields have no known observation time.
+        "observed_at": {
+            "overview": "2026-11-20T00:00:00Z",
+            "original_title": "2026-11-20T00:00:00Z",
+            "language": "2026-11-20T00:00:00Z",
+        },
     }
 
     lc_vals = get_provider("lc").catalog_values(
@@ -661,3 +668,108 @@ def test_checkers_come_from_provider_capabilities():
     providers = (*PROVIDERS, _VersionOnlyProvider(), _StatusOnlyProvider())
     sites = [checker.site for checker in checkers(services, providers)]
     assert sites == expected
+
+
+# --- Field contracts (metadata-resolution foundations, task 1.1) ---
+
+
+def test_every_provider_declares_scoped_field_contracts():
+    from core.sources.fields import FIELD_SPECS, PROVIDER_FIELDS
+
+    assert set(PROVIDER_FIELDS) == set(PROVIDER_ORDER)
+    for provider in all_providers():
+        assert provider.fields == PROVIDER_FIELDS[provider.id]
+        assert provider.fields, provider.id
+        for name, contract in provider.fields.items():
+            assert name in FIELD_SPECS
+            assert contract.field == name
+            assert contract.paths, (provider.id, name)
+            assert contract.spec.scope in ("work", "listing", "release")
+    # Each provider with values supplies at least a title.
+    assert all("title" in provider.fields for provider in all_providers())
+
+
+def test_supported_absent_and_restricted_fields_stay_distinct():
+    from core.sources.evidence import observations_from_values
+    from core.sources.fields import (
+        AcquisitionPath,
+        Availability,
+        DeviceAccess,
+        field_availability,
+        supports,
+    )
+
+    # Steam supports languages even when the listing lacks the data.
+    assert supports("steam", "overview", AcquisitionPath.LIVE)
+    assert supports("steam", "language", AcquisitionPath.CATALOG)
+    language = next(
+        obs
+        for obs in observations_from_values(
+            "steam", "123", {"title": "Steam Title"}, AcquisitionPath.CATALOG
+        )
+        if obs.field == "language"
+    )
+    assert language.availability is Availability.MISSING and not language.value
+    # A Steam read without an overview: supported but absent on this listing,
+    # and no language observation is invented.
+    found = {
+        obs.field: obs
+        for obs in observations_from_values(
+            "steam",
+            "123",
+            {"title": "Steam Title"},
+            AcquisitionPath.LIVE,
+            observed_at="2026-12-01T00:00:00Z",
+        )
+    }
+    assert found["title"].usable
+    assert found["overview"].availability is Availability.MISSING
+    assert found["overview"].value == ""
+    assert "language" not in found
+    # Catalog-only fields never come from a live read.
+    assert "engine" not in found
+
+    # LC Plus restricts Premium threads only.
+    no_plus = DeviceAccess(lc_plus=False)
+    assert field_availability("lc", "title", no_plus, premium=True) is (
+        Availability.RESTRICTED
+    )
+    assert field_availability("lc", "title", no_plus) is Availability.USABLE
+    assert (
+        field_availability("lc", "title", DeviceAccess(lc_plus=True), premium=True)
+        is Availability.USABLE
+    )
+    # A DLsite entitlement needs the signed-in account.
+    assert field_availability("dlsite", "entitlement", DeviceAccess()) is (
+        Availability.RESTRICTED
+    )
+    assert (
+        field_availability("dlsite", "entitlement", DeviceAccess(dlsite_account=True))
+        is Availability.USABLE
+    )
+    off = DeviceAccess(sites_off=frozenset({"steam"}))
+    assert field_availability("steam", "title", off) is Availability.DISABLED
+    assert field_availability("lc", "title", DeviceAccess(lc_enabled=False)) is (
+        Availability.DISABLED
+    )
+    assert field_availability("itch", "rating", DeviceAccess()) is (
+        Availability.UNSUPPORTED
+    )
+
+
+def test_reading_field_contracts_has_no_side_effects(monkeypatch):
+    import urllib.request
+
+    from core.sources.fields import FIELD_SPECS, provider_field_table
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("inspection must not send requests")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    rows = provider_field_table()
+    assert len(rows) == len(PROVIDER_ORDER) * len(FIELD_SPECS)
+    assert {row["site"] for row in rows} == set(PROVIDER_ORDER)
+    steam_language = next(
+        row for row in rows if row["site"] == "steam" and row["field"] == "language"
+    )
+    assert steam_language["supported"] is True

@@ -587,3 +587,32 @@ def test_store_link_match_attaches_a_selected_thread_without_partners(
     # The DLsite partner was not saved by the attach.
     assert _links(cast(int, existing["id"])) == {("steam", "943700")}
     assert _game_count() == 1
+
+
+def test_premium_metadata_stays_out_of_previews_and_drafts_without_access(
+    tmp_path, monkeypatch
+):
+    api = _api(
+        tmp_path,
+        monkeypatch,
+        sql="""
+        UPDATE lc_threads SET tier = 'Premium',
+            screens = '["https://lewdcorner.com/attachments/shot-jpg.123/"]'
+            WHERE thread_id = 400;
+        INSERT OR REPLACE INTO lc_thread_details (thread_id, fetched_at, status, overview)
+          VALUES (400, '2026-01-01', 'ok', 'Premium story');
+    """,
+    )
+    url = "https://lewdcorner.com/threads/400/"
+    try:
+        assert not api.get_discover_game("lc:400")["game"].get("overview")
+        assert not api.get_discover_screenshots("lc:400")["screenshots"]
+        assert not api.lookup_lc_partner(url).get("catalog_entry")
+        update_setting("lc_plus_mode", "yes")
+        assert api.get_discover_game("lc:400")["game"]["overview"] == "Premium story"
+        assert api.get_discover_screenshots("lc:400")["screenshots"]
+        assert (
+            api.lookup_lc_partner(url)["catalog_entry"]["overview"] == "Premium story"
+        )
+    finally:
+        api.source_resolver.shutdown()

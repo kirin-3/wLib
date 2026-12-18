@@ -689,3 +689,119 @@ def test_lock_freezes_visible_catalog_gallery_over_old_stored_copy(monkeypatch, 
         ]
     finally:
         api.source_resolver.shutdown()
+
+
+# --- Commit-time checks (metadata-resolution foundations, task 2.2) ---
+
+_THREAD = "https://f95zone.to/threads/100/"
+
+
+def _page(game_id: int, values: dict[str, object], at: str) -> bool:
+    from core.sources.resolve import store_page_values_for_game
+
+    return store_page_values_for_game(game_id, "f95", "100", values, read_at=at)
+
+
+def _resolve(game_id: int):
+    from core.sources.service import resolve_games
+
+    return resolve_games([game_id])
+
+
+def _origin(game_id: int, field: str):
+    return database.get_field_origins([game_id])[game_id].get(field)
+
+
+def test_cleared_field_stays_blank_while_a_result_is_pending():
+    game_id = database.add_game("Game", "", _THREAD)
+    assert game_id is not None
+    assert _page(game_id, {"overview": "Old text"}, "2026-11-01T00:00:00Z")
+    _ = _resolve(game_id)
+    assert database.get_game(game_id)["overview"] == "Old text"
+    first = _origin(game_id, "overview")
+    assert first is not None and first.value == "Old text"
+
+    # The user clears the field; a newer read is already on its way.
+    api = _new_api()
+    assert api.update_game(game_id, {"overview": ""})["success"]
+    assert _page(game_id, {"overview": "New text"}, "2026-11-02T00:00:00Z")
+    _ = _resolve(game_id)
+    assert database.get_game(game_id)["overview"] == ""
+    # The former baseline did not authorize a refill; the origin did not move.
+    assert _origin(game_id, "overview") == first
+    api.source_resolver.shutdown()
+
+
+@pytest.mark.parametrize("reset", [False, True])
+def test_late_edit_between_read_and_commit_is_kept(monkeypatch, reset):
+    from core.sources import service
+
+    game_id = database.add_game("Game", "", _THREAD)
+    assert game_id is not None
+    assert _page(game_id, {"developer": "Dev"}, "2026-11-01T00:00:00Z")
+    _ = _resolve(game_id)
+    assert database.get_game(game_id)["developer"] == "Dev"
+    assert _page(game_id, {"developer": "Dev 2"}, "2026-11-02T00:00:00Z")
+
+    real_sources = service.sources_for_games
+    edited = False
+
+    def edit_while_reading(games, **kwargs):
+        nonlocal edited
+        found = real_sources(games, **kwargs)
+        if not edited:
+            edited = True
+            _ = database.update_game(game_id, {"developer": "Typed by user"})
+        return found
+
+    monkeypatch.setattr(service, "sources_for_games", edit_while_reading)
+    forced = {game_id: frozenset({"developer"})} if reset else None
+    _ = service.resolve_games([game_id], force_fields=forced)
+    assert edited
+    assert database.get_game(game_id)["developer"] == "Typed by user"
+    assert _origin(game_id, "developer").value == "Dev"
+
+
+def test_locked_blank_is_never_filled_and_gets_no_origin():
+    game_id = database.add_game("Game", "", _THREAD)
+    assert game_id is not None
+    _ = database.update_game(game_id, {"locked_fields": ["overview"]})
+    assert _page(game_id, {"overview": "Source text"}, "2026-11-01T00:00:00Z")
+    _ = _resolve(game_id)
+    assert database.get_game(game_id)["overview"] == ""
+    assert _origin(game_id, "overview") is None
+
+
+def test_site_turned_off_gives_no_late_value(monkeypatch):
+    from core.sources import service
+
+    game_id = database.add_game("Game", "", _THREAD)
+    assert game_id is not None
+    assert _page(game_id, {"engine": "Ren'Py"}, "2026-11-01T00:00:00Z")
+
+    real_sources = service.sources_for_games
+    turned_off = False
+
+    def turn_off_while_reading(games, **kwargs):
+        nonlocal turned_off
+        found = real_sources(games, **kwargs)
+        if not turned_off:
+            turned_off = True
+            database.update_settings({"sources_off": json.dumps(["f95"])})
+        return found
+
+    monkeypatch.setattr(service, "sources_for_games", turn_off_while_reading)
+    _ = _resolve(game_id)
+    assert turned_off
+    # Eligibility was checked again inside the write transaction.
+    assert database.get_game(game_id)["engine"] == ""
+    assert _origin(game_id, "engine") is None
+
+    # A page answer that arrives after the site was turned off stores nothing.
+    assert not _page(game_id, {"engine": "Unity"}, "2026-11-02T00:00:00Z")
+    stored = [
+        obs.value
+        for obs in database.get_field_evidence([game_id])[game_id]
+        if obs.field == "engine"
+    ]
+    assert stored == ["Ren'Py"]

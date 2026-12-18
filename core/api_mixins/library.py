@@ -72,7 +72,13 @@ class _SiteLinkError(ValueError):
 
 def _catalog_gallery(game: Mapping[str, object]) -> list[str] | None:
     """Use the same provider preference for displaying and pinning a gallery."""
-    ids = {ref.site: ref.external_id for ref in sources_in_use(game)}
+    threads = [
+        (ref.site, ref.external_id)
+        for ref in sources_in_use(game)
+        if ref.site in ("f95", "lc")
+    ]
+    blocked = game_lookup.unavailable_metadata_sources(threads)
+    ids = {site: ext for site, ext in threads if (site, ext) not in blocked}
     f95 = game_lookup.f95_thread_screenshots(ids["f95"]) if "f95" in ids else None
     if not f95 and "lc" in ids:
         lc = game_lookup.lc_thread_screenshots(ids["lc"])
@@ -426,16 +432,23 @@ class LibraryMixin(ApiBase):
         get_games and get_games_by_ids share it, so a partial refresh returns
         the same record as a full one.
         """
-        from core.database import get_game_source_states
+        from core.database import get_field_origins
         from core.cover_cards import resolve_cover_folders
         from core.dlsite_import import owned_game_ids
         from core.source_choices import sites_off
         from core.sources.issues import source_issue_report
         from core.sources.resolve import stored_rating_site
 
-        source_states = get_game_source_states(
-            [int(str(game["id"])) for game in games if game.get("rating")]
+        from core.sources.field_state import blocked_cover, unavailable_origins
+
+        field_origins = get_field_origins(
+            [
+                int(str(game["id"]))
+                for game in games
+                if game.get("rating") or game.get("cover_image_path")
+            ]
         )
+        blocked = unavailable_origins(field_origins)
         lc_ids = [lewdcorner.extract_thread_id(game.get("lc_url")) for game in games]
         lc_tiers = game_lookup.lc_thread_tiers(
             [thread_id for thread_id in lc_ids if thread_id]
@@ -464,8 +477,14 @@ class LibraryMixin(ApiBase):
         issues_by_game = report.issues
         for game, lc_id in zip(games, lc_ids, strict=True):
             game_id = int(str(game["id"]))
-            game["rating_site"] = stored_rating_site(
-                game, source_states.get(game_id, {}), off
+            origins = field_origins.get(game_id, {})
+            if blocked_cover(game, origins, blocked):
+                game["cover_image_path"] = ""
+            rating = origins.get("rating")
+            game["rating_site"] = (
+                ""
+                if rating and (rating.site, rating.external_id) in blocked
+                else stored_rating_site(game, origins, off)
             )
             if tier := lc_tiers.get(lc_id):
                 game["lc_catalog_tier"] = tier
@@ -492,8 +511,14 @@ class LibraryMixin(ApiBase):
         off = set(sites_off())
         # Stored or locked provider URLs can survive a source switch.
         # Honor the choice without removing the saved gallery.
-        for ref in game_identities(game):
-            if not source_in_use(game, ref, off=off):
+        refs = game_identities(game)
+        blocked = game_lookup.unavailable_metadata_sources(
+            [(ref.site, ref.external_id) for ref in refs]
+        )
+        for ref in refs:
+            if (ref.site, ref.external_id) in blocked or not source_in_use(
+                game, ref, off=off
+            ):
                 off.add(ref.site)
         screenshots_locked = is_field_locked(game, "screenshots")
         catalog = None if screenshots_locked else _catalog_gallery(game)
@@ -928,8 +953,13 @@ class LibraryMixin(ApiBase):
             lookup_lc_partner,
         )
 
-        partner = lookup_lc_partner(url)
+        from core.source_choices import sites_off
+
         own_lc = thread_identity("lc", url)
+        off = sites_off()
+        if ("lc" if own_lc else "f95") in off:
+            return {}
+        partner = {} if ("f95" if own_lc else "lc") in off else lookup_lc_partner(url)
         identities = {ref.site: ref.external_id for ref in game_identities(partner)}
         result: dict[str, object] = dict(partner)
         if own_lc:

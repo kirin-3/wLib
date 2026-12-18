@@ -164,10 +164,16 @@ class UpdateCheckSink:
     def record_values(
         self, game_id: int, site: str, external_id: str, values: SourceValues
     ) -> None:
+        from core.sources.fields import AcquisitionPath
         from core.sources.resolve import store_page_values_for_game
 
         if store_page_values_for_game(
-            game_id, site, external_id, dict(values), read_at=database.utc_now_iso()
+            game_id,
+            site,
+            external_id,
+            dict(values),
+            read_at=database.utc_now_iso(),
+            path=AcquisitionPath.LIVE,
         ):
             self._api.source_resolver.enqueue([game_id])
 

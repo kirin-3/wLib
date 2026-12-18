@@ -3,6 +3,8 @@ import type {
   ApiBasicResponse,
   GameRecord,
   GameSource,
+  FieldExplanation,
+  GameFieldExplanationsResponse,
   GameSourcesResponse,
   SourceActionResponse,
   StoreLink,
@@ -273,7 +275,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     site_off: siteOff(entry),
     ignored,
     rating: ignored || turnedOff(entry) ? "" : entry.values.rating || "",
-    rating_count: ignored ? null : entry.values.rating_count ?? null,
+    rating_count: ignored || turnedOff(entry) ? null : entry.values.rating_count ?? null,
     // VNDB is the status source; the mock VN is finished.
     dev_status: !ignored && entry.site === "vndb" ? "completed" : "",
     attachable: !ignored && entry.origin === "group" && !siteOff(entry),
@@ -284,9 +286,82 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     game_id: gameId,
     primary_source: storedPrimary,
     effective_primary: effectivePrimary,
+    primary_explicit: !!storedPrimary && storedPrimary === effectivePrimary,
     sources: visibleEntries.map((entry) => toRow(entry, false)),
     ignored_sources: ignoredEntries.map((entry) => toRow(entry, true)),
     user_set: userSet,
+  };
+};
+
+/** Same payload shape as `get_game_field_explanations`; reads mock data only. */
+export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanationsResponse => {
+  const sources = mockGetGameSources(gameId);
+  if (!sources.success) return sources;
+  const game = readMockGames().find((item) => item.id === gameId);
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
+  const active = buildMockEntries(game).filter((entry) =>
+    (sources.sources ?? []).some(
+      (row) => row.site === entry.site && row.external_id === entry.external_id && !row.turned_off,
+    ),
+  );
+  const storedPrimary = sources.primary_source ?? "";
+  const effectivePrimary = sources.effective_primary ?? "";
+  const userSet = sources.user_set ?? {};
+  const gameMap = game as unknown as Record<string, unknown>;
+  const prioritized = [
+    ...active.filter((entry) => entry.site === effectivePrimary),
+    ...active.filter((entry) => entry.site !== effectivePrimary),
+  ];
+  const fields: FieldExplanation[] = RESOLVED_FIELDS.map((field) => {
+    const current = String(gameMap[field] ?? "").trim();
+    const winner = prioritized.find((entry) => (entry.values[field] ?? "").trim());
+    if (!winner) {
+      return {
+        field,
+        reason: "retained",
+        value: current,
+        rating_count: field === "rating" ? game.rating_count ?? null : null,
+        candidate: "",
+        site: "",
+        display_name: "",
+        external_id: "",
+        path: "",
+        observed_at: "",
+        origin: null,
+      };
+    }
+    const candidate = (winner.values[field] ?? "").trim();
+    const protectedField =
+      (isLockableField(field) && isFieldLocked(game.metadata_locked, game.locked_fields, field)) ||
+      field in userSet;
+    const reason = protectedField
+      ? "protected"
+      : storedPrimary && winner.site === storedPrimary
+        ? "inherited"
+        : "automatic";
+    return {
+      field,
+      reason,
+      value: protectedField ? current : candidate,
+      rating_count: field === "rating"
+        ? (protectedField ? game.rating_count : winner.values.rating_count) ?? null
+        : null,
+      candidate,
+      site: winner.site,
+      display_name: DISPLAY_NAMES[winner.site] || winner.site,
+      external_id: winner.external_id,
+      path: "catalog",
+      observed_at: "",
+      origin: null,
+    };
+  });
+  return {
+    success: true,
+    game_id: gameId,
+    primary_source: storedPrimary,
+    effective_primary: effectivePrimary,
+    primary_explicit: sources.primary_explicit ?? false,
+    fields,
   };
 };
 
