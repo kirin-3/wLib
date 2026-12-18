@@ -9,10 +9,10 @@ from collections.abc import Set as AbstractSet
 from contextlib import closing
 from typing import Literal, cast
 
-from core import catalog_discover, database, game_match, lewdcorner
+from core import catalog_discover, database, game_lookup, game_match, lewdcorner
 from core.source_choices import sites_off
-from core.sources.base import THREAD_COLUMNS
-from core.sources.identity import thread_identity
+from core.sources.base import THREAD_COLUMNS, SourceRef
+from core.sources.identity import source_in_use, thread_identity
 
 # Store link kinds that a Discover add copies into the library.
 _LINK_KINDS = ("dlsite", "vndb", "steam", "ryuugames", "fanza", "itch", "animesharing")
@@ -64,9 +64,9 @@ def match_card_from_conn(
     conn: sqlite3.Connection, key: str
 ) -> dict[str, object] | None:
     row = cast(
-        tuple[str, str, str, int | None, int | None, str, str, str] | None,
+        tuple[str, str, str, int | None, int | None, str, str, str, str] | None,
         conn.execute(
-            "SELECT key, title, version, f95_id, lc_id, lc_tier, developer, engine "
+            "SELECT key, title, version, f95_id, lc_id, lc_tier, developer, engine, version_site "
             + "FROM games WHERE key = ?",
             (key,),
         ).fetchone(),
@@ -89,6 +89,7 @@ def match_card_from_conn(
         "lc_tier": row[5],
         "developer": row[6],
         "engine": row[7],
+        "version_site": row[8],
         "entry_ids": [{"kind": kind, "value": value} for kind, value in ids],
     }
 
@@ -122,6 +123,47 @@ def match_identities(
     return sorted(
         found, key=lambda item: (order.get(item["site"], len(order)), item["id"])
     )
+
+
+def eligible_identities(
+    game: Mapping[str, object], identities: list[dict[str, str]], off: Collection[str]
+) -> list[dict[str, str]]:
+    """Apply current game and site choices to both preview and approval."""
+    ignored = database.normalize_ignored_sources(game.get("ignored_sources"))
+    return [
+        item
+        for item in identities
+        if item["key"] not in ignored
+        and source_in_use(
+            game,
+            SourceRef(item["site"], item["id"], item["url"], origin="group"),
+            off=off,
+        )
+        and not (
+            item["site"] == "lc" and item["id"] == str(game.get("lc_dismissed") or "")
+        )
+    ]
+
+
+def source_versions(
+    card: Mapping[str, object], identities: list[dict[str, str]]
+) -> dict[str, str]:
+    """The display version belongs to just one site. Preserve its priority."""
+    site = str(card.get("version_site") or "")
+    choices = [
+        (item["site"], item["id"])
+        for item in identities
+        if item["site"] in ("f95", "lc", "ryuugames")
+    ]
+    versions = (
+        {site: str(card.get("version") or "").strip()}
+        if any(kind == site for kind, _ in choices)
+        else {}
+    )
+    others = [pair for pair in choices if pair[0] != site]
+    for (kind, _), version in game_lookup.catalog_source_versions(others).items():
+        versions[kind] = version
+    return versions
 
 
 def find_match_conflict(
@@ -249,6 +291,8 @@ def build_match_candidate(
     exclude_id: int | None = None,
     own_sites: Collection[str] = (),
     prefer_sites: Collection[str] = (),
+    game: Mapping[str, object] | None = None,
+    off: Collection[str] = (),
 ) -> dict[str, object] | None:
     card = match_card_from_conn(conn, scored.key)
     if card is None:
@@ -260,6 +304,10 @@ def build_match_candidate(
         return None
     conflict = find_match_conflict(f95_url, lc_url, links, exclude_id=exclude_id)
     identities = match_identities(f95_url, lc_url, links)
+    if game is not None:
+        identities = eligible_identities(game, identities, off)
+        if not identities:
+            return None
     if scored.supplied is not None:
         evidence = "id" if scored.dlsite else "group"
     else:
@@ -268,6 +316,9 @@ def build_match_candidate(
         "key": scored.key,
         "title": str(card["title"]),
         "version": str(card.get("version") or ""),
+        "source_versions": source_versions(card, identities)
+        if exclude_id is not None
+        else {},
         "developer": str(card.get("developer") or ""),
         "engine": str(card.get("engine") or ""),
         "sites": candidate_sites(f95_url, lc_url, links),
@@ -298,6 +349,8 @@ def build_match_result(
     removed_sites: list[str] | None = None,
     own_sites: Collection[str] = (),
     rejected: AbstractSet[str] = _NO_KEYS,
+    game: Mapping[str, object] | None = None,
+    off: Collection[str] = (),
 ) -> dict[str, object]:
     """`rejected` holds casefolded `kind:id` keys the user rejected for the
     game: a group sharing one is left out. The decision itself is kept, so
@@ -320,6 +373,8 @@ def build_match_result(
             exclude_id=exclude_id,
             own_sites=own_sites,
             prefer_sites=prefer_sites,
+            game=game,
+            off=off,
         )
         if candidate is not None:
             candidates.append(candidate)

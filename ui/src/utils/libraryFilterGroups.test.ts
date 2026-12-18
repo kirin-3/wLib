@@ -257,7 +257,7 @@ test("source issues count as one filter group, produce chips, and clear cleanly"
   const units = buildFilterChipUnits([twoIssues], 0, { statusLabels: {}, sourceLabels: {} });
   assert.deepEqual(
     units[0]!.chips.map((c) => c.label),
-    ["Source issue: Better source available", "Source issue: Source turned off"],
+    ["Source issue: Additional source available", "Source issue: Source turned off"],
   );
   const afterRemove = removeChipInFilterGroups([twoIssues], 0, 0, units[0]!.chips[0]!);
   assert.deepEqual(afterRemove.groups[0]!.filterSourceIssues, ["source_off"]);

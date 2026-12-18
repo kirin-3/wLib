@@ -141,37 +141,53 @@ export const engineSnapshot = (game: GameRecord, update: UpdateGame): Restore =>
 export type FindLinksCatalogState = "ready" | "off" | "preparing";
 
 /**
- * Find or migrate sources applies to games without an F95/LC thread, games
- * whose thread is marked gone, or games whose threads are all on sites turned off.
+ * Find or migrate sources applies to every selected game: games without
+ * identities, games whose thread is gone, and linked games that can gain
+ * sources. It needs the catalog.
  */
-export const isUnlinkedForFindLinks = (
-  game: Pick<GameRecord, "f95_url" | "lc_url" | "source_issues">,
-  sitesOff: readonly string[] = [],
-): boolean => {
-  const hasF95 = Boolean((game.f95_url || "").trim());
-  const hasLc = Boolean((game.lc_url || "").trim());
-  if (!hasF95 && !hasLc) return true;
-  const issues = game.source_issues ?? [];
-  if (issues.includes("source_gone") || issues.includes("source_off")) return true;
-  if (sitesOff.length > 0) {
-    const f95Off = !hasF95 || sitesOff.includes("f95");
-    const lcOff = !hasLc || sitesOff.includes("lc");
-    if (f95Off && lcOff) return true;
-  }
-  return false;
-};
-
 export const findLinksDisabledReason = (
   games: readonly Pick<GameRecord, "f95_url" | "lc_url" | "source_issues">[],
   catalogState: FindLinksCatalogState,
   sitesOff: readonly string[] = [],
 ): string => {
+  // A working thread no longer rules a game out: it can still gain sources.
+  void sitesOff;
   if (catalogState === "off") return "Needs the game catalog";
   if (catalogState === "preparing") return "The catalog is still being prepared";
-  if (!games.some((game) => isUnlinkedForFindLinks(game, sitesOff))) {
-    return "Every selected game already has a working thread";
-  }
+  if (!games.length) return "Select games first";
   return "";
+};
+
+/** The parts of a `match_library_games` row that decide what happens to it. */
+export interface FindLinksResultRoute {
+  mode?: GameMatchMode | undefined;
+  status?: string | undefined;
+  match?: { conflict?: unknown } | null | undefined;
+  conflict?: unknown;
+  review_required?: boolean | undefined;
+}
+
+/**
+ * Whether a match is linked at once: only a sure, conflict-free addition to
+ * a game without identities. Linked games and replacements go to review.
+ */
+export const isAutoApplyMatch = (result: FindLinksResultRoute): boolean =>
+  result.mode !== "replace"
+  && result.status === "sure"
+  && !!result.match
+  && !(result.conflict ?? result.match.conflict)
+  && !result.review_required;
+
+/** The toast when Find or migrate sources changes nothing. */
+export const findLinksNothingMessage = (skipped: number, noAdditions: number): string => {
+  if (noAdditions && !skipped) {
+    return noAdditions === 1
+      ? "No useful additions for the selected game."
+      : `No useful additions for ${noAdditions} games.`;
+  }
+  const parts = [`No games linked; ${skipped} skipped`];
+  if (noAdditions) parts.push(`${noAdditions} without useful additions`);
+  return `${parts.join(", ")}.`;
 };
 
 export type GameMatchApplyEntry =

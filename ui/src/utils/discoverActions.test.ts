@@ -52,7 +52,17 @@ test("a game not in the library offers Add to wishlist and Download game, and sa
   assert.equal(actions.libraryLabel, "");
 });
 
-test("a DLsite or VNDB game offers Add to wishlist and no Download", () => {
+test("an owned DLsite work offers Download game like a forum thread", () => {
+  const actions = discoverActions({
+    library: null,
+    download: { available: true, reason: "", site: "dlsite", identity: "dlsite:RJ01" },
+  });
+  assert.equal(actions.download.shown, true);
+  assert.equal(actions.download.enabled, true);
+  assert.equal(actions.download.label, "Download game");
+});
+
+test("a DLsite or VNDB game without a purchase offers Add to wishlist and no Download", () => {
   const actions = discoverActions({ library: null, download: { available: false, reason: "" } });
   assert.equal(actions.wishlist, true);
   assert.equal(actions.download.shown, false);

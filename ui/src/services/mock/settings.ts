@@ -5,7 +5,7 @@ import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimi
 import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
 import { parseOwnership } from "../../utils/ownership";
-import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, type FilterInstallState, type FilterMinRating, type FilterOwnership } from "../../utils/libraryViewState";
+import { FILTER_MIN_RATING_VALUES, VALID_SORT_FIELDS, normalizeSourceIssueFilters, type FilterInstallState, type FilterMinRating, type FilterOwnership } from "../../utils/libraryViewState";
 import { isRecord } from "./games";
 import { normalizeDisplayServer } from "../../utils/displayServer";
 
@@ -147,10 +147,7 @@ const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilte
     (value): value is LibraryFilterPreset["filterThreadStates"][number] =>
       ["finished", "onhold", "abandoned", "ongoing"].includes(value),
   ),
-  filterSourceIssues: [...new Set(stringList(source.filterSourceIssues))].filter(
-    (value): value is LibraryFilterPreset["filterSourceIssues"][number] =>
-      ["better_source", "source_gone", "source_off"].includes(value),
-  ),
+  filterSourceIssues: normalizeSourceIssueFilters(stringList(source.filterSourceIssues)),
   filterTags: stringList(source.filterTags),
   filterExcludedSources: stringList(source.filterExcludedSources),
   filterExcludedEngines: stringList(source.filterExcludedEngines),

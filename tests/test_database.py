@@ -3115,6 +3115,13 @@ def test_filter_presets_keep_known_thread_states():
     assert issues_preset["filterSourceIssues"] == ["better_source", "source_off"]
     assert old["filterSourceIssues"] == []
 
+    # The "Additional source available" alias reads as its stored token.
+    alias_preset = normalize_filter_preset(
+        {"name": "Alias", "filterSourceIssues": ["additional_source", "source_gone"]}
+    )
+    assert alias_preset is not None
+    assert alias_preset["filterSourceIssues"] == ["better_source", "source_gone"]
+
 
 def test_caller_thread_states_trust_page_reads_only_for_lc_only_games():
     from core.database import caller_thread_states

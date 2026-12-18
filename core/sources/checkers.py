@@ -212,7 +212,7 @@ class F95VersionChecker:
                 not isinstance(game_id, int)
                 or not isinstance(url, str)
                 or not url.strip()
-                # F95 turned off in Settings (design D11).
+                # F95 turned off in Settings or for this game (design D11).
                 or not uses_source(game, "f95")
             ):
                 continue

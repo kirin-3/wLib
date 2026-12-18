@@ -759,7 +759,7 @@ def test_undo_after_a_store_only_approval_keeps_newer_update_results(
     assert set(_review(api)) == {gid}
     response = _approve(api, (gid, "g:quiet", ["dlsite:RJ01000001"]))
     assert response["applied"] == [gid]
-    assert _game(gid)["skipped_version"] == "1.0"
+    assert not _game(gid)["skipped_version"]
     # An update check writes after the approval.
     _ = database.update_game(gid, {"latest_version": "1.1"})
     undo = api.undo_match_review(str(response["undo_token"]))
@@ -770,7 +770,7 @@ def test_undo_after_a_store_only_approval_keeps_newer_update_results(
     assert game["skipped_version"] in ("", None)
 
 
-def test_store_only_undo_from_find_sources_restores_only_the_skip(
+def test_store_only_undo_from_find_sources_keeps_a_later_skip(
     tmp_path, monkeypatch, stop_workers
 ):
     gid = add_game("Quiet Lantern", "/games/q/game.exe")
@@ -779,7 +779,7 @@ def test_store_only_undo_from_find_sources_restores_only_the_skip(
     api = _api(tmp_path, monkeypatch)
     stop_workers.append(api)
     applied = api.apply_game_match(gid, "g:quiet", "add", False, ["dlsite:RJ01000001"])
-    assert applied["version_skipped"] == "1.0"
+    assert applied["version_skipped"] == ""
     _ = database.update_game(gid, {"skipped_version": "2.0"})
     undo = api.undo_game_match(gid, None, applied["undo_token"])
     assert undo["success"] is True

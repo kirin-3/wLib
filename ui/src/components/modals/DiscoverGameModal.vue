@@ -281,7 +281,10 @@ async function download(): Promise<void> {
   let gameId = value.library?.game_id ?? null;
   let created = false;
   if (gameId === null) {
-    const result = await api.addDiscoverGame(value.key);
+    // Save only the identity whose provider offers the build, so a DLsite
+    // purchase or a Ryuugames post adds no forum partner.
+    const identity = value.download.identity;
+    const result = await api.addDiscoverGame(value.key, identity ? [identity] : undefined);
     if (!result.success || typeof result.game_id !== "number") {
       busy.value = "";
       if (shown()) actionError.value = result.error || "Could not add the game.";

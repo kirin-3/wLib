@@ -44,7 +44,7 @@ async page => {
     await openDiscover();
 
     // F95 and LC game: right-click opens at the pointer with every item.
-    const both = await cardKey(`/F95Zone/.test(label) && /LewdCorner/.test(label) && !/Wishlist|Installed|On your wishlist/.test(label)`);
+    const both = await cardKey(`/F95Zone/.test(label) && /LewdCorner/.test(label) && !/Wishlist|In library|On your wishlist/.test(label)`);
     check(both, 'No F95+LC card on screen');
     const bothBox = await card(both).boundingBox();
     await page.mouse.click(bothBox.x + 30, bothBox.y + 30, { button: 'right' });
@@ -83,7 +83,7 @@ async page => {
     await menu.waitFor({ state: 'detached' });
 
     // Game with no thread.
-    const bare = await cardKey(`!/F95Zone|LewdCorner/.test(label) && !/Wishlist|Installed|On your wishlist/.test(label)`);
+    const bare = await cardKey(`!/F95Zone|LewdCorner/.test(label) && !/Wishlist|In library|On your wishlist/.test(label)`);
     check(bare, 'No card without a thread on screen');
     await rightClick(bare);
     check(JSON.stringify(await itemsOf()) === JSON.stringify(['Preview', 'Add to wishlist']), `No-thread items: ${await itemsOf()}`);

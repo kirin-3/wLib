@@ -43,11 +43,29 @@ export const THREAD_STATE_FILTER_LABELS: Record<ThreadStateFilter, string> = {
 // The Source issues filter section: device-local source migration issues.
 export const SOURCE_ISSUE_FILTER_VALUES = ["better_source", "source_gone", "source_off"] as const;
 export type SourceIssueFilter = (typeof SOURCE_ISSUE_FILTER_VALUES)[number];
+// `better_source` stays the stored token of "Additional source available",
+// so saved filters and older wLib keep reading it.
 export const SOURCE_ISSUE_FILTER_LABELS: Record<SourceIssueFilter, string> = {
-  better_source: "Better source available",
+  better_source: "Additional source available",
   source_gone: "Source gone",
   source_off: "Source turned off",
 };
+// Suggestions apart from source problems, in the section's order.
+export const SOURCE_ISSUE_FILTER_GROUPS: readonly {
+  id: "suggestions" | "attention";
+  label: string;
+  values: readonly SourceIssueFilter[];
+}[] = [
+  { id: "suggestions", label: "Suggestions", values: ["better_source"] },
+  { id: "attention", label: "Needs attention", values: ["source_gone", "source_off"] },
+];
+const SOURCE_ISSUE_ALIASES: Record<string, SourceIssueFilter> = { additional_source: "better_source" };
+
+/** Stored source issue values, aliases read as their token, in section order. */
+export function normalizeSourceIssueFilters(values: readonly string[]): SourceIssueFilter[] {
+  const wanted = new Set(values.map((value) => SOURCE_ISSUE_ALIASES[value] ?? value));
+  return SOURCE_ISSUE_FILTER_VALUES.filter((value) => wanted.has(value));
+}
 
 export interface FilterSections {
   presets: boolean;
@@ -567,9 +585,7 @@ export const normalizeFilterGroup = (
   const filterThreadStates = [...new Set(normalizeStringArray(source.filterThreadStates))].filter(
     (value): value is ThreadStateFilter => (THREAD_STATE_FILTER_VALUES as readonly string[]).includes(value),
   );
-  const filterSourceIssues = [...new Set(normalizeStringArray(source.filterSourceIssues))].filter(
-    (value): value is SourceIssueFilter => (SOURCE_ISSUE_FILTER_VALUES as readonly string[]).includes(value),
-  );
+  const filterSourceIssues = normalizeSourceIssueFilters(normalizeStringArray(source.filterSourceIssues));
 
   const sourceKeys = LIBRARY_SOURCES.map(({ key }) => key);
   const filterSources = filterAllowedValues(normalizeStringArray(source.filterSources), sourceKeys);

@@ -1756,3 +1756,41 @@ def removed_catalog_sources(
     except (sqlite3.Error, OSError, ValueError):
         return set()
     return removed
+
+
+def catalog_source_versions(
+    identities: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], str]:
+    """Individual versions when a group contains several version checkers."""
+    if not identities or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+    versions: dict[tuple[str, str], str] = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            tables = _catalog_tables(conn)
+            for site, (table, key) in _REMOVED_SOURCE_TABLES.items():
+                ids = _sqlite_ids([value for kind, value in identities if kind == site])
+                if (
+                    not ids
+                    or table not in tables
+                    or not {"version", "removed_at"} <= _table_columns(conn, table)
+                ):
+                    continue
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    rows = cast(
+                        list[tuple[int, str]],
+                        conn.execute(
+                            f"SELECT {key}, version FROM {table} WHERE removed_at IS NULL AND {key} IN ({marks})",
+                            chunk,
+                        ).fetchall(),
+                    )
+                    for row_id, version in rows:
+                        versions[(site, str(row_id))] = str(version or "").strip()
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return versions

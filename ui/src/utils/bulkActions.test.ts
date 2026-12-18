@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksDisabledReason, isUnlinkedForFindLinks,
+  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksDisabledReason, findLinksNothingMessage, isAutoApplyMatch,
   launchModeApplicable, launchModeSnapshot, removeTagCsv, runBulk, runBulkSaveBackup,
   runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot, versionSnapshot, wineApplicable,
 } from "./bulkActions.ts";
@@ -84,30 +84,34 @@ test("bulk save backup skips unavailable games and continues past failures", asy
   assert.deepEqual(seen, [1, 2, 3, 4, 5, 6]);
 });
 
-test("findLinksDisabledReason covers catalog off, preparing, working threads, removed/off threads, and ready", () => {
+test("findLinksDisabledReason allows linked games and covers the catalog states", () => {
   const unlinked = game(1);
   const f95Linked = { ...game(2), f95_url: "https://f95zone.to/threads/10/" };
   const lcLinked = { ...game(3), lc_url: "https://lewdcorner.com/threads/20/" };
-  const removedThread = { ...f95Linked, source_issues: ["source_gone" as const] };
-  const offSiteThread = { ...f95Linked, source_issues: ["source_off" as const] };
-
-  assert.equal(isUnlinkedForFindLinks(unlinked), true);
-  assert.equal(isUnlinkedForFindLinks(f95Linked), false);
-  assert.equal(isUnlinkedForFindLinks(lcLinked), false);
-  assert.equal(isUnlinkedForFindLinks(removedThread), true);
-  assert.equal(isUnlinkedForFindLinks(offSiteThread), true);
-  assert.equal(isUnlinkedForFindLinks(f95Linked, ["f95"]), true);
-  assert.equal(isUnlinkedForFindLinks(f95Linked, ["lc"]), false);
 
   assert.equal(findLinksDisabledReason([unlinked], "off"), "Needs the game catalog");
   assert.equal(findLinksDisabledReason([unlinked], "preparing"), "The catalog is still being prepared");
-  assert.equal(
-    findLinksDisabledReason([f95Linked, lcLinked], "ready"),
-    "Every selected game already has a working thread",
-  );
+  // A working thread no longer rules a game out.
+  assert.equal(findLinksDisabledReason([f95Linked, lcLinked], "ready"), "");
   assert.equal(findLinksDisabledReason([f95Linked, unlinked], "ready"), "");
-  assert.equal(findLinksDisabledReason([f95Linked, removedThread], "ready"), "");
-  assert.equal(findLinksDisabledReason([f95Linked], "ready", ["f95"]), "");
+  assert.equal(findLinksDisabledReason([], "ready"), "Select games first");
+});
+
+test("isAutoApplyMatch links only sure additions to games without identities", () => {
+  const match = { conflict: null };
+  assert.equal(isAutoApplyMatch({ mode: "add", status: "sure", match }), true);
+  assert.equal(isAutoApplyMatch({ mode: "add", status: "sure", match, review_required: true }), false);
+  assert.equal(isAutoApplyMatch({ mode: "replace", status: "sure", match }), false);
+  assert.equal(isAutoApplyMatch({ mode: "add", status: "unsure", match }), false);
+  assert.equal(isAutoApplyMatch({ mode: "add", status: "sure", match: { conflict: { title: "X" } } }), false);
+  assert.equal(isAutoApplyMatch({ mode: "add", status: "sure", match: null }), false);
+});
+
+test("findLinksNothingMessage names games without useful additions", () => {
+  assert.equal(findLinksNothingMessage(0, 1), "No useful additions for the selected game.");
+  assert.equal(findLinksNothingMessage(0, 3), "No useful additions for 3 games.");
+  assert.equal(findLinksNothingMessage(2, 0), "No games linked; 2 skipped.");
+  assert.equal(findLinksNothingMessage(2, 1), "No games linked; 2 skipped, 1 without useful additions.");
 });
 
 test("applyBulkGameMatches handles mixed add, replace, unlink, version skips, and one token Undo", async () => {

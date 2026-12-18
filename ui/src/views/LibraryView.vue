@@ -189,6 +189,7 @@ import {
   type FilterSections,
   type SourceIssueFilter,
   SOURCE_ISSUE_FILTER_LABELS,
+  SOURCE_ISSUE_FILTER_GROUPS,
   SOURCE_ISSUE_FILTER_VALUES,
   type ThreadStateFilter,
   THREAD_STATE_FILTER_LABELS,
@@ -216,7 +217,7 @@ import {
   type MatchReviewEntry,
 } from "../utils/matchReview";
 import {
-  addTagCsv, applyBulkGameMatches, engineSnapshot, formatMigrateToast, isUnlinkedForFindLinks, launchModeApplicable, launchModeSnapshot,
+  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksNothingMessage, formatMigrateToast, isAutoApplyMatch, launchModeApplicable, launchModeSnapshot,
   removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
   versionSnapshot, wineApplicable, type FindLinksCatalogState, type GameMatchApplyEntry,
 } from "../utils/bulkActions";
@@ -570,9 +571,11 @@ const filterInstallState = ref<FilterInstallState>(DEFAULT_LIBRARY_VIEW_STATE.fi
 const filterMinRating = ref<FilterMinRating>(DEFAULT_LIBRARY_VIEW_STATE.filterMinRating);
 const filterThreadStates = ref<ThreadStateFilter[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterThreadStates]);
 const filterSourceIssues = ref<SourceIssueFilter[]>([...DEFAULT_LIBRARY_VIEW_STATE.filterSourceIssues]);
-const sourceIssueOptions = SOURCE_ISSUE_FILTER_VALUES.map((value) => ({
-  value,
-  label: SOURCE_ISSUE_FILTER_LABELS[value],
+// Suggestions apart from source problems (`SOURCE_ISSUE_FILTER_GROUPS`).
+const sourceIssueGroups = SOURCE_ISSUE_FILTER_GROUPS.map((group) => ({
+  id: group.id,
+  label: group.label,
+  options: group.values.map((value) => ({ value, label: SOURCE_ISSUE_FILTER_LABELS[value] })),
 }));
 // The Thread state section's options, in the order of the stored values.
 const threadStateIcons: Record<ThreadStateFilter, typeof IconCircleCheck> = {
@@ -2048,13 +2051,11 @@ const runBulkGameMatchApply = async (
   entries: GameMatchApplyEntry[],
   alreadySkipped: number,
   openReviewCount: number,
+  noAdditions = 0,
 ) => {
   if (!entries.length) {
     if (!openReviewCount) {
-      notify(
-        `No games linked; ${alreadySkipped} skipped.`,
-        "info",
-      );
+      notify(findLinksNothingMessage(alreadySkipped, noAdditions), "info");
     }
     return;
   }
@@ -2080,13 +2081,14 @@ const runBulkGameMatchApply = async (
 };
 
 const bulkFindLinks = async (allSelected: GameRecord[]) => {
-  const applicable = allSelected.filter((game) => isUnlinkedForFindLinks(game, sitesOff.value));
-  const alreadyLinked = allSelected.length - applicable.length;
+  // Every selected game: linked games can gain sources, never lose threads.
+  const applicable = allSelected;
   if (!applicable.length) return;
   bulkBusy.value = true;
   try {
     const matchedById: Record<string, NonNullable<Awaited<ReturnType<typeof api.matchLibraryGames>>["results"]>[string]> = {};
     let backendSkipped = 0;
+    let noAdditions = 0;
     for (const chunk of chunkArray(applicable.map((game) => game.id))) {
       const resp = await api.matchLibraryGames(chunk);
       if (!resp?.success) {
@@ -2105,6 +2107,7 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
         Object.assign(matchedById, resp.results);
       }
       backendSkipped += resp.skipped?.length ?? 0;
+      noAdditions += resp.no_additions?.length ?? 0;
     }
 
     const sureEntries: GameMatchApplyEntry[] = [];
@@ -2112,9 +2115,7 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
     for (const game of applicable) {
       const result = matchedById[String(game.id)];
       if (!result) continue;
-      const mode = result.mode === "replace" ? "replace" : "add";
-      const conflict = result.conflict ?? result.match?.conflict ?? null;
-      if (mode === "add" && result.status === "sure" && result.match && !conflict) {
+      if (isAutoApplyMatch(result) && result.match) {
         const selected = defaultSelection(result.match);
         // A sure match that adds nothing new (every site taken) needs no write.
         if (selected.length) {
@@ -2129,7 +2130,7 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
       }
     }
 
-    await runBulkGameMatchApply(sureEntries, alreadyLinked + backendSkipped, reviewEntries.length);
+    await runBulkGameMatchApply(sureEntries, backendSkipped, reviewEntries.length, noAdditions);
 
     if (reviewEntries.length) {
       findLinksReviewEntries.value = reviewEntries;
@@ -4744,16 +4745,26 @@ onUnmounted(() => {
             id="library-filter-source-issues"
             role="group"
             aria-labelledby="library-filter-source-issues-label"
-            class="filter-pill-list mt-3"
+            class="mt-3 space-y-2"
           >
-            <FilterPill
-              v-for="option in sourceIssueOptions"
-              :key="option.value"
-              :label="option.label"
-              :state="sourceIssuePill(option.value).state"
-              :locked="sourceIssuePill(option.value).locked"
-              @activate="toggleSourceIssueFilter(option.value)"
-            />
+            <div
+              v-for="group in sourceIssueGroups"
+              :key="group.id"
+              role="group"
+              :aria-labelledby="`library-filter-source-issues-${group.id}`"
+            >
+              <p :id="`library-filter-source-issues-${group.id}`" class="filter-subgroup-label">{{ group.label }}</p>
+              <div class="filter-pill-list">
+                <FilterPill
+                  v-for="option in group.options"
+                  :key="option.value"
+                  :label="option.label"
+                  :state="sourceIssuePill(option.value).state"
+                  :locked="sourceIssuePill(option.value).locked"
+                  @activate="toggleSourceIssueFilter(option.value)"
+                />
+              </div>
+            </div>
           </div>
         </div>
 
@@ -7497,6 +7508,11 @@ onUnmounted(() => {
 .filter-clear--all:hover {
   background: var(--danger-bg);
   color: var(--danger-text);
+}
+.filter-subgroup-label {
+  margin-bottom: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--text-muted);
 }
 /* The row gap leaves room for a pill's exclude button on its top corner. */
 .filter-pill-list {

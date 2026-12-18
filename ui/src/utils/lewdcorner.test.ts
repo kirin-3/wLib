@@ -74,6 +74,21 @@ test("download sites include owned DLsite works and Ryuugames links, and follow 
   assert.deepEqual(downloadSites({ ...ryuuOnly, ignored_sources: ["ryuugames:75938"] }, {}), [], "turned off for the game");
   assert.deepEqual(downloadSites({ f95_url: f95 }, { sites_off: ["f95"] }), [], "F95 off in Settings");
   assert.equal(defaultDownloadSite({ latest_site: "", primary_source: "ryuugames" }, downloadSites({ ...both, latest_site: "" }, { sites_off: ["f95"] })), "ryuugames");
+  // F95 turned off for this game only: its other builds stay.
+  assert.deepEqual(
+    downloadSites({ ...both, ignored_sources: ["f95:1"] }, {}).map(option => option.site),
+    ["dlsite", "ryuugames"],
+  );
+  // A Premium LC thread without LC Plus offers no build.
+  const premium = { lc_url: "https://lewdcorner.com/threads/7/", lc_mode: "on" as const, lc_catalog_tier: "Premium" };
+  assert.deepEqual(downloadSites(premium, { lc_plus: false }), []);
+  assert.deepEqual(downloadSites(premium, { lc_plus: true }).map(option => option.site), ["lc"]);
+  // Providers without builds (VNDB, Steam) give no download.
+  const storeOnly = { links: [
+    { source: "vndb", id: "v1", url: "https://vndb.org/v1" },
+    { source: "steam", id: "10", url: "https://store.steampowered.com/app/10/" },
+  ] };
+  assert.deepEqual(downloadSites(storeOnly, {}), []);
 });
 
 test("the edit form shows existing LC threads with discovery off", () => {

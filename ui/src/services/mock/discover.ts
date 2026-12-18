@@ -22,14 +22,17 @@ import type {
   GameMatchReason,
   GameMatchResult,
   GameRecord,
+  SourceBenefit,
   MatchReviewApproveItem,
   MatchReviewFailure,
   MatchReviewRow,
   StoreLink,
 } from "../api";
-import { compareVersions } from "../../utils/versionOrder.ts";
+import { downloadSites } from "../../utils/lewdcorner.ts";
+import { migrationSkip, sourceInUse } from "../../utils/gameSources.ts";
 import { readMockGames } from "./games.ts";
 import { readMockSettings } from "./settings.ts";
+import { mockDlsiteAccount } from "./dlsiteAccount.ts";
 
 const SITES: DiscoverSite[] = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"];
 const SITE_NAMES: Record<DiscoverSite, string> = {
@@ -302,6 +305,7 @@ const buildMockCandidate = (
     key: item.key,
     title: item.title,
     version: item.version ?? "",
+    source_versions: Object.fromEntries(sites.filter(site => site === "f95" || site === "lc").map(site => [site, item.version ?? ""])),
     developer: item.developer ?? "",
     engine: item.engine ?? "",
     sites,
@@ -340,6 +344,71 @@ const reviewRevision = (game: GameRecord): string =>
     Boolean(game.match_excluded),
     [...(game.match_rejections ?? [])].map((key) => key.toLowerCase()).sort(),
   ]);
+
+// The backend's `_download_state()`: the first identity whose provider offers
+// a build. A DLsite work counts while the mock account is connected and has
+// read purchases ("wlib-mock-dlsite", "wlib-mock-dlsite-purchases").
+const mockDownloadState = (
+  entry: { lc_tier?: string | null },
+  identities: readonly { key: string; site: string }[],
+  record?: GameRecord,
+): DiscoverGameDetails["download"] => {
+  const settings = readMockSettings();
+  if (record) {
+    const tier = record.lc_catalog_tier || entry.lc_tier || "";
+    const [option] = downloadSites(record, { lc_plus: settings.lc_plus, sites_off: settings.effective_sources_off }, tier);
+    if (option) return { available: true, reason: "", site: option.site };
+    const needsPlus = sourceInUse(record, "lc", settings.effective_sources_off) && tier.toLowerCase() === "premium" && !settings.lc_plus;
+    return { available: false, reason: needsPlus ? "Needs LC Plus" : "" };
+  }
+  const account = mockDlsiteAccount();
+  let reason = "";
+  for (const identity of identities) {
+    if (settings.effective_sources_off.includes(identity.site)) continue;
+    if (identity.site === "lc" && entry.lc_tier === "Premium" && !settings.lc_plus) {
+      reason ||= "Needs LC Plus";
+      continue;
+    }
+    if (identity.site === "dlsite" && !(account.connected && account.purchases > 0)) continue;
+    if (!["f95", "lc", "dlsite", "ryuugames"].includes(identity.site)) continue;
+    return { available: true, reason: "", site: identity.site, identity: identity.key };
+  }
+  return { available: false, reason };
+};
+
+// The backend's rule (`core/sources/issues.py` `addition_benefits()`), kept
+// simple: what each identity on an empty site would add to the game.
+const annotateMockAdditions = (
+  game: GameRecord,
+  held: ReadonlySet<string>,
+  row: GameMatchResult,
+): boolean => {
+  const hasThread = held.has("f95") || held.has("lc");
+  let any = false;
+  for (const candidate of row.candidates) {
+    const benefits: Record<string, SourceBenefit[]> = {};
+    for (const identity of candidate.identities ?? []) {
+      if (held.has(identity.site)) continue;
+      const found: SourceBenefit[] = [];
+      if ((identity.site === "f95" || identity.site === "lc") && !hasThread) {
+        found.push("version", "status", "build");
+      } else if (identity.site === "ryuugames" && !hasThread) {
+        found.push("version", "build");
+      } else if (identity.site === "vndb" && !held.has("vndb")) {
+        found.push("status");
+      }
+      if (!held.size && !game.cover_image_path) found.push("artwork");
+      if (found.length) benefits[identity.key] = found;
+    }
+    candidate.benefits = benefits;
+    candidate.useful = !candidate.conflict && Object.keys(benefits).length > 0;
+    if (row.match?.key === candidate.key) row.match = candidate;
+    // A candidate another game owns still goes to review, so the conflict shows.
+    any ||= Object.keys(benefits).length > 0;
+  }
+  return any;
+};
+
 
 // The sites of the game being matched, and a site a Replace row replaces;
 // set around one `match_library_games` row.
@@ -729,10 +798,10 @@ export class MockDiscover {
         const entry = find(args[0]);
         if (!entry) return { success: false, error: "This game is no longer in the catalog", error_code: "unknown_game" };
         const thread = entry.f95_id !== null || entry.lc_id !== null;
-        const premiumOnly = entry.f95_id === null && entry.lc_tier === "Premium";
         const identities = discoverIdentities(entry);
+        const summary = card(entry, games);
         const game: DiscoverGameDetails = {
-          ...card(entry, games),
+          ...summary,
           identities,
           selected: identities[0]?.key ?? "",
           tags: entry.tags,
@@ -755,7 +824,7 @@ export class MockDiscover {
           })),
           ...(thread ? { overview: CATALOG.indexOf(entry) % 3 === 2 ? LONG_OVERVIEW : "A preview overview from the thread's first post.\nIt can span lines.", languages: ["English"] } : {}),
           ...(entry.dlsite_id ? { dlsite_genres: ["Big Breasts", "Fantasy"], original_title: DLSITE_TITLE } : {}),
-          download: { available: thread && !premiumOnly, reason: premiumOnly ? "Needs LC Plus" : "" },
+          download: mockDownloadState(entry, identities, games.find(row => row.id === summary.library?.game_id)),
         };
         return { success: true, mock: true, game };
       }
@@ -836,6 +905,7 @@ export class MockDiscover {
         }
         const results: Record<string, GameMatchResult> = {};
         const skipped: number[] = [];
+        const noAdditions: number[] = [];
         for (const rawId of rawIds) {
           const gid = Number(rawId);
           const game = games.find((item) => item.id === gid);
@@ -856,8 +926,8 @@ export class MockDiscover {
           } else if (includeLive) {
             mode = "replace";
           } else {
-            skipped.push(gid);
-            continue;
+            // A working thread stays; the game can still gain sources.
+            mode = "add";
           }
           const folder = folderForExe(game.exe_path || "");
           ownSites = new Set([
@@ -886,11 +956,23 @@ export class MockDiscover {
               continue;
             }
           }
+          const held = new Set(ownSites);
           ownSites = new Set();
           preferSites = new Set();
-          results[String(gid)] = { ...res, folder, mode, removed_sites: removedSites };
+          const row: GameMatchResult = { ...res, folder, mode, removed_sites: removedSites };
+          if (mode === "add") {
+            const adds = annotateMockAdditions(game, held, row);
+            if (held.size) {
+              if (!adds) {
+                noAdditions.push(gid);
+                continue;
+              }
+              row.review_required = true;
+            }
+          }
+          results[String(gid)] = row;
         }
-        return { success: true, mock: true, results, skipped };
+        return { success: true, mock: true, results, skipped, no_additions: noAdditions };
       }
       case "apply_game_match": {
         const gid = Number(args[0]);
@@ -988,13 +1070,11 @@ export class MockDiscover {
         if (addLc) game.lc_url = addLc;
         if (addLinks.length) game.links = [...existingLinks, ...addLinks];
         const changed = Boolean(addF95 || addLc || addLinks.length);
-        let versionSkipped = "";
-        const installedVersion = (game.version || "").trim();
-        const catalogVersion = (candidate.version || "").trim();
-        if (changed && installedVersion && catalogVersion && compareVersions(installedVersion, catalogVersion) === null) {
-          game.skipped_version = catalogVersion;
-          versionSkipped = catalogVersion;
-        }
+        const addedKeys = (candidate.identities ?? []).filter(item =>
+          item.site === "f95" ? !!addF95 : item.site === "lc" ? !!addLc : addLinks.some(link => link.source === item.site),
+        ).map(item => item.key);
+        const versionSkipped = migrationSkip(before, candidate, addedKeys, readMockSettings().effective_sources_off);
+        if (versionSkipped) game.skipped_version = versionSkipped;
         if (changed && game.source_issues) {
           game.source_issues = game.source_issues.filter((i) => i !== "better_source" && i !== "source_gone");
           if (!game.source_issues.length) delete game.source_issues;

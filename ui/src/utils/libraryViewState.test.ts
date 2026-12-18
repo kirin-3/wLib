@@ -23,6 +23,9 @@ import {
   loadSmartCollections,
   normalizeFilterAndSort,
   normalizeFilterPreset,
+  normalizeSourceIssueFilters,
+  SOURCE_ISSUE_FILTER_GROUPS,
+  SOURCE_ISSUE_FILTER_LABELS,
   normalizeFilterTags,
   normalizeLibraryViewState,
   normalizeSmartCollection,
@@ -725,6 +728,26 @@ test("source issues filter persists, drops unknown values, and round-trips throu
   assert.deepEqual(preset?.filterSourceIssues, ["source_gone", "source_off"]);
   assert.deepEqual(presetToFilterGroups(preset!)[0]?.filterSourceIssues, ["source_gone", "source_off"]);
 
+  // A preset saved with the better-source issue keeps it (now "Additional
+  // source available") and its other rules; the alias reads the same way.
+  const legacy = normalizeFilterPreset({
+    name: "Better sources",
+    filterSourceIssues: ["better_source"],
+    filterSources: ["ryuugames"],
+  });
+  assert.deepEqual(legacy?.filterSourceIssues, ["better_source"]);
+  assert.deepEqual(legacy?.filterSources, ["ryuugames"]);
+  assert.deepEqual(
+    normalizeFilterPreset({ name: "Alias", filterSourceIssues: ["additional_source"] })?.filterSourceIssues,
+    ["better_source"],
+  );
+  assert.deepEqual(normalizeSourceIssueFilters(["source_off", "additional_source"]), ["better_source", "source_off"]);
+  assert.equal(SOURCE_ISSUE_FILTER_LABELS.better_source, "Additional source available");
+  assert.deepEqual(
+    SOURCE_ISSUE_FILTER_GROUPS.map((group) => [group.label, [...group.values]]),
+    [["Suggestions", ["better_source"]], ["Needs attention", ["source_gone", "source_off"]]],
+  );
+
   // Presets saved before the section existed default to empty and expanded.
   assert.deepEqual(normalizeFilterPreset({ name: "Older" })?.filterSourceIssues, []);
   assert.equal(normalizeLibraryViewState({}).filterSections.sourceIssues, true);
@@ -823,6 +846,16 @@ test("smart collection tab loader keeps unknown engines and tags while applying 
   assert.equal(presetSortState({ name: "Bad", sortBy: "bogus", sortDir: "asc" }), null);
   assert.equal(presetSortState({ name: "Half", sortBy: "rating", sortDir: "" }), null);
   assert.equal(normalizeSmartCollection({ name: "Old" })?.sort, null);
+
+  // A smart collection that asks for the better-source issue selects
+  // Additional source available and keeps its other rules.
+  const issueSmart = normalizeSmartCollection({
+    name: "Suggestions",
+    filterSourceIssues: ["better_source"],
+    filterSources: ["ryuugames"],
+  });
+  assert.deepEqual(issueSmart?.rules.filterSourceIssues, ["better_source"]);
+  assert.deepEqual(issueSmart?.rules.filterSources, ["ryuugames"]);
 
   // Reserved "All", invalid names, and case-insensitive duplicates are dropped in order.
   const tabs = loadSmartCollections([

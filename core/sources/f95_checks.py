@@ -17,6 +17,7 @@ from core.database import is_archived
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.f95zone import normalize_thread_url
 from core.metadata_locks import is_field_locked
+from core.sources.identity import F95_NOT_TURNED_OFF_SQL, f95_off_marker
 from core.source_tags import parse_source_tags
 from core.versions import has_update, normalize_version
 
@@ -80,8 +81,9 @@ def fill_empty_tags(url: str, tags: object) -> list[int]:
             list[tuple[int, object, object, object, object, object, object]],
             conn.execute(
                 "SELECT id, tags, f95_tags, user_f95_tags, source_tags, "
-                + "metadata_locked, locked_fields FROM games WHERE f95_url = ? AND trim(f95_tags) = ''",
-                (normalized_url,),
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ? AND trim(f95_tags) = '' "
+                + f"AND {F95_NOT_TURNED_OFF_SQL}",
+                (normalized_url, f95_off_marker(normalized_url)),
             ).fetchall(),
         )
         for (
@@ -180,8 +182,9 @@ def update_thread_edit_metadata(
                       thread_main_post_checked_at, thread_completed, screenshots,
                       thread_onhold, thread_abandoned, thread_states_at, play_status,
                       lc_thread_completed, metadata_locked, locked_fields
-               FROM games WHERE f95_url = ?""",
-            (normalized_url,),
+               FROM games WHERE f95_url = ? AND """
+            + F95_NOT_TURNED_OFF_SQL,
+            (normalized_url, f95_off_marker(normalized_url)),
         )
         games = cast(list[sqlite3.Row], cursor.fetchall())
 
@@ -471,8 +474,9 @@ class F95PageStore:
             cursor = conn.cursor()
             _ = cursor.execute(
                 "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags, "
-                + "metadata_locked, locked_fields FROM games WHERE f95_url = ?",
-                (normalized_url,),
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ? "
+                + f"AND {F95_NOT_TURNED_OFF_SQL}",
+                (normalized_url, f95_off_marker(normalized_url)),
             )
             for game in cast(list[sqlite3.Row], cursor.fetchall()):
                 game_id = cast(object, game["id"])

@@ -1690,7 +1690,17 @@ export interface LewdCornerPartner {
   catalog_entry?: CatalogThreadEntry;
 }
 
+// `better_source` is the stored token of "Additional source available".
 export type SourceIssue = "better_source" | "source_gone" | "source_off";
+
+// What attaching a catalog partner would add (`core/sources/issues.py`).
+export type SourceBenefit = "version" | "status" | "build" | "artwork" | "metadata";
+
+export interface SourceSuggestion {
+  site: string;
+  external_id: string;
+  benefits: SourceBenefit[];
+}
 
 export interface GameRecord {
   note_links?: NoteLink[];
@@ -1725,6 +1735,7 @@ export interface GameRecord {
   dlsite_owned?: boolean;
   /** Computed device-local source issues; omitted when empty. */
   source_issues?: SourceIssue[] | undefined;
+  source_suggestions?: SourceSuggestion[] | undefined;
   lc_mode?: "" | "on" | "off";
   version?: string;
   latest_version?: string;
@@ -2713,7 +2724,11 @@ export interface DiscoverGameDetails extends Omit<DiscoverCard, "sites"> {
   languages?: string[];
   dlsite_genres?: string[];
   /** Download is offered when available; `reason` explains a disabled one. */
-  download: { available: boolean; reason: string };
+  /**
+   * Offered when a provider offers a build (`_download_state()`): `site` is
+   * that provider and `identity` the one identity Download saves.
+   */
+  download: { available: boolean; reason: string; site?: string; identity?: string };
   /** Identities Wishlist can save (`key` is `site:id`), in site order. */
   identities?: GameMatchIdentity[];
   /** The identity Wishlist saves by default ("" for none). */
@@ -2755,6 +2770,8 @@ export interface GameMatchIdentity {
 export type GameMatchEvidence = "id" | "group" | "name" | "similar_name";
 
 export interface GameMatchCandidate {
+  /** Active version checkers in catalog priority order, by site. */
+  source_versions?: Record<string, string>;
   key: string;
   title: string;
   version?: string;
@@ -2771,6 +2788,10 @@ export interface GameMatchCandidate {
   selected?: string;
   evidence?: GameMatchEvidence;
   conflict: GameMatchConflict | null;
+  /** Library migrate only: what each identity on an empty site would add. */
+  benefits?: Record<string, SourceBenefit[]>;
+  /** Library migrate only: not owned elsewhere and adds at least one benefit. */
+  useful?: boolean;
 }
 
 /** Why an unsure match needs review. */
@@ -2797,6 +2818,8 @@ export interface GameMatchResult {
   folder?: string;
   mode?: GameMatchMode;
   removed_sites?: string[];
+  /** A linked game: never linked at once, only after review. */
+  review_required?: boolean;
 }
 
 export interface GameMatchNameInput {
@@ -2811,6 +2834,8 @@ export interface MatchGameNamesResponse extends ApiBasicResponse {
 export interface MatchLibraryGamesResponse extends ApiBasicResponse {
   results?: Record<string, GameMatchResult>;
   skipped?: number[];
+  /** Linked games that would gain no useful source. */
+  no_additions?: number[];
 }
 
 export interface AppliedGameMatch {

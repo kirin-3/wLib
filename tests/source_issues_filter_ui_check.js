@@ -46,8 +46,20 @@ async (page) => {
     const optionTexts = await section.locator('button').allInnerTexts();
     const trimmed = optionTexts.map(t => t.trim()).filter(Boolean);
     check(
-      JSON.stringify(trimmed) === JSON.stringify(['Better source available', 'Source gone', 'Source turned off']),
+      JSON.stringify(trimmed) === JSON.stringify(['Additional source available', 'Source gone', 'Source turned off']),
       `unexpected source issues options: ${JSON.stringify(trimmed)}`,
+    );
+
+    // Suggestions apart from source problems.
+    const groupLabels = (await section.locator('.filter-subgroup-label').allInnerTexts()).map(t => t.trim());
+    check(
+      JSON.stringify(groupLabels) === JSON.stringify(['Suggestions', 'Needs attention']),
+      `unexpected source issue groups: ${JSON.stringify(groupLabels)}`,
+    );
+    const suggestions = section.getByRole('group', { name: 'Suggestions' });
+    check(
+      (await suggestions.locator('button').allInnerTexts()).map(t => t.trim()).join('|') === 'Additional source available',
+      'Suggestions group holds Additional source available',
     );
 
     const pill = label => section.getByRole('button', { name: new RegExp(`^${label}(?:\\s*,\\s*included)?$`) });
@@ -61,7 +73,7 @@ async (page) => {
     check(await title('Better Source Game').count() === 0, 'Better Source Game hidden');
 
     // Selecting two issues matches either (any-of) and counts as 1 active filter group.
-    await pill('Better source available').click();
+    await pill('Additional source available').click();
     check(await title('Gone Source Game').count() === 1, 'Gone Source Game still visible');
     check(await title('Better Source Game').count() === 1, 'Better Source Game visible');
     check(await title('Off Site Game').count() === 0, 'Off Site Game hidden');
@@ -90,7 +102,7 @@ async (page) => {
         await themeToggle.click();
       }
       check((await themeToggle.getAttribute('aria-label')).startsWith(wanted), `${theme} theme selected`);
-      check(await pill('Better source available').isVisible(), `${theme} pill visible`);
+      check(await pill('Additional source available').isVisible(), `${theme} pill visible`);
     }
     return 'Source issues filter UI check passed in light and dark themes.';
   } finally {

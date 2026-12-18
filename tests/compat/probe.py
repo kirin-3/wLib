@@ -59,6 +59,8 @@ UPDATE_NOW = "2026-03-01T12:00:00Z"
 LC_WRITER_TITLE = "Compat New LC Thread"
 # Sites turned off in Settings by `seed-source-choices` (sources_off).
 SOURCES_OFF = ["vndb"]
+# The device override `seed-source-choices` writes next to `SOURCES_OFF`.
+DEVICE_SOURCES_OFF = ["vndb", "dlsite"]
 
 SEED_GAMES: list[dict[str, Any]] = [
     {
@@ -283,6 +285,17 @@ UPDATE_CHECK_GAMES: list[dict[str, Any]] = [
         "columns": {},
     },
     {
+        # The user turned the own F95 thread off (its key in ignored_sources):
+        # this tree uses only the Ryuugames link, older wLib still uses F95.
+        "key": "f95_turned_off",
+        "title": "Compat F95 Turned Off",
+        "f95_url": "https://f95zone.to/threads/compat-f95-off.100014/",
+        "exe_path": "/games/f95off/game.exe",
+        "version": "0.8",
+        "links": [{"source": "ryuugames", "url": "https://www.ryuugames.com/?p=4246"}],
+        "columns": {"ignored_sources": '["f95:100014"]'},
+    },
+    {
         # The only thread is turned off, so the Ryuugames version counts.
         "key": "lc_off_ryuugames",
         "title": "Compat LC Off Ryuugames",
@@ -377,6 +390,7 @@ F95_ANSWERS: dict[str, dict[str, object]] = {
     "100011": {"success": True, "version": "0.9"},
     "100012": {"success": True, "version": "0.6"},
     "100013": {"success": True, "version": "0.6"},
+    "100014": {"success": True, "version": "0.9"},
 }
 F95_CATALOG: dict[str, dict[str, object]] = {
     "100001": {
@@ -838,6 +852,9 @@ def lc_use(*, legacy: bool) -> dict[str, bool]:
 def seed_source_choices() -> None:
     database = _init()
     database.update_setting("sources_off", json.dumps(SOURCES_OFF))
+    # This device overrides the shared choice (older wLib ignores the keys).
+    database.update_setting("sources_override_enabled", "true")
+    database.update_setting("sources_off_override", json.dumps(DEVICE_SOURCES_OFF))
 
 
 def _game_links(database: Any, game_id: int) -> list[dict[str, str]]:

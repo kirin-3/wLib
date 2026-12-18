@@ -5,6 +5,9 @@ import test from "node:test";
 import type { GameSource, StoreLink } from "../services/api";
 import {
   buildIgnoredSourceRows,
+  candidateBenefitText,
+  migrationSkip,
+  describeBenefits,
   buildSourceRows,
   formatSourcePreview,
   hasSourcesSection,
@@ -205,7 +208,7 @@ test("the update description names only version providers selected for a library
   assert.equal(updateCheckDescription(withRyuu, providers, false), "Check F95Zone, LewdCorner, and Ryuugames for new game versions.");
 });
 
-test("own DLsite, VNDB, Ryuugames and LC rows can be turned off; F95 cannot", () => {
+test("own F95, LC, DLsite, VNDB and Ryuugames rows can be turned off", () => {
   const rows = buildSourceRows([
     makeSource({ site: "f95", primary: true }),
     makeSource({ site: "lc", display_name: "LewdCorner", external_id: "200" }),
@@ -214,7 +217,7 @@ test("own DLsite, VNDB, Ryuugames and LC rows can be turned off; F95 cannot", ()
     makeSource({ site: "ryuugames", display_name: "Ryuugames", external_id: "4", origin: "group" }),
   ]);
   assert.deepEqual(rows.map(row => [row.site, row.canTurnOff, row.siteOff]), [
-    ["f95", false, false],
+    ["f95", true, false],
     ["lc", true, false],
     ["dlsite", true, false],
     ["vndb", false, true],
@@ -285,4 +288,38 @@ test("only an attachable catalog partner can be saved to the game", () => {
   ]);
   const can = Object.fromEntries(rows.map((row) => [row.site, row.canAttach]));
   assert.deepEqual(can, { f95: false, lc: true, dlsite: false, steam: false });
+});
+
+test("benefit descriptions list what a partner adds", () => {
+  assert.equal(describeBenefits([]), "");
+  assert.equal(describeBenefits(["status"]), "Adds development status");
+  assert.equal(
+    describeBenefits(["build", "version", "status"]),
+    "Adds version checks, development status, and downloads",
+  );
+  assert.equal(
+    candidateBenefitText({ benefits: { "f95:1": ["version"], "vndb:v2": ["status", "artwork"] }, useful: true }),
+    "Adds version checks, development status, and artwork",
+  );
+  assert.equal(candidateBenefitText({ benefits: {}, useful: false }), "Adds nothing new");
+  assert.equal(candidateBenefitText({}), "");
+});
+
+test("migration skips only a selected version checker for an installation", () => {
+  const game = { exe_path: "/game", version: "build 7" };
+  const candidate = {
+    identities: [
+      { site: "f95", key: "f95:100", id: "100", url: "https://f95zone.to/threads/100/" },
+      { site: "vndb", key: "vndb:v77", id: "v77", url: "https://vndb.org/v77" },
+      { site: "ryuugames", key: "ryuugames:42", id: "42", url: "https://www.ryuugames.com/?p=42" },
+    ],
+    source_versions: { f95: "2.0", ryuugames: "1.0" },
+  };
+  assert.equal(migrationSkip(game, candidate, ["f95:100"]), "2.0");
+  assert.equal(migrationSkip(game, candidate, ["ryuugames:42"]), "1.0");
+  assert.equal(migrationSkip(game, candidate, ["vndb:v77"]), "");
+  assert.equal(migrationSkip(game, candidate, ["f95:100"], ["f95"]), "");
+  assert.equal(migrationSkip({ ...game, exe_path: "" }, candidate, ["f95:100"]), "");
+  const linked = { ...game, f95_url: candidate.identities[0].url };
+  assert.equal(migrationSkip(linked, candidate, ["f95:100", "ryuugames:42"]), "");
 });

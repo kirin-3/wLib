@@ -1426,6 +1426,7 @@ class ApiBase:
         import sqlite3
 
         from core.database import get_connection
+        from core.sources.identity import F95_NOT_TURNED_OFF_SQL, f95_off_marker
 
         updated_ids: set[int] = set()
         with closing(get_connection()) as conn:
@@ -1434,8 +1435,9 @@ class ApiBase:
             cursor = conn.cursor()
             _ = cursor.execute(
                 "SELECT id, engine, tags, tags_user_edited, user_f95_tags, source_tags, "
-                + "metadata_locked, locked_fields FROM games WHERE f95_url = ?",
-                (normalized_url,),
+                + "metadata_locked, locked_fields FROM games WHERE f95_url = ? "
+                + f"AND {F95_NOT_TURNED_OFF_SQL}",
+                (normalized_url, f95_off_marker(normalized_url)),
             )
             games = cast(list[sqlite3.Row], cursor.fetchall())
 
@@ -1563,6 +1565,7 @@ class ApiBase:
 
         from core.database import get_connection
         from core.game_lookup import f95_thread_entries, f95_thread_ratings
+        from core.sources.identity import f95_turned_off
 
         if not self._catalog_enabled():
             return []
@@ -1591,8 +1594,8 @@ class ApiBase:
             rows = cast(
                 list[sqlite3.Row],
                 conn.execute(
-                    "SELECT id, f95_url, tags, f95_tags, tags_user_edited, source_tags, "
-                    + "metadata_locked, locked_fields "
+                    "SELECT id, f95_url, ignored_sources, tags, f95_tags, "
+                    + "tags_user_edited, source_tags, metadata_locked, locked_fields "
                     + f"FROM games WHERE {where}",
                     params,
                 ).fetchall(),
@@ -1605,6 +1608,12 @@ class ApiBase:
                     not isinstance(game_id, bool)
                     and isinstance(game_id, int)
                     and thread_id
+                    and not f95_turned_off(
+                        {
+                            "f95_url": cast(object, row["f95_url"]),
+                            "ignored_sources": cast(object, row["ignored_sources"]),
+                        }
+                    )
                 ):
                     targets.append((row, game_id, thread_id))
             if not targets:
@@ -1739,7 +1748,7 @@ class ApiBase:
             f95_thread_entries,
             lc_thread_entries,
         )
-        from core.sources.identity import uses_source
+        from core.sources.identity import f95_turned_off, uses_source
         from core.thread_details import (
             BASELINE_COLUMN,
             LC_FILL_FIELDS,
@@ -1768,6 +1777,7 @@ class ApiBase:
                 "f95_url",
                 "lc_url",
                 "lc_mode",
+                "ignored_sources",
                 "tags",
                 "tags_user_edited",
                 "f95_tags",
@@ -1807,7 +1817,11 @@ class ApiBase:
             games = [
                 {str(key): cast(object, row[key]) for key in row.keys()} for row in rows
             ]
-            f95_ids = [extract_thread_id(game.get("f95_url")) for game in games]
+            # A game that turned its F95 thread off gets no F95 details.
+            f95_ids = [
+                "" if f95_turned_off(game) else extract_thread_id(game.get("f95_url"))
+                for game in games
+            ]
             lc_ids = [
                 lewdcorner.extract_thread_id(game.get("lc_url"))
                 if uses_source(game, "lc")

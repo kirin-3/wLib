@@ -28,6 +28,7 @@ from core.api_mixins.types import (
 from core.sources.identity import (
     game_identities,
     has_identity,
+    source_in_use,
     sources_in_use,
     thread_identity,
 )
@@ -259,7 +260,7 @@ class LibraryMixin(ApiBase):
         from core.cover_cards import resolve_cover_folders
         from core.dlsite_import import owned_game_ids
         from core.source_choices import sites_off
-        from core.sources.issues import source_issues_for_games
+        from core.sources.issues import source_issue_report
         from core.sources.resolve import stored_rating_site
 
         source_states = get_game_source_states(
@@ -284,9 +285,13 @@ class LibraryMixin(ApiBase):
                 if lc_ref := thread_identity("lc", game.get("lc_url")):
                     keys.add(("lc", lc_ref.external_id))
             library_thread_keys = keys
-        issues_by_game = source_issues_for_games(
-            games, off=off, library_thread_keys=library_thread_keys
+        report = source_issue_report(
+            games,
+            off=off,
+            library_thread_keys=library_thread_keys,
+            dlsite_owned_ids=dlsite_owned,
         )
+        issues_by_game = report.issues
         for game, lc_id in zip(games, lc_ids, strict=True):
             game_id = int(str(game["id"]))
             game["rating_site"] = stored_rating_site(
@@ -298,6 +303,8 @@ class LibraryMixin(ApiBase):
                 game["dlsite_owned"] = True
             if issues := issues_by_game.get(game_id):
                 game["source_issues"] = issues
+            if suggestions := report.suggestions.get(game_id):
+                game["source_suggestions"] = [item.as_payload() for item in suggestions]
             self._add_local_cover_url(game, folders)
             if game_id in pending:
                 game["metadata_pending"] = True
@@ -312,7 +319,12 @@ class LibraryMixin(ApiBase):
         game = get_game(game_id)
         if game is None:
             return {"success": False, "error": "Game was not found"}
-        off = sites_off()
+        off = set(sites_off())
+        # Stored or locked provider URLs can survive a source switch.
+        # Honor the choice without removing the saved gallery.
+        for ref in game_identities(game):
+            if not source_in_use(game, ref, off=off):
+                off.add(ref.site)
         screenshots_locked = is_field_locked(game, "screenshots")
         catalog = None if screenshots_locked else _catalog_gallery(game)
         try:

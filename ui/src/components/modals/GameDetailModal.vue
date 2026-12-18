@@ -92,6 +92,7 @@ import {
   resetTooltip,
   type SourceRowViewModel,
   hasCheckSource,
+  describeBenefits,
 } from "../../utils/gameSources";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
@@ -715,6 +716,10 @@ const openSingleMigrate = async () => {
       return;
     }
     const result = resp.results?.[String(game.id)];
+    if (!result && resp.no_additions?.includes(game.id)) {
+      notify("No useful sources to add for this game.", "info");
+      return;
+    }
     if (!result) {
       notifyError("No catalog match data returned for this game.");
       return;
@@ -1553,6 +1558,14 @@ const gameRating = computed(() =>
 );
 const repeatsShownRating = (source: { site: string; externalId: string }) =>
   `${source.site}:${source.externalId}` === gameRating.value.sourceKey;
+// What saving a catalog partner would add ("" when it adds nothing new).
+const sourceBenefitText = (source: { site: string; externalId: string; canAttach: boolean }) => {
+  if (!source.canAttach) return "";
+  const found = libraryGame.value?.source_suggestions?.find(
+    (item) => item.site === source.site && item.external_id === source.externalId,
+  );
+  return found ? describeBenefits(found.benefits) : "";
+};
 
 const weightedRatingNote = computed(() => {
   const { rating, ratingCount: count } = gameRating.value;
@@ -4015,7 +4028,7 @@ const removeAttachment = async (name: string) => {
             <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
               wLib reads details and the rating from the primary source first.
               "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
-              Turn off stops wLib from using one of your own links for this game.
+              Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
             </p>
             <div v-if="sourceRows.length" class="sources-list">
               <div
@@ -4040,6 +4053,9 @@ const removeAttachment = async (name: string) => {
                   </span>
                   <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
                   <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
+                  <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-source-benefits>
+                    {{ sourceBenefitText(source) }}
+                  </span>
                 </div>
                 <div class="source-row-actions">
                   <span v-if="source.siteOff" class="source-catalog-badge">Turned off in Settings</span>

@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { GameRecord, GameSource, SourceProvider, StoreLink } from "../services/api";
+import type { GameMatchCandidate, GameRecord, GameSource, SourceBenefit, SourceProvider, StoreLink } from "../services/api";
 import { isFieldLocked } from "./metadataLocks.ts";
+import { normalizeLcThreadUrl } from "./lewdcorner.ts";
+import { isInstalled } from "./ownership.ts";
+import { compareVersions } from "./versionOrder.ts";
+import { f95ThreadId } from "./addGameForm.ts";
 
 export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 export const PROVIDER_SITES = new Set<string>(PROVIDER_ORDER);
@@ -11,12 +15,15 @@ type OwnSources = Partial<Pick<GameRecord, "f95_url" | "lc_url" | "lc_mode" | "l
 export type SitesOff = readonly string[];
 
 // The backend's rule (`core/sources/identity.py` `source_in_use()`): no source
-// of a site turned off in Settings; the F95 thread; the LC thread unless turned
-// off for the game; the first link of another provider site unless its key is
-// in the game's ignored sources.
+// of a site turned off in Settings; the LC thread unless turned off for the
+// game; the F95 thread and the first link of another provider site unless its
+// key is in the game's ignored sources.
 export function sourceInUse(game: OwnSources, site: string, sitesOff: SitesOff = []): boolean {
   if (sitesOff.includes(site)) return false;
-  if (site === "f95") return !!game.f95_url?.trim();
+  if (site === "f95") {
+    const id = f95ThreadId(game.f95_url);
+    return !!id && !(game.ignored_sources ?? []).includes(`f95:${id}`);
+  }
   if (site === "lc") return !!game.lc_url?.trim() && game.lc_mode !== "off";
   if (!PROVIDER_SITES.has(site)) return false;
   const link = game.links?.find((item) => item.source === site);
@@ -219,7 +226,7 @@ export const buildSourceRows = (sources: GameSource[]): SourceRowViewModel[] => 
     canMakePrimary: !item.primary && !item.turned_off && canSwitchPrimary,
     canIgnore: item.origin === "group" && !item.site_off,
     canStopIgnoring: false,
-    canTurnOff: item.origin === "own" && item.site !== "f95" && !item.site_off,
+    canTurnOff: item.origin === "own" && !item.site_off,
     canAttach: item.origin === "group" && !!item.attachable && !item.site_off,
   }));
 };
@@ -277,7 +284,9 @@ export const hasSourcesSection = (
 /** The Undo toast text after a Turn off, Turn on, Ignore or Restore. */
 export const sourceChoiceMessage = (source: SourceRowViewModel, ignored: boolean): string => {
   if (source.origin === "own") {
-    const what = source.site === "lc" ? "LewdCorner" : `${source.displayName} link`;
+    const what = source.site === "lc" || source.site === "f95"
+      ? source.displayName
+      : `${source.displayName} link`;
     return `${what} turned ${ignored ? "off" : "on"} for this game.`;
   }
   return ignored
@@ -301,3 +310,63 @@ export const resetTooltip = (field: string, sourceValue: string): string => {
     ? `Reset ${label.toLowerCase()} to source value: ${preview}`
     : `Reset ${label.toLowerCase()} to source value`;
 };
+
+// What saving a partner adds (`core/sources/issues.py` `BENEFIT_ORDER`).
+const BENEFIT_ORDER: readonly SourceBenefit[] = ["version", "status", "build", "artwork", "metadata"];
+const BENEFIT_TEXT: Record<SourceBenefit, string> = {
+  version: "version checks",
+  status: "development status",
+  build: "downloads",
+  artwork: "artwork",
+  metadata: "game details",
+};
+
+/** The benefits of one or more identities, once each, in backend order. */
+export const mergeBenefits = (lists: readonly (readonly SourceBenefit[])[]): SourceBenefit[] => {
+  const found = new Set(lists.flat());
+  return BENEFIT_ORDER.filter((item) => found.has(item));
+};
+
+/** "Adds version checks, development status, and downloads", or "". */
+export const describeBenefits = (benefits: readonly SourceBenefit[]): string => {
+  const names = mergeBenefits([benefits]).map((item) => BENEFIT_TEXT[item]);
+  if (!names.length) return "";
+  return `Adds ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)}`;
+};
+
+/**
+ * The benefit line of a migrate candidate: what its identities on empty
+ * sites add, "Adds nothing new" for a library row without one, "" when the
+ * backend did not judge it (Discover and import previews).
+ */
+export const candidateBenefitText = (candidate: {
+  benefits?: Record<string, SourceBenefit[]> | undefined;
+  useful?: boolean | undefined;
+}): string => {
+  if (!candidate.benefits) return "";
+  const text = describeBenefits(mergeBenefits(Object.values(candidate.benefits)));
+  return text || (candidate.useful === false ? "Adds nothing new" : "");
+};
+
+/** Only a newly attached, active checker can cause a migration skip. */
+export function migrationSkip(
+  game: OwnSources & Pick<GameRecord, "exe_path" | "version">,
+  candidate: Pick<GameMatchCandidate, "source_versions" | "identities">,
+  selected: readonly string[],
+  sitesOff: SitesOff = [],
+): string {
+  const installed = game.version?.trim();
+  if (!isInstalled(game) || !installed) return "";
+  const added = new Set<string>();
+  for (const item of candidate.identities ?? []) {
+    if (!selected.includes(item.key) || sitesOff.includes(item.site) || game.ignored_sources?.includes(item.key)) continue;
+    if (item.site === "f95" && f95ThreadId(game.f95_url) === item.id) continue;
+    if (item.site === "lc" && (game.lc_mode === "off" || normalizeLcThreadUrl(game.lc_url) === item.url)) continue;
+    if (game.links?.some(link => link.source === item.site)) continue;
+    added.add(item.site);
+  }
+  if (["f95", "lc"].some(site => added.has(site) || sourceInUse(game, site, sitesOff))) added.delete("ryuugames");
+  const catalog = Object.entries(candidate.source_versions ?? {}).find(([site, value]) => added.has(site) && value.trim())?.[1].trim();
+  if (!catalog || /^(unknown|n\/a|na|none|null)$/i.test(catalog)) return "";
+  return compareVersions(installed, catalog) === null ? catalog : "";
+}

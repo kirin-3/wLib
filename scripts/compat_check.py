@@ -48,10 +48,12 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import re
 import shutil
 import sys
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
 
@@ -262,34 +264,118 @@ def _ignored_keys(game: Mapping[str, object]) -> set[str]:
     return {str(item) for item in value} if isinstance(value, list) else set()
 
 
+def _json_list(raw: object) -> list[object]:
+    try:
+        value = json.loads(raw) if isinstance(raw, str) and raw else raw
+    except ValueError:
+        return []
+    return cast(list[object], value) if isinstance(value, list) else []
+
+
+def _effective_sites_off(settings: Mapping[str, object]) -> set[str]:
+    """The sites turned off on this device, as `core.source_choices` resolves
+    them: the device override when it is on, else the shared choice."""
+    override = str(settings.get("sources_override_enabled") or "").strip().lower()
+    key = (
+        "sources_off_override"
+        if override in ("true", "1", "yes", "on")
+        else "sources_off"
+    )
+    return {str(site).strip().lower() for site in _json_list(settings.get(key))}
+
+
+def _f95_key(game: Mapping[str, object]) -> str:
+    """The `f95:<thread id>` key of the game's saved F95 URL, or ""."""
+    url = str(game.get("f95_url") or "").strip()
+    match = re.search(r"/threads/(?:[^/]*\.)?(\d+)/?", url)
+    return f"f95:{int(match.group(1))}" if match else ""
+
+
+@dataclass(frozen=True)
+class _SourceChoice:
+    """Why a game may use fewer sources here than in the baseline."""
+
+    reason: str
+    # Source keys and whole sites the game's explicit choices leave out.
+    keys: frozenset[str]
+    sites: frozenset[str]
+
+
 def _source_choice_reasons(
     games: Sequence[Mapping[str, object]], settings: Mapping[str, object]
-) -> dict[str, str]:
-    """Why each game may use other sources here than in the baseline."""
-    raw_off = settings.get("sources_off")
-    try:
-        off = json.loads(raw_off) if isinstance(raw_off, str) and raw_off else []
-    except ValueError:
-        off = []
-    sites_off = {str(site) for site in off} if isinstance(off, list) else set()
-    reasons: dict[str, str] = {}
+) -> dict[str, _SourceChoice]:
+    """The explicit choice behind each game that may use other sources here."""
+    sites_off = _effective_sites_off(settings)
+    reasons: dict[str, _SourceChoice] = {}
     for game in games:
-        links = {f"{site}:{external_id}" for site, external_id in _links(game)}
-        turned_off = sorted(links & _ignored_keys(game))
-        sites = {key.partition(":")[0] for key in links}
-        if game.get("f95_url"):
-            sites.add("f95")
+        keys = {f"{site}:{external_id}" for site, external_id in _links(game)}
+        if f95_key := _f95_key(game):
+            keys.add(f95_key)
+        turned_off = sorted(keys & _ignored_keys(game))
+        sites = {key.partition(":")[0] for key in keys}
         if game.get("lc_url"):
             sites.add("lc")
         off_here = sorted(sites & sites_off)
-        parts = []
+        parts: list[str] = []
         if turned_off:
-            parts.append("own link turned off: " + ", ".join(turned_off))
+            parts.append("own source turned off: " + ", ".join(turned_off))
         if off_here:
             parts.append("site turned off: " + ", ".join(off_here))
         if parts:
-            reasons[str(game.get("title"))] = "; ".join(parts)
+            reasons[str(game.get("title"))] = _SourceChoice(
+                "; ".join(parts), frozenset(turned_off), frozenset(off_here)
+            )
     return reasons
+
+
+def _explained_by(used: object, old: object, choice: _SourceChoice) -> bool:
+    """True when `used` is `old` without the sources `choice` leaves out.
+
+    Sources of sites older wLib does not use may be added; nothing else may
+    differ. The latest site follows the remaining sources.
+    """
+    if not isinstance(used, Mapping) or not isinstance(old, Mapping):
+        return False
+    here, there = cast(Mapping[str, object], used), cast(Mapping[str, object], old)
+    new_sources, old_sources = here.get("sources"), there.get("sources")
+    if not isinstance(new_sources, list) or not isinstance(old_sources, list):
+        return False
+
+    def left_out(key: str) -> bool:
+        return key in choice.keys or key.partition(":")[0] in choice.sites
+
+    kept_new = sorted(
+        str(item)
+        for item in cast(list[object], new_sources)
+        if str(item).partition(":")[0] not in _LATER_SOURCE_SITES
+    )
+    if any(left_out(str(key)) for key in cast(list[object], new_sources)):
+        return False
+    expected = sorted(
+        str(item) for item in cast(list[object], old_sources) if not left_out(str(item))
+    )
+    if kept_new != expected:
+        return False
+    previous = str(there.get("latest_site") or "")
+    latest = str(here.get("latest_site") or "")
+    if latest == previous:
+        return True
+    # The source-use probe reports LC separately. Only dropping a previous
+    # latest site can explain switching to another remaining provider.
+    removed = {
+        str(key).partition(":")[0]
+        for key in cast(list[object], old_sources)
+        if left_out(str(key))
+    }
+    if "lc" in choice.sites:
+        removed.add("lc")
+    previous_sites = {"f95", "lc"} if previous == "both" else {previous}
+    if not previous_sites.intersection(removed):
+        return False
+    remaining = {key.partition(":")[0] for key in expected}
+    if previous == "both" and "lc" not in removed:
+        remaining.add("lc")
+    return not latest or latest in remaining
 
 
 # Sites that became sources after wLib 1.1.0. The baseline keeps their links
@@ -320,7 +406,7 @@ def _only_later_sites(used: object, old: object) -> bool:
 def _source_use_problems(
     current_use: Mapping[str, object],
     baseline_use: Mapping[str, object],
-    reasons: Mapping[str, str],
+    reasons: Mapping[str, _SourceChoice],
     untouched: set[str],
 ) -> list[str]:
     problems: list[str] = []
@@ -328,10 +414,11 @@ def _source_use_problems(
         old = baseline_use.get(title)
         if old == used:
             continue
-        if title in reasons:
-            print(f"source use: {title} differs ({reasons[title]})")
+        choice = reasons.get(title)
+        if choice is not None and _explained_by(used, old, choice):
+            print(f"source use: {title} differs ({choice.reason})")
             continue
-        if _only_later_sites(used, old):
+        if choice is None and _only_later_sites(used, old):
             print(
                 f"source use: {title} differs only by sources wLib 1.1.0 does not use"
             )

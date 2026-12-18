@@ -236,7 +236,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
   const off = readMockSettings().effective_sources_off;
   const siteOff = (entry: MockSourceEntry) => off.includes(entry.site);
   const turnedOff = (entry: MockSourceEntry) =>
-    siteOff(entry) || (entry.origin === "own" && entry.site !== "f95" && !sourceInUse(game, entry.site));
+    siteOff(entry) || (entry.origin === "own" && !sourceInUse(game, entry.site));
   const visibleEntries = allEntries.filter(
     (entry) => !(entry.origin === "group" && (ignoredSet.has(`${entry.site}:${entry.external_id}`) || off.includes(entry.site))),
   );
@@ -378,7 +378,6 @@ export const mockSetGameSourceIgnored = (
     writeMockGames(games);
     return { success: true, changed: true, previous };
   }
-  if (own?.site === "f95") return { success: false, error: "The F95 thread cannot be turned off" };
   const current = new Set(game.ignored_sources || []);
   if (ignored) current.add(key);
   else current.delete(key);

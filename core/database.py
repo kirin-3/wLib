@@ -2779,6 +2779,37 @@ def get_all_game_ids() -> set[int]:
         return {int(row[0]) for row in rows}
 
 
+def get_claimed_game_link_keys(
+    keys: Collection[tuple[str, str]],
+) -> set[tuple[str, str]]:
+    """The `(site, id)` store links any library game holds, casefolded IDs."""
+    by_site: dict[str, set[str]] = {}
+    for site, external_id in keys:
+        by_site.setdefault(site, set()).add(external_id.casefold())
+    claimed: set[tuple[str, str]] = set()
+    if not by_site:
+        return claimed
+    try:
+        with closing(get_connection()) as conn:
+            for site, wanted in by_site.items():
+                ids = sorted(wanted)
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    for (external_id,) in cast(
+                        list[tuple[str]],
+                        conn.execute(
+                            "SELECT external_id FROM game_links WHERE source = ? "
+                            + f"AND lower(external_id) IN ({marks})",
+                            [site, *chunk],
+                        ).fetchall(),
+                    ):
+                        claimed.add((site, str(external_id).casefold()))
+    except sqlite3.Error:
+        return claimed
+    return claimed
+
+
 def get_library_thread_keys() -> set[tuple[str, str]]:
     """Return every `(site, thread_id)` held by any game in the library."""
     from core.sources.identity import thread_identity
@@ -5301,7 +5332,10 @@ FILTER_PRESET_INSTALL_STATES = ("", "installed", "not_installed")
 FILTER_PRESET_MIN_RATINGS = ("", "3.5", "4.0", "4.5")
 FILTER_PRESET_SORT_DIRECTIONS = ("asc", "desc")
 FILTER_PRESET_THREAD_STATES = ("finished", "onhold", "abandoned", "ongoing")
+# `better_source` is the stored token of "Additional source available"; the
+# alias `additional_source` reads as it, so older wLib keeps reading presets.
 FILTER_PRESET_SOURCE_ISSUES = ("better_source", "source_gone", "source_off")
+FILTER_PRESET_SOURCE_ISSUE_ALIASES = {"additional_source": "better_source"}
 FILTER_PRESET_MATCH_MODES = ("all", "any")
 FILTER_PRESET_MAX_OR_GROUPS = 3
 
@@ -5377,7 +5411,11 @@ def _sanitize_filter_group(source: Mapping[str, object]) -> dict[str, object]:
         "filterSourceIssues": [
             issue
             for issue in FILTER_PRESET_SOURCE_ISSUES
-            if issue in string_list(source.get("filterSourceIssues"))
+            if issue
+            in {
+                FILTER_PRESET_SOURCE_ISSUE_ALIASES.get(value, value)
+                for value in string_list(source.get("filterSourceIssues"))
+            }
         ],
         "filterSources": string_list(source.get("filterSources")),
         "filterEngines": string_list(source.get("filterEngines")),

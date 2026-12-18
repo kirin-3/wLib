@@ -10,6 +10,7 @@ this game have" reads them here instead of testing the two columns.
 from __future__ import annotations
 
 import functools
+import json
 import sqlite3
 from collections.abc import Collection, Mapping, Sequence
 from typing import cast
@@ -118,17 +119,25 @@ def source_in_use(
     """Whether the game uses this source (the one rule, design D7 and D11).
 
     No source of a site turned off in Settings (`off`, read from the setting
-    when not given); else the F95 thread always, the LC thread unless turned
-    off for the game, and any other source unless its key is in the game's
-    ignored sources.
+    when not given); else the LC thread unless turned off for the game (its
+    LC mode), and any other source, the F95 thread included, unless its key
+    is in the game's ignored sources.
     """
     if ref.site in (sites_off() if off is None else off):
         return False
     if ref.site == "lc":
         return game.get("lc_mode") != "off"
-    if ref.site == "f95":
-        return True
     return ref.key not in _ignored_keys(game)
+
+
+def f95_turned_off(game: Mapping[str, object]) -> bool:
+    """Whether the user turned the game's own F95 thread off for this game.
+
+    Only the per-game choice: the thread URL stays saved (duplicates, exports
+    and older wLib still read it), but no F95 data is written to the game.
+    """
+    ref = thread_identity("f95", game.get(THREAD_COLUMNS["f95"]))
+    return ref is not None and ref.key in _ignored_keys(game)
 
 
 def sources_in_use(
@@ -176,6 +185,21 @@ def has_check_source(
     return "vndb" in sites or any(
         ref.site == "ryuugames" and ref.origin == "own" for ref in refs
     )
+
+
+# A `WHERE` condition that leaves out games that turned their F95 thread off;
+# its one parameter is `f95_off_marker()` of the thread URL.
+F95_NOT_TURNED_OFF_SQL = "instr(COALESCE(ignored_sources, ''), ?) = 0"
+
+
+def f95_off_marker(url: object) -> str:
+    """The text a game's `ignored_sources` holds when this F95 thread is off.
+
+    Keys are stored as a JSON list, so the quoted key matches only that
+    exact thread. An unreadable URL gives a marker that matches nothing.
+    """
+    ref = thread_identity("f95", url)
+    return json.dumps(ref.key) if ref is not None else "\x00"
 
 
 def game_identities_for(

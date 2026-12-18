@@ -332,7 +332,7 @@ def test_match_game_names_sure_unsure_and_conflict(tmp_path, monkeypatch):
     assert none_res["candidates"] == []
 
 
-def test_match_library_games_skips_linked_and_uses_parent_for_x64(
+def test_match_library_games_leaves_linked_alone_and_uses_parent_for_x64(
     tmp_path, monkeypatch
 ):
     update_setting("lc_enabled", "1")
@@ -350,7 +350,10 @@ def test_match_library_games_skips_linked_and_uses_parent_for_x64(
 
     resp = api.match_library_games([linked_id, x64_id])
     assert resp["success"] is True
-    assert resp["skipped"] == [linked_id]
+    # A linked game with a working thread is no longer skipped; with no
+    # useful addition it is listed in no_additions and left alone.
+    assert resp["skipped"] == []
+    assert resp["no_additions"] == [linked_id]
     results = cast(dict[str, dict[str, object]], resp["results"])
     assert str(linked_id) not in results
     entry = results[str(x64_id)]

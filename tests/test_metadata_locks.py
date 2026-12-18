@@ -479,6 +479,15 @@ class TestTagScreenshotsAndThreadResets:
                 == "https://attachments.f95zone.to/2026/01/kept.jpg"
             )
 
+            from core.sources.identity import thread_identity
+
+            ref = thread_identity("f95", url)
+            assert ref is not None
+            database.update_game(gid, {"ignored_sources": [ref.key]})
+            assert api.get_game_screenshots(gid)["screenshots"] == []
+            database.update_game(gid, {"ignored_sources": []})
+            assert api.get_game_screenshots(gid)["screenshots"] == shown["screenshots"]
+
             database.update_setting(SOURCES_OFF_SETTING, json.dumps(["f95"]))
             forget_sites_off()
             hidden = api.get_game_screenshots(gid)

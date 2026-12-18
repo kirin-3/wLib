@@ -127,7 +127,12 @@ def test_game_details_prefer_the_f95_overview(tmp_path, monkeypatch) -> None:
         ("lc", "Premium"),
     ]
     assert entries[0]["url"] == "https://f95zone.to/threads/100/"
-    assert game["download"] == {"available": True, "reason": ""}
+    assert game["download"] == {
+        "available": True,
+        "reason": "",
+        "site": "f95",
+        "identity": "f95:100",
+    }
     dlsite = cast(dict[str, object], api.get_discover_game("dlsite:RJ01234567")["game"])
     assert "overview" not in dlsite
     assert dlsite["dlsite_genres"] == ["Big Breasts"]
@@ -147,7 +152,68 @@ def test_lc_plus_thread_needs_lc_plus(tmp_path, monkeypatch) -> None:
     assert game["download"] == {"available": False, "reason": "Needs LC Plus"}
     update_setting("lc_plus_mode", "yes")
     game = cast(dict[str, object], api.get_discover_game("lc:400")["game"])
-    assert game["download"] == {"available": True, "reason": ""}
+    assert game["download"] == {
+        "available": True,
+        "reason": "",
+        "site": "lc",
+        "identity": "lc:400",
+    }
+
+
+def test_discover_uses_the_library_games_actual_builds(tmp_path, monkeypatch):
+    api = _api(tmp_path, monkeypatch)
+    gid = database.add_game("Manual title", "", "https://f95zone.to/threads/100/")
+    assert gid is not None
+    database.update_game(gid, {"ignored_sources": ["f95:100"]})
+    game = api.get_discover_game("f95:100")["game"]
+    assert game["library"]["game_id"] == gid
+    assert game["download"] == {"available": False, "reason": ""}
+    database.update_game(gid, {"ignored_sources": []})
+    assert api.get_discover_game("f95:100")["game"]["download"]["site"] == "f95"
+
+
+def test_download_follows_build_providers(tmp_path, monkeypatch) -> None:
+    from core.database import replace_dlsite_purchases
+    from core.downloads import credentials
+
+    api = _api(tmp_path, monkeypatch)
+
+    def download(key: str) -> dict[str, object]:
+        game = cast(dict[str, object], api.get_discover_game(key)["game"])
+        return cast(dict[str, object], game["download"])
+
+    # A DLsite and VNDB game without a purchase: Wishlist only.
+    assert download("dlsite:RJ01234567") == {"available": False, "reason": ""}
+    # A purchase read on this device, but no stored account: still no build.
+    replace_dlsite_purchases([{"workno": "RJ01234567"}])
+    assert download("dlsite:RJ01234567")["available"] is False
+    monkeypatch.setattr(
+        credentials,
+        "get",
+        lambda key: "cookie" if key == credentials.DLSITE_SESSION else "",
+    )
+    owned = download("dlsite:RJ01234567")
+    assert owned == {
+        "available": True,
+        "reason": "",
+        "site": "dlsite",
+        "identity": "dlsite:RJ01234567",
+    }
+    # Download saves only that identity: no forum partner is added.
+    added = api.add_discover_game("dlsite:RJ01234567", [owned["identity"]])
+    game_id = cast(int, added["game_id"])
+    assert _links(game_id) == {("dlsite", "RJ01234567")}
+    assert not cast(dict[str, object], get_game(game_id))["f95_url"]
+
+    # A Ryuugames post offers its builds.
+    assert download("ryuugames:5")["site"] == "ryuugames"
+    # A site turned off in Settings offers nothing.
+    update_setting("sources_off", '["ryuugames"]')
+    from core.source_choices import forget_sites_off
+
+    forget_sites_off()
+    assert download("ryuugames:5")["available"] is False
+    forget_sites_off()
 
 
 def test_screenshots_use_the_preview_host_and_local_lc_addresses(

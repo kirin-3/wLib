@@ -31,6 +31,7 @@ export const SOURCE_ISSUE_MOCK_GAMES: GameRecord[] = [
     version: "1.02",
     links: [{ source: "ryuugames", id: "4201", url: "https://www.ryuugames.com/?p=4201" }],
     source_issues: ["better_source"],
+    source_suggestions: [{ site: "f95", external_id: "990101", benefits: ["status"] }],
   },
   {
     id: 102,

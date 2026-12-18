@@ -242,11 +242,6 @@ class SourcesMixin(ApiBase):
             return {"success": False, "error": "Invalid source choice"}
         entry_key = f"{normalized_site}:{ext_id}"
         own = next((ref for ref in game_identities(game) if ref.key == entry_key), None)
-        if own is not None and own.site == "f95":
-            return {
-                "success": False,
-                "error": "The F95 thread cannot be turned off",
-            }
         own_lc = own if own is not None and own.site == "lc" else None
 
         previous = snapshot_game_undo_fields(game, own_lc=own_lc)
@@ -263,8 +258,9 @@ class SourcesMixin(ApiBase):
                     return {"success": False, "error": "LewdCorner thread changed"}
                 changed = True
         else:
-            # A catalog-group source, or the game's own DLsite, VNDB or
-            # Ryuugames link: its key in ignored sources turns it off (D7).
+            # A catalog-group source, the game's own F95 thread or its own
+            # store link: its key in ignored sources turns it off (D7). The
+            # F95 URL stays saved, so turning it on again restores it.
             old_ignored = database.normalize_ignored_sources(
                 game.get("ignored_sources")
             )

@@ -106,7 +106,7 @@ def test_get_sources_primary_change_and_single_undo(sources_env):
     assert json.loads(restored[BASELINE_COLUMN]) == json.loads(before_baseline)
 
 
-def test_ignore_group_source_rejects_own_and_supports_undo(sources_env):
+def test_ignore_group_source_supports_undo(sources_env):
     game_id = database.add_game(
         "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
     )
@@ -114,10 +114,6 @@ def test_ignore_group_source_rejects_own_and_supports_undo(sources_env):
 
     api = Api()
     _ = api.source_resolver.resolve_now([game_id])
-
-    # Own source cannot be ignored.
-    bad = api.set_game_source_ignored(game_id, "f95", "100", True)
-    assert bad["success"] is False
 
     # First make DLsite primary, then ignore it -> falls back to F95 immediately.
     _ = api.set_game_primary_source(game_id, "dlsite")
@@ -267,22 +263,145 @@ def test_own_store_link_can_be_turned_off_and_on(sources_env, site, external_id,
     assert not row()[0]["turned_off"]
 
 
-def test_f95_thread_cannot_be_turned_off(sources_env):
-    game_id = database.add_game(
-        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
-    )
+def _f95_row(api, game_id):
+    info = api.get_game_sources(game_id)
+    return next(row for row in info["sources"] if row["site"] == "f95"), info
+
+
+def test_f95_thread_can_be_turned_off_and_on(sources_env):
+    url = "https://f95zone.to/threads/100/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", url)
+    assert game_id is not None
     api = Api()
-    result = api.set_game_source_ignored(game_id, "f95", "100", True)
-    assert result == {
-        "success": False,
-        "error": "The F95 thread cannot be turned off",
-    }
-    assert (
-        database.normalize_ignored_sources(
-            database.get_game(game_id)["ignored_sources"]
-        )
-        == []
+    _ = api.source_resolver.resolve_now([game_id])
+    row, _info = _f95_row(api, game_id)
+    assert not row["turned_off"]
+
+    off = api.set_game_source_ignored(game_id, "f95", "100", True)
+    assert off["success"] and off["changed"]
+    stored = database.get_game(game_id)
+    # The URL stays saved; only the per-game choice changes.
+    assert stored["f95_url"] == url
+    assert database.normalize_ignored_sources(stored["ignored_sources"]) == ["f95:100"]
+    row, info = _f95_row(api, game_id)
+    assert row["turned_off"] and not row["site_off"] and not row["primary"]
+    assert row["url"] == url
+    assert info["effective_primary"] != "f95"
+    assert info["ignored_sources"] == []
+
+    # Undo puts the old list back.
+    assert api.update_game(game_id, off["previous"])["success"]
+    assert not _f95_row(api, game_id)[0]["turned_off"]
+
+    _ = api.set_game_source_ignored(game_id, "f95", "100", True)
+    on = api.set_game_source_ignored(game_id, "f95", "100", False)
+    assert on["success"] and on["changed"]
+    row, info = _f95_row(api, game_id)
+    assert not row["turned_off"] and row["primary"]
+    assert info["effective_primary"] == "f95"
+
+
+def test_f95_off_falls_back_to_lc_and_restores_primary(sources_env):
+    f95 = "https://f95zone.to/threads/100/"
+    lc = "https://lewdcorner.com/threads/200/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", f95, lc_url=lc)
+    assert game_id is not None
+    assert database.store_thread_update(game_id, "f95", f95, ("1.3", ""))
+    assert database.store_thread_update(game_id, "lc", lc, ("1.2", ""))
+    api = Api()
+    assert api.set_game_primary_source(game_id, "f95")["success"]
+    assert database.get_game(game_id)["latest_site"] == "f95"
+    assert database.get_game(game_id)["latest_version"] == "1.3"
+
+    assert api.set_game_source_ignored(game_id, "f95", "100", True)["success"]
+    game = database.get_game(game_id)
+    assert game["latest_site"] == "lc"
+    assert game["latest_version"] == "1.2"
+    # The stored choice is kept while F95 is off ...
+    assert game["primary_source"] == "f95"
+    info = api.get_game_sources(game_id)
+    assert info["effective_primary"] == "lc"
+
+    # ... and wins again once F95 is turned back on.
+    assert api.set_game_source_ignored(game_id, "f95", "100", False)["success"]
+    game = database.get_game(game_id)
+    assert game["latest_site"] == "f95"
+    assert game["latest_version"] == "1.3"
+    assert api.get_game_sources(game_id)["effective_primary"] == "f95"
+
+
+def test_f95_off_keeps_duplicate_check_and_only_that_game(sources_env):
+    from core.sources.checkers import F95VersionChecker
+    from core.sources.registry import get_provider
+
+    url = "https://f95zone.to/threads/100/"
+    other_url = "https://f95zone.to/threads/101/"
+    off_id = database.add_game("Off Game", "/games/a.exe", url)
+    on_id = database.add_game("On Game", "/games/b.exe", other_url)
+    assert off_id is not None and on_id is not None
+    api = Api()
+    assert api.set_game_source_ignored(off_id, "f95", "100", True)["success"]
+
+    # The saved thread still marks the game as a duplicate.
+    assert database.find_game_by_f95_url(url)["id"] == off_id
+
+    games = [database.get_game(off_id), database.get_game(on_id)]
+    checker = F95VersionChecker(object(), object())  # pyright: ignore[reportArgumentType]
+    assert [game["id"] for game in checker.select(games)] == [on_id]
+    provider = get_provider("f95")
+    assert provider is not None
+    option_off = provider.download_option(games[0], lc_enabled=False, lc_plus=False)
+    option_on = provider.download_option(games[1], lc_enabled=False, lc_plus=False)
+    assert option_off is None and option_on is not None
+
+
+def test_f95_off_suppresses_thread_page_writes(sources_env):
+    from core.sources.f95_checks import update_thread_edit_metadata
+
+    url = "https://f95zone.to/threads/100/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", url)
+    assert game_id is not None
+    api = Api()
+    assert api.set_game_source_ignored(game_id, "f95", "100", True)["success"]
+    page = {"thread_completed": True, "thread_states": {"completed": True}}
+
+    _ = update_thread_edit_metadata(url, page)
+    assert not database.get_game(game_id)["thread_completed"]
+    assert api._backfill_missing_metadata_for_url(url, {"engine": "Unity"}) == 0
+    assert database.get_game(game_id)["engine"] != "Unity"
+
+    assert api.set_game_source_ignored(game_id, "f95", "100", False)["success"]
+    _ = update_thread_edit_metadata(url, page)
+    assert database.get_game(game_id)["thread_completed"]
+
+
+def test_f95_off_survives_backup_round_trip(sources_env):
+    from core.library_backup import (
+        SECTION_METADATA,
+        apply_library_backup,
+        build_library_backup,
     )
+
+    url = "https://f95zone.to/threads/100/"
+    game_id = database.add_game("F95 Title", "/games/g.exe", url)
+    assert game_id is not None
+    api = Api()
+    assert api.set_game_source_ignored(game_id, "f95", "100", True)["success"]
+
+    backup = build_library_backup({"sections": [SECTION_METADATA]})
+    meta = backup["games"][0]["metadata"]
+    assert meta["f95_url"] == url
+    assert meta["ignored_sources"] == ["f95:100"]
+    with closing(database.get_connection()) as conn:
+        conn.execute("DELETE FROM games")
+        conn.commit()
+    result = apply_library_backup(backup, {"sections": [SECTION_METADATA]})
+    assert result["created"] == 1
+    restored = database.get_all_games()[0]
+    assert restored["f95_url"] == url
+    assert restored["ignored_sources"] == ["f95:100"]
+    row, _info = _f95_row(api, restored["id"])
+    assert row["turned_off"]
 
 
 def test_readded_link_shows_turned_off(sources_env):

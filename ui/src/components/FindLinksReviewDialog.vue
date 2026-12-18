@@ -11,9 +11,10 @@ import {
   toggleSelection,
 } from "../utils/gameMatch";
 import { formatMatchEvidence } from "../utils/matchReview";
+import { candidateBenefitText, migrationSkip } from "../utils/gameSources";
 import MatchIdentityPicker from "./MatchIdentityPicker.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
-import { compareVersions } from "../utils/versionOrder";
+import { useSitesOff } from "../composables/useSitesOff";
 
 export interface FindLinksReviewEntry {
   game: GameRecord;
@@ -40,7 +41,7 @@ export type FindLinksReviewSelection =
     };
 
 const UNLINK_PICK = "__unlink__";
-const NON_ACTIONABLE_VERSIONS = new Set(["", "unknown", "n/a", "na", "none", "null"]);
+const sitesOff = useSitesOff();
 
 const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{
@@ -88,7 +89,7 @@ const unlinkSitesFor = (entry: FindLinksReviewEntry): ("f95" | "lc")[] => {
 };
 
 const canUnlink = (entry: FindLinksReviewEntry): boolean =>
-  entryMode(entry) === "replace" && unlinkSitesFor(entry).length > 0;
+  (entry.allowLive === true || entryMode(entry) === "replace") && unlinkSitesFor(entry).length > 0;
 
 const unlinkSitesLabel = (entry: FindLinksReviewEntry): string =>
   unlinkSitesFor(entry)
@@ -100,19 +101,20 @@ const rowModeLabel = (entry: FindLinksReviewEntry): "Add" | "Replace" | "Unlink"
   return entryMode(entry) === "replace" ? "Replace" : "Add";
 };
 
-const willSkipVersion = (game: GameRecord, cand: GameMatchCandidate): boolean => {
-  const installed = (game.version || "").trim();
-  const catalog = (cand.version || "").trim();
-  if (!installed || !catalog) return false;
-  if (NON_ACTIONABLE_VERSIONS.has(catalog.toLowerCase())) return false;
-  return compareVersions(installed, catalog) === null;
-};
+const skippedVersion = (game: GameRecord, cand: GameMatchCandidate): string =>
+  migrationSkip(game, cand, picks.value[game.id] === cand.key
+    ? identityPicks.value[game.id] ?? defaultSelection(cand)
+    : defaultSelection(cand), sitesOff.value);
 
 const resetPicks = () => {
   const next: Record<number, string> = {};
   for (const entry of props.entries) {
+    // A replacement or a useful addition to a linked game starts picked;
+    // the user still confirms it with Apply.
+    const preselect = entryMode(entry) === "replace"
+      || (entry.result.review_required === true && entry.result.match?.useful === true);
     if (
-      entryMode(entry) === "replace" &&
+      preselect &&
       entry.result.status === "sure" &&
       entry.result.match &&
       !entry.result.match.conflict
@@ -391,10 +393,10 @@ const submit = () => {
                     Installed: {{ (entry.game.version || "").trim() || "none" }}
                     · Catalog: {{ (cand.version || "").trim() || "unknown" }}
                     <span
-                      v-if="willSkipVersion(entry.game, cand)"
+                      v-if="skippedVersion(entry.game, cand)"
                       class="review-version-skip"
                     >
-                      — will be skipped
+                      — {{ skippedVersion(entry.game, cand) }} will be skipped
                     </span>
                   </span>
                   <span
@@ -403,6 +405,13 @@ const submit = () => {
                     data-review-evidence
                   >
                     {{ formatMatchEvidence(cand.evidence) }}
+                  </span>
+                  <span
+                    v-if="candidateBenefitText(cand)"
+                    class="block text-xs review-versions"
+                    data-review-benefits
+                  >
+                    {{ candidateBenefitText(cand) }}
                   </span>
                   <span v-if="cand.conflict" class="block text-xs review-conflict">
                     Already in your library as {{ cand.conflict.title }}

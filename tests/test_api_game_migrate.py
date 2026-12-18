@@ -316,7 +316,9 @@ def test_match_library_games_modes_and_candidate_versions(tmp_path, monkeypatch)
 
         resp = api.match_library_games([unlinked_id, removed_id, live_id])
         assert resp["success"] is True
-        assert resp["skipped"] == [live_id]
+        # A working thread no longer skips the game; it gains nothing here.
+        assert resp["skipped"] == []
+        assert resp["no_additions"] == [live_id]
         results = cast(dict[str, dict[str, object]], resp["results"])
         assert results[str(unlinked_id)]["mode"] == "add"
         assert results[str(removed_id)]["mode"] == "replace"
@@ -845,3 +847,302 @@ def test_ignore_and_unlink_while_locked_reset_stale_observations_then_reconcile_
             api.source_resolver.shutdown()
     finally:
         conn.close()
+
+
+def _add_vndb_partner_to_live_group(conn: sqlite3.Connection, api: Api) -> None:
+    """Group VNDB v77 with the live F95 thread 1006 in catalog and index."""
+    conn.execute(
+        "INSERT INTO vndb_vns (vn_id, title, url, first_seen, last_seen) "
+        "VALUES ('v77', 'Live Thread', 'https://vndb.org/v77', '', '')"
+    )
+    conn.execute(
+        "INSERT INTO game_groups (group_key, src, id) VALUES ('g:live', 'vndb', 'v77')"
+    )
+    conn.commit()
+    with closing(sqlite3.connect(api.discover_index.path)) as idx:
+        idx.execute(
+            "UPDATE games SET vndb_id = 'v77', sites = sites | ? WHERE key = 'g:live'",
+            (catalog_discover.SITE_BITS["vndb"],),
+        )
+        idx.execute(
+            "INSERT INTO entry_ids (kind, value, key) VALUES ('vndb', 'v77', 'g:live')"
+        )
+        idx.commit()
+
+
+@pytest.mark.parametrize("include_live", [False, True])
+def test_linked_game_reviews_additions_and_keeps_live_thread(
+    tmp_path, monkeypatch, include_live
+):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        _add_vndb_partner_to_live_group(conn, api)
+        live_url = "https://f95zone.to/threads/1006/"
+        live_id = database.add_game("Manual name", "/games/Custom/Game.exe", live_url)
+        assert live_id is not None
+
+        resp = api.match_library_games([live_id], include_live)
+        assert resp["success"] is True
+        assert resp["no_additions"] == []
+        result = cast(dict[str, dict[str, object]], resp["results"])[str(live_id)]
+        # A linked game is reviewed, never changed at once, and only adds.
+        assert result["mode"] == "add"
+        assert result["review_required"] is True
+        candidate = cast(list[dict[str, object]], result["candidates"])[0]
+        assert candidate["evidence"] == "group"
+        assert candidate["selected"] == "vndb:v77"
+        assert candidate["useful"] is True
+        # The VNDB release status is new next to the F95 thread states.
+        assert candidate["benefits"] == {"vndb:v77": ["status"]}
+
+        applied = api.apply_game_match(
+            live_id, candidate["key"], mode="add", selected=["vndb:v77"]
+        )
+        assert applied["success"] is True
+        game = database.get_game(live_id)
+        assert game["f95_url"] == live_url
+        assert [link["id"] for link in database.get_game_links(live_id)] == ["v77"]
+
+        undone = api.undo_game_match(live_id, applied.get("undo_token"))
+        assert undone["success"] is True
+        assert database.get_game_links(live_id) == []
+        assert database.get_game(live_id)["f95_url"] == live_url
+    finally:
+        conn.close()
+
+
+def test_add_never_replaces_a_live_thread(tmp_path, monkeypatch):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        live_url = "https://f95zone.to/threads/1006/"
+        live_id = database.add_game("Live Thread", "/games/Live/Game.exe", live_url)
+        assert live_id is not None
+        _ = api.apply_game_match(live_id, "g:title", mode="add", selected=["f95:1002"])
+        assert database.get_game(live_id)["f95_url"] == live_url
+    finally:
+        conn.close()
+
+
+def test_rejected_addition_is_not_offered_again(tmp_path, monkeypatch):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        _add_vndb_partner_to_live_group(conn, api)
+        live_id = database.add_game(
+            "Live Thread", "/games/Live/Game.exe", "https://f95zone.to/threads/1006/"
+        )
+        assert live_id is not None
+        database.update_game(live_id, {database.MATCH_REJECTIONS_COLUMN: ["vndb:v77"]})
+        resp = api.match_library_games([live_id])
+        assert resp["success"] is True
+        assert resp["no_additions"] == [live_id]
+        assert resp["results"] == {}
+        stale = api.apply_game_match(live_id, "g:live", selected=["vndb:v77"])
+        assert stale["success"] is False
+        assert not database.get_game_links(live_id)
+        database.update_game(
+            live_id,
+            {database.MATCH_REJECTIONS_COLUMN: [], "ignored_sources": ["vndb:v77"]},
+        )
+        assert api.match_library_games([live_id])["no_additions"] == [live_id]
+        assert not api.apply_game_match(live_id, "g:live", selected=["vndb:v77"])[
+            "success"
+        ]
+    finally:
+        conn.close()
+
+
+def test_linked_addition_skips_unordered_version_and_undo_is_guarded(
+    tmp_path, monkeypatch
+):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        ryuu_id = database.add_game("Partner Target", "/games/Ryuu/Game.exe")
+        assert ryuu_id is not None
+        database.update_game(ryuu_id, {"version": "1.02"})
+        database.replace_game_links(
+            ryuu_id,
+            "page",
+            [
+                {
+                    "source": "ryuugames",
+                    "id": "42",
+                    "url": "https://www.ryuugames.com/?p=42",
+                }
+            ],
+        )
+        resp = api.match_library_games([ryuu_id])
+        result = cast(dict[str, dict[str, object]], resp["results"])[str(ryuu_id)]
+        # A sure group partner of a linked game still goes to review.
+        assert result["status"] == "sure"
+        assert result["review_required"] is True
+        match = cast(dict[str, object], result["match"])
+        assert cast(dict[str, list[str]], match["benefits"])["f95:1001"] == ["status"]
+
+        applied = api.apply_game_match(ryuu_id, "g:partner", mode="add")
+        assert applied["success"] is True
+        assert applied["version_skipped"] == "Ep.3 v0.5"
+        assert database.get_game(ryuu_id)["skipped_version"] == "Ep.3 v0.5"
+
+        # The user changes the thread afterwards: Undo leaves it alone.
+        database.update_game(ryuu_id, {"f95_url": "https://f95zone.to/threads/1004/"})
+        undone = api.undo_game_match(ryuu_id, applied.get("undo_token"))
+        assert undone["success"] is False
+        assert undone["error_code"] == "thread_changed"
+        assert (
+            database.get_game(ryuu_id)["f95_url"] == "https://f95zone.to/threads/1004/"
+        )
+    finally:
+        conn.close()
+
+
+def test_replace_keeps_locked_gallery_and_manual_edits(tmp_path, monkeypatch):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        monkeypatch.setattr(api, "_game_links_changed", lambda _gid: None)
+        gid = database.add_game(
+            "Locked Game",
+            "/games/Locked/Game.exe",
+            f95_url="https://f95zone.to/threads/1005/",
+            version="1.02",
+        )
+        assert gid is not None
+        gallery = ["https://attachments.f95zone.to/kept.jpg"]
+        with closing(database.get_connection()) as db_conn:
+            db_conn.execute(
+                "UPDATE games SET screenshots = ?, thread_completed = 1, "
+                "latest_version = '1.05', f95_latest_version = '1.05', "
+                "latest_site = 'f95' WHERE id = ?",
+                (json.dumps(gallery), gid),
+            )
+            db_conn.commit()
+        database.update_game(
+            gid,
+            {
+                "developer": "My Studio",
+                database.LOCKED_FIELDS_COLUMN: ["screenshots", "developer"],
+            },
+        )
+
+        applied = api.apply_game_match(gid, "g:partner", mode="replace")
+        assert applied["success"] is True
+        game = cast(dict[str, object], database.get_game(gid))
+        assert game["f95_url"] == "https://f95zone.to/threads/1001/"
+        # The locked gallery and the manual edit stay; tracking of the
+        # removed thread is reset.
+        assert json.loads(str(game["screenshots"])) == gallery
+        assert game["developer"] == "My Studio"
+        assert not game["thread_completed"]
+        assert game["f95_latest_version"] != "1.05"
+
+        undone = api.undo_game_match(gid, None, applied["undo_token"])
+        assert undone["success"] is True
+        game = cast(dict[str, object], database.get_game(gid))
+        assert game["f95_url"] == "https://f95zone.to/threads/1005/"
+        assert json.loads(str(game["screenshots"])) == gallery
+        assert game["developer"] == "My Studio"
+        assert game["thread_completed"]
+    finally:
+        conn.close()
+
+
+def test_versionless_and_metadata_only_additions_keep_skips(tmp_path, monkeypatch):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        _add_vndb_partner_to_live_group(conn, api)
+
+        # A thread without a catalog version leaves the skip alone.
+        nover = database.add_game("No Version Game", "/games/NoVer/Game.exe")
+        assert nover is not None
+        database.update_game(nover, {"version": "1.0"})
+        database.update_game(nover, {"skipped_version": "0.9"})
+        assert database.get_game(nover)["skipped_version"] == "0.9"
+        applied = api.apply_game_match(nover, "g:nover", mode="add")
+        assert applied["success"] is True
+        assert applied["version_skipped"] == ""
+        assert database.get_game(nover)["skipped_version"] == "0.9"
+
+        # A store link that gives no version leaves the skip alone, and Undo
+        # keeps it too.
+        live = database.add_game(
+            "Live Thread", "/games/Live/Game.exe", "https://f95zone.to/threads/1006/"
+        )
+        assert live is not None
+        database.update_game(live, {"version": "build 7"})
+        database.update_game(live, {"skipped_version": "1.9"})
+        added = api.apply_game_match(live, "g:live", mode="add", selected=["vndb:v77"])
+        assert added["success"] is True
+        assert added["version_skipped"] == ""
+        assert database.get_game(live)["skipped_version"] == "1.9"
+        assert api.undo_game_match(live, None, added["undo_token"])["success"]
+        assert database.get_game(live)["skipped_version"] == "1.9"
+        assert database.get_game_links(live) == []
+
+        # An uninstalled game gets no skipped version.
+        wish = database.add_game("Partner Target", "")
+        assert wish is not None
+        database.update_game(wish, {"version": "1.02"})
+        wished = api.apply_game_match(wish, "g:partner", mode="add")
+        assert wished["success"] is True
+        assert wished["version_skipped"] == ""
+        assert not database.get_game(wish)["skipped_version"]
+    finally:
+        conn.close()
+
+
+def test_bulk_undo_restores_only_untouched_rows(tmp_path, monkeypatch):
+    conn = _make_catalog_and_index(tmp_path)
+    try:
+        api = _api(tmp_path, monkeypatch)
+        first = database.add_game("Final Edition", "/games/Final/Game.exe")
+        second = database.add_game("Title Collision", "/games/Title/Game.exe")
+        assert first is not None and second is not None
+        one = api.apply_game_match(first, "g:final", mode="add")
+        two = api.apply_game_match(second, "g:title", mode="add")
+        assert one["success"] and two["success"]
+
+        # The user edits the second game's thread before Undo.
+        database.update_game(second, {"f95_url": "https://f95zone.to/threads/1004/"})
+        assert api.undo_game_match(first, None, one["undo_token"])["success"] is True
+        refused = api.undo_game_match(second, None, two["undo_token"])
+        assert refused["success"] is False
+        assert refused["error_code"] == "thread_changed"
+        assert not database.get_game(first)["f95_url"]
+        assert (
+            database.get_game(second)["f95_url"] == "https://f95zone.to/threads/1004/"
+        )
+    finally:
+        conn.close()
+
+
+def test_selected_checker_uses_its_own_version_and_undo_protects_edits(
+    tmp_path, monkeypatch
+):
+    with closing(_make_catalog_and_index(tmp_path)):
+        api = _api(tmp_path, monkeypatch)
+        gid = database.add_game("Partner Target", "/games/Target/Game.exe")
+        assert gid is not None
+        database.update_game(gid, {"version": "build 7"})
+        match = api.match_library_games([gid])["results"][str(gid)]["match"]
+        assert match["source_versions"] == {"f95": "Ep.3 v0.5", "ryuugames": "1.0"}
+        applied = api.apply_game_match(gid, "g:partner", selected=["ryuugames:42"])
+        assert applied["version_skipped"] == "1.0"
+        database.replace_game_links(gid, "user", [])
+        assert (
+            api.undo_game_match(gid, None, applied["undo_token"])["error_code"]
+            == "links_changed"
+        )
+
+        applied = api.apply_game_match(gid, "g:partner", selected=["f95:1001"])
+        assert applied["version_skipped"] == "Ep.3 v0.5"
+        database.update_game(gid, {"skipped_version": "2.0"})
+        assert (
+            api.undo_game_match(gid, None, applied["undo_token"])["error_code"]
+            == "details_changed"
+        )
+        assert database.get_game(gid)["skipped_version"] == "2.0"
