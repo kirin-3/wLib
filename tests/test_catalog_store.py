@@ -49,6 +49,7 @@ def test_source_metadata_migration_preserves_existing_rows(tmp_path):
     path = str(tmp_path / "catalog.sqlite")
     old = CatalogStore(path)
     sources = (
+        ("itch_games", "id", "studio/game", {}, {"created_at": None}),
         (
             "dlsite_works",
             "product_id",

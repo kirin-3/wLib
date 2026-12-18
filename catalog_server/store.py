@@ -141,6 +141,7 @@ CREATE TABLE IF NOT EXISTS itch_games (
     tag_slugs TEXT NOT NULL DEFAULT '[]',
     platforms TEXT NOT NULL DEFAULT '[]',
     updated_at TEXT,
+    created_at TEXT,
     nsfw INTEGER NOT NULL DEFAULT 0,
     url TEXT NOT NULL,
     {_SEEN_COLUMNS}
@@ -339,6 +340,29 @@ CREATE TABLE IF NOT EXISTS imported_links (
     src_b TEXT NOT NULL,
     id_b TEXT NOT NULL,
     PRIMARY KEY (src_a, id_a, src_b, id_b)
+);
+-- What one sweep (`generation`, its `sweep_started_at`) did with each item,
+-- per path, e.g. itch.io's `feed` and `named` lanes (never published). One
+-- row per item and path holds its last outcome, so a replayed page or batch
+-- counts once. A sweep's rows go when the next sweep starts.
+CREATE TABLE IF NOT EXISTS sweep_outcomes (
+    source TEXT NOT NULL,
+    generation TEXT NOT NULL,
+    path TEXT NOT NULL,
+    item TEXT NOT NULL,
+    outcome TEXT NOT NULL,
+    at TEXT NOT NULL,
+    PRIMARY KEY (source, generation, path, item)
+);
+-- itch.io screenshot links from a game's data.json, in page order (never
+-- published: VACUUM INTO copies all of catalog.sqlite, so they stay here).
+-- `revision` is the game's update time when the read happened, else the
+-- read time. A later read without screenshots keeps the stored ones.
+CREATE TABLE IF NOT EXISTS itch_gallery (
+    game_id TEXT PRIMARY KEY,
+    revision TEXT NOT NULL,
+    screenshots TEXT NOT NULL,
+    observed_at TEXT NOT NULL
 );
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY,
@@ -549,6 +573,8 @@ class CatalogStore:
                         "description": "TEXT",
                     },
                 ),
+                # The feed's `createDate`; never a release version.
+                ("itch_games", {"created_at": "TEXT"}),
             ):
                 columns = {
                     str(row[1])
@@ -1257,6 +1283,87 @@ class StateStore:
             ).fetchall(),
         )
         return {key: cast(object, json.loads(value)) for key, value in rows}
+
+    def record_outcome(
+        self,
+        source: str,
+        generation: str,
+        path: str,
+        item: str,
+        outcome: str,
+        at: str,
+    ) -> None:
+        """Keep `outcome` as the last one of `item` on `path` in this sweep."""
+        with self.conn:
+            _ = self.conn.execute(
+                "INSERT INTO sweep_outcomes (source, generation, path, item, outcome, at) "
+                + "VALUES (?, ?, ?, ?, ?, ?) "
+                + "ON CONFLICT(source, generation, path, item) DO UPDATE SET "
+                + "outcome = excluded.outcome, at = excluded.at",
+                (source, generation, path, item, outcome, at),
+            )
+
+    def outcomes(self, source: str, generation: str, path: str) -> dict[str, str]:
+        """The last outcome of each item on `path` in this sweep."""
+        rows = cast(
+            list[tuple[str, str]],
+            self.conn.execute(
+                "SELECT item, outcome FROM sweep_outcomes "
+                + "WHERE source = ? AND generation = ? AND path = ?",
+                (source, generation, path),
+            ).fetchall(),
+        )
+        return dict(rows)
+
+    def outcome_counts(self, source: str, generation: str) -> dict[str, dict[str, int]]:
+        """How many items ended with each outcome, by path, in this sweep."""
+        counts: dict[str, dict[str, int]] = {}
+        for path, outcome, count in cast(
+            list[tuple[str, str, int]],
+            self.conn.execute(
+                "SELECT path, outcome, COUNT(*) FROM sweep_outcomes "
+                + "WHERE source = ? AND generation = ? GROUP BY path, outcome",
+                (source, generation),
+            ).fetchall(),
+        ):
+            counts.setdefault(path, {})[outcome] = count
+        return counts
+
+    def clear_outcomes(self, source: str, keep: str | None = None) -> None:
+        """Drop the source's sweep outcomes, except those of generation `keep`."""
+        with self.conn:
+            _ = self.conn.execute(
+                "DELETE FROM sweep_outcomes WHERE source = ? AND generation IS NOT ?",
+                (source, keep),
+            )
+
+    def put_itch_gallery(
+        self, game_id: str, revision: str, screenshots: Sequence[str], at: str
+    ) -> None:
+        with self.conn:
+            _ = self.conn.execute(
+                "INSERT INTO itch_gallery (game_id, revision, screenshots, observed_at) "
+                + "VALUES (?, ?, ?, ?) ON CONFLICT(game_id) DO UPDATE SET "
+                + "revision = excluded.revision, screenshots = excluded.screenshots, "
+                + "observed_at = excluded.observed_at",
+                (game_id, revision, json.dumps(list(screenshots)), at),
+            )
+
+    def itch_gallery(self) -> dict[str, tuple[str, list[str]]]:
+        """Staged screenshot links by game ID, as (revision, links in page order)."""
+        rows = cast(
+            list[tuple[str, str, str]],
+            self.conn.execute(
+                "SELECT game_id, revision, screenshots FROM itch_gallery ORDER BY game_id"
+            ).fetchall(),
+        )
+        return {
+            game_id: (
+                revision,
+                [str(url) for url in cast(list[object], json.loads(urls))],
+            )
+            for game_id, revision, urls in rows
+        }
 
     # Request log, read by the pacer so budgets hold across runs.
     def log_request(

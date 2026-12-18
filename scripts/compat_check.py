@@ -1181,8 +1181,20 @@ def _fixture_catalog(path: Path, *, new_sites: bool) -> None:
                     "title": "Itch",
                     "url": "i",
                     "tag_slugs": ["romance"],
+                    # Newer feed fields: an older app must read past them.
+                    "platforms": ["windows", "linux"],
+                    "updated_at": "2026-12-09T22:11:02Z",
+                    "created_at": "2026-12-02T00:46:23Z",
                 },
-                {"id": "other/game", "title": "Itch 2", "url": "i", "tag_slugs": []},
+                {
+                    "id": "other/game",
+                    "title": "Itch 2",
+                    "url": "i",
+                    "tag_slugs": [],
+                    "platforms": [],
+                    "updated_at": None,
+                    "created_at": None,
+                },
             ],
             now,
         )

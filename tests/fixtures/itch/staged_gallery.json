@@ -1,0 +1,37 @@
+{
+  "_note": "Synthetic: itch screenshot links as the builder stages them in state.sqlite (itch_gallery) for their later delivery. Rewrite with WLIB_UPDATE_ITCH_STAGED=1 pytest tests/test_catalog_itch.py.",
+  "games": [
+    {
+      "game_id": "alpha/first",
+      "revision": "2026-12-01T10:00:00Z",
+      "screenshots": [
+        "https://img.itch.zone/s/first-0.png",
+        "https://img.itch.zone/s/first-1.png",
+        "https://img.itch.zone/s/first-2.png"
+      ]
+    },
+    {
+      "game_id": "beta/emptied",
+      "revision": "2026-12-01T13:00:00Z",
+      "screenshots": [
+        "https://img.itch.zone/s/emptied-0.png"
+      ]
+    },
+    {
+      "game_id": "beta/updated",
+      "revision": "2026-12-09T09:00:00Z",
+      "screenshots": [
+        "https://img.itch.zone/s/updated-v2-0.png",
+        "https://img.itch.zone/s/updated-v2-1.png"
+      ]
+    },
+    {
+      "game_id": "gamma/named",
+      "revision": "2027-01-23T08:00:36Z",
+      "screenshots": [
+        "https://img.itch.zone/s/named-0.png",
+        "https://img.itch.zone/s/named-1.png"
+      ]
+    }
+  ]
+}

@@ -2,16 +2,19 @@
 """The builder's itch.io source over real answers in `fixtures/itch/`."""
 
 import json
+import os
 from pathlib import Path
 
 import pytest
 
 from catalog_fakes import FakeTransport, json_response, make_context, rows
-from catalog_server.net import Response
+from catalog_server.config import PAUSE_SECONDS
+from catalog_server.net import RateLimited, Response
 from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.itch import (
     FRESH_MAX_NAMED,
+    MAX_SCREENSHOTS,
     NAMED_STEP,
     ItchSource,
     data_url,
@@ -129,6 +132,7 @@ def test_parse_feed_gives_games_without_prices():
         "description": "Rock, paper, scissors for your dreams",
         "platforms": ["html"],
         "updated_at": "2026-12-09T22:11:02Z",
+        "created_at": "2026-12-02T00:46:23Z",
         "nsfw": 1,
         "url": "https://frozit.itch.io/chu-va-chi",
     }
@@ -316,3 +320,784 @@ def test_the_fresh_lane_reads_a_few_new_named_games_after_a_sweep(tmp_path):
     assert second == [data_url(i) for i in new[FRESH_MAX_NAMED:]]
     fresh_step(source, ctx)
     assert len(_data_reads(transport)) == before + len(new)
+
+
+# --- fair collection: both paths take turns (synthetic feed and data.json) ---
+
+UPDATED = "Wed, 09 Dec 2026 22:11:02 GMT"
+CREATED = "Wed, 02 Dec 2026 00:46:23 GMT"
+
+
+def _item(
+    identity: str,
+    updated: str = UPDATED,
+    created: str | None = CREATED,
+    platforms: tuple[str, ...] = ("windows",),
+) -> str:
+    creator, game = identity.split("/")
+    made = f"<createDate>{created}</createDate>" if created else ""
+    systems = "".join(f"<{name}>yes</{name}>" for name in platforms)
+    return (
+        f"<item><plainTitle>{game}</plainTitle>"
+        + f"<imageurl>https://img.itch.zone/c/{game}.png</imageurl>"
+        + f"<link>https://{creator}.itch.io/{game}</link><description>d</description>"
+        + f"<pubDate>{CREATED}</pubDate>{made}<updateDate>{updated}</updateDate>"
+        + f"<platforms>{systems}</platforms></item>"
+    )
+
+
+def _feed(items: list[str]) -> bytes:
+    return (
+        '<?xml version="1.0"?><rss version="2.0"><channel><title>x</title>'
+        + "".join(items)
+        + "</channel></rss>"
+    ).encode()
+
+
+def _body(identity: str, shots: int = 2) -> dict:
+    game = identity.split("/")[1]
+    return {
+        "title": game,
+        "authors": [{"name": "Dev"}],
+        "tags": ["romance"],
+        "id": 7,
+        "cover_image": f"https://img.itch.zone/c/{game}.png",
+        "screenshots": [
+            f"https://img.itch.zone/s/{game}-{n}.png" for n in range(shots)
+        ],
+    }
+
+
+def _site(
+    pages: list[bytes],
+    data: dict[str, dict],
+    statuses: dict[str, list[int]] | None = None,
+) -> FakeTransport:
+    """Feed pages by number, then an empty page; data.json bodies by game ID
+    (404 for others). `statuses` answers a game ID or `page=N` with these
+    statuses first."""
+    queued = statuses if statuses is not None else {}
+    transport = FakeTransport()
+
+    def answer(request):
+        url = request.url
+        if "nsfw.xml" in url:
+            key = f"page={url.rsplit('=', 1)[1]}"
+        else:
+            key = game_id(url.removesuffix("/data.json"))
+        if queued.get(key):
+            return json_response({}, queued[key].pop(0))
+        if "nsfw.xml" in url:
+            page = int(url.rsplit("=", 1)[1])
+            return Response(200, pages[page - 1] if page <= len(pages) else EMPTY, {})
+        body = data.get(key)
+        return json_response(
+            body if body else {"errors": ["invalid game"]}, 200 if body else 404
+        )
+
+    transport.route(lambda request: True, answer)
+    return transport
+
+
+def _reads(transport, identity: str) -> int:
+    return _data_reads(transport).count(data_url(identity))
+
+
+def _restart(tmp_path, ctx, transport, clock):
+    """A new builder process on the same files."""
+    ctx.catalog.close()
+    ctx.state.close()
+    new_ctx, _ = make_context(tmp_path, transport, clock)
+    return new_ctx
+
+
+def _feed_pages(count: int, per_page: int = 2) -> tuple[list[bytes], list[str]]:
+    ids = [[f"feed/game-{p:02d}-{n}" for n in range(per_page)] for p in range(count)]
+    return [_feed([_item(i) for i in page]) for page in ids], [
+        i for page in ids for i in page
+    ]
+
+
+def test_named_games_get_turns_during_a_long_feed(tmp_path):
+    pages, feed_ids = _feed_pages(40)
+    named = [f"studio/named-{n:02d}" for n in range(2 * NAMED_STEP)]
+    transport = _site(pages, {i: _body(i) for i in named + feed_ids})
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, named)
+    source = ItchSource()
+    for _ in range(4):
+        assert background_step(source, ctx) is False
+    # Feed page, named batch, feed page, named batch: the feed is far from done.
+    assert ctx.state.get("itch", "sweep_feed_done") is None
+    assert ctx.state.get("itch", "sweep_page") == 3
+    assert set(named) <= _ids(ctx)
+    _sweep(source, ctx)
+    assert _ids(ctx) == set(named + feed_ids)
+    assert len(_data_reads(transport)) == len(named) + len(feed_ids)
+
+
+def test_a_restart_keeps_a_404_and_leaves_the_paused_game_pending(tmp_path):
+    ids = ["studio/a", "studio/b", "studio/c"]
+    # a: unknown to itch.io; b: three 429s in a row pause the source.
+    transport = _site([], {i: _body(i) for i in ids[1:]}, {"studio/b": [429] * 3})
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, ids)
+    source = ItchSource()
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    assert ctx.state.source_status("itch")["sweep_completed_at"] is None
+    ctx = _restart(tmp_path, ctx, transport, clock)
+    sent = len(transport.requests)
+    # Restarted during the pause: neither path sends a request.
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    ctx.state.put("itch", "updated_since", "2026-12-01T00:00:00Z")
+    with pytest.raises(RateLimited):
+        fresh_step(source, ctx)
+    assert len(transport.requests) == sent
+    clock.sleep(PAUSE_SECONDS)
+    ctx.state.put("itch", "updated_since", None)
+    assert background_step(source, ctx) is True
+    assert _reads(transport, "studio/a") == 1
+    assert _reads(transport, "studio/b") == 4 and _reads(transport, "studio/c") == 1
+    assert _ids(ctx) == {"studio/b", "studio/c"}
+    assert ctx.state.source_status("itch")["sweep_completed_at"] is not None
+
+
+def test_a_named_game_behind_the_cursor_is_read_on_the_next_pass(tmp_path):
+    pages, feed_ids = _feed_pages(10)
+    named = [f"studio/b-{n:03d}" for n in range(NAMED_STEP + 5)]
+    early = "aaa/early"
+    transport = _site(pages, {i: _body(i) for i in [*named, *feed_ids, early]})
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, named)
+    source = ItchSource()
+    background_step(source, ctx)  # feed
+    background_step(source, ctx)  # named, first batch
+    assert ctx.state.get("itch", "sweep_named_after") == named[NAMED_STEP - 1]
+    _name_games(ctx, [early], thread_id=6)
+    background_step(source, ctx)  # feed
+    background_step(source, ctx)  # named: the rest after the cursor
+    assert _reads(transport, early) == 0
+    assert set(named) <= _ids(ctx)
+    background_step(source, ctx)  # feed
+    background_step(source, ctx)  # named: the next pass starts at the front
+    assert _reads(transport, early) == 1
+    _sweep(source, ctx)
+    assert all(_reads(transport, i) == 1 for i in [*named, early])
+
+
+def test_a_game_on_both_paths_is_read_once_and_keeps_both(tmp_path):
+    for first in ("feed", "named"):
+        folder = tmp_path / first
+        folder.mkdir()
+        shared = "dev/shared"
+        transport = _site([_feed([_item(shared)])], {shared: _body(shared)})
+        ctx, _ = make_context(folder, transport)
+        _name_games(ctx, [shared])
+        ctx.state.put("itch", "sweep_turn", first)
+        _sweep(ItchSource(), ctx)
+        assert _reads(transport, shared) == 1, first
+        row = rows(
+            ctx.catalog,
+            "SELECT nsfw, developers, created_at, platforms FROM itch_games",
+        )
+        assert row == [(1, '["Dev"]', "2026-12-02T00:46:23Z", '["windows"]')]
+
+
+def test_a_replayed_page_counts_each_game_once(tmp_path):
+    games = ["feed/a", "feed/b", "feed/c"]
+    named = "studio/n"
+    transport = _site(
+        [_feed([_item(i) for i in games])],
+        {i: _body(i) for i in [*games, named]},
+        {"feed/b": [429] * 3},
+    )
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [named])
+    source = ItchSource()
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)  # the feed's turn; b pauses the page
+    assert "feed/a" in _ids(ctx) and ctx.state.get("itch", "sweep_page") is None
+    ctx = _restart(tmp_path, ctx, transport, clock)
+    clock.sleep(PAUSE_SECONDS)
+    # The turn was saved before the page: the named game goes first.
+    background_step(source, ctx)
+    assert _reads(transport, named) == 1 and _reads(transport, "feed/c") == 0
+    _sweep(source, ctx)
+    assert _reads(transport, "feed/a") == 1 and _reads(transport, "feed/c") == 1
+    stats = ctx.state.get("itch", "sweep_stats")
+    # Each game counts once although page 1 was interrupted; the finished
+    # sweep's report keeps its counts until the next sweep.
+    assert stats["feed"]["outcomes"] == {"ok": 3} and stats["completed"] is True
+    assert stats["feed"]["pages"] == 1 and stats["named"]["attempts"] == 1
+
+
+def test_a_failed_detail_read_keeps_the_stored_authors(tmp_path):
+    game = "feed/a"
+    data = {game: _body(game)}
+    pages = [_feed([_item(game)])]
+    transport = _site(pages, data)
+    ctx, clock = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    # The game changes, and its data.json now gives 404.
+    pages[0] = _feed([_item(game, updated="Thu, 10 Dec 2026 10:00:00 GMT")])
+    del data[game]
+    clock.sleep(8 * 24 * 3600)
+    _sweep(source, ctx)
+    row = rows(
+        ctx.catalog, "SELECT developers, tag_slugs, itch_id, updated_at FROM itch_games"
+    )
+    assert row == [('["Dev"]', '["romance"]', 7, "2026-12-10T10:00:00Z")]
+    assert ctx.state.itch_gallery()[game][1] == [
+        "https://img.itch.zone/s/a-0.png",
+        "https://img.itch.zone/s/a-1.png",
+    ]
+
+
+def test_removals_wait_until_both_paths_complete(tmp_path):
+    pages = [_feed([_item("feed/x")])]
+    named = "studio/named"
+    statuses: dict[str, list[int]] = {}
+    transport = _site(
+        pages, {i: _body(i) for i in ["feed/x", "feed/y", named]}, statuses
+    )
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [named])
+    source = ItchSource()
+    _sweep(source, ctx)
+    pages[0] = _feed([_item("feed/y")])  # x leaves the listing
+    clock.sleep(8 * 24 * 3600)
+    _sweep(source, ctx)
+    assert {"feed/x", named} <= _ids(ctx)
+    clock.sleep(8 * 24 * 3600)
+    statuses[named] = [429] * 3
+    ctx.state.put("itch", "sweep_turn", "feed")
+    background_step(source, ctx)  # the whole feed (one page)
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)  # the named game pauses the sweep
+    # The feed is done, the named path is not: nothing is marked removed.
+    assert {"feed/x", named} <= _ids(ctx)
+    clock.sleep(PAUSE_SECONDS)
+    _sweep(source, ctx)
+    assert "feed/x" not in _ids(ctx) and {named, "feed/y"} <= _ids(ctx)
+
+
+def test_a_403_stops_both_paths_at_once(tmp_path):
+    named = "studio/n"
+    transport = _site(
+        [_feed([_item("feed/a")])], {named: _body(named)}, {"page=1": [403]}
+    )
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [named])
+    source = ItchSource()
+    with pytest.raises(RateLimited, match="403"):
+        background_step(source, ctx)
+    assert len(transport.requests) == 1  # no retry
+    ctx.state.put("itch", "updated_since", "2026-12-01T00:00:00Z")
+    for step in (background_step, fresh_step):
+        with pytest.raises(RateLimited):
+            step(source, ctx)
+    assert len(transport.requests) == 1
+    assert ctx.state.get("itch", "sweep_stats")["stopped"] == "refused (HTTP 403)"
+    clock.sleep(PAUSE_SECONDS)
+    ctx.state.put("itch", "updated_since", None)
+    _sweep(source, ctx)
+    assert _ids(ctx) == {"feed/a", named}
+
+
+def test_the_status_report_shows_both_paths_without_links(tmp_path, capsys):
+    from catalog_server.__main__ import main
+
+    pages, feed_ids = _feed_pages(5)
+    named = ["studio/gone", "studio/kept", "studio/paused"]
+    transport = _site(
+        pages,
+        {i: _body(i) for i in [*feed_ids, "studio/kept", "studio/paused"]},
+        {"studio/paused": [429] * 3},
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, named)
+    source = ItchSource()
+    background_step(source, ctx)  # one feed page
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)  # named: a 404, a read, then a pause
+    ctx.catalog.close()
+    ctx.state.close()
+    assert main(["--data-dir", str(tmp_path), "status"]) == 0
+    report = json.loads(capsys.readouterr().out)
+    itch = report["sources"]["itch"]["state"]
+    stats = itch["sweep_stats"]
+    assert stats["feed"]["pages"] == 1 and stats["feed"]["attempts"] == 3
+    assert stats["feed"]["outcomes"] == {"ok": 2}
+    assert "done" not in stats["feed"] and stats["feed"]["last_progress_at"]
+    # Reads tried, not HTTP requests: the 429 retries are in the request log.
+    assert stats["named"]["attempts"] == 3
+    assert stats["named"]["outcomes"] == {"missing": 1, "ok": 1}
+    assert stats["named"]["pending"] == 1  # only the paused game remains
+    assert stats["stopped"] == "rate limited (HTTP 429)"
+    assert report["pauses"]["itch"]["reason"] == "rate limited (HTTP 429)"
+    # Counts and reasons only: no game links, and no game IDs in the report.
+    text = json.dumps(stats)
+    assert "://" not in text and "studio/" not in text and "feed/" not in text
+    assert "://" not in json.dumps(itch)
+
+
+# --- public metadata: screenshots, platforms and dates ---
+
+
+def test_parse_data_keeps_safe_screenshots_in_order_without_the_cover():
+    real = parse_data(_data("data_chu_va_chi")["body"])
+    assert real is not None
+    raw = _data("data_chu_va_chi")["body"]["screenshots"]
+    assert real["screenshots"] == raw[:MAX_SCREENSHOTS]
+    assert real["cover_url"] not in real["screenshots"]
+    edge = parse_data(_data("data_edge_cases")["body"])
+    assert edge is not None
+    shots = edge["screenshots"]
+    assert shots[:2] == [
+        "https://img.itch.zone/aW1hZ2UvMS8x.png/347x500/first.png",
+        "https://img.itch.zone/aW1hZ2UvMS80.gif/original/second.gif",
+    ]
+    assert len(shots) == MAX_SCREENSHOTS and len(set(shots)) == len(shots)
+    assert shots[-1] == f"https://img.itch.zone/more/{MAX_SCREENSHOTS - 3:02d}.png"
+    assert all(url.startswith("https://img.itch.zone/") for url in shots)
+    assert edge["cover_url"] not in shots
+    # No version, date or other field is taken from data.json.
+    assert set(edge) == {
+        "itch_id",
+        "title",
+        "developers",
+        "tag_slugs",
+        "cover_url",
+        "screenshots",
+    }
+    for missing in ({"title": "T"}, {"title": "T", "screenshots": "x"}):
+        found = parse_data(missing)
+        assert found is not None and found["screenshots"] == []
+
+
+def test_parse_feed_keeps_platforms_and_dates_and_skips_bad_ones():
+    games = {
+        game["id"]: game
+        for game in parse_feed((ITCH / "nsfw_feed_edge_cases.xml").read_bytes())
+    }
+    assert set(games) == {"studio/no-dates", "studio/bad-dates", "studio/all-systems"}
+    no_dates = games["studio/no-dates"]
+    assert (no_dates["created_at"], no_dates["updated_at"]) == (None, None)
+    assert no_dates["platforms"] == ["windows"] and no_dates["cover_url"] is None
+    bad = games["studio/bad-dates"]
+    assert (bad["created_at"], bad["updated_at"], bad["platforms"]) == (None, None, [])
+    full = games["studio/all-systems"]
+    assert full["platforms"] == ["windows", "linux", "osx", "android", "html"]
+    assert full["created_at"] == "2026-01-05T10:00:00Z"
+    assert full["updated_at"] == "2026-01-06T11:30:00Z"
+    assert not any("version" in key for game in games.values() for key in game)
+
+
+def test_a_sweep_stores_dates_and_stages_screenshots_outside_the_catalog(tmp_path):
+    game = "feed/a"
+    transport = _site(
+        [_feed([_item(game, platforms=("windows", "linux"))])], {game: _body(game, 3)}
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    _sweep(ItchSource(), ctx)
+    row = rows(
+        ctx.catalog,
+        "SELECT created_at, updated_at, platforms, cover_url FROM itch_games",
+    )
+    assert row == [
+        (
+            "2026-12-02T00:46:23Z",
+            "2026-12-09T22:11:02Z",
+            '["windows", "linux"]',
+            "https://img.itch.zone/c/a.png",
+        )
+    ]
+    assert ctx.state.itch_gallery() == {
+        game: (
+            "2026-12-09T22:11:02Z",
+            [f"https://img.itch.zone/s/a-{n}.png" for n in range(3)],
+        )
+    }
+    columns = {r[1] for r in rows(ctx.catalog, "PRAGMA table_info(itch_games)")}
+    assert "created_at" in columns
+    assert not any("screenshot" in c or "version" in c for c in columns)
+    tables = {r[0] for r in rows(ctx.catalog, "SELECT name FROM sqlite_master")}
+    assert "itch_gallery" not in tables and "sweep_outcomes" not in tables
+
+
+def test_a_listing_without_channels_sends_no_version_or_file_request(tmp_path):
+    game = "feed/a"
+    transport = _site([_feed([_item(game)])], {game: _body(game)})
+    ctx, _ = make_context(tmp_path, transport)
+    _sweep(ItchSource(), ctx)
+    urls = [request.url for request in transport.requests]
+    assert all(url.endswith("/data.json") or "nsfw.xml" in url for url in urls)
+    assert not any(
+        word in url
+        for url in urls
+        for word in ("upload", "channel", "download", "purchase", "build")
+    )
+
+
+def test_an_unchanged_game_is_neither_read_nor_staged_again(tmp_path):
+    games = ["feed/a", "feed/b"]
+    transport = _site([_feed([_item(i) for i in games])], {i: _body(i) for i in games})
+    ctx, clock = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    staged = rows(ctx.state, "SELECT game_id, revision, observed_at FROM itch_gallery")
+    reads = len(_data_reads(transport))
+    clock.sleep(8 * 24 * 3600)
+    _sweep(source, ctx)
+    assert len(_data_reads(transport)) == reads == 2
+    assert (
+        rows(ctx.state, "SELECT game_id, revision, observed_at FROM itch_gallery")
+        == staged
+    )
+    assert ctx.state.get("itch", "sweep_stats")["feed"]["outcomes"] == {"unchanged": 2}
+
+
+# --- staged screenshots for their later delivery (change 7) ---
+
+STAGED_FIXTURE = ITCH / "staged_gallery.json"
+
+
+def _staging_run(tmp_path):
+    """Two sweeps over synthetic games with stable IDs: feed games with and
+    without screenshots, a named game outside the feed, and an update that
+    brings new screenshots or none."""
+    pages = [
+        _feed(
+            [
+                _item("alpha/first", updated="Tue, 01 Dec 2026 10:00:00 GMT"),
+                _item("alpha/no-shots", updated="Tue, 01 Dec 2026 11:00:00 GMT"),
+                _item("beta/updated", updated="Tue, 01 Dec 2026 12:00:00 GMT"),
+                _item("beta/emptied", updated="Tue, 01 Dec 2026 13:00:00 GMT"),
+            ]
+        )
+    ]
+    data = {
+        "alpha/first": _body("alpha/first", 3),
+        "alpha/no-shots": _body("alpha/no-shots", 0),
+        "beta/updated": _body("beta/updated", 2),
+        "beta/emptied": _body("beta/emptied", 1),
+        "gamma/named": _body("gamma/named", 2),
+    }
+    transport = _site(pages, data)
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, ["gamma/named"])
+    source = ItchSource()
+    _sweep(source, ctx)
+    pages[0] = _feed(
+        [
+            _item("beta/updated", updated="Wed, 09 Dec 2026 09:00:00 GMT"),
+            _item("beta/emptied", updated="Wed, 09 Dec 2026 10:00:00 GMT"),
+            _item("alpha/first", updated="Tue, 01 Dec 2026 10:00:00 GMT"),
+            _item("alpha/no-shots", updated="Tue, 01 Dec 2026 11:00:00 GMT"),
+        ]
+    )
+    data["beta/updated"] = {
+        **_body("beta/updated"),
+        "screenshots": [
+            f"https://img.itch.zone/s/updated-v2-{n}.png" for n in range(2)
+        ],
+    }
+    data["beta/emptied"] = _body("beta/emptied", 0)
+    clock.sleep(8 * 24 * 3600)
+    _sweep(source, ctx)
+    return ctx
+
+
+def test_the_staged_screenshot_fixture_matches_the_builder(tmp_path):
+    ctx = _staging_run(tmp_path)
+    staged = {
+        "_note": "Synthetic: itch screenshot links as the builder stages them in "
+        + "state.sqlite (itch_gallery) for their later delivery. Rewrite with "
+        + "WLIB_UPDATE_ITCH_STAGED=1 pytest tests/test_catalog_itch.py.",
+        "games": [
+            {"game_id": game_id_, "revision": revision, "screenshots": shots}
+            for game_id_, (revision, shots) in ctx.state.itch_gallery().items()
+        ],
+    }
+    if os.environ.get("WLIB_UPDATE_ITCH_STAGED") == "1":
+        STAGED_FIXTURE.write_text(json.dumps(staged, indent=2) + "\n", encoding="utf-8")
+    assert staged == json.loads(STAGED_FIXTURE.read_text(encoding="utf-8"))
+    by_id = {game["game_id"]: game for game in staged["games"]}
+    # No screenshots, nothing staged; an update without any keeps the old ones.
+    assert "alpha/no-shots" not in by_id
+    assert by_id["beta/emptied"]["revision"] == "2026-12-01T13:00:00Z"
+    assert by_id["beta/updated"]["revision"] == "2026-12-09T09:00:00Z"
+    assert by_id["beta/updated"]["screenshots"][0].endswith("updated-v2-0.png")
+
+
+def test_the_published_snapshot_keeps_dates_and_leaves_staged_state_out(tmp_path):
+    import lzma
+    import sqlite3
+
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.snapshot import build_snapshot
+    from core.catalog_discover import build_index
+
+    (tmp_path / "data").mkdir()
+    ctx = _staging_run(tmp_path / "data")
+    rebuild_groups(ctx.catalog)
+    snapshot = build_snapshot(
+        ctx.catalog, str(tmp_path / "out"), "2026-12-18T00:00:00Z"
+    )
+    raw = lzma.decompress(open(snapshot.path, "rb").read())
+    # Not one staged screenshot link and no builder state is in the file.
+    assert b"img.itch.zone/s/" not in raw and b"sweep_named_after" not in raw
+    db = tmp_path / "check.sqlite"
+    db.write_bytes(raw)
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    tables = {
+        r[0] for r in conn.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
+    assert not tables & {"itch_gallery", "sweep_outcomes", "kv", "request_log", "runs"}
+    found = conn.execute(
+        "SELECT id, platforms, created_at, updated_at FROM itch_games ORDER BY id"
+    ).fetchall()
+    assert found[0] == (
+        "alpha/first",
+        '["windows"]',
+        "2026-12-02T00:46:23Z",
+        "2026-12-01T10:00:00Z",
+    )
+    assert ("gamma/named", "[]", None, None) in found
+    # The columns the app reads today are all there.
+    assert conn.execute(
+        "SELECT id, title, developers, cover_url, updated_at FROM itch_games "
+        + "WHERE removed_at IS NULL"
+    ).fetchall()
+    conn.close()
+    result = build_index(db, tmp_path / "index.sqlite")
+    assert result.entries >= 5
+
+
+def test_a_multiday_backlog_replay_moves_both_paths_through_pauses(tmp_path):
+    """A first sweep like the December 18 one: a long feed, many named games,
+    404s and 429 runs that pause the source for 6 hours, with no real site."""
+    from catalog_server.net import BudgetExhausted
+
+    pages, feed_ids = _feed_pages(60, per_page=3)
+    named = [f"named/game-{n:03d}" for n in range(100)]
+    missing = set(named[::10])  # 404s
+    data = {i: _body(i) for i in feed_ids + named if i not in missing}
+    # Three 429s in a row on these games: each pauses the source.
+    statuses = {i: [429] * 3 for i in feed_ids[7::15] + named[3::20]}
+    transport = _site(pages, data, statuses)
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, named)
+    source = ItchSource()
+    started = clock()
+    pauses: list[tuple[float, float, str]] = []  # start, end, path that paused
+    order: list[str] = []  # the path that progressed, per step
+
+    def progress() -> tuple[int, int]:
+        page = ctx.state.get("itch", "sweep_page", 1)
+        named_done = len(
+            ctx.state.outcomes(
+                "itch", ctx.state.get("itch", "sweep_started_at") or "", "named"
+            )
+        )
+        return (page if isinstance(page, int) else 1, named_done)
+
+    named_at_end = None
+    expect: str | None = None  # the path that must move first after a pause
+    checked = 0
+    for _ in range(2000):
+        before = progress()
+        done = paused = False
+        try:
+            done = background_step(source, ctx)
+        except RateLimited:
+            paused = True
+        except BudgetExhausted:
+            clock.sleep(600)
+            continue
+        after = progress() if not done else (before[0] + 1, before[1])
+        moved = []
+        if after[0] != before[0]:
+            moved.append("feed")
+        if after[1] != before[1]:
+            moved.append("named")
+        order.extend(moved)
+        if expect is not None and moved and not paused:
+            if before[1] < len(named) and not ctx.state.get("itch", "sweep_feed_done"):
+                assert moved[0] == expect
+                checked += 1
+            expect = None
+        if paused:
+            turn = ctx.state.get("itch", "sweep_turn")
+            end = ctx.pacer.pause_end("itch")
+            assert end is not None
+            pauses.append((clock(), end, str(turn)))
+            # Both paths had work: the saved turn names the other path.
+            expect = turn if isinstance(turn, str) else None
+            clock.sleep(end - clock() + 1)
+        if done:
+            named_at_end = before[1]
+            break
+    else:
+        raise AssertionError("the sweep did not finish")
+    # It took days of 6-hour pauses, and the named games were all done long
+    # before the feed ended.
+    assert len(pauses) == len(statuses)
+    assert clock() - started > 3 * 24 * 3600
+    assert named_at_end == len(named)
+    assert order[:2] == ["feed", "named"]
+    assert checked >= 3
+    # No request went out during a pause.
+    times = ctx.state.request_times("itch", 0)
+    for start, end, _path in pauses:
+        assert not [t for t in times if start < t < end]
+    # Every game is stored once; each 404 was read once and counted once.
+    assert _ids(ctx) == set(feed_ids) | (set(named) - missing)
+    assert all(_reads(transport, i) == 1 for i in missing)
+    assert all(_reads(transport, i) == 4 for i in statuses)
+    stats = ctx.state.get("itch", "sweep_stats")
+    assert stats["named"]["outcomes"] == {
+        "ok": len(named) - len(missing),
+        "missing": len(missing),
+    }
+    assert stats["feed"]["outcomes"] == {"ok": len(feed_ids)}
+    assert stats["feed"]["pages"] == 60 and stats["completed"] is True
+    assert ctx.state.source_status("itch")["sweep_completed_at"] is not None
+
+
+def test_restart_during_pause_preserves_turn_and_unfinished_feed_rows(tmp_path):
+    games = ["feed/first", "feed/paused", "feed/last"]
+    named = "studio/linked"
+    pages = [_feed([_item(i) for i in games])]
+    transport = _site(pages, {i: _body(i) for i in [*games, named]}, {games[1]: [403]})
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [named])
+    source = ItchSource()
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    # Games shift out of the listing while the site is unavailable.
+    pages[0] = _feed([_item(games[0])])
+    ctx = _restart(tmp_path, ctx, transport, clock)
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    assert ctx.state.get("itch", "sweep_turn") == "named"
+    assert "://" not in json.dumps(ctx.state.items("itch"))
+    clock.sleep(PAUSE_SECONDS)
+    assert not background_step(source, ctx)
+    assert _reads(transport, named) == 1
+    _sweep(source, ctx)
+    assert _ids(ctx) == {*games, named}
+    assert [_reads(transport, i) for i in games] == [1, 2, 1]
+    assert ctx.state.get("itch", "sweep_stats")["feed"]["outcomes"] == {"ok": 3}
+
+
+def test_sparse_duplicate_feed_rows_keep_evidence_and_read_details_once(tmp_path):
+    game = "feed/shared"
+    item = _item(game, created="Wed, 02 Dec 2026 02:46:23 +0200")
+    pages = [_feed([item, item])]
+    data = {game: _body(game)}
+    transport = _site(pages, data)
+    ctx, clock = make_context(tmp_path, transport)
+    source = ItchSource()
+    _sweep(source, ctx)
+    assert _reads(transport, game) == 1
+    clock.sleep(8 * 24 * 3600)
+    pages[0] = _feed(
+        [
+            "<item><plainTitle>Updated</plainTitle><link>https://feed.itch.io/shared</link><updateDate>Thu, 10 Dec 2026 10:00:00 GMT</updateDate></item>"
+        ]
+    )
+    del data[game]
+    _sweep(source, ctx)
+    assert rows(
+        ctx.catalog,
+        "SELECT title, created_at, platforms, cover_url, description FROM itch_games",
+    ) == [
+        (
+            "Updated",
+            "2026-12-02T00:46:23Z",
+            '["windows"]',
+            "https://img.itch.zone/c/shared.png",
+            "d",
+        )
+    ]
+
+
+def test_named_miss_does_not_hide_feed_game_or_remove_linked_game(tmp_path):
+    game = "studio/linked"
+    pages = [_feed([_item(game)])]
+    data = {game: _body(game)}
+    transport = _site(pages, data, {game: [404]})
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [game])
+    ctx.state.put("itch", "sweep_turn", "named")
+    source = ItchSource()
+    _sweep(source, ctx)
+    assert _reads(transport, game) == 2 and game in ctx.state.itch_gallery()
+    pages[0] = _feed([_item("feed/other")])
+    del data[game]
+    for _ in range(2):
+        clock.sleep(8 * 24 * 3600)
+        _sweep(source, ctx)
+    assert game in _ids(ctx)
+
+
+def test_failed_detail_is_reported_without_game_url_and_can_resume(tmp_path, caplog):
+    from catalog_server.runner import run_source
+
+    game = "studio/private"
+    transport = _site([], {game: _body(game)}, {game: [503] * 3})
+    ctx, _ = make_context(tmp_path, transport)
+    _name_games(ctx, [game])
+    result = run_source(ItchSource(), ctx)
+    assert result.status == "error" and "503" in result.detail
+    assert data_url(game) not in result.detail + caplog.text
+    stats = ctx.state.get("itch", "sweep_stats")
+    assert stats["named"]["failures"] == 1 and stats["stopped"] == "HTTP 503"
+    _sweep(ItchSource(), ctx)
+    assert game in _ids(ctx)
+
+
+def test_fresh_reads_share_named_outcomes_with_unfinished_sweep(tmp_path):
+    game, missing = "studio/game", "studio/missing"
+    pages = [_feed([_item("feed/one")]), _feed([_item(game)])]
+    transport = _site(pages, {game: _body(game)})
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.state.put("itch", "named_read", [])
+    ctx.state.put("itch", "updated_since", "2026-12-01T00:00:00Z")
+    source = ItchSource()
+    assert not background_step(source, ctx)
+    _name_games(ctx, [game, missing])
+    fresh_step(source, ctx)
+    _sweep(source, ctx)
+    assert _reads(transport, game) == _reads(transport, missing) == 1
+    assert rows(
+        ctx.catalog, "SELECT nsfw FROM itch_games WHERE id = 'studio/game'"
+    ) == [(1,)]
+
+
+def test_upgrade_resumes_legacy_sweep_from_saved_page(tmp_path):
+    game = "studio/linked"
+    pages = [EMPTY] * 91 + [_feed([_item("feed/new")])]
+    transport = _site(pages, {game: _body(game)})
+    ctx, clock = make_context(tmp_path, transport)
+    _name_games(ctx, [game])
+    started = "2026-12-11T00:00:00Z"
+    ctx.state.put("itch", "sweep_started_at", started)
+    ctx.state.put("itch", "sweep_page", 92)
+    ctx.pacer.pause("itch", "rate limited (HTTP 429)")
+    ctx = _restart(tmp_path, ctx, transport, clock)
+    source = ItchSource()
+    with pytest.raises(RateLimited):
+        background_step(source, ctx)
+    assert not transport.requests
+    clock.sleep(PAUSE_SECONDS)
+    assert not background_step(source, ctx)
+    assert transport.requests[0].url.endswith("?page=92")
+    assert not background_step(source, ctx)
+    assert game in _ids(ctx)
+    assert ctx.state.get("itch", "sweep_stats")["generation"] == started
+    assert ctx.state.get("itch", "sweep_page") == 93

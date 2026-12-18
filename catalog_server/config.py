@@ -33,6 +33,9 @@ class SiteLimits:
     # a single 429 now and then and answer the next request.
     rate_limit_retries: int = 0
     rate_limit_wait: float = 60.0
+    # HTTP statuses that pause the site for `PAUSE_SECONDS` at once, without
+    # a retry (itch.io's 403: the site refuses the builder).
+    pause_statuses: frozenset[int] = frozenset()
 
 
 # The background lane's hard cap counts the requests of the last hour.
@@ -90,6 +93,7 @@ SITE_LIMITS: dict[str, SiteLimits] = {
         window=3600.0,
         background_budget=400,
         rate_limit_retries=2,
+        pause_statuses=frozenset({403}),
     ),
     # Anime-Sharing's Hentai Games list pages (55 threads a page, about 7,000 pages).
     "animesharing": SiteLimits(

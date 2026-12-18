@@ -6,6 +6,7 @@ import pytest
 
 from catalog_fakes import FakeClock, FakeTransport, json_response
 from catalog_server.config import (
+    PAUSE_SECONDS,
     SITE_LIMITS,
     USER_AGENT,
     SiteLimits,
@@ -131,6 +132,64 @@ def test_itch_pauses_after_three_429s_in_a_row(tmp_path):
     assert "itch" in pacer.paused
     # Waits of 1x and 2x `rate_limit_wait` between the three requests.
     assert clock() - start >= 3 * SITE_LIMITS["itch"].rate_limit_wait
+
+
+def test_itch_pauses_at_once_on_a_403_without_a_retry(tmp_path):
+    clock = FakeClock()
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, _answers_transport([403]), clock=clock, sleep=clock.sleep)
+    start = clock()
+    with pytest.raises(RateLimited, match="HTTP 403"):
+        pacer.request("itch", "https://itch.io/games/newest/nsfw.xml")
+    assert pacer.sent["itch"] == 1 and clock() - start < 1
+    assert pacer.paused["itch"] == "refused (HTTP 403)"
+    # Other sites keep a 403 as a plain error.
+    assert SITE_LIMITS["steam"].pause_statuses == frozenset()
+
+
+def test_itch_pause_after_three_429s_holds_across_a_restart(tmp_path):
+    clock = FakeClock()
+    transport = _answers_transport([429, 429, 429])
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    pacer = Pacer(state, transport, clock=clock, sleep=clock.sleep)
+    with pytest.raises(RateLimited):
+        pacer.request("itch", "https://studio.itch.io/game/data.json")
+    paused_at = clock()
+    state.close()
+    sent = [0]
+
+    def counting(request):
+        sent[0] += 1
+        return json_response({})
+
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    restarted = Pacer(state, counting, clock=clock, sleep=clock.sleep)
+    clock.sleep(PAUSE_SECONDS - (clock() - paused_at) - 1)
+    for url in (
+        "https://itch.io/games/newest/nsfw.xml",
+        "https://a.itch.io/b/data.json",
+    ):
+        with pytest.raises(RateLimited):
+            restarted.request("itch", url)
+    assert sent[0] == 0
+    clock.sleep(2)
+    assert (
+        restarted.request("itch", "https://itch.io/games/newest/nsfw.xml").status == 200
+    )
+    assert sent[0] == 1
+
+
+def test_itch_limits_stay_as_they_are():
+    # Fair turns between the feed and the named games use the same budget.
+    assert SITE_LIMITS["itch"] == SiteLimits(
+        min_delay=4.0,
+        budget=600,
+        window=3600.0,
+        background_budget=400,
+        rate_limit_retries=2,
+        rate_limit_wait=60.0,
+        pause_statuses=frozenset({403}),
+    )
 
 
 def test_rate_limit_retries_skip_rate_limit_bodies(tmp_path):

@@ -643,3 +643,122 @@ def test_snapshot_with_lc_data_installs_and_old_lookups_still_work(
     # The title link gives an F95 page no LC identity: the app has no LC links yet.
     f95 = resolve_page("https://f95zone.to/threads/100/")
     assert all(link["source"] != "lc" for link in f95["ids"])
+
+
+class _ServerStorage:
+    """The builder's `Storage`, writing into the local test server."""
+
+    def __init__(self, server):
+        self.server = server
+
+    def put_file(self, key, path, content_type, cache_control):
+        with open(path, "rb") as handle:
+            self.server.files["/" + key] = handle.read()
+
+    def put_bytes(self, key, data, content_type, cache_control):
+        self.server.files["/" + key] = data
+
+    def list_keys(self, prefix):
+        return sorted(k[1:] for k in self.server.files if k[1:].startswith(prefix))
+
+    def delete(self, key):
+        self.server.files.pop("/" + key, None)
+
+    def get_bytes(self, key):
+        return self.server.files.get("/" + key)
+
+
+def _publish_itch(tmp_path, server, stamp, *, new_data):
+    """Build and publish a v1 snapshot with one itch.io game, as the builder
+    does; with `new_data`, the game has platforms and dates and the builder
+    state holds staged screenshots and sweep outcomes."""
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.publish import publish, publish_refusal, published_sources
+    from catalog_server.runner import manifest_sources
+    from catalog_server.store import open_stores
+
+    folder = tmp_path / f"itch-{stamp.replace(':', '')}"
+    catalog, state = open_stores(str(folder))
+    row = {
+        "id": "studio/game",
+        "title": "Itch Game",
+        "developers": ["Studio"],
+        "url": "https://studio.itch.io/game",
+    }
+    if new_data:
+        row |= {
+            "platforms": ["windows", "linux"],
+            "updated_at": "2026-12-09T22:11:02Z",
+            "created_at": "2026-12-02T00:46:23Z",
+        }
+        state.put_itch_gallery(
+            "studio/game",
+            "2026-12-09T22:11:02Z",
+            ["https://img.itch.zone/s/game-0.png"],
+            stamp,
+        )
+        state.record_outcome("itch", stamp, "named", "studio/game", "ok", stamp)
+        state.put("itch", "sweep_named_after", "studio/game")
+    catalog.upsert("itch_games", "id", [row], stamp)
+    rebuild_groups(catalog)
+    storage = _ServerStorage(server)
+    sources = manifest_sources(catalog, state)
+    assert publish_refusal(published_sources(storage), sources) == ""
+    snapshot = build_snapshot(catalog, str(folder / "out"), stamp)
+    manifest = publish(storage, snapshot, sources)
+    catalog.close()
+    state.close()
+    return manifest
+
+
+def _itch_row(client):
+    conn = sqlite3.connect(f"file:{client.catalog_path}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        row = conn.execute(
+            "SELECT id, developers, platforms, created_at, updated_at FROM itch_games"
+        ).fetchall()
+        return tables, row
+    finally:
+        conn.close()
+
+
+def test_itch_data_publishes_and_installs_under_the_v1_format(tmp_path, server):
+    from core.catalog_discover import build_index
+
+    manifest = _publish_itch(tmp_path, server, "2026-12-17T05:00:00Z", new_data=False)
+    assert manifest["schema_version"] == 1
+    assert manifest["sources"]["itch"]["count"] == 1
+    client = _client(tmp_path)
+    assert client.check()["updated"] is True
+    tables, row = _itch_row(client)
+    assert row == [("studio/game", '["Studio"]', "[]", None, None)]
+
+    _publish_itch(tmp_path, server, "2026-12-18T05:00:00Z", new_data=True)
+    assert client.check(force=True)["updated"] is True
+    tables, row = _itch_row(client)
+    assert row == [
+        (
+            "studio/game",
+            '["Studio"]',
+            '["windows", "linux"]',
+            "2026-12-02T00:46:23Z",
+            "2026-12-09T22:11:02Z",
+        )
+    ]
+    # The builder's staged screenshots and cursors never reach the app.
+    assert not tables & {"itch_gallery", "sweep_outcomes", "kv"}
+    with open(client.catalog_path, "rb") as handle:
+        raw = handle.read()
+    assert b"img.itch.zone/s/" not in raw and b"sweep_named_after" not in raw
+    assert build_index(client.catalog_path, tmp_path / "index.sqlite").entries == 1
+
+    # A broken later publish leaves the installed catalog as it was.
+    manifest = _publish_itch(tmp_path, server, "2026-12-19T05:00:00Z", new_data=True)
+    manifest["snapshot"]["sha256"] = "0" * 64
+    server.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+    result = client.check(force=True)
+    assert result["success"] is False and "checksum" in result["error"]
+    assert client.status()["built_at"] == "2026-12-18T05:00:00Z"
+    assert _itch_row(client)[1][0][3] == "2026-12-02T00:46:23Z"
+    assert _leftovers(client) == []

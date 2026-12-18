@@ -1,0 +1,58 @@
+{
+  "_note": "Synthetic: screenshot links a data.json must not keep (unsafe, repeated, the cover), plus more than the cap.",
+  "_url": "https://studio.itch.io/edge/data.json",
+  "_status": 200,
+  "body": {
+    "title": "Edge Game",
+    "authors": [
+      {
+        "name": "Studio"
+      }
+    ],
+    "tags": [
+      "romance"
+    ],
+    "id": 77,
+    "cover_image": "https://img.itch.zone/cover/315x250%23c/cover.png",
+    "screenshots": [
+      "https://img.itch.zone/aW1hZ2UvMS8x.png/347x500/first.png",
+      "http://img.itch.zone/aW1hZ2UvMS8y.png/347x500/plain-http.png",
+      "javascript:alert(1)",
+      "https://evil.example/aW1hZ2UvMS8z.png",
+      "https://img.itch.zone.evil.example/x.png",
+      "https://user:pw@img.itch.zone/x.png",
+      "https://img.itch.zone/cover/315x250%23c/cover.png",
+      "https://img.itch.zone/aW1hZ2UvMS8x.png/347x500/first.png",
+      "https://img.itch.zone/has space.png",
+      42,
+      "  https://img.itch.zone/aW1hZ2UvMS80.gif/original/second.gif  ",
+      "https://img.itch.zone/more/00.png",
+      "https://img.itch.zone/more/01.png",
+      "https://img.itch.zone/more/02.png",
+      "https://img.itch.zone/more/03.png",
+      "https://img.itch.zone/more/04.png",
+      "https://img.itch.zone/more/05.png",
+      "https://img.itch.zone/more/06.png",
+      "https://img.itch.zone/more/07.png",
+      "https://img.itch.zone/more/08.png",
+      "https://img.itch.zone/more/09.png",
+      "https://img.itch.zone/more/10.png",
+      "https://img.itch.zone/more/11.png",
+      "https://img.itch.zone/more/12.png",
+      "https://img.itch.zone/more/13.png",
+      "https://img.itch.zone/more/14.png",
+      "https://img.itch.zone/more/15.png",
+      "https://img.itch.zone/more/16.png",
+      "https://img.itch.zone/more/17.png",
+      "https://img.itch.zone/more/18.png",
+      "https://img.itch.zone/more/19.png",
+      "https://img.itch.zone/more/20.png",
+      "https://img.itch.zone/more/21.png",
+      "https://img.itch.zone/more/22.png",
+      "https://img.itch.zone/more/23.png",
+      "https://img.itch.zone/more/24.png"
+    ],
+    "published_at": "2026-01-02 03:04:05",
+    "version": "1.0"
+  }
+}

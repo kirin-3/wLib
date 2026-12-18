@@ -91,7 +91,9 @@ def loggable_url(url: str) -> str:
 
 class HttpStatusError(Exception):
     def __init__(self, site: str, status: int, url: str) -> None:
-        super().__init__(f"{site}: HTTP {status} for {loggable_url(url)}")
+        # itch.io detail URLs identify individual games in run reports.
+        location = "" if site == "itch" else f" for {loggable_url(url)}"
+        super().__init__(f"{site}: HTTP {status}{location}")
         self.status: int = status
 
 
@@ -154,7 +156,8 @@ class Pacer:
     lane also has its own hourly cap.
     After a 429, a rate-limit body or an LC challenge the site stays paused
     for `PAUSE_SECONDS`; a site with `rate_limit_retries` first retries a
-    plain 429 that many times. The pause is kept in state.sqlite, so a new Pacer
+    plain 429 that many times. A status in the site's `pause_statuses` pauses
+    it at once, with no retry. The pause is kept in state.sqlite, so a new Pacer
     (a restarted builder) sees it too.
     """
 
@@ -350,6 +353,10 @@ class Pacer:
                 wait,
             )
             self._sleep(wait)
+        if response.status in limits.pause_statuses:
+            reason = f"refused (HTTP {response.status})"
+            self.pause(site, reason)
+            raise RateLimited(site, reason)
         if response.status == 429 or (
             is_rate_limited is not None and is_rate_limited(response)
         ):

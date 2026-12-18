@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Synthetic: feed items with missing and odd fields. -->
+<rss version="2.0"><channel><title>itch.io NSFW (synthetic)</title>
+<item><plainTitle>No Dates</plainTitle><link>https://studio.itch.io/no-dates</link><description>No creation or update date</description><platforms><windows>yes</windows><linux>no</linux></platforms></item>
+<item><plainTitle>Bad Dates</plainTitle><link>https://studio.itch.io/bad-dates</link><createDate>yesterday</createDate><updateDate>v1.2</updateDate></item>
+<item><plainTitle>All Systems</plainTitle><link>https://studio.itch.io/all-systems</link><imageurl>https://img.itch.zone/c/all.png</imageurl><createDate>Mon, 05 Jan 2026 10:00:00 GMT</createDate><updateDate>Tue, 06 Jan 2026 11:30:00 GMT</updateDate><platforms><windows>yes</windows><linux>yes</linux><osx>yes</osx><android>yes</android><html>yes</html><ios>yes</ios></platforms></item>
+<item><plainTitle>Creator Page</plainTitle><link>https://studio.itch.io/</link></item>
+<item><plainTitle></plainTitle><link>https://studio.itch.io/no-title</link></item>
+</channel></rss>
