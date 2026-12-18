@@ -112,6 +112,9 @@ def test_case_lookup_misses(game: Path, path: str) -> None:
 
 
 def test_case_lookup_is_bounded(game: Path) -> None:
+    # Test the player's depth bound independently of the Win32 path limit.
+    if sys.platform == "win32" and not str(game).startswith("\\\\"):
+        game = Path("\\\\?\\" + str(game))
     for depth in (60, 70):
         folder = game.joinpath(*[f"d{depth}"] * depth)
         folder.mkdir(parents=True)

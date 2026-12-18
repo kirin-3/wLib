@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import os
+from pathlib import Path
 
 import pytest
 
@@ -15,6 +16,9 @@ from core.game_attachments import (
 
 @pytest.fixture
 def data_dir(tmp_path, monkeypatch):
+    # Exercise full-length name components even with Win32 MAX_PATH enabled.
+    if os.name == "nt" and not str(tmp_path).startswith("\\\\"):
+        tmp_path = Path("\\\\?\\" + str(tmp_path))
     target = tmp_path / "data"
     target.mkdir()
     monkeypatch.setenv("WLIB_DATA_DIR", str(target))
@@ -64,7 +68,8 @@ def test_slash_name_is_still_rejected(data_dir):
         remove_attachment(3, "sub/guide.txt")
 
 
-def test_long_attachment_name_is_staged_and_numbered_within_limit(tmp_path, data_dir):
+def test_long_attachment_name_is_staged_and_numbered_within_limit(data_dir):
+    tmp_path = data_dir.parent
     name = "a" * 246 + ".txt"  # 250 bytes, fits one name component
     first_dir = tmp_path / "one"
     first_dir.mkdir()
