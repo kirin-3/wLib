@@ -32,7 +32,10 @@
     "original_title",
     "ownership",
     "personal_bookmarks",
-    "catalog_match"
+    "catalog_match",
+    "cleared_fields",
+    "request_id",
+    "entered_identities"
   ],
   "add_game_attachment": [
     "game_id",
@@ -542,6 +545,9 @@
   ],
   "log_ui_error": [
     "report"
+  ],
+  "lookup_add_game_input": [
+    "query"
   ],
   "lookup_lc_partner": [
     "url"

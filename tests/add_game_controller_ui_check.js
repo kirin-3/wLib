@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Run with playwright-cli run-code --filename tests/add_game_controller_ui_check.js.
-// Add game with a controller: focus starts in the F95 field, the D-pad walks the
+// Add game with a controller: focus starts in the shared input, the D-pad walks the
 // fields in order, the hints bar names Menu as Save, and Menu saves (or goes to the
 // field to fix, as the Save button does).
 async page => {
@@ -26,15 +26,32 @@ async page => {
     await page.keyboard.press('Control+n');
     const dialog = page.getByRole('dialog', { name: 'Add game' });
     await dialog.waitFor();
-    await page.waitForFunction(() => document.activeElement?.id === 'add-game-f95-url');
-    if (!(await page.locator('#add-game-f95-url').evaluate(el => el.hasAttribute('data-controller-primary')))) fail('F95 field is not the controller primary');
+    await page.waitForFunction(() => document.activeElement?.id === 'add-game-lookup');
+    if (!(await page.locator('#add-game-lookup').evaluate(el => el.hasAttribute('data-controller-primary')))) fail('Shared input is not the controller primary');
+
+    // The D-pad and A choose a suggestion. Back closes the list and keeps the draft.
+    const lookup = dialog.locator('#add-game-lookup');
+    await lookup.fill('https://vndb.org/v12345');
+    await dialog.locator('[data-lookup-option="identity"]').waitFor();
+    await dispatch({ type: 'move', direction: 'down' });
+    if (!await dialog.locator('[data-lookup-option="identity"]:focus').count()) fail('D-pad missed the suggestion');
+    await dispatch({ type: 'back' });
+    if (await dialog.locator('[data-lookup-option]').count() || !await lookup.evaluate(el => el === document.activeElement)
+        || !await lookup.inputValue()) fail('Back lost the draft or left the list open');
+    await lookup.fill('Controller suggestion');
+    await dialog.locator('[data-lookup-option="title"]').waitFor();
+    await dispatch({ type: 'move', direction: 'down' });
+    await dispatch({ type: 'activate' });
+    if (await dialog.locator('#add-game-title').inputValue() !== 'Controller suggestion') fail('A missed the suggestion');
+    await dialog.locator('#add-game-title').fill('');
+    await lookup.focus();
 
     // Down from the top: every field in form order, Title and the executable included.
     const order = [await activeName()];
-    for (let i = 0; i < 6; i++) { await dispatch({ type: 'move', direction: 'down' }); order.push(await activeName()); }
-    const expected = ['F95Zone thread URL', 'Other site pages', 'Game title Required', 'Path to executable', 'Ownership', 'Developer', 'Launch options'];
+    for (let i = 0; i < 9; i++) { await dispatch({ type: 'move', direction: 'down' }); order.push(await activeName()); }
+    const expected = ['Title, game link or code', 'Game title Required', 'Path to executable', 'Ownership', 'Developer', 'Engine', 'Installed version', 'Tags', 'Cover image URL', 'Launch options'];
     for (const [i, name] of expected.entries()) if (!order[i]?.startsWith(name)) fail(`D-pad order: ${JSON.stringify(order)}`);
-    if (order[3]?.includes('Required')) fail(`Executable must not be marked Required: ${order[3]}`);
+    if (order[2]?.includes('Required')) fail(`Executable must not be marked Required: ${order[2]}`);
 
     const hints = await page.locator('.controller-hints').innerText();
     if (!/Menu\s+Save/.test(hints)) fail(`Hints bar has no Menu Save: ${hints}`);

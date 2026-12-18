@@ -6,6 +6,10 @@ import { IconArchive, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } 
 import {
   api,
   CONSERVATIVE_PLATFORM_CAPABILITIES,
+  type AddGameLookupIdentity,
+  type AddGameLookupResponse,
+  type AddGameLookupRow,
+  type AddGameResponse,
   type BookmarkCandidate,
   type CatalogMatchSelection,
   type GameMatchCandidate,
@@ -32,7 +36,8 @@ import type { LaunchMode } from "../../utils/launchMode";
 import { loadPlatformCapabilities } from "../../utils/platformCapabilities";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { useControllerActions } from "../../utils/controllerActions";
-import { openInstallArchive } from "../../utils/installArchive";
+import { ADD_GAME_HANDOFF_EVENT, openInstallArchive, type AddGameHandoffDetail } from "../../utils/installArchive";
+import { useEventListener } from "../../composables/useEventListener";
 import PathStatus from "../PathStatus.vue";
 import CoverImage from "../CoverImage.vue";
 import MatchIdentityPicker from "../MatchIdentityPicker.vue";
@@ -72,6 +77,40 @@ import {
 } from "../../utils/addGameForm";
 import { confirmAction } from "../../utils/confirm";
 import {
+  clearLayer,
+  createRequestGate,
+  deliberateBlanks,
+  emptyLayers,
+  remoteVersion,
+  replaceLayer,
+  resolveDraft,
+  setTyped,
+  type DraftField,
+  type DraftLayer,
+  type DraftLayers,
+} from "../../utils/addGameDraft";
+import {
+  initialPasteRows,
+  correctedPasteRow,
+  pasteFinished,
+  pasteProblems,
+  pasteReady,
+  rowNote,
+  rowSelectable,
+  rowsToSubmit,
+  type PasteMode,
+  type PasteRow,
+} from "../../utils/addGamePaste";
+import {
+  LOOKUP_DEBOUNCE_MS,
+  lookupOptions,
+  lookupStatus,
+  moveActive,
+  siteLabel,
+  siteTaken,
+  type LookupOption,
+} from "../../utils/addGameLookup";
+import {
   addPersonalBookmark,
   bookmarkDisplayHost,
   bookmarkDisplayLabel,
@@ -106,10 +145,19 @@ interface AddGamePayload {
   launch_mode: LaunchMode;
   command_line_args: string;
   screenshots: string[];
+  /** Fields the user emptied on purpose, with the value they hid. */
+  cleared_fields?: Partial<Record<DraftField, string>>;
+  /** One ID per draft: a repeated Save of it adds no second game. */
+  request_id?: string;
+  /** `site:id` keys chosen in the shared input, checked again at add. */
+  entered_identities?: string[];
 }
 
 // saving: the parent is still adding (it fetches F95 metadata, which can take minutes).
 const isOpen = defineModel<boolean>({ required: true });
+// The draft went to the archive installer and comes back if the install is cancelled.
+let handoffPending = false;
+let restoringDraft = false;
 // error: the last failed add, shown at its field (LibraryView routes it).
 const props = defineProps<{
   saving?: boolean;
@@ -130,7 +178,11 @@ const archiveLinkError = ref<AddGameError | null>(null);
 const submittedPages = ref("");
 watch(otherSitePages, () => { archiveLinkError.value = null; });
 const submittedSiteLinks = computed(() => otherSitePages.value.split(/\r?\n/).map(url => url.trim()).filter(Boolean));
-const sitePagesInput = useTemplateRef<HTMLTextAreaElement>("sitePagesInput");
+const lookupInput = useTemplateRef<HTMLInputElement>("lookupInput");
+// A bookmark the shared input offered (an unfamiliar host); saved only after confirmation.
+const bookmarkOffer = ref<BookmarkCandidate | null>(null);
+// The site and ID of each selected page URL, for its removable item.
+const pageIdentities = ref<Record<string, { site: string; id: string }>>({});
 const personalBookmarks = ref<PersonalBookmark[]>([]);
 const newBookmarkUrl = ref("");
 const newBookmarkLabel = ref("");
@@ -177,21 +229,27 @@ const confirmPendingBookmark = async () => {
     return;
   }
   personalBookmarks.value = added.bookmarks;
-  otherSitePages.value = removeSiteLineMatching(otherSitePages.value, candidate.url);
-  dismissedBookmarkCandidateUrl.value = candidate.url;
+  if (bookmarkOffer.value) {
+    bookmarkOffer.value = null;
+    resetLookup();
+  } else {
+    otherSitePages.value = removeSiteLineMatching(otherSitePages.value, candidate.url);
+    dismissedBookmarkCandidateUrl.value = candidate.url;
+  }
   pendingBookmarkLabel.value = "";
   pendingBookmarkError.value = "";
   await nextTick();
-  sitePagesInput.value?.focus();
+  lookupInput.value?.focus();
 };
 
 const cancelPendingBookmark = async () => {
   const candidate = activeBookmarkCandidate.value;
-  if (candidate) dismissedBookmarkCandidateUrl.value = candidate.url;
+  if (bookmarkOffer.value) bookmarkOffer.value = null;
+  else if (candidate) dismissedBookmarkCandidateUrl.value = candidate.url;
   pendingBookmarkLabel.value = "";
   pendingBookmarkError.value = "";
   await nextTick();
-  sitePagesInput.value?.focus();
+  lookupInput.value?.focus();
 };
 
 const addDraftBookmark = async () => {
@@ -291,7 +349,24 @@ const openDraftBookmark = (url: string) => {
   if (!checked.ok) return;
   void api.openInBrowser(checked.url);
 };
-const title = ref("");
+// The draft: one value per field and origin (utils/addGameDraft.ts).
+const layers = ref<DraftLayers>(emptyLayers());
+const draftValues = computed(() => resolveDraft(layers.value));
+// A field the user edits: reading shows the winning value, writing records a typed value.
+const draftField = (field: DraftField) => computed<string>({
+  get: () => draftValues.value[field],
+  set: (value: string) => { layers.value = setTyped(layers.value, field, value); },
+});
+// The selection layer: the chosen catalog group, then its thread's catalog entry.
+const candidateValues = ref<DraftLayer>({});
+const threadValues = ref<DraftLayer>({});
+// The chosen group's values count only while one of its identities stays selected.
+const refreshSelection = () => {
+  const group = appliedMatch.value && currentMatch.value ? candidateValues.value : {};
+  const thread = replaceLayer(emptyLayers(), "selection", threadValues.value).selection;
+  layers.value = replaceLayer(layers.value, "selection", { ...group, ...thread });
+};
+const title = draftField("title");
 const originalTitle = ref("");
 const exePath = ref("");
 const ownership = ref<GameOwnership>("wishlist");
@@ -343,6 +418,7 @@ const shownError = computed(() => {
 });
 const fieldError = (field: AddGameError["field"]) => (shownError.value?.field === field ? shownError.value : null);
 const activeBookmarkCandidate = computed<BookmarkCandidate | null>(() => {
+  if (bookmarkOffer.value) return bookmarkOffer.value;
   const candidate = fieldError("site")?.bookmarkCandidate;
   if (!candidate || candidate.url === dismissedBookmarkCandidateUrl.value) return null;
   return candidate;
@@ -364,9 +440,12 @@ const matchReasons = ref<GameMatchReason[]>([]);
 const matchConflict = ref<GameMatchConflict | null>(null);
 // The applied match: its selected identities and the field values it filled,
 // so a changed selection replaces only what the match filled.
+// `origin`: "file" for a match of the chosen file, "search" for a choice in the shared input.
+// Another file replaces only a file match.
 const appliedMatch = ref<{
   candidate: GameMatchCandidate;
   filled: { f95Url: string; lcUrl: string; addedPages: string[] };
+  origin: "file" | "search";
 } | null>(null);
 // Sites the user entered before the match: shown, never replaced.
 const matchLockedSites = computed(() => {
@@ -374,6 +453,10 @@ const matchLockedSites = computed(() => {
   const locked: string[] = links.value.map(link => link.source);
   if (f95Url.value.trim() && f95Url.value !== filled?.f95Url) locked.push("f95");
   if (lcUrl.value.trim() && lcUrl.value !== filled?.lcUrl) locked.push("lc");
+  for (const url of submittedSiteLinks.value) {
+    const page = pageIdentities.value[url];
+    if (page && !filled?.addedPages.includes(url)) locked.push(page.site);
+  }
   return locked;
 });
 const lcSuggested = ref("");
@@ -382,8 +465,19 @@ const lcSuggestedFor = ref("");
 const partnerOffer = ref<{ site: "f95" | "lc"; url: string } | null>(null);
 // Catalog-only store links of an extension add: saved only when chosen.
 const suggestedLinks = ref<StoreLink[]>([]);
+// Store links the catalog entry of the chosen thread lists: offered, saved only when chosen.
+const threadSuggestedLinks = ref<StoreLink[]>([]);
+const offeredLinks = computed(() => {
+  const seen = new Set<string>();
+  return [...suggestedLinks.value, ...threadSuggestedLinks.value].filter((link) => {
+    const key = `${link.source}:${link.id}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+});
 const suggestedIdentities = computed(() =>
-  suggestedLinks.value.map((link) => ({ key: `${link.source}:${link.id}`, site: link.source, id: link.id, url: link.url })),
+  offeredLinks.value.map((link) => ({ key: `${link.source}:${link.id}`, site: link.source, id: link.id, url: link.url })),
 );
 const chosenSuggestions = computed(() =>
   suggestedIdentities.value
@@ -391,7 +485,7 @@ const chosenSuggestions = computed(() =>
     .map((item) => item.key),
 );
 const toggleSuggestedLink = (key: string) => {
-  const link = suggestedLinks.value.find((item) => `${item.source}:${item.id}` === key);
+  const link = offeredLinks.value.find((item) => `${item.source}:${item.id}` === key);
   if (!link) return;
   links.value = chosenSuggestions.value.includes(key)
     ? links.value.filter((item) => `${item.source}:${item.id}` !== key)
@@ -426,7 +520,11 @@ const shownLookup = computed<AddGameLookup | null>(() => {
   return current === target.url ? lookup.value : null;
 });
 const lookupText = computed(() => addGameLookupText(shownLookup.value, showPreview.value));
-const version = ref("");
+const version = draftField("version");
+// The version an extension page sent: a reference, never the installed version.
+const extensionVersion = ref("");
+// The version of the chosen catalog group, until a thread lookup gives one.
+const candidateVersion = ref("");
 // Catalog version from the last URL lookup, kept only while that URL stays unchanged.
 const catalogVersion = ref("");
 const catalogVersionSource = ref<"f95" | "lc" | "">("");
@@ -441,12 +539,6 @@ const activeCatalogVersion = computed(() => {
   }
   return "";
 });
-const showCatalogFields = ref(false);
-// Version, tags and cover show once a lookup, an import or store links give them a value.
-const showDetailFields = computed(() =>
-  links.value.length > 0 || showCatalogFields.value || readQueryValue(route.query.action) === "import",
-);
-
 const clearCatalogVersion = () => {
   catalogVersion.value = "";
   catalogVersionSource.value = "";
@@ -463,17 +555,17 @@ watch(lcUrl, (value) => {
     clearCatalogVersion();
   }
 });
-const coverImage = ref("");
+const coverImage = draftField("coverImage");
 // Screenshots sent by an LC page add, kept only for that LC thread.
 const screenshots = ref<string[]>([]);
 const screenshotsFor = ref("");
 const selectedScreenshots = computed(() =>
   screenshotsFor.value && normalizeLcThreadUrl(lcUrl.value) === screenshotsFor.value ? screenshots.value : [],
 );
-const tags = ref("");
-const rating = ref("");
-const developer = ref("");
-const engine = ref("");
+const tags = draftField("tags");
+const rating = draftField("rating");
+const developer = draftField("developer");
+const engine = draftField("engine");
 const launchMode = ref<LaunchMode>("auto");
 const commandLineArgs = ref("");
 // "Launch options" is closed unless it holds a change from the default.
@@ -541,13 +633,8 @@ const prefillForm = (): AddGamePrefillForm => ({
   threadAbandoned: threadAbandoned.value,
   threadStatesSeenAt: threadStatesSeenAt.value,
 });
-const setPrefillForm = (form: AddGamePrefillForm) => {
-  title.value = form.title;
-  developer.value = form.developer;
-  coverImage.value = form.coverImage;
-  tags.value = form.tags;
-  rating.value = form.rating;
-  engine.value = form.engine;
+// Links and thread states follow the old fill rules; descriptive fields use the selection layer.
+const setLinkStates = (form: AddGamePrefillForm) => {
   links.value = form.links;
   threadCompleted.value = form.threadCompleted;
   threadOnhold.value = form.threadOnhold;
@@ -573,7 +660,17 @@ const lookupPartner = async (source: "f95" | "lc") => {
   if (catalogVersionSource.value === source && url !== catalogVersionFor.value) {
     clearCatalogVersion();
   }
-  if (!url) return;
+  // Invalidate the previous thread's layer immediately, even if the next
+  // lookup fails or the selection changes to a store without a thread.
+  if (!url || catalogVersionFor.value !== url) {
+    threadValues.value = {};
+    threadSuggestedLinks.value = [];
+    refreshSelection();
+    setLinkStates(clearCatalogFill(prefillForm(), lastCatalogFill));
+    lastCatalogFill = {};
+    clearCatalogVersion();
+    if (!url) return;
+  }
   findingPartner.value = true;
   try {
     const result = await api.lookupLcPartner(url);
@@ -594,24 +691,43 @@ const lookupPartner = async (source: "f95" | "lc") => {
     const base = clearCatalogFill(before, lastCatalogFill);
     lastCatalogFill = {};
     if (!entry) {
-      setPrefillForm(base);
+      threadValues.value = {};
+      threadSuggestedLinks.value = [];
+      refreshSelection();
+      setLinkStates(base);
       lookup.value = { state: "not-found", source, filled: partner };
       return;
     }
-    const applied = applyCatalogEntry(base, entry, guessed.value.title);
-    lastCatalogFill = catalogFill(base, applied);
-    setPrefillForm(applied);
+    // Read every entry value; the draft decides which ones show.
+    const read = applyCatalogEntry(
+      { ...base, links: [], title: "", developer: "", coverImage: "", tags: "", rating: "", engine: "" },
+      entry,
+    );
+    // Partner store links of the thread are offered, never selected for the user.
+    threadSuggestedLinks.value = read.links.filter(
+      (link) => !base.links.some((own) => own.source === link.source && own.id === link.id),
+    );
+    const applied = { ...read, links: base.links };
+    lastCatalogFill = catalogFill(base, { ...applied, title: base.title, developer: base.developer, coverImage: base.coverImage, tags: base.tags, rating: base.rating, engine: base.engine });
+    threadValues.value = {
+      title: applied.title,
+      developer: applied.developer,
+      coverImage: applied.coverImage,
+      tags: applied.tags,
+      rating: applied.rating,
+      engine: applied.engine,
+    };
+    refreshSelection();
+    setLinkStates(applied);
+    const after = prefillForm();
     if (applied.catalogVersion) {
       catalogVersion.value = applied.catalogVersion;
       catalogVersionSource.value = source;
       catalogVersionFor.value = url;
     }
-    if (applied.coverImage || applied.tags || applied.catalogVersion || applied.links.length) {
-      showCatalogFields.value = true;
-    }
     lookup.value = {
       state: "found",
-      filled: [...catalogFilledNames(before, applied), ...partner],
+      filled: [...catalogFilledNames(before, after), ...partner],
       engine: String(entry.engine || ""),
       version: applied.catalogVersion,
     };
@@ -656,7 +772,9 @@ const draftKey = () => addGameDraftKey({
 });
 const cleanDraft = ref("");
 const hasNewBookmark = computed(() => !!(newBookmarkUrl.value.trim() || newBookmarkLabel.value.trim()));
-const isDirty = computed(() => draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null);
+const isDirty = computed(() =>
+  draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null || pasteRows.value !== null,
+);
 watch([newBookmarkUrl, newBookmarkLabel], () => { newBookmarkError.value = ""; });
 
 // A bookmark requires explicit confirmation. Never silently drop its inputs on Save.
@@ -683,7 +801,19 @@ watch(
     const imported = readQueryValue(query.action) === "import";
     if (imported) {
       links.value = readStoreLinks(queryText(query.links));
-      title.value = readQueryValue(query.title);
+      // The page's values are the extension layer: edits and selections win over them.
+      layers.value = replaceLayer(emptyLayers(), "extension", {
+        title: readQueryValue(query.title),
+        coverImage: readQueryValue(query.coverImage),
+        tags: parseImportedTags(readQueryValue(query.tags)),
+        rating: readQueryValue(query.rating),
+        developer: readQueryValue(query.developer),
+        engine: readQueryValue(query.engine),
+      });
+      candidateValues.value = {};
+      threadValues.value = {};
+      candidateVersion.value = "";
+      extensionVersion.value = readQueryValue(query.version);
       originalTitle.value = readQueryValue(query.originalTitle);
       partnerRequest++;
       findingPartner.value = false;
@@ -712,17 +842,15 @@ watch(
       const abandoned = readQueryValue(query.threadAbandoned);
       threadAbandoned.value = abandoned ? abandoned === "true" : undefined;
       threadStatesSeenAt.value = readQueryValue(query.threadStatesSeenAt);
-      version.value = readQueryValue(query.version);
       clearCatalogVersion();
-      showCatalogFields.value = false;
-      coverImage.value = readQueryValue(query.coverImage);
       screenshots.value = readQueryScreenshots(query.screenshots);
       screenshotsFor.value = normalizeLcThreadUrl(lcUrl.value);
-      tags.value = parseImportedTags(readQueryValue(query.tags));
-      rating.value = readQueryValue(query.rating);
-      developer.value = readQueryValue(query.developer);
-      engine.value = readQueryValue(query.engine);
       lastCatalogFill = {};
+    }
+    // A draft back from the archive installer keeps its unsaved state.
+    if (restoringDraft) {
+      restoringDraft = false;
+      return;
     }
     // The form as it opened (or as an import filled it) is not unsaved input.
     if (imported || !previous?.[0]) {
@@ -741,68 +869,81 @@ watch(
       void loadRpgmakerLinuxRunnerStatus();
       return;
     }
+    // Handed to the archive installer: the draft waits until the install ends.
+    if (handoffPending) return;
     // Reset on every close, including when the parent closes the modal after saving.
-    isSubmitting.value = false;
-    links.value = [];
-    title.value = "";
-    originalTitle.value = "";
-    exePath.value = "";
-    ownership.value = "wishlist";
-    ownershipUserChosen.value = false;
-    f95Url.value = "";
-    lcUrl.value = "";
-    lcSuggested.value = "";
-    lcSuggestedFor.value = "";
-    partnerOffer.value = null;
-    suggestedLinks.value = [];
-    threadCompleted.value = undefined;
-    threadOnhold.value = undefined;
-    threadAbandoned.value = undefined;
-    threadStatesSeenAt.value = "";
-    findingPartner.value = false;
-    partnerRequest++;
-    version.value = "";
-    clearCatalogVersion();
-    showCatalogFields.value = false;
-    coverImage.value = "";
-    screenshots.value = [];
-    screenshotsFor.value = "";
-    tags.value = "";
-    rating.value = "";
-    developer.value = "";
-    engine.value = "";
-    otherSitePages.value = "";
-    submittedPages.value = "";
-    archiveLinkError.value = null;
-    personalBookmarks.value = [];
-    newBookmarkUrl.value = "";
-    newBookmarkLabel.value = "";
-    newBookmarkError.value = "";
-    editingBookmarkIndex.value = null;
-    editBookmarkLabel.value = "";
-    editBookmarkUrl.value = "";
-    editBookmarkError.value = "";
-    dismissedBookmarkCandidateUrl.value = "";
-    pendingBookmarkLabel.value = "";
-    pendingBookmarkError.value = "";
-    launchMode.value = "auto";
-    commandLineArgs.value = "";
-    launchOpen.value = false;
-    lastCatalogFill = {};
-    guessed.value = { title: "", version: "", engine: "" };
-    inspectRequest++;
-    lookup.value = null;
-    lookupFor.value = null;
-    f95Touched.value = false;
-    lcTouched.value = false;
-    exeError.value = "";
-    matchCandidates.value = [];
-    matchReasons.value = [];
-    matchConflict.value = null;
-    appliedMatch.value = null;
-    acknowledgedTitleKey.value = "";
+    resetForm();
   },
 );
+
+function resetForm() {
+  isSubmitting.value = false;
+  links.value = [];
+  layers.value = emptyLayers();
+  candidateValues.value = {};
+  threadValues.value = {};
+  extensionVersion.value = "";
+  candidateVersion.value = "";
+  resetLookup();
+  bookmarkOffer.value = null;
+  pageIdentities.value = {};
+  pasteRows.value = null;
+  pasteEdit.value = null;
+  pasteError.value = "";
+  pasteMode.value = "";
+  pasteBusy.value = false;
+  pasteRequestIds.clear();
+  draftRequestId = newRequestId();
+  originalTitle.value = "";
+  exePath.value = "";
+  ownership.value = "wishlist";
+  ownershipUserChosen.value = false;
+  f95Url.value = "";
+  lcUrl.value = "";
+  lcSuggested.value = "";
+  lcSuggestedFor.value = "";
+  partnerOffer.value = null;
+  suggestedLinks.value = [];
+  threadSuggestedLinks.value = [];
+  threadCompleted.value = undefined;
+  threadOnhold.value = undefined;
+  threadAbandoned.value = undefined;
+  threadStatesSeenAt.value = "";
+  findingPartner.value = false;
+  partnerRequest++;
+  clearCatalogVersion();
+  screenshots.value = [];
+  screenshotsFor.value = "";
+  otherSitePages.value = "";
+  submittedPages.value = "";
+  archiveLinkError.value = null;
+  personalBookmarks.value = [];
+  newBookmarkUrl.value = "";
+  newBookmarkLabel.value = "";
+  newBookmarkError.value = "";
+  editingBookmarkIndex.value = null;
+  editBookmarkLabel.value = "";
+  editBookmarkUrl.value = "";
+  editBookmarkError.value = "";
+  dismissedBookmarkCandidateUrl.value = "";
+  pendingBookmarkLabel.value = "";
+  pendingBookmarkError.value = "";
+  launchMode.value = "auto";
+  commandLineArgs.value = "";
+  launchOpen.value = false;
+  lastCatalogFill = {};
+  inspectRequest++;
+  lookup.value = null;
+  lookupFor.value = null;
+  f95Touched.value = false;
+  lcTouched.value = false;
+  exeError.value = "";
+  matchCandidates.value = [];
+  matchReasons.value = [];
+  matchConflict.value = null;
+  appliedMatch.value = null;
+  acknowledgedTitleKey.value = "";
+}
 
 const close = () => {
   if (readQueryValue(route.query.action) === "import") {
@@ -816,7 +957,11 @@ const close = () => {
 // A successful add closes from LibraryView and never asks.
 let closePromptOpen = false;
 const requestClose = async () => {
-  if (closePromptOpen) return;
+  if (closePromptOpen || pasteBusy.value || isSubmitting.value || props.saving) return;
+  if (pasteRows.value) {
+    await closePastePreview();
+    return;
+  }
   if (isDirty.value) {
     closePromptOpen = true;
     try {
@@ -837,11 +982,11 @@ const requestClose = async () => {
 // A click beside the dialog closes only an empty form: a stray click must not
 // discard input, and it should not open a question either.
 const closeFromBackdrop = () => {
-  if (!isDirty.value) close();
+  if (!isDirty.value && !isSubmitting.value && !props.saving) close();
 };
 
 const installFromArchive = async () => {
-  if (props.saving || isSubmitting.value || lcError.value || f95Error.value || findingPartner.value) return;
+  if (pasteRows.value || props.saving || isSubmitting.value || lcError.value || f95Error.value || findingPartner.value) return;
   if (unfinishedBookmark()) return;
   // Resolve unfamiliar addresses here while the user can still confirm or fix them.
   const pages = otherSitePages.value;
@@ -857,7 +1002,7 @@ const installFromArchive = async () => {
         ...(result?.kind === "unknown_host" && result.url
           ? { bookmarkCandidate: { url: result.url, host: result.host || "" } } : {}),
       };
-      sitePagesInput.value?.focus();
+      lookupInput.value?.focus();
       return;
     }
   }
@@ -877,14 +1022,28 @@ const installFromArchive = async () => {
   };
   // An empty form sends no seed: the install dialog then reads the thread link itself.
   const empty = !isDirty.value && readQueryValue(route.query.action) !== "import";
+  // Keep the draft: a cancelled install opens this dialog again with the same edits.
+  handoffPending = true;
   isOpen.value = false;
   await router.replace({ query: {} });
-  openInstallArchive(empty ? {} : { seed });
+  openInstallArchive(empty ? { returnToAddGame: true } : { seed, returnToAddGame: true });
 };
 
+useEventListener(window, ADD_GAME_HANDOFF_EVENT, (event: Event) => {
+  if (!handoffPending) return;
+  handoffPending = false;
+  if ((event as CustomEvent<AddGameHandoffDetail>).detail?.installed) {
+    // The installer added the game: this draft is done.
+    resetForm();
+    return;
+  }
+  restoringDraft = true;
+  isOpen.value = true;
+});
+
 const modalRef = useTemplateRef<HTMLElement>("modalRef");
-// The thread link fills most fields, so the dialog opens with focus there.
-useModalKeyboard(modalRef, () => isOpen.value, () => void requestClose(), () => f95Input.value);
+// The shared input takes a title, link or code, so the dialog opens with focus there.
+useModalKeyboard(modalRef, () => isOpen.value, () => void requestClose(), () => lookupInput.value);
 
 // Only links still filled by the preview belong to the match. Typed
 // replacements and links entered before browsing remain independent.
@@ -900,6 +1059,8 @@ const currentMatch = computed<CatalogMatchSelection | undefined>(() => {
   return selected.length ? { key: candidate.key, selected } : undefined;
 });
 
+watch(() => currentMatch.value?.selected.join(","), () => refreshSelection());
+
 const clearMatchFill = () => {
   // Undo the previous match's fill where the user left it unchanged.
   const previous = appliedMatch.value?.filled;
@@ -911,15 +1072,23 @@ const clearMatchFill = () => {
         .filter(line => !previous.addedPages.includes(line.trim())).join("\n");
     }
   }
+  if (previous?.f95Url || previous?.lcUrl) {
+    void lookupPartner(lcUrl.value && !f95Url.value ? "lc" : "f95");
+  }
   appliedMatch.value = null;
   partnerOffer.value = null;
+  candidateValues.value = {};
+  candidateVersion.value = "";
+  refreshSelection();
 };
 
 const applyMatchCandidate = (
   candidate: GameMatchCandidate,
   selected?: string[],
+  origin: "file" | "search" = appliedMatch.value?.candidate.key === candidate.key ? appliedMatch.value.origin : "file",
 ) => {
   if (candidate.conflict) return;
+  selectionRevision++;
   clearMatchFill();
   const fill = computeAddGameFieldFill(
     {
@@ -941,7 +1110,19 @@ const applyMatchCandidate = (
       lcUrl: fill.filledLc ? fill.lcUrl : "",
       addedPages: fill.addedPages,
     },
+    origin,
   };
+  for (const item of candidateIdentities(candidate)) {
+    if (fill.addedPages.includes(item.url)) pageIdentities.value = { ...pageIdentities.value, [item.url]: { site: item.site, id: item.id } };
+  }
+  // The group's own values; a thread lookup adds more on top.
+  candidateValues.value = {
+    title: candidate.title,
+    developer: candidate.developer ?? "",
+    engine: candidate.engine ?? "",
+  };
+  candidateVersion.value = candidate.version ?? "";
+  refreshSelection();
   matchCandidates.value = [];
   matchReasons.value = [];
   matchConflict.value = null;
@@ -952,29 +1133,37 @@ const applyMatchCandidate = (
   }
 };
 
-// Values filled from the exe path; replaced again when the path changes, unless edited.
-const guessed = ref({ title: "", version: "", engine: "" });
 let inspectRequest = 0;
+let selectionRevision = 0;
 const inspectExePath = async () => {
   const path = exePath.value.trim();
   const request = ++inspectRequest;
+  const revision = selectionRevision;
+  // A previous query must not reopen the suggestions over a file choice.
+  resetLookup();
   matchCandidates.value = [];
   matchReasons.value = [];
   matchConflict.value = null;
-  clearMatchFill();
+  // A choice in the shared input stays; only a match of the last file goes.
+  const searchChoice = appliedMatch.value?.origin === "search";
+  if (!searchChoice) clearMatchFill();
+  layers.value = clearLayer(layers.value, "file");
   if (!path) return;
   try {
     const guess = await api.inspectGamePath(path);
-    if (request !== inspectRequest || !isOpen.value || !guess?.success) return;
-    if (!title.value || title.value === guessed.value.title) title.value = guess.title || "";
-    if (!version.value || version.value === guessed.value.version) version.value = guess.version || "";
-    if (!engine.value || engine.value === guessed.value.engine) engine.value = guess.engine || "";
-    guessed.value = { title: guess.title || "", version: guess.version || "", engine: guess.engine || "" };
+    if (request !== inspectRequest || path !== exePath.value.trim() || !isOpen.value || !guess?.success) return;
+    // The file layer: replaced by the next file, below edits and selections.
+    layers.value = replaceLayer(layers.value, "file", {
+      title: guess.title || "",
+      version: guess.version || "",
+      engine: guess.engine || "",
+    });
+    if (revision !== selectionRevision || appliedMatch.value?.origin === "search") return;
     try {
       const matched = await api.matchGameNames([
         { name: guess.title || "", folder: folderNameFromExePath(path) },
       ]);
-      if (request !== inspectRequest || !isOpen.value || !matched?.success) return;
+      if (request !== inspectRequest || revision !== selectionRevision || path !== exePath.value.trim() || !isOpen.value || !matched?.success) return;
       const result = matched.results?.[0];
       if (!result) return;
       if (result.status === "sure" && result.match) {
@@ -1028,17 +1217,20 @@ const saveBlock = computed(() => addGameSaveBlock({
   lookingUp: findingPartner.value,
   saving: !!props.saving || isSubmitting.value,
 }));
-const canSave = computed(() => saveBlock.value === null);
+const canSave = computed(() => !pasteRows.value && saveBlock.value === null);
 // The fields Save needs now. The label says "Required" and the field has aria-required.
 const required = addGameRequired();
-const saveReason = computed(() => saveBlock.value?.reason ?? "");
+const saveReason = computed(() => pasteRows.value ? "Finish reviewing the pasted links first." : saveBlock.value?.reason ?? "");
 // Values read from the chosen file. Catalog values show in the lookup line.
 const detectedText = computed(() => {
   if (!exePath.value.trim()) return "";
-  return [guessed.value.engine, guessed.value.version && displayVersion(guessed.value.version)].filter(Boolean).join(", ");
+  const file = layers.value.file;
+  return [file.engine, file.version && displayVersion(file.version)].filter(Boolean).join(", ");
 });
+// The latest version from the selection or the extension page, labelled apart from the installed one.
+const remote = computed(() => remoteVersion(activeCatalogVersion.value || (currentMatch.value ? candidateVersion.value : ""), extensionVersion.value));
 const versionHint = computed(() => addGameVersionHint(
-  version.value, activeCatalogVersion.value, !exePath.value.trim(),
+  version.value, remote.value.value, !exePath.value.trim(),
 ));
 const launchHelp = computed(() => launchModeHelp(launchModeOptions.value));
 const launchSummary = computed(() => launchOptionsSummary(
@@ -1053,7 +1245,7 @@ const previewCover = computed(() => ({ cover_image_path: coverImage.value.trim()
 const previewHasCover = computed(() => !!gameCoverSrc(previewCover.value));
 const previewVersion = computed(() => {
   if (version.value.trim()) return { label: "Installed", value: displayVersion(version.value) };
-  if (activeCatalogVersion.value) return { label: "Latest", value: displayVersion(activeCatalogVersion.value) };
+  if (remote.value.value) return { label: "Latest", value: displayVersion(remote.value.value) };
   return null;
 });
 const previewStates = computed(() => threadStateFacts({
@@ -1080,17 +1272,18 @@ const dismissedLc = computed(() => {
 
 const titleInput = useTemplateRef<HTMLInputElement>("titleInput");
 const exeInput = useTemplateRef<HTMLInputElement>("exeInput");
-const f95Input = useTemplateRef<HTMLInputElement>("f95Input");
-const lcInput = useTemplateRef<HTMLInputElement>("lcInput");
 const blockFieldInput = (field: AddGameBlockField): HTMLInputElement | null => {
   if (field === "title") return titleInput.value;
-  if (field === "f95") return f95Input.value;
-  if (field === "lc") return lcInput.value;
+  if (field === "f95" || field === "lc") return lookupInput.value;
   return null;
 };
 
 // Save, Enter in a field and the controller Menu button: add the game, or go to the first field to fix.
 const attemptSave = () => {
+  if (pasteRows.value) {
+    pasteRegion.value?.querySelector?.<HTMLInputElement>("input:enabled")?.focus();
+    return;
+  }
   const block = saveBlock.value;
   if (!block) {
     save();
@@ -1104,11 +1297,504 @@ const attemptSave = () => {
 // Controller: Menu saves from any field, so a controller user does not walk down to Save.
 useControllerActions(modalRef, {
   menu: () => attemptSave(),
+  move(direction) {
+    if (!shownOptions.value.length || (direction !== "down" && direction !== "up")) return false;
+    // A on a text input opens the keyboard. Move real focus to the option
+    // so A activates it, while keyboard arrows keep focus in the combobox.
+    const fromInput = document.activeElement === lookupInput.value;
+    const step = direction === "down" ? 1 : -1;
+    activeOption.value = moveActive(shownOptions.value, fromInput ? (step === 1 ? -1 : 0) : activeOption.value, step);
+    const option = activeOptionId.value && document.getElementById(activeOptionId.value);
+    if (!option) return false;
+    option.focus();
+    return true;
+  },
   hints: ADD_GAME_CONTROLLER_HINTS,
 });
 
+
+// --- The shared input: a title, a game URL, a work code or several links ----
+const lookupQuery = ref("");
+// A paste of several lines shows as one line; the lookup reads the lines.
+const pastedText = ref<{ shown: string; raw: string } | null>(null);
+const lookupInputText = () =>
+  pastedText.value && pastedText.value.shown === lookupQuery.value ? pastedText.value.raw : lookupQuery.value;
+const lookupReply = ref<AddGameLookupResponse | null>(null);
+const lookupReplyFor = ref("");
+const lookupLooking = ref(false);
+const lookupGate = createRequestGate();
+let lookupTimer: ReturnType<typeof setTimeout> | undefined;
+const listOpen = ref(false);
+const activeOption = ref(-1);
+// Why the last choice was refused, with the game to open when it is a duplicate.
+const lookupMessage = ref<{ text: string; gameId?: number | undefined } | null>(null);
+// Only a reply for the text in the field counts.
+const currentReply = computed(() => (lookupReplyFor.value === lookupInputText().trim() ? lookupReply.value : null));
+const options = computed(() => lookupOptions(currentReply.value, lookupInputText()));
+const shownOptions = computed(() => (listOpen.value ? options.value : []));
+const lookupStatusText = computed(() =>
+  lookupMessage.value?.text || lookupStatus(currentReply.value, lookupLooking.value, lookupInputText()),
+);
+const activeOptionId = computed(() => {
+  const option = shownOptions.value[activeOption.value];
+  return option ? `add-game-option-${option.id}` : undefined;
+});
+
+watch(activeOptionId, (id) => {
+  if (id) lookupInput.value?.ownerDocument?.getElementById(id)?.scrollIntoView({ block: "nearest" });
+}, { flush: "post" });
+
+function resetLookup() {
+  if (lookupTimer) clearTimeout(lookupTimer);
+  lookupTimer = undefined;
+  lookupGate.cancel();
+  lookupQuery.value = "";
+  pastedText.value = null;
+  lookupReply.value = null;
+  lookupReplyFor.value = "";
+  lookupLooking.value = false;
+  listOpen.value = false;
+  activeOption.value = -1;
+  lookupMessage.value = null;
+}
+
+const runLookup = async () => {
+  const text = lookupInputText().trim();
+  const token = lookupGate.begin();
+  if (!text) {
+    lookupReply.value = null;
+    lookupReplyFor.value = "";
+    lookupLooking.value = false;
+    listOpen.value = false;
+    return;
+  }
+  lookupLooking.value = true;
+  try {
+    const reply = await api.lookupAddGameInput(text);
+    if (!token.current || !isOpen.value) return;
+    lookupReply.value = reply;
+    lookupReplyFor.value = text;
+    const doc = lookupInput.value?.ownerDocument;
+    listOpen.value = options.value.length > 0 && (!doc || doc.activeElement === lookupInput.value);
+    activeOption.value = moveActive(options.value, -1, 1);
+  } catch (error) {
+    console.error("Could not look up the Add game input", error);
+    if (!token.current || !isOpen.value) return;
+    lookupReply.value = { success: false, error: "Could not look this up. Enter the details below." };
+    lookupReplyFor.value = text;
+  } finally {
+    if (token.current) lookupLooking.value = false;
+  }
+};
+
+const scheduleLookup = (delay: number) => {
+  lookupMessage.value = null;
+  if (lookupTimer) clearTimeout(lookupTimer);
+  // A reply for older text must not show.
+  lookupGate.cancel();
+  lookupLooking.value = !!lookupInputText().trim();
+  if (!lookupLooking.value) listOpen.value = false;
+  lookupTimer = setTimeout(() => {
+    lookupTimer = undefined;
+    void runLookup();
+  }, delay);
+};
+
+const onLookupInput = (event: Event) => {
+  pastedText.value = null;
+  lookupQuery.value = (event.target as HTMLInputElement).value;
+  scheduleLookup(LOOKUP_DEBOUNCE_MS);
+};
+
+const onLookupPaste = (event: ClipboardEvent) => {
+  const raw = event.clipboardData?.getData("text") ?? "";
+  if (!/\r?\n/.test(raw.trim())) return;
+  event.preventDefault();
+  const shown = raw.trim().split(/\s*\r?\n\s*/).filter(Boolean).join(" ");
+  pastedText.value = { shown, raw };
+  lookupQuery.value = shown;
+  scheduleLookup(0);
+};
+
+const onLookupFocusOut = (event: FocusEvent) => {
+  if (!(event.currentTarget as HTMLElement).contains(event.relatedTarget as Node | null)) listOpen.value = false;
+};
+
+const closeList = () => {
+  listOpen.value = false;
+  activeOption.value = -1;
+  lookupInput.value?.focus();
+};
+
+const onLookupKeydown = (event: KeyboardEvent) => {
+  const list = options.value;
+  if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (!list.length) return;
+    event.preventDefault();
+    if (!listOpen.value) {
+      listOpen.value = true;
+      activeOption.value = moveActive(list, -1, 1);
+      return;
+    }
+    activeOption.value = moveActive(list, activeOption.value, event.key === "ArrowDown" ? 1 : -1);
+    return;
+  }
+  if (event.key === "Enter") {
+    event.preventDefault();
+    const option = listOpen.value ? list[activeOption.value] : undefined;
+    if (option && !option.disabled) {
+      void chooseOption(option);
+      return;
+    }
+    if (lookupInputText().trim()) {
+      if (list.length) {
+        listOpen.value = true;
+        activeOption.value = moveActive(list, -1, 1);
+      }
+      return;
+    }
+    attemptSave();
+    return;
+  }
+  // Esc and controller Back close the list first; the draft stays.
+  if (event.key === "Escape" && listOpen.value) {
+    event.preventDefault();
+    event.stopPropagation();
+    closeList();
+    return;
+  }
+  if (event.key === "Tab") listOpen.value = false;
+};
+
+const onListKeydown = (event: KeyboardEvent) => {
+  if (event.key !== "Escape") return;
+  event.preventDefault();
+  event.stopPropagation();
+  closeList();
+};
+
+const threadIdOf = (site: "f95" | "lc", url: string): string =>
+  site === "f95" ? f95ThreadId(url.trim()) || "" : normalizeLcThreadUrl(url).match(/\/threads\/(\d+)\//)?.[1] || "";
+
+// Identities the draft holds that a new choice must not silently replace.
+// The applied match's own fill can be replaced by another selection.
+const draftIdentities = (includeMatch: boolean) => {
+  const filled = includeMatch ? undefined : appliedMatch.value?.filled;
+  const items: { site: string; id: string }[] = [];
+  if (f95Url.value.trim() && f95Url.value !== filled?.f95Url) items.push({ site: "f95", id: threadIdOf("f95", f95Url.value) });
+  if (lcUrl.value.trim() && lcUrl.value !== filled?.lcUrl) items.push({ site: "lc", id: threadIdOf("lc", lcUrl.value) });
+  for (const link of links.value) items.push({ site: link.source, id: link.id });
+  for (const url of submittedSiteLinks.value) {
+    const identity = pageIdentities.value[url];
+    if (identity && !filled?.addedPages.includes(url)) items.push(identity);
+  }
+  return items;
+};
+
+const selectIdentity = (identity: AddGameLookupIdentity | { key: string; site: string; id: string; url: string }, candidate: GameMatchCandidate | null) => {
+  lookupMessage.value = null;
+  listOpen.value = false;
+  if (candidate?.conflict) {
+    lookupMessage.value = { text: `Already in your library as ${candidate.conflict.title}.`, gameId: candidate.conflict.id };
+    return;
+  }
+  if (siteTaken(identity.site, identity.id, draftIdentities(!candidate))) {
+    lookupMessage.value = { text: `This game already has a ${siteLabel(identity.site)} link. Remove it first.` };
+    return;
+  }
+  if (candidate) applyMatchCandidate(candidate, [identity.key], "search");
+  else addExplicitIdentity(identity);
+  resetLookup();
+  lookupInput.value?.focus();
+};
+
+// One identity the user gave without a catalog group: a thread or a page link.
+function addExplicitIdentity(identity: { site: string; id: string; url: string }) {
+  selectionRevision++;
+  if (identity.site === "f95") {
+    if (!f95Url.value.trim()) {
+      f95Url.value = identity.url;
+      f95Touched.value = true;
+      void lookupPartner("f95");
+    }
+  } else if (identity.site === "lc") {
+    if (!lcUrl.value.trim()) {
+      lcUrl.value = identity.url;
+      lcTouched.value = true;
+      void lookupPartner("lc");
+    }
+  } else if (
+    !submittedSiteLinks.value.includes(identity.url) &&
+    !links.value.some((link) => link.source === identity.site && link.id === identity.id)
+  ) {
+    otherSitePages.value = [otherSitePages.value.trimEnd(), identity.url].filter(Boolean).join("\n");
+    pageIdentities.value = { ...pageIdentities.value, [identity.url]: { site: identity.site, id: identity.id } };
+  }
+}
+
+// The identities the user chose in the shared input (threads and pages), as `site:id`.
+const enteredIdentityKeys = (): string[] => {
+  const keys = [...chosenSuggestions.value];
+  for (const item of selectedItems.value) {
+    if (item.kind === "f95" || item.kind === "lc") keys.push(`${item.kind}:${item.id}`);
+    else if (item.kind === "page" && pageIdentities.value[item.url]) {
+      const identity = pageIdentities.value[item.url]!;
+      keys.push(`${identity.site}:${identity.id}`);
+    }
+  }
+  return keys;
+};
+
+// --- A paste of several links: preview, grouping and per-row results ------
+const pasteRows = ref<PasteRow[] | null>(null);
+const pasteMode = ref<PasteMode | "">("");
+const pasteBusy = ref(false);
+const pasteEdit = ref<{ index: number; text: string; error: string; checking: boolean } | null>(null);
+const pasteError = ref("");
+const beginPasteEdit = async (item: PasteRow) => {
+  if (pasteBusy.value || item.status === "added") return;
+  pasteEdit.value = { index: item.row.index, text: item.row.text, error: "", checking: false };
+  await nextTick();
+  pasteRegion.value?.querySelector?.<HTMLInputElement>(`#add-game-paste-link-${item.row.index}`)?.focus();
+};
+
+const checkPasteEdit = async (item: PasteRow) => {
+  const edit = pasteEdit.value;
+  const rows = pasteRows.value;
+  if (!rows || !edit || edit.checking || pasteBusy.value || edit.index !== item.row.index) return;
+  const text = edit.text.trim();
+  edit.checking = true;
+  const reply = await api.lookupAddGameInput(text).catch(() => null);
+  if (edit !== pasteEdit.value || rows !== pasteRows.value) return;
+  edit.checking = false;
+  const corrected = correctedPasteRow(rows, item, text, reply);
+  if (typeof corrected === "string") {
+    edit.error = corrected;
+    return;
+  }
+  if (item.row.identity?.key !== corrected.row.identity?.key) pasteRequestIds.delete(edit.index);
+  rows.splice(rows.indexOf(item), 1, corrected);
+  pasteEdit.value = null;
+  pasteError.value = "";
+};
+// One request ID per row, so a retry of a row whose add went through adds nothing.
+const pasteRequestIds = new Map<number, string>();
+const pasteDraft = computed(() => (pasteMode.value === "one" ? draftIdentities(true) : []));
+const pasteProblemMap = computed(() =>
+  pasteRows.value ? pasteProblems(pasteRows.value, pasteMode.value, pasteDraft.value) : new Map<number, string>(),
+);
+const pasteCanConfirm = computed(() =>
+  !!pasteRows.value && !pasteEdit.value && !pasteBusy.value && pasteReady(pasteRows.value, pasteMode.value, pasteDraft.value),
+);
+const pasteAdded = computed(() => pasteRows.value?.filter((item) => item.status === "added").length ?? 0);
+const pasteFailed = computed(() => pasteRows.value?.filter((item) => item.status === "failed").length ?? 0);
+const pasteDone = computed(() => !!pasteRows.value && pasteMode.value === "separate" && pasteFinished(pasteRows.value));
+const pasteConfirmLabel = computed(() => {
+  if (pasteMode.value === "one") return "Use for this game";
+  if (pasteMode.value === "separate") {
+    const count = pasteRows.value ? rowsToSubmit(pasteRows.value, "separate").length : 0;
+    if (pasteFailed.value && !pasteBusy.value) return count === 1 ? "Retry 1 game" : `Retry ${count} games`;
+    return count === 1 ? "Add 1 game" : `Add ${count} games`;
+  }
+  return "Choose how to add";
+});
+const pasteRegion = useTemplateRef<HTMLElement>("pasteRegion");
+const newRequestId = (): string =>
+  typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
+// The draft's own ID: a second Save of the same draft never adds a second game.
+let draftRequestId = newRequestId();
+
+async function openPastePreview(rows: AddGameLookupRow[]) {
+  pasteRows.value = initialPasteRows(rows);
+  pasteMode.value = "";
+  pasteRequestIds.clear();
+  resetLookup();
+  await nextTick();
+  pasteRegion.value?.querySelector?.<HTMLInputElement>("input[name='add-game-paste-mode']")?.focus();
+}
+
+const closePastePreview = async () => {
+  if (pasteBusy.value) return;
+  pasteRows.value = null;
+  pasteEdit.value = null;
+  pasteError.value = "";
+  pasteMode.value = "";
+  await nextTick();
+  lookupInput.value?.focus();
+};
+
+const togglePasteRow = (item: PasteRow) => {
+  if (pasteBusy.value || !rowSelectable(item, pasteMode.value)) return;
+  item.selected = !item.selected;
+};
+
+const submitPastedRow = (item: PasteRow): Promise<AddGameResponse> => {
+  const identity = item.row.identity;
+  if (!identity) return Promise.resolve({ success: false, error: "This line is not a game link." });
+  const candidate = item.row.candidate && !item.row.candidate.conflict ? item.row.candidate : null;
+  const requestId = pasteRequestIds.get(item.row.index) ?? newRequestId();
+  pasteRequestIds.set(item.row.index, requestId);
+  const thread = identity.site === "f95" || identity.site === "lc";
+  return api.addGame(
+    item.title.trim(), "", identity.site === "f95" ? identity.url : "",
+    // A wish keeps the catalog version as its reference, as a single add does.
+    candidate?.version ?? "", "", "", "", candidate?.developer ?? "", candidate?.engine ?? "",
+    false, false, false, "", "", "auto", "",
+    thread ? [] : [identity.url], identity.site === "lc" ? identity.url : "", "", "",
+    undefined, [], undefined, undefined, "", "", "wishlist", undefined,
+    candidate ? { key: candidate.key, selected: [identity.key] } : undefined,
+    { request_id: requestId, entered_identities: [identity.key] },
+  );
+};
+
+const confirmPaste = async () => {
+  const rows = pasteRows.value;
+  const mode = pasteMode.value;
+  if (!rows || !pasteCanConfirm.value) return;
+  if (mode === "one") {
+    const chosen = rowsToSubmit(rows, "one");
+    let bookmarks = personalBookmarks.value;
+    for (const item of chosen) {
+      if (item.row.kind !== "bookmark" || !item.row.bookmark) continue;
+      const added = addPersonalBookmark(bookmarks, { label: "", url: item.row.bookmark.url });
+      if (!added.ok) {
+        pasteError.value = added.error;
+        return;
+      }
+      bookmarks = added.bookmarks;
+    }
+    const identities = chosen.flatMap((item) => (item.row.kind === "identity" && item.row.identity ? [item.row.identity] : []));
+    // The first catalog group gives the details and the match; the rest are explicit links.
+    // Keep the user's existing match when adding more links to this game.
+    const group = currentMatch.value ? null : chosen.find((item) => item.row.kind === "identity" && item.row.candidate && !item.row.candidate.conflict)?.row.candidate ?? null;
+    const inGroup = new Set(group ? candidateIdentities(group).map((item) => item.key) : []);
+    const groupKeys = identities.filter((identity) => inGroup.has(identity.key)).map((identity) => identity.key);
+    if (group && groupKeys.length) applyMatchCandidate(group, groupKeys, "search");
+    for (const identity of identities) {
+      if (!inGroup.has(identity.key)) addExplicitIdentity(identity);
+    }
+    personalBookmarks.value = bookmarks;
+    await closePastePreview();
+    return;
+  }
+  pasteBusy.value = true;
+  try {
+    for (const item of rowsToSubmit(rows, "separate")) {
+      item.status = "saving";
+      item.error = "";
+      let result: AddGameResponse | null = null;
+      try {
+        result = await submitPastedRow(item);
+      } catch (error) {
+        console.error("Could not add a pasted game", error);
+      }
+      // The dialog or the preview closed: stop. Rows already added stay added.
+      if (!isOpen.value || pasteRows.value !== rows) return;
+      if (result?.success && typeof result.id === "number") {
+        item.status = "added";
+        item.gameId = result.id;
+      } else {
+        item.status = "failed";
+        item.error = result?.error || "Could not add this game. Try again.";
+        if (typeof result?.existing_game_id === "number") item.gameId = result.existing_game_id;
+      }
+    }
+  } finally {
+    pasteBusy.value = false;
+  }
+};
+
+async function chooseOption(option: LookupOption) {
+  if (option.disabled || pasteRows.value) return;
+  if (option.kind === "title") {
+    title.value = option.title;
+    resetLookup();
+    lookupInput.value?.focus();
+    return;
+  }
+  if (option.kind === "bookmark") {
+    listOpen.value = false;
+    bookmarkOffer.value = option.bookmark;
+    return;
+  }
+  if (option.kind === "multi") {
+    listOpen.value = false;
+    openPastePreview(option.rows);
+    return;
+  }
+  if (option.kind === "identity") {
+    selectIdentity(option.identity, option.candidate);
+    return;
+  }
+  const identity = candidateIdentities(option.candidate).find((item) => item.key === option.identityKey);
+  if (identity) selectIdentity(identity, option.candidate);
+}
+
+// The removable items: threads, store links from the extension and chosen pages.
+interface SelectedItem {
+  key: string;
+  kind: "f95" | "lc" | "link" | "page";
+  label: string;
+  id: string;
+  url: string;
+}
+const pageHost = (url: string): string => {
+  try {
+    return new URL(url).host;
+  } catch {
+    return url;
+  }
+};
+const selectedItems = computed<SelectedItem[]>(() => {
+  const items: SelectedItem[] = [];
+  if (f95Url.value.trim()) {
+    items.push({ key: "f95", kind: "f95", label: siteLabel("f95"), id: threadIdOf("f95", f95Url.value) || f95Url.value.trim(), url: f95Url.value.trim() });
+  }
+  if (lcUrl.value.trim()) {
+    items.push({ key: "lc", kind: "lc", label: siteLabel("lc"), id: threadIdOf("lc", lcUrl.value) || lcUrl.value.trim(), url: lcUrl.value.trim() });
+  }
+  for (const link of links.value) {
+    items.push({ key: `link:${link.source}:${link.id}`, kind: "link", label: storeLabel(link.source), id: link.id, url: link.url });
+  }
+  for (const url of submittedSiteLinks.value) {
+    const identity = pageIdentities.value[url];
+    items.push({
+      key: `page:${url}`,
+      kind: "page",
+      label: identity ? siteLabel(identity.site) : pageHost(url),
+      id: identity?.id ?? url,
+      url,
+    });
+  }
+  return items;
+});
+
+const removeSelected = async (item: SelectedItem) => {
+  selectionRevision++;
+  lookupMessage.value = null;
+  if (item.kind === "f95") {
+    f95Url.value = "";
+    if (partnerOffer.value?.site === "lc") partnerOffer.value = null;
+    void lookupPartner(lcUrl.value.trim() ? "lc" : "f95");
+  } else if (item.kind === "lc") {
+    lcUrl.value = "";
+    if (partnerOffer.value?.site === "f95") partnerOffer.value = null;
+    void lookupPartner(f95Url.value.trim() ? "f95" : "lc");
+  } else if (item.kind === "link") {
+    links.value = links.value.filter((link) => `link:${link.source}:${link.id}` !== item.key);
+  } else {
+    otherSitePages.value = removeSiteLineMatching(otherSitePages.value, item.url);
+  }
+  await nextTick();
+  lookupInput.value?.focus();
+};
+
 const save = () => {
   if (!canSave.value || unfinishedBookmark()) return;
+  const blanks = deliberateBlanks(layers.value);
+  const entered = enteredIdentityKeys();
   archiveLinkError.value = null;
   submittedPages.value = otherSitePages.value;
   isSubmitting.value = true;
@@ -1127,7 +1813,7 @@ const save = () => {
     ...(threadOnhold.value !== undefined ? { thread_onhold: threadOnhold.value } : {}),
     ...(threadAbandoned.value !== undefined ? { thread_abandoned: threadAbandoned.value } : {}),
     ...(threadStatesSeenAt.value ? { thread_states_seen_at: threadStatesSeenAt.value } : {}),
-    version: versionToSave(version.value, exePath.value, activeCatalogVersion.value),
+    version: versionToSave(version.value, exePath.value, remote.value.value),
     cover_image: coverImage.value,
     tags: tags.value,
     rating: rating.value,
@@ -1136,6 +1822,9 @@ const save = () => {
     launch_mode: launchMode.value,
     command_line_args: commandLineArgs.value,
     screenshots: selectedScreenshots.value,
+    ...(Object.keys(blanks).length ? { cleared_fields: blanks } : {}),
+    request_id: draftRequestId,
+    ...(entered.length ? { entered_identities: entered } : {}),
   });
 };
 </script>
@@ -1189,50 +1878,222 @@ const save = () => {
           <div class="add-game-section-heading">
             <h3 id="add-game-links-heading" class="detail-group-heading">Links</h3>
             <p id="add-game-links-hint" class="add-game-hint">
-              Paste a thread link. wLib fills in the details and checks it for updates.
+              Search by title, or paste a game page link or code. wLib fills in the details and checks it for updates.
             </p>
           </div>
 
-          <div>
-            <label for="add-game-f95-url" class="add-game-label settings-field-label">F95Zone thread URL</label>
+          <div class="add-game-lookup-field" @focusout="onLookupFocusOut">
+            <label for="add-game-lookup" class="add-game-label settings-field-label">Title, game link or code</label>
             <input
-              id="add-game-f95-url"
-              ref="f95Input"
-              v-model="f95Url"
+              id="add-game-lookup"
+              ref="lookupInput"
+              :value="lookupQuery"
+              :disabled="!!pasteRows"
               data-controller-primary
-              @change="f95Touched = true; lookupPartner('f95')"
-              @blur="f95Touched = true"
               type="text"
+              role="combobox"
               autocomplete="off"
-              placeholder="https://f95zone.to/threads/..."
+              aria-autocomplete="list"
+              aria-controls="add-game-lookup-list"
+              :aria-expanded="shownOptions.length > 0"
+              :aria-activedescendant="activeOptionId"
+              aria-describedby="add-game-lookup-hint add-game-search-status"
+              placeholder="Eternum, https://…, RJ123456"
               class="settings-input w-full"
-              :aria-invalid="!!(shownF95Error || fieldError('f95'))"
-              :aria-describedby="[shownF95Error || fieldError('f95') ? 'add-game-f95-error' : '', lookupText ? 'add-game-lookup-status' : ''].filter(Boolean).join(' ') || undefined"
-              @keydown.enter.prevent="attemptSave"
+              @input="onLookupInput"
+              @paste="onLookupPaste"
+              @keydown="onLookupKeydown"
             />
+            <p id="add-game-lookup-hint" class="sr-only">
+              Type a title to search the catalog, or paste a game page link or code. Use the arrow keys to choose a result.
+            </p>
+            <div
+              :hidden="!shownOptions.length"
+              id="add-game-lookup-list"
+              role="listbox"
+              aria-label="Suggestions"
+              class="add-game-suggestions"
+              data-lookup-list
+              @keydown="onListKeydown"
+            >
+              <button
+                v-for="(option, index) in shownOptions"
+                :id="`add-game-option-${option.id}`"
+                :key="option.id"
+                type="button"
+                role="option"
+                tabindex="-1"
+                class="add-game-suggestion"
+                :class="{ 'add-game-suggestion--active': index === activeOption }"
+                :aria-selected="index === activeOption"
+                :aria-disabled="option.disabled ? 'true' : undefined"
+                :data-lookup-option="option.kind"
+                @mousedown.prevent
+                @mouseenter="activeOption = index"
+                @keydown.esc.stop.prevent="closeList"
+                @click="chooseOption(option)"
+              >
+                <span class="add-game-suggestion-label">{{ option.label }}</span>
+                <span v-if="option.detail" class="add-game-suggestion-detail">{{ option.detail }}</span>
+              </button>
+            </div>
+            <!-- One live line for the shared input; it never moves focus. -->
+            <p id="add-game-search-status" role="status" class="add-game-hint add-game-search-status" :class="{ 'sr-only': !lookupStatusText }">
+              {{ lookupStatusText }}
+              <button
+                v-if="lookupMessage?.gameId"
+                type="button"
+                class="ui-card-btn"
+                @click="emit('open-game', lookupMessage.gameId)"
+              >
+                Open the game
+              </button>
+            </p>
+            <div v-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">
+              <span>{{ fieldError('site')?.message }}</span>
+              <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">Open the game</button>
+            </div>
+          </div>
+
+          <div
+            v-if="pasteRows"
+            ref="pasteRegion"
+            class="add-game-paste"
+            role="region"
+            aria-labelledby="add-game-paste-heading"
+            data-paste-preview
+          >
+            <h4 id="add-game-paste-heading" class="add-game-label settings-field-label">Pasted links</h4>
+            <fieldset class="add-game-paste-mode" :disabled="pasteBusy || pasteAdded > 0">
+              <legend class="add-game-hint">Add these links as:</legend>
+              <label>
+                <input v-model="pasteMode" type="radio" name="add-game-paste-mode" value="one" data-paste-mode="one" />
+                One game
+              </label>
+              <label>
+                <input v-model="pasteMode" type="radio" name="add-game-paste-mode" value="separate" data-paste-mode="separate" />
+                Separate games
+              </label>
+            </fieldset>
+            <ul class="add-game-paste-rows">
+              <li
+                v-for="item in pasteRows"
+                :key="item.row.index"
+                class="add-game-paste-row"
+                :data-paste-row="item.row.index"
+                :data-paste-status="item.status"
+              >
+                <label class="add-game-paste-check">
+                  <input
+                    type="checkbox"
+                    :checked="item.selected"
+                    :disabled="pasteBusy || !rowSelectable(item, pasteMode)"
+                    :aria-describedby="`add-game-paste-note-${item.row.index}`"
+                    @change="togglePasteRow(item)"
+                  />
+                  <span class="min-w-0">
+                    <span class="block truncate text-sm" style="color: var(--text-primary)">
+                      <template v-if="item.row.identity">{{ item.row.identity.label }} <span class="font-mono">{{ item.row.identity.id }}</span></template>
+                      <template v-else-if="item.row.bookmark">Bookmark: {{ item.row.bookmark.host }}</template>
+                      <template v-else>{{ item.row.text }}</template>
+                    </span>
+                    <span v-if="item.row.candidate" class="block truncate add-game-hint">{{ item.row.candidate.title }}</span>
+                  </span>
+                </label>
+                <div v-if="pasteEdit?.index === item.row.index" class="space-y-1">
+                  <input
+                    :id="`add-game-paste-link-${item.row.index}`"
+                    v-model="pasteEdit.text"
+                    :aria-label="`Link or code for row ${item.row.index + 1}`"
+                    :disabled="pasteEdit.checking"
+                    class="settings-input w-full"
+                    @keydown.enter.prevent="checkPasteEdit(item)"
+                    @keydown.esc.stop.prevent="pasteEdit = null"
+                  />
+                  <p v-if="pasteEdit.error" role="alert" class="add-game-error">{{ pasteEdit.error }}</p>
+                  <button type="button" class="ui-card-btn" :disabled="pasteEdit.checking" :data-paste-check="item.row.index" @click="checkPasteEdit(item)">
+                    {{ pasteEdit.checking ? "Checking…" : "Check link" }}
+                  </button>
+                  <button type="button" class="ui-card-btn" @click="pasteEdit = null">Cancel edit</button>
+                </div>
+                <button
+                  v-else-if="item.status !== 'added'"
+                  type="button"
+                  :disabled="pasteBusy || !!pasteEdit"
+                  :data-paste-edit="item.row.index"
+                  class="ui-card-btn"
+                  @click="beginPasteEdit(item)"
+                >Edit link</button>
+                <input
+                  v-if="pasteMode === 'separate' && item.row.kind === 'identity' && item.selected"
+                  v-model="item.title"
+                  type="text"
+                  autocomplete="off"
+                  class="settings-input w-full"
+                  :aria-label="`Title for ${item.row.text}`"
+                  :disabled="pasteBusy || item.status === 'added'"
+                  placeholder="Game title"
+                />
+                <p
+                  :id="`add-game-paste-note-${item.row.index}`"
+                  class="add-game-hint"
+                  :class="{ 'add-game-error': item.status === 'failed' || pasteProblemMap.has(item.row.index) }"
+                >
+                  {{ item.status === "failed" ? item.error : pasteProblemMap.get(item.row.index) || (item.status === "saving" ? "Adding…" : rowNote(item, pasteMode)) }}
+                  <button
+                    v-if="item.gameId && (item.status === 'added' || item.status === 'failed' || item.row.existing || item.row.candidate?.conflict)"
+                    type="button"
+                    class="ui-card-btn"
+                    @click="emit('open-game', item.gameId ?? 0)"
+                  >
+                    Open the game
+                  </button>
+                </p>
+              </li>
+            </ul>
+            <p v-if="pasteError" class="add-game-error" role="alert">{{ pasteError }}</p>
+            <p class="add-game-hint" role="status">
+              <template v-if="pasteAdded">Added {{ pasteAdded }} of {{ pasteAdded + pasteFailed }}.</template>
+              <template v-if="pasteFailed"> {{ pasteFailed }} failed. Fix them and retry.</template>
+            </p>
+            <div class="add-game-title-warning-actions">
+              <button
+                v-if="!pasteDone"
+                type="button"
+                class="ui-card-btn ui-card-btn--primary"
+                data-paste-confirm
+                :aria-disabled="pasteCanConfirm ? undefined : 'true'"
+                @click="confirmPaste"
+              >
+                {{ pasteBusy ? "Adding…" : pasteConfirmLabel }}
+              </button>
+              <button type="button" class="ui-card-btn" data-paste-cancel :disabled="pasteBusy" @click="closePastePreview">
+                {{ pasteAdded ? "Done" : "Cancel" }}
+              </button>
+            </div>
+          </div>
+
+          <div v-if="selectedItems.length" class="space-y-1" data-selected-items>
+            <h4 class="add-game-label settings-field-label">Selected links</h4>
+            <ul class="add-game-selected">
+              <li v-for="item in selectedItems" :key="item.key" class="add-game-selected-item" :data-selected-item="item.key">
+                <span class="min-w-0 truncate" :title="item.url">{{ item.label }} <span class="font-mono">{{ item.id }}</span></span>
+                <button
+                  type="button"
+                  class="ui-icon-btn add-game-selected-remove"
+                  :aria-label="`Remove ${item.label} ${item.id}`"
+                  :data-remove-item="item.key"
+                  @click="removeSelected(item)"
+                >
+                  <IconX class="w-4 h-4" aria-hidden="true" />
+                </button>
+              </li>
+            </ul>
             <p v-if="shownF95Error" id="add-game-f95-error" class="add-game-error" role="alert">{{ shownF95Error }}</p>
             <div v-else-if="fieldError('f95')" id="add-game-f95-error" class="add-game-error" role="alert">
               <span>{{ fieldError('f95')?.message }}</span>
               <button v-if="fieldError('f95')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('f95')?.gameId ?? 0)">Open the game</button>
             </div>
-          </div>
-
-          <div v-if="showLc">
-            <label for="add-game-lc-url" class="add-game-label settings-field-label">LewdCorner thread URL</label>
-            <input
-              id="add-game-lc-url"
-              ref="lcInput"
-              v-model="lcUrl"
-              type="text"
-              autocomplete="off"
-              placeholder="https://lewdcorner.com/threads/..."
-              class="settings-input w-full"
-              :aria-invalid="!!(shownLcError || fieldError('lc'))"
-              :aria-describedby="[shownLcError || fieldError('lc') ? 'add-game-lc-error' : '', lookupText ? 'add-game-lookup-status' : ''].filter(Boolean).join(' ') || undefined"
-              @change="lcTouched = true; lookupPartner('lc')"
-              @blur="lcTouched = true"
-              @keydown.enter.prevent="attemptSave"
-            />
             <p v-if="shownLcError" id="add-game-lc-error" class="add-game-error" role="alert">{{ shownLcError }}</p>
             <div v-else-if="fieldError('lc')" id="add-game-lc-error" class="add-game-error" role="alert">
               <span>{{ fieldError('lc')?.message }}</span>
@@ -1243,7 +2104,7 @@ const save = () => {
           <!-- One live line for the catalog lookup of either thread link. It stays in
                the page so screen readers announce each change; empty, it takes no room. -->
           <p id="add-game-lookup-status" role="status" class="add-game-hint add-game-lookup">{{ lookupText }}</p>
-          <div v-if="suggestedLinks.length" class="add-game-match-candidates" data-suggested-links>
+          <div v-if="offeredLinks.length" class="add-game-match-candidates" data-suggested-links>
             <p class="add-game-hint">The catalog links these pages to this game. They are saved only if you select them.</p>
             <MatchIdentityPicker
               :identities="suggestedIdentities"
@@ -1265,47 +2126,29 @@ const save = () => {
             </button>
           </div>
 
-          <div>
-            <label for="add-game-site-page" class="add-game-label settings-field-label">Other site pages</label>
-            <textarea
-              id="add-game-site-page"
-              ref="sitePagesInput"
-              v-model="otherSitePages"
-              autocomplete="off"
-              class="settings-input w-full"
-              rows="2"
-              placeholder="One URL per line"
-              :aria-invalid="!!fieldError('site')"
-              :aria-describedby="fieldError('site') ? 'add-game-site-error' : undefined"
-            />
-            <div v-if="activeBookmarkCandidate" class="add-game-bookmark-confirm" role="region" aria-label="Confirm personal bookmark" data-bookmark-confirm>
-              <p class="add-game-hint">
-                wLib does not know this site. Save <span class="font-mono" style="color: var(--text-primary)">{{ activeBookmarkCandidate.url }}</span> as a personal bookmark?
-              </p>
-              <p class="add-game-hint">Bookmarks are personal references only and travel with your library, including query strings.</p>
-              <div>
-                <label for="add-game-bookmark-confirm-label" class="add-game-label settings-field-label">Label (optional)</label>
-                <input
-                  id="add-game-bookmark-confirm-label"
-                  ref="addBookmarkConfirmLabelInput"
-                  v-model="pendingBookmarkLabel"
-                  type="text"
-                  autocomplete="off"
-                  placeholder="Creator page, devlog…"
-                  class="settings-input w-full"
-                  @keydown.enter.prevent="confirmPendingBookmark"
-                  @keydown.esc.stop.prevent="cancelPendingBookmark"
-                />
-                <p v-if="pendingBookmarkError" class="add-game-error" role="alert">{{ pendingBookmarkError }}</p>
-              </div>
-              <div class="add-game-title-warning-actions">
-                <button type="button" class="ui-card-btn ui-card-btn--primary" data-confirm-bookmark @click="confirmPendingBookmark">Save as bookmark</button>
-                <button type="button" class="ui-card-btn" data-cancel-bookmark @click="cancelPendingBookmark">Cancel</button>
-              </div>
+          <div v-if="activeBookmarkCandidate" class="add-game-bookmark-confirm" role="region" aria-label="Confirm personal bookmark" data-bookmark-confirm>
+            <p class="add-game-hint">
+              wLib does not know this site. Save <span class="font-mono" style="color: var(--text-primary)">{{ activeBookmarkCandidate.url }}</span> as a personal bookmark?
+            </p>
+            <p class="add-game-hint">Bookmarks are personal references only and travel with your library, including query strings.</p>
+            <div>
+              <label for="add-game-bookmark-confirm-label" class="add-game-label settings-field-label">Label (optional)</label>
+              <input
+                id="add-game-bookmark-confirm-label"
+                ref="addBookmarkConfirmLabelInput"
+                v-model="pendingBookmarkLabel"
+                type="text"
+                autocomplete="off"
+                placeholder="Creator page, devlog…"
+                class="settings-input w-full"
+                @keydown.enter.prevent="confirmPendingBookmark"
+                @keydown.esc.stop.prevent="cancelPendingBookmark"
+              />
+              <p v-if="pendingBookmarkError" class="add-game-error" role="alert">{{ pendingBookmarkError }}</p>
             </div>
-            <div v-else-if="fieldError('site')" id="add-game-site-error" class="add-game-error" role="alert">
-              <span>{{ fieldError('site')?.message }}</span>
-              <button v-if="fieldError('site')?.gameId" type="button" class="ui-card-btn" @click="emit('open-game', fieldError('site')?.gameId ?? 0)">Open the game</button>
+            <div class="add-game-title-warning-actions">
+              <button type="button" class="ui-card-btn ui-card-btn--primary" data-confirm-bookmark @click="confirmPendingBookmark">Save as bookmark</button>
+              <button type="button" class="ui-card-btn" data-cancel-bookmark @click="cancelPendingBookmark">Cancel</button>
             </div>
           </div>
 
@@ -1389,15 +2232,6 @@ const save = () => {
             <p v-if="newBookmarkError || fieldError('bookmarks')" class="add-game-error" role="alert">
               {{ newBookmarkError || fieldError('bookmarks')?.message }}
             </p>
-          </div>
-
-          <div v-if="links.length">
-            <h4 class="add-game-label settings-field-label">Store links</h4>
-            <ul class="add-game-store-links">
-              <li v-for="link in links" :key="`${link.source}:${link.id}`" class="add-game-store-link">
-                {{ storeLabel(link.source) }} <span class="font-mono">{{ link.id }}</span>
-              </li>
-            </ul>
           </div>
 
           <div
@@ -1590,36 +2424,38 @@ const save = () => {
               type="text"
               autocomplete="off"
               class="settings-input w-full"
-              :aria-describedby="f95Url.trim() && !developer.trim() ? 'add-game-developer-hint' : undefined"
+              :aria-describedby="f95Url.trim() && !developer.trim() && layers.typed.developer === undefined ? 'add-game-developer-hint' : undefined"
               @keydown.enter.prevent="attemptSave"
             />
-            <p v-if="f95Url.trim() && !developer.trim()" id="add-game-developer-hint" class="add-game-hint mt-2">
+            <p v-if="f95Url.trim() && !developer.trim() && layers.typed.developer === undefined" id="add-game-developer-hint" class="add-game-hint mt-2">
               Filled from the F95 thread when left empty.
             </p>
           </div>
-          <template v-if="showDetailFields">
-            <div>
-              <label for="add-game-version" class="add-game-label settings-field-label">Installed version</label>
-              <input
-                id="add-game-version"
-                v-model="version"
-                type="text"
-                autocomplete="off"
-                class="settings-input w-full font-mono"
-                aria-describedby="add-game-version-hint"
-                @keydown.enter.prevent="attemptSave"
-              />
-              <p id="add-game-version-hint" class="add-game-hint mt-2">{{ versionHint }}</p>
-            </div>
-            <div>
-              <label for="add-game-tags" class="add-game-label settings-field-label">Tags</label>
-              <input id="add-game-tags" v-model="tags" type="text" autocomplete="off" class="settings-input w-full" placeholder="Comma-separated tags" @keydown.enter.prevent="attemptSave" />
-            </div>
-            <div>
-              <label for="add-game-cover" class="add-game-label settings-field-label">Cover image URL</label>
-              <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
-            </div>
-          </template>
+          <div>
+            <label for="add-game-engine" class="add-game-label settings-field-label">Engine</label>
+            <input id="add-game-engine" v-model="engine" type="text" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
+          </div>
+          <div>
+            <label for="add-game-version" class="add-game-label settings-field-label">Installed version</label>
+            <input
+              id="add-game-version"
+              v-model="version"
+              type="text"
+              autocomplete="off"
+              class="settings-input w-full font-mono"
+              aria-describedby="add-game-version-hint"
+              @keydown.enter.prevent="attemptSave"
+            />
+            <p id="add-game-version-hint" class="add-game-hint mt-2">{{ versionHint }}</p>
+          </div>
+          <div>
+            <label for="add-game-tags" class="add-game-label settings-field-label">Tags</label>
+            <input id="add-game-tags" v-model="tags" type="text" autocomplete="off" class="settings-input w-full" placeholder="Comma-separated tags" @keydown.enter.prevent="attemptSave" />
+          </div>
+          <div>
+            <label for="add-game-cover" class="add-game-label settings-field-label">Cover image URL</label>
+            <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
+          </div>
         </section>
 
         <section class="add-game-launch" aria-label="Launch options">
@@ -1681,7 +2517,7 @@ const save = () => {
         <button
           type="button"
           class="add-game-archive ui-card-btn"
-          :disabled="saving || isSubmitting || !!lcError || !!f95Error || findingPartner"
+          :disabled="!!pasteRows || saving || isSubmitting || !!lcError || !!f95Error || findingPartner"
           @click="installFromArchive"
         >
           <IconArchive class="ui-action-icon" aria-hidden="true" />
@@ -1694,7 +2530,7 @@ const save = () => {
           <button
             type="button"
             class="ui-card-btn ui-card-btn--primary"
-            :aria-disabled="saveBlock ? 'true' : undefined"
+            :aria-disabled="!canSave ? 'true' : undefined"
             :aria-describedby="saveReason ? 'add-game-save-reason' : undefined"
             @click="attemptSave"
           >
@@ -1808,26 +2644,134 @@ html.tv-mode .add-game-dialog {
   white-space: nowrap;
 }
 
-.add-game-store-links {
+/* The shared input: a positioned list under the field. */
+.add-game-lookup-field {
+  position: relative;
+}
+.add-game-search-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.375rem;
+}
+.add-game-suggestions {
+  display: flex;
+  flex-direction: column;
+  margin-top: 0.25rem;
+  max-height: 16rem;
+  overflow-y: auto;
+  padding: 0.25rem;
+  border: 1px solid var(--border);
+  border-radius: 0.625rem;
+  background: var(--bg-raised);
+}
+.add-game-suggestion {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  width: 100%;
+  padding: 0.5rem 0.625rem;
+  border-radius: 0.5rem;
+  text-align: left;
+  color: var(--text-primary);
+  font-size: 0.875rem;
+}
+.add-game-suggestion--active,
+.add-game-suggestion:focus-visible {
+  background: var(--bg-surface);
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+.add-game-suggestion[aria-disabled="true"] {
+  color: var(--text-muted);
+  cursor: default;
+}
+.add-game-suggestion-label {
+  overflow-wrap: anywhere;
+}
+.add-game-suggestion-detail {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+@media (pointer: coarse) {
+  .add-game-suggestion {
+    min-height: 2.75rem;
+  }
+}
+
+/* Selected links: one removable item per identity. */
+.add-game-selected {
   display: flex;
   flex-wrap: wrap;
   gap: 0.5rem;
 }
-.add-game-store-link {
+.add-game-selected-item {
   display: inline-flex;
-  align-items: baseline;
-  gap: 0.375rem;
+  align-items: center;
+  gap: 0.25rem;
   max-width: 100%;
-  padding: 0.25rem 0.625rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.625rem;
   border: 1px solid var(--border);
   border-radius: 0.625rem;
   background: var(--bg-raised);
   font-size: 0.75rem;
   color: var(--text-secondary);
-  overflow-wrap: anywhere;
 }
-.add-game-store-link .font-mono {
+.add-game-selected-item .font-mono {
   color: var(--text-primary);
+}
+.add-game-selected-remove {
+  width: 1.75rem;
+  height: 1.75rem;
+}
+
+/* Several pasted links: grouping choice and one row per line. */
+.add-game-paste {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  padding: 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--bg-raised);
+}
+.add-game-paste-mode {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1rem;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+}
+.add-game-paste-mode legend {
+  width: 100%;
+  margin-bottom: 0.25rem;
+}
+.add-game-paste-mode label,
+.add-game-paste-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.add-game-paste-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.add-game-paste-row {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding-top: 0.5rem;
+  border-top: 1px solid var(--border);
+}
+.add-game-paste-row p {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
 }
 
 /* The game preview: the cover carries the color; the frame stays neutral. */

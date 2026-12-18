@@ -31,6 +31,7 @@ import type {
 import { downloadSites } from "../../utils/lewdcorner.ts";
 import { migrationSkip, sourceInUse } from "../../utils/gameSources.ts";
 import { readMockGames } from "./games.ts";
+import { classifyMockManualLink } from "./siteLinks.ts";
 import { readMockSettings } from "./settings.ts";
 import { mockDlsiteAccount } from "./dlsiteAccount.ts";
 
@@ -617,6 +618,111 @@ const links = (entry: MockEntry): StoreLink[] => [
   ...(entry.animesharing_id !== null ? [{ source: "animesharing", id: String(entry.animesharing_id), url: `https://www.anime-sharing.com/threads/${entry.animesharing_id}/` }] : []),
 ] as StoreLink[];
 
+
+const LOOKUP_LABELS: Record<string, string> = {
+  f95: "F95Zone", lc: "LewdCorner", dlsite: "DLsite", steam: "Steam", itch: "itch.io",
+  fanza: "FANZA / DMM", vndb: "VNDB", ryuugames: "Ryuugames", animesharing: "Anime-Sharing",
+};
+const LOOKUP_CODE = /^(?:(?:RJ|VJ|BJ)\d{6}(?:\d{2})?|v[1-9]\d{0,6})$/i;
+const LOOKUP_URL = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.|(?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+\/)/i;
+
+const lookupLines = (text: string): string[] => {
+  const lines = text.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  if (lines.length === 1) {
+    const tokens = lines[0]!.split(/\s+/);
+    if (tokens.length > 1 && tokens.every((token) => LOOKUP_URL.test(token))) return tokens;
+  }
+  return lines;
+};
+
+/** The mock of `lookup_add_game_input` (core/add_game_lookup.py). */
+const mockLookupAddGameInput = (raw: unknown, games: GameRecord[], catalogEnabled: boolean, building: boolean) => {
+  if (typeof raw !== "string") {
+    return { success: false, error: "Enter a title, game address or game code.", error_code: "invalid_query" };
+  }
+  const settings = readMockSettings();
+  const off = settings.effective_sources_off;
+  const catalog = !catalogEnabled ? "off" : building ? "not_ready" : "ready";
+  const items = catalog === "ready" ? allMockMatchItems().map((item) => ({
+    ...item,
+    f95_id: off.includes("f95") ? null : item.f95_id,
+    lc_id: off.includes("lc") ? null : item.lc_id,
+    ...(off.includes("steam") && { steam_id: null }),
+    ...(off.includes("dlsite") && { dlsite_ids: [] }),
+  })) : [];
+  const groupOf = (site: string, id: string) => items.find((item) =>
+    (site === "f95" && String(item.f95_id) === id) ||
+    (site === "lc" && String(item.lc_id) === id) ||
+    (site === "dlsite" && (item.dlsite_ids ?? []).includes(id.toUpperCase())) ||
+    (site === "steam" && String(item.steam_id ?? "") === id));
+  const identityReply = (site: string, id: string, url: string) => {
+    const identity = { key: `${site}:${id}`, site, id, url, label: LOOKUP_LABELS[site] ?? site, enabled: !off.includes(site) };
+    const existing = findMockConflict(
+      site === "f95" ? url : "", site === "lc" ? url : "",
+      site === "f95" || site === "lc" ? [] : [{ source: site, id, url }], games,
+    );
+    if (!identity.enabled) {
+      return { kind: "identity", identity, existing, candidate: null, error: `${identity.label} is turned off in Settings.`, error_code: "site_off" };
+    }
+    const group = groupOf(site, id);
+    const candidate = group ? buildMockCandidate(group, 1, games, settings.lc_enabled, undefined, identity.key) : null;
+    return { kind: "identity", identity, existing, candidate: candidate?.selected === identity.key ? candidate : null };
+  };
+  const line = (text: string, allowText: boolean): Record<string, unknown> => {
+    if (LOOKUP_URL.test(text)) {
+      const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`;
+      const result = classifyMockManualLink(url);
+      if (result.kind === "thread" || result.kind === "store_link") {
+        return identityReply(result.site || "", result.id || "", result.url || "");
+      }
+      if (result.kind === "unknown_host") return { kind: "bookmark", bookmark: { url: result.url || "", host: result.host || "" } };
+      return {
+        kind: result.kind === "malformed_known_site" ? "unsupported" : "invalid",
+        error: result.error || "Enter a valid web address.",
+        error_code: result.error_code || "invalid_site_url",
+      };
+    }
+    if (LOOKUP_CODE.test(text)) {
+      if (/^v\d/i.test(text)) return identityReply("vndb", text.toLowerCase(), `https://vndb.org/${text.toLowerCase()}`);
+      const code = text.toUpperCase();
+      return identityReply("dlsite", code, `https://www.dlsite.com/maniax/work/=/product_id/${code}.html`);
+    }
+    if (!allowText) {
+      return { kind: "invalid", error: "Each line must be a game page address or game code.", error_code: "not_a_link" };
+    }
+    if (catalog !== "ready" || text.length < 2) return { kind: "text", results: [] };
+    const wanted = squashName(text);
+    const found = items
+      .filter((item) => squashName(item.title).includes(wanted))
+      .sort((a, b) => {
+        const rank = (title: string) => squashName(title) === wanted ? 0 : squashName(title).startsWith(wanted) ? 1 : 2;
+        return rank(a.title) - rank(b.title);
+      });
+    const results = found.slice(0, 8).flatMap((item) => {
+      const candidate = buildMockCandidate(item, 1, games, settings.lc_enabled);
+      if (!candidate) return [];
+      return [{ ...candidate, library: candidate.conflict ? { game_id: candidate.conflict.id, state: "in_library" as const } : null }];
+    });
+    return { kind: "text", results, total: found.length };
+  };
+  const lines = lookupLines(raw.slice(0, 4000));
+  if (!lines.length) return { success: true, mock: true, catalog, kind: "empty" };
+  if (lines.length === 1) return { success: true, mock: true, catalog, ...line(lines[0]!, true) };
+  const seen = new Map<string, number>();
+  const rows = lines.slice(0, 50).map((text, index) => {
+    const reply = line(text, false);
+    const identity = reply.identity as { key: string } | undefined;
+    const bookmark = reply.bookmark as { url: string } | undefined;
+    const key = identity?.key ?? bookmark?.url ?? "";
+    if (key && seen.has(key)) {
+      return { index, text, kind: "repeat", repeat_of: seen.get(key), error: "This link is already in the list.", error_code: "repeated_link" };
+    }
+    if (key) seen.set(key, index);
+    return { index, text, ...reply };
+  });
+  return { success: true, mock: true, catalog, kind: "multi", rows, truncated: lines.length > 50 };
+};
+
 export class MockDiscover {
   private readonly created = new Set<number>();
   private undoSeq = 1;
@@ -748,6 +854,10 @@ export class MockDiscover {
     }
     const reviewResponse = this.respondMatchReview(method, args, library, building);
     if (reviewResponse !== undefined) return reviewResponse;
+    // The Add game lookup answers with the catalog off or loading too.
+    if (method === "lookup_add_game_input") {
+      return mockLookupAddGameInput(args[0], readMockGames(), library.catalogEnabled, building);
+    }
     if (!library.catalogEnabled) {
       if (method === "get_discover_status") return { success: true, mock: true, enabled: false, installed: false, ready: false, building: false, error: "", built_at: null };
       return { success: false, error: "The game catalog is turned off", error_code: "catalog_off" };

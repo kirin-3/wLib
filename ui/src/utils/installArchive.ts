@@ -30,6 +30,8 @@ export interface InstallArchiveRequest {
   archivePassword?: string | undefined;
   /** The version a queued download fetched; it labels the install unless the user edits it. */
   version?: string | undefined;
+  /** The Add Game dialog handed its draft over: it gets the draft back when the install is cancelled. */
+  returnToAddGame?: boolean | undefined;
 }
 
 /**
@@ -51,6 +53,18 @@ export function formatInstallError(res: { error?: string | undefined; error_code
 }
 
 export const INSTALL_ARCHIVE_EVENT = "wlib-install-archive";
+/**
+ * Tells the Add Game dialog how its archive hand-off ended: `installed` false
+ * (closed or replaced without an install) gives the dialog its draft back.
+ */
+export const ADD_GAME_HANDOFF_EVENT = "wlib-add-game-handoff";
+export interface AddGameHandoffDetail {
+  installed: boolean;
+}
+export const endAddGameHandoff = (installed: boolean): void => {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent<AddGameHandoffDetail>(ADD_GAME_HANDOFF_EVENT, { detail: { installed } }));
+};
 
 export const openInstallArchive = (request: InstallArchiveRequest = {}): void => {
   if (typeof window === "undefined") return;

@@ -802,6 +802,11 @@ def _identity(kind: str, value: str) -> tuple[str, str]:
     return kind, value
 
 
+def identity_form(kind: str, value: str) -> tuple[str, str]:
+    """The `entry_ids` form of a site identity (DLsite upper, VNDB lower, ...)."""
+    return _identity(kind, value)
+
+
 def sites_off_key(sites_off: Iterable[str]) -> str:
     """The `META_SITES_OFF` value of a set of turned-off sites."""
     return ",".join(sorted({site for site in sites_off if site in SITE_BITS}))
@@ -1354,6 +1359,8 @@ def search(
     path: str | os.PathLike[str],
     query: DiscoverQuery,
     identities: Iterable[LibraryIdentity] = (),
+    *,
+    prioritize_title: bool = False,
 ) -> dict[str, object]:
     """One page of games: `{games, total, next_offset}` (`next_offset` None at the end)."""
     with closing(_open(path)) as conn:
@@ -1363,9 +1370,15 @@ def search(
             tuple[int],
             conn.execute(f"SELECT COUNT(*) FROM games{where}", args).fetchone(),
         )[0]
+        order = SORTS[query.sort]
+        if prioritize_title:
+            # Apply Add game's exact and prefix priority before the page limit.
+            needle = normalize_text(query.search)
+            order = "sort_title = ? DESC, instr(sort_title, ?) = 1 DESC, " + order
+            args.extend((needle, needle))
         rows = _rows_with_args(
             conn,
-            f"SELECT {_CARD_COLUMNS} FROM games{where} ORDER BY {SORTS[query.sort]} "
+            f"SELECT {_CARD_COLUMNS} FROM games{where} ORDER BY {order} "
             + "LIMIT ? OFFSET ?",
             [*args, query.limit, query.offset],
         )

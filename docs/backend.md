@@ -328,6 +328,77 @@ never turns a tie into a sure match. The preview builders
 (`default_identity`, `build_match_candidate`, `build_match_result`) live in
 `core/match_selection.py` so the background review can use them.
 
+### Add game lookup
+
+`DiscoverMixin.lookup_add_game_input(query)` reads the one input of the Add
+game dialog (`core/add_game_lookup.py`). It uses local data only: URL and
+identity helpers, the library database and the read-only Discover index. It
+sends no web request and writes nothing. `query` must be a string (else
+`error_code: "invalid_query"`); the first 4000 characters are read.
+
+The text is read in this order, so a code or a mistyped URL never becomes an
+unrelated title match:
+
+1. Two or more non-empty lines, or one line of several URLs: `kind: "multi"`.
+2. A web address (with a scheme, `www.`, or `host.tld/path`): `identity`,
+   `bookmark`, `unsupported` or `invalid`, from `classify_manual_link_url()`.
+3. An exact work code, DLsite `RJ`/`VJ`/`BJ` with 6 or 8 digits or VNDB
+   `v123`: `identity`.
+4. Other text: `text`, a title search of at most 8 Discover results (2 or more
+   characters). Add game ranks exact and prefix matches ahead of rating in
+   the index query, before limiting the results. Discover keeps its own sort.
+
+Every reply has `success` and `catalog` (`"ready"`, `"off"` or `"not_ready"`).
+Without a ready index a reply still says what the text is; title search then
+returns `results: []`, and identities have `candidate: null`.
+
+| `kind` | Other keys |
+|---|---|
+| `empty` | none |
+| `text` | `results`: match candidates (the `build_match_candidate()` shape) plus `library` (`{game_id, state}` or `null`); `total` |
+| `identity` | `identity` `{key, site, id, url, label, enabled}`; `existing` (`{id, title}` of the library game that has it, or `null`); `candidate` (its catalog group, or `null`). A site turned off on this device has `enabled: false`, `error_code: "site_off"` and no candidate. |
+| `bookmark` | `bookmark` `{url, host}`: an unfamiliar host. Saving it needs the user's confirmation. |
+| `unsupported` | `error`, `error_code: "malformed_known_site"`: a known site's page that is not a game page |
+| `invalid` | `error`, `error_code` |
+| `multi` | `rows` (at most 50) and `truncated`. Each row is `{index, text, kind, ...}` with the keys of one `identity`, `bookmark`, `unsupported` or `invalid` line. A plain title line is `invalid` with `error_code: "not_a_link"`. A link already in an earlier row is `kind: "repeat"` with `repeat_of`. |
+
+Candidates leave out identities of sites turned off, and their `selected`
+default is the identity the text named. If the group cannot select that
+identity (for example when automatic LC discovery is off), a direct link
+remains usable on its own. `add_game()` rechecks the selection at submit.
+
+### Add game submit
+
+`add_game()` takes three more optional bridge arguments after
+`catalog_match` (older callers send none and are unchanged):
+
+- `cleared_fields`: `{field: hidden value}` for fields the user emptied on
+  purpose (`title`, `version`, `rating`, `developer`, `engine`, `coverImage`,
+  `tags`; else `error_code: "invalid_cleared_fields"`). The add's own catalog
+  fill skips them. For a new game, `_keep_cleared_fields()` stores the hidden
+  value as the field's `thread_details_baseline` value (developer, engine,
+  cover), so the source rules read the empty field as the user's choice, and
+  cleared tags set `tags_user_edited`. Rating follows its source.
+- `request_id`: up to 100 characters of `A-Z a-z 0-9 - _` (else
+  `invalid_request_id`). `_AddRequests` keeps the result of the last 500
+  successful IDs in memory: the same ID returns that result with
+  `repeated: true` while the game exists, and adds nothing. An ID that is
+  still running returns `error_code: "add_in_progress"`. A failed request can
+  be sent again with its ID.
+- `entered_identities`: up to 100 `site:id` keys the user chose in the
+  shared input (else `invalid_entered_identities`). Each site must not be
+  turned off now (`error_code: "site_off"` with `site`), and each key must be
+  in the submission (`stale_selection`). Two different work IDs for the same
+  site fail with `identity_conflict`. Site checks ignore case.
+
+An executable with no known installed version keeps that value empty.
+A catalog release can supply a reference version for a wishlist entry.
+
+`catalog_match` keeps its own recheck (`validate_add_match()`: the group,
+eligible sites, LC rules and conflicts). Personal bookmarks are validated
+again (`validate_personal_bookmarks()`). Duplicates of an exact identity
+return `duplicate_url` with `existing_game_id`.
+
 ### Catalog match review
 
 `core/match_review.py` suggests catalog matches for unlinked games in the

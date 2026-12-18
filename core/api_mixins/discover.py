@@ -104,6 +104,44 @@ class DiscoverMixin(LibraryMixin):
         except (sqlite3.Error, OSError) as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
 
+    def lookup_add_game_input(self, query: object = "") -> dict[str, object]:
+        """Read the shared Add game input from local data only.
+
+        See `core/add_game_lookup.py` for the order (several links, web
+        address, work code, title search) and `docs/backend.md` for the
+        reply. A title search needs the Discover index; without it the
+        reply still says what the text is, with no results.
+        """
+        from core.add_game_lookup import CatalogState, lookup_input
+        from core.api_mixins.library import resolve_ryuugames_permalink
+
+        catalog: CatalogState = (
+            "off"
+            if not self._catalog_enabled()
+            else "ready"
+            if self.discover_index.ready()
+            else "not_ready"
+        )
+        try:
+            return lookup_input(
+                query,
+                catalog=catalog,
+                index_path=str(self.discover_index.path)
+                if catalog == "ready"
+                else None,
+                off=sites_off(),
+                library_identities=self._library_identities()
+                if catalog == "ready"
+                else (),
+                resolve_ryuu=resolve_ryuugames_permalink,
+            )
+        except (sqlite3.Error, OSError) as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not read the catalog",
+                "error_code": "catalog_error",
+            }
+
     def _discover_card(self, key: object) -> dict[str, object] | None:
         if not isinstance(key, str) or not key or len(key) > 200:
             return None

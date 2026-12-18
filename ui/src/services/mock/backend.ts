@@ -220,6 +220,8 @@ const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
 ]);
 
 export class MockBackend {
+  // Successful adds by request ID, as `add_game` keeps them (a repeated submit adds nothing).
+  _mockAddRequests = new Map<string, Record<string, unknown>>();
   _mockRunningGames = new Set<number>();
   _mockCompanionRuns = new Set<string>();
   _mockCompanionWine = new Set<number>();
@@ -469,6 +471,27 @@ export class MockBackend {
 
   // Fallback mocks
   respond(method: string, args: unknown[]): unknown {
+    if (method === "add_game") return this._mockAddGameOnce(args);
+    return this._respond(method, args);
+  }
+
+  // The request ID and chosen-identity checks of `add_game` (docs/backend.md "Add game submit").
+  _mockAddGameOnce(args: unknown[]): unknown {
+    const requestId = typeof args[30] === "string" ? args[30] : "";
+    const done = requestId ? this._mockAddRequests.get(requestId) : undefined;
+    if (done && readMockGames().some((game) => game.id === done.id)) return { ...done, repeated: true };
+    const entered = Array.isArray(args[31]) ? args[31].filter((key): key is string => typeof key === "string") : [];
+    const off = readMockSettings().effective_sources_off;
+    const site = entered.map((key) => key.split(":")[0] ?? "").find((item) => off.includes(item));
+    if (site) {
+      return { success: false, error_code: "site_off", site, error: `${site} is turned off in Settings. Remove its link to add the game.` };
+    }
+    const result = this._respond("add_game", args) as Record<string, unknown>;
+    if (requestId && result?.success === true && typeof result.id === "number") this._mockAddRequests.set(requestId, result);
+    return result;
+  }
+
+  _respond(method: string, args: unknown[]): unknown {
     const unavailable: ApiErrorResult = {
       success: false,
       mock: true,
@@ -506,6 +529,7 @@ export class MockBackend {
       case "add_discover_game":
       case "discard_discover_game":
       case "match_game_names":
+      case "lookup_add_game_input":
       case "match_library_games":
       case "apply_game_match":
       case "unlink_game_thread":

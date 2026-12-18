@@ -60,6 +60,7 @@ import { changedInfoOfFinishedRefresh, libraryRefreshAfterPoll, shouldScanDownlo
 import { waitForStartupGate } from "./utils/startupGate";
 import {
   INSTALL_ARCHIVE_EVENT,
+  endAddGameHandoff,
   type InstallArchiveRequest,
   type InstallArchiveSeed,
 } from "./utils/installArchive";
@@ -230,13 +231,26 @@ const pollSyncStatus = async () => {
 
 // Install-from-archive dialog (global so any view or toast can open it).
 const showInstallModal = ref(false);
+// The open install came from the Add Game dialog, which waits for its draft back.
+let installReturnsToAddGame = false;
+const finishAddGameHandoff = (installed: boolean) => {
+  if (!installReturnsToAddGame) return;
+  installReturnsToAddGame = false;
+  endAddGameHandoff(installed);
+};
 watch(showInstallModal, value => {
   updateDownloads.setInstallDialogOpen(value);
   if (!value) {
     installArchivePassword.value = "";
     installVersion.value = "";
+    // Closed without an install: the Add Game dialog opens again with its edits.
+    finishAddGameHandoff(false);
   }
 });
+const onArchiveInstalled = (archivePath: string) => {
+  finishAddGameHandoff(true);
+  updateDownloads.markInstalled(archivePath);
+};
 const installGame = ref<GameRecord | null>(null);
 const installArchivePath = ref("");
 const installArchivePassword = ref("");
@@ -258,6 +272,9 @@ const runInstallArchiveRequest = async (detail: InstallArchiveRequest) => {
   }
   // A newer request superseded this one while the game was resolving.
   if (requestId !== installRequestId) return;
+  // Another request replaces an Add Game hand-off: that dialog gets its draft back.
+  finishAddGameHandoff(false);
+  installReturnsToAddGame = detail.returnToAddGame === true;
   // Set game and archive together so an open dialog re-seeds once per request.
   installGame.value = game;
   installArchivePath.value = detail.archivePath || "";
@@ -1116,7 +1133,7 @@ onUnmounted(() => {
       <InstallArchiveModal
         v-model="showInstallModal"
         :game="installGame"
-        @installed="updateDownloads.markInstalled"
+        @installed="onArchiveInstalled"
         :preselected-archive="installArchivePath"
         :archive-password="installArchivePassword"
         :download-version="installVersion"

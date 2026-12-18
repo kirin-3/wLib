@@ -51,17 +51,23 @@ async page => {
     const addDialog = page.getByRole('dialog', { name: 'Add game' });
     await addDialog.waitFor();
     await addDialog.locator('#add-game-title').fill('Bookmark Chronicle');
-    // Both archive hand-off and ordinary Save must allow confirmation before leaving Add.
-    const pages = addDialog.locator('#add-game-site-page');
-    await pages.fill('https://future-host.example/news');
-    await addDialog.getByRole('button', { name: 'Install from archive' }).click();
+    // An unknown host in the shared input is offered as a bookmark and needs confirmation.
+    const lookup = addDialog.locator('#add-game-lookup');
+    await lookup.fill('https://future-host.example/news');
+    const offer = addDialog.locator('[data-lookup-option="bookmark"]');
+    await offer.waitFor();
+    await offer.click();
     await addDialog.locator('[data-bookmark-confirm]').waitFor();
     await addDialog.locator('[data-cancel-bookmark]').click();
+    check(await lookup.evaluate(el => el === document.activeElement), 'Cancel did not return focus to the shared input');
     const save = addDialog.getByRole('button', { name: 'Save to library' });
-    await save.click();
+    await lookup.fill('');
+    await lookup.fill('https://future-host.example/news');
+    await offer.waitFor();
+    await offer.click();
     await addDialog.locator('#add-game-bookmark-confirm-label').fill('News');
     await addDialog.locator('[data-confirm-bookmark]').click();
-    check((await pages.inputValue()) === '', 'Confirmed address left in Other site pages');
+    check((await lookup.inputValue()) === '', 'Confirmed address left in the shared input');
     const editDraft = addDialog.getByRole('button', { name: 'Edit bookmark News' });
     await editDraft.click();
     const draftLabel = addDialog.getByLabel('Bookmark label', { exact: true });

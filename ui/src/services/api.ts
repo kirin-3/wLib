@@ -2827,6 +2827,82 @@ export interface GameMatchNameInput {
   folder?: string | undefined;
 }
 
+/** Optional `add_game` data from the Add game dialog (see docs/backend.md "Add game lookup"). */
+export interface AddGameExtra {
+  /** Fields the user emptied on purpose, with the value they hid: never filled at add. */
+  cleared_fields?: Partial<Record<"title" | "developer" | "engine" | "tags" | "coverImage" | "rating" | "version", string>> | undefined;
+  /** The same ID for a repeated submit of one draft or row: a second success adds nothing. */
+  request_id?: string | undefined;
+  /** `site:id` keys the user chose in the shared input; each must still be allowed. */
+  entered_identities?: string[] | undefined;
+}
+
+/** How the shared Add game input was read (`lookup_add_game_input`). */
+export type AddGameLookupKind =
+  | "empty"
+  | "text"
+  | "identity"
+  | "bookmark"
+  | "invalid"
+  | "unsupported"
+  | "multi";
+/** Discover search state for the lookup: results need "ready". */
+export type AddGameLookupCatalog = "ready" | "off" | "not_ready";
+
+/** One exact site identity read from a URL or a work code. */
+export interface AddGameLookupIdentity {
+  /** `site:id`, as match candidates and `catalog_match` use it. */
+  key: string;
+  site: string;
+  id: string;
+  url: string;
+  /** Site name for display, such as "DLsite". */
+  label: string;
+  /** False when the site is turned off on this device. */
+  enabled: boolean;
+}
+
+/** The library game that already has an identity. */
+export interface AddGameLookupOwner {
+  id: number;
+  title: string;
+}
+
+/** A Discover title result: a match candidate plus its library state. */
+export interface AddGameLookupResult extends GameMatchCandidate {
+  library: DiscoverLibraryMark | null;
+}
+
+/** One line of a paste of several links. */
+export interface AddGameLookupRow {
+  index: number;
+  text: string;
+  kind: "identity" | "bookmark" | "invalid" | "unsupported" | "repeat";
+  identity?: AddGameLookupIdentity;
+  existing?: AddGameLookupOwner | null;
+  candidate?: GameMatchCandidate | null;
+  bookmark?: BookmarkCandidate;
+  /** The earlier row with the same link (`kind` "repeat"). */
+  repeat_of?: number;
+  error?: string;
+  error_code?: string;
+}
+
+export interface AddGameLookupResponse extends ApiBasicResponse {
+  kind?: AddGameLookupKind;
+  catalog?: AddGameLookupCatalog;
+  identity?: AddGameLookupIdentity;
+  existing?: AddGameLookupOwner | null;
+  /** The catalog group of an identity, when the index has it. */
+  candidate?: GameMatchCandidate | null;
+  results?: AddGameLookupResult[];
+  total?: number;
+  bookmark?: BookmarkCandidate;
+  rows?: AddGameLookupRow[];
+  /** More than 50 lines: the rest were left out. */
+  truncated?: boolean;
+}
+
 export interface MatchGameNamesResponse extends ApiBasicResponse {
   results?: GameMatchResult[];
 }
@@ -3252,6 +3328,7 @@ class ApiService {
     ownership: GameOwnership | "" = "",
     personal_bookmarks?: PersonalBookmark[],
     catalog_match?: CatalogMatchSelection,
+    extra?: AddGameExtra,
   ): Promise<AddGameResponse> {
     return this.invokeLibraryChange(
       "add_game",
@@ -3282,8 +3359,16 @@ class ApiService {
       thread_states_seen_at,
       original_title,
       ownership,
-      ...(catalog_match ? [personal_bookmarks ?? null, catalog_match] :
-        personal_bookmarks !== undefined ? [personal_bookmarks] : []),
+      ...(extra
+        ? [
+          personal_bookmarks ?? null,
+          catalog_match ?? null,
+          extra.cleared_fields ?? null,
+          extra.request_id ?? null,
+          extra.entered_identities ?? null,
+        ]
+        : catalog_match ? [personal_bookmarks ?? null, catalog_match] :
+          personal_bookmarks !== undefined ? [personal_bookmarks] : []),
     );
   }
 
@@ -4001,6 +4086,11 @@ class ApiService {
   /** Removes a game Discover added for a download that never started; the backend decides. */
   async discardDiscoverGame(gameId: number): Promise<DiscoverDiscardResponse> {
     return this.invoke<DiscoverDiscardResponse>("discard_discover_game", gameId);
+  }
+
+  /** Reads the shared Add game input from local data: links, work codes or a title search. */
+  async lookupAddGameInput(query: string): Promise<AddGameLookupResponse> {
+    return this.invoke<AddGameLookupResponse>("lookup_add_game_input", query);
   }
 
   /** Matches up to 500 `{name, folder}` entries against the local Discover index. */

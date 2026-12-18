@@ -142,7 +142,7 @@ import {
   IconPuzzle,
 } from "@tabler/icons-vue";
 import { api, onWebviewReady } from "../services/api";
-import type { CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
+import type { AddGameExtra, CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
 import { ownershipReviewBannerSummary } from "../utils/ownershipReview";
@@ -316,6 +316,9 @@ interface AddGamePayload {
   launch_mode?: LaunchMode;
   command_line_args?: string;
   screenshots?: string[];
+  cleared_fields?: AddGameExtra["cleared_fields"];
+  request_id?: string;
+  entered_identities?: string[];
 }
 
 interface PlaytimeTickDetail {
@@ -875,14 +878,19 @@ const viewSortOptions = computed(() =>
       effectiveSort.value.sortBy === field,
   ).map((field) => ({ value: field, label: SORT_FIELD_LABELS[field] })),
 );
+// Every way to add games besides the Add Game dialog. "Browse catalog" shows only while the catalog is on.
 const addMenuItems = computed<MenuButtonItem[]>(() => [
   { id: "import", label: "Import folder", icon: IconFolderPlus },
   { id: "archive", label: "Install from archive", icon: IconArchive },
+  { id: "external", label: "Import another library", icon: IconFileImport },
+  ...(catalogEnabled.value ? [{ id: "discover", label: "Browse catalog", icon: IconCompass }] : []),
   ...(matchReviewCount.value ? [{ id: "suggestions", label: "Suggested matches", icon: IconLink }] : []),
 ]);
 const chooseAddMenuItem = (id: string) => {
   if (id === "import") showImportModal.value = true;
   else if (id === "archive") openInstallArchive();
+  else if (id === "external") void router.push({ path: "/import-export", hash: "#external" });
+  else if (id === "discover") void router.push("/discover");
   else if (id === "suggestions") void openMatchReview();
 };
 
@@ -3767,6 +3775,11 @@ const handleAddGame = async (gameData: AddGamePayload) => {
       gameData.ownership || "",
       gameData.personal_bookmarks,
       gameData.catalog_match,
+      {
+        cleared_fields: gameData.cleared_fields,
+        request_id: gameData.request_id,
+        entered_identities: gameData.entered_identities,
+      },
     );
     if (result && result.success === false) {
       addGameError.value = addGameErrorFromResult(result, gameData, games.value);

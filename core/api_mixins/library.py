@@ -9,7 +9,7 @@ import sys
 import threading
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import closing
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from core import database, display_server, game_lookup, lewdcorner
 from core.f95zone import extract_thread_id, is_thread_url, thread_urls_match
@@ -81,7 +81,7 @@ def _catalog_gallery(game: Mapping[str, object]) -> list[str] | None:
     return f95
 
 
-def _resolve_ryuugames_permalink(url: str) -> StoreLink | None:
+def resolve_ryuugames_permalink(url: str) -> StoreLink | None:
     return next(
         (
             entry
@@ -137,7 +137,7 @@ def _manual_site_links(
             url,
             f95_url=threads.get("f95_url", f95_url),
             lc_url=threads.get("lc_url", lc_url),
-            resolve_ryuu=_resolve_ryuugames_permalink,
+            resolve_ryuu=resolve_ryuugames_permalink,
         )
         kind = result.get("kind")
         if kind == "thread":
@@ -178,6 +178,176 @@ def _existing_site_links(raw: object) -> list[StoreLink]:
         for link in coerce_store_links(raw)
         if thread_identity("f95", link["url"]) is None
     ]
+
+
+# The Add game dialog's field names for `cleared_fields`, and the library
+# column a cleared value stays out of (None: kept empty at add only).
+_CLEARABLE_FIELDS: dict[str, str | None] = {
+    "title": None,
+    "version": None,
+    "rating": None,
+    "developer": "developer",
+    "engine": "engine",
+    "coverImage": "cover_image_path",
+    "tags": "tags",
+}
+_MAX_ENTERED_IDENTITIES = 100
+_REQUEST_ID_CHARS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_"
+)
+
+
+def _cleared_add_fields(raw: object) -> dict[str, str] | None:
+    """`{field: hidden value}` from the bridge, or None when it is not valid."""
+    if raw is None:
+        return {}
+    if not isinstance(raw, Mapping):
+        return None
+    cleared: dict[str, str] = {}
+    for key, value in cast(Mapping[object, object], raw).items():
+        if key not in _CLEARABLE_FIELDS or not isinstance(value, str):
+            return None
+        cleared[cast(str, key)] = value[:4000]
+    return cleared
+
+
+def _entered_identity_keys(raw: object) -> list[str] | None:
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        return None
+    items = cast(list[object], raw)
+    if len(items) > _MAX_ENTERED_IDENTITIES:
+        return None
+    keys: list[str] = []
+    for item in items:
+        if not isinstance(item, str) or ":" not in item or len(item) > 300:
+            return None
+        keys.append(item)
+    return keys
+
+
+def _check_entered_identities(
+    entered: Sequence[str], submitted: set[str]
+) -> dict[str, object] | None:
+    """Each chosen identity must still be sent and its site still allowed."""
+    from core.source_choices import sites_off
+    from core.store_links import KNOWN_SITE_LABELS
+
+    off = sites_off()
+    wanted = {key.casefold() for key in submitted}
+    by_site: dict[str, str] = {}
+    for key in entered:
+        site, _, identity = key.casefold().partition(":")
+        if by_site.setdefault(site, identity) != identity:
+            return {
+                "success": False,
+                "error_code": "identity_conflict",
+                "error": f"Choose one {KNOWN_SITE_LABELS.get(site, site)} link for this game.",
+            }
+        if site in off:
+            label = KNOWN_SITE_LABELS.get(site, site)
+            return {
+                "success": False,
+                "error": f"{label} is turned off in Settings. Remove its link to add the game.",
+                "error_code": "site_off",
+                "site": site,
+            }
+        if key.casefold() not in wanted:
+            return {
+                "success": False,
+                "error": "A chosen link changed. Choose it again.",
+                "error_code": "stale_selection",
+            }
+    return None
+
+
+def _keep_cleared_fields(game_id: int, cleared: Mapping[str, str]) -> None:
+    """Keep the fields the user emptied on purpose empty after the add.
+
+    For a source field the hidden value becomes its baseline: the stored
+    empty value then differs from the source value, which the source rules
+    read as the user's choice (as when a filled field is cleared in Info).
+    Cleared tags count as edited tags. Rating follows its source and title
+    and version are not filled later, so they need nothing here.
+    """
+    from core.database import get_game, update_game
+    from core.thread_details import BASELINE_COLUMN
+
+    game = get_game(game_id)
+    if not game:
+        return
+    updates: dict[str, object] = {}
+    raw = game.get(BASELINE_COLUMN)
+    baseline: dict[str, object] = {}
+    if isinstance(raw, str) and raw.strip():
+        try:
+            decoded = cast(object, json.loads(raw))
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, dict):
+            baseline = dict(cast(dict[str, object], decoded))
+    for field, hidden in cleared.items():
+        column = _CLEARABLE_FIELDS.get(field)
+        if column is None or str(game.get(column) or "").strip():
+            continue
+        if column == "tags":
+            updates["tags_user_edited"] = True
+        elif hidden.strip():
+            baseline[column] = hidden.strip()
+    if baseline:
+        updates[BASELINE_COLUMN] = json.dumps(baseline, ensure_ascii=False)
+    if updates:
+        _ = update_game(game_id, updates)
+
+
+def _add_request_key(raw: object) -> str | None:
+    """ "" for no ID, None for an ID that is not valid."""
+    if raw is None or raw == "":
+        return ""
+    if not isinstance(raw, str) or len(raw) > 100 or not set(raw) <= _REQUEST_ID_CHARS:
+        return None
+    return raw
+
+
+class _AddRequests:
+    """Results of recent adds by request ID, so a repeated submit adds nothing.
+
+    Only successes are kept; a failed request can be sent again. The list is
+    in memory and holds the last 500 IDs.
+    """
+
+    _LIMIT: int = 500
+
+    def __init__(self) -> None:
+        self._lock: threading.Lock = threading.Lock()
+        self._done: dict[str, dict[str, object]] = {}
+        self._running: set[str] = set()
+
+    def begin(self, key: str) -> dict[str, object] | Literal["running"] | None:
+        from core.database import get_game
+
+        with self._lock:
+            if key in self._running:
+                return "running"
+            done = self._done.get(key)
+            game_id = done.get("id") if done else None
+            if done is not None and isinstance(game_id, int) and get_game(game_id):
+                return dict(done)
+            _ = self._done.pop(key, None)
+            self._running.add(key)
+            return None
+
+    def finish(self, key: str, result: Mapping[str, object]) -> None:
+        with self._lock:
+            self._running.discard(key)
+            if result.get("success") is True and isinstance(result.get("id"), int):
+                self._done[key] = dict(result)
+                while len(self._done) > self._LIMIT:
+                    del self._done[next(iter(self._done))]
+
+
+_ADD_REQUESTS = _AddRequests()
 
 
 if TYPE_CHECKING:
@@ -728,7 +898,7 @@ class LibraryMixin(ApiBase):
             url,
             f95_url=f95_url if isinstance(f95_url, str) else "",
             lc_url=lc_url if isinstance(lc_url, str) else "",
-            resolve_ryuu=_resolve_ryuugames_permalink,
+            resolve_ryuu=resolve_ryuugames_permalink,
         )
         kind = result.get("kind")
         if kind in ("thread", "store_link", "unknown_host"):
@@ -808,7 +978,119 @@ class LibraryMixin(ApiBase):
         ownership: object = "",
         personal_bookmarks: object = None,
         catalog_match: object = None,
+        cleared_fields: object = None,
+        request_id: object = None,
+        entered_identities: object = None,
         *,
+        fetch_metadata: bool = True,
+        match_links: Sequence[Mapping[str, str]] = (),
+    ) -> dict[str, object]:
+        """Add one game, or attach its thread to the library game it belongs to.
+
+        The Add game dialog also sends (docs/backend.md "Add game submit"):
+
+        - ``cleared_fields``: fields the user emptied on purpose, with the
+          value they hid. No catalog value fills them at add, and later source
+          reads keep them empty where the source rules allow it.
+        - ``request_id``: one ID per draft or pasted row. A repeated submit
+          with an ID that already added a game returns that result again and
+          adds nothing; one that is still running is refused.
+        - ``entered_identities``: ``site:id`` keys the user chose. Each must
+          be in the submission and its site must not be turned off now.
+        """
+        request_key = _add_request_key(request_id)
+        if request_key is None:
+            return {
+                "success": False,
+                "error": "The add request ID is not valid.",
+                "error_code": "invalid_request_id",
+            }
+        if request_key:
+            seen = _ADD_REQUESTS.begin(request_key)
+            if seen == "running":
+                return {
+                    "success": False,
+                    "error": "This game is already being added.",
+                    "error_code": "add_in_progress",
+                }
+            if seen is not None:
+                return {**seen, "repeated": True}
+        result: dict[str, object] = {}
+        try:
+            result = self._add_game_once(
+                title=title,
+                exe_path=exe_path,
+                f95_url=f95_url,
+                version=version,
+                cover_image=cover_image,
+                tags=tags,
+                rating=rating,
+                developer=developer,
+                engine=engine,
+                run_japanese_locale=run_japanese_locale,
+                run_wayland=run_wayland,
+                auto_inject_ce=auto_inject_ce,
+                custom_prefix=custom_prefix,
+                proton_version=proton_version,
+                launch_mode=launch_mode,
+                command_line_args=command_line_args,
+                links=links,
+                lc_url=lc_url,
+                lc_mode=lc_mode,
+                lc_dismissed=lc_dismissed,
+                thread_completed=thread_completed,
+                screenshots=screenshots,
+                thread_onhold=thread_onhold,
+                thread_abandoned=thread_abandoned,
+                thread_states_seen_at=thread_states_seen_at,
+                original_title=original_title,
+                ownership=ownership,
+                personal_bookmarks=personal_bookmarks,
+                catalog_match=catalog_match,
+                cleared_fields=cleared_fields,
+                entered_identities=entered_identities,
+                fetch_metadata=fetch_metadata,
+                match_links=match_links,
+            )
+            return result
+        finally:
+            if request_key:
+                _ADD_REQUESTS.finish(request_key, result)
+
+    def _add_game_once(
+        self,
+        title: object = "",
+        exe_path: object = None,
+        f95_url: str = "",
+        version: str = "",
+        cover_image: str = "",
+        tags: str = "",
+        rating: str = "",
+        developer: str = "",
+        engine: str = "",
+        run_japanese_locale: bool = False,
+        run_wayland: bool = False,
+        auto_inject_ce: bool = False,
+        custom_prefix: str = "",
+        proton_version: str = "",
+        launch_mode: str = "auto",
+        command_line_args: str = "",
+        links: object = None,
+        lc_url: str = "",
+        lc_mode: str = "",
+        lc_dismissed: str = "",
+        thread_completed: bool | None = None,
+        screenshots: object = None,
+        thread_onhold: bool | None = None,
+        thread_abandoned: bool | None = None,
+        thread_states_seen_at: str = "",
+        original_title: str = "",
+        ownership: object = "",
+        personal_bookmarks: object = None,
+        catalog_match: object = None,
+        *,
+        cleared_fields: object = None,
+        entered_identities: object = None,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
     ) -> dict[str, object]:
@@ -856,6 +1138,21 @@ class LibraryMixin(ApiBase):
             except PersonalBookmarkError as exc:
                 return {"success": False, "error": str(exc), "error_code": exc.code}
 
+        cleared = _cleared_add_fields(cleared_fields)
+        if cleared is None:
+            return {
+                "success": False,
+                "error": "The cleared fields are not valid.",
+                "error_code": "invalid_cleared_fields",
+            }
+        entered = _entered_identity_keys(entered_identities)
+        if entered is None:
+            return {
+                "success": False,
+                "error": "The chosen links are not valid.",
+                "error_code": "invalid_entered_identities",
+            }
+
         try:
             entered_threads, manual_links = _manual_site_links(
                 links, f95_url, normalized_lc
@@ -880,18 +1177,20 @@ class LibraryMixin(ApiBase):
                 "error": "The URL is not an F95Zone thread",
                 "error_code": "invalid_f95_url",
             }
+        submitted = {
+            f"{link['source']}:{link['id']}"
+            for link in [*_existing_site_links(links), *manual_links]
+        }
+        for site, url in (("f95", f95_url), ("lc", normalized_lc)):
+            if ref := thread_identity(site, url):
+                submitted.add(ref.key)
+        if entered and (problem := _check_entered_identities(entered, submitted)):
+            return problem
         if catalog_match is not None:
             # Directly entered links remain valid without an index. Only a
             # selection from a match preview needs to survive a fresh lookup.
             from core.match_selection import validate_add_match
 
-            submitted = {
-                f"{link['source']}:{link['id']}"
-                for link in [*_existing_site_links(links), *manual_links]
-            }
-            for site, url in (("f95", f95_url), ("lc", normalized_lc)):
-                if ref := thread_identity(site, url):
-                    submitted.add(ref.key)
             if problem := validate_add_match(
                 self.discover_index, self._catalog_enabled(), catalog_match, submitted
             ):
@@ -949,14 +1248,25 @@ class LibraryMixin(ApiBase):
         )
         thread_onhold, thread_abandoned, states_at = caller_states or (None, None, None)
         if entry:
-            if isinstance(title, str) and not title.strip():
+            # A field the user cleared on purpose stays empty.
+            if "title" not in cleared and isinstance(title, str) and not title.strip():
                 title = str(entry.get("title") or "")
-            version = version or str(entry.get("version") or "")
-            cover_image = cover_image or str(entry.get("coverImage") or "")
-            tags = tags or str(entry.get("tags") or "")
-            rating = rating or str(entry.get("rating") or "")
-            developer = developer or str(entry.get("developer") or "")
-            engine = engine or str(entry.get("engine") or "")
+            # A remote release is a wishlist reference, never evidence of
+            # the version installed at an executable path.
+            if "version" not in cleared and not (
+                isinstance(exe_path, str) and exe_path.strip()
+            ):
+                version = version or str(entry.get("version") or "")
+            if "coverImage" not in cleared:
+                cover_image = cover_image or str(entry.get("coverImage") or "")
+            if "tags" not in cleared:
+                tags = tags or str(entry.get("tags") or "")
+            if "rating" not in cleared:
+                rating = rating or str(entry.get("rating") or "")
+            if "developer" not in cleared:
+                developer = developer or str(entry.get("developer") or "")
+            if "engine" not in cleared:
+                engine = engine or str(entry.get("engine") or "")
             if thread_completed is None and entry.get("thread_completed") is not None:
                 thread_completed = bool(entry["thread_completed"])
             if (
@@ -1172,6 +1482,8 @@ class LibraryMixin(ApiBase):
                     details[database.THREAD_STATES_AT_COLUMN] = states_at
                 if details:
                     _ = update_game(game_id, details)
+            if game_id is not None and attach_id is None and cleared:
+                _keep_cleared_fields(game_id, cleared)
             if game_id is not None and incoming_links:
                 replace_game_links(
                     game_id,
