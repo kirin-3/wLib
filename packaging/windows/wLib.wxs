@@ -10,7 +10,7 @@
     InstallerVersion="500"
     Language="1033">
 
-    <SummaryInformation Description="wLib game library manager" Manufacturer="wLib Project" />
+    <SummaryInformation Description="wLib adult game manager and launcher" Manufacturer="wLib Project" />
     <MajorUpgrade
       DowngradeErrorMessage="A newer version of wLib is already installed."
       Schedule="afterInstallInitialize" />

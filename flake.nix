@@ -1,5 +1,5 @@
 {
-  description = "wLib - Linux game manager for F95Zone";
+  description = "wLib - Open-source adult game manager and launcher";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

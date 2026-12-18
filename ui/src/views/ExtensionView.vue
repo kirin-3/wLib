@@ -181,7 +181,7 @@ onUnmounted(() => {
           border-left: 2px solid var(--brand);
         "
       >
-        Add games to wLib from F95Zone, LewdCorner, DLsite, VNDB and Ryuugames.
+        Use the optional extension to add games from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames and Steam.
       </p>
     </header>
 

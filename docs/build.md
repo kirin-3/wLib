@@ -71,7 +71,6 @@ wLib updates itself from the newest stable release (`core/app_update.py`). The b
 The release asset names are part of the contract: the app picks the asset by its suffix (`-x86_64.AppImage`, `-windows-x64-portable.zip`, `-windows-x64.msi`, `-linux-x86_64.deb`, `-linux-x86_64.rpm`), so a release must have exactly one of each. For a local end-to-end check, `WLIB_UPDATE_TEST_SERVER=http://127.0.0.1:<port>` makes the app read `/repos/kirin-3/wLib/releases` and the assets from a local server; any other host is ignored.
 
 ### Release notes
-### Release notes
 
 Each major or minor release (`vX.Y.0`) needs a notes file, `release-notes/X.Y.0.md`. The `version` job fails the release without it. Patch tags (`v1.2.1`) may have no notes; a notes file that exists must still be valid. The format (front matter `date`, sections `## New`, `## Performance`, `## Fixes`, `## Updating`) is described in `scripts/release_notes.py`.
 
@@ -396,7 +395,29 @@ The script expects the matching release tarball in `dist/`, computes its SHA-256
 - `dist/aur/PKGBUILD`
 - `dist/aur/.SRCINFO`
 
-The script itself does not publish to the AUR. The release workflow's `aur` job pushes these files to `wlib-bin` on stable tags when `AUR_SSH_PRIVATE_KEY` is configured.
+The script itself does not publish to the AUR. The release workflow's `aur` job pushes these files to `wlib-bin` on stable tags when `AUR_SSH_PRIVATE_KEY` is configured. `.SRCINFO` takes its `pkgdesc` from `packaging/aur/PKGBUILD.in`, so change the description only in the template.
+
+## Package copy checklist
+
+The primary description is “An open-source adult game manager and launcher”. Each package keeps its own static copy. When the description changes, update every row, keep F95Zone and LewdCorner in longer texts and in search keywords, and say that any game is welcome where there is room.
+
+| Source | Field | Current text |
+|---|---|---|
+| `wlib.desktop` (AppImage, tar.gz, deb, rpm, Nix, AUR; Flatpak renames it) | `Comment`, `Keywords` | “Adult game manager and launcher”; keywords include `adult`, `launcher`, `f95zone`, `lewdcorner` |
+| `packaging/flatpak/io.github.kirin_3.wLib.metainfo.xml` | `<summary>`, `<description>`, `<keywords>` | Summary “Adult game manager and launcher”; the description names both forums and the other sites as optional |
+| `packaging/nfpm.yaml` (deb, rpm) | `description` | First line “Open-source adult game manager and launcher.” |
+| `flake.nix` | `description` | “wLib - Open-source adult game manager and launcher” |
+| `nix/package.nix` | `meta.description` | “Adult game manager and launcher” (Nix style: no article, no final period) |
+| `packaging/aur/PKGBUILD.in` (read by `scripts/generate-aur-package.sh`) | `pkgdesc` | “Open-source adult game manager and launcher for F95Zone, LewdCorner and local games” |
+| `scripts/build-windows.ps1` | `FileDescription` | “wLib adult game manager and launcher” |
+| `packaging/windows/wLib.wxs` | `SummaryInformation Description` | “wLib adult game manager and launcher” |
+
+Before a release with copy changes:
+
+1. Run `desktop-file-validate wlib.desktop` and `appstreamcli validate --no-net packaging/flatpak/io.github.kirin_3.wLib.metainfo.xml`.
+2. Generate the AUR files from a test tarball in a scratch copy and compare `makepkg --printsrcinfo` with `.SRCINFO`.
+3. Check with `git diff` that no app ID (`io.github.kirin_3.wLib`, `wlib-bin`, `wlib`), `Exec`, icon, artwork, homepage or update URL changed. These keep desktop integration, existing installs and in-app updates working.
+4. The README, the wiki and the empty Library use the same description. Leave historical release notes as they are.
 
 ## Manual Build Example
 

@@ -3,8 +3,9 @@
 </p>
 
 <p align="center">
-  <strong>An open-source game manager for F95Zone and LewdCorner</strong><br>
-  Update your games and keep your saves on Linux, Windows and Steam Deck.
+  <strong>An open-source adult game manager and launcher</strong><br>
+  Organize and launch local games, check for updates and back up saves on Linux, Windows and Steam Deck.<br>
+  Any game is welcome. Connect F95Zone, LewdCorner and other sites when you want them.
 </p>
 
 <p align="center">
@@ -19,7 +20,7 @@
 ![The wLib library with four updates marked in green on the game covers](docs/screenshots/library.png)
 
 <p align="center">
-  No ads. No wLib account. Your library stays on your computer unless you turn on <a href="https://github.com/kirin-3/wLib/wiki/Sync-and-Backup">sync</a>.
+  No ads. No wLib account. No site account needed to start. Your library stays on your computer unless you turn on <a href="https://github.com/kirin-3/wLib/wiki/Sync-and-Backup">sync</a>.
 </p>
 
 ## Installing
@@ -53,7 +54,11 @@ On Windows, run the installer or extract the portable archive to a folder you ca
 
 ### Organize your library
 
-Point wLib at a folder of games. It guesses each title, version and engine, then uses the local catalog to match folders to their threads offline. You can review the matches and correct them.
+Choose **Import a folder of games** in an empty library. wLib reads each folder to suggest a title, version and engine. If you have the game catalog, wLib also looks for matches offline. Review the suggestions before importing.
+
+For a single game, open **Add game** and type a title, choose a file or paste a link. You can also drop a game file, folder or archive on the window. A title is enough to save a game. Add the files later with **Set up**.
+
+Choose which sites to use in **Settings → Sources**. F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing are all optional. Turn on **Local only** during setup to stop automatic game requests on this device, including remote covers and update checks.
 
 Already tracking games elsewhere? [Import your library](https://github.com/kirin-3/wLib/wiki/Sync-and-Backup#import-from-another-app) from F95Checker, Atlas, XLibrary, f69, Game-List, Playnite, F95zone Library or LewdCorner Launcher.
 
@@ -75,36 +80,6 @@ Already tracking games elsewhere? [Import your library](https://github.com/kirin
 - Choose a light or dark theme, set an accent color, scale the interface from 80% to 150% and adjust text size separately.
 
 [Library guide](https://github.com/kirin-3/wLib/wiki/Getting-Started#use-the-library) · [Compact view](docs/screenshots/library-compact.png) · [Banner view](docs/screenshots/library-banner.png) · [Appearance settings](docs/screenshots/settings-appearance.png)
-
-</details>
-
-### Discover games across eight sites
-
-[Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine and rating, or hide games you already own. Open a card to preview screenshots.
-
-Waiting for a game to be finished? Put it on your **Wishlist** and wLib can notify you when it’s marked complete. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
-
-### Update games without starting over
-
-Check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads). Skip a release if you’d rather wait for the next one.
-
-<p align="center">
-  <img src="docs/screenshots/updates.png" width="49%" alt="Updates showing installed and available versions">
-  <img src="docs/screenshots/downloads.png" width="49%" alt="Downloads with two games in progress and one queued">
-</p>
-
-- **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
-- **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
-- **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on.
-
-<details>
-<summary>File hosts, RPDL torrents and DLsite purchases</summary>
-
-The [browser extension](#browser-extension) reads thread links and separates full builds from compressed editions, episodes, patches and extras. Download directly from hosts such as MEGA, Pixeldrain and Buzzheavier, or open a mirror in your browser.
-
-**RPDL** torrents appear alongside thread links when the title and version match. Resume after restarting wLib, set a seeding time or ratio, or send the torrent to your own client’s watch folder.
-
-Sign in to **DLsite** on its own page to import your purchases and download them in wLib, including works split into several parts.
 
 </details>
 
@@ -132,6 +107,30 @@ On both platforms, the built-in player keeps separate saves for each HTML or Fla
 
 </details>
 
+### Update games without starting over
+
+For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads). Skip a release if you’d rather wait for the next one.
+
+<p align="center">
+  <img src="docs/screenshots/updates.png" width="49%" alt="Updates showing installed and available versions">
+  <img src="docs/screenshots/downloads.png" width="49%" alt="Downloads with two games in progress and one queued">
+</p>
+
+- **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
+- **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
+- **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on.
+
+<details>
+<summary>File hosts, RPDL torrents and DLsite purchases</summary>
+
+The [browser extension](#browser-extension) reads thread links and separates full builds from compressed editions, episodes, patches and extras. Download directly from hosts such as MEGA, Pixeldrain and Buzzheavier, or open a mirror in your browser.
+
+**RPDL** torrents appear alongside thread links when the title and version match. Resume after restarting wLib, set a seeding time or ratio, or send the torrent to your own client’s watch folder.
+
+Sign in to **DLsite** on its own page to import your purchases and download them in wLib, including works split into several parts.
+
+</details>
+
 ### Back up saves and manage mods
 
 Keep a copy of your saves before trying a different ending. When you restore a backup or import saves from another folder, wLib backs up your current saves first, then merges the files.
@@ -156,11 +155,17 @@ Add [mods and patches](https://github.com/kirin-3/wLib/wiki/Game-Mods) from fold
 
 **Collections, notes, ratings and playtime** follow you between computers. Game files, save backups, mods and per-game launch options stay on each device.
 
+### Discover games across eight sites
+
+[Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine and rating, or hide games already in your library. Open a card to preview screenshots.
+
+Waiting for a game to be finished? Put it on your **Wishlist** and wLib can notify you when it’s marked complete. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
+
 ### Free up disk space
 
 [Storage](https://github.com/kirin-3/wLib/wiki/Storage) shows how much room each game takes, including save backups, torrent data and Wine prefixes on Linux. Preview cleanup suggestions for old archives, caches and leftover files before confirming anything.
 
-You can also move games to another drive and let wLib update their paths, or uninstall a game and keep it on your wishlist.
+Move games to another drive and wLib updates their paths. Uninstalling a game keeps it in your library as **Owned**, with your notes and playtime intact, unless you also choose to remove the entry.
 
 ## How it compares
 
@@ -202,7 +207,7 @@ The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers mo
 
 ## Browser extension
 
-Add a game to your library or wishlist straight from a thread in Chrome, Firefox, Brave or Edge. You can also import your F95Zone **Watched** and **Bookmarked** lists. The extension uses your browser’s sign-in to read thread links for downloads.
+The extension is optional. Add a game to your library or wishlist straight from an F95Zone or LewdCorner thread, or from a DLsite, VNDB, Ryuugames or Steam page, in Chrome, Firefox, Brave or Edge. You can also import your F95Zone **Watched** and **Bookmarked** lists. The extension uses your browser’s sign-in to read thread links for downloads.
 
 In wLib, go to **Extension → Open Extension Folder**. [Install the extension for your browser](https://github.com/kirin-3/wLib/wiki/Browser-Extension) and approve the connection in wLib. Keep the app running while you use it.
 

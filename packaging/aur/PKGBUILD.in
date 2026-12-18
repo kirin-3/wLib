@@ -4,7 +4,7 @@
 pkgname=wlib-bin
 pkgver=@PKGVER@
 pkgrel=@PKGREL@
-pkgdesc="Modern Linux game manager for F95Zone"
+pkgdesc="Open-source adult game manager and launcher for F95Zone, LewdCorner and local games"
 arch=('x86_64')
 url="https://github.com/kirin-3/wLib"
 license=('GPL-3.0-or-later')

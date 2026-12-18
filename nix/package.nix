@@ -167,7 +167,7 @@ stdenv.mkDerivation {
   };
 
   meta = {
-    description = "Linux game manager for F95Zone";
+    description = "Adult game manager and launcher";
     homepage = "https://github.com/kirin-3/wLib";
     license = lib.licenses.gpl3Plus;
     mainProgram = "wlib";

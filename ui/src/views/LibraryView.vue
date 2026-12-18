@@ -294,6 +294,13 @@ import { useUpdateDownloads } from "../composables/useUpdateDownloads";
 import { awaitsSeedAnswer, gameDownloadStatus } from "../utils/downloadQueue";
 import { downloadReviewIds, openDownloadReview } from "../utils/downloadReview";
 import { resolveLibraryUpdateAction } from "../utils/libraryUpdateAction";
+import {
+  LIBRARY_FIRST_RUN_LEAD,
+  LIBRARY_FIRST_RUN_LOCAL_NOTE,
+  LIBRARY_FIRST_RUN_OPTIONAL_HEADING,
+  libraryFirstRunActions,
+  type LibraryFirstRunActionId,
+} from "../utils/libraryFirstRun";
 
 interface AddGamePayload {
   catalog_match?: CatalogMatchSelection;
@@ -1623,29 +1630,20 @@ const openGettingStarted = async () => {
   }
 };
 // The first-run ways to add games, after the primary "Import a folder".
-const firstRunActions: Array<{ id: string; label: string; detail: string; icon: typeof IconClock; run: () => void }> = [
-  {
-    id: "extension",
-    label: "Use the browser extension",
-    detail: "Add a game from its F95Zone page with one click.",
-    icon: IconPuzzle,
-    run: () => void router.push("/extension"),
-  },
-  {
-    id: "external",
-    label: "Import from another app",
-    detail: "F95Checker, Atlas, Playnite and more.",
-    icon: IconFileImport,
-    run: () => void router.push("/import-export#external"),
-  },
-  {
-    id: "manual",
-    label: "Add one game",
-    detail: "Enter a title, an executable or a thread link.",
-    icon: IconPlus,
-    run: () => { showAddModal.value = true; },
-  },
-];
+// Local ways first, then the optional site integrations (utils/libraryFirstRun.ts).
+const FIRST_RUN_ICONS: Record<LibraryFirstRunActionId, typeof IconClock> = {
+  add: IconPlus,
+  external: IconFileImport,
+  extension: IconPuzzle,
+  discover: IconCompass,
+};
+const runFirstRunAction = (id: LibraryFirstRunActionId) => {
+  if (id === "add") showAddModal.value = true;
+  else if (id === "external") void router.push("/import-export#external");
+  else if (id === "extension") void router.push("/extension");
+  else void router.push("/discover");
+};
+const firstRunGroups = computed(() => libraryFirstRunActions({ catalogEnabled: catalogEnabled.value }));
 
 // Sticky context bar (F13): shown once the header, tabs and toolbar scroll out of view.
 const libraryHeaderContext = useTemplateRef<HTMLElement>("libraryHeaderContext");
@@ -3199,6 +3197,13 @@ const handleLibraryRefresh = (event: Event) => {
 
 // --- One-time legacy ownership upgrade review -------------------------------
 const onboarding = useOnboarding();
+// Setup can change the catalog while this view stays mounted behind it.
+// Update both entry points immediately and supersede any older settings read.
+watch(onboarding.open, (open) => {
+  if (open) return;
+  catalogEnabled.value = onboarding.catalogEnabled.value;
+  void loadLibrarySettings();
+});
 const openSourcesFromIntro = () => {
   void onboarding.dismissIntro();
   void router.push({ path: "/settings", hash: "#sources" });
@@ -5913,9 +5918,8 @@ onUnmounted(() => {
       >
         <IconDeviceGamepad2Filled class="empty-state-icon" aria-hidden="true" />
         <h3 id="library-first-run-title" class="empty-state-title">Add your games</h3>
-        <p class="empty-state-subtext library-first-run-lead">
-          wLib keeps each game's version, updates and playtime in one place.
-        </p>
+        <p class="empty-state-subtext library-first-run-lead">{{ LIBRARY_FIRST_RUN_LEAD }}</p>
+        <p class="empty-state-hint library-first-run-lead">{{ LIBRARY_FIRST_RUN_LOCAL_NOTE }}</p>
         <button
           type="button"
           class="library-first-run-primary"
@@ -5930,9 +5934,24 @@ onUnmounted(() => {
           Each subfolder that holds a game becomes one game.
         </p>
         <ul class="library-first-run-list" aria-label="Other ways to add games">
-          <li v-for="action in firstRunActions" :key="action.id">
-            <button type="button" class="library-first-run-option" @click="action.run()">
-              <component :is="action.icon" class="library-first-run-option-icon" aria-hidden="true" />
+          <li v-for="action in firstRunGroups.local" :key="action.id">
+            <button type="button" class="library-first-run-option" @click="runFirstRunAction(action.id)">
+              <component :is="FIRST_RUN_ICONS[action.id]" class="library-first-run-option-icon" aria-hidden="true" />
+              <span class="library-first-run-option-text">
+                <span class="library-first-run-option-label">{{ action.label }}</span>
+                <span class="library-first-run-option-detail">{{ action.detail }}</span>
+              </span>
+              <IconChevronRight class="library-first-run-option-chevron" aria-hidden="true" />
+            </button>
+          </li>
+        </ul>
+        <h4 id="library-first-run-optional" class="library-first-run-group">
+          {{ LIBRARY_FIRST_RUN_OPTIONAL_HEADING }}
+        </h4>
+        <ul class="library-first-run-list library-first-run-list--optional" aria-labelledby="library-first-run-optional">
+          <li v-for="action in firstRunGroups.optional" :key="action.id">
+            <button type="button" class="library-first-run-option" @click="runFirstRunAction(action.id)">
+              <component :is="FIRST_RUN_ICONS[action.id]" class="library-first-run-option-icon" aria-hidden="true" />
               <span class="library-first-run-option-text">
                 <span class="library-first-run-option-label">{{ action.label }}</span>
                 <span class="library-first-run-option-detail">{{ action.detail }}</span>
@@ -7261,6 +7280,15 @@ onUnmounted(() => {
   text-align: left;
 }
 .library-first-run-list li + li { border-top: 1px solid var(--border); }
+.library-first-run-list--optional { margin-top: 0.375rem; }
+.library-first-run-group {
+  width: 100%;
+  margin-top: 1rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+  text-align: left;
+}
 .library-first-run-option {
   display: flex;
   align-items: center;

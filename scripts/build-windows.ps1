@@ -174,7 +174,7 @@ VSVersionInfo(
   ffi=FixedFileInfo(filevers=($FileVersion), prodvers=($FileVersion), mask=0x3f, flags=0x0, OS=0x40004, fileType=0x1, subtype=0x0, date=(0, 0)),
   kids=[StringFileInfo([StringTable('040904B0', [
     StringStruct('CompanyName', 'wLib Project'),
-    StringStruct('FileDescription', 'wLib game library manager'),
+    StringStruct('FileDescription', 'wLib adult game manager and launcher'),
     StringStruct('FileVersion', '$VersionDotted'),
     StringStruct('InternalName', 'wLib'),
     StringStruct('LegalCopyright', 'Copyright wLib contributors'),

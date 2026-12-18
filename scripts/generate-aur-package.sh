@@ -48,6 +48,12 @@ MAINTAINER="${WLIB_MAINTAINER:-wLib Maintainers <maintainers@example.invalid>}"
 OUT_DIR="$PROJECT_DIR/dist/aur"
 PKGBUILD_OUT="$OUT_DIR/PKGBUILD"
 SRCINFO_OUT="$OUT_DIR/.SRCINFO"
+# .SRCINFO must repeat the template's pkgdesc; read it so the two cannot drift.
+PKGDESC="$(sed -n 's/^pkgdesc="\(.*\)"$/\1/p' "$PROJECT_DIR/packaging/aur/PKGBUILD.in")"
+if [ -z "$PKGDESC" ]; then
+    echo "pkgdesc not found in packaging/aur/PKGBUILD.in" >&2
+    exit 1
+fi
 
 mkdir -p "$OUT_DIR"
 
@@ -68,7 +74,7 @@ sed \
 
 cat > "$SRCINFO_OUT" << SRCINFO
 pkgbase = wlib-bin
-	pkgdesc = Modern Linux game manager for F95Zone
+	pkgdesc = ${PKGDESC}
 	pkgver = ${PKGVER}
 	pkgrel = ${PKGREL}
 	url = https://github.com/kirin-3/wLib

@@ -3,9 +3,10 @@
 <component type="desktop-application">
   <id>io.github.kirin_3.wLib</id>
   <name>wLib</name>
-  <summary>Linux Game Manager for F95Zone</summary>
+  <summary>Adult game manager and launcher</summary>
   <description>
-    <p>wLib keeps your F95Zone games in one place. It tells you when a game has an update, helps you install it, and launches it for you.</p>
+    <p>wLib is an open-source adult game manager and launcher. It keeps your games in one place, launches them, backs up your saves and checks for updates on supported sites. Any game is welcome.</p>
+    <p>wLib works with F95Zone and LewdCorner, and also with DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. You can start with local games and connect sites later.</p>
     <p>This Flatpak runs the manager interface in a sandbox, but games and runners (Wine, Proton, winetricks, archive extractors and native game binaries) run on the host system, using the host tools and the shared library at ~/.local/share/wLib. Host filesystem and host command execution access are required.</p>
   </description>
   <launchable type="desktop-id">io.github.kirin_3.wLib.desktop</launchable>
@@ -17,7 +18,10 @@
     <keyword>games</keyword>
     <keyword>library</keyword>
     <keyword>manager</keyword>
+    <keyword>launcher</keyword>
+    <keyword>adult</keyword>
     <keyword>f95zone</keyword>
+    <keyword>lewdcorner</keyword>
     <keyword>wine</keyword>
     <keyword>proton</keyword>
   </keywords>

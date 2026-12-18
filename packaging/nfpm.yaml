@@ -10,7 +10,9 @@ section: games
 priority: optional
 maintainer: "wLib Maintainers <maintainers@example.invalid>"
 description: |
-  Modern Linux game manager for F95Zone.
+  Open-source adult game manager and launcher.
+  Organize and launch your games, back up saves and check for updates.
+  Works with F95Zone and LewdCorner, and any other game is welcome.
 vendor: kirin-3
 homepage: "https://github.com/kirin-3/wLib"
 license: GPL-3.0-or-later
