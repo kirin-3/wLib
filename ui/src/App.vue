@@ -69,6 +69,7 @@ import ConfirmDialog from "./components/ConfirmDialog.vue";
 import OnboardingOverlay from "./components/onboarding/OnboardingOverlay.vue";
 import UpdateDownloadModal from "./components/modals/UpdateDownloadModal.vue";
 import { useOnboarding } from "./composables/useOnboarding";
+import { openModalCount, takeDropFor, useNativeDropListener } from "./composables/useNativeDrop";
 import {useUpdateDownloads} from "./composables/useUpdateDownloads";
 const updateDownloads = useUpdateDownloads();
 const onboarding = useOnboarding();
@@ -283,6 +284,24 @@ const runInstallArchiveRequest = async (detail: InstallArchiveRequest) => {
   installSeed.value = detail.seed;
   showInstallModal.value = true;
 };
+
+// Desktop drops: the open install dialog takes an archive; Library takes the rest.
+const installModal = useTemplateRef<InstanceType<typeof InstallArchiveModal>>("installModal");
+useNativeDropListener({
+  surface: () => {
+    if (onboarding.open.value) return { kind: "busy" };
+    if (!showInstallModal.value) return null;
+    if (openModalCount() > 1) return { kind: "busy" };
+    return { kind: "install_archive", idle: installModal.value?.acceptsDroppedArchive() === true };
+  },
+  handle: async (route, detail) => {
+    const request = installRequestId;
+    const result = await takeDropFor(detail, route);
+    if (result?.path && (request !== installRequestId || !installModal.value?.useDroppedArchive(result.path))) {
+      notify("The installer changed. Drop the archive again.", "error");
+    }
+  },
+});
 
 const handleInstallArchiveRequest = async (event: Event) => {
   const detail = (event as CustomEvent<InstallArchiveRequest>).detail || {};
@@ -1131,6 +1150,7 @@ onUnmounted(() => {
       <OnboardingOverlay />
       <ConfirmDialog />
       <InstallArchiveModal
+        ref="installModal"
         v-model="showInstallModal"
         :game="installGame"
         @installed="onArchiveInstalled"

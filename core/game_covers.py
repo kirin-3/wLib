@@ -205,6 +205,16 @@ def validate_image_bytes(data: bytes) -> str:
     return extension
 
 
+def read_cover_preview(path: str) -> tuple[bytes, int]:
+    """Read a single regular file snapshot for staging and confirmed copies."""
+    with _open_image_source(path) as stream:
+        stamp = os.fstat(stream.fileno()).st_mtime_ns
+        data = stream.read(MAX_COVER_SIZE + 1)
+    if len(data) > MAX_COVER_SIZE:
+        raise ValueError("The image is larger than 20 MiB.")
+    return data, stamp
+
+
 def validate_cover_file(path: str | Path) -> str:
     with _open_image_source(path) as stream:
         extension, _ = _inspect_image(stream)
@@ -242,8 +252,12 @@ def delete_cover_file(name: object) -> None:
         path.unlink(missing_ok=True)
 
 
-def set_cover(game_id: int, path: str) -> str:
-    name = copy_cover_file(path)
+def set_cover(game_id: int, path: str | bytes) -> str:
+    if isinstance(path, bytes):
+        with io.BytesIO(path) as source:
+            name = _store_cover(source, covers_dir())
+    else:
+        name = copy_cover_file(path)
     try:
         old = database.set_game_local_cover(game_id, name)
     except Exception:

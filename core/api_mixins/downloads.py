@@ -1674,6 +1674,14 @@ class DownloadsMixin(ApiBase):
                 )
         response: dict[str, object] = {"success": True, **result}
         if isinstance(installed_id, int):
+            if game_id is None and payload.get("dropped_cover_stage"):
+                from core.native_drop import save_draft_cover
+
+                warning = save_draft_cover(payload["dropped_cover_stage"], installed_id)
+                if warning:
+                    response["cover_error"] = warning
+                else:
+                    self.cover_cards.wake()
             # The installed (or new) game; a new game joins the list by id.
             response["changed_game_ids"] = [installed_id]
         return response

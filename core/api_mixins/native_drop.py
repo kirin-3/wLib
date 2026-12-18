@@ -1,0 +1,87 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Bridge methods for files dropped on the window (see `core/native_drop.py`).
+
+The page sends only a token from a `wlib-native-drop` event and the target it
+wants; it never sends a path. Each token works once. Cover images are staged
+and written only on confirmed game creation or editor approval.
+"""
+
+from __future__ import annotations
+
+import os
+
+from core import database
+from core import native_drop as drop
+from core.api_mixins.library import LibraryMixin
+
+
+def _failure(error_code: str, error: str) -> dict[str, object]:
+    return {"success": False, "error": error, "error_code": error_code}
+
+
+class NativeDropMixin(LibraryMixin):
+    def use_native_drop(
+        self, token: object = "", target: object = "", game_id: object = None
+    ) -> dict[str, object]:
+        """Use a drop for one target: the path it may open, or a staged cover.
+
+        `target` is `library`, `add_game`, `import_folder`, `install_archive`
+        or `cover` (with `game_id`). The token is spent even when the drop
+        does not fit the target, so a refused drop cannot be replayed.
+        """
+        paths = drop.drops.take(token)
+        if paths is None:
+            return _failure("drop_expired", drop.EXPIRED_MESSAGE)
+        target_name = target if isinstance(target, str) else ""
+        cover_game: int | None = None
+        if target_name == "cover":
+            cover_game = self._coerce_db_id(game_id)
+            if cover_game is None or database.get_game(cover_game) is None:
+                return _failure("game_not_found", "Game was not found")
+        plan = drop.check_target(drop.plan_drop(paths), target_name)
+        if not plan.ok:
+            return _failure(plan.error_code, plan.error)
+        if plan.kind != drop.KIND_IMAGE:
+            return {
+                "success": True,
+                "kind": plan.kind,
+                "path": plan.path,
+                "name": os.path.basename(plan.path),
+            }
+        return drop.stage_cover(plan.path, cover_game)
+
+    def choose_draft_cover(self) -> dict[str, object]:
+        """Picker equivalent of staging an Add game cover."""
+        try:
+            selected = self._pick_cover_path()
+        except Exception as exc:
+            return _failure("drop_picker_failed", str(exc))
+        if not selected:
+            return {"success": True, "cancelled": True}
+        return drop.stage_cover(selected, None)
+
+    def discard_native_drop(self, token: object = "") -> dict[str, object]:
+        """Forget a drop that the page will not use."""
+        drop.drops.discard(token)
+        return {"success": True}
+
+    def apply_dropped_cover(
+        self, stage_id: object = "", game_id: object = None
+    ) -> dict[str, object]:
+        """Write a staged cover to the game it was dropped on."""
+        cover = drop.staged_covers.take(stage_id)
+        if cover is None:
+            return _failure("drop_expired", drop.EXPIRED_MESSAGE)
+        coerced_id = self._coerce_db_id(game_id)
+        if coerced_id is None or database.get_game(coerced_id) is None:
+            return _failure("game_not_found", "Game was not found")
+        if cover.game_id != coerced_id:
+            return _failure("drop_wrong_target", drop.EDITOR_CHANGED_MESSAGE)
+        data = drop.checked_cover_bytes(cover)
+        if data is None:
+            return _failure("drop_changed", drop.IMAGE_CHANGED_MESSAGE)
+        return self._save_game_cover(coerced_id, data)
+
+    def discard_dropped_cover(self, stage_id: object = "") -> dict[str, object]:
+        drop.staged_covers.discard(stage_id)
+        return {"success": True}

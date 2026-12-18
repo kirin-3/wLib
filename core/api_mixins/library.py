@@ -597,10 +597,6 @@ class LibraryMixin(ApiBase):
     def set_game_cover_file(
         self, game_id: object = None, path: object = ""
     ) -> dict[str, object]:
-        import sqlite3
-
-        from core.game_covers import set_cover
-
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or database.get_game(coerced_id) is None:
             return {
@@ -610,8 +606,17 @@ class LibraryMixin(ApiBase):
             }
         if not isinstance(path, str) or not path.strip():
             return {"success": False, "error": "Choose an image file."}
+        return self._save_game_cover(coerced_id, os.path.expanduser(path))
+
+    def _save_game_cover(
+        self, coerced_id: int, source: str | bytes
+    ) -> dict[str, object]:
+        import sqlite3
+
+        from core.game_covers import set_cover
+
         try:
-            _ = set_cover(coerced_id, os.path.expanduser(path))
+            _ = set_cover(coerced_id, source)
             self.cover_cards.sweep()
             self.cover_cards.wake()
             self._schedule_steam_sync()
@@ -622,6 +627,20 @@ class LibraryMixin(ApiBase):
         except (OSError, ValueError, sqlite3.Error) as exc:
             return {"success": False, "error": str(exc)}
 
+    def _pick_cover_path(self) -> str:
+        picker = (
+            self._browse_linux_dialog
+            if sys.platform.startswith("linux")
+            else self._browse_qt_dialog
+        )
+        return picker(
+            "file",
+            file_types=(
+                "Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)",
+                "All files (*.*)",
+            ),
+        )
+
     def choose_game_cover(self, game_id: object = None) -> dict[str, object]:
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or database.get_game(coerced_id) is None:
@@ -631,18 +650,7 @@ class LibraryMixin(ApiBase):
                 "error_code": "game_not_found",
             }
         try:
-            picker = (
-                self._browse_linux_dialog
-                if sys.platform.startswith("linux")
-                else self._browse_qt_dialog
-            )
-            selected = picker(
-                "file",
-                file_types=(
-                    "Images (*.jpg;*.jpeg;*.png;*.webp;*.gif;*.avif)",
-                    "All files (*.*)",
-                ),
-            )
+            selected = self._pick_cover_path()
             if not selected:
                 return {"success": True, "cancelled": True, "changed_game_ids": []}
             return self.set_game_cover_file(coerced_id, selected)
@@ -981,6 +989,7 @@ class LibraryMixin(ApiBase):
         cleared_fields: object = None,
         request_id: object = None,
         entered_identities: object = None,
+        dropped_cover_stage: object = None,
         *,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
@@ -1052,6 +1061,27 @@ class LibraryMixin(ApiBase):
                 fetch_metadata=fetch_metadata,
                 match_links=match_links,
             )
+            created_id = result.get("id")
+            if (
+                dropped_cover_stage
+                and result.get("success")
+                and isinstance(created_id, int)
+            ):
+                from core import native_drop
+
+                if result.get("attached"):
+                    native_drop.staged_covers.discard(dropped_cover_stage)
+                    result["cover_error"] = (
+                        "The game already exists. Its cover was kept."
+                    )
+                else:
+                    warning = native_drop.save_draft_cover(
+                        dropped_cover_stage, created_id
+                    )
+                    if warning:
+                        result["cover_error"] = warning
+                    else:
+                        self.cover_cards.wake()
             return result
         finally:
             if request_key:

@@ -575,6 +575,65 @@ const changeLocalCover = async (remove = false) => {
 const onCoverError = (event: Event) => {
   coverImageFailed.value = !gameCoverError(event, coverGame.value);
 };
+// A cover image dropped on this game: a preview only until "Use this cover".
+const droppedCover = ref<{ stageId: string; previewUrl: string; name: string; gameId: number } | null>(null);
+const droppedCoverError = ref("");
+const droppedCoverUse = useTemplateRef<HTMLButtonElement>("droppedCoverUse");
+const forgetDroppedCover = () => {
+  const stageId = droppedCover.value?.stageId;
+  droppedCover.value = null;
+  if (stageId) void api.discardDroppedCover(stageId).catch(() => undefined);
+};
+onBeforeUnmount(forgetDroppedCover);
+const cancelDroppedCover = () => {
+  droppedCoverError.value = "";
+  const hadFocus = !!droppedCover.value && modalRef.value?.contains(document.activeElement) === true;
+  forgetDroppedCover();
+  // The bar's buttons go away: keep keyboard and controller focus in the dialog.
+  if (hadFocus) void nextTick(() => modalRef.value?.focus());
+};
+const useDroppedCover = (cover: { stageId: string; previewUrl: string; name: string; gameId: number }) => {
+  // A drop for another game than the one shown now changes nothing.
+  if (!isOpen.value || coverBusy.value || props.game?.id !== cover.gameId) {
+    return false;
+  }
+  forgetDroppedCover();
+  droppedCoverError.value = "";
+  droppedCover.value = cover;
+  void nextTick(() => droppedCoverUse.value?.focus());
+  return true;
+};
+const applyDroppedCover = async () => {
+  const cover = droppedCover.value;
+  if (!cover || coverBusy.value) return;
+  if (props.game?.id !== cover.gameId) {
+    cancelDroppedCover();
+    return;
+  }
+  coverBusy.value = true;
+  droppedCoverError.value = "";
+  try {
+    // The stage is spent either way.
+    const hadFocus = modalRef.value?.contains(document.activeElement) === true;
+    droppedCover.value = null;
+    if (hadFocus) void nextTick(() => modalRef.value?.focus());
+    const result = await api.applyDroppedCover(cover.stageId, cover.gameId);
+    if (props.game?.id !== cover.gameId) return;
+    if (!result.success) {
+      droppedCoverError.value = result.error || "Could not use the dropped cover.";
+      return;
+    }
+    if (result.game) {
+      localCoverUrl.value = result.game.cover_local_url || "";
+      localCoverName.value = result.game.cover_local || "";
+      coverImageFailed.value = false;
+    }
+  } catch (error) {
+    droppedCoverError.value = String(error);
+  } finally {
+    coverBusy.value = false;
+  }
+};
 const playStatus = ref<PlayStatus>(DEFAULT_PLAY_STATUS);
 const ownership = ref<GameOwnership>("owned");
 const isFavorite = ref(false);
@@ -2083,6 +2142,14 @@ const refreshUntouchedFields = (g: GameRecord) => {
 };
 
 watch(
+  () => [isOpen.value, props.game?.id] as const,
+  ([open, id]) => {
+    if (droppedCover.value && (!open || droppedCover.value.gameId !== id)) cancelDroppedCover();
+    droppedCoverError.value = "";
+  },
+);
+
+watch(
   () => [isOpen.value, props.game] as const,
   ([isOpen, g]) => {
     if (isOpen && g && typeof g.id === "number") {
@@ -2575,7 +2642,7 @@ const showTab = (tab: DetailTab, seed: ModSeed | null = null) => {
   if (tab === "Mods") modSeed.value = seed;
   selectTab(tab);
 };
-defineExpose({ requestClose, showTab });
+defineExpose({ requestClose, showTab, useDroppedCover });
 
 // Navigation away from the library (a toast button, an extension request)
 // would unmount this modal: save the open fields first, as closing does.
@@ -3747,8 +3814,11 @@ const removeAttachment = async (name: string) => {
 
       <header ref="detailHeader" class="detail-header px-6 py-5">
         <div class="game-header">
+          <div v-if="droppedCover" class="game-cover game-cover--dropped" data-testid="detail-dropped-cover">
+            <img :src="droppedCover.previewUrl" :alt="`New cover for ${title || game.title}`" />
+          </div>
           <button
-            v-if="hasCoverImage && hasGallery"
+            v-else-if="hasCoverImage && hasGallery"
             type="button"
             class="game-cover game-cover-button"
             aria-label="View cover and screenshots"
@@ -3764,6 +3834,19 @@ const removeAttachment = async (name: string) => {
             <div class="game-title-row">
               <h2 id="game-detail-title" class="game-title flex-1 min-w-0" :title="title || game.title">{{ title || game.title || 'Untitled game' }}</h2>
             </div>
+            <div v-if="droppedCover" class="dropped-cover-bar" role="group" aria-label="Dropped cover" data-testid="detail-dropped-cover-bar">
+              <span class="min-w-0 truncate">New cover: {{ droppedCover.name }}</span>
+              <button
+                ref="droppedCoverUse"
+                type="button"
+                class="modal-btn"
+                data-testid="detail-dropped-cover-use"
+                :disabled="coverBusy"
+                @click="applyDroppedCover"
+              >Use this cover</button>
+              <button type="button" class="modal-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
+            </div>
+            <p v-else-if="droppedCoverError" role="alert" class="text-sm" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
             <p v-if="developer || publisher" class="game-developer">
               <template v-if="developer">by {{ developer }}</template>
               <template v-if="developer && publisher"> · </template>
@@ -6519,6 +6602,21 @@ const removeAttachment = async (name: string) => {
     padding-top: calc(var(--detail-btn) + 0.5rem);
     padding-right: 0;
   }
+}
+
+/* A dropped cover waits here until "Use this cover". */
+.game-cover--dropped {
+  outline: 2px dashed var(--primary);
+  outline-offset: 2px;
+}
+.dropped-cover-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
 }
 
 .version-badge {

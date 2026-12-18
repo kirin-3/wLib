@@ -553,6 +553,7 @@ const install = async (exeRelpath = "") => {
       creator: creator.value.trim(),
       engine: engine.value.trim(),
       cover_image: coverImage.value,
+      dropped_cover_stage: target.value ? undefined : requestSeed.value?.droppedCoverStage,
       tags: tags.value,
       rating: rating.value,
       f95_url: f95Url.value.trim(),
@@ -583,6 +584,7 @@ const install = async (exeRelpath = "") => {
       phase.value = "ready";
       return;
     }
+    if (res.cover_error) notify(`The game was installed without its local cover. ${res.cover_error}`, "error");
     result.value = res;
     phase.value = "done";
     emit("installed", archive.value.trim());
@@ -675,6 +677,16 @@ watch(
     if (phase.value !== "installing") seedForm();
   },
 );
+
+// A dropped archive goes into the open dialog only while it waits for one.
+const acceptsDroppedArchive = () => isOpen.value && phase.value === "pick" && !archive.value.trim() && !inspecting.value;
+const useDroppedArchive = (path: string) => {
+  if (!acceptsDroppedArchive()) return false;
+  archive.value = path;
+  void inspect();
+  return true;
+};
+defineExpose({ acceptsDroppedArchive, useDroppedArchive });
 
 // A failed install returns the form to "ready"; apply a request that arrived
 // meanwhile instead of letting a retry reuse the old game's fields. A finished

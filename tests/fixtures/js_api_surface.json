@@ -35,7 +35,8 @@
     "catalog_match",
     "cleared_fields",
     "request_id",
-    "entered_identities"
+    "entered_identities",
+    "dropped_cover_stage"
   ],
   "add_game_attachment": [
     "game_id",
@@ -58,6 +59,10 @@
     "job_id",
     "seed",
     "remember"
+  ],
+  "apply_dropped_cover": [
+    "stage_id",
+    "game_id"
   ],
   "apply_game_match": [
     "game_id",
@@ -158,6 +163,7 @@
   "choose_browser_download_file": [
     "job_id"
   ],
+  "choose_draft_cover": [],
   "choose_game_cover": [
     "game_id"
   ],
@@ -230,9 +236,15 @@
   "discard_discover_game": [
     "game_id"
   ],
+  "discard_dropped_cover": [
+    "stage_id"
+  ],
   "discard_mod_source": [
     "game_id",
     "staged_id"
+  ],
+  "discard_native_drop": [
+    "token"
   ],
   "disconnect_dlsite_account": [],
   "disconnect_mega_account": [],
@@ -966,6 +978,11 @@
   "update_launch_target": [
     "target_id",
     "fields"
+  ],
+  "use_native_drop": [
+    "token",
+    "target",
+    "game_id"
   ],
   "write_rpgm_save": [
     "game_id",

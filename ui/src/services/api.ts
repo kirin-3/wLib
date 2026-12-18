@@ -21,6 +21,7 @@ import type { LibraryFilterPreset } from "../utils/libraryViewState";
 import { hasAvailableUpdate } from "../utils/libraryGames";
 import type { MockBackend } from "./mock/backend";
 import type { GameOwnership } from "../utils/ownership";
+import type { NativeDropKind, NativeDropTarget } from "../utils/nativeDrop";
 export type { GameOwnership } from "../utils/ownership";
 import type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
 export type { DevelopmentStatus, TranslationStatus } from "../utils/manualDetails";
@@ -54,6 +55,19 @@ export interface ApiBasicResponse {
   error_code?: string;
   mock?: boolean;
   code?: string;
+}
+
+export type { NativeDropKind, NativeDropTarget } from "../utils/nativeDrop";
+
+/** `use_native_drop`: the path a target may open, or a staged cover. */
+export interface NativeDropUseResponse extends ApiBasicResponse {
+  cancelled?: boolean;
+  kind?: NativeDropKind;
+  path?: string;
+  name?: string;
+  stage_id?: string;
+  preview_url?: string;
+  game_id?: number | null;
 }
 
 export interface UiErrorReport {
@@ -206,6 +220,7 @@ export interface BookmarkCandidate {
 }
 
 export interface AddGameResponse extends ApiBasicResponse {
+  cover_error?: string;
   id?: number | null;
   title?: string;
   metadata_pending?: boolean;
@@ -1108,6 +1123,7 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
 }
 
 export interface ArchiveInstallOptions {
+  dropped_cover_stage?: string | undefined;
   ownership?: GameOwnership | undefined;
   target_id?: number | null | undefined;
   links?: (StoreLink | string)[] | undefined;
@@ -1142,6 +1158,7 @@ export interface ArchiveInstallOptions {
 }
 
 export interface ArchiveInstallResponse extends ApiBasicResponse {
+  cover_error?: string;
   success: boolean;
   /** Launch files in the archive (paths inside it) when an update could not pick one. */
   launch_candidates?: string[];
@@ -2829,6 +2846,7 @@ export interface GameMatchNameInput {
 
 /** Optional `add_game` data from the Add game dialog (see docs/backend.md "Add game lookup"). */
 export interface AddGameExtra {
+  dropped_cover_stage?: string | undefined;
   /** Fields the user emptied on purpose, with the value they hid: never filled at add. */
   cleared_fields?: Partial<Record<"title" | "developer" | "engine" | "tags" | "coverImage" | "rating" | "version", string>> | undefined;
   /** The same ID for a repeated submit of one draft or row: a second success adds nothing. */
@@ -3166,6 +3184,28 @@ class ApiService {
     return this.invokeLibraryChange("clear_game_cover", gameId);
   }
 
+  /** Pick and stage an image without exposing its path. */
+  async chooseDraftCover(): Promise<NativeDropUseResponse> {
+    return this.invoke<NativeDropUseResponse>("choose_draft_cover");
+  }
+
+  async useNativeDrop(token: string, target: NativeDropTarget, gameId: number | null = null): Promise<NativeDropUseResponse> {
+    return this.invoke<NativeDropUseResponse>("use_native_drop", token, target, gameId);
+  }
+
+  async discardNativeDrop(token: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("discard_native_drop", token);
+  }
+
+  /** Write a dropped cover that `useNativeDrop` staged. */
+  async applyDroppedCover(stageId: string, gameId: number): Promise<ApiBasicResponse & { game?: GameRecord }> {
+    return this.invokeLibraryChange("apply_dropped_cover", stageId, gameId);
+  }
+
+  async discardDroppedCover(stageId: string): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("discard_dropped_cover", stageId);
+  }
+
   async getSeriesNames(): Promise<SeriesNamesResponse> {
     return this.invoke<SeriesNamesResponse>("get_series_names");
   }
@@ -3366,6 +3406,7 @@ class ApiService {
           extra.cleared_fields ?? null,
           extra.request_id ?? null,
           extra.entered_identities ?? null,
+          ...(extra.dropped_cover_stage ? [extra.dropped_cover_stage] : []),
         ]
         : catalog_match ? [personal_bookmarks ?? null, catalog_match] :
           personal_bookmarks !== undefined ? [personal_bookmarks] : []),

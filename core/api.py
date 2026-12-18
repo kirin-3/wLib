@@ -17,6 +17,7 @@ from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
 from core.api_mixins.match_review import MatchReviewMixin
 from core.api_mixins.mods import ModsMixin
+from core.api_mixins.native_drop import NativeDropMixin
 from core.api_mixins.onboarding import OnboardingMixin
 from core.api_mixins.recipes import RecipesMixin
 from core.api_mixins.rpgm_runtime import RpgmRuntimeMixin
@@ -37,6 +38,8 @@ class Api(
     # Before DiscoverMixin, which it extends.
     MatchReviewMixin,
     DiscoverMixin,
+    # Before LibraryMixin, which it extends.
+    NativeDropMixin,
     LibraryMixin,
     SyncMixin,
     ExtensionMixin,

@@ -76,6 +76,8 @@ import LibraryViewMenu from "../components/library/LibraryViewMenu.vue";
 import { runningGameIds, refreshRunningGames } from "../composables/useRunningGames";
 import { ref, shallowRef, useTemplateRef, computed, nextTick, onMounted, onUnmounted, toRaw, watch } from "vue";
 import { useEventListener } from "../composables/useEventListener";
+import { openModalCount, takeDropFor, useLibraryDropHost } from "../composables/useNativeDrop";
+import { DROP_MESSAGES, type DropSurface } from "../utils/nativeDrop";
 import { gamesStore } from "../composables/useGamesStore";
 import {
   FOCUS_HOLD_MS,
@@ -319,6 +321,7 @@ interface AddGamePayload {
   cleared_fields?: AddGameExtra["cleared_fields"];
   request_id?: string;
   entered_identities?: string[];
+  dropped_cover_stage?: string;
 }
 
 interface PlaytimeTickDetail {
@@ -407,10 +410,22 @@ const smartEditSaveAsNewButton = useTemplateRef<HTMLButtonElement>("smartEditSav
 const showAddModal = ref(false);
 const showImportModal = ref(false);
 const showDetailModal = ref(false);
+interface DroppedCover { stageId: string; previewUrl: string; name: string }
 const detailModal = ref<{
   requestClose: (options?: { force?: boolean }) => Promise<boolean>;
   showTab: (tab: "Mods", seed?: ModSeed | null) => void;
+  useDroppedCover: (cover: DroppedCover & { gameId: number }) => boolean;
 } | null>(null);
+const addModal = useTemplateRef<{
+  acceptsDrops: () => boolean;
+  hasGameFile: () => boolean;
+  useDroppedFile: (path: string) => boolean;
+  useDroppedCover: (cover: DroppedCover) => boolean;
+}>("addModal");
+const importModal = useTemplateRef<{
+  acceptsDroppedFolder: () => boolean;
+  useDroppedFolder: (path: string) => boolean;
+}>("importModal");
 const selectedGame = ref<GameRecord | null>(null);
 const openLaunchTargetMenuId = ref<number | null>(null);
 const searchInput = useTemplateRef<HTMLInputElement>("searchInput");
@@ -3735,6 +3750,68 @@ watch(
   { immediate: true },
 );
 
+// Desktop drops (App.vue sends them here): each kind opens its normal preview;
+// nothing launches, imports or installs before the user confirms there.
+const librarySurface = (): DropSurface => {
+  const modals = openModalCount();
+  if (showDetailModal.value && selectedGame.value) {
+    return modals > 1 ? { kind: "busy" } : { kind: "game_editor", gameId: selectedGame.value.id };
+  }
+  if (showAddModal.value) {
+    return modals > 1 || !addModal.value?.acceptsDrops() ? { kind: "busy" } : { kind: "add_game", hasFile: addModal.value?.hasGameFile() ?? true };
+  }
+  if (showImportModal.value) {
+    return modals > 1 ? { kind: "busy" } : { kind: "import_folder", idle: importModal.value?.acceptsDroppedFolder() === true };
+  }
+  if (modals > 0 || contextMenu.value || createCollectionMenu.value || collectionTabMenu.value) return { kind: "busy" };
+  return { kind: "library" };
+};
+useLibraryDropHost({
+  surface: librarySurface,
+  handle: async (route, detail) => {
+    const result = await takeDropFor(detail, route);
+    if (!result) return;
+    const path = result.path || "";
+    const cover = result.kind === "image" && result.stage_id && result.preview_url
+      ? { stageId: result.stage_id, previewUrl: result.preview_url, name: result.name || "" }
+      : null;
+    const changed = () => {
+      if (cover) void api.discardDroppedCover(cover.stageId).catch(() => undefined);
+      notify(DROP_MESSAGES.busy, "error");
+    };
+    if (route.use === "cover") {
+      if (!cover || route.gameId === undefined || !detailModal.value?.useDroppedCover({ ...cover, gameId: route.gameId })) {
+        changed();
+      }
+      return;
+    }
+    if (route.use === "add_game") {
+      if (!showAddModal.value) return changed();
+      if (cover) {
+        if (!addModal.value?.useDroppedCover(cover)) changed();
+      } else if (!addModal.value?.useDroppedFile(path)) notify(DROP_MESSAGES.addGameHasFile, "error");
+      return;
+    }
+    if (route.use === "import_folder") {
+      if (!showImportModal.value || !importModal.value?.useDroppedFolder(path)) changed();
+      return;
+    }
+    if (route.use !== "library" || librarySurface().kind !== "library") return changed();
+    if (result.kind === "folder") {
+      showImportModal.value = true;
+      await nextTick();
+      if (!importModal.value?.useDroppedFolder(path)) notify(DROP_MESSAGES.importBusy, "error");
+    } else if (result.kind === "archive") {
+      openInstallArchive({ archivePath: path });
+    } else if (result.kind === "game") {
+      showAddModal.value = true;
+      await nextTick();
+      // A kept draft with its own file stays as it is.
+      if (!addModal.value?.useDroppedFile(path)) notify(DROP_MESSAGES.addGameHasFile, "error");
+    }
+  },
+});
+
 const addingGame = ref(false);
 // The last failed add; the dialog shows it at the field it belongs to.
 const addGameError = ref<AddGameError | null>(null);
@@ -3779,6 +3856,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
         cleared_fields: gameData.cleared_fields,
         request_id: gameData.request_id,
         entered_identities: gameData.entered_identities,
+        dropped_cover_stage: gameData.dropped_cover_stage,
       },
     );
     if (result && result.success === false) {
@@ -3787,6 +3865,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
     }
 
     if (result && result.id) {
+      if (result.cover_error) notify(`The game was added without its local cover. ${result.cover_error}`, "error");
       showAddModal.value = false;
       router.replace({ path: "/", query: {} });
       await loadGames();
@@ -6353,8 +6432,9 @@ onUnmounted(() => {
         @use-browser="webMediaUseBrowser"
         @play-anyway="webMediaPlayAnyway"
       />
-      <ImportFolderModal v-model="showImportModal" />
+      <ImportFolderModal ref="importModal" v-model="showImportModal" />
       <AddGameModal
+        ref="addModal"
         v-model="showAddModal"
         :saving="addingGame"
         :error="addGameError"

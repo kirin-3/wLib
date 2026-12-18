@@ -75,6 +75,17 @@ const close = () => {
 const modalRef = useTemplateRef<HTMLElement>("modalRef");
 useModalKeyboard(modalRef, () => isOpen.value, close);
 
+// A dropped folder: only while the dialog waits for one, so typed input stays.
+const acceptsDroppedFolder = () =>
+  isOpen.value && !folder.value.trim() && !scanned.value && !scanning.value && !importing.value;
+const useDroppedFolder = (path: string) => {
+  if (!acceptsDroppedFolder()) return false;
+  folder.value = path;
+  void scan();
+  return true;
+};
+defineExpose({ acceptsDroppedFolder, useDroppedFolder });
+
 const scan = async () => {
   const path = folder.value.trim();
   if (!path) return;

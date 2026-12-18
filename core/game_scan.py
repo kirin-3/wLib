@@ -94,6 +94,8 @@ _LAUNCHER_EXTENSIONS = (
     ".jar",
     ".swf",
 )
+# The launch file types a scan looks for; a desktop drop uses the same list.
+LAUNCHER_EXTENSIONS = _LAUNCHER_EXTENSIONS
 
 
 def guess_title_and_version(folder_name: str) -> tuple[str, str]:

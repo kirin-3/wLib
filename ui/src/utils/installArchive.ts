@@ -3,6 +3,7 @@
 import type { GameOwnership, PersonalBookmark, StoreLink } from "../services/api";
 
 export interface InstallArchiveSeed {
+  droppedCoverStage?: string;
   ownership?: GameOwnership;
   links?: (StoreLink | string)[];
   personalBookmarks?: PersonalBookmark[];

@@ -51,6 +51,7 @@ import {
   mockSetGameSourceIgnored,
 } from "./sources";
 import { MockStorage } from "./storage";
+import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
 import { mockAppVersion, mockCheckAppUpdates } from "./appRelease";
 import {
@@ -218,6 +219,9 @@ const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
   "start_rpdl_download",
   "start_update_download",
 ]);
+
+// UI checks start mock desktop drops with window.__wlibMockNativeDrop().
+installMockNativeDrop();
 
 export class MockBackend {
   // Successful adds by request ID, as `add_game` keeps them (a repeated submit adds nothing).
@@ -487,6 +491,10 @@ export class MockBackend {
       return { success: false, error_code: "site_off", site, error: `${site} is turned off in Settings. Remove its link to add the game.` };
     }
     const result = this._respond("add_game", args) as Record<string, unknown>;
+    if (result?.success && typeof result.id === "number" && args[32]) {
+      const warning = saveMockDraftCover(args[32], result.id, !!result.attached);
+      if (warning) result.cover_error = warning;
+    }
     if (requestId && result?.success === true && typeof result.id === "number") this._mockAddRequests.set(requestId, result);
     return result;
   }
@@ -512,6 +520,9 @@ export class MockBackend {
         error_code: "local_only_confirm",
       };
     }
+
+    const dropAnswer = respondMockNativeDrop(method, args);
+    if (dropAnswer !== undefined) return dropAnswer;
 
     switch (method) {
       case "plan_game_uninstall":
@@ -2488,11 +2499,23 @@ export class MockBackend {
               return;
             }
             this._mockArchiveStatus = { running: false, stage: "done", done: total, total, cancellable: false };
+            let gameId = typeof options.game_id === "number" ? options.game_id : 9001;
+            let coverError = "";
+            if (options.game_id == null && options.dropped_cover_stage) {
+              const games = readMockGames();
+              gameId = Math.max(9000, ...games.map(game => game.id)) + 1;
+              localStorage.setItem("wlib-mock-games", JSON.stringify([...games, {
+                id: gameId, title: options.title, exe_path: options.archive_path, version: options.version,
+                developer: options.creator, engine: options.engine, ownership: options.ownership ?? "owned",
+              }]));
+              coverError = saveMockDraftCover(options.dropped_cover_stage, gameId, false);
+            }
             window.dispatchEvent(new Event("wlib-refresh-library"));
             resolve({
               success: true,
               mock: true,
-              game_id: typeof options.game_id === "number" ? options.game_id : 9001,
+              ...(coverError ? { cover_error: coverError } : {}),
+              game_id: gameId,
               exe_path: String(options.archive_path || ""),
               destination: "",
               unmoved_targets: [],

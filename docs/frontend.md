@@ -390,6 +390,14 @@ Both folder import and Add game send the catalog key and selected identity keys 
 
 `api.importGames(games)` calls `add_game` once per selected row and dispatches `wlib-refresh-library` after any success, so the library refreshes once instead of per game. Titles, versions, and engines are guesses from `core/game_scan.py`; the modal explains that users should check them after importing. Browser mocks use a small fixed scan result.
 
+## Desktop drops
+
+`useNativeDropListener()` in App.vue receives the [native event](architecture.md#desktop-drop-flow). It ignores repeated tokens, refuses queued events that predate a target change and allows one pending request. The active modal and game ID determine the target. Leaving the view, switching games or closing and reopening a draft invalidates a pending result.
+
+- LibraryView opens the normal Add game, Import folder or Install from archive preview. An open dialog checks its input again after the bridge reply. An archive dropped into the open installer uses its existing inspection path and keeps the user's choice of library folder and draft.
+- Add game accepts a local cover by drop or **Choose image file…**. Its stage follows an archive handoff and stays in the draft on cancel. The backend applies the stage on successful creation. Game details offers **Use this cover** and **Cancel** before any write. Closing the editor or changing games discards the preview.
+- Browser mode prevents file navigation and points to the pickers. Only the mock backend provides `window.__wlibMockNativeDrop()` for browser tests.
+
 ## Catalog matching (Add game and Find or migrate sources)
 
 The offline matcher is described in `docs/backend.md` ("Offline game-thread matching"). Shared UI helpers live in `utils/gameMatch.ts`; matching is optional, so a catalog that is off or not ready never blocks adding a game.
@@ -408,6 +416,8 @@ Backend background tasks push updates into the UI using webview JS evaluation. T
 - **`wlib-extension-add`**: Emitted when the browser extension queues a new game to add; includes scraped metadata (title, URL, engine, tags) and `links: [{source, id, url}]` for store pages, which can omit the F95 URL
 - **`wlib-refresh-library`**: Emitted when library data changed. Without `detail` (a plain `Event`) it asks for a full reload (backup import, sync, collections, any change that does not name its games). With `detail: { gameIds: number[] }` (`utils/libraryRefresh.ts`, `libraryRefreshEvent`) it asks for a partial reload of those games: `api.ts` sends it when a library-change bridge method returns `changed_game_ids` (`invokeLibraryChange`), and the backend sends it after a game move. `withLibraryBatch()` collects the ids of its changes into one event (`LibraryChangeCollector`); any full change, or more than 200 ids, makes the batch one full event, and an empty id list sends nothing. Listeners read the ids with `refreshEventGameIds(event)` (null for a full reload): the Library and Updates views and `App.vue` call `gamesStore.refreshGames(ids)` and the Library skips `loadLibrarySettings()`; Discover, `useSitesOff` and the tag colors reload only on a full event. Do not send a second event after a bridge call that already sent one.
 - **`wlib-install-archive`**: Dispatched by Library/Updates views, the game detail modal, and download-offer toasts to open the global install dialog; detail is `{ gameId?, archivePath?, archivePassword?, version?, seed? }`; a finished queue download sends its saved password and the version it downloaded (`installRequestForJob`), and the dialog fills Version with that version before the game's latest version (`knownInstallVersion`), so a newer version found after the download was queued does not label its files; the seed carries `{title, version, creator, engine, f95Url, coverImage, tags, rating}` (see `ui/src/utils/installArchive.ts`)
+
+- **`wlib-native-drop`**: a desktop drop on the main window (`core/native_drop.py`); detail `{ token, dropped_at?, items: [{ name, kind }], count, rejected, error_code, error }`, no paths. See [Desktop drops](#desktop-drops).
 
 Keep these event names stable unless backend and frontend are updated together.
 

@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, nextTick, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
 import { useRoute, useRouter } from "vue-router";
 import { IconArchive, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } from "@tabler/icons-vue";
 import {
@@ -151,6 +151,8 @@ interface AddGamePayload {
   request_id?: string;
   /** `site:id` keys chosen in the shared input, checked again at add. */
   entered_identities?: string[];
+  /** A cover image dropped on the draft; applied to the new game after the add. */
+  dropped_cover_stage?: string;
 }
 
 // saving: the parent is still adding (it fetches F95 metadata, which can take minutes).
@@ -369,6 +371,13 @@ const refreshSelection = () => {
 const title = draftField("title");
 const originalTitle = ref("");
 const exePath = ref("");
+// A cover image dropped on the draft (staged by the backend, written after the add).
+const droppedCover = ref<{ stageId: string; previewUrl: string; name: string } | null>(null);
+const removeDroppedCover = () => {
+  const stageId = droppedCover.value?.stageId;
+  droppedCover.value = null;
+  if (stageId) void api.discardDroppedCover(stageId).catch(() => undefined);
+};
 const ownership = ref<GameOwnership>("wishlist");
 const ownershipUserChosen = ref(false);
 const ownershipOptions = OWNERSHIP_VALUES.map((value) => ({
@@ -773,7 +782,7 @@ const draftKey = () => addGameDraftKey({
 const cleanDraft = ref("");
 const hasNewBookmark = computed(() => !!(newBookmarkUrl.value.trim() || newBookmarkLabel.value.trim()));
 const isDirty = computed(() =>
-  draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null || pasteRows.value !== null,
+  draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null || pasteRows.value !== null || droppedCover.value !== null,
 );
 watch([newBookmarkUrl, newBookmarkLabel], () => { newBookmarkError.value = ""; });
 
@@ -877,6 +886,8 @@ watch(
 );
 
 function resetForm() {
+  coverPickError.value = "";
+  removeDroppedCover();
   isSubmitting.value = false;
   links.value = [];
   layers.value = emptyLayers();
@@ -1007,6 +1018,7 @@ const installFromArchive = async () => {
     }
   }
   const seed = {
+    ...(droppedCover.value ? { droppedCoverStage: droppedCover.value.stageId } : {}),
     ...(ownershipUserChosen.value ? { ownership: ownership.value } : {}),
     links: [...links.value, ...submittedSiteLinks.value],
     ...(personalBookmarks.value.length ? { personalBookmarks: personalBookmarks.value.map((item) => ({ ...item })) } : {}),
@@ -1240,7 +1252,7 @@ const launchSummary = computed(() => launchOptionsSummary(
 ));
 
 // The game preview: shown once a lookup found the thread, or a cover is set.
-const showPreview = computed(() => shownLookup.value?.state === "found" || !!coverImage.value.trim());
+const showPreview = computed(() => shownLookup.value?.state === "found" || !!coverImage.value.trim() || droppedCover.value !== null);
 const previewCover = computed(() => ({ cover_image_path: coverImage.value.trim() }));
 const previewHasCover = computed(() => !!gameCoverSrc(previewCover.value));
 const previewVersion = computed(() => {
@@ -1825,8 +1837,51 @@ const save = () => {
     ...(Object.keys(blanks).length ? { cleared_fields: blanks } : {}),
     request_id: draftRequestId,
     ...(entered.length ? { entered_identities: entered } : {}),
+    ...(droppedCover.value ? { dropped_cover_stage: droppedCover.value.stageId } : {}),
   });
 };
+
+// Desktop drops (LibraryView routes them): a game file fills an empty file
+// field only, so typed input stays; an image becomes the draft's cover.
+const choosingCover = ref(false);
+const coverPickError = ref("");
+const acceptsDrops = () => isOpen.value && !pasteRows.value && !isSubmitting.value && !props.saving && !choosingCover.value;
+const useDroppedFile = (path: string) => {
+  if (!acceptsDrops() || exePath.value.trim()) return false;
+  exePath.value = path;
+  void inspectExePath();
+  return true;
+};
+const useDroppedCover = (cover: { stageId: string; previewUrl: string; name: string }) => {
+  if (!acceptsDrops()) return false;
+  coverPickError.value = "";
+  const previous = droppedCover.value?.stageId;
+  droppedCover.value = cover;
+  if (previous && previous !== cover.stageId) void api.discardDroppedCover(previous).catch(() => undefined);
+  return true;
+};
+const chooseDraftCover = async () => {
+  if (!acceptsDrops()) return;
+  const draft = draftRequestId;
+  choosingCover.value = true;
+  coverPickError.value = "";
+  try {
+    const selected = await api.chooseDraftCover();
+    choosingCover.value = false;
+    if (selected.cancelled) return;
+    if (selected.stage_id && selected.preview_url) {
+      if (draft !== draftRequestId || !useDroppedCover({ stageId: selected.stage_id, previewUrl: selected.preview_url, name: selected.name || "" })) {
+        void api.discardDroppedCover(selected.stage_id).catch(() => undefined);
+      }
+    } else if (draft === draftRequestId) coverPickError.value = selected.error || "Could not load the cover.";
+  } catch {
+    if (draft === draftRequestId) coverPickError.value = "Could not open the image picker.";
+  } finally {
+    choosingCover.value = false;
+  }
+};
+onBeforeUnmount(removeDroppedCover);
+defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDroppedFile, useDroppedCover });
 </script>
 
 <template>
@@ -2297,7 +2352,8 @@ const save = () => {
           <!-- The game the links point to: the cover confirms the lookup found the right one. -->
           <div v-if="showPreview" class="add-game-preview" role="group" aria-label="Game preview">
             <div class="add-game-preview-cover">
-              <CoverImage v-if="previewHasCover" :game="previewCover" img-class="w-full h-full object-cover" />
+              <img v-if="droppedCover" :src="droppedCover.previewUrl" :alt="`${title.trim() || 'Game'} cover`" class="w-full h-full object-cover" />
+              <CoverImage v-else-if="previewHasCover" :game="previewCover" img-class="w-full h-full object-cover" />
               <CoverPlaceholder v-else class="w-full h-full" :title="title" />
             </div>
             <div class="min-w-0">
@@ -2455,6 +2511,12 @@ const save = () => {
           <div>
             <label for="add-game-cover" class="add-game-label settings-field-label">Cover image URL</label>
             <input id="add-game-cover" v-model="coverImage" type="url" autocomplete="off" class="settings-input w-full" @keydown.enter.prevent="attemptSave" />
+            <button type="button" class="ui-card-btn w-full mt-2" :disabled="!acceptsDrops()" @click="chooseDraftCover">Choose image file…</button>
+            <p v-if="coverPickError" role="alert" class="add-game-error">{{ coverPickError }}</p>
+            <div v-if="droppedCover" class="add-game-dropped-cover" data-testid="add-game-dropped-cover">
+              <span class="min-w-0 truncate">Local cover: {{ droppedCover.name }}. It is saved with the game.</span>
+              <button type="button" class="ui-card-btn" data-testid="add-game-remove-dropped-cover" @click="removeDroppedCover">Remove</button>
+            </div>
           </div>
         </section>
 
@@ -2772,6 +2834,15 @@ html.tv-mode .add-game-dialog {
   flex-wrap: wrap;
   align-items: center;
   gap: 0.5rem;
+}
+
+.add-game-dropped-cover {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 
 /* The game preview: the cover carries the color; the frame stays neutral. */

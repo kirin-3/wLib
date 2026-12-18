@@ -77,7 +77,7 @@ flowchart TD
 
 | Area | Modules |
 |------|---------|
-| App shell and bridge | `main.py`, `core/api.py`, `core/api_mixins/`, `core/database.py`, `core/host_platform.py` |
+| App shell and bridge | `main.py`, `core/api.py`, `core/api_mixins/`, `core/database.py`, `core/host_platform.py`, `core/ui_events.py`, `core/native_drop.py` (desktop drops) |
 | Library migration and sync | `core/library_backup.py`, `core/library_sync.py`, `core/external_import.py`, `core/litedb.py`, `core/backup_format.py` |
 | Game files and library tools | `core/archive_install.py`, `core/game_scan.py`, `core/game_saves.py`, `core/game_attachments.py`, `core/game_covers.py` |
 | Mod tools and save editors | `core/game_tools.py`, `core/renpy_tools.py`, `core/rpgm_tools.py`, `core/rpgm_plugins.py`, `core/rgss_tools.py`, `core/unity_tools.py`, `core/rpgm_saves.py`, `core/rgss_saves.py`, `core/ruby_marshal.py`, `core/_save_io.py`, `core/lzstring.py` |
@@ -202,6 +202,15 @@ wLib operates across two distinct contexts that never directly share memory:
 4. After the window's `closed` event, events are dropped.
 
 `window.evaluate_js()` is not used for events: it waits without a time limit until the page has run the script, so a busy, hidden or closed page stopped the sender (a game monitor missed its exit check). Only the renderer diagnostics probe in `main.py` still calls it, because it needs the result.
+
+### Desktop drop flow
+
+1. `native_drop.install(window)` subscribes to the main window's `shown` and `closed` events. A Qt event filter watches the library WebView and its focus proxy on the GUI thread. It checks the loopback origin against the app URL that PyWebView resolved for the window. Replacing or closing the view removes the old filter and clears pending tokens and cover stages.
+2. The filter intercepts external URL drags before QtWebEngine can navigate. It accepts a copy action only. Text drags and internal drags continue to the page. Qt decodes Unicode and escaped file names. The whole batch is refused for a remote URL, network share, relative path or more than 64 distinct items.
+3. The receiver keeps absolute local paths under random, single-use tokens for up to 120 seconds (16 pending). It immediately posts `wlib-native-drop` through `ui_events.post_event()`. The event carries the capture time, token and base names. Kind hints are empty until the bridge checks the files. Refusals have no token.
+4. The UI chooses the active surface before filesystem access. The bridge worker validates the entire batch and returns one path for the chosen workflow or a staged preview. The UI discards late answers after a change of editor or draft. See [desktop drops](backend.md#desktop-drops-coreapi_mixinsnative_droppy).
+
+The web game player is its own process (`core/web_player.py`) and never imports the receiver. In a normal browser (mock mode) the page only stops the browser from opening a dropped file; mocks model the event with `window.__wlibMockNativeDrop()`.
 
 The same dispatcher keeps the page's visibility in step with minimize. KDE Wayland reports a minimized window only as not exposed (the Qt window state stays normal), and Chromium then keeps the page `visible`, so animations and timers ran on. An event filter on the native window and its `QWindow` checks each `WindowStateChange` and `Expose` and calls `page.setVisible(False)` while the window is minimized or (on Wayland only) not exposed, and `setVisible(True)` first on restore. On X11 the page was already hidden; the call changes nothing there. After 60 s hidden, and only while the UI reports no running user work, the page is frozen (`setLifecycleState(Frozen)`; about 30-36 MiB less renderer memory, design D6). Events posted to a frozen page are held and sent as soon as the page is Active again (wLib sets it Active before visible on restore; on Windows Qt does it first).
 

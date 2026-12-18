@@ -1995,6 +1995,10 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
         from core import ui_events
 
         ui_events.install(window)
+        # Desktop drops on this window only; the page gets single-use tokens.
+        from core import native_drop
+
+        _ = native_drop.install(window)
         if not render_decision.software:
             _ = watch_gpu_guard_stable(window, render_mode.guard_path(APP_DATA_DIR))
         api.set_window(window)
