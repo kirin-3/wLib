@@ -66,7 +66,7 @@ import {
 import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
 import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
-import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
+import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, mockOnboardingStep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
 
 // Add game checks: "wlib-mock-add-game" = "no-store-links": the catalog entry of an
 // F95 thread has no store links (an F95-only add); "not-in-catalog": the lookup finds no
@@ -1391,6 +1391,8 @@ export class MockBackend {
           status: state.status,
           step: state.step,
           catalog_held: state.catalog_held,
+          profile: state.profile,
+          intro: state.intro && (state.profile === "existing" || state.profile === "finished"),
         };
       }
       case "set_onboarding_step": {
@@ -1399,8 +1401,9 @@ export class MockBackend {
           return { success: false, error: "Invalid onboarding step" };
         }
         const state = readMockOnboarding();
-        writeMockOnboarding({ ...state, step });
-        return { success: true, mock: true, step };
+        const mapped = mockOnboardingStep(step) || "welcome";
+        writeMockOnboarding({ ...state, step: mapped });
+        return { success: true, mock: true, step: mapped };
       }
       case "finish_onboarding": {
         const status = args[0];
@@ -1408,14 +1411,36 @@ export class MockBackend {
           return { success: false, error: "Invalid onboarding status" };
         }
         const state = readMockOnboarding();
-        const catalogStarted = state.catalog_held && readMockSettings().catalog_enabled;
-        writeMockOnboarding({ ...state, status, step: "", catalog_held: false });
+        if (state.finish_failures > 0) {
+          // The hold stays and nothing starts, like a failed database write.
+          writeMockOnboarding({
+            ...state,
+            finish_failures: state.finish_failures - 1,
+            finish_calls: state.finish_calls + 1,
+          });
+          return { success: false, error: "database is locked" };
+        }
+        const settings = readMockSettings();
+        const catalogStarted = state.catalog_held && settings.catalog_enabled && settings.local_only !== true;
+        writeMockOnboarding({
+          ...state,
+          status,
+          step: "",
+          catalog_held: false,
+          intro: false,
+          finish_calls: state.finish_calls + 1,
+        });
         return { success: true, mock: true, status, catalog_started: catalogStarted };
+      }
+      case "dismiss_onboarding_intro": {
+        writeMockOnboarding({ ...readMockOnboarding(), intro: false });
+        return { success: true, mock: true };
       }
       case "release_catalog_hold": {
         const state = readMockOnboarding();
         const released = state.catalog_held;
-        const started = released && readMockSettings().catalog_enabled;
+        const settings = readMockSettings();
+        const started = released && settings.catalog_enabled && settings.local_only !== true;
         writeMockOnboarding({
           ...state,
           catalog_held: false,
@@ -1610,6 +1635,9 @@ export class MockBackend {
       }
       case "save_settings": {
         const payload = isRecord(args[0]) ? args[0] : {};
+        // UI checks: a setting key named here fails to save (a locked database).
+        const failKey = localStorage.getItem("wlib-mock-save-settings-fail") || "";
+        if (failKey && failKey in payload) return { success: false, error: "database is locked" };
         const commandSettingsError = applyMockLaunchCommandSettings(payload);
         if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {

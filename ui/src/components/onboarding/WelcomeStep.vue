@@ -1,31 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import {
-  IconArrowRight,
-  IconBook2,
-  IconFileImport,
-  IconPuzzle,
-  IconWorld,
-} from "@tabler/icons-vue";
-import { useRouter } from "vue-router";
+import { IconArrowRight, IconFolderPlus, IconWorld } from "@tabler/icons-vue";
 import { useOnboarding } from "../../composables/useOnboarding";
 
 const onboarding = useOnboarding();
-const router = useRouter();
-
-const handleSkip = async () => {
-  const mode = onboarding.mode.value;
-  await onboarding.skip();
-  if (mode === "first-run" && router.currentRoute.value.path !== "/") {
-    void router.push("/");
-  }
-};
+// The overlay runs Skip, so a failed save shows its retry there.
+const emit = defineEmits<{ skip: [] }>();
 
 const previewChips = [
-  { id: "catalog", label: "Game catalog", icon: IconBook2 },
-  { id: "lc", label: "Sources", icon: IconWorld },
-  { id: "import", label: "Import", icon: IconFileImport },
-  { id: "extension", label: "Extension", icon: IconPuzzle },
+  { id: "catalog", label: "Information sources", icon: IconWorld },
+  { id: "import", label: "Build your library", icon: IconFolderPlus },
 ];
 </script>
 
@@ -41,8 +25,8 @@ const previewChips = [
       </h2>
 
       <p class="welcome-lead">
-        Take a minute to choose how wLib handles the game catalog, game sources,
-        imports from other apps, and the browser extension.
+        Choose where wLib gets game information, then add your first games.
+        It takes two short steps.
       </p>
 
       <ul class="welcome-chips" aria-label="What setup covers">
@@ -68,7 +52,7 @@ const previewChips = [
           type="button"
           class="ui-card-btn ui-card-btn--link welcome-skip-btn"
           :disabled="onboarding.busy.value"
-          @click="handleSkip"
+          @click="emit('skip')"
         >
           Skip setup
         </button>

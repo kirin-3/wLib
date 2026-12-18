@@ -2558,12 +2558,18 @@ export interface CatalogStatusResponse extends ApiBasicResponse {
 
 export type OnboardingStatus = "" | "done" | "skipped";
 export type OnboardingFinishStatus = "done" | "skipped";
-export type OnboardingStepId = "welcome" | "catalog" | "lc" | "import" | "extension" | "done";
+/** Welcome, Information sources ("catalog") and Build your library ("import"). */
+export type OnboardingStepId = "welcome" | "catalog" | "import";
+/** fresh and pending open setup; existing and finished get the introduction. */
+export type OnboardingProfile = "fresh" | "pending" | "existing" | "finished";
 
 export interface OnboardingStateResponse extends ApiBasicResponse {
   status?: OnboardingStatus;
   step?: OnboardingStepId | "";
   catalog_held?: boolean;
+  profile?: OnboardingProfile;
+  /** Show the one-time feature introduction on this device. */
+  intro?: boolean;
 }
 
 export interface OnboardingStepResponse extends ApiBasicResponse {
@@ -4093,6 +4099,10 @@ class ApiService {
 
   async releaseCatalogHold(): Promise<OnboardingReleaseHoldResponse> {
     return this.invoke<OnboardingReleaseHoldResponse>("release_catalog_hold");
+  }
+
+  async dismissOnboardingIntro(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("dismiss_onboarding_intro");
   }
 
   async getDiscoverStatus(): Promise<DiscoverStatusResponse> {

@@ -37,6 +37,8 @@ import {
 import { api, onWebviewReady, type DownloadOffer, type GameRecord } from "./services/api";
 import { isNewerVersion } from "./utils/appVersion";
 import { decideWhatsNew } from "./utils/whatsNew";
+import { loadSitesOff, policyLoaded } from "./composables/useSitesOff";
+import { providerForMediaUrl, setNetworkPolicyState } from "./utils/networkPolicy";
 import { bundledNoteVersions } from "./utils/bundledReleaseNotes";
 import type { OnboardingStateResponse } from "./services/api";
 import { motionEnabled } from "./utils/motionPreference";
@@ -73,6 +75,11 @@ import { openModalCount, takeDropFor, useNativeDropListener } from "./composable
 import {useUpdateDownloads} from "./composables/useUpdateDownloads";
 const updateDownloads = useUpdateDownloads();
 const onboarding = useOnboarding();
+// Keep remote media out of the renderer until both startup reads finish.
+void loadSitesOff();
+watch([onboarding.setupHeld, policyLoaded], ([held, loaded]) => {
+  setNetworkPolicyState({ setupHold: held || !loaded });
+}, { immediate: true });
 
 import { extensionAddQuery, extensionOpenQuery, type ExtensionGameDetail } from "./utils/storeLinks";
 import { convertSteamCovers } from "./utils/steamCovers";
@@ -305,13 +312,15 @@ useNativeDropListener({
 
 const handleInstallArchiveRequest = async (event: Event) => {
   const detail = (event as CustomEvent<InstallArchiveRequest>).detail || {};
-  if (onboarding.open.value) {
+  if (onboarding.open.value || (onboarding.handoffPending.value && !detail.returnToAddGame)) {
     const label =
       detail.seed?.title?.trim() ||
       detail.archivePath?.split(/[\\/]/).pop()?.trim() ||
       "Archive";
     notify(`${label} from the browser extension opens when setup ends.`, "info");
-    onboarding.enqueueExtensionRequest(() => runInstallArchiveRequest(detail));
+    const seed = detail.seed;
+    const sites = requestSites([seed?.f95Url, seed?.lcUrl, ...(seed?.links ?? []).map((link) => typeof link === "string" ? link : link.url)]);
+    onboarding.enqueueExtensionRequest({ title: label, sites, run: () => runInstallArchiveRequest(detail) });
     return;
   }
   await runInstallArchiveRequest(detail);
@@ -539,40 +548,49 @@ const toggleNavCollapse = () => {
   }
 };
 
-const runExtensionAdd = (data: ExtensionGameDetail | undefined) => {
+// The sites an extension add comes from. After setup, a queued add whose
+// sites were all turned off meanwhile does not open.
+const requestSites = (urls: (string | undefined)[]): string[] =>
+  [...new Set(urls.map((url) => providerForMediaUrl(url || "")).filter(Boolean))];
+
+const extensionAddSites = (data: ExtensionGameDetail): string[] =>
+  requestSites([data.url, data.lc_url, ...(data.links ?? []).map((link) => link.url)]);
+
+const runExtensionAdd = async (data: ExtensionGameDetail | undefined) => {
   if (data && (data.url || data.lc_url || data.links?.length)) {
-    router.push({ path: "/", query: extensionAddQuery(data) }).catch((err) => console.error("Router error:", err));
+    await router.push({ path: "/", query: extensionAddQuery(data) }).catch((err) => console.error("Router error:", err));
   }
 };
 
 const handleExtensionAdd = (event: Event) => {
   const data = (event as CustomEvent<ExtensionGameDetail>).detail;
   if (!data || !(data.url || data.lc_url || data.links?.length)) return;
-  if (onboarding.open.value) {
+  if (onboarding.open.value || onboarding.handoffPending.value) {
     const title = data.title?.trim() || "A game";
     notify(`${title} from the browser extension opens when setup ends.`, "info");
-    onboarding.enqueueExtensionRequest(() => runExtensionAdd(data));
+    onboarding.enqueueExtensionRequest({ title, sites: extensionAddSites(data), run: () => runExtensionAdd(data) });
     return;
   }
-  runExtensionAdd(data);
+  void runExtensionAdd(data);
 };
 
-const runExtensionOpen = (data: ExtensionGameDetail | undefined) => {
+const runExtensionOpen = async (data: ExtensionGameDetail | undefined) => {
   if (data && (data.url || data.gameId)) {
-    router.push({ path: "/", query: extensionOpenQuery(data) }).catch((err) => console.error("Router error:", err));
+    await router.push({ path: "/", query: extensionOpenQuery(data) }).catch((err) => console.error("Router error:", err));
   }
 };
 
 const handleExtensionOpen = (event: Event) => {
   const data = (event as CustomEvent<ExtensionGameDetail>).detail;
   if (!data || !(data.url || data.gameId)) return;
-  if (onboarding.open.value) {
+  if (onboarding.open.value || onboarding.handoffPending.value) {
     const title = data.title?.trim() || "A game";
     notify(`${title} from the browser extension opens when setup ends.`, "info");
-    onboarding.enqueueExtensionRequest(() => runExtensionOpen(data));
+    // Opening a game already in the library needs no site.
+    onboarding.enqueueExtensionRequest({ title, sites: [], run: () => runExtensionOpen(data) });
     return;
   }
-  runExtensionOpen(data);
+  void runExtensionOpen(data);
 };
 
 const handleSteamCovers = () => { void convertSteamCovers(api); };
@@ -611,7 +629,9 @@ const showWhatsNewNotice = async (
       running: versionInfo?.version || "",
       notedVersions: bundledNoteVersions(),
       seen: settings?.whats_new_seen_version || "",
-      onboardingFinishedAtStart: state.status === "done" || state.status === "skipped",
+      // An existing install without setup status is not a new install.
+      onboardingFinishedAtStart:
+        state.status === "done" || state.status === "skipped" || state.profile === "existing" || state.profile === "finished",
     });
     if (decision.show) {
       await onboardingStarted;

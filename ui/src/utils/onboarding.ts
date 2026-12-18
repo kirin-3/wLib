@@ -1,9 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { ref, shallowRef } from "vue";
 import type {
+  ApiBasicResponse,
   CatalogStatusResponse,
-  ExtensionPairingResponse,
-  ExternalLibraryImportResponse,
   OnboardingFinishResponse,
   OnboardingFinishStatus,
   OnboardingReleaseHoldResponse,
@@ -18,23 +17,28 @@ export interface OnboardingStepMeta {
   label: string;
 }
 
+// The ids are the ones the six-step setup (wLib 1.1 to 1.3) used for the
+// nearest step, so an older wLib resumes there.
 export const ONBOARDING_STEPS: readonly OnboardingStepMeta[] = [
   { id: "welcome", label: "Welcome" },
-  { id: "catalog", label: "Game catalog" },
-  { id: "lc", label: "Sources" },
-  { id: "import", label: "Import from other apps" },
-  { id: "extension", label: "Browser extension" },
-  { id: "done", label: "Done" },
+  { id: "catalog", label: "Information sources" },
+  { id: "import", label: "Build your library" },
 ] as const;
 
-const STEP_IDS = new Set<string>(ONBOARDING_STEPS.map((step) => step.id));
+// Every step id ever saved, mapped to its step now.
+const LEGACY_STEPS: Readonly<Record<string, OnboardingStepId>> = {
+  welcome: "welcome",
+  catalog: "catalog",
+  lc: "catalog",
+  import: "import",
+  extension: "import",
+  done: "import",
+};
 
 export function normalizeStep(value: unknown): OnboardingStepId {
   if (typeof value === "string") {
     const normalized = value.trim().toLowerCase();
-    if (STEP_IDS.has(normalized)) {
-      return normalized as OnboardingStepId;
-    }
+    if (Object.hasOwn(LEGACY_STEPS, normalized)) return LEGACY_STEPS[normalized] ?? "welcome";
   }
   return "welcome";
 }
@@ -53,8 +57,7 @@ export function stepMeta(step: OnboardingStepId): OnboardingStepMeta {
 }
 
 export function nextStep(step: OnboardingStepId): OnboardingStepId | null {
-  const idx = stepIndex(step);
-  return ONBOARDING_STEPS[idx + 1]?.id ?? null;
+  return ONBOARDING_STEPS[stepIndex(step) + 1]?.id ?? null;
 }
 
 export function prevStep(step: OnboardingStepId): OnboardingStepId | null {
@@ -63,200 +66,215 @@ export function prevStep(step: OnboardingStepId): OnboardingStepId | null {
 }
 
 export function stepAnnouncement(step: OnboardingStepId): string {
-  const meta = stepMeta(step);
-  return `Step ${stepNumber(step)} of ${ONBOARDING_STEPS.length}, ${meta.label}`;
+  return `Step ${stepNumber(step)} of ${ONBOARDING_STEPS.length}, ${stepMeta(step).label}`;
 }
 
-export interface OnboardingProgressInput {
-  /** Games imported in this run of setup. Resets on reload. */
-  importedCount: number;
-  pairedBrowsers: readonly string[];
-  /**
-   * Games in the library now. It survives a restart, so an import made before
-   * the app restarted still counts, and a library that already has games
-   * needs no import.
-   */
-  libraryCount?: number;
-}
-
-export interface OnboardingSummaryInput extends OnboardingProgressInput {
-  catalogEnabled: boolean;
-  lcEnabled: boolean;
-  /** Names of the sites turned off in the Sources step, in provider order. */
-  sitesOffNames?: readonly string[];
-  /** Steam Gaming Mode: no desktop browser, so no "Pair now" action. */
-  gamingMode?: boolean;
-}
-
-function importedTotal(input: OnboardingProgressInput): number {
-  return Math.max(0, Math.floor(input.importedCount || 0));
-}
-
-function libraryTotal(input: OnboardingProgressInput): number {
-  return Math.max(0, Math.floor(input.libraryCount || 0));
-}
-
-function pairedList(input: OnboardingProgressInput): string[] {
-  return [...new Set(input.pairedBrowsers.map((b) => b.trim()).filter(Boolean))];
-}
-
-/**
- * True when a step the user has passed is set. Welcome, catalog and sources
- * are always set: On and Off are both a choice. Import needs an imported game
- * or a library that has games. The extension needs a paired browser.
- */
-export function stepIsSet(step: OnboardingStepId, input: OnboardingProgressInput): boolean {
-  if (step === "import") return importedTotal(input) > 0 || libraryTotal(input) > 0;
-  if (step === "extension") return pairedList(input).length > 0;
-  return true;
-}
-
-export type OnboardingRailState = "done" | "not-set" | "current" | "upcoming";
+export type OnboardingRailState = "done" | "current" | "upcoming";
 
 export interface OnboardingRailItem {
   id: OnboardingStepId;
   label: string;
   state: OnboardingRailState;
-  /** Screen reader name, for example "Import from other apps, not set". */
+  /** Screen reader name, for example "Welcome, done". */
   srLabel: string;
 }
 
-export function railStepStates(
-  current: OnboardingStepId,
-  input: OnboardingProgressInput,
-): OnboardingRailItem[] {
+export function railStepStates(current: OnboardingStepId): OnboardingRailItem[] {
   const currentIdx = stepIndex(current);
   return ONBOARDING_STEPS.map((meta, idx) => {
-    let state: OnboardingRailState;
-    if (idx === currentIdx) state = "current";
-    else if (idx > currentIdx) state = "upcoming";
-    else state = stepIsSet(meta.id, input) ? "done" : "not-set";
+    const state: OnboardingRailState = idx === currentIdx ? "current" : idx < currentIdx ? "done" : "upcoming";
     // The current step needs no suffix: aria-current already names it.
-    const suffix =
-      state === "done" ? ", done" : state === "not-set" ? ", not set" : state === "upcoming" ? ", not started" : "";
+    const suffix = state === "done" ? ", done" : state === "upcoming" ? ", not started" : "";
     return { id: meta.id, label: meta.label, state, srLabel: `${meta.label}${suffix}` };
   });
 }
 
-export interface OnboardingDoneHeadline {
-  allSet: boolean;
-  /** Steps that are not set (import, extension). */
-  leftCount: number;
-  title: string;
-  /** Short line under the title. Empty when everything is set. */
-  leftText: string;
-  /** The sentence under that line. */
-  lead: string;
+/**
+ * True when the step rail becomes the compact top bar: under 56rem of CSS
+ * width (64rem in TV mode). Larger text sizes raise the root font size, so
+ * the same window reaches the compact layout sooner.
+ */
+export function compactRailFor(windowCssWidth: number, rootFontPx: number, tvMode: boolean): boolean {
+  const rem = rootFontPx > 0 ? rootFontPx : 16;
+  return windowCssWidth < 56 * rem || (tvMode && windowCssWidth < 64 * rem);
 }
 
-export function leftForLaterText(count: number): string {
-  if (count <= 0) return "";
-  return count === 1 ? "1 thing is left for later." : `${count} things are left for later.`;
+// ---------------------------------------------------------------------------
+// Information sources
+
+/** Where a setting applies: every synced device, or only this one. */
+export type SettingScope = "shared" | "device";
+
+export const SCOPE_LABEL: Readonly<Record<SettingScope, string>> = {
+  shared: "All your devices",
+  device: "This device",
+};
+
+/** The site switches edit the synced list, or the device list while the override is on. */
+export function sitesScope(overrideEnabled: boolean): SettingScope {
+  return overrideEnabled ? "device" : "shared";
 }
 
-export function doneHeadline(input: OnboardingProgressInput): OnboardingDoneHeadline {
-  const leftCount = (["import", "extension"] as const).filter((id) => !stepIsSet(id, input)).length;
-  const allSet = leftCount === 0;
+export interface LcThreadsState {
+  /** Off while LewdCorner itself is off; only this switch depends on it. */
+  disabled: boolean;
+  help: string;
+  /** Shown while the catalog is off: threads are not suggested from it. */
+  catalogNote: string;
+}
+
+export function lcThreadsState(lcSiteOn: boolean, catalogEnabled: boolean): LcThreadsState {
   return {
-    allSet,
-    leftCount,
-    title: allSet ? "You're all set" : "Setup is finished",
-    leftText: leftForLaterText(leftCount),
-    lead: allSet
-      ? "Here is a summary of your setup. You can change any of these choices at any time in Settings."
-      : `You can set ${leftCount === 1 ? "it" : "them"} up now or at a later time.`,
+    disabled: !lcSiteOn,
+    help: lcSiteOn
+      ? "Find LewdCorner threads for your games and show the LewdCorner thread field. Games that already have an LC thread use it either way."
+      : "Turn on LewdCorner to use this.",
+    catalogNote: catalogEnabled ? "" : "With the catalog off, wLib does not suggest LewdCorner threads from it.",
   };
 }
 
-export type OnboardingSummaryTone = "brand" | "success" | "muted";
+export interface CatalogStepCopy {
+  /** Help text under the catalog switch: what On and Off do, said before the user acts. */
+  help: string;
+  /** The card: what the catalog gives when on, or what is missing when off. */
+  heading: string;
+  tone: "brand" | "muted";
+  items: readonly string[];
+}
 
-export interface OnboardingSummaryAction {
-  step: OnboardingStepId;
+const CATALOG_ON_ITEMS = [
+  "Browse and search games in Discover",
+  "Filled-in game details, covers, tags and ratings",
+  "Matching LewdCorner threads when Find LewdCorner threads is on",
+  "Linked DLsite, VNDB, Steam and Ryuugames pages",
+] as const;
+
+const CATALOG_OFF_ITEMS = [
+  "No games to browse in Discover",
+  "No catalog details, covers, tags or ratings",
+  "No automatic LewdCorner thread matching",
+  "No automatic DLsite, VNDB, Steam or Ryuugames links",
+] as const;
+
+export const CATALOG_SENDS = [
+  "Only requests for the shared catalog files",
+  "No library list, game titles or play history",
+  "No account data and no user identifier",
+] as const;
+
+/**
+ * Copy for the catalog switch. Turning the catalog off deletes catalog.db and
+ * discover-index.db, so the help names the deletion only when a local copy
+ * exists (a new install holds the download until the user leaves the step).
+ */
+export function catalogStepCopy(enabled: boolean, installed: boolean): CatalogStepCopy {
+  const off = installed ? "When off, wLib deletes its local catalog copy." : "When off, wLib does not download it.";
+  return {
+    help: `When on, wLib checks for a new catalog at most every 6 hours. ${off}`,
+    heading: enabled ? "What you get" : "Without the catalog",
+    tone: enabled ? "brand" : "muted",
+    items: enabled ? CATALOG_ON_ITEMS : CATALOG_OFF_ITEMS,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Build your library
+
+export type LibraryActionId = "scan" | "add" | "external" | "discover" | "empty";
+
+/**
+ * When queued browser extension requests may run after the hand-off: once
+ * the opened dialog closes, once the user leaves the opened page, or at once.
+ */
+export type LibraryActionRelease = "dialog" | "route" | "none";
+
+export interface LibraryActionTarget {
+  path: string;
+  query?: Record<string, string>;
+  hash?: string;
+}
+
+export interface LibraryAction {
+  id: LibraryActionId;
   label: string;
+  detail: string;
+  /** False: shown, but cannot be chosen (Browse catalog with the catalog off). */
+  available: boolean;
+  /** Why it is not available. */
+  note: string;
+  target: LibraryActionTarget;
+  release: LibraryActionRelease;
 }
 
-export type OnboardingSummaryIconKey = "book" | "world" | "import" | "puzzle";
-
-export interface OnboardingSummaryRow {
-  id: "catalog" | "lc" | "import" | "extension";
-  icon: OnboardingSummaryIconKey;
-  label: string;
-  value: string;
-  tone: OnboardingSummaryTone;
-  /** False when the step is left for later. */
-  set: boolean;
-  /** A button that goes back to the step, for a row that is not set. */
-  action: OnboardingSummaryAction | null;
-  /** Text in place of the action when the action is not possible here. */
-  note: string | null;
-}
-
-function sourcesSummary(input: OnboardingSummaryInput): string {
-  const off = input.sitesOffNames ?? [];
-  const sites = off.length
-    ? `Off: ${new Intl.ListFormat("en", { type: "conjunction" }).format(off)}`
-    : "All sites on";
-  const lcOff = off.includes("LewdCorner");
-  return lcOff ? sites : `${sites}. Find LewdCorner threads ${input.lcEnabled ? "on" : "off"}`;
-}
-
-export function buildDoneSummary(input: OnboardingSummaryInput): OnboardingSummaryRow[] {
-  const browsers = pairedList(input);
-  const imported = importedTotal(input);
-  const library = libraryTotal(input);
-  const paired = browsers.length > 0;
-  const importSet = stepIsSet("import", input);
-  // This run's import count when there is one. Else the library size, which
-  // stays true after a restart (the run count resets to 0).
-  const importValue =
-    imported > 0
-      ? `${imported} ${imported === 1 ? "game" : "games"} imported`
-      : library > 0
-        ? `${library} ${library === 1 ? "game" : "games"} in your library`
-        : "None imported";
+export function libraryActions(input: { catalogEnabled: boolean }): LibraryAction[] {
   return [
     {
-      id: "catalog",
-      icon: "book",
-      label: "Game catalog",
-      value: input.catalogEnabled ? "On" : "Off",
-      tone: input.catalogEnabled ? "brand" : "muted",
-      set: true,
-      action: null,
-      note: null,
+      id: "scan",
+      label: "Scan a folder",
+      detail: "Find the games in a folder on this computer.",
+      available: true,
+      note: "",
+      target: { path: "/", query: { action: "scan" } },
+      release: "dialog",
     },
     {
-      id: "lc",
-      icon: "world",
-      label: "Sources",
-      value: sourcesSummary(input),
-      tone: input.sitesOffNames?.length ? "muted" : "brand",
-      set: true,
-      action: null,
-      note: null,
+      id: "add",
+      label: "Add a game",
+      detail: "Enter a title, an executable or a thread link.",
+      available: true,
+      note: "",
+      target: { path: "/", query: { action: "add" } },
+      release: "dialog",
     },
     {
-      id: "import",
-      icon: "import",
-      label: "Import from other apps",
-      value: importValue,
-      tone: importSet ? "success" : "muted",
-      set: importSet,
-      action: importSet ? null : { step: "import", label: "Import games" },
-      note: null,
+      id: "external",
+      label: "Import from another app",
+      detail: "F95Checker, Atlas, Playnite and more. You see a preview first.",
+      available: true,
+      note: "",
+      target: { path: "/import-export", query: { from: "setup" }, hash: "#external" },
+      release: "route",
     },
     {
-      id: "extension",
-      icon: "puzzle",
-      label: "Browser extension",
-      value: paired ? `Paired with ${browsers.join(", ")}` : "Not paired",
-      tone: paired ? "success" : "muted",
-      set: paired,
-      action: paired || input.gamingMode ? null : { step: "extension", label: "Pair now" },
-      note: !paired && input.gamingMode ? "Later, in Desktop Mode" : null,
+      id: "discover",
+      label: "Browse the catalog",
+      detail: "Find games in Discover and add them.",
+      available: input.catalogEnabled,
+      note: input.catalogEnabled ? "" : "Turn on the game catalog to browse it.",
+      target: { path: "/discover" },
+      release: "route",
+    },
+    {
+      id: "empty",
+      label: "Start with an empty library",
+      detail: "Add games later from the Library.",
+      available: true,
+      note: "",
+      target: { path: "/" },
+      release: "none",
     },
   ];
 }
+
+// ---------------------------------------------------------------------------
+// Queued browser extension requests
+
+export interface PendingExtensionRequest {
+  /** The game's name for the notice. */
+  title: string;
+  /** Provider ids the request needs; none means any device policy is fine. */
+  sites: readonly string[];
+  run: () => void | Promise<void>;
+}
+
+/** True when the request may still run with the sites turned off now. */
+export function extensionRequestAllowed(request: PendingExtensionRequest, sitesOff: readonly string[]): boolean {
+  if (!request.sites.length) return true;
+  return request.sites.some((site) => !sitesOff.includes(site));
+}
+
+// ---------------------------------------------------------------------------
+// Controller
 
 export type OnboardingMode = "first-run" | "replay";
 export type OnboardingDirection = "forward" | "backward";
@@ -266,25 +284,23 @@ export interface OnboardingApiClient {
   setOnboardingStep(step: OnboardingStepId): Promise<OnboardingStepResponse>;
   finishOnboarding(status: OnboardingFinishStatus): Promise<OnboardingFinishResponse>;
   releaseCatalogHold(): Promise<OnboardingReleaseHoldResponse>;
+  dismissOnboardingIntro(): Promise<ApiBasicResponse>;
   getSettings(): Promise<Partial<SettingsResponse>>;
   getCatalogStatus(): Promise<CatalogStatusResponse>;
-  getExtensionPairing(): Promise<ExtensionPairingResponse>;
 }
 
-export type PendingExtensionRunner = () => void | Promise<void>;
-
-// An inspected import preview that the import step has not run yet. While it
-// is set, the footer primary and RB run the import instead of moving on, so
-// Next can never drop the preview without the user saying so.
-export interface PendingImport {
-  /** Games the import will add or update (new plus matched). */
-  count: number;
-  /** Runs the import. Resolves true when it succeeded. */
-  run: () => Promise<boolean>;
+/** A setting save that failed; `retry` runs the same change again. */
+export interface FailedSave {
+  label: string;
+  retry: () => Promise<boolean>;
 }
 
-export function importActionLabel(count: number): string {
-  return count === 1 ? "Import 1 game" : `Import ${count} games`;
+/** What the footer retries after a failure. */
+export type BlockedAction = { kind: "next" } | { kind: "back" } | { kind: "skip" } | { kind: "library"; action: LibraryAction };
+
+export interface OnboardingClosed {
+  /** The library action to open now, or null (Skip, replay without action). */
+  action: LibraryAction | null;
 }
 
 export function createOnboardingController(client: OnboardingApiClient) {
@@ -293,70 +309,105 @@ export function createOnboardingController(client: OnboardingApiClient) {
   const step = ref<OnboardingStepId>("welcome");
   const direction = ref<OnboardingDirection>("forward");
   const busy = ref(false);
+  const introVisible = ref(false);
+  const introError = ref("");
+  const handoffPending = ref(false);
+  const setupHeld = ref(true);
 
   const catalogEnabled = ref(true);
   const catalogInstalled = ref(false);
   const lcEnabled = ref(false);
+  /** The synced `sources_off` list. */
   const sitesOff = ref<string[]>([]);
+  const overrideEnabled = ref(false);
+  /** The device list, used while the override is on. */
+  const sitesOffOverride = ref<string[]>([]);
+  const localOnly = ref(false);
   const providers = ref<{ id: string; display_name: string }[]>([]);
-  const importedCount = ref(0);
-  const pairedBrowsers = ref<string[]>([]);
-  const pendingImport = shallowRef<PendingImport | null>(null);
 
-  const pendingExtensionRequests: PendingExtensionRunner[] = [];
+  /** A save failed and blocks leaving the step until a retry works. */
+  const failedSave = shallowRef<FailedSave | null>(null);
+  /** The footer message after a failed Next, Skip or library action. */
+  const actionError = ref("");
+  const blockedAction = shallowRef<BlockedAction | null>(null);
+
+  let pendingSave: Promise<boolean> | null = null;
+  const failures = new Map<string, FailedSave>();
+  const pendingExtensionRequests: PendingExtensionRequest[] = [];
+
+  const effectiveSitesOff = (): string[] =>
+    overrideEnabled.value ? sitesOffOverride.value : sitesOff.value;
 
   const hydrateCurrentState = async (): Promise<void> => {
-    const [settingsRes, catalogRes, pairingRes] = await Promise.allSettled([
-      client.getSettings(),
-      client.getCatalogStatus(),
-      client.getExtensionPairing(),
-    ]);
+    const [settingsRes, catalogRes] = await Promise.allSettled([client.getSettings(), client.getCatalogStatus()]);
     if (settingsRes.status === "fulfilled" && settingsRes.value) {
-      catalogEnabled.value = settingsRes.value.catalog_enabled !== false;
-      lcEnabled.value = settingsRes.value.lc_enabled === true;
-      sitesOff.value = [...(settingsRes.value.sources_off ?? [])];
-      providers.value = [...(settingsRes.value.providers ?? [])];
+      const settings = settingsRes.value;
+      catalogEnabled.value = settings.catalog_enabled !== false;
+      lcEnabled.value = settings.lc_enabled === true;
+      sitesOff.value = [...(settings.sources_off ?? [])];
+      overrideEnabled.value = settings.sources_override_enabled === true;
+      sitesOffOverride.value = [...(settings.sources_off_override ?? [])];
+      localOnly.value = settings.local_only === true;
+      providers.value = [...(settings.providers ?? [])];
     }
     if (catalogRes.status === "fulfilled" && catalogRes.value?.success !== false) {
-      if (typeof catalogRes.value.enabled === "boolean") {
-        catalogEnabled.value = catalogRes.value.enabled;
-      }
+      if (typeof catalogRes.value.enabled === "boolean") catalogEnabled.value = catalogRes.value.enabled;
       catalogInstalled.value = catalogRes.value.installed === true;
     }
-    if (pairingRes.status === "fulfilled" && pairingRes.value?.paired) {
-      pairedBrowsers.value = pairingRes.value.paired
-        .map((entry) => entry.browser)
-        .filter((name): name is string => Boolean(name));
-    }
   };
 
-  const refreshPairing = async (): Promise<string[]> => {
-    try {
-      const response = await client.getExtensionPairing();
-      const browsers = (response?.paired || [])
-        .map((entry) => entry.browser)
-        .filter((name): name is string => Boolean(name));
-      pairedBrowsers.value = browsers;
-      return browsers;
-    } catch {
-      return pairedBrowsers.value;
-    }
+  const resetRun = (): void => {
+    direction.value = "forward";
+    busy.value = false;
+    failures.clear();
+    failedSave.value = null;
+    actionError.value = "";
+    blockedAction.value = null;
   };
 
-  const enqueueExtensionRequest = (runner: PendingExtensionRunner): void => {
-    pendingExtensionRequests.push(runner);
+  /**
+   * Run a setting save and keep track of it: Next and Skip wait for every
+   * save, and a failed one blocks them until a retry works. `run` applies the
+   * change on success and reverts the control on failure.
+   */
+  const trackSave = (label: string, run: () => Promise<boolean>): Promise<boolean> => {
+    // Provider switches write a whole list. Build each new list only after
+    // the previous write has applied its result.
+    const attempt = (pendingSave ? pendingSave.then(run) : run())
+      .catch((error: unknown) => {
+        console.error(`Could not save ${label}`, error);
+        return false;
+      })
+      .then((ok) => {
+        if (ok) failures.delete(label);
+        else failures.set(label, { label, retry: () => trackSave(label, run) });
+        failedSave.value = failures.values().next().value ?? null;
+        if (pendingSave === attempt) pendingSave = null;
+        return ok;
+      });
+    pendingSave = attempt;
+    return attempt;
   };
 
-  const drainExtensionRequests = async (): Promise<void> => {
-    const queued = pendingExtensionRequests.splice(0, pendingExtensionRequests.length);
-    for (const run of queued) {
-      try {
-        await run();
-      } catch (error) {
-        console.error("Failed to run queued extension request", error);
-      }
-    }
+  /** Wait for every save; true when none failed. */
+  const settleSaves = async (): Promise<boolean> => {
+    while (pendingSave) await pendingSave;
+    return failedSave.value === null;
   };
+
+  const block = (action: BlockedAction, message: string): false => {
+    blockedAction.value = action;
+    actionError.value = message;
+    return false;
+  };
+
+  const clearBlock = (): void => {
+    blockedAction.value = null;
+    actionError.value = "";
+  };
+
+  const savesFailedMessage = (): string =>
+    `${failedSave.value?.label ?? "A choice"} was not saved. Retry, or change it again.`;
 
   const start = async (initialState?: OnboardingStateResponse): Promise<boolean> => {
     let state = initialState;
@@ -369,15 +420,19 @@ export function createOnboardingController(client: OnboardingApiClient) {
       }
     }
     if (!state || state.success === false) return false;
-    if (state.status === "done" || state.status === "skipped") return false;
+    const profile = state.profile ?? (state.status ? "finished" : "fresh");
+    setupHeld.value = state.catalog_held ?? (profile === "fresh" || (profile === "pending" && normalizeStep(state.step) !== "import"));
+    if (profile === "existing" || profile === "finished" || state.status === "done" || state.status === "skipped") {
+      introVisible.value = state.intro === true;
+      return false;
+    }
 
     await hydrateCurrentState();
     mode.value = "first-run";
     step.value = normalizeStep(state.step);
-    direction.value = "forward";
-    busy.value = false;
-    importedCount.value = 0;
-    pendingImport.value = null;
+    resetRun();
+    // Never let a slow Welcome write overwrite a later step.
+    if (!state.step) await saveStep(step.value);
     open.value = true;
     return true;
   };
@@ -386,170 +441,179 @@ export function createOnboardingController(client: OnboardingApiClient) {
     await hydrateCurrentState();
     mode.value = "replay";
     step.value = "welcome";
-    direction.value = "forward";
-    busy.value = false;
-    importedCount.value = 0;
-    pendingImport.value = null;
+    resetRun();
     open.value = true;
   };
 
-  // True while Next waits for the catalog hold release. A second Next, Back,
-  // Skip or Done in that time (double click, held RB) would skip a step.
-  let moving = false;
+  const saveStep = async (target: OnboardingStepId): Promise<boolean> => {
+    if (mode.value !== "first-run") return true;
+    try {
+      return (await client.setOnboardingStep(target))?.success === true;
+    } catch (error) {
+      console.error("Could not save onboarding step", error);
+      return false;
+    }
+  };
 
-  const importWaiting = (): boolean =>
-    step.value === "import" && pendingImport.value !== null;
-
-  const next = async (): Promise<boolean> => {
-    // A waiting import preview blocks a plain Next. Use advance() to run it
-    // or skipImport() to drop it.
-    if (busy.value || moving || importWaiting()) return false;
+  const move = async (kind: "next" | "back"): Promise<boolean> => {
+    if (busy.value || !open.value) return false;
     const current = step.value;
-    const target = nextStep(current);
+    const target = kind === "next" ? nextStep(current) : prevStep(current);
     if (!target) return false;
-
-    if (current === "catalog" && mode.value === "first-run") {
-      moving = true;
-      try {
-        await client.releaseCatalogHold();
-      } catch (error) {
-        console.error("Could not release catalog hold", error);
-      } finally {
-        moving = false;
+    busy.value = true;
+    try {
+      if (!(await settleSaves())) return block({ kind }, savesFailedMessage());
+      if (!(await saveStep(target))) return block({ kind }, "Setup progress could not be saved. Retry.");
+      if (target === "import" && mode.value === "first-run" && setupHeld.value) {
+        let released = false;
+        try {
+          released = (await client.releaseCatalogHold())?.success === true;
+        } catch (error) {
+          console.error("Could not release catalog hold", error);
+        }
+        if (!released) {
+          await saveStep(current);
+          return block({ kind }, "wLib could not continue. Retry.");
+        }
+        setupHeld.value = false;
       }
+      clearBlock();
+      direction.value = kind === "next" ? "forward" : "backward";
+      step.value = target;
+      return true;
+    } finally {
+      busy.value = false;
     }
+  };
 
-    direction.value = "forward";
-    step.value = target;
+  const next = () => move("next");
+  const back = () => move("back");
 
+  // Store the end of setup, then close. A failure keeps setup open with the
+  // message; nothing is handed off, so a retry cannot open anything twice.
+  const closeWithStatus = async (
+    status: OnboardingFinishStatus,
+    blocked: BlockedAction,
+  ): Promise<boolean> => {
+    if (!(await settleSaves())) return block(blocked, savesFailedMessage());
     if (mode.value === "first-run") {
+      let saved = false;
       try {
-        await client.setOnboardingStep(target);
-      } catch (error) {
-        console.error("Could not save onboarding step", error);
-      }
-    }
-    if (target === "done") {
-      void refreshPairing();
-    }
-    return true;
-  };
-
-  const back = async (): Promise<boolean> => {
-    if (busy.value || moving) return false;
-    const prev = prevStep(step.value);
-    if (!prev) return false;
-
-    direction.value = "backward";
-    if (step.value === "import") pendingImport.value = null;
-    step.value = prev;
-
-    if (mode.value === "first-run") {
-      try {
-        await client.setOnboardingStep(prev);
-      } catch (error) {
-        console.error("Could not save onboarding step", error);
-      }
-    }
-    return true;
-  };
-
-  // The footer primary and RB: run a waiting import, else go to the next step.
-  // After the import the step stays open, so the user sees the result.
-  const advance = async (): Promise<boolean> => {
-    if (busy.value || moving) return false;
-    const pending = importWaiting() ? pendingImport.value : null;
-    if (pending) {
-      try {
-        return await pending.run();
-      } catch (error) {
-        console.error("Could not run the import", error);
-        return false;
-      }
-    }
-    return next();
-  };
-
-  const skipImport = async (): Promise<boolean> => {
-    if (busy.value || moving || step.value !== "import") return false;
-    pendingImport.value = null;
-    return next();
-  };
-
-  // Jump back to an earlier step, for example from a Done row that is not
-  // set. Only backward: a forward jump would pass the catalog hold release.
-  // After the jump, Next walks forward step by step as usual.
-  const goTo = async (target: OnboardingStepId): Promise<boolean> => {
-    if (busy.value || moving || !open.value) return false;
-    if (stepIndex(target) >= stepIndex(step.value)) return false;
-
-    direction.value = "backward";
-    if (step.value === "import") pendingImport.value = null;
-    step.value = target;
-
-    if (mode.value === "first-run") {
-      try {
-        await client.setOnboardingStep(target);
-      } catch (error) {
-        console.error("Could not save onboarding step", error);
-      }
-    }
-    return true;
-  };
-
-  const setPendingImport = (value: PendingImport | null): void => {
-    pendingImport.value = value;
-  };
-
-  const closeWithStatus = async (status: OnboardingFinishStatus): Promise<boolean> => {
-    if (busy.value || moving || !open.value) return false;
-    if (mode.value === "first-run") {
-      moving = true;
-      try {
-        await client.finishOnboarding(status);
+        saved = (await client.finishOnboarding(status))?.success === true;
       } catch (error) {
         console.error("Could not finish onboarding", error);
-      } finally {
-        moving = false;
       }
+      if (!saved) return block(blocked, "Setup could not be saved. Retry.");
     }
+    clearBlock();
+    introVisible.value = false;
+    handoffPending.value = true;
+    setupHeld.value = false;
     open.value = false;
-    busy.value = false;
-    pendingImport.value = null;
-    await drainExtensionRequests();
     return true;
   };
 
-  const skip = (): Promise<boolean> => closeWithStatus("skipped");
-  const finish = (): Promise<boolean> => closeWithStatus("done");
+  const skip = async (): Promise<boolean> => {
+    if (busy.value || !open.value) return false;
+    busy.value = true;
+    try {
+      return await closeWithStatus("skipped", { kind: "skip" });
+    } finally {
+      busy.value = false;
+    }
+  };
+
+  /** End setup with a library action. Resolves the action to open, or null. */
+  const chooseLibraryAction = async (action: LibraryAction): Promise<LibraryAction | null> => {
+    if (busy.value || !open.value || !action.available) return null;
+    busy.value = true;
+    try {
+      return (await closeWithStatus("done", { kind: "library", action })) ? action : null;
+    } finally {
+      busy.value = false;
+    }
+  };
+
+  /** Retry the failed save, then the blocked action. */
+  const retry = async (): Promise<OnboardingClosed | null> => {
+    if (busy.value || !open.value) return null;
+    busy.value = true;
+    try {
+      await settleSaves();
+      for (const failure of [...failures.values()]) await failure.retry();
+      if (failedSave.value) {
+        actionError.value = savesFailedMessage();
+        return null;
+      }
+    } finally {
+      busy.value = false;
+    }
+    const blocked = blockedAction.value;
+    if (!blocked) {
+      clearBlock();
+      return null;
+    }
+    if (blocked.kind === "next" || blocked.kind === "back") {
+      await move(blocked.kind);
+      return null;
+    }
+    if (blocked.kind === "skip") return (await skip()) ? { action: null } : null;
+    const action = await chooseLibraryAction(blocked.action);
+    return action ? { action } : null;
+  };
+
+  const dismissIntro = async (): Promise<boolean> => {
+    try {
+      if ((await client.dismissOnboardingIntro())?.success === true) {
+        introVisible.value = false;
+        introError.value = "";
+        return true;
+      }
+    } catch (error) {
+      console.error("Could not save the introduction state", error);
+    }
+    introError.value = "Could not save your choice. Try dismissing this message again.";
+    return false;
+  };
+
+  const enqueueExtensionRequest = (request: PendingExtensionRequest): void => {
+    pendingExtensionRequests.push(request);
+  };
+
+  /**
+   * Run queued extension requests in arrival order, one at a time. Each one
+   * reads the settings again first and is dropped (`onDropped`) when every
+   * site it needs is off now.
+   */
+  const drainExtensionRequests = async (
+    onDropped?: (request: PendingExtensionRequest) => void,
+    waitForDialog?: () => Promise<void>,
+  ): Promise<void> => {
+    while (pendingExtensionRequests.length) {
+      const request = pendingExtensionRequests.shift()!;
+      try {
+        let off = effectiveSitesOff();
+        try {
+          const settings = await client.getSettings();
+          off = [...(settings.effective_sources_off ?? settings.sources_off ?? off)];
+        } catch (error) {
+          console.error("Could not read settings for a queued extension request", error);
+        }
+        if (!extensionRequestAllowed(request, off)) {
+          onDropped?.(request);
+          continue;
+        }
+        await request.run();
+        await waitForDialog?.();
+      } catch (error) {
+        console.error("Failed to run queued extension request", error);
+      }
+    }
+    handoffPending.value = false;
+  };
 
   const setBusy = (value: boolean): void => {
     busy.value = value;
-  };
-
-  const recordImport = (result: ExternalLibraryImportResponse): void => {
-    importedCount.value += (result.created ?? 0) + (result.updated ?? 0);
-  };
-
-  const setCatalogState = (enabled: boolean, installed?: boolean): void => {
-    catalogEnabled.value = enabled;
-    if (typeof installed === "boolean") {
-      catalogInstalled.value = installed;
-    } else if (!enabled) {
-      catalogInstalled.value = false;
-    }
-  };
-
-  const setLcEnabled = (enabled: boolean): void => {
-    lcEnabled.value = enabled;
-  };
-
-  const setSitesOff = (sites: readonly string[]): void => {
-    sitesOff.value = [...sites];
-  };
-
-  const setPairedBrowsers = (browsers: string[]): void => {
-    pairedBrowsers.value = browsers;
   };
 
   return {
@@ -558,72 +622,37 @@ export function createOnboardingController(client: OnboardingApiClient) {
     step,
     direction,
     busy,
+    introVisible,
+    introError,
+    handoffPending,
+    setupHeld,
     catalogEnabled,
     catalogInstalled,
     lcEnabled,
     sitesOff,
+    overrideEnabled,
+    sitesOffOverride,
+    localOnly,
     providers,
-    importedCount,
-    pairedBrowsers,
-    pendingImport,
+    failedSave,
+    actionError,
+    blockedAction,
     pendingExtensionRequests,
+    effectiveSitesOff,
     start,
     replay,
     next,
-    advance,
-    skipImport,
-    setPendingImport,
     back,
-    goTo,
     skip,
-    finish,
+    chooseLibraryAction,
+    retry,
+    trackSave,
+    settleSaves,
+    dismissIntro,
     setBusy,
-    recordImport,
-    setCatalogState,
-    setLcEnabled,
-    setSitesOff,
-    setPairedBrowsers,
-    refreshPairing,
     enqueueExtensionRequest,
     drainExtensionRequests,
   };
 }
 
-export interface CatalogStepCopy {
-  /** Help text under the catalog switch: what On and Off do, said before the user acts. */
-  help: string;
-  /** The left card: what the catalog gives when on, or what is missing when off. */
-  heading: string;
-  tone: "brand" | "muted";
-  items: readonly string[];
-}
-
-const CATALOG_ON_ITEMS = [
-  "Browse and search games in Discover",
-  "Automatic game details, covers, tags, and F95 ratings",
-  "Matching LewdCorner threads when Find LewdCorner threads is on",
-  "Linked DLsite, VNDB, Steam, and Ryuugames pages",
-] as const;
-
-const CATALOG_OFF_ITEMS = [
-  "No games to browse in Discover",
-  "No catalog details, covers, tags, or F95 ratings",
-  "No automatic LewdCorner thread matching",
-  "No automatic DLsite, VNDB, Steam, or Ryuugames links",
-] as const;
-
-/**
- * Copy for the onboarding catalog step. Turning the catalog off deletes
- * catalog.db and discover-index.db, so the help names the deletion only when a
- * local copy exists (a new install holds the download until the user leaves
- * the step, so usually there is none yet).
- */
-export function catalogStepCopy(enabled: boolean, installed: boolean): CatalogStepCopy {
-  const off = installed ? "When off, wLib deletes its local copy." : "When off, wLib does not download it.";
-  return {
-    help: `When on, wLib checks for a new catalog at most every 6 hours. ${off} You can change this in Settings → Sources.`,
-    heading: enabled ? "What you get" : "Without the catalog",
-    tone: enabled ? "brand" : "muted",
-    items: enabled ? CATALOG_ON_ITEMS : CATALOG_OFF_ITEMS,
-  };
-}
+export type OnboardingController = ReturnType<typeof createOnboardingController>;

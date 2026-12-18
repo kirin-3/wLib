@@ -147,6 +147,7 @@ import { api, onWebviewReady } from "../services/api";
 import type { AddGameExtra, CatalogMatchSelection, CompanionTool, GameRecord, LaunchMode, OwnershipReviewCandidate, PersonalBookmark, StoreLink } from "../services/api";
 import AddGameModal from "../components/modals/AddGameModal.vue";
 import OwnershipReviewDialog from "../components/modals/OwnershipReviewDialog.vue";
+import { useOnboarding } from "../composables/useOnboarding";
 import { ownershipReviewBannerSummary } from "../utils/ownershipReview";
 import {
   ADD_GAME_FAILED,
@@ -3197,6 +3198,11 @@ const handleLibraryRefresh = (event: Event) => {
 };
 
 // --- One-time legacy ownership upgrade review -------------------------------
+const onboarding = useOnboarding();
+const openSourcesFromIntro = () => {
+  void onboarding.dismissIntro();
+  void router.push({ path: "/settings", hash: "#sources" });
+};
 const ownershipReviewCandidates = ref<OwnershipReviewCandidate[]>([]);
 const ownershipReviewOpen = ref(false);
 const ownershipReviewSubmitting = ref(false);
@@ -3705,6 +3711,11 @@ watch(
     // Ctrl+N from any view (App.vue).
     if (action === "add") {
       showAddModal.value = true;
+      void router.replace({ path: "/", query: {} });
+    }
+    // "Scan a folder" at the end of setup.
+    if (action === "scan") {
+      showImportModal.value = true;
       void router.replace({ path: "/", query: {} });
     }
     if (action === "open" && (queryUrl || extensionGameId(q.gameId))) {
@@ -5504,9 +5515,49 @@ onUnmounted(() => {
       </div>
       </div>
 
+      <!-- One-time introduction of the new setup for existing installs.
+           It never stacks with the ownership review: that banner waits and
+           stays available after this one is dismissed. -->
+      <div
+        v-if="onboarding.introVisible.value"
+        class="smart-edit-bar mb-3 shrink-0"
+        role="region"
+        aria-label="What is new in setup"
+        data-testid="setup-intro-banner"
+        data-controller-group
+      >
+        <div class="smart-edit-bar-title">
+          <IconSparkles class="w-4 h-4 shrink-0 collection-smart-mark" aria-hidden="true" />
+          <span class="text-sm">
+            Setup is now three short steps. Your settings did not change. Choose the catalog,
+            the sites and Local only in <strong>Settings → Sources</strong>.
+            <span v-if="onboarding.introError.value" role="alert" class="block">{{ onboarding.introError.value }}</span>
+          </span>
+        </div>
+        <div class="smart-edit-bar-actions">
+          <button
+            type="button"
+            class="smart-edit-btn smart-edit-btn--primary"
+            data-controller-primary
+            data-testid="setup-intro-sources"
+            @click="openSourcesFromIntro"
+          >
+            Open Sources
+          </button>
+          <button
+            type="button"
+            class="smart-edit-btn"
+            data-testid="setup-intro-dismiss"
+            @click="void onboarding.dismissIntro()"
+          >
+            Dismiss
+          </button>
+        </div>
+      </div>
+
       <!-- One-time legacy ownership review banner -->
       <div
-        v-if="ownershipReviewCandidates.length > 0"
+        v-else-if="ownershipReviewCandidates.length > 0"
         class="smart-edit-bar mb-3 shrink-0"
         role="region"
         aria-label="Review past games"

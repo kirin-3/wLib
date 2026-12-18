@@ -159,7 +159,23 @@ GENERAL_SETTINGS_KEYS = (
     SOURCES_OFF_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
-ONBOARDING_STEPS = ("welcome", "catalog", "lc", "import", "extension", "done")
+# Setup steps: Welcome, Information sources ("catalog") and Build your library
+# ("import"). The ids are the ones the six-step setup of wLib 1.1 to 1.3 used
+# for the nearest step, so an older wLib resumes there.
+ONBOARDING_STEPS = ("welcome", "catalog", "import")
+# Every step id ever saved in `onboarding_step`, mapped to its step now.
+LEGACY_ONBOARDING_STEPS: dict[str, str] = {
+    "welcome": "welcome",
+    "catalog": "catalog",
+    "lc": "catalog",
+    "import": "import",
+    "extension": "import",
+    "done": "import",
+}
+# Device-local: "pending" while the one-time feature introduction of an
+# existing install waits, "seen" once dismissed or after setup on this device.
+# Never exported or synced (not in GENERAL_SETTINGS_KEYS).
+ONBOARDING_INTRO_SETTING = "onboarding_intro"
 SAVE_BACKUP_KEEP_MAX = 99
 TAG_COLOR_SWATCHES = (
     "red",
@@ -1605,6 +1621,15 @@ def _init_schema() -> None:
 def _migrate_schema(conn: sqlite3.Connection) -> None:
     cursor = conn.cursor()
 
+    # Only a newly created profile should enter setup without a saved step.
+    # Detect older, empty libraries before creating tables or writing defaults.
+    new_profile = (
+        cursor.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name IN ('games', 'settings') LIMIT 1"
+        ).fetchone()
+        is None
+    )
+
     # Create the Games table
     # f95_url: the F95Zone thread URL to scrape
     # exe_path: the path to the main game executable
@@ -1631,6 +1656,12 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             value TEXT NOT NULL
         )
     """)
+
+    if new_profile:
+        _ = cursor.execute(
+            "INSERT OR IGNORE INTO settings (key, value) VALUES (?, 'fresh')",
+            (ONBOARDING_INTRO_SETTING,),
+        )
 
     _ = cursor.execute("""
         CREATE TABLE IF NOT EXISTS steam_shortcuts (

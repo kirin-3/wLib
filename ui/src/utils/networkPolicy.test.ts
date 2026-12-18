@@ -118,3 +118,12 @@ describe("networkPolicy", () => {
     setNetworkPolicyState({ localOnly: false, sitesOff: [] });
   });
 });
+
+it("blocks remote media during setup without changing the stored Local only choice", () => {
+  setNetworkPolicyState({ setupHold: true, localOnly: false, sitesOff: [] });
+  assert.equal(isLocalOnly(), false);
+  assert.equal(isRemoteMediaAllowed("https://example.org/cover.jpg"), false);
+  assert.equal(isRemoteMediaAllowed("data:image/png;base64,AA=="), true);
+  setNetworkPolicyState({ setupHold: false });
+  assert.equal(isRemoteMediaAllowed("https://example.org/cover.jpg"), true);
+});

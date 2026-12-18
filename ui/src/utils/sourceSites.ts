@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// The site switches of Settings → Sources and the setup's Sources step
+// The site switches of Settings → Sources and the setup's Information sources step
 // (`sources_off`, design D11).
 import { PROVIDER_ORDER } from "./gameSources.ts";
 

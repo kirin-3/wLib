@@ -254,6 +254,7 @@
   "dismiss_download_offer": [
     "key"
   ],
+  "dismiss_onboarding_intro": [],
   "dismiss_ownership_review": [],
   "download_cheat_engine": [],
   "download_proton_ge": [],

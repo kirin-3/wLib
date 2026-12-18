@@ -12,6 +12,7 @@ const sitesOffState = ref<string[]>([]);
 const localOnlyState = ref(false);
 let loading: Promise<void> | null = null;
 let revision = 0;
+export const policyLoaded = ref(false);
 
 export const setSitesOff = (sites: readonly string[]): void => {
   revision++;
@@ -37,6 +38,7 @@ export const setNetworkPolicy = (policy: {
     localOnlyState.value = policy.localOnly;
   }
   setNetworkPolicyState(policy);
+  if (policy.sitesOff && typeof policy.localOnly === "boolean") policyLoaded.value = true;
 };
 
 /** Read the settings once (again with `reload`); refs update when loaded. */
@@ -52,6 +54,7 @@ export const loadSitesOff = (reload = false): Promise<void> => {
           sitesOffState.value = [...effective];
           localOnlyState.value = localOnly;
           setNetworkPolicyState({ sitesOff: effective, localOnly });
+          policyLoaded.value = true;
         }
       })
       .catch(() => {

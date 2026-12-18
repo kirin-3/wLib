@@ -1,10 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed } from "vue";
-import { IconCheck, IconMinus } from "@tabler/icons-vue";
+import { IconCheck } from "@tabler/icons-vue";
 import type { OnboardingStepId } from "../../services/api";
-import { useOnboarding } from "../../composables/useOnboarding";
-import { gamesStore } from "../../composables/useGamesStore";
 import { ONBOARDING_STEPS, railStepStates, stepIndex, stepMeta, stepNumber } from "../../utils/onboarding";
 
 const props = defineProps<{
@@ -12,20 +10,11 @@ const props = defineProps<{
   compact: boolean;
 }>();
 
-const onboarding = useOnboarding();
-
 const currentIdx = computed(() => stepIndex(props.step));
 const currentNum = computed(() => stepNumber(props.step));
 const currentMeta = computed(() => stepMeta(props.step));
-// A passed step shows a check only when it is set. Import with an empty
-// library and an unpaired extension show a hollow "not set" marker.
-const railItems = computed(() =>
-  railStepStates(props.step, {
-    importedCount: onboarding.importedCount.value,
-    pairedBrowsers: onboarding.pairedBrowsers.value,
-    libraryCount: gamesStore.games.value.length,
-  }),
-);
+// Passed steps show a check, the current one its number.
+const railItems = computed(() => railStepStates(props.step));
 const progressPercent = computed(() => {
   const spans = ONBOARDING_STEPS.length - 1;
   return spans > 0 ? (currentIdx.value / spans) * 100 : 0;
@@ -86,7 +75,6 @@ const progressPercent = computed(() => {
         >
           <span class="rail-dot" aria-hidden="true">
             <IconCheck v-if="item.state === 'done'" class="w-3.5 h-3.5" :stroke-width="2.5" />
-            <IconMinus v-else-if="item.state === 'not-set'" class="w-3.5 h-3.5" :stroke-width="2.5" />
             <span v-else class="rail-dot-num">{{ idx + 1 }}</span>
           </span>
           <span class="rail-label" aria-hidden="true">{{ item.label }}</span>
@@ -230,12 +218,6 @@ const progressPercent = computed(() => {
   color: var(--on-brand);
 }
 
-.rail-item--not-set .rail-dot {
-  border-style: dashed;
-  border-color: var(--border-hover);
-  color: var(--text-muted);
-}
-
 .rail-item--current .rail-dot {
   background: var(--bg-surface);
   border-color: var(--brand);
@@ -310,12 +292,6 @@ const progressPercent = computed(() => {
 .rail-segment--done,
 .rail-segment--current {
   background: var(--brand);
-}
-
-/* Not set: a hollow segment, so it does not read as done or as upcoming. */
-.rail-segment--not-set {
-  background: transparent;
-  box-shadow: inset 0 0 0 1px var(--text-muted);
 }
 
 .rail-segment--current {

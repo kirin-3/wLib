@@ -149,13 +149,18 @@ def assert_network_allowed(
                 f"{provider_display_name(provider)} is turned off in Settings.",
                 site=provider,
             )
-    if (
-        policy.local_only
-        and not allow_once
-        and not (has_explicit_scope(origin) and has_explicit_scope(target))
-    ):
+    explicit = allow_once or (has_explicit_scope(origin) and has_explicit_scope(target))
+    if policy.local_only and not explicit:
         raise NetworkPolicyBlockedError(
             "local_only", "Local only is enabled on this device.", site=origin or target
+        )
+    if policy.setup_hold and not explicit:
+        # First-run setup: nothing automatic goes out before the user leaves
+        # Information sources or ends setup.
+        raise NetworkPolicyBlockedError(
+            "setup_pending",
+            "wLib waits for your choices in setup.",
+            site=origin or target,
         )
 
 
@@ -190,7 +195,7 @@ def require_explicit_network_action(
             "error_code": "provider_disabled",
             "site": normalized_site,
         }
-    if local_only() and allow_network_once is not True:
+    if current_policy().local_only and allow_network_once is not True:
         return {
             "success": False,
             "error": (

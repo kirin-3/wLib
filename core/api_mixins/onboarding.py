@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""First-run onboarding state and startup catalog hold."""
+"""First-run setup state, the feature introduction and the startup hold."""
 
 from __future__ import annotations
 
@@ -7,7 +7,9 @@ import sqlite3
 
 from core.api_mixins.base import ApiBase
 from core.database import (
+    LEGACY_ONBOARDING_STEPS,
     ONBOARDING_FINISHED_STATES,
+    ONBOARDING_INTRO_SETTING,
     ONBOARDING_STEPS,
     get_setting,
     update_setting,
@@ -20,8 +22,11 @@ class OnboardingMixin(ApiBase):
         try:
             raw_status = str(get_setting("onboarding") or "").strip().lower()
             status = raw_status if raw_status in ONBOARDING_FINISHED_STATES else ""
+            # Step ids of the six-step setup map to the nearest step now.
             raw_step = str(get_setting("onboarding_step") or "").strip().lower()
-            step = raw_step if raw_step in ONBOARDING_STEPS else ""
+            step = LEGACY_ONBOARDING_STEPS.get(raw_step, "")
+            intro_mark = str(get_setting(ONBOARDING_INTRO_SETTING) or "").strip()
+            profile = self._onboarding_profile
             with self._onboarding_lock:
                 held = self._catalog_held
             return {
@@ -29,6 +34,9 @@ class OnboardingMixin(ApiBase):
                 "status": status,
                 "step": step,
                 "catalog_held": held,
+                # fresh / pending open setup; existing / finished do not.
+                "profile": profile,
+                "intro": profile in ("existing", "finished") and intro_mark != "seen",
             }
         except sqlite3.Error as exc:
             return {
@@ -37,11 +45,14 @@ class OnboardingMixin(ApiBase):
             }
 
     def set_onboarding_step(self, step: object = None) -> dict[str, object]:
-        if not isinstance(step, str) or step not in ONBOARDING_STEPS:
+        if not isinstance(step, str) or step not in LEGACY_ONBOARDING_STEPS:
+            return {"success": False, "error": "Invalid onboarding step"}
+        mapped = LEGACY_ONBOARDING_STEPS[step]
+        if mapped not in ONBOARDING_STEPS:
             return {"success": False, "error": "Invalid onboarding step"}
         try:
-            update_setting("onboarding_step", step)
-            return {"success": True, "step": step}
+            update_setting("onboarding_step", mapped)
+            return {"success": True, "step": mapped}
         except sqlite3.Error as exc:
             return {
                 "success": False,
@@ -52,7 +63,15 @@ class OnboardingMixin(ApiBase):
         if not isinstance(status, str) or status not in ONBOARDING_FINISHED_STATES:
             return {"success": False, "error": "Invalid onboarding status"}
         try:
-            update_settings({"onboarding": status, "onboarding_step": ""})
+            # The hold stays when this write fails, so nothing goes out
+            # before the choice is stored.
+            update_settings(
+                {
+                    "onboarding": status,
+                    "onboarding_step": "",
+                    ONBOARDING_INTRO_SETTING: "seen",
+                }
+            )
             _, started = self._release_catalog_hold()
             return {
                 "success": True,
@@ -63,6 +82,17 @@ class OnboardingMixin(ApiBase):
             return {
                 "success": False,
                 "error": str(exc) or "Could not finish onboarding",
+            }
+
+    def dismiss_onboarding_intro(self) -> dict[str, object]:
+        """Hide the one-time feature introduction on this device."""
+        try:
+            update_setting(ONBOARDING_INTRO_SETTING, "seen")
+            return {"success": True}
+        except sqlite3.Error as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not save the introduction state",
             }
 
     def release_catalog_hold(self) -> dict[str, object]:

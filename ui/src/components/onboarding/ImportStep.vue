@@ -1,83 +1,146 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Build your library: each choice ends setup and opens the ordinary
+     workflow (the overlay stores completion first, then hands off once). -->
 <script setup lang="ts">
-import { computed, onBeforeUnmount } from "vue";
-import { IconFileImport, IconInfoCircle } from "@tabler/icons-vue";
-import { gamesStore } from "../../composables/useGamesStore";
-import { useOnboarding, type PendingImport } from "../../composables/useOnboarding";
-import ExternalImportPanel from "../ExternalImportPanel.vue";
+import { computed, type Component } from "vue";
+import {
+  IconCompass,
+  IconFileImport,
+  IconFolderPlus,
+  IconFolderSearch,
+  IconLayoutGrid,
+  IconPlus,
+} from "@tabler/icons-vue";
+import { useOnboarding, type LibraryAction } from "../../composables/useOnboarding";
+import { libraryActions, type LibraryActionId } from "../../utils/onboarding";
 import StepShell from "./StepShell.vue";
 
 const onboarding = useOnboarding();
-const existingCount = computed(() => gamesStore.games.value.length);
+const emit = defineEmits<{ choose: [action: LibraryAction] }>();
 
-// The overlay footer runs the panel's import; the panel hides its own button.
-let registered: PendingImport | null = null;
-const onPendingImport = (request: PendingImport | null) => {
-  registered = request;
-  onboarding.setPendingImport(request);
+const ICONS: Record<LibraryActionId, Component> = {
+  scan: IconFolderSearch,
+  add: IconPlus,
+  external: IconFileImport,
+  discover: IconCompass,
+  empty: IconLayoutGrid,
 };
-onBeforeUnmount(() => {
-  // Clear only our own request, never one a newer step instance set.
-  if (registered && onboarding.pendingImport.value === registered) {
-    onboarding.setPendingImport(null);
-  }
-  registered = null;
-});
+
+const actions = computed(() => libraryActions({ catalogEnabled: onboarding.catalogEnabled.value }));
 </script>
 
 <template>
   <StepShell
-    :icon="IconFileImport"
-    title="Import from other apps"
-    lead="Bring your existing library from F95Checker, Atlas, XLibrary, f69, Playnite, or Game-List. You can skip this step and import later."
+    :icon="IconFolderPlus"
+    title="Build your library"
+    lead="Choose how to add your first games. Setup ends and the choice opens as usual, so you can cancel it there."
   >
-    <div
-      v-if="existingCount > 0"
-      class="existing-note"
-      role="status"
-      data-testid="import-existing-games-note"
-    >
-      <IconInfoCircle class="w-4 h-4 shrink-0 mt-0.5 note-icon" aria-hidden="true" />
-      <span>
-        Your library already has {{ existingCount }}
-        {{ existingCount === 1 ? "game" : "games" }}. Games matched in an import
-        follow the merge mode you choose below.
-      </span>
-    </div>
-
-    <div class="import-card">
-      <ExternalImportPanel
-        variant="embedded"
-        @busy="onboarding.setBusy($event)"
-        @imported="onboarding.recordImport($event)"
-        @pending-import="onPendingImport"
-      />
-    </div>
+    <ul class="library-actions" aria-label="Ways to add games">
+      <li v-for="(action, index) in actions" :key="action.id">
+        <button
+          type="button"
+          class="library-action"
+          :class="{ 'library-action--primary': index === 0 }"
+          :disabled="!action.available || onboarding.busy.value"
+          :aria-describedby="`onboarding-action-${action.id}-detail`"
+          :data-controller-primary="index === 0 ? '' : undefined"
+          :data-testid="`onboarding-action-${action.id}`"
+          @click="emit('choose', action)"
+        >
+          <component :is="ICONS[action.id]" class="library-action-icon" aria-hidden="true" />
+          <span class="library-action-text">
+            <span class="library-action-label">{{ action.label }}</span>
+            <span :id="`onboarding-action-${action.id}-detail`" class="library-action-detail">
+              {{ action.available ? action.detail : action.note }}
+            </span>
+          </span>
+        </button>
+      </li>
+    </ul>
+    <p class="library-later" data-testid="onboarding-extension-later">
+      The browser extension is optional. You can pair it at any time on the Extension page.
+    </p>
   </StepShell>
 </template>
 
 <style scoped>
-.existing-note {
-  display: flex;
-  align-items: flex-start;
-  gap: 0.55rem;
-  padding: 0.75rem 0.9rem;
-  border-radius: 0.625rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  font-size: 0.8125rem;
-  line-height: 1.45;
-  color: var(--text-primary);
+.library-actions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 0.625rem;
 }
 
-.note-icon {
+.library-action {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.875rem;
+  width: 100%;
+  text-align: left;
+  padding: 0.875rem 1rem;
+  border-radius: 0.75rem;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.library-action:hover:not(:disabled),
+.library-action:focus-visible {
+  border-color: var(--brand);
+  background: var(--bg-raised);
+}
+
+.library-action:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+.library-action:disabled {
+  cursor: not-allowed;
+  opacity: 0.65;
+}
+
+.library-action--primary {
+  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
+}
+
+.library-action-icon {
+  width: 1.375rem;
+  height: 1.375rem;
+  flex-shrink: 0;
+  margin-top: 0.0625rem;
   color: var(--brand-text);
 }
 
-.import-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  overflow: hidden;
+.library-action-text {
+  display: flex;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+
+.library-action-label {
+  font-weight: 650;
+  font-size: 0.9375rem;
+}
+
+.library-action-detail {
+  font-size: 0.8125rem;
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.library-later {
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .library-action {
+    transition: none;
+  }
 }
 </style>

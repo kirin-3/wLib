@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import threading
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 # Built-in provider ids in provider order (`core.sources.base` re-exports it).
@@ -52,6 +52,10 @@ class NetworkPolicy:
     override_enabled: bool = False
     override_sources_off: frozenset[str] = frozenset()
     local_only: bool = False
+    # First-run setup has not released automatic game traffic yet (process
+    # state, never stored). Blocks automatic requests like `local_only` does,
+    # without changing what Settings shows.
+    setup_hold: bool = False
 
     @property
     def effective_sources_off(self) -> frozenset[str]:
@@ -73,14 +77,14 @@ class NetworkPolicy:
 
     @property
     def automatic_game_network_allowed(self) -> bool:
-        return not self.local_only
+        return not self.local_only and not self.setup_hold
 
     def site_enabled(self, site: str) -> bool:
         normalized = site.strip().lower()
         return bool(normalized) and normalized not in self.effective_sources_off
 
     def automatic_site_allowed(self, site: str) -> bool:
-        return not self.local_only and self.site_enabled(site)
+        return self.automatic_game_network_allowed and self.site_enabled(site)
 
 
 _DEFAULT_POLICY = NetworkPolicy()
@@ -92,6 +96,7 @@ _policy_reader: tuple[Callable[[], Mapping[str, object]], Callable[[], str]] | N
 )
 _cache: tuple[str, NetworkPolicy] | None = None
 _generation: int = 0
+_setup_hold = False
 
 
 def normalize_bool_setting(value: object) -> bool:
@@ -181,8 +186,30 @@ def register_reader(read: Callable[[], object], location: Callable[[], str]) -> 
     register_policy_reader(lambda: {SOURCES_OFF_SETTING: read()}, location)
 
 
+def set_setup_hold(held: bool) -> None:
+    """Hold or release automatic game traffic for first-run setup."""
+    global _setup_hold, _generation
+    with _lock:
+        if _setup_hold != held:
+            _setup_hold = held
+            _generation += 1
+
+
+def setup_hold_active() -> bool:
+    """True while first-run setup holds automatic game traffic."""
+    with _lock:
+        return _setup_hold
+
+
 def current_policy() -> NetworkPolicy:
     """The effective provider and network policy for this device, cached per database."""
+    policy = _stored_policy()
+    if setup_hold_active():
+        return replace(policy, setup_hold=True)
+    return policy
+
+
+def _stored_policy() -> NetworkPolicy:
     global _cache
     while True:
         with _lock:
@@ -245,8 +272,8 @@ def enabled_sites() -> tuple[str, ...]:
 
 
 def local_only() -> bool:
-    """True when Local only is enabled on this device."""
-    return current_policy().local_only
+    """Effective restriction for workers, including the temporary setup hold."""
+    return not automatic_network_allowed()
 
 
 def automatic_network_allowed() -> bool:

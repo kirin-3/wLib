@@ -226,6 +226,26 @@ class ApiBase:
         }
         # Make sure our database is initialized
         init_db()
+        from core.catalog import CatalogClient
+        from core.host_platform import get_data_dir
+
+        # Read-only game catalog next to the library database; the startup
+        # check runs on its own thread and never blocks or raises.
+        self.catalog: CatalogClient = hide_from_js(
+            CatalogClient(
+                get_data_dir(),
+                app_version=APP_VERSION,
+                enabled=self._catalog_enabled,
+                on_installed=self._on_catalog_installed,
+            )
+        )
+        self._onboarding_lock: threading.Lock = threading.Lock()
+        # One decision per start, shared by the startup hold and the setup UI.
+        self._onboarding_profile: str = self._classify_onboarding_profile()
+        # Named for the catalog, but it holds every automatic game request
+        # (source_choices.set_setup_hold) until setup releases it.
+        self._catalog_held: bool = self._setup_hold_wanted()
+        source_choices.set_setup_hold(self._catalog_held)
         # Load provider and network policy before starting any background service
         # (torrents, download queue, catalog, cover cache, source resolver).
         from core.source_choices import load_policy as _load_network_policy
@@ -469,19 +489,6 @@ class ApiBase:
         self._web_media_cancel: threading.Event = threading.Event()
         self._web_media_converter: Converter | None = None
         _ = atexit.register(self._web_media_shutdown)
-        from core.catalog import CatalogClient
-        from core.host_platform import get_data_dir
-
-        # Read-only game catalog next to the library database; the startup
-        # check runs on its own thread and never blocks or raises.
-        self.catalog: CatalogClient = hide_from_js(
-            CatalogClient(
-                get_data_dir(),
-                app_version=APP_VERSION,
-                enabled=self._catalog_enabled,
-                on_installed=self._on_catalog_installed,
-            )
-        )
         from core.catalog_discover import DiscoverIndex
         from core.game_match import ExactNameCache
         from core.match_review import MatchReviewWorker
@@ -534,23 +541,8 @@ class ApiBase:
         self.storage.set_action_measurer(
             lambda budget: measure_all_actions(self._storage_cleanup_context(), budget)
         )
-        self._onboarding_lock: threading.Lock = threading.Lock()
-        self._catalog_held: bool = (
-            self._catalog_enabled()
-            and not self._onboarding_finished()
-            and not self.catalog.installed_sha256()
-        )
-        if self._catalog_enabled():
-            _ = self._start_catalog()
-            if not self._sources_resolved_once():
-                from pathlib import Path
-
-                from core.catalog import CATALOG_FILE
-
-                if (Path(database.DB_PATH).parent / CATALOG_FILE).is_file():
-                    self.source_resolver.enqueue(
-                        None, on_done=self._mark_sources_resolved_once
-                    )
+        if not self._catalog_held:
+            self._start_startup_catalog_work()
 
     def _load_webview_module(self) -> WebviewModule | None:
         import importlib
@@ -1281,14 +1273,17 @@ class ApiBase:
             with self._update_lock:
                 if self._update_running and self._update_automatic:
                     self._update_cancelled = True
+        self._refresh_network_services(enabled)
+        if not enabled and self._catalog_enabled():
+            _ = self._start_catalog()
+
+    def _refresh_network_services(self, blocked: bool) -> None:
         self._download_queue.apply_policy(local_only_changed=True)
         from core.downloads.torrents import supervisor as torrent_supervisor
 
         torrent_supervisor.apply_policy()
-        if not enabled:
+        if not blocked:
             self.cover_cache.wake()
-            if self._catalog_enabled():
-                _ = self._start_catalog()
 
     @staticmethod
     def _sources_resolved_once() -> bool:
@@ -2701,16 +2696,90 @@ class ApiBase:
         except sqlite3.Error:
             return True
 
-    def _onboarding_finished(self) -> bool:
+    def _classify_onboarding_profile(self) -> str:
+        """'fresh', 'pending', 'existing' or 'finished' for this start.
+
+        Reads only state that start-up does not write (setup status and step,
+        the intro marker, games, an installed catalog copy), so an existing
+        install never looks fresh. A first "existing" answer is stored as the
+        device-local intro marker, so it stays existing when the library is
+        emptied later.
+        """
         import sqlite3
 
-        from core.database import ONBOARDING_FINISHED_STATES, get_setting
+        from core.database import (
+            LEGACY_ONBOARDING_STEPS,
+            ONBOARDING_FINISHED_STATES,
+            ONBOARDING_INTRO_SETTING,
+            get_game_count,
+            get_setting,
+            update_setting,
+            update_settings,
+        )
 
         try:
-            value = str(get_setting("onboarding") or "").strip().lower()
-            return value in ONBOARDING_FINISHED_STATES
+            status = str(get_setting("onboarding") or "").strip().lower()
+            step = str(get_setting("onboarding_step") or "").strip().lower()
+            intro = str(get_setting(ONBOARDING_INTRO_SETTING) or "").strip().lower()
+            if status in ONBOARDING_FINISHED_STATES:
+                if step:
+                    # Sync or an import finished setup while it ran here: the
+                    # user saw setup on this device, so no introduction.
+                    update_settings(
+                        {"onboarding_step": "", ONBOARDING_INTRO_SETTING: "seen"}
+                    )
+                return "finished"
+            if step in LEGACY_ONBOARDING_STEPS:
+                return "pending"
+            if (
+                intro != "fresh"
+                or get_game_count() > 0
+                or self.catalog.installed_sha256()
+            ):
+                if intro not in ("pending", "seen"):
+                    update_setting(ONBOARDING_INTRO_SETTING, "pending")
+                return "existing"
+            return "fresh"
         except sqlite3.Error:
-            return False
+            # Without readable state, hold traffic like a new install does.
+            return "fresh"
+
+    def _onboarding_resume_step(self) -> str:
+        import sqlite3
+
+        from core.database import LEGACY_ONBOARDING_STEPS, get_setting
+
+        try:
+            step = str(get_setting("onboarding_step") or "").strip().lower()
+        except sqlite3.Error:
+            step = ""
+        return LEGACY_ONBOARDING_STEPS.get(step, "welcome")
+
+    def _setup_hold_wanted(self) -> bool:
+        # Hold on a new install and on setup resumed before the user left
+        # Information sources. A resumed Build your library step follows the
+        # saved policy; existing installs never wait for the introduction.
+        if self._onboarding_profile == "fresh":
+            return True
+        if self._onboarding_profile == "pending":
+            return self._onboarding_resume_step() != "import"
+        return False
+
+    def _start_startup_catalog_work(self) -> None:
+        if not self._catalog_enabled():
+            return
+        _ = self._start_catalog()
+        self._enqueue_first_source_resolve()
+
+    def _enqueue_first_source_resolve(self) -> None:
+        if self._sources_resolved_once():
+            return
+        from pathlib import Path
+
+        from core.catalog import CATALOG_FILE
+
+        if (Path(database.DB_PATH).parent / CATALOG_FILE).is_file():
+            self.source_resolver.enqueue(None, on_done=self._mark_sources_resolved_once)
 
     def _start_catalog(
         self, *, force: bool = False, allow_network_once: bool = False
@@ -2743,11 +2812,19 @@ class ApiBase:
 
     def _release_catalog_hold(self) -> tuple[bool, bool]:
         with self._onboarding_lock:
-            was_held = self._catalog_held
+            if not self._catalog_held:
+                return False, False
+            # Reload saved choices before any worker can observe the release.
+            policy = source_choices.load_policy()
+            source_choices.set_setup_hold(False)
             self._catalog_held = False
-        if not was_held:
-            return False, False
-        return True, self._start_catalog(force=True)
+        if not policy.local_only:
+            self._refresh_network_services(blocked=False)
+        if not self._catalog_enabled():
+            return True, False
+        started = self._start_catalog(force=True)
+        self._enqueue_first_source_resolve()
+        return True, started
 
     def _storage_cleanup_context(self) -> CleanupContext:
         from core.database import (

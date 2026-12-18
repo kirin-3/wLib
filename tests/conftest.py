@@ -196,6 +196,23 @@ def pytest_configure(config):
     config.addinivalue_line(
         "markers", "schema_fingerprint: keep init_db's skip-when-current check"
     )
+    config.addinivalue_line(
+        "markers",
+        "setup_hold: keep the first-run setup hold of automatic game traffic",
+    )
+
+
+@pytest.fixture(autouse=True)
+def _no_setup_hold(request, monkeypatch):
+    """Api() on an empty test database is a new install, and setup would hold
+    every automatic game request. Tests marked setup_hold keep that hold."""
+    from core import source_choices
+    from core.api_mixins.base import ApiBase
+
+    if not request.node.get_closest_marker("setup_hold"):
+        monkeypatch.setattr(ApiBase, "_setup_hold_wanted", lambda self: False)
+    yield
+    source_choices.set_setup_hold(False)
 
 
 @pytest.fixture(autouse=True)

@@ -2,10 +2,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, useTemplateRef, watch, type Component } from "vue";
 import { useRouter } from "vue-router";
-import { IconArrowLeft, IconArrowRight, IconCheck, IconFileImport, IconLoader2 } from "@tabler/icons-vue";
+import { IconAlertCircle, IconArrowLeft, IconArrowRight } from "@tabler/icons-vue";
 import type { OnboardingStepId } from "../../services/api";
-import { useOnboarding } from "../../composables/useOnboarding";
-import { importActionLabel, stepAnnouncement } from "../../utils/onboarding";
+import { useOnboarding, type LibraryAction } from "../../composables/useOnboarding";
+import { openModalCount } from "../../composables/useNativeDrop";
+import { stepAnnouncement, compactRailFor } from "../../utils/onboarding";
+import { waitForRelease, type HandoffEnv } from "../../utils/setupHandoff";
+import { notify } from "../../utils/toast";
 import { motionEnabled } from "../../utils/motionPreference";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { refreshControllerHints, useControllerActions, type ControllerHint } from "../../utils/controllerActions";
@@ -15,11 +18,8 @@ import { inputModality } from "../../utils/inputModality";
 import { tvModeActive } from "../../utils/tvMode";
 import OnboardingStepRail from "./OnboardingStepRail.vue";
 import WelcomeStep from "./WelcomeStep.vue";
-import CatalogStep from "./CatalogStep.vue";
 import SourcesStep from "./SourcesStep.vue";
 import ImportStep from "./ImportStep.vue";
-import ExtensionStep from "./ExtensionStep.vue";
-import DoneStep from "./DoneStep.vue";
 
 const onboarding = useOnboarding();
 const router = useRouter();
@@ -27,15 +27,14 @@ const panelRef = useTemplateRef<HTMLElement>("panelRef");
 const bodyRef = useTemplateRef<HTMLElement>("bodyRef");
 const windowCssWidth = useWindowCssWidth();
 
-// 56rem = 896px at default 16px root font-size; measure against CSS width so
-// interface scale and TV mode collapse cleanly to the compact top bar.
+// Measure against CSS width so text size, interface scale and TV mode
+// collapse cleanly to the compact top bar (utils/onboarding.ts).
 const compactRail = computed(() => {
   const rootSize =
     typeof document !== "undefined"
       ? parseFloat(getComputedStyle(document.documentElement).fontSize) || 16
       : 16;
-  const thresholdPx = 56 * rootSize;
-  return windowCssWidth.value < thresholdPx || (tvModeActive.value && windowCssWidth.value < 64 * rootSize);
+  return compactRailFor(windowCssWidth.value, rootSize, tvModeActive.value);
 });
 
 const hintsBarVisible = computed(
@@ -44,23 +43,15 @@ const hintsBarVisible = computed(
 
 const stepComponents: Record<OnboardingStepId, Component> = {
   welcome: WelcomeStep,
-  catalog: CatalogStep,
-  lc: SourcesStep,
+  catalog: SourcesStep,
   import: ImportStep,
-  extension: ExtensionStep,
-  done: DoneStep,
 };
 
 const currentComponent = computed(() => stepComponents[onboarding.step.value]);
 const isWelcome = computed(() => onboarding.step.value === "welcome");
-const isDone = computed(() => onboarding.step.value === "done");
+// Build your library ends setup with one of its actions: no Next there.
+const isLast = computed(() => onboarding.step.value === "import");
 const showFooter = computed(() => !isWelcome.value);
-const isImport = computed(() => onboarding.step.value === "import");
-// An inspected preview that is not imported yet: the primary runs the import.
-const waitingImport = computed(() => (isImport.value ? onboarding.pendingImport.value : null));
-const primaryImportLabel = computed(() =>
-  waitingImport.value ? importActionLabel(waitingImport.value.count) : "",
-);
 
 const transitionName = computed(() => {
   if (!motionEnabled.value) return "";
@@ -145,31 +136,74 @@ const handleBack = () => {
   void onboarding.back();
 };
 
-const handlePrimary = async () => {
+const handleNext = async () => {
   if (onboarding.busy.value) return;
-  if (isDone.value) {
-    const mode = onboarding.mode.value;
-    await onboarding.finish();
-    if (mode === "first-run" || router.currentRoute.value.path !== "/") {
-      void router.push("/");
-    }
-    return;
-  }
-  await onboarding.advance();
+  await onboarding.next();
 };
 
-const handleSkipImport = async () => {
-  if (onboarding.busy.value) return;
-  await onboarding.skipImport();
+// Focus goes back to where it was when setup opened (Settings → Show setup
+// again), else to the page; the opened workflow then takes it.
+let returnFocus: HTMLElement | null = null;
+
+const restoreFocus = () => {
+  const target = returnFocus;
+  returnFocus = null;
+  if (target?.isConnected) {
+    target.focus();
+    return;
+  }
+  document.querySelector<HTMLElement>("main, [role='main']")?.focus?.();
+};
+
+// Setup is closed and stored. Open the chosen workflow once, then run the
+// browser extension requests that waited, after that workflow lets go.
+const handOff = async (action: LibraryAction | null, firstRun: boolean) => {
+  restoreFocus();
+  if (action) {
+    await router.push(action.target).catch((error: unknown) => console.error("Router error:", error));
+  } else if (firstRun && router.currentRoute.value.path !== "/") {
+    await router.push("/").catch((error: unknown) => console.error("Router error:", error));
+  }
+  const env: HandoffEnv = {
+    modalCount: openModalCount,
+    currentPath: () => router.currentRoute.value.path,
+    subscribe: (listener) => {
+      const observer = new MutationObserver(listener);
+      observer.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["aria-modal", "style", "class"] });
+      const stopRoute = router.afterEach(() => listener());
+      return () => {
+        observer.disconnect();
+        stopRoute();
+      };
+    },
+    setTimer: (run, ms) => {
+      const id = window.setTimeout(run, ms);
+      return () => window.clearTimeout(id);
+    },
+  };
+  if (action) await waitForRelease(action.release, action.target.path, env);
+  await onboarding.drainExtensionRequests((request) => {
+    notify(`${request.title} from the browser extension did not open: its site is turned off now.`, "info");
+  }, () => waitForRelease("dialog", "/", env));
 };
 
 const handleSkip = async () => {
   if (onboarding.busy.value) return;
-  const mode = onboarding.mode.value;
-  await onboarding.skip();
-  if (mode === "first-run" && router.currentRoute.value.path !== "/") {
-    void router.push("/");
-  }
+  const firstRun = onboarding.mode.value === "first-run";
+  if (await onboarding.skip()) await handOff(null, firstRun);
+};
+
+const handleChoose = async (action: LibraryAction) => {
+  if (onboarding.busy.value) return;
+  const firstRun = onboarding.mode.value === "first-run";
+  const chosen = await onboarding.chooseLibraryAction(action);
+  if (chosen) await handOff(chosen, firstRun);
+};
+
+const handleRetry = async () => {
+  const firstRun = onboarding.mode.value === "first-run";
+  const closed = await onboarding.retry();
+  if (closed) await handOff(closed.action, firstRun);
 };
 
 const selectOpen = (): boolean =>
@@ -192,8 +226,8 @@ useControllerActions(panelRef, {
     if (!onboarding.busy.value && !selectOpen()) void onboarding.back();
   },
   nextTab: () => {
-    // RB matches the footer primary: it runs a waiting import, else moves on.
-    if (!onboarding.busy.value && !selectOpen() && !isDone.value) void onboarding.advance();
+    // RB matches Next. The last step has no Next: one of its actions ends setup.
+    if (!onboarding.busy.value && !selectOpen() && !isLast.value) void onboarding.next();
   },
   hints: (): ControllerHint[] => {
     const scroll: ControllerHint[] = bodyEdges.value.scrollable ? [{ button: "RS", label: "Scroll" }] : [];
@@ -204,20 +238,11 @@ useControllerActions(panelRef, {
         ...scroll,
       ];
     }
-    if (isDone.value) {
+    if (isLast.value) {
       return [
         { button: "A", label: "Select" },
         { button: "B", label: "Back" },
         { button: "LB", label: "Previous" },
-        ...scroll,
-      ];
-    }
-    if (waitingImport.value) {
-      return [
-        { button: "A", label: "Select" },
-        { button: "B", label: "Back" },
-        { button: "LB", label: "Previous" },
-        { button: "RB", label: "Import" },
         ...scroll,
       ];
     }
@@ -229,6 +254,17 @@ useControllerActions(panelRef, {
     ];
   },
 });
+
+watch(
+  () => onboarding.open.value,
+  (isOpen) => {
+    if (isOpen && typeof document !== "undefined") {
+      const active = document.activeElement;
+      returnFocus = active instanceof HTMLElement && active !== document.body ? active : null;
+    }
+  },
+  { immediate: true, flush: "sync" },
+);
 
 watch(
   () => [onboarding.open.value, onboarding.step.value] as const,
@@ -287,7 +323,12 @@ watch(
               mode="out-in"
               @after-enter="handleStepEnter"
             >
-              <component :is="currentComponent" :key="onboarding.step.value" />
+              <component
+                :is="currentComponent"
+                :key="onboarding.step.value"
+                @skip="handleSkip"
+                @choose="handleChoose"
+              />
             </Transition>
           </div>
           <div
@@ -304,10 +345,31 @@ watch(
           />
         </div>
 
+        <!-- A failed save, Next, Skip or library action: setup stays open
+             here with a retry, on every step (Skip also exists on Welcome). -->
+        <div
+          v-if="onboarding.actionError.value"
+          class="onboarding-error"
+          role="alert"
+          data-testid="onboarding-error"
+        >
+          <IconAlertCircle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <span class="flex-1 min-w-0">{{ onboarding.actionError.value }}</span>
+          <button
+            type="button"
+            class="ui-card-btn shrink-0"
+            data-testid="onboarding-retry"
+            :disabled="onboarding.busy.value"
+            @click="handleRetry"
+          >
+            Retry
+          </button>
+        </div>
+
         <footer v-if="showFooter" class="onboarding-footer">
-          <!-- Back and the primary come first in Tab order. Skip setup comes
-               last, so a fast Tab then Enter toward Next cannot end setup.
-               CSS order keeps Skip setup at the left edge. -->
+          <!-- Back and Next come first in Tab order. Skip setup comes last,
+               so a fast Tab then Enter toward Next cannot end setup. CSS
+               order keeps Skip setup at the left edge. -->
           <div class="onboarding-footer-actions">
             <button
               type="button"
@@ -320,46 +382,23 @@ watch(
             </button>
 
             <button
-              v-if="waitingImport"
-              type="button"
-              class="ui-card-btn onboarding-skip-import-btn"
-              :disabled="onboarding.busy.value"
-              @click="handleSkipImport"
-            >
-              Skip import
-            </button>
-
-            <button
+              v-if="!isLast"
               type="button"
               class="ui-card-btn ui-card-btn--primary onboarding-primary-btn"
-              :data-controller-primary="isImport || isDone ? '' : undefined"
               :disabled="onboarding.busy.value"
-              @click="handlePrimary"
+              data-testid="onboarding-next"
+              @click="handleNext"
             >
-              <template v-if="isDone">
-                <IconCheck class="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>Go to library</span>
-              </template>
-              <template v-else-if="waitingImport && onboarding.busy.value">
-                <IconLoader2 class="w-4 h-4 shrink-0 animate-spin" aria-hidden="true" />
-                <span>Importing...</span>
-              </template>
-              <template v-else-if="waitingImport">
-                <IconFileImport class="w-4 h-4 shrink-0" aria-hidden="true" />
-                <span>{{ primaryImportLabel }}</span>
-              </template>
-              <template v-else>
-                <span>Next</span>
-                <IconArrowRight class="w-4 h-4 shrink-0" aria-hidden="true" />
-              </template>
+              <span>Next</span>
+              <IconArrowRight class="w-4 h-4 shrink-0" aria-hidden="true" />
             </button>
           </div>
 
           <button
-            v-if="!isDone"
             type="button"
             class="ui-card-btn ui-card-btn--link onboarding-skip-btn"
             :disabled="onboarding.busy.value"
+            data-testid="onboarding-skip"
             @click="handleSkip"
           >
             Skip setup
@@ -405,6 +444,20 @@ watch(
 
 .onboarding-panel--compact {
   flex-direction: column;
+}
+
+.onboarding-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.625rem;
+  margin: 0 1.5rem 0.75rem;
+  padding: 0.625rem 0.875rem;
+  border-radius: 0.625rem;
+  border: 1px solid var(--danger-border, var(--border-hover));
+  background: var(--danger-bg, var(--bg-raised));
+  color: var(--danger-text);
+  font-size: 0.8125rem;
+  line-height: 1.45;
 }
 
 .onboarding-main {
@@ -554,7 +607,6 @@ watch(
 }
 
 .onboarding-back-btn,
-.onboarding-skip-import-btn,
 .onboarding-primary-btn {
   display: inline-flex;
   align-items: center;

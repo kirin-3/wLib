@@ -4,11 +4,11 @@ import { createOnboardingController } from "../utils/onboarding";
 
 export {
   createOnboardingController,
+  type LibraryAction,
   type OnboardingApiClient,
   type OnboardingDirection,
   type OnboardingMode,
-  type PendingExtensionRunner,
-  type PendingImport,
+  type PendingExtensionRequest,
 } from "../utils/onboarding";
 
 const singleton = createOnboardingController(api);

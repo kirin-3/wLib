@@ -2,11 +2,13 @@
 import { reactive } from "vue";
 
 export interface NetworkPolicyState {
+  setupHold: boolean;
   localOnly: boolean;
   sitesOff: string[];
 }
 
 export const networkPolicyState: NetworkPolicyState = reactive({
+  setupHold: false,
   localOnly: false,
   sitesOff: [],
 });
@@ -29,9 +31,11 @@ const PROVIDER_HOST_SUFFIXES: ReadonlyArray<readonly [string, string]> = [
 const LOCAL_HOSTS = new Set(["127.0.0.1", "localhost", "::1", "[::1]"]);
 
 export function setNetworkPolicyState(next: {
+  setupHold?: boolean;
   localOnly?: boolean | undefined;
   sitesOff?: readonly string[] | undefined;
 }): void {
+  if (typeof next.setupHold === "boolean") networkPolicyState.setupHold = next.setupHold;
   if (typeof next.localOnly === "boolean") {
     networkPolicyState.localOnly = next.localOnly;
   }
@@ -92,7 +96,7 @@ export function isRemoteMediaAllowed(url: string): boolean {
   const text = url.trim();
   if (!text) return false;
   if (isLocalMediaUrl(text)) return true;
-  if (networkPolicyState.localOnly) return false;
+  if (networkPolicyState.setupHold || networkPolicyState.localOnly) return false;
   const provider = providerForMediaUrl(text);
   if (provider && !isSiteEnabled(provider)) return false;
   return true;

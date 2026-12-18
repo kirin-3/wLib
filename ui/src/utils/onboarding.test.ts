@@ -3,274 +3,417 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ONBOARDING_STEPS,
-  buildDoneSummary,
+  SCOPE_LABEL,
   catalogStepCopy,
-  doneHeadline,
-  leftForLaterText,
+  compactRailFor,
+  createOnboardingController,
+  extensionRequestAllowed,
+  lcThreadsState,
+  libraryActions,
   nextStep,
   normalizeStep,
   prevStep,
   railStepStates,
+  sitesScope,
   stepAnnouncement,
-  stepIsSet,
   stepNumber,
+  type OnboardingApiClient,
 } from "./onboarding.ts";
+import { siteSwitches } from "./sourceSites.ts";
+import type { OnboardingStepId } from "../services/api";
 
-test("ONBOARDING_STEPS defines the six steps in the fixed order", () => {
+const PROVIDERS = [
+  { id: "f95", display_name: "F95Zone" },
+  { id: "lc", display_name: "LewdCorner" },
+  { id: "dlsite", display_name: "DLsite" },
+  { id: "vndb", display_name: "VNDB" },
+  { id: "ryuugames", display_name: "Ryuugames" },
+  { id: "steam", display_name: "Steam" },
+  { id: "itch", display_name: "itch.io" },
+  { id: "animesharing", display_name: "Anime-Sharing" },
+];
+
+test("setup has three steps in a fixed order", () => {
   assert.deepEqual(
-    ONBOARDING_STEPS.map((step) => step.id),
-    ["welcome", "catalog", "lc", "import", "extension", "done"],
-  );
-  assert.deepEqual(
-    ONBOARDING_STEPS.map((step) => step.label),
+    ONBOARDING_STEPS.map((step) => [step.id, step.label]),
     [
-      "Welcome",
-      "Game catalog",
-      "Sources",
-      "Import from other apps",
-      "Browser extension",
-      "Done",
+      ["welcome", "Welcome"],
+      ["catalog", "Information sources"],
+      ["import", "Build your library"],
     ],
   );
 });
 
-test("normalizeStep validates known steps and defaults unknown values to welcome", () => {
-  assert.equal(normalizeStep("extension"), "extension");
-  assert.equal(normalizeStep(" CATALOG "), "catalog");
-  assert.equal(normalizeStep(""), "welcome");
-  assert.equal(normalizeStep("unknown"), "welcome");
-  assert.equal(normalizeStep(null), "welcome");
-  assert.equal(normalizeStep(42), "welcome");
+test("normalizeStep maps every six-step id to its new step", () => {
+  const cases: Array<[unknown, OnboardingStepId]> = [
+    ["welcome", "welcome"],
+    ["catalog", "catalog"],
+    ["lc", "catalog"],
+    ["import", "import"],
+    ["extension", "import"],
+    ["done", "import"],
+    [" CATALOG ", "catalog"],
+    ["", "welcome"],
+    ["unknown", "welcome"],
+    ["toString", "welcome"],
+    [null, "welcome"],
+    [42, "welcome"],
+  ];
+  for (const [input, expected] of cases) assert.equal(normalizeStep(input), expected, String(input));
 });
 
-test("nextStep and prevStep move step by step and stop at the ends", () => {
+test("nextStep and prevStep move one step and stop at the ends", () => {
   assert.equal(prevStep("welcome"), null);
   assert.equal(nextStep("welcome"), "catalog");
-  assert.equal(nextStep("catalog"), "lc");
-  assert.equal(nextStep("lc"), "import");
-  assert.equal(nextStep("import"), "extension");
-  assert.equal(nextStep("extension"), "done");
-  assert.equal(nextStep("done"), null);
-  assert.equal(prevStep("done"), "extension");
+  assert.equal(nextStep("catalog"), "import");
+  assert.equal(nextStep("import"), null);
+  assert.equal(prevStep("import"), "catalog");
   assert.equal(prevStep("catalog"), "welcome");
 });
 
-test("stepNumber and stepAnnouncement format the live-region message", () => {
-  assert.equal(stepNumber("welcome"), 1);
-  assert.equal(stepNumber("done"), 6);
-  assert.equal(stepAnnouncement("catalog"), "Step 2 of 6, Game catalog");
-  assert.equal(stepAnnouncement("import"), "Step 4 of 6, Import from other apps");
+test("announcements say Step n of 3 and the step title", () => {
+  assert.equal(stepNumber("import"), 3);
+  assert.equal(stepAnnouncement("welcome"), "Step 1 of 3, Welcome");
+  assert.equal(stepAnnouncement("catalog"), "Step 2 of 3, Information sources");
+  assert.equal(stepAnnouncement("import"), "Step 3 of 3, Build your library");
 });
 
-test("buildDoneSummary reflects catalog, sources, import count and extension pairing", () => {
+test("the rail marks passed steps done and later ones not started", () => {
   assert.deepEqual(
-    buildDoneSummary({
-      catalogEnabled: true,
-      lcEnabled: false,
-      importedCount: 0,
-      pairedBrowsers: [],
-    }),
+    railStepStates("catalog").map((item) => [item.id, item.state, item.srLabel]),
     [
-      { id: "catalog", icon: "book", label: "Game catalog", value: "On", tone: "brand", set: true, action: null, note: null },
-      { id: "lc", icon: "world", label: "Sources", value: "All sites on. Find LewdCorner threads off", tone: "brand", set: true, action: null, note: null },
-      {
-        id: "import", icon: "import", label: "Import from other apps", value: "None imported", tone: "muted",
-        set: false, action: { step: "import", label: "Import games" }, note: null,
-      },
-      {
-        id: "extension", icon: "puzzle", label: "Browser extension", value: "Not paired", tone: "muted",
-        set: false, action: { step: "extension", label: "Pair now" }, note: null,
-      },
+      ["welcome", "done", "Welcome, done"],
+      ["catalog", "current", "Information sources"],
+      ["import", "upcoming", "Build your library, not started"],
     ],
   );
+});
 
+test("all eight site switches show, in provider order, each with its line", () => {
+  const switches = siteSwitches([...PROVIDERS].reverse());
   assert.deepEqual(
-    buildDoneSummary({
-      catalogEnabled: false,
-      lcEnabled: true,
-      importedCount: 12,
-      pairedBrowsers: ["Firefox", "Firefox", "Chrome"],
-    }),
+    switches.map((item) => item.label),
+    ["F95Zone", "LewdCorner", "DLsite", "VNDB", "Ryuugames", "Steam", "itch.io", "Anime-Sharing"],
+  );
+  for (const item of switches) assert.ok(item.help.length > 0, item.id);
+  assert.equal(
+    switches.find((item) => item.id === "steam")?.help,
+    "Titles, covers, descriptions and ratings of Steam games.",
+  );
+});
+
+test("scope indicators name shared and device settings", () => {
+  assert.equal(sitesScope(false), "shared");
+  assert.equal(sitesScope(true), "device");
+  assert.equal(SCOPE_LABEL.shared, "All your devices");
+  assert.equal(SCOPE_LABEL.device, "This device");
+});
+
+test("Find LewdCorner threads depends only on LewdCorner, and notes the catalog", () => {
+  const on = lcThreadsState(true, true);
+  assert.equal(on.disabled, false);
+  assert.equal(on.catalogNote, "");
+  const lcOff = lcThreadsState(false, true);
+  assert.equal(lcOff.disabled, true);
+  assert.match(lcOff.help, /Turn on LewdCorner/);
+  const catalogOff = lcThreadsState(true, false);
+  assert.equal(catalogOff.disabled, false);
+  assert.match(catalogOff.catalogNote, /does not suggest LewdCorner threads/);
+});
+
+test("catalog copy names the deletion only with a local copy", () => {
+  assert.match(catalogStepCopy(true, true).help, /deletes its local catalog copy/);
+  assert.match(catalogStepCopy(true, false).help, /does not download it/);
+  assert.equal(catalogStepCopy(false, false).tone, "muted");
+});
+
+test("library actions keep local choices without the catalog", () => {
+  const off = libraryActions({ catalogEnabled: false });
+  assert.deepEqual(
+    off.map((action) => [action.id, action.available]),
     [
-      { id: "catalog", icon: "book", label: "Game catalog", value: "Off", tone: "muted", set: true, action: null, note: null },
-      { id: "lc", icon: "world", label: "Sources", value: "All sites on. Find LewdCorner threads on", tone: "brand", set: true, action: null, note: null },
-      {
-        id: "import", icon: "import", label: "Import from other apps", value: "12 games imported", tone: "success",
-        set: true, action: null, note: null,
-      },
-      {
-        id: "extension", icon: "puzzle", label: "Browser extension", value: "Paired with Firefox, Chrome", tone: "success",
-        set: true, action: null, note: null,
-      },
+      ["scan", true],
+      ["add", true],
+      ["external", true],
+      ["discover", false],
+      ["empty", true],
     ],
   );
-
-  const single = buildDoneSummary({
-    catalogEnabled: true,
-    lcEnabled: true,
-    importedCount: 1,
-    pairedBrowsers: ["Chromium"],
+  assert.match(off.find((action) => action.id === "discover")?.note ?? "", /Turn on the game catalog/);
+  const on = libraryActions({ catalogEnabled: true });
+  assert.equal(on.find((action) => action.id === "discover")?.available, true);
+  assert.deepEqual(on.find((action) => action.id === "external")?.target, {
+    path: "/import-export",
+    query: { from: "setup" },
+    hash: "#external",
   });
-  assert.equal(single[2]?.value, "1 game imported");
-  assert.equal(single[3]?.value, "Paired with Chromium");
 });
 
-test("buildDoneSummary in Gaming Mode gives no Pair now button for the extension", () => {
-  const rows = buildDoneSummary({
-    catalogEnabled: true,
-    lcEnabled: false,
-    importedCount: 0,
-    pairedBrowsers: [],
-    gamingMode: true,
-  });
-  const extension = rows.find((row) => row.id === "extension");
-  assert.equal(extension?.action, null);
-  assert.equal(extension?.note, "Later, in Desktop Mode");
-  // Import still works in Gaming Mode.
-  assert.deepEqual(rows.find((row) => row.id === "import")?.action, { step: "import", label: "Import games" });
-
-  const paired = buildDoneSummary({
-    catalogEnabled: true,
-    lcEnabled: false,
-    importedCount: 0,
-    pairedBrowsers: ["Firefox"],
-    gamingMode: true,
-  }).find((row) => row.id === "extension");
-  assert.equal(paired?.note, null);
-  assert.equal(paired?.action, null);
+test("large text reaches the compact rail sooner", () => {
+  // 1024 CSS px: wide rail at the default 16 px, compact at Extra large (20 px).
+  assert.equal(compactRailFor(1024, 16, false), false);
+  assert.equal(compactRailFor(1024, 20, false), true);
+  assert.equal(compactRailFor(1000, 16, true), true);
+  assert.equal(compactRailFor(1100, 0, false), false);
 });
 
-test("stepIsSet: catalog and LewdCorner choices count; import and extension need a result", () => {
-  const none = { importedCount: 0, pairedBrowsers: [] };
-  const all = { importedCount: 2, pairedBrowsers: ["Chrome"] };
-  for (const id of ["welcome", "catalog", "lc", "done"] as const) {
-    assert.equal(stepIsSet(id, none), true, id);
-  }
-  assert.equal(stepIsSet("import", none), false);
-  assert.equal(stepIsSet("extension", none), false);
-  assert.equal(stepIsSet("import", all), true);
-  assert.equal(stepIsSet("extension", all), true);
-  // Blank browser names do not count as paired.
-  assert.equal(stepIsSet("extension", { importedCount: 0, pairedBrowsers: ["  "] }), false);
+test("a queued extension request runs while one of its sites is on", () => {
+  const request = { title: "Game", sites: ["f95"], run: () => {} };
+  assert.equal(extensionRequestAllowed(request, []), true);
+  assert.equal(extensionRequestAllowed(request, ["f95"]), false);
+  assert.equal(extensionRequestAllowed({ ...request, sites: ["f95", "lc"] }, ["f95"]), true);
+  assert.equal(extensionRequestAllowed({ ...request, sites: [] }, ["f95", "lc"]), true);
 });
 
-test("import counts as set when the library has games, so a restart keeps it truthful", () => {
-  // The run's import count resets to 0 on reload; the library size does not.
-  const afterRestart = { importedCount: 0, pairedBrowsers: [], libraryCount: 3 };
-  assert.equal(stepIsSet("import", afterRestart), true);
-  assert.equal(stepIsSet("import", { ...afterRestart, libraryCount: 0 }), false);
-  assert.equal(railStepStates("done", afterRestart).find((item) => item.id === "import")?.state, "done");
-  assert.equal(doneHeadline(afterRestart).leftCount, 1);
+// ---------------------------------------------------------------------------
+// Controller
 
-  const rows = buildDoneSummary({ ...afterRestart, catalogEnabled: true, lcEnabled: false });
-  assert.deepEqual(rows.find((row) => row.id === "import"), {
-    id: "import", icon: "import", label: "Import from other apps", value: "3 games in your library", tone: "success",
-    set: true, action: null, note: null,
-  });
-  const one = buildDoneSummary({ ...afterRestart, libraryCount: 1, catalogEnabled: true, lcEnabled: false });
-  assert.equal(one.find((row) => row.id === "import")?.value, "1 game in your library");
-  // This run's import count wins when there is one.
-  const both = buildDoneSummary({ ...afterRestart, importedCount: 2, catalogEnabled: true, lcEnabled: false });
-  assert.equal(both.find((row) => row.id === "import")?.value, "2 games imported");
+interface FakeClient extends OnboardingApiClient {
+  calls: string[];
+  finishFails: number;
+  releaseFails: number;
+  settings: Record<string, unknown>;
+}
+
+function fakeClient(state: Record<string, unknown> = { success: true, status: "", step: "", profile: "fresh" }): FakeClient {
+  const client: FakeClient = {
+    calls: [],
+    finishFails: 0,
+    releaseFails: 0,
+    settings: { catalog_enabled: true, sources_off: [], providers: PROVIDERS },
+    getOnboardingState: async () => {
+      client.calls.push("state");
+      return state;
+    },
+    setOnboardingStep: async (step) => {
+      client.calls.push(`step:${step}`);
+      return { success: true, step };
+    },
+    finishOnboarding: async (status) => {
+      client.calls.push(`finish:${status}`);
+      if (client.finishFails > 0) {
+        client.finishFails--;
+        return { success: false, error: "database is locked" };
+      }
+      return { success: true, status };
+    },
+    releaseCatalogHold: async () => {
+      client.calls.push("release");
+      if (client.releaseFails > 0) {
+        client.releaseFails--;
+        return { success: false, error: "locked" };
+      }
+      return { success: true, released: true, started: true };
+    },
+    dismissOnboardingIntro: async () => {
+      client.calls.push("dismiss");
+      return { success: true };
+    },
+    getSettings: async () => client.settings,
+    getCatalogStatus: async () => ({ success: true, enabled: true, installed: false }),
+  };
+  return client;
+}
+
+test("a fresh profile opens on Welcome and stores the step at once", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  assert.equal(await controller.start(), true);
+  assert.equal(controller.open.value, true);
+  assert.equal(controller.step.value, "welcome");
+  assert.deepEqual(client.calls, ["state", "step:welcome"]);
+  assert.equal(controller.providers.value.length, 8);
 });
 
-test("railStepStates marks passed steps done or not set, and names each marker", () => {
-  const states = (step: Parameters<typeof railStepStates>[0], input: Parameters<typeof railStepStates>[1]) =>
-    railStepStates(step, input).map((item) => item.state);
-
-  assert.deepEqual(states("welcome", { importedCount: 0, pairedBrowsers: [] }), [
-    "current", "upcoming", "upcoming", "upcoming", "upcoming", "upcoming",
-  ]);
-  assert.deepEqual(states("extension", { importedCount: 0, pairedBrowsers: [] }), [
-    "done", "done", "done", "not-set", "current", "upcoming",
-  ]);
-  assert.deepEqual(states("done", { importedCount: 0, pairedBrowsers: [] }), [
-    "done", "done", "done", "not-set", "not-set", "current",
-  ]);
-  assert.deepEqual(states("done", { importedCount: 3, pairedBrowsers: ["Firefox"] }), [
-    "done", "done", "done", "done", "done", "current",
-  ]);
-  assert.deepEqual(states("done", { importedCount: 3, pairedBrowsers: [] }), [
-    "done", "done", "done", "done", "not-set", "current",
-  ]);
-
-  assert.deepEqual(
-    railStepStates("done", { importedCount: 0, pairedBrowsers: ["Firefox"] }).map((item) => item.srLabel),
-    [
-      "Welcome, done",
-      "Game catalog, done",
-      "Sources, done",
-      "Import from other apps, not set",
-      "Browser extension, done",
-      "Done",
-    ],
+test("an old session resumes at the mapped step", async () => {
+  const controller = createOnboardingController(
+    fakeClient({ success: true, status: "", step: "import", profile: "pending" }),
   );
-  assert.equal(railStepStates("lc", { importedCount: 0, pairedBrowsers: [] })[3]?.srLabel, "Import from other apps, not started");
+  assert.equal(await controller.start(), true);
+  assert.equal(controller.step.value, "import");
 });
 
-test("doneHeadline is confident only when everything is set and counts what is left", () => {
-  assert.deepEqual(doneHeadline({ importedCount: 1, pairedBrowsers: ["Firefox"] }), {
-    allSet: true,
-    leftCount: 0,
-    title: "You're all set",
-    leftText: "",
-    lead: "Here is a summary of your setup. You can change any of these choices at any time in Settings.",
-  });
-  assert.deepEqual(doneHeadline({ importedCount: 0, pairedBrowsers: [] }), {
-    allSet: false,
-    leftCount: 2,
-    title: "Setup is finished",
-    leftText: "2 things are left for later.",
-    lead: "You can set them up now or at a later time.",
-  });
-  assert.deepEqual(doneHeadline({ importedCount: 5, pairedBrowsers: [] }), {
-    allSet: false,
-    leftCount: 1,
-    title: "Setup is finished",
-    leftText: "1 thing is left for later.",
-    lead: "You can set it up now or at a later time.",
-  });
-  assert.equal(doneHeadline({ importedCount: 0, pairedBrowsers: ["Chrome"] }).leftCount, 1);
-  assert.equal(leftForLaterText(0), "");
-  assert.equal(leftForLaterText(3), "3 things are left for later.");
-});
-
-test("catalogStepCopy lists what the catalog gives when on", () => {
-  const copy = catalogStepCopy(true, true);
-  assert.equal(copy.heading, "What you get");
-  assert.equal(copy.tone, "brand");
-  assert.equal(copy.items.length, 4);
-  assert.ok(copy.items.every((item) => !item.startsWith("No ")));
-});
-
-test("catalogStepCopy lists the same items as missing when off", () => {
-  const on = catalogStepCopy(true, false);
-  const off = catalogStepCopy(false, false);
-  assert.equal(off.heading, "Without the catalog");
-  assert.equal(off.tone, "muted");
-  assert.equal(off.items.length, on.items.length);
-  assert.ok(off.items.every((item) => item.startsWith("No ")));
-  assert.match(off.items[0] ?? "", /Discover/);
-});
-
-test("catalogStepCopy names the deletion only when a local copy exists", () => {
-  const installed = catalogStepCopy(true, true).help;
-  const none = catalogStepCopy(true, false).help;
-  assert.match(installed, /When off, wLib deletes its local copy\./);
-  assert.doesNotMatch(none, /delete/i);
-  assert.match(none, /When off, wLib does not download it\./);
-  for (const help of [installed, none]) {
-    assert.match(help, /^When on, wLib checks for a new catalog at most every 6 hours\./);
-    assert.match(help, /Settings → Sources\.$/);
-    assert.doesNotMatch(help, /deleted|!/);
+test("existing and finished profiles get only the introduction", async () => {
+  for (const profile of ["existing", "finished"]) {
+    const client = fakeClient({ success: true, status: "", step: "", profile, intro: true });
+    const controller = createOnboardingController(client);
+    assert.equal(await controller.start(), false);
+    assert.equal(controller.open.value, false);
+    assert.equal(controller.introVisible.value, true);
+    assert.equal(await controller.dismissIntro(), true);
+    assert.equal(controller.introVisible.value, false);
+    assert.ok(client.calls.includes("dismiss"));
   }
 });
 
-test("buildDoneSummary lists the sites turned off", () => {
-  const row = (sitesOffNames: string[], lcEnabled = true) =>
-    buildDoneSummary({ catalogEnabled: true, lcEnabled, importedCount: 0, pairedBrowsers: [], sitesOffNames })
-      .find((item) => item.id === "lc");
-  assert.equal(row(["DLsite", "VNDB"])?.value, "Off: DLsite and VNDB. Find LewdCorner threads on");
-  assert.equal(row(["DLsite", "VNDB"])?.tone, "muted");
-  assert.equal(row(["LewdCorner"])?.value, "Off: LewdCorner");
+test("Next from Information sources waits for saves, then releases the hold", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.start();
+  await controller.next();
+  let resolveSave: (ok: boolean) => void = () => {};
+  void controller.trackSave("Local only", () => new Promise<boolean>((resolve) => (resolveSave = resolve)));
+  const moving = controller.next();
+  await Promise.resolve();
+  assert.equal(client.calls.includes("release"), false);
+  resolveSave(true);
+  assert.equal(await moving, true);
+  assert.equal(controller.step.value, "import");
+  assert.deepEqual(client.calls.slice(-2), ["step:import", "release"]);
+});
+
+test("a failed save keeps setup on the step; Retry saves, then moves on", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.start();
+  await controller.next();
+  let attempts = 0;
+  await controller.trackSave("Local only", async () => ++attempts > 1);
+  assert.equal(await controller.next(), false);
+  assert.equal(controller.step.value, "catalog");
+  assert.match(controller.actionError.value, /Local only was not saved/);
+  assert.equal(client.calls.includes("release"), false);
+  await controller.retry();
+  assert.equal(attempts, 2);
+  assert.equal(controller.step.value, "import");
+  assert.equal(controller.actionError.value, "");
+});
+
+test("a failed Skip save keeps setup open and nothing is released", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.start();
+  let attempts = 0;
+  await controller.trackSave("Local only", async () => ++attempts > 1);
+  assert.equal(await controller.skip(), false);
+  assert.equal(controller.open.value, true);
+  assert.equal(client.calls.some((call) => call.startsWith("finish")), false);
+  // The save works on retry, then Skip runs.
+  const closed = await controller.retry();
+  assert.deepEqual(closed, { action: null });
+  assert.equal(controller.open.value, false);
+  assert.ok(client.calls.includes("finish:skipped"));
+});
+
+test("a library action stores completion first, and a failure retries without a second hand-off", async () => {
+  const client = fakeClient({ success: true, status: "", step: "import", profile: "pending" });
+  client.finishFails = 1;
+  const controller = createOnboardingController(client);
+  await controller.start();
+  const scan = libraryActions({ catalogEnabled: true })[0]!;
+  assert.equal(await controller.chooseLibraryAction(scan), null);
+  assert.equal(controller.open.value, true);
+  assert.match(controller.actionError.value, /could not be saved/);
+  const closed = await controller.retry();
+  assert.equal(closed?.action?.id, "scan");
+  assert.equal(controller.open.value, false);
+  assert.deepEqual(
+    client.calls.filter((call) => call.startsWith("finish")),
+    ["finish:done", "finish:done"],
+  );
+  // Closed: a second choice does nothing.
+  assert.equal(await controller.chooseLibraryAction(scan), null);
+});
+
+test("an unavailable action cannot end setup", async () => {
+  const client = fakeClient({ success: true, status: "", step: "import", profile: "pending" });
+  const controller = createOnboardingController(client);
+  await controller.start();
+  const discover = libraryActions({ catalogEnabled: false }).find((action) => action.id === "discover")!;
+  assert.equal(await controller.chooseLibraryAction(discover), null);
+  assert.equal(controller.open.value, true);
+});
+
+test("Back goes one step back and stops on Welcome", async () => {
+  const client = fakeClient({ success: true, status: "", step: "import", profile: "pending" });
+  const controller = createOnboardingController(client);
+  await controller.start();
+  assert.equal(await controller.back(), true);
+  assert.equal(controller.step.value, "catalog");
+  assert.equal(controller.direction.value, "backward");
+  assert.equal(await controller.back(), true);
+  assert.equal(await controller.back(), false);
+  assert.equal(controller.step.value, "welcome");
+  assert.equal(controller.open.value, true);
+});
+
+test("replay saves no step, no completion and no release", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.replay();
+  await controller.next();
+  await controller.next();
+  const empty = libraryActions({ catalogEnabled: true }).find((action) => action.id === "empty")!;
+  assert.equal((await controller.chooseLibraryAction(empty))?.id, "empty");
+  assert.deepEqual(client.calls, []);
+});
+
+test("queued extension requests run in arrival order and recheck sites", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  const ran: string[] = [];
+  const dropped: string[] = [];
+  controller.enqueueExtensionRequest({ title: "First", sites: ["f95"], run: () => void ran.push("First") });
+  controller.enqueueExtensionRequest({ title: "Second", sites: ["dlsite"], run: () => void ran.push("Second") });
+  controller.enqueueExtensionRequest({ title: "Third", sites: [], run: () => void ran.push("Third") });
+  // DLsite was turned off during setup.
+  client.settings = { ...client.settings, effective_sources_off: ["dlsite"] };
+  await controller.drainExtensionRequests((request) => dropped.push(request.title));
+  assert.deepEqual(ran, ["First", "Third"]);
+  assert.deepEqual(dropped, ["Second"]);
+  assert.equal(controller.pendingExtensionRequests.length, 0);
+});
+
+test("rapid provider changes update the same saved list in order", async () => {
+  const controller = createOnboardingController(fakeClient());
+  const turnOff = (id: string) => controller.trackSave(id, async () => {
+    const next = [...controller.sitesOff.value, id];
+    await Promise.resolve();
+    controller.sitesOff.value = next;
+    return true;
+  });
+  await Promise.all([turnOff("lc"), turnOff("dlsite")]);
+  assert.deepEqual(controller.sitesOff.value, ["lc", "dlsite"]);
+});
+
+test("a second save failure cannot hide an unsaved Local only choice", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.start();
+  await controller.next();
+  let localAttempts = 0;
+  let siteAttempts = 0;
+  await controller.trackSave("Local only", async () => ++localAttempts > 2);
+  await controller.trackSave("Steam", async () => ++siteAttempts > 1);
+  assert.equal(await controller.next(), false);
+  await controller.retry();
+  assert.equal(client.calls.includes("release"), false);
+  await controller.retry();
+  assert.equal(controller.step.value, "import");
+  assert.equal(localAttempts, 3);
+  assert.equal(siteAttempts, 2);
+});
+
+test("a failed step write keeps the hold and permits a retry", async () => {
+  const client = fakeClient();
+  const controller = createOnboardingController(client);
+  await controller.start();
+  await controller.next();
+  const save = client.setOnboardingStep;
+  client.setOnboardingStep = async () => ({ success: false });
+  assert.equal(await controller.next(), false);
+  assert.equal(controller.step.value, "catalog");
+  assert.equal(client.calls.includes("release"), false);
+  client.setOnboardingStep = save;
+  await controller.retry();
+  assert.equal(controller.step.value, "import");
+});
+
+test("the introduction remains dismissible if saving fails", async () => {
+  const client = fakeClient({ success: true, profile: "existing", intro: true });
+  const controller = createOnboardingController(client);
+  await controller.start();
+  client.dismissOnboardingIntro = async () => ({ success: false });
+  assert.equal(await controller.dismissIntro(), false);
+  assert.equal(controller.introVisible.value, true);
 });

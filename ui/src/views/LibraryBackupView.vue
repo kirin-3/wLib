@@ -35,7 +35,7 @@ import type {
   LibraryBackupSection,
   LibraryBackupWarning,
 } from "../services/api";
-import { useRoute } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
 
 type BackupTab = "export" | "import" | "external" | "f95" | "dlsite";
 
@@ -276,6 +276,9 @@ const openExternalTab = () => {
 // A link such as /import-export#external opens that tab (the Library's
 // first-run state links here).
 const route = useRoute();
+const router = useRouter();
+// Opened from the end of setup: a way back to the Library without importing.
+const fromSetup = computed(() => route.query.from === "setup");
 const followTabHash = () => {
   const tab = route.hash.slice(1);
   if (tab === "external") openExternalTab();
@@ -568,7 +571,19 @@ watch(sitesOff, (off) => {
         </div>
       </section>
 
-      <ExternalImportPanel v-else-if="activeTab === 'external'" variant="page" />
+      <template v-else-if="activeTab === 'external'">
+        <div v-if="fromSetup" class="flex justify-end mb-3">
+          <button
+            type="button"
+            class="ui-card-btn"
+            data-testid="external-import-back-to-library"
+            @click="void router.push('/')"
+          >
+            Back to library
+          </button>
+        </div>
+        <ExternalImportPanel variant="page" />
+      </template>
 
       <DlsitePurchasesPanel v-else-if="activeTab === 'dlsite'" />
 

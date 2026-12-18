@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { normalizeGraphicsFallback, normalizeGraphicsRendering } from "../../utils/renderingMode";
-import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse } from "../api";
+import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingProfile, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse } from "../api";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
 import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
@@ -451,48 +451,83 @@ export const writeMockSettings = (settings: SettingsResponse): void => {
 };
 
 const MOCK_ONBOARDING_STORAGE_KEY = "wlib-mock-onboarding";
-const MOCK_ONBOARDING_STEPS = new Set<OnboardingStepId>([
-  "welcome",
-  "catalog",
-  "lc",
-  "import",
-  "extension",
-  "done",
-]);
+// Old six-step ids map to the three steps, like the backend does.
+const MOCK_LEGACY_ONBOARDING_STEPS: Record<string, OnboardingStepId> = {
+  welcome: "welcome",
+  catalog: "catalog",
+  lc: "catalog",
+  import: "import",
+  extension: "import",
+  done: "import",
+};
 
 export interface MockOnboardingStore {
   status: OnboardingStatus;
   step: OnboardingStepId | "";
   catalog_held: boolean;
   release_calls: number;
+  profile: OnboardingProfile;
+  intro: boolean;
+  /** finish_onboarding calls to fail before one succeeds (save retry checks). */
+  finish_failures: number;
+  finish_calls: number;
 }
 
 export const isMockOnboardingStep = (value: unknown): value is OnboardingStepId =>
-  typeof value === "string" && MOCK_ONBOARDING_STEPS.has(value as OnboardingStepId);
+  typeof value === "string" && Object.hasOwn(MOCK_LEGACY_ONBOARDING_STEPS, value);
+
+export const mockOnboardingStep = (value: unknown): OnboardingStepId | "" =>
+  isMockOnboardingStep(value) ? (MOCK_LEGACY_ONBOARDING_STEPS[value] ?? "") : "";
+
+const FINISHED_MOCK_ONBOARDING: MockOnboardingStore = {
+  status: "done",
+  step: "",
+  catalog_held: false,
+  release_calls: 0,
+  profile: "finished",
+  intro: false,
+  finish_failures: 0,
+  finish_calls: 0,
+};
+
+const isMockProfile = (value: unknown): value is OnboardingProfile =>
+  value === "fresh" || value === "pending" || value === "existing" || value === "finished";
 
 export const readMockOnboarding = (): MockOnboardingStore => {
   try {
     const raw = localStorage.getItem(MOCK_ONBOARDING_STORAGE_KEY);
     // Absent key: default to finished so existing UI checks and plain browser
     // previews stay unobstructed. Tests set "{}" or "" to run first-run onboarding.
-    if (raw === null) {
-      return { status: "done", step: "", catalog_held: false, release_calls: 0 };
-    }
+    if (raw === null) return { ...FINISHED_MOCK_ONBOARDING };
     const trimmed = raw.trim();
-    if (!trimmed) {
-      return { status: "", step: "", catalog_held: readMockSettings().catalog_enabled, release_calls: 0 };
-    }
-    const parsed = JSON.parse(trimmed) as unknown;
+    const parsed = trimmed ? (JSON.parse(trimmed) as unknown) : {};
     const source = isRecord(parsed) ? parsed : {};
     const status: OnboardingStatus =
       source.status === "done" || source.status === "skipped" ? source.status : "";
-    const step: OnboardingStepId | "" = isMockOnboardingStep(source.step) ? source.step : "";
-    const defaultHeld = status === "" && readMockSettings().catalog_enabled;
+    const step = mockOnboardingStep(source.step);
+    const profile: OnboardingProfile = isMockProfile(source.profile)
+      ? source.profile
+      : status
+        ? "finished"
+        : step
+          ? "pending"
+          : "fresh";
+    const opensSetup = profile === "fresh" || profile === "pending";
+    const defaultHeld = status === "" && opensSetup && step !== "import";
     const catalog_held = typeof source.catalog_held === "boolean" ? source.catalog_held : defaultHeld;
-    const release_calls = typeof source.release_calls === "number" ? source.release_calls : 0;
-    return { status, step, catalog_held, release_calls };
+    const number = (value: unknown): number => (typeof value === "number" ? value : 0);
+    return {
+      status,
+      step,
+      catalog_held,
+      release_calls: number(source.release_calls),
+      profile,
+      intro: source.intro === true,
+      finish_failures: number(source.finish_failures),
+      finish_calls: number(source.finish_calls),
+    };
   } catch (_error) {
-    return { status: "done", step: "", catalog_held: false, release_calls: 0 };
+    return { ...FINISHED_MOCK_ONBOARDING };
   }
 };
 
