@@ -1763,6 +1763,11 @@ export interface GameRecord {
   latest_site?: string;
   primary_source?: string;
   ignored_sources?: string[];
+  /**
+   * The listing chosen as each non-forum provider's default (`{provider: id}`).
+   * `null` when never chosen; `{}` after an explicit clear.
+   */
+  source_listings?: Record<string, string> | null;
   /** Local only: no unsolicited catalog suggestions. Explicit search still works. */
   match_excluded?: boolean;
   /** Rejected catalog identities (`kind:id`); groups sharing one are never suggested. */
@@ -2695,6 +2700,47 @@ export interface SourceActionResponse extends ApiBasicResponse {
   previous?: Record<string, unknown>;
 }
 
+/** How a listing relates to the game (`get_game_source_listings`). */
+export type SourceListingRelation = "own" | "partner" | "alternative" | "canonical" | "ambiguous";
+
+/** One listing a game can show for a provider. */
+export interface SourceListing {
+  site: string;
+  external_id: string;
+  key: string;
+  url: string;
+  relation: SourceListingRelation;
+  /** "work_code" (code in a thread title), "stated_link" (link in a first post) or "". */
+  evidence: string;
+  /** The listing's language when the catalog knows it, else "". */
+  language: string;
+  own: boolean;
+  ignored: boolean;
+  /** It can be chosen as the provider's default now. */
+  selectable: boolean;
+  /** It is the provider's default now. */
+  default: boolean;
+  /** It is the listing the user chose. */
+  chosen: boolean;
+  /** A forum thread that only Migrate can make the game's thread: its catalog match key. */
+  replace_key: string;
+}
+
+export interface SourceListingProvider {
+  site: string;
+  display_name: string;
+  /** The saved choice, "" when none. */
+  chosen_id: string;
+  /** The saved choice is not available now; another listing is used. */
+  dormant: boolean;
+  listings: SourceListing[];
+}
+
+export interface GameSourceListingsResponse extends ApiBasicResponse {
+  game_id?: number;
+  providers?: SourceListingProvider[];
+}
+
 export interface DiscoverCard {
   key: string;
   title: string;
@@ -2871,7 +2917,8 @@ export type GameMatchReason =
   | "conflict"
   | "several_ids"
   | "truncated"
-  | "more_candidates";
+  | "more_candidates"
+  | "edition";
 
 export type GameMatchStatus = "sure" | "unsure" | "none";
 export type GameMatchMode = "add" | "replace";
@@ -4838,6 +4885,25 @@ class ApiService {
 
   async setGamePrimarySource(gameId: number, site: string): Promise<SourceActionResponse> {
     return this.invokeLibraryChange<SourceActionResponse>("set_game_primary_source", gameId, site);
+  }
+
+  /** Every listing the game can show, grouped by provider. Local data only. */
+  async getGameSourceListings(gameId: number): Promise<GameSourceListingsResponse> {
+    return this.invoke<GameSourceListingsResponse>("get_game_source_listings", gameId);
+  }
+
+  /** Choose the listing a provider uses for the game; "" goes back to automatic. */
+  async setGameSourceListing(
+    gameId: number,
+    site: string,
+    externalId: string,
+  ): Promise<SourceActionResponse> {
+    return this.invokeLibraryChange<SourceActionResponse>(
+      "set_game_source_listing",
+      gameId,
+      site,
+      externalId,
+    );
   }
 
   async setGameSourceIgnored(

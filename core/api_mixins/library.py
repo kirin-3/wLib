@@ -2082,6 +2082,7 @@ class LibraryMixin(ApiBase):
             "lc_mode",
             "primary_source",
             "ignored_sources",
+            database.SOURCE_LISTINGS_COLUMN,
         }
         from core.thread_details import BASELINE_COLUMN
 

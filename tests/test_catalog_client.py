@@ -762,3 +762,125 @@ def test_itch_data_publishes_and_installs_under_the_v1_format(tmp_path, server):
     assert client.status()["built_at"] == "2026-12-18T05:00:00Z"
     assert _itch_row(client)[1][0][3] == "2026-12-02T00:46:23Z"
     assert _leftovers(client) == []
+
+
+def _publish_listings(tmp_path, server, stamp, *, new_data):
+    """Build and publish a v1 snapshot with one work, its newest Anime-Sharing
+    thread and an older English one; without `new_data` the snapshot has no
+    `listing_relations` table, as an older builder made it."""
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.links import rebuild_links
+    from catalog_server.publish import publish, publish_refusal, published_sources
+    from catalog_server.runner import manifest_sources
+    from catalog_server.store import open_stores
+
+    folder = tmp_path / f"listings-{stamp.replace(':', '')}"
+    catalog, state = open_stores(str(folder))
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [{"product_id": "RJ01748604", "title": "Work", "url": "d", "site": "maniax"}],
+        stamp,
+    )
+    catalog.upsert(
+        "animesharing_threads",
+        "thread_id",
+        [
+            {
+                "thread_id": thread_id,
+                "raw_title": title,
+                "title": title,
+                "dlsite_codes": ["RJ01748604"],
+                "fanza_codes": [],
+                "language": language,
+                "url": f"https://www.anime-sharing.com/threads/{thread_id}/",
+            }
+            for thread_id, title, language in (
+                (2144998, "JP", "Japanese"),
+                (2100000, "EN", "English"),
+            )
+        ],
+        stamp,
+    )
+    rebuild_links(catalog)
+    rebuild_groups(catalog)
+    if not new_data:
+        with catalog.conn:
+            _ = catalog.conn.execute("DROP TABLE listing_relations")
+    storage = _ServerStorage(server)
+    sources = manifest_sources(catalog, state)
+    assert publish_refusal(published_sources(storage), sources) == ""
+    snapshot = build_snapshot(catalog, str(folder / "out"), stamp)
+    manifest = publish(storage, snapshot, sources)
+    catalog.close()
+    state.close()
+    return manifest
+
+
+def _groups_and_relations(client):
+    conn = sqlite3.connect(f"file:{client.catalog_path}?mode=ro", uri=True)
+    try:
+        tables = {r[0] for r in conn.execute("SELECT name FROM sqlite_master")}
+        groups = conn.execute(
+            "SELECT src, id, group_key FROM game_groups ORDER BY src, id"
+        ).fetchall()
+        return tables, groups
+    finally:
+        conn.close()
+
+
+def test_listing_relations_publish_and_install_under_the_v1_format(
+    tmp_path, server, monkeypatch
+):
+    from core import database, game_lookup
+    from core.catalog_discover import build_index
+
+    client = _client(tmp_path)
+    os.makedirs(client.data_dir, exist_ok=True)
+    monkeypatch.setattr(database, "DB_PATH", os.path.join(client.data_dir, "wlib.db"))
+    database.init_db()
+    work = ("dlsite", "RJ01748604")
+
+    manifest = _publish_listings(
+        tmp_path, server, "2026-12-17T05:00:00Z", new_data=False
+    )
+    assert manifest["schema_version"] == 1
+    assert client.check()["updated"] is True
+    tables, old_groups = _groups_and_relations(client)
+    assert "listing_relations" not in tables
+    # An older snapshot gives no alternatives; groups still work.
+    assert game_lookup.catalog_related_listings([work]) == {}
+    assert ("animesharing", "2144998") in game_lookup.catalog_group_partners([work])[
+        work
+    ]
+    old_index = build_index(client.catalog_path, tmp_path / "old-index.sqlite")
+
+    _publish_listings(tmp_path, server, "2026-12-18T05:00:00Z", new_data=True)
+    assert client.check(force=True)["updated"] is True
+    tables, groups = _groups_and_relations(client)
+    assert "listing_relations" in tables
+    # The v1 projection that released apps read is the same.
+    assert groups == old_groups
+    related = game_lookup.catalog_related_listings([work])[work]
+    assert [(item.external_id, item.language) for item in related] == [
+        ("2100000", "English")
+    ]
+    new_index = build_index(client.catalog_path, tmp_path / "new-index.sqlite")
+    assert new_index.entries == old_index.entries
+
+    # A broken later publish keeps the installed catalog and its relations.
+    manifest = _publish_listings(
+        tmp_path, server, "2026-12-19T05:00:00Z", new_data=True
+    )
+    manifest["snapshot"]["sha256"] = "0" * 64
+    server.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+    result = client.check(force=True)
+    assert result["success"] is False and "checksum" in result["error"]
+    assert client.status()["built_at"] == "2026-12-18T05:00:00Z"
+    assert game_lookup.catalog_related_listings([work])
+    assert _leftovers(client) == []
+
+    # Rolling the builder back (no table) turns relation reads off again.
+    _publish_listings(tmp_path, server, "2026-12-20T05:00:00Z", new_data=False)
+    assert client.check(force=True)["updated"] is True
+    assert game_lookup.catalog_related_listings([work]) == {}

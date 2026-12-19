@@ -359,6 +359,9 @@
   "get_game_screenshots": [
     "game_id"
   ],
+  "get_game_source_listings": [
+    "game_id"
+  ],
   "get_game_sources": [
     "game_id"
   ],
@@ -830,6 +833,11 @@
     "site",
     "external_id",
     "ignored"
+  ],
+  "set_game_source_listing": [
+    "game_id",
+    "site",
+    "external_id"
   ],
   "set_game_steam_shortcut": [
     "game_id",

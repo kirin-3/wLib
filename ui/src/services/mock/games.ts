@@ -90,6 +90,13 @@ export const readMockGames = (): GameRecord[] => {
                     url: item.url,
                   }))
               : [],
+            source_listings: isRecord(game.source_listings)
+              ? Object.fromEntries(
+                  Object.entries(game.source_listings).filter(
+                    (entry): entry is [string, string] => typeof entry[1] === "string" && entry[1] !== "",
+                  ),
+                )
+              : null,
             match_excluded: game.match_excluded === true,
             match_rejections: Array.isArray(game.match_rejections)
               ? game.match_rejections.filter((item): item is string => typeof item === "string")

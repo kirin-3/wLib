@@ -6,7 +6,11 @@ import type {
   FieldExplanation,
   GameFieldExplanationsResponse,
   GameSourcesResponse,
+  GameSourceListingsResponse,
   SourceActionResponse,
+  SourceListing,
+  SourceListingProvider,
+  SourceListingRelation,
   StoreLink,
 } from "../api";
 import { readMockGames } from "./games";
@@ -127,8 +131,12 @@ const buildMockEntries = (game: GameRecord): MockSourceEntry[] => {
     });
   }
 
-  for (const link of game.links || []) {
+  const ignored = new Set(game.ignored_sources ?? []);
+  const links = game.links ?? [];
+  const enabledSites = new Set(links.filter(link => !ignored.has(`${link.source}:${link.id}`)).map(link => link.source));
+  for (const link of links) {
     if (!(link.source in DISPLAY_NAMES) || seenSites.has(link.source)) continue;
+    if (enabledSites.has(link.source) && ignored.has(`${link.source}:${link.id}`)) continue;
     seenSites.add(link.source);
     entries.push({
       site: link.source,
@@ -221,11 +229,167 @@ const snapshotPrevious = (game: GameRecord): Record<string, unknown> => {
     ignored_sources: Array.isArray(game.ignored_sources)
       ? [...game.ignored_sources]
       : [],
+    source_listings: game.source_listings ? { ...game.source_listings } : (game.source_listings ?? null),
   };
   for (const field of RESOLVED_FIELDS) {
     prev[field] = (game as unknown as Record<string, unknown>)[field] ?? "";
   }
   return prev;
+};
+
+const FORUM_SITES = new Set(["f95", "lc"]);
+
+interface MockListing {
+  site: string;
+  external_id: string;
+  url: string;
+  relation: SourceListingRelation;
+  evidence: string;
+  language: string;
+}
+
+/**
+ * Every listing a mock game can show: its own threads and links (several per
+ * provider allowed), its catalog partner and, for F95 games, related catalog
+ * listings: two Anime-Sharing threads of the partner's work (one English),
+ * a bundle thread (ambiguous) and a second F95 thread (compare or Migrate).
+ */
+const mockListings = (game: GameRecord): MockListing[] => {
+  const listings: MockListing[] = [];
+  const seen = new Set<string>();
+  const add = (listing: MockListing) => {
+    const key = `${listing.site}:${listing.external_id}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    listings.push(listing);
+  };
+  const f95Id = extractThreadId(game.f95_url);
+  const lcId = extractThreadId(game.lc_url);
+  if (f95Id) {
+    add({ site: "f95", external_id: f95Id, url: game.f95_url || "", relation: "own", evidence: "", language: "" });
+  }
+  if (lcId) {
+    add({ site: "lc", external_id: lcId, url: game.lc_url || "", relation: "own", evidence: "", language: "" });
+  }
+  for (const link of game.links || []) {
+    if (!(link.source in DISPLAY_NAMES) || FORUM_SITES.has(link.source)) continue;
+    add({ site: link.source, external_id: link.id, url: link.url, relation: "own", evidence: "", language: "" });
+  }
+  const hasAnchor = sourceInUse(game, "f95", readMockSettings().effective_sources_off);
+  for (const entry of buildMockEntries(game)) {
+    if (!hasAnchor || entry.origin !== "group") continue;
+    add({ site: entry.site, external_id: entry.external_id, url: entry.url, relation: "partner", evidence: "", language: "" });
+  }
+  if (f95Id && hasAnchor) {
+    const thread = (prefix: string) => `${prefix}${f95Id.slice(-5).padStart(5, "0")}`;
+    const asUrl = (id: string) => `https://www.anime-sharing.com/threads/${id}/`;
+    add({ site: "animesharing", external_id: thread("21"), url: asUrl(thread("21")), relation: "alternative", evidence: "work_code", language: "Japanese" });
+    add({ site: "animesharing", external_id: thread("20"), url: asUrl(thread("20")), relation: "alternative", evidence: "work_code", language: "English" });
+    add({ site: "animesharing", external_id: thread("19"), url: asUrl(thread("19")), relation: "ambiguous", evidence: "work_code", language: "" });
+    const other = `${f95Id}9`;
+    add({ site: "f95", external_id: other, url: `https://f95zone.to/threads/${other}/`, relation: "alternative", evidence: "stated_link", language: "English" });
+  }
+  listings.sort(
+    (a, b) =>
+      PROVIDER_ORDER.indexOf(a.site as (typeof PROVIDER_ORDER)[number]) -
+        PROVIDER_ORDER.indexOf(b.site as (typeof PROVIDER_ORDER)[number]) ||
+      Number(a.relation !== "own") - Number(b.relation !== "own") ||
+      a.external_id.localeCompare(b.external_id),
+  );
+  return listings;
+};
+
+const mockListingSelectable = (game: GameRecord, listing: MockListing, off: readonly string[]): boolean => {
+  const key = `${listing.site}:${listing.external_id}`;
+  return (
+    !FORUM_SITES.has(listing.site) &&
+    listing.relation !== "ambiguous" &&
+    !off.includes(listing.site) &&
+    !(game.ignored_sources || []).includes(key)
+  );
+};
+
+/** The chosen listing of each site that the game can use now. */
+const mockEffectiveChoices = (game: GameRecord, off: readonly string[]): Map<string, MockListing> => {
+  const effective = new Map<string, MockListing>();
+  const choices = game.source_listings ?? {};
+  const listings = mockListings(game);
+  for (const [site, id] of Object.entries(choices)) {
+    const listing = listings.find((item) => item.site === site && item.external_id === id);
+    if (listing && mockListingSelectable(game, listing, off)) effective.set(site, listing);
+  }
+  return effective;
+};
+
+export const mockGetGameSourceListings = (gameId: number): GameSourceListingsResponse => {
+  const game = readMockGames().find((item) => item.id === gameId);
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
+  const off = readMockSettings().effective_sources_off;
+  const choices = game.source_listings ?? {};
+  const effective = mockEffectiveChoices(game, off);
+  const shown = new Set(
+    (mockGetGameSources(gameId).sources ?? [])
+      .filter((source) => !source.turned_off)
+      .map((source) => `${source.site}:${source.external_id}`),
+  );
+  const bySite = new Map<string, SourceListing[]>();
+  for (const listing of mockListings(game)) {
+    if (off.includes(listing.site)) continue;
+    const key = `${listing.site}:${listing.external_id}`;
+    const own = listing.relation === "own";
+    const ignored = (game.ignored_sources ?? []).includes(key) || (own && listing.site === "lc" && game.lc_mode === "off");
+    const rows = bySite.get(listing.site) ?? [];
+    rows.push({
+      ...listing,
+      key,
+      own,
+      ignored,
+      selectable: mockListingSelectable(game, listing, off),
+      default: shown.has(key),
+      chosen: choices[listing.site] === listing.external_id,
+      replace_key: FORUM_SITES.has(listing.site) && !own && !ignored && listing.relation !== "ambiguous" ? key : "",
+    });
+    bySite.set(listing.site, rows);
+  }
+  const providers: SourceListingProvider[] = PROVIDER_ORDER.filter(site => bySite.has(site) || choices[site]).map(site => ({
+    site,
+    display_name: DISPLAY_NAMES[site] || site,
+    chosen_id: choices[site] ?? "",
+    dormant: Boolean(choices[site]) && !effective.has(site),
+    listings: bySite.get(site) ?? [],
+  }));
+  return { success: true, game_id: gameId, providers };
+};
+
+export const mockSetGameSourceListing = (
+  gameId: number,
+  site: string,
+  externalId: string,
+): SourceActionResponse => {
+  const games = readMockGames();
+  const index = games.findIndex((item) => item.id === gameId);
+  const game = games[index];
+  if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
+  const normalized = site.trim().toLowerCase();
+  if (FORUM_SITES.has(normalized)) {
+    return { success: false, error: "Use Migrate to replace this game's thread", error_code: "needs_replacement" };
+  }
+  const id = externalId.trim();
+  const off = readMockSettings().effective_sources_off;
+  if (id) {
+    const listing = mockListings(game).find((item) => item.site === normalized && item.external_id === id);
+    if (!listing || !mockListingSelectable(game, listing, off)) {
+      return { success: false, error: "This listing cannot be used for this game now", error_code: "not_eligible" };
+    }
+  }
+  const previous = snapshotPrevious(game);
+  const choices = { ...(game.source_listings ?? {}) };
+  if (id) choices[normalized] = id;
+  else delete choices[normalized];
+  const changed = JSON.stringify(choices) !== JSON.stringify(game.source_listings ?? {});
+  if (changed) games[index] = { ...game, source_listings: choices };
+  writeMockGames(games);
+  return { success: true, changed, previous };
 };
 
 export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
@@ -241,6 +405,24 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     siteOff(entry) || (entry.origin === "own" && !sourceInUse(game, entry.site));
   const visibleEntries = allEntries.filter(
     (entry) => !(entry.origin === "group" && (ignoredSet.has(`${entry.site}:${entry.external_id}`) || off.includes(entry.site))),
+  );
+  // A chosen listing is the site's source; it only supplies values.
+  for (const [site, listing] of mockEffectiveChoices(game, off)) {
+    const chosenEntry: MockSourceEntry = {
+      site,
+      external_id: listing.external_id,
+      url: listing.url,
+      origin: listing.relation === "own" ? "own" : "group",
+      values: { title: `${stableBaseTitle(game)}${listing.language ? ` (${listing.language})` : ""}` },
+    };
+    const at = visibleEntries.findIndex((entry) => entry.site === site);
+    if (at >= 0) visibleEntries.splice(at, 1, chosenEntry);
+    else visibleEntries.push(chosenEntry);
+  }
+  visibleEntries.sort(
+    (a, b) =>
+      PROVIDER_ORDER.indexOf(a.site as (typeof PROVIDER_ORDER)[number]) -
+      PROVIDER_ORDER.indexOf(b.site as (typeof PROVIDER_ORDER)[number]),
   );
   const activeEntries = visibleEntries.filter(entry => !turnedOff(entry));
   const ignoredEntries = allEntries.filter(

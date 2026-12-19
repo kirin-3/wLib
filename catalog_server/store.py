@@ -266,6 +266,21 @@ CREATE TABLE IF NOT EXISTS game_groups (
     PRIMARY KEY (src, id)
 );
 CREATE INDEX IF NOT EXISTS game_groups_key ON game_groups (group_key);
+-- Exact listings of a group member's work outside its group (older
+-- Anime-Sharing threads, forum threads that state one work). Rebuilt with
+-- game_groups; see core/catalog_format.py.
+CREATE TABLE IF NOT EXISTS listing_relations (
+    src TEXT NOT NULL,
+    id TEXT NOT NULL,
+    alt_src TEXT NOT NULL,
+    alt_id TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    evidence TEXT NOT NULL,
+    language TEXT,
+    edition TEXT,
+    PRIMARY KEY (src, id, alt_src, alt_id)
+);
+CREATE INDEX IF NOT EXISTS listing_relations_alt ON listing_relations (alt_src, alt_id);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL

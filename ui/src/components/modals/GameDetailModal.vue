@@ -16,7 +16,7 @@ import { sandboxSwitchState, networkSwitchState } from "../../utils/sandbox";
 import { japaneseLocaleSwitchState, WINDOWS_TOOLS_ROUTE } from "../../utils/localeEmulator";
 import { HTML_PLAYER_OPTIONS, isHtmlTarget, normalizeHtmlPlayer, resolveWebPlayer } from "../../utils/webPlayer";
 import type { HtmlPlayerChoice } from "../../utils/webPlayer";
-import type { LocaleEmulatorStatus, SandboxStatus } from "../../services/api";
+import type { LocaleEmulatorStatus, SandboxStatus, SourceListingProvider } from "../../services/api";
 import GameCompanionTools from "../GameCompanionTools.vue";
 import TagColorPicker from "../TagColorPicker.vue";
 import { colorForTag, loadTagColors } from "../../utils/tagColors";
@@ -94,6 +94,13 @@ import {
   hasCheckSource,
   describeBenefits,
 } from "../../utils/gameSources";
+import {
+  buildListingGroups,
+  listingChoiceMessage,
+  otherListingCount,
+  type ListingGroupView,
+  type ListingRowView,
+} from "../../utils/sourceListings";
 import { marked } from "marked";
 import DOMPurify from "dompurify";
 import { getSafeNotesLinkUrl, noteLinkUrl, noteLinkLabel, noteLinkHost, hasNoteLink } from "../../utils/notesLinks";
@@ -731,6 +738,8 @@ watch(() => props.updateCheckState.running, (running, previous) => {
 // Multi-source metadata & reset state (Tasks 7.1 & 7.2)
 const rawGameSources = ref<GameSource[]>([]);
 const rawIgnoredSources = ref<GameSource[]>([]);
+// Every listing per provider (support-multiple-source-listings).
+const rawListingProviders = ref<SourceListingProvider[]>([]);
 const sourceUserSet = ref<Record<string, string>>({});
 const sourcesBusy = ref(false);
 let sourcesRequestId = 0;
@@ -870,6 +879,8 @@ const applySingleMigrate = async (selections: FindLinksReviewSelection[]) => {
 };
 
 const sourceRows = computed(() => buildSourceRows(rawGameSources.value));
+const listingGroups = computed(() => buildListingGroups(rawListingProviders.value));
+const otherListings = computed(() => otherListingCount(listingGroups.value));
 const ignoredSourceRows = computed(() => buildIgnoredSourceRows(rawIgnoredSources.value));
 const remainingStoreLinks = computed(() =>
   otherStoreLinks(props.game?.links, rawGameSources.value, rawIgnoredSources.value),
@@ -931,17 +942,19 @@ const loadGameSources = async (explicitId?: number) => {
   if (!isOpen.value || typeof id !== "number") {
     rawGameSources.value = [];
     rawIgnoredSources.value = [];
+    rawListingProviders.value = [];
     sourceUserSet.value = {};
     return;
   }
   try {
-    const result = await api.getGameSources(id);
+    const [result, listings] = await Promise.all([api.getGameSources(id), api.getGameSourceListings(id)]);
     if (request !== sourcesRequestId) return;
     if (result.success) {
       rawGameSources.value = result.sources ?? [];
       rawIgnoredSources.value = result.ignored_sources ?? [];
       sourceUserSet.value = result.user_set ?? {};
     }
+    if (listings.success) rawListingProviders.value = listings.providers ?? [];
   } catch {
     // Keep existing source state on transient errors.
   }
@@ -956,6 +969,7 @@ watch(
     } else if (!open) {
       rawGameSources.value = [];
       rawIgnoredSources.value = [];
+      rawListingProviders.value = [];
       sourceUserSet.value = {};
       migrateReviewOpen.value = false;
     }
@@ -1019,6 +1033,89 @@ const toggleIgnoreSource = async (source: SourceRowViewModel, ignored: boolean) 
     notifyError(String(error));
   } finally {
     sourcesBusy.value = false;
+  }
+};
+
+// Choose the listing a provider uses ("" for automatic). A catalog listing is
+// only followed for details; it never becomes a link of the game.
+const chooseListing = async (group: ListingGroupView, externalId: string) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  sourcesBusy.value = true;
+  try {
+    const result = await api.setGameSourceListing(gameId, group.site, externalId);
+    if (!result.success) {
+      notifyError(result.error || "Could not change the listing.");
+      return;
+    }
+    await loadGameSources(gameId);
+    if (result.changed && result.previous) {
+      const previous = result.previous;
+      notifyUndo(listingChoiceMessage(group.displayName, externalId), () => undoSourceAction(gameId, previous));
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
+
+const toggleListing = async (group: ListingGroupView, row: ListingRowView, ignored: boolean) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number" || sourcesBusy.value) return;
+  sourcesBusy.value = true;
+  try {
+    const result = await api.setGameSourceIgnored(gameId, row.site, row.externalId, ignored);
+    if (!result.success) {
+      notifyError(result.error || "Could not update the listing.");
+      return;
+    }
+    await loadGameSources(gameId);
+    if (result.changed && result.previous) {
+      const previous = result.previous;
+      const action = row.own ? (ignored ? "turned off" : "turned on") : ignored ? "ignored" : "no longer ignored";
+      notifyUndo(`${group.displayName} listing ${row.externalId} ${action}.`, () =>
+        undoSourceAction(gameId, previous),
+      );
+    }
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    sourcesBusy.value = false;
+  }
+};
+
+// Another forum thread replaces the game's thread only through Migrate.
+const replaceThread = async (group: ListingGroupView, row: ListingRowView) => {
+  const game = props.game;
+  if (!game || !row.replaceKey || sourcesBusy.value || migrateBusy.value) return;
+  const confirmed = await confirmAction({
+    title: "Replace current thread",
+    message: `Replace this game's ${group.displayName} thread with thread ${row.externalId}? Stored latest version, thread states, and screenshots for the current thread will be cleared.`,
+    confirmLabel: "Replace",
+    danger: true,
+  });
+  if (!confirmed) return;
+  migrateBusy.value = true;
+  try {
+    // The user confirmed above that the current thread state is cleared.
+    const result = await api.applyGameMatch(game.id, row.replaceKey, "replace", true, [row.key]);
+    if (!result.success) {
+      notifyError(result.error || "Could not replace the thread.");
+      return;
+    }
+    await loadGameSources(game.id);
+    const added = result.added ?? null;
+    const token = result.undo_token ?? "";
+    notifyUndo(`${group.displayName} thread replaced with ${row.externalId}.`, async () => {
+      const undone = await api.undoGameMatch(game.id, added, token);
+      if (!undone.success) throw new Error(undone.error || "Could not restore the thread");
+      if (isOpen.value && props.game?.id === game.id) await loadGameSources(game.id);
+    });
+  } catch (error) {
+    notifyError(String(error));
+  } finally {
+    migrateBusy.value = false;
   }
 };
 
@@ -4221,6 +4318,106 @@ const removeAttachment = async (name: string) => {
                     >
                       Stop ignoring
                     </button>
+                  </div>
+                </div>
+              </div>
+            </details>
+
+            <details v-if="listingGroups.length" class="ignored-sources-disclosure" data-testid="source-listings">
+              <summary class="ignored-sources-summary">Other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
+              <p id="detail-listings-help" class="detail-help-text mt-2">
+                Some sites have more than one page for this game, such as a translation.
+                Use picks the page wLib reads details from. It does not add a link or change your threads.
+              </p>
+              <div
+                v-for="group in listingGroups"
+                :key="`listings:${group.site}`"
+                class="mt-2 space-y-1"
+                :data-listing-site="group.site"
+              >
+                <div class="flex items-center gap-2">
+                  <span class="source-site-badge" :data-site="group.site">{{ group.displayName }}</span>
+                  <button
+                    v-if="group.canReset"
+                    type="button"
+                    class="source-action-btn source-action-subtle ml-auto"
+                    :disabled="sourcesBusy"
+                    data-listing-reset
+                    @click="chooseListing(group, '')"
+                  >
+                    Use automatic
+                  </button>
+                </div>
+                <p v-if="group.note" class="detail-help-text" role="status">{{ group.note }}</p>
+                <div class="sources-list">
+                  <div
+                    v-for="row in group.rows"
+                    :key="`listing:${row.key}`"
+                    class="source-row"
+                    :class="{ 'source-row-ignored': row.ignored }"
+                    :data-listing="row.key"
+                  >
+                    <div class="source-row-main">
+                      <button
+                        type="button"
+                        class="source-link-btn"
+                        :title="row.url"
+                        @click="api.openInBrowser(row.url)"
+                      >
+                        <span class="truncate">{{ row.externalId }}</span>
+                        <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      </button>
+                      <span class="source-catalog-badge">{{ row.label }}</span>
+                      <span v-if="row.isChosen" class="source-catalog-badge">Your choice</span>
+                    </div>
+                    <div class="source-row-actions">
+                      <span v-if="row.isDefault" class="source-primary-badge">In use</span>
+                      <button
+                        v-else-if="row.canUse"
+                        type="button"
+                        class="source-action-btn"
+                        aria-describedby="detail-listings-help"
+                        :aria-label="`Use ${group.displayName} listing ${row.externalId}`"
+                        :disabled="sourcesBusy"
+                        data-listing-use
+                        @click="chooseListing(group, row.externalId)"
+                      >
+                        Use
+                      </button>
+                      <button
+                        v-if="row.canReplace"
+                        type="button"
+                        class="source-action-btn"
+                        :aria-label="`Replace the ${group.displayName} thread with ${row.externalId}`"
+                        :disabled="sourcesBusy || migrateBusy"
+                        data-listing-replace
+                        @click="replaceThread(group, row)"
+                      >
+                        Replace thread…
+                      </button>
+                      <button
+                        v-if="row.canIgnore"
+                        type="button"
+                        class="source-action-btn source-action-subtle"
+                        :aria-label="`${row.own ? 'Turn off' : 'Ignore'} ${group.displayName} listing ${row.externalId}`"
+                        :disabled="sourcesBusy"
+                        data-listing-ignore
+                        @click="toggleListing(group, row, true)"
+                      >
+                        {{ row.own ? "Turn off" : "Ignore" }}
+                      </button>
+                      <button
+                        v-if="row.canRestore"
+                        type="button"
+                        class="source-action-btn"
+                        :aria-label="`${row.own ? 'Turn on' : 'Stop ignoring'} ${group.displayName} listing ${row.externalId}`"
+                        :disabled="sourcesBusy"
+                        data-listing-restore
+                        @click="toggleListing(group, row, false)"
+                      >
+                        {{ row.own ? "Turn on" : "Stop ignoring" }}
+                      </button>
+                    </div>
                   </div>
                 </div>
               </div>

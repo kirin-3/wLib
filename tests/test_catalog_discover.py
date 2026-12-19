@@ -685,6 +685,17 @@ def new_sites_index(tmp_path: Path) -> Path:
                 "url": "https://www.anime-sharing.com/threads/100/",
             },
             {
+                # An older English thread for the same work: an alternative.
+                "thread_id": 50,
+                "raw_title": "[261001][OKKSG] Thread English [RJ01748604]",
+                "title": "Thread English",
+                "maker": "OKKSG",
+                "language": "English",
+                "dlsite_codes": ["RJ01748604"],
+                "fanza_codes": [],
+                "url": "https://www.anime-sharing.com/threads/50/",
+            },
+            {
                 "thread_id": 200,
                 "raw_title": "[261127][完堕ワイフ] 妊活リフレ [d 849347]",
                 "title": "妊活リフレ",
@@ -742,6 +753,25 @@ def test_older_sites_keep_title_and_cover_in_a_group(new_sites_index: Path) -> N
     assert work["cover_url"] == "https://img.dlsite.jp/c.jpg"
     assert work["sites"] == bits["dlsite"] | bits["animesharing"]
     assert "steam:339800" not in games and "animesharing:100" not in games
+
+
+def test_an_alternative_listing_adds_no_discover_card(
+    new_sites_index: Path,
+) -> None:
+    games = _games(new_sites_index)
+    with closing(sqlite3.connect(new_sites_index.parent / "catalog.sqlite")) as conn:
+        relations = conn.execute(
+            "SELECT src, id, alt_src, alt_id, relation FROM listing_relations"
+        ).fetchall()
+    assert relations == [("dlsite", "RJ01748604", "animesharing", "50", "alternative")]
+    assert "animesharing:50" not in games
+    holding = [
+        key
+        for key, game in games.items()
+        if cast(int, game["sites"]) & catalog_discover.SITE_BITS["animesharing"]
+        and key != "animesharing:200"
+    ]
+    assert holding == ["dlsite:RJ01748604"]
 
 
 @pytest.mark.parametrize(

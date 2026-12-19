@@ -46,7 +46,7 @@ class UpdatesMixin(ApiBase):
             require_explicit_network_action,
         )
         from core.sources.base import CheckOptions, CheckServices
-        from core.sources.game_sources import sources_for_game, sources_for_games
+        from core.sources.game_sources import sources_for_checks
         from core.sources.identity import has_check_source
         from core.sources.registry import checkers
 
@@ -67,7 +67,7 @@ class UpdatesMixin(ApiBase):
                 }
             game["links"] = database.get_game_links(gid)
             catalog_enabled = self._catalog_enabled()
-            sources = sources_for_game(game)
+            sources = sources_for_checks([game]).get(gid, [])
             if not has_check_source(game, sources=sources):
                 return {
                     "success": False,
@@ -94,7 +94,7 @@ class UpdatesMixin(ApiBase):
 
             def _run_all() -> None:
                 for checker in checkers(
-                    CheckServices(self.scraper, self._f95_pages(), sources_for_games)
+                    CheckServices(self.scraper, self._f95_pages(), sources_for_checks)
                 ):
                     selected = checker.select([game], catalog_enabled=catalog_enabled)
                     if selected:

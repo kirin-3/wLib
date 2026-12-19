@@ -8,12 +8,27 @@ from collections.abc import Mapping
 from typing import cast
 
 from core import database, lewdcorner
+from core.catalog_format import RELATION_AMBIGUOUS
 from core.api_mixins.base import ApiBase
 from core.metadata_locks import effective_locked_fields, is_metadata_locked
 from core.sources.base import RESOLVED_FIELDS, Capability, SourceProvider, SourceRef
-from core.sources.game_sources import sources_for_games_detailed
-from core.source_choices import sites_off
-from core.sources.identity import game_identities, source_in_use
+from core.sources.game_sources import (
+    LISTING_OWN,
+    SourceListing,
+    sources_for_games_detailed,
+)
+from core.source_choices import (
+    FORUM_PROVIDERS,
+    SOURCE_LISTINGS_COLUMN,
+    normalize_listing_id,
+    sites_off,
+)
+from core.sources.identity import (
+    game_identities,
+    listing_choices,
+    same_listing,
+    source_in_use,
+)
 from core.sources.registry import PROVIDER_IDS, get_provider, provider_order
 from core.sources.resolve import (
     choose,
@@ -125,7 +140,9 @@ class SourcesMixin(ApiBase):
             [*active, *turned_off], key=lambda ref: provider_order(ref.site)
         ):
             provider = get_provider(ref.site)
-            src_vals: Mapping[str, object] = values.get(ref.site, {})
+            src_vals: Mapping[str, object] = (
+                {} if ref in turned_off else values.get(ref.site, {})
+            )
             source_rows.append(
                 {
                     "site": ref.site,
@@ -439,6 +456,160 @@ class SourcesMixin(ApiBase):
         self.cover_cache.wake()
         self._schedule_steam_sync()
         return {"success": True, "changed_game_ids": [gid]}
+
+    def get_game_source_listings(self, game_id: object) -> dict[str, object]:
+        """Every listing the game can show, grouped by provider.
+
+        Own identities (several per provider are allowed), catalog group
+        partners and related catalog listings (`listing_relations`), each
+        with its relation, whether it is the provider's default, the saved
+        choice, ignored, and whether it can be chosen. Forum threads other
+        than the game's own carry `replace_key`, the catalog match that
+        replaces the thread through Migrate; they are only compared here.
+        """
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+        detail = sources_for_games_detailed([game], with_listings=True).get(gid)
+        listings = detail.listings if detail is not None else []
+        dormant = detail.dormant if detail is not None else {}
+        choices = listing_choices(game)
+        from core import game_lookup
+
+        forum = [
+            (item.ref.site, item.ref.external_id)
+            for item in listings
+            if item.ref.site in FORUM_PROVIDERS
+            and item.relation not in (LISTING_OWN, RELATION_AMBIGUOUS)
+            and not item.ignored
+        ]
+        replace_keys = game_lookup.catalog_group_keys(forum) if forum else {}
+        # Keep the reset action reachable even if the catalog or the entire
+        # provider disappears and there is no fallback listing.
+        by_site: dict[str, list[SourceListing]] = {site: [] for site in choices}
+        for item in listings:
+            by_site.setdefault(item.ref.site, []).append(item)
+        providers: list[dict[str, object]] = []
+        for site in sorted(by_site, key=provider_order):
+            provider = get_provider(site)
+            choice = choices.get(site, "")
+            rows: list[dict[str, object]] = []
+            for item in by_site[site]:
+                ref = item.ref
+                rows.append(
+                    {
+                        "site": ref.site,
+                        "external_id": ref.external_id,
+                        "key": ref.key,
+                        "url": ref.url,
+                        "relation": item.relation,
+                        "evidence": item.evidence,
+                        "language": item.language,
+                        "own": item.relation == LISTING_OWN,
+                        "ignored": item.ignored,
+                        "selectable": item.selectable,
+                        "default": item.default,
+                        "chosen": bool(choice) and same_listing(ref, site, choice),
+                        "replace_key": replace_keys.get(
+                            (ref.site, ref.external_id), ""
+                        ),
+                    }
+                )
+            providers.append(
+                {
+                    "site": site,
+                    "display_name": provider.display_name if provider else site,
+                    "chosen_id": choice,
+                    "dormant": site in dormant,
+                    "listings": rows,
+                }
+            )
+        return {"success": True, "game_id": gid, "providers": providers}
+
+    def set_game_source_listing(
+        self, game_id: object, site: object, external_id: object
+    ) -> dict[str, object]:
+        """Choose the listing a provider uses for this game ("" clears the choice).
+
+        Only a listing the game can show now (its own link or a catalog
+        listing that is not ambiguous, not ignored and on a site in use) can
+        be chosen. A catalog listing is followed for values only: it is never
+        saved as a link and never grants a purchase or a live check. F95 and
+        LC threads are never chosen here; another thread replaces the game's
+        thread only through Migrate (`error_code` `needs_replacement`).
+        `previous` restores the earlier choice with `update_game` (Undo).
+        """
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        if not isinstance(site, str) or not isinstance(external_id, str | int):
+            return {"success": False, "error": "Invalid source identity"}
+        normalized_site = site.strip().lower()
+        if normalized_site not in PROVIDER_IDS:
+            return {"success": False, "error": f"Unknown source site: {site}"}
+        if normalized_site in FORUM_PROVIDERS:
+            return {
+                "success": False,
+                "error": "Use Migrate to replace this game's thread",
+                "error_code": "needs_replacement",
+            }
+        listing_id = normalize_listing_id(normalized_site, external_id)
+        if str(external_id).strip() and not listing_id:
+            return {"success": False, "error": "Invalid source identity"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+        with self._status_lock:
+            busy = self._game_busy_reason(gid)
+        if busy:
+            return {"success": False, "error": busy, "error_code": "game_busy"}
+        if listing_id:
+            detail = sources_for_games_detailed([game], with_listings=True).get(gid)
+            eligible = any(
+                item.selectable and same_listing(item.ref, normalized_site, listing_id)
+                for item in (detail.listings if detail is not None else [])
+            )
+            if not eligible:
+                return {
+                    "success": False,
+                    "error": "This listing cannot be used for this game now",
+                    "error_code": "not_eligible",
+                }
+        previous = snapshot_game_undo_fields(game)
+        choices = listing_choices(game)
+        next_choices = dict(choices)
+        if listing_id:
+            next_choices[normalized_site] = listing_id
+        else:
+            _ = next_choices.pop(normalized_site, None)
+        changed = next_choices != choices
+        if changed:
+            try:
+                _ = database.update_game(gid, {SOURCE_LISTINGS_COLUMN: next_choices})
+            except (sqlite3.Error, ValueError) as exc:
+                return {"success": False, "error": str(exc) or "Could not save"}
+        resolved = self.source_resolver.resolve_now([gid])
+        changed = changed or gid in resolved.changed_ids
+        if changed:
+            self.cover_cache.wake()
+            self._schedule_steam_sync()
+        return {
+            "success": True,
+            "changed": changed,
+            "previous": previous,
+            "changed_game_ids": sorted({gid, *resolved.changed_ids}),
+        }
 
     def reset_game_fields(self, game_id: object, fields: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)

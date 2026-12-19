@@ -22,7 +22,14 @@ from core.sources.base import (
     SourceRef,
     builtin_provider_order,
 )
-from core.source_choices import normalize_ignored_sources, sites_off
+from core.source_choices import (
+    FORUM_PROVIDERS,
+    SOURCE_LISTINGS_COLUMN,
+    normalize_ignored_sources,
+    normalize_listing_id,
+    normalize_source_listings,
+    sites_off,
+)
 from core.store_links import link_from_id, parse_store_link
 
 
@@ -69,18 +76,21 @@ def _link_ref(provider_id: str, link: Mapping[str, object]) -> SourceRef | None:
     return SourceRef(provider_id, external_id, url)
 
 
-def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
-    """The game's provider identities, in provider order, at most one per site.
+def own_listings(game: Mapping[str, object]) -> list[SourceRef]:
+    """Every own provider identity of the game, in provider order.
 
-    The F95 thread, the LC thread and the first
-    store link of each other provider site. Links of non-provider sites
-    (Patreon, Steam, ...) and unreadable URLs are left out.
+    The F95 thread, the LC thread and each store link of another provider
+    site, in link order within a site (a game may hold several listings of
+    one provider). Links of non-provider sites and unreadable URLs are left
+    out, and so are repeats of one identity.
     """
-    by_site: dict[str, SourceRef] = {}
+    refs: list[SourceRef] = []
+    seen: set[str] = set()
     for site, column in THREAD_COLUMNS.items():
         ref = thread_identity(site, game.get(column))
         if ref is not None:
-            by_site[ref.site] = ref
+            seen.add(ref.key)
+            refs.append(ref)
     raw_links = game.get("links")
     if isinstance(raw_links, list):
         for raw_link in cast(list[object], raw_links):
@@ -88,12 +98,51 @@ def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
                 continue
             link = cast(Mapping[str, object], raw_link)
             source = str(link.get("source") or "").strip().lower()
-            if source in THREAD_COLUMNS or source in by_site:
+            if source in THREAD_COLUMNS:
                 continue
             ref = _link_ref(source, link)
-            if ref is not None:
-                by_site[ref.site] = ref
-    return sorted(by_site.values(), key=lambda ref: builtin_provider_order(ref.site))
+            if ref is not None and ref.key not in seen:
+                seen.add(ref.key)
+                refs.append(ref)
+    # sorted() is stable, so links of one site keep their order.
+    return sorted(refs, key=lambda ref: builtin_provider_order(ref.site))
+
+
+def listing_choices(game: Mapping[str, object]) -> dict[str, str]:
+    """The listing the user chose as each non-forum provider's default."""
+    return normalize_source_listings(game.get(SOURCE_LISTINGS_COLUMN))
+
+
+def same_listing(ref: SourceRef, site: str, external_id: str) -> bool:
+    """Whether `ref` is the listing `site`/`external_id` (IDs in provider form)."""
+    return ref.site == site and normalize_listing_id(
+        site, ref.external_id
+    ) == normalize_listing_id(site, external_id)
+
+
+def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
+    """The game's default own identity of each site, in provider order.
+
+    The F95 thread, the LC thread and, for each other provider, one of its
+    own links: the one the user chose as the default (`source_listings`) when
+    it is not ignored for the game, else the first one not ignored, else the
+    first. Other links of the site stay listings (`own_listings()`).
+    """
+    ignored = _ignored_keys(game)
+    choices = listing_choices(game)
+    by_site: dict[str, list[SourceRef]] = {}
+    for ref in own_listings(game):
+        by_site.setdefault(ref.site, []).append(ref)
+    chosen: list[SourceRef] = []
+    for site, refs in by_site.items():
+        usable = [ref for ref in refs if ref.key not in ignored]
+        choice = choices.get(site, "") if site not in FORUM_PROVIDERS else ""
+        picked = next(
+            (ref for ref in usable if choice and same_listing(ref, site, choice)),
+            None,
+        )
+        chosen.append(picked or (usable[0] if usable else refs[0]))
+    return chosen
 
 
 def identity_sites(game: Mapping[str, object]) -> list[str]:
@@ -216,13 +265,21 @@ def game_identities_for(
         chunk = unique_ids[offset : offset + 500]
         marks = ",".join("?" for _ in chunk)
         games: dict[int, dict[str, object]] = {}
-        for game_id, f95_url, lc_url in cast(
-            list[tuple[int, object, object]],
+        for game_id, f95_url, lc_url, ignored, listings in cast(
+            list[tuple[int, object, object, object, object]],
             connection.execute(
-                f"SELECT id, f95_url, lc_url FROM games WHERE id IN ({marks})", chunk
+                "SELECT id, f95_url, lc_url, ignored_sources, "
+                + f"{SOURCE_LISTINGS_COLUMN} FROM games WHERE id IN ({marks})",
+                chunk,
             ).fetchall(),
         ):
-            games[int(game_id)] = {"f95_url": f95_url, "lc_url": lc_url, "links": []}
+            games[int(game_id)] = {
+                "f95_url": f95_url,
+                "lc_url": lc_url,
+                "ignored_sources": ignored,
+                SOURCE_LISTINGS_COLUMN: listings,
+                "links": [],
+            }
         for game_id, source, external_id, url in cast(
             list[tuple[int, str, str, str]],
             connection.execute(

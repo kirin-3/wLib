@@ -27,12 +27,28 @@ members, primary entry and key (older apps read only those five sites):
   names, when that group has no thread yet; otherwise it is a group of its
   own, `animesharing:<id>`. Of several threads naming one code, only the
   newest (highest thread ID) is placed; the others get no group.
+
+`listing_relations` keeps the exact listings that the one-per-site rule
+leaves out, beside the groups and without changing them
+(`build_relations()`): an older Anime-Sharing thread that names one code is an
+alternative of that code's canonical entry, and an F95 or LC thread whose
+first post states one DLsite work outside the thread's group is an
+alternative of that work. A listing that names several works is related to
+each of them only as ambiguous (for review, never a default).
 """
 
 import json
 from collections import defaultdict
 from collections.abc import Iterable
 from typing import cast
+
+from core.catalog_format import (
+    EVIDENCE_STATED_LINK,
+    EVIDENCE_WORK_CODE,
+    RELATION_ALTERNATIVE,
+    RELATION_AMBIGUOUS,
+    ListingRelation,
+)
 
 from .store import IMPORT_ORIGIN, CatalogStore
 
@@ -262,25 +278,41 @@ def _codes(raw: object) -> list[str]:
     ]
 
 
-def _place_threads(catalog: CatalogStore, keys: dict[Node, str]) -> None:
+# An Anime-Sharing thread: ID, DLsite codes, FANZA codes, language.
+_Thread = tuple[int, list[str], list[str], str | None]
+
+
+def _threads(catalog: CatalogStore) -> list[_Thread]:
+    """Current Anime-Sharing threads, newest first; none without the table."""
     if "animesharing_threads" not in _tables(catalog):
-        return
-    threads = [
-        (int(thread_id), _codes(dlsite), _codes(fanza))
-        for thread_id, dlsite, fanza in cast(
-            list[tuple[int, object, object]],
+        return []
+    return [
+        (int(thread_id), _codes(dlsite), _codes(fanza), _text(language))
+        for thread_id, dlsite, fanza, language in cast(
+            list[tuple[int, object, object, object]],
             catalog.conn.execute(
-                "SELECT thread_id, dlsite_codes, fanza_codes FROM animesharing_threads "
+                "SELECT thread_id, dlsite_codes, fanza_codes, language "
+                + "FROM animesharing_threads "
                 + "WHERE removed_at IS NULL ORDER BY thread_id DESC"
             ).fetchall(),
         )
     ]
+
+
+def _text(value: object) -> str | None:
+    text = str(value).strip() if isinstance(value, str) else ""
+    return text or None
+
+
+def _thread_codes(dlsite: Iterable[str], fanza: Iterable[str]) -> set[str]:
+    return {f"dlsite:{code}" for code in dlsite} | {f"fanza:{code}" for code in fanza}
+
+
+def _place_threads(catalog: CatalogStore, keys: dict[Node, str]) -> None:
     claimed: set[str] = set()
     taken: set[str] = set()
-    for thread_id, dlsite, fanza in threads:
-        codes = {f"dlsite:{code}" for code in dlsite} | {
-            f"fanza:{code}" for code in fanza
-        }
+    for thread_id, dlsite, fanza, _language in _threads(catalog):
+        codes = _thread_codes(dlsite, fanza)
         if codes & claimed:
             # A newer thread names one of these codes.
             continue
@@ -295,13 +327,116 @@ def _place_threads(catalog: CatalogStore, keys: dict[Node, str]) -> None:
             keys[(ANIMESHARING, identity)] = f"{ANIMESHARING}:{identity}"
 
 
+def _relation(
+    anchor: Node,
+    listing: Node,
+    relation: str,
+    evidence: str,
+    language: str | None = None,
+) -> ListingRelation:
+    return {
+        "src": anchor[0],
+        "id": anchor[1],
+        "alt_src": listing[0],
+        "alt_id": listing[1],
+        "relation": relation,
+        "evidence": evidence,
+        "language": language,
+        "edition": None,
+    }
+
+
+def _thread_relations(
+    catalog: CatalogStore, keys: dict[Node, str]
+) -> list[ListingRelation]:
+    """Unplaced Anime-Sharing threads and ambiguous multi-work posts.
+
+    Each code's canonical entry is its DLsite work when the catalog has it,
+    else the newest thread naming the code (the one that was placed).
+    """
+    threads = _threads(catalog)
+    newest: dict[str, Node] = {}
+    bundles: set[Node] = set()
+    for thread_id, dlsite, fanza, _language in threads:
+        node = (ANIMESHARING, str(thread_id))
+        if node not in keys:
+            continue
+        codes = _thread_codes(dlsite, fanza)
+        if len(codes) > 1:
+            bundles.add(node)
+        for code in codes:
+            _ = newest.setdefault(code, node)
+    relations: list[ListingRelation] = []
+    for thread_id, dlsite, fanza, language in threads:
+        node = (ANIMESHARING, str(thread_id))
+        if node in keys and node not in bundles:
+            continue
+        codes = sorted(_thread_codes(dlsite, fanza))
+        for code in codes:
+            site, _, value = code.partition(":")
+            anchor = (site, value) if (site, value) in keys else newest.get(code)
+            if anchor is not None and keys.get(node) != keys[anchor]:
+                relation = (
+                    RELATION_ALTERNATIVE
+                    if len(codes) == 1 and anchor not in bundles
+                    else RELATION_AMBIGUOUS
+                )
+                relations.append(
+                    _relation(anchor, node, relation, EVIDENCE_WORK_CODE, language)
+                )
+    return relations
+
+
+def _forum_relations(
+    catalog: CatalogStore, keys: dict[Node, str]
+) -> list[ListingRelation]:
+    """F95 and LC threads that state a DLsite work outside their own group."""
+    stated: dict[Node, set[str]] = defaultdict(set)
+    for src, thread_id, product_id in cast(
+        list[tuple[str, str, str]],
+        catalog.conn.execute(
+            "SELECT src_a, id_a, id_b FROM links WHERE src_a IN ('f95', 'lc') "
+            + "AND src_b = 'dlsite' AND origin = src_a"
+        ).fetchall(),
+    ):
+        stated[(src, str(thread_id))].add(str(product_id))
+    relations: list[ListingRelation] = []
+    for node, works in sorted(stated.items()):
+        if node not in keys:
+            continue
+        relation = RELATION_ALTERNATIVE if len(works) == 1 else RELATION_AMBIGUOUS
+        for product_id in sorted(works):
+            work = ("dlsite", product_id)
+            if work in keys and keys[work] != keys[node]:
+                relations.append(_relation(work, node, relation, EVIDENCE_STATED_LINK))
+    return relations
+
+
+def build_relations(
+    catalog: CatalogStore, keys: dict[Node, str]
+) -> list[ListingRelation]:
+    """The `listing_relations` rows for the groups `keys` (see the module doc)."""
+    rows: dict[tuple[str, str, str, str], ListingRelation] = {}
+    for row in [*_thread_relations(catalog, keys), *_forum_relations(catalog, keys)]:
+        _ = rows.setdefault((row["src"], row["id"], row["alt_src"], row["alt_id"]), row)
+    return [rows[key] for key in sorted(rows)]
+
+
 def rebuild_groups(catalog: CatalogStore) -> int:
-    """Rewrite `game_groups`; returns the number of groups."""
+    """Rewrite `game_groups` and `listing_relations`; returns the number of groups."""
     keys = build_groups(catalog)
+    relations = build_relations(catalog, keys)
     with catalog.conn:
         _ = catalog.conn.execute("DELETE FROM game_groups")
         _ = catalog.conn.executemany(
             "INSERT INTO game_groups (src, id, group_key) VALUES (?, ?, ?)",
             ((src, identity, key) for (src, identity), key in sorted(keys.items())),
+        )
+        _ = catalog.conn.execute("DELETE FROM listing_relations")
+        _ = catalog.conn.executemany(
+            "INSERT INTO listing_relations (src, id, alt_src, alt_id, relation, "
+            + "evidence, language, edition) VALUES (:src, :id, :alt_src, :alt_id, "
+            + ":relation, :evidence, :language, :edition)",
+            relations,
         )
     return len(set(keys.values()))

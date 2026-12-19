@@ -219,7 +219,7 @@ def stored_rating_site(
     Settings; a caller that checks many games reads it once and passes it.
     """
     from core.source_choices import sites_off
-    from core.sources.identity import game_identities, source_in_use
+    from core.sources.identity import game_identities, listing_choices, source_in_use
 
     rating = game.get("rating")
     origin = origins.get("rating")
@@ -233,12 +233,17 @@ def stored_rating_site(
         return ""
     own = {ref.site: ref for ref in game_identities(game)}
     ref = own.get(origin.site)
-    if ref is not None:
-        if ref.external_id != origin.external_id or not source_in_use(
-            game, ref, off=off
-        ):
+    if ref is not None and ref.external_id == origin.external_id:
+        if not source_in_use(game, ref, off=off):
             return ""
     else:
+        # A followed catalog listing can provide a rating alongside a
+        # different own link. Only the exact chosen ID can do so.
+        if (
+            ref is not None
+            and listing_choices(game).get(origin.site) != origin.external_id
+        ):
+            return ""
         ignored = set(database.normalize_ignored_sources(game.get("ignored_sources")))
         if f"{origin.site}:{origin.external_id}" in ignored:
             return ""

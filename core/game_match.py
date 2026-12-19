@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Literal, cast
 
 from core.catalog_discover import META_BUILT_AT
+from core.catalog_format import RELATION_ALTERNATIVE
 from core.game_scan import guess_title_and_version
 from core.tag_keys import normalize_text
 
@@ -73,13 +74,15 @@ ReviewReason = Literal[
     "several_ids",
     "truncated",
     "more_candidates",
+    "edition",
 ]
 """Why a match needs review: `tie` (equal best names or scores), `close_score`
 (a runner-up within the margin), `low_score` (best fuzzy score under the sure
 score), `short_name` (fewer than four normalized characters), `conflict` (an
 exact ID disagrees with the match), `several_ids` (exact IDs name several
-groups), `truncated` (the capped fuzzy search may have missed a competitor)
-and `more_candidates` (more candidates than the three shown)."""
+groups), `truncated` (the capped fuzzy search may have missed a competitor),
+`more_candidates` (more candidates than the three shown) and `edition`
+(another candidate is a related edition of the same work, `alt_ids`)."""
 
 
 @dataclass(frozen=True)
@@ -514,12 +517,31 @@ def group_identity_keys(conn: sqlite3.Connection, key: str) -> dict[str, str]:
     return found
 
 
+def _alternative_ids(conn: sqlite3.Connection, key: str) -> dict[str, set[str]]:
+    """The exact alternative listings of one group's work, by kind, casefolded."""
+    found: dict[str, set[str]] = {}
+    for kind, value in cast(
+        list[tuple[str, str]],
+        conn.execute(
+            "SELECT kind, value FROM alt_ids WHERE key = ? AND relation = ?",
+            (key, RELATION_ALTERNATIVE),
+        ).fetchall(),
+    ):
+        found.setdefault(kind, set()).add(value.casefold())
+    return found
+
+
 def _conflicts(
     conn: sqlite3.Connection,
     key: str,
     known_ids: Collection[tuple[str, str]],
 ) -> bool:
-    """True when the group holds IDs of a known kind but not the known one."""
+    """True when the group holds IDs of a known kind but not the known one.
+
+    A known ID that is an exact alternative listing of the group's work (an
+    older thread or a translation of the same code) is the same work, not a
+    conflict. An ambiguous listing is not evidence either way.
+    """
     if not known_ids:
         return False
     group = _group_ids(conn, key)
@@ -527,27 +549,85 @@ def _conflicts(
     for kind, value in known_ids:
         if value:
             wanted.setdefault(kind, set()).add(value.casefold())
+    alternatives = _alternative_ids(conn, key) if wanted.keys() & group.keys() else {}
     return any(
-        kind in group and not (values & group[kind]) for kind, values in wanted.items()
+        kind in group
+        and not (values & group[kind])
+        and not (values & alternatives.get(kind, set()))
+        for kind, values in wanted.items()
     )
+
+
+def edition_rivals(conn: sqlite3.Connection, key: str) -> set[str]:
+    """Groups that hold another listing of the same work as `key`.
+
+    The works `key` is a listing of (its own group, and each group whose
+    `alt_ids` hold one of its identities), and every group holding an
+    alternative or ambiguous listing of one of those works.
+    """
+    return {
+        str(other)
+        for (other,) in cast(
+            list[tuple[str]],
+            conn.execute(
+                "WITH mine(kind, value) AS "
+                + "(SELECT kind, value FROM entry_ids WHERE key = :key), "
+                + "works(key) AS (SELECT :key UNION SELECT a.key FROM alt_ids a "
+                + "JOIN mine m ON a.kind = m.kind AND a.value = m.value) "
+                + "SELECT key FROM works WHERE key != :key "
+                + "UNION SELECT e.key FROM alt_ids a JOIN works w ON a.key = w.key "
+                + "JOIN entry_ids e ON e.kind = a.kind AND e.value = a.value "
+                + "WHERE e.key != :key",
+                {"key": key},
+            ).fetchall(),
+        )
+    }
 
 
 def _checked(
     conn: sqlite3.Connection,
     decision: Decision,
     known_ids: Collection[tuple[str, str]],
+    *,
+    name: str = "",
+    exclude_keys: Collection[str] = (),
 ) -> Decision:
-    """Turn a sure decision into review when exact evidence disagrees with it."""
+    """Turn a sure decision into review when exact evidence disagrees with it.
+
+    With `name` (a match found by its title, not by an exact ID) a sure match
+    also needs review when the catalog holds another edition of its work
+    (`edition_rivals()`): the rivals join the candidates, so the review shows
+    each edition and nothing is linked automatically.
+    """
     if decision.status != "sure" or decision.match is None:
         return decision
-    if not _conflicts(conn, decision.match.key, known_ids):
-        return decision
     candidates = decision.candidates or (decision.match,)
+    if _conflicts(conn, decision.match.key, known_ids):
+        return Decision(
+            status="unsure",
+            match=None,
+            candidates=candidates,
+            reasons=("conflict",),
+        )
+    if not name:
+        return decision
+    rivals = edition_rivals(conn, decision.match.key).difference(exclude_keys)
+    if not rivals:
+        return decision
+    shown = {c.key for c in candidates}
+    titles = _titles_for_keys(conn, sorted(rivals - shown))
+    added = [
+        ScoredCandidate(key=key, title=title, score=similarity(name, title))
+        for key, title in titles.items()
+    ]
+    if not added and not shown & rivals:
+        return decision
+    ordered = _ordered([*candidates, *added])
     return Decision(
         status="unsure",
         match=None,
-        candidates=candidates,
-        reasons=("conflict",),
+        candidates=tuple(ordered[:MAX_CANDIDATES]),
+        reasons=("edition",),
     )
 
 
@@ -610,7 +690,7 @@ def match_against_conn(
         if name
         else Decision("none", None, ())
     )
-    primary = _checked(conn, primary, name_known)
+    primary = _checked(conn, primary, name_known, name=name, exclude_keys=exclude_keys)
     if not folder or squash(folder) == squash(name):
         return primary, version
 
@@ -618,6 +698,8 @@ def match_against_conn(
         conn,
         _lookup_name(conn, names, folder, exclude_keys=exclude_keys),
         name_known,
+        name=folder,
+        exclude_keys=exclude_keys,
     )
     if not secondary.candidates:
         return primary, version

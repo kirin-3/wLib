@@ -41,6 +41,9 @@ from core.source_choices import (
     SOURCES_OFF_SETTING,
     forget_policy,
     normalize_ignored_sources as normalize_ignored_sources,
+    normalize_source_listings as normalize_source_listings,
+    source_listings_chosen as source_listings_chosen,
+    SOURCE_LISTINGS_COLUMN as SOURCE_LISTINGS_COLUMN,
     register_policy_reader,
 )
 from core.store_links import (
@@ -277,6 +280,7 @@ SYNC_GAME_COLUMNS = (
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
+    SOURCE_LISTINGS_COLUMN,
     MATCH_EXCLUDED_COLUMN,
     MATCH_REJECTIONS_COLUMN,
     "series",
@@ -2074,6 +2078,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("thread_details_baseline", "TEXT"),
         ("primary_source", "TEXT DEFAULT ''"),
         ("ignored_sources", "TEXT DEFAULT '[]'"),
+        # The listing chosen as each provider's default (core/source_choices.py).
+        # Blank: never chosen. Portable: exported and synced.
+        (SOURCE_LISTINGS_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         # Catalog match review (core/match_review.py): 1 keeps the game out of
         # unsolicited suggestions; the JSON list holds rejected "kind:id" keys.
         (MATCH_EXCLUDED_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
@@ -3058,6 +3065,12 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         )
         game_dict["ignored_sources"] = normalize_ignored_sources(
             game_dict.get("ignored_sources")
+        )
+        # None: never chosen (an export then carries no choice to clear).
+        game_dict[SOURCE_LISTINGS_COLUMN] = (
+            normalize_source_listings(game_dict.get(SOURCE_LISTINGS_COLUMN))
+            if source_listings_chosen(game_dict.get(SOURCE_LISTINGS_COLUMN))
+            else None
         )
         game_dict[MATCH_EXCLUDED_COLUMN] = bool(
             _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
@@ -4130,6 +4143,7 @@ def update_game(
         BASELINE_COLUMN,
         "primary_source",
         "ignored_sources",
+        SOURCE_LISTINGS_COLUMN,
         MATCH_EXCLUDED_COLUMN,
         MATCH_REJECTIONS_COLUMN,
         "series",
@@ -4140,13 +4154,15 @@ def update_game(
     # Only allow known columns
     # `f95_tags` may be set back to NULL ("no baseline yet"), as an undo does,
     # `rating_count` back to NULL ("unknown"), `thread_details_baseline` back
-    # to NULL ("never filled"), and the thread states back to unknown.
+    # to NULL ("never filled"), the thread states back to unknown, and the
+    # listing choices back to "never chosen".
     safe_fields: dict[str, object] = {
         k: v
         for k, v in fields.items()
         if k in allowed
         and (
             v is not None
+            or k == SOURCE_LISTINGS_COLUMN
             or k == "f95_tags"
             or k == "source_tags"
             or k == "rating_count"
@@ -4237,6 +4253,13 @@ def update_game(
     if "ignored_sources" in safe_fields:
         safe_fields["ignored_sources"] = json.dumps(
             normalize_ignored_sources(safe_fields["ignored_sources"])
+        )
+    if SOURCE_LISTINGS_COLUMN in safe_fields:
+        # None restores "never chosen" (undo); anything else is a choice.
+        safe_fields[SOURCE_LISTINGS_COLUMN] = (
+            json.dumps(normalize_source_listings(safe_fields[SOURCE_LISTINGS_COLUMN]))
+            if safe_fields[SOURCE_LISTINGS_COLUMN] is not None
+            else ""
         )
     if MATCH_REJECTIONS_COLUMN in safe_fields:
         safe_fields[MATCH_REJECTIONS_COLUMN] = json.dumps(
@@ -4610,6 +4633,7 @@ def update_game(
             if (
                 "lc_mode" in safe_fields
                 or "ignored_sources" in safe_fields
+                or SOURCE_LISTINGS_COLUMN in safe_fields
                 or user_links is not None
             ):
                 # A source turned on or off, or a link added or removed, can
@@ -4628,6 +4652,13 @@ def update_game(
     if "ignored_sources" in safe_fields:
         safe_fields["ignored_sources"] = normalize_ignored_sources(
             safe_fields["ignored_sources"]
+        )
+    if SOURCE_LISTINGS_COLUMN in safe_fields:
+        stored = safe_fields[SOURCE_LISTINGS_COLUMN]
+        safe_fields[SOURCE_LISTINGS_COLUMN] = (
+            normalize_source_listings(stored)
+            if source_listings_chosen(stored)
+            else None
         )
     if MATCH_REJECTIONS_COLUMN in safe_fields:
         safe_fields[MATCH_REJECTIONS_COLUMN] = normalize_match_rejections(

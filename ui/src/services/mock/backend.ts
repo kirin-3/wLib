@@ -49,7 +49,9 @@ import {
   mockResetGameFields,
   mockSetGamePrimarySource,
   mockAttachGameSource,
+  mockGetGameSourceListings,
   mockSetGameSourceIgnored,
+  mockSetGameSourceListing,
 } from "./sources";
 import { MockStorage } from "./storage";
 import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
@@ -3375,6 +3377,10 @@ export class MockBackend {
         return mockGetGameFieldExplanations(Number(args[0]));
       case "set_game_primary_source":
         return mockSetGamePrimarySource(Number(args[0]), String(args[1] ?? ""));
+      case "get_game_source_listings":
+        return mockGetGameSourceListings(Number(args[0]));
+      case "set_game_source_listing":
+        return mockSetGameSourceListing(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""));
       case "attach_game_source":
         return mockAttachGameSource(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""));
       case "set_game_source_ignored":

@@ -194,39 +194,55 @@ class _StoreLinkProvider:
 DLSITE_BUILD_LABEL = "Your DLsite purchase"
 
 
-def _dlsite_source_id(game: Mapping[str, object]) -> str:
-    """The DLsite ID the game uses: its own link, else a catalog-group partner.
+def _dlsite_source_ids(game: Mapping[str, object]) -> list[str]:
+    """The DLsite IDs that may be the game's purchase, in order.
 
     The rule of `game_sources.py` for one site, repeated here because that
     module imports this one (`tests/test_dlsite_builds.py` checks they agree):
-    an own link in use wins; else the first group partner of a source in use
-    that the game does not ignore, unless the site is turned off.
+    the own links in use (the default first, then link order); without one,
+    the first group partner of a source in use that the game does not ignore,
+    unless the site is turned off. A catalog listing the game only follows by
+    choice (`source_listings`) is never a purchase.
     """
-    own = sources_in_use(game)
-    for ref in own:
-        if ref.site == "dlsite":
-            return ref.external_id
-    if "dlsite" in sites_off():
-        return ""
+    from core.sources.identity import own_listings, source_in_use
+
+    off = sites_off()
+    own = sources_in_use(game, off=off)
+    ids = [ref.external_id for ref in own if ref.site == "dlsite"]
+    for ref in own_listings(game):
+        if (
+            ref.site == "dlsite"
+            and ref.external_id not in ids
+            and source_in_use(game, ref, off=off)
+        ):
+            ids.append(ref.external_id)
+    if ids or "dlsite" in off:
+        return ids
     ignored = set(normalize_ignored_sources(game.get("ignored_sources")))
     identities = [(ref.site, ref.external_id) for ref in own]
     partners = game_lookup.catalog_group_partners(identities) if identities else {}
     for identity in identities:
         for site, partner_id in partners.get(identity, ()):
             if site == "dlsite" and f"dlsite:{partner_id}" not in ignored:
-                return partner_id
-    return ""
+                return [partner_id]
+    return []
 
 
 def _owned_dlsite_work(game: Mapping[str, object]) -> dict[str, object] | None:
-    """The purchase of the DLsite source the game uses (own or catalog group)."""
+    """The purchase of a DLsite listing the game may download (own or group).
+
+    With several own DLsite links, the first one the account bought: the
+    purchase stays the download target whichever listing is the default.
+    """
     from core import database
 
     purchases = database.get_dlsite_purchases()
     if not purchases:
         return None
-    workno = _dlsite_source_id(game)
-    return purchases.get(workno.upper()) if workno else None
+    for workno in _dlsite_source_ids(game):
+        if (work := purchases.get(workno.upper())) is not None:
+            return work
+    return None
 
 
 def _dlsite_session_stored() -> bool:

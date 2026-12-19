@@ -24,12 +24,17 @@ from typing import Literal, cast
 from urllib.parse import urlsplit, urlunsplit
 
 from core import f95zone, lewdcorner
+from core.catalog_format import (
+    LISTING_RELATION_COLUMNS,
+    LISTING_RELATIONS,
+    LISTING_RELATIONS_TABLE,
+)
 from core.store_links import MATCHABLE_SOURCES
 from core.tag_keys import normalize_text, tag_key
 
 INDEX_FILE = "discover-index.db"
 # Raise when the index layout changes, so the next start builds it again.
-INDEX_FORMAT = 7
+INDEX_FORMAT = 8
 META_FORMAT = "format"
 META_CATALOG_SHA256 = "catalog_sha256"
 META_BUILT_AT = "built_at"
@@ -112,9 +117,22 @@ CREATE TABLE hidden_ids (
     key TEXT NOT NULL,
     PRIMARY KEY (kind, value, key)
 ) WITHOUT ROWID;
+-- Exact listings of a group's work outside the group (`listing_relations`):
+-- matching reads them as the same work (`alternative`) or for review only
+-- (`ambiguous`). Never shown, searched, linked, added or rejected with the
+-- group.
+CREATE TABLE alt_ids (
+    kind TEXT NOT NULL,
+    value TEXT NOT NULL,
+    key TEXT NOT NULL,
+    relation TEXT NOT NULL,
+    language TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (kind, value, key)
+) WITHOUT ROWID;
 -- The identities of one group (match previews, conflicts and rejections).
 CREATE INDEX entry_ids_key ON entry_ids (key);
 CREATE INDEX hidden_ids_key ON hidden_ids (key);
+CREATE INDEX alt_ids_key ON alt_ids (key);
 """
 
 _GAME_COLUMNS = 28
@@ -648,6 +666,45 @@ def _read_animesharing(conn: sqlite3.Connection, tables: set[str]) -> list[Entry
     return entries
 
 
+def _read_relations(
+    conn: sqlite3.Connection, tables: set[str]
+) -> list[tuple[Node, Node, str, str]]:
+    """`(anchor, listing, relation, language)` rows of `listing_relations`.
+
+    None from an older catalog without the table or its columns.
+    """
+    if LISTING_RELATIONS_TABLE not in tables:
+        return []
+    columns = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            conn.execute(f"PRAGMA table_info({LISTING_RELATIONS_TABLE})").fetchall(),
+        )
+    }
+    if not set(LISTING_RELATION_COLUMNS) <= columns:
+        return []
+    found: list[tuple[Node, Node, str, str]] = []
+    for src, identity, alt_src, alt_id, relation, language in cast(
+        list[tuple[object, object, object, object, object, object]],
+        conn.execute(
+            "SELECT src, id, alt_src, alt_id, relation, language "
+            + f"FROM {LISTING_RELATIONS_TABLE}"
+        ).fetchall(),
+    ):
+        if relation not in LISTING_RELATIONS:
+            continue
+        found.append(
+            (
+                (str(src), str(identity)),
+                (str(alt_src), str(alt_id)),
+                str(relation),
+                str(language or "").strip(),
+            )
+        )
+    return found
+
+
 def _steam_links(conn: sqlite3.Connection, tables: set[str]) -> dict[Node, list[str]]:
     found: dict[Node, list[str]] = defaultdict(list)
     if "links" not in tables:
@@ -885,6 +942,7 @@ def build_index(
         ]
         steam = _steam_links(conn, tables)
         keys = _group_keys(conn, tables, ((entry.site, entry.id) for entry in entries))
+        relations = _read_relations(conn, tables)
     groups: dict[str, list[Entry]] = defaultdict(list)
     for entry in entries:
         groups[keys[(entry.site, entry.id)]].append(entry)
@@ -901,10 +959,12 @@ def build_index(
             rows: list[tuple[object, ...]] = []
             identities: list[tuple[str, str, str]] = []
             hidden: list[tuple[str, str, str]] = []
+            carded: set[str] = set()
             for key, members in groups.items():
                 enabled = [entry for entry in members if entry.site not in off]
                 if not enabled:
                     continue
+                carded.add(key)
                 row, tags, ids = _card(key, enabled, steam)
                 rows.append(row)
                 for tag, name in tags.items():
@@ -934,6 +994,16 @@ def build_index(
                 _ = out.executemany(
                     "INSERT OR IGNORE INTO hidden_ids (kind, value, key) VALUES (?, ?, ?)",
                     hidden,
+                )
+                _ = out.executemany(
+                    "INSERT OR IGNORE INTO alt_ids (kind, value, key, relation, "
+                    + "language) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        (*_identity(*listing), key, relation, language)
+                        for anchor, listing, relation, language in relations
+                        if listing[0] not in off
+                        and (key := keys.get(anchor, "")) in carded
+                    ),
                 )
                 _ = out.executemany(
                     "INSERT INTO tags (key, name, count) VALUES (?, ?, ?)",

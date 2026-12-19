@@ -131,6 +131,9 @@ METADATA_FIELDS = (
     BASELINE_COLUMN,
     "primary_source",
     "ignored_sources",
+    # The default listing chosen per provider: an object, `{}` for an explicit
+    # clear, null when never chosen (older wLib ignores the key).
+    database.SOURCE_LISTINGS_COLUMN,
     # Catalog match review choices (wLib 1.1.0 ignores both keys).
     database.MATCH_EXCLUDED_COLUMN,
     database.MATCH_REJECTIONS_COLUMN,
@@ -1771,6 +1774,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return database.normalize_primary_source(value)
     if field == "ignored_sources":
         return json.dumps(database.normalize_ignored_sources(value))
+    if field == database.SOURCE_LISTINGS_COLUMN:
+        return json.dumps(database.normalize_source_listings(value))
     if field == database.MATCH_REJECTIONS_COLUMN:
         return json.dumps(database.normalize_match_rejections(value))
     if field in database.THREAD_STATE_COLUMNS:
@@ -1809,6 +1814,13 @@ def _import_fields_for_game(
     if include_metadata:
         metadata_section = _game_section(imported_game, SECTION_METADATA)
         fields.update(_normalized_fields(metadata_section, METADATA_FIELDS))
+        incoming_listings = metadata_section.get(database.SOURCE_LISTINGS_COLUMN)
+        if not isinstance(incoming_listings, dict) or (
+            incoming_listings and fields.get(database.SOURCE_LISTINGS_COLUMN) == "{}"
+        ):
+            # Only an explicit empty object clears the choices. A missing key,
+            # null (never chosen) or an object with no usable entry keeps them.
+            _ = fields.pop(database.SOURCE_LISTINGS_COLUMN, None)
         incoming_bookmarks = metadata_section.get("personal_bookmarks")
         if not isinstance(incoming_bookmarks, list) or (
             incoming_bookmarks and fields.get("personal_bookmarks") == "[]"
@@ -2528,6 +2540,9 @@ def _filter_fill_missing(
 
 def _is_fill_missing_empty(field: str, local_value: object) -> bool:
     """True when a local value counts as missing for fill-missing merges."""
+    if field == database.SOURCE_LISTINGS_COLUMN:
+        # Blank is "never chosen"; "{}" is an explicit choice of no listing.
+        return _coerce_text(local_value).strip() == ""
     if field in ("collections", "note_links"):
         # Membership and note links are JSON lists; "[]" means none yet.
         return _coerce_text(local_value).strip() in ("", "[]")

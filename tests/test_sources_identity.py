@@ -101,3 +101,75 @@ def test_identities_for_reads_columns_and_links():
     assert result[999] == []
     # No F95 or LC rows were added to the links.
     assert database.get_game_links(first) == []
+
+
+def _dlsite(workno: str) -> dict[str, str]:
+    return {
+        "source": "dlsite",
+        "id": workno,
+        "url": f"https://www.dlsite.com/maniax/work/=/product_id/{workno}.html",
+    }
+
+
+def test_own_listings_keep_every_link_of_a_provider_in_link_order():
+    from core.sources.identity import own_listings
+
+    game = {
+        "f95_url": "https://f95zone.to/threads/game.100/",
+        "links": [_dlsite("RJ02"), _dlsite("RJ01"), _dlsite("RJ02")],
+    }
+    assert _keys(own_listings(game)) == ["f95:100", "dlsite:RJ02", "dlsite:RJ01"]
+    # Without a choice the first eligible link stays the default.
+    assert _keys(game_identities(game)) == ["f95:100", "dlsite:RJ02"]
+
+
+def test_a_chosen_own_link_is_the_default_unless_ignored():
+    game = {
+        "links": [_dlsite("RJ01"), _dlsite("RJ02")],
+        "source_listings": '{"dlsite": "rj02"}',
+    }
+    assert _keys(game_identities(game)) == ["dlsite:RJ02"]
+    ignored = {**game, "ignored_sources": '["dlsite:RJ02"]'}
+    assert _keys(game_identities(ignored)) == ["dlsite:RJ01"]
+    # A choice that is not one of the game's links leaves the own default.
+    other = {**game, "source_listings": {"dlsite": "RJ09"}}
+    assert _keys(game_identities(other)) == ["dlsite:RJ01"]
+
+
+def test_forum_identities_stay_in_their_legacy_columns():
+    from core.sources.identity import own_listings
+
+    game = {
+        "f95_url": "https://f95zone.to/threads/game.100/",
+        "lc_url": "https://lewdcorner.com/threads/game.200/",
+        "lc_mode": "off",
+        # A forum row in links or in the choices never changes the threads.
+        "links": [
+            {"source": "f95", "id": "300", "url": "https://f95zone.to/threads/300/"}
+        ],
+        "source_listings": {"f95": "300", "lc": "400"},
+    }
+    assert _keys(own_listings(game)) == ["f95:100", "lc:200"]
+    assert _keys(game_identities(game)) == ["f95:100", "lc:200"]
+
+
+def test_identities_for_read_the_choice_and_ignored_listings():
+    database.init_db()
+    game_id = database.add_game("Two works", "")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [_dlsite("RJ01"), _dlsite("RJ02")],
+        replace_all=True,
+    )
+    database.update_game(game_id, {"source_listings": {"dlsite": "RJ02"}})
+    with closing(database.get_connection()) as conn:
+        assert _keys(game_identities_for([game_id], connection=conn)[game_id]) == [
+            "dlsite:RJ02"
+        ]
+    database.update_game(game_id, {"ignored_sources": ["dlsite:RJ02"]})
+    with closing(database.get_connection()) as conn:
+        assert _keys(game_identities_for([game_id], connection=conn)[game_id]) == [
+            "dlsite:RJ01"
+        ]

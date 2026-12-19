@@ -241,7 +241,7 @@ def _itch(catalog, *ids):
     )
 
 
-def _thread(catalog, thread_id, *, dlsite=(), fanza=()):
+def _thread(catalog, thread_id, *, dlsite=(), fanza=(), language=None):
     catalog.upsert(
         "animesharing_threads",
         "thread_id",
@@ -252,6 +252,7 @@ def _thread(catalog, thread_id, *, dlsite=(), fanza=()):
                 "title": "t",
                 "dlsite_codes": list(dlsite),
                 "fanza_codes": list(fanza),
+                "language": language,
                 "url": "a",
             }
         ],
@@ -342,3 +343,149 @@ def test_a_fanza_only_thread_is_its_own_group(tmp_path):
     catalog = _catalog(tmp_path)
     _thread(catalog, 300, fanza=["d_123456"])
     assert _groups(catalog) == {("animesharing", "300"): "animesharing:300"}
+
+
+def _relations(catalog, imported=()):
+    _groups(catalog, imported)
+    return {
+        (src, identity, alt_src, alt_id): (relation, evidence, language)
+        for src, identity, alt_src, alt_id, relation, evidence, language in (
+            catalog.conn.execute(
+                "SELECT src, id, alt_src, alt_id, relation, evidence, language "
+                "FROM listing_relations"
+            )
+        )
+    }
+
+
+def test_an_older_thread_with_one_code_is_an_alternative(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01748604")
+    _f95(catalog, 7, dlsite=["RJ01748604"])
+    _thread(catalog, 2100000, dlsite=["RJ01748604"], language="English")
+    _thread(catalog, 2144998, dlsite=["RJ01748604"], language="Japanese")
+    groups = _groups(catalog)
+    assert groups[("animesharing", "2144998")] == "f95:7"
+    assert ("animesharing", "2100000") not in groups
+    assert _relations(catalog) == {
+        ("dlsite", "RJ01748604", "animesharing", "2100000"): (
+            "alternative",
+            "work_code",
+            "English",
+        )
+    }
+
+
+def test_several_translations_are_each_alternatives(tmp_path):
+    catalog = _catalog(tmp_path)
+    _thread(catalog, 10, fanza=["d_1"], language="English")
+    _thread(catalog, 20, fanza=["d_1"], language="Chinese")
+    _thread(catalog, 30, fanza=["d_1"])
+    assert _relations(catalog) == {
+        ("animesharing", "30", "animesharing", "10"): (
+            "alternative",
+            "work_code",
+            "English",
+        ),
+        ("animesharing", "30", "animesharing", "20"): (
+            "alternative",
+            "work_code",
+            "Chinese",
+        ),
+    }
+
+
+def test_an_older_bundle_thread_is_only_ambiguous(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01000001", "RJ01000002")
+    _thread(catalog, 50, dlsite=["RJ01000001", "RJ01000002"])
+    _thread(catalog, 60, dlsite=["RJ01000001"])
+    relations = _relations(catalog)
+    assert relations == {
+        ("dlsite", "RJ01000001", "animesharing", "50"): (
+            "ambiguous",
+            "work_code",
+            None,
+        ),
+        ("dlsite", "RJ01000002", "animesharing", "50"): (
+            "ambiguous",
+            "work_code",
+            None,
+        ),
+    }
+    assert not any(value[0] == "alternative" for value in relations.values())
+
+
+def test_a_forum_thread_outside_its_works_group_is_an_alternative(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567", "RJ07654321")
+    # Two threads state the work: neither joins it (one-to-one evidence only).
+    _f95(catalog, 7, dlsite=["RJ01234567"])
+    _f95(catalog, 8, dlsite=["RJ01234567"])
+    _f95(catalog, 9, dlsite=["RJ01234567", "RJ07654321"])
+    groups = _groups(catalog)
+    assert groups[("f95", "7")] == "f95:7"
+    assert groups[("dlsite", "RJ01234567")] == "dlsite:RJ01234567"
+    assert _relations(catalog) == {
+        ("dlsite", "RJ01234567", "f95", "7"): ("alternative", "stated_link", None),
+        ("dlsite", "RJ01234567", "f95", "8"): ("alternative", "stated_link", None),
+        ("dlsite", "RJ01234567", "f95", "9"): ("ambiguous", "stated_link", None),
+        ("dlsite", "RJ07654321", "f95", "9"): ("ambiguous", "stated_link", None),
+    }
+
+
+def test_a_thread_in_its_works_group_is_no_alternative(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567")
+    _f95(catalog, 7, dlsite=["RJ01234567"])
+    _thread(catalog, 100, dlsite=["RJ01234567"])
+    assert _relations(catalog) == {}
+
+
+def test_relations_leave_groups_unchanged(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01234567", "RJ01000001")
+    _f95(catalog, 7, dlsite=["RJ01234567"])
+    _f95(catalog, 8, dlsite=["RJ01000001"])
+    _thread(catalog, 300, dlsite=["RJ01234567"])
+    before = _groups(catalog)
+    _thread(catalog, 100, dlsite=["RJ01234567"])
+    _thread(catalog, 90, dlsite=["RJ01234567", "RJ01000001"])
+    after = _groups(catalog)
+    assert {node: key for node, key in after.items() if node in before} == before
+    assert ("animesharing", "100") not in after
+    assert ("animesharing", "90") not in after
+    assert len(_relations(catalog)) == 3
+
+
+def test_relations_are_rewritten_on_each_rebuild(tmp_path):
+    catalog = _catalog(tmp_path)
+    _thread(catalog, 10, fanza=["d_1"])
+    _thread(catalog, 20, fanza=["d_1"])
+    assert len(_relations(catalog)) == 1
+    catalog.conn.execute(
+        "UPDATE animesharing_threads SET removed_at = ? WHERE thread_id = 10", (NOW,)
+    )
+    assert _relations(catalog) == {}
+
+
+def test_newest_bundle_cannot_establish_exact_sibling_listings(tmp_path):
+    catalog = _catalog(tmp_path)
+    _works(catalog, "RJ01000001", "RJ01000002")
+    _thread(catalog, 50, dlsite=["RJ01000001", "RJ01000002"])
+    _thread(catalog, 60, fanza=["d_1"])
+    _thread(catalog, 70, fanza=["d_1", "d_2"])
+    relations = _relations(catalog)
+    assert relations == {
+        ("dlsite", "RJ01000001", "animesharing", "50"): (
+            "ambiguous",
+            "work_code",
+            None,
+        ),
+        ("dlsite", "RJ01000002", "animesharing", "50"): (
+            "ambiguous",
+            "work_code",
+            None,
+        ),
+        ("animesharing", "70", "animesharing", "60"): ("ambiguous", "work_code", None),
+    }

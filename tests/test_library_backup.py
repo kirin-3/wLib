@@ -5507,3 +5507,118 @@ def test_duplicate_titles_export_without_paths_clean_restore_second_sync_and_leg
     assert len(b_after_legacy) == 2
     assert b_after_legacy[uid_1]["progress"] == "Notes for original release — updated"
     assert b_after_legacy[uid_2]["progress"] == "Notes for remake"
+
+
+SOURCE_LISTINGS_URL = "https://f95zone.to/threads/listing.4242/"
+
+
+def _listing_game() -> int:
+    game_id = add_game(
+        "Listing Game", "/games/listing.exe", f95_url=SOURCE_LISTINGS_URL
+    )
+    assert game_id is not None
+    return game_id
+
+
+def _import_listings(value, *, merge_mode="overwrite", include=True):
+    metadata: dict[str, object] = {
+        "title": "Listing Game",
+        "f95_url": SOURCE_LISTINGS_URL,
+    }
+    if include:
+        metadata["source_listings"] = value
+    return apply_library_backup(
+        base_backup([{"metadata": metadata}]),
+        {"sections": [SECTION_METADATA]},
+        merge_mode=merge_mode,
+    )
+
+
+def _listings(game_id: int):
+    return next(game for game in get_all_games() if game["id"] == game_id)[
+        "source_listings"
+    ]
+
+
+def test_source_listings_export_never_chosen_choice_and_clear():
+    game_id = _listing_game()
+    meta = build_library_backup({"sections": [SECTION_METADATA]})["games"][0][
+        "metadata"
+    ]
+    assert meta["source_listings"] is None
+    update_game(game_id, {"source_listings": {"dlsite": "rj01748604", "f95": "1"}})
+    meta = build_library_backup({"sections": [SECTION_METADATA]})["games"][0][
+        "metadata"
+    ]
+    # F95 and LC never travel here; IDs keep their provider's form.
+    assert meta["source_listings"] == {"dlsite": "RJ01748604"}
+    update_game(game_id, {"source_listings": {}})
+    meta = build_library_backup({"sections": [SECTION_METADATA]})["games"][0][
+        "metadata"
+    ]
+    assert meta["source_listings"] == {}
+
+
+def test_source_listings_import_keeps_choices_on_omission_and_null():
+    game_id = _listing_game()
+    update_game(game_id, {"source_listings": {"animesharing": "2100000"}})
+    assert _import_listings(None, include=False)["updated"] == 1
+    assert _listings(game_id) == {"animesharing": "2100000"}
+    _import_listings(None)
+    assert _listings(game_id) == {"animesharing": "2100000"}
+    _import_listings("not an object")
+    assert _listings(game_id) == {"animesharing": "2100000"}
+    # An object with no usable entry is not a clear either.
+    _import_listings({"f95": "5", "unknown": "x"})
+    assert _listings(game_id) == {"animesharing": "2100000"}
+
+
+def test_source_listings_import_explicit_clear_and_replace():
+    game_id = _listing_game()
+    update_game(game_id, {"source_listings": {"animesharing": "2100000"}})
+    _import_listings({"dlsite": "RJ02"})
+    assert _listings(game_id) == {"dlsite": "RJ02"}
+    _import_listings({})
+    assert _listings(game_id) == {}
+
+
+def test_source_listings_fill_missing_keeps_an_explicit_clear():
+    game_id = _listing_game()
+    _import_listings({"dlsite": "RJ02"}, merge_mode="fill_missing")
+    assert _listings(game_id) == {"dlsite": "RJ02"}
+    update_game(game_id, {"source_listings": {}})
+    _import_listings({"dlsite": "RJ03"}, merge_mode="fill_missing")
+    assert _listings(game_id) == {}
+
+
+def test_source_listings_round_trip_into_a_new_library():
+    game_id = _listing_game()
+    update_game(
+        game_id,
+        {"source_listings": {"dlsite": "RJ02", "animesharing": "2100000"}},
+    )
+    backup = build_library_backup({"sections": [SECTION_METADATA]})
+    with closing(get_connection()) as conn:
+        conn.execute("DELETE FROM games")
+        conn.commit()
+    assert (
+        apply_library_backup(backup, {"sections": [SECTION_METADATA]})["created"] == 1
+    )
+    assert get_all_games()[0]["source_listings"] == {
+        "dlsite": "RJ02",
+        "animesharing": "2100000",
+    }
+
+
+def test_source_listings_undo_restores_never_chosen():
+    game_id = _listing_game()
+    update_game(game_id, {"source_listings": {"dlsite": "RJ02"}})
+    update_game(game_id, {"source_listings": None})
+    assert _listings(game_id) is None
+    with closing(get_connection()) as conn:
+        assert (
+            conn.execute(
+                "SELECT source_listings FROM games WHERE id = ?", (game_id,)
+            ).fetchone()[0]
+            == ""
+        )

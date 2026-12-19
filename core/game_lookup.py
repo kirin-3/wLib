@@ -19,7 +19,13 @@ if TYPE_CHECKING:
 
 from core import database, f95zone, lewdcorner
 from core.catalog import CATALOG_FILE
-from core.catalog_format import META_BUILT_AT
+from core.catalog_format import (
+    LISTING_RELATION_COLUMNS,
+    LISTING_RELATIONS_TABLE,
+    META_BUILT_AT,
+    RELATION_ALTERNATIVE,
+    RELATION_AMBIGUOUS,
+)
 from core.store_links import StoreLink, link_from_id, parse_store_link
 from core.tag_keys import tag_key
 
@@ -1555,24 +1561,35 @@ def _id_strings(value: object) -> list[str]:
 
 
 def _placed_animesharing_ids(conn: sqlite3.Connection, ids: Sequence[int]) -> set[int]:
-    """The threads the builder placed in a group (one per DLsite or FANZA code)."""
-    if "game_groups" not in _catalog_tables(conn):
-        return set()
+    """The threads the builder placed in a group (one per DLsite or FANZA code)
+    or kept as the exact alternative of a placed entry (`listing_relations`)."""
+    tables = _catalog_tables(conn)
+    queries: list[tuple[str, str]] = []
+    if "game_groups" in tables:
+        queries.append(("id", "SELECT id FROM game_groups WHERE src = 'animesharing' "))
+    if LISTING_RELATIONS_TABLE in tables and set(
+        LISTING_RELATION_COLUMNS
+    ) <= _table_columns(conn, LISTING_RELATIONS_TABLE):
+        queries.append(
+            (
+                "alt_id",
+                f"SELECT alt_id FROM {LISTING_RELATIONS_TABLE} "
+                + "WHERE alt_src = 'animesharing' "
+                + f"AND relation = '{RELATION_ALTERNATIVE}' ",
+            )
+        )
     placed: set[int] = set()
     for offset in range(0, len(ids), 500):
         chunk = [str(value) for value in ids[offset : offset + 500]]
         marks = ",".join("?" for _ in chunk)
-        for (raw,) in cast(
-            list[tuple[object]],
-            conn.execute(
-                "SELECT id FROM game_groups WHERE src = 'animesharing' "
-                + f"AND id IN ({marks})",
-                chunk,
-            ).fetchall(),
-        ):
-            text = str(raw)
-            if text.isdecimal():
-                placed.add(int(text))
+        for column, query in queries:
+            for (raw,) in cast(
+                list[tuple[object]],
+                conn.execute(query + f"AND {column} IN ({marks})", chunk).fetchall(),
+            ):
+                text = str(raw)
+                if text.isdecimal():
+                    placed.add(int(text))
     return placed
 
 
@@ -1677,6 +1694,52 @@ def _later_site_values(
     return results
 
 
+def catalog_group_keys(
+    identities: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], str]:
+    """The `game_groups` key (the Discover card key) of each queried identity.
+
+    Returns `{}` when the catalog is off, missing, unreadable or has no
+    `game_groups` table; an identity outside the table is left out.
+    """
+    wanted = sorted(
+        {
+            (str(src or "").strip().lower(), str(ext_id or "").strip())
+            for src, ext_id in identities
+            if str(src or "").strip() and str(ext_id or "").strip()
+        }
+    )
+    if not wanted or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+    by_src: dict[str, list[str]] = {}
+    for src, ext_id in wanted:
+        by_src.setdefault(src, []).append(ext_id)
+    keys: dict[tuple[str, str], str] = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            if "game_groups" not in _catalog_tables(conn):
+                return {}
+            for src, ids in by_src.items():
+                for offset in range(0, len(ids), 500):
+                    chunk = ids[offset : offset + 500]
+                    marks = ",".join("?" for _ in chunk)
+                    for row_src, row_id, key in cast(
+                        list[tuple[str, str, str]],
+                        conn.execute(
+                            "SELECT src, id, group_key FROM game_groups "
+                            + f"WHERE src = ? AND id IN ({marks})",
+                            (src, *chunk),
+                        ).fetchall(),
+                    ):
+                        keys[(str(row_src), str(row_id))] = str(key)
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return keys
+
+
 def catalog_group_partners(
     identities: Sequence[tuple[str, str]],
 ) -> dict[tuple[str, str], list[tuple[str, str]]]:
@@ -1752,6 +1815,256 @@ def catalog_group_partners(
         if group_partners:
             partners[identity] = group_partners
     return partners
+
+
+# `RelatedListing.relation` of a canonical group member that a queried
+# alternative belongs to.
+RELATION_CANONICAL = "canonical"
+
+
+@dataclass(frozen=True)
+class RelatedListing:
+    """A catalog listing related to a queried identity (`listing_relations`).
+
+    `relation` is `alternative` (another exact listing of the same work),
+    `ambiguous` (it names several works: review only) or `canonical` (a
+    member of the group whose work the queried alternative lists). `anchor`
+    is the group member the relation was published for.
+    """
+
+    site: str
+    external_id: str
+    relation: str
+    evidence: str
+    language: str
+    edition: str
+    anchor: tuple[str, str]
+
+
+def _group_members(
+    conn: sqlite3.Connection, identities: Iterable[tuple[str, str]]
+) -> dict[tuple[str, str], list[tuple[str, str]]]:
+    """Each identity's `game_groups` members, itself included; an identity
+    outside the table is a group of its own."""
+    wanted = sorted(set(identities))
+    members: dict[tuple[str, str], list[tuple[str, str]]] = {
+        identity: [identity] for identity in wanted
+    }
+    if not wanted or "game_groups" not in _catalog_tables(conn):
+        return members
+    by_src: dict[str, list[str]] = {}
+    for src, ext_id in wanted:
+        by_src.setdefault(src, []).append(ext_id)
+    group_of: dict[tuple[str, str], str] = {}
+    for src, ids in by_src.items():
+        for offset in range(0, len(ids), 500):
+            chunk = ids[offset : offset + 500]
+            marks = ",".join("?" for _ in chunk)
+            for row_src, row_id, key in cast(
+                list[tuple[str, str, str]],
+                conn.execute(
+                    "SELECT src, id, group_key FROM game_groups "
+                    + f"WHERE src = ? AND id IN ({marks})",
+                    (src, *chunk),
+                ).fetchall(),
+            ):
+                group_of[(str(row_src), str(row_id))] = str(key)
+    keys = sorted(set(group_of.values()))
+    by_key: dict[str, list[tuple[str, str]]] = {}
+    for offset in range(0, len(keys), 500):
+        chunk = keys[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        for key, src, ext_id in cast(
+            list[tuple[str, str, str]],
+            conn.execute(
+                "SELECT group_key, src, id FROM game_groups "
+                + f"WHERE group_key IN ({marks}) ORDER BY src, id",
+                chunk,
+            ).fetchall(),
+        ):
+            by_key.setdefault(str(key), []).append((str(src), str(ext_id)))
+    for identity, key in group_of.items():
+        members[identity] = by_key.get(key) or [identity]
+    return members
+
+
+def _relation_rows(
+    conn: sqlite3.Connection,
+    identities: Iterable[tuple[str, str]],
+    *,
+    by_alternative: bool,
+) -> list[dict[str, str]]:
+    """`listing_relations` rows whose anchor (or alternative) is one of `identities`."""
+    src_col, id_col = ("alt_src", "alt_id") if by_alternative else ("src", "id")
+    by_src: dict[str, list[str]] = {}
+    for src, ext_id in sorted(set(identities)):
+        by_src.setdefault(src, []).append(ext_id)
+    select = ", ".join(LISTING_RELATION_COLUMNS)
+    rows: list[dict[str, str]] = []
+    for src, ids in by_src.items():
+        for offset in range(0, len(ids), 500):
+            chunk = ids[offset : offset + 500]
+            marks = ",".join("?" for _ in chunk)
+            for row in cast(
+                list[tuple[object, ...]],
+                conn.execute(
+                    f"SELECT {select} FROM {LISTING_RELATIONS_TABLE} "
+                    + f"WHERE {src_col} = ? AND {id_col} IN ({marks}) "
+                    + "ORDER BY src, id, alt_src, alt_id",
+                    (src, *chunk),
+                ).fetchall(),
+            ):
+                rows.append(
+                    {
+                        name: str(value).strip() if value is not None else ""
+                        for name, value in zip(
+                            LISTING_RELATION_COLUMNS, row, strict=True
+                        )
+                    }
+                )
+    return [
+        row
+        for row in rows
+        if row["relation"] in (RELATION_ALTERNATIVE, RELATION_AMBIGUOUS)
+        and row["alt_src"]
+        and row["alt_id"]
+    ]
+
+
+def _related(
+    row: dict[str, str], site: str, external_id: str, relation: str
+) -> RelatedListing:
+    # Language and edition describe the alternative, never its anchor
+    # or the anchor's other group members on a reverse lookup.
+    forward = (site, external_id) == (row["alt_src"], row["alt_id"])
+    return RelatedListing(
+        site=site,
+        external_id=external_id,
+        relation=relation,
+        evidence=row["evidence"],
+        language=row["language"] if forward else "",
+        edition=row["edition"] if forward else "",
+        anchor=(row["src"], row["id"]),
+    )
+
+
+def _add_related(
+    found: dict[tuple[str, str], RelatedListing],
+    own_group: set[tuple[str, str]],
+    listing: RelatedListing,
+) -> None:
+    node = (listing.site, listing.external_id)
+    if node in own_group:
+        return
+    current = found.get(node)
+    # An exact relation wins over an ambiguous one for the same listing.
+    if current is None or (
+        current.relation == RELATION_AMBIGUOUS
+        and listing.relation != RELATION_AMBIGUOUS
+    ):
+        found[node] = listing
+
+
+def catalog_related_listings(
+    identities: Sequence[tuple[str, str]],
+) -> dict[tuple[str, str], list[RelatedListing]]:
+    """The catalog listings related to each queried identity, in batches.
+
+    For an identity in a group: the alternatives and ambiguous listings of
+    every member of its group. For an identity that is itself an alternative:
+    the members of its anchor's group (`canonical`) and the anchor's other
+    alternatives. For an identity that is only an ambiguous listing: each
+    anchor, as `ambiguous`. Never the identity itself or a member of its own
+    group (those are `catalog_group_partners()`). Identities are matched
+    exactly by site and ID, never by group key. Returns `{}` when the catalog
+    is off, missing, unreadable or has no `listing_relations` table.
+    """
+    if not identities or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+    wanted = sorted(
+        {
+            (str(src or "").strip().lower(), str(ext_id or "").strip())
+            for src, ext_id in identities
+            if str(src or "").strip() and str(ext_id or "").strip()
+        }
+    )
+    if not wanted:
+        return {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            if LISTING_RELATIONS_TABLE not in _catalog_tables(conn):
+                return {}
+            columns = _table_columns(conn, LISTING_RELATIONS_TABLE)
+            if not set(LISTING_RELATION_COLUMNS) <= columns:
+                return {}
+            members = _group_members(conn, wanted)
+            as_alternative = _relation_rows(conn, wanted, by_alternative=True)
+            by_listing: dict[tuple[str, str], list[dict[str, str]]] = {}
+            for row in as_alternative:
+                by_listing.setdefault((row["alt_src"], row["alt_id"]), []).append(row)
+            anchors = {
+                (row["src"], row["id"])
+                for row in as_alternative
+                if row["relation"] == RELATION_ALTERNATIVE
+            }
+            anchor_members = _group_members(conn, anchors)
+            all_members = {
+                member
+                for group in (*members.values(), *anchor_members.values())
+                for member in group
+            }
+            by_anchor: dict[tuple[str, str], list[dict[str, str]]] = {}
+            for row in _relation_rows(conn, all_members, by_alternative=False):
+                by_anchor.setdefault((row["src"], row["id"]), []).append(row)
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+
+    result: dict[tuple[str, str], list[RelatedListing]] = {}
+    for identity in wanted:
+        own_group = set(members.get(identity) or [identity])
+        found: dict[tuple[str, str], RelatedListing] = {}
+
+        for member in sorted(own_group):
+            for row in by_anchor.get(member, ()):
+                _add_related(
+                    found,
+                    own_group,
+                    _related(row, row["alt_src"], row["alt_id"], row["relation"]),
+                )
+        for row in by_listing.get(identity, ()):
+            anchor = (row["src"], row["id"])
+            if row["relation"] != RELATION_ALTERNATIVE:
+                _add_related(
+                    found,
+                    own_group,
+                    _related(row, anchor[0], anchor[1], RELATION_AMBIGUOUS),
+                )
+                continue
+            for member in anchor_members.get(anchor) or [anchor]:
+                _add_related(
+                    found,
+                    own_group,
+                    _related(row, member[0], member[1], RELATION_CANONICAL),
+                )
+                for sibling in by_anchor.get(member, ()):
+                    _add_related(
+                        found,
+                        own_group,
+                        _related(
+                            sibling,
+                            sibling["alt_src"],
+                            sibling["alt_id"],
+                            sibling["relation"],
+                        ),
+                    )
+        if found:
+            result[identity] = sorted(
+                found.values(), key=lambda item: (item.site, item.external_id)
+            )
+    return result
 
 
 def vndb_dev_statuses(vn_ids: Sequence[str]) -> dict[str, int]:

@@ -63,6 +63,7 @@ export const MATCH_REASON_LABELS: Record<GameMatchReason, string> = {
   several_ids: "IDs point to different games",
   truncated: "Too many similar names to be sure",
   more_candidates: "More games match than shown",
+  edition: "Several editions of this game match",
 };
 
 /** Plain words for why an unsure match needs review. */

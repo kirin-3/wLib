@@ -16,8 +16,10 @@ export type SitesOff = readonly string[];
 
 // The backend's rule (`core/sources/identity.py` `source_in_use()`): no source
 // of a site turned off in Settings; the LC thread unless turned off for the
-// game; the F95 thread and the first link of another provider site unless its
-// key is in the game's ignored sources.
+// game; the F95 thread unless its key is in the game's ignored sources; and
+// another provider site while one of its links is not ignored (a game may hold
+// several listings of a site; the first one not ignored, or the one the user
+// chose, is its default).
 export function sourceInUse(game: OwnSources, site: string, sitesOff: SitesOff = []): boolean {
   if (sitesOff.includes(site)) return false;
   if (site === "f95") {
@@ -26,9 +28,8 @@ export function sourceInUse(game: OwnSources, site: string, sitesOff: SitesOff =
   }
   if (site === "lc") return !!game.lc_url?.trim() && game.lc_mode !== "off";
   if (!PROVIDER_SITES.has(site)) return false;
-  const link = game.links?.find((item) => item.source === site);
-  if (!link) return false;
-  return !(game.ignored_sources ?? []).includes(`${site}:${link.id}`);
+  const ignored = game.ignored_sources ?? [];
+  return (game.links ?? []).some((item) => item.source === site && !ignored.includes(`${site}:${item.id}`));
 }
 
 // The backend's rule (`core/sources/identity.py` `has_check_source()`): a

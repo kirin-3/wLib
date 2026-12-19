@@ -34,11 +34,12 @@ from core.sources.field_state import (
     seed_observations,
 )
 from core.sources.fields import AcquisitionPath
-from core.sources.game_sources import sources_for_games
+from core.sources.game_sources import sources_for_games, sources_for_games_detailed
 from core.sources.selection import FieldEvidence, chosen_values
 from core.sources.identity import (
     game_identities,
     has_identity,
+    own_listings,
     source_in_use,
     uses_source,
 )
@@ -234,16 +235,18 @@ _ELIGIBILITY_COLUMNS = (
     "lc_mode",
     "lc_dismissed",
     "ignored_sources",
+    database.SOURCE_LISTINGS_COLUMN,
 )
 
 
 def _eligibility_key(game: Mapping[str, object]) -> tuple[object, ...]:
     raw_links = game.get("links")
+    # In link order: the first link of a site not ignored is its default.
     links = (
-        sorted(
+        [
             (str(item.get("source") or ""), str(item.get("id") or ""))
             for item in cast(list[Mapping[str, object]], raw_links)
-        )
+        ]
         if isinstance(raw_links, list)
         else []
     )
@@ -308,9 +311,12 @@ def resolve_games(
         if not chunk_games:
             continue
 
-        sources_by_game = sources_for_games(
+        details_by_game = sources_for_games_detailed(
             chunk_games, lc_enabled=before.lc_enabled, lc_plus=before.lc_plus
         )
+        sources_by_game = {
+            game_id: detail.sources for game_id, detail in details_by_game.items()
+        }
         loaded_by_id: dict[int, Mapping[str, object]] = {
             int(str(game["id"])): game for game in chunk_games
         }
@@ -526,9 +532,17 @@ def resolve_games(
                         database.prune_game_source_states(
                             gid, kept_sites, connection=conn
                         )
+                    # Every listing the game holds or may fall back to keeps
+                    # its own evidence, so switching listings moves nothing.
+                    detail = details_by_game.get(gid)
+                    kept_listings = [
+                        *identities,
+                        *own_listings(linked),
+                        *(detail.fallback if detail is not None else ()),
+                    ]
                     prune_evidence(
                         gid,
-                        [(ref.site, ref.external_id) for ref in identities],
+                        [(ref.site, ref.external_id) for ref in kept_listings],
                         connection=conn,
                     )
 
@@ -710,6 +724,16 @@ def snapshot_game_undo_fields(
         "ignored_sources": database.normalize_ignored_sources(
             game.get("ignored_sources")
         ),
+        # None restores "never chosen".
+        database.SOURCE_LISTINGS_COLUMN: (
+            database.normalize_source_listings(
+                game.get(database.SOURCE_LISTINGS_COLUMN)
+            )
+            if database.source_listings_chosen(
+                game.get(database.SOURCE_LISTINGS_COLUMN)
+            )
+            else None
+        ),
         BASELINE_COLUMN: game.get(BASELINE_COLUMN),
     }
     if own_lc is not None:
@@ -721,7 +745,7 @@ def snapshot_game_undo_fields(
         | set(RESOLVED_FIELDS)
         | {"rating_count", "rating_updated_at", "tags", *_HIDDEN_TAG_COLUMNS}
     )
-    for key in keys:
+    for key in keys - {database.SOURCE_LISTINGS_COLUMN}:
         if key in game:
             value = game.get(key)
             if isinstance(value, str) and key == "ignored_sources":

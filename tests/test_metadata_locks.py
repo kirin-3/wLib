@@ -743,7 +743,7 @@ def test_late_edit_between_read_and_commit_is_kept(monkeypatch, reset):
     assert database.get_game(game_id)["developer"] == "Dev"
     assert _page(game_id, {"developer": "Dev 2"}, "2026-11-02T00:00:00Z")
 
-    real_sources = service.sources_for_games
+    real_sources = service.sources_for_games_detailed
     edited = False
 
     def edit_while_reading(games, **kwargs):
@@ -754,7 +754,7 @@ def test_late_edit_between_read_and_commit_is_kept(monkeypatch, reset):
             _ = database.update_game(game_id, {"developer": "Typed by user"})
         return found
 
-    monkeypatch.setattr(service, "sources_for_games", edit_while_reading)
+    monkeypatch.setattr(service, "sources_for_games_detailed", edit_while_reading)
     forced = {game_id: frozenset({"developer"})} if reset else None
     _ = service.resolve_games([game_id], force_fields=forced)
     assert edited
@@ -779,7 +779,7 @@ def test_site_turned_off_gives_no_late_value(monkeypatch):
     assert game_id is not None
     assert _page(game_id, {"engine": "Ren'Py"}, "2026-11-01T00:00:00Z")
 
-    real_sources = service.sources_for_games
+    real_sources = service.sources_for_games_detailed
     turned_off = False
 
     def turn_off_while_reading(games, **kwargs):
@@ -790,7 +790,7 @@ def test_site_turned_off_gives_no_late_value(monkeypatch):
             database.update_settings({"sources_off": json.dumps(["f95"])})
         return found
 
-    monkeypatch.setattr(service, "sources_for_games", turn_off_while_reading)
+    monkeypatch.setattr(service, "sources_for_games_detailed", turn_off_while_reading)
     _ = _resolve(game_id)
     assert turned_off
     # Eligibility was checked again inside the write transaction.

@@ -2879,3 +2879,41 @@ def test_sync_manual_details_round_trip_absent_keys_and_repeated_titles(
         "https://cdn.example.com/a1.png"
     ]
     assert b_after_old[uid_second]["development_status"] == "ongoing"
+
+
+def test_source_listing_sync_distinguishes_older_omission_from_clear(
+    tmp_path, monkeypatch
+):
+    location = MemoryLocation()
+    game_id = database.add_game(
+        "Editions", "", f95_url="https://f95zone.to/threads/fixture.75/"
+    )
+    choices = {"animesharing": "2100000", "dlsite": "RJ01748604"}
+    database.update_game(game_id, {"source_listings": choices})
+    assert manager(location).run()["state"] == "idle"
+    assert (
+        json.loads(location.data)["games"][0]["metadata"]["source_listings"] == choices
+    )
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "second.db"))
+    database.init_db()
+    other = manager(location)
+    assert other.run()["state"] == "idle"
+    assert database.get_all_games()[0]["source_listings"] == choices
+
+    older = json.loads(location.data)
+    del older["games"][0]["metadata"]["source_listings"]
+    older["games"][0]["metadata"]["title"] = "Renamed on older device"
+    older["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
+    location.change(older)
+    assert other.run()["state"] == "idle"
+    game = database.get_all_games()[0]
+    assert game["title"] == "Renamed on older device"
+    assert game["source_listings"] == choices
+    assert database.get_game_links(game["id"]) == []
+
+    older["games"][0]["metadata"]["source_listings"] = {}
+    older["sync"]["modified_at"] = "2099-01-02T00:00:00Z"
+    location.change(older)
+    assert other.run()["state"] == "idle"
+    assert database.get_all_games()[0]["source_listings"] == {}

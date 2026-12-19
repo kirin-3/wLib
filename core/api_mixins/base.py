@@ -1996,7 +1996,7 @@ class ApiBase:
         from core.source_choices import local_only
         from core.sources import registry
         from core.sources.base import CheckOptions, CheckServices
-        from core.sources.game_sources import sources_for_games
+        from core.sources.game_sources import sources_for_checks
 
         if automatic and local_only():
             return {
@@ -2051,7 +2051,7 @@ class ApiBase:
                 CheckServices(
                     scraper=self.scraper,
                     pages=self._f95_pages(),
-                    sources=sources_for_games,
+                    sources=sources_for_checks,
                 )
             )
         ]

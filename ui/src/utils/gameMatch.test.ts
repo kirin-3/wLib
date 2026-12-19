@@ -223,5 +223,6 @@ test("default selection prefers the payload's choice and reasons read as words",
     formatMatchReasons(["tie", "more_candidates"]),
     "Several games have this name · More games match than shown",
   );
+  assert.equal(formatMatchReasons(["edition"]), "Several editions of this game match");
   assert.equal(formatMatchReasons(undefined), "");
 });

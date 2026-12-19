@@ -135,6 +135,63 @@ def normalize_ignored_sources(value: object) -> list[str]:
     return cleaned
 
 
+# Game column: the listing the user chose as the default of a provider, a JSON
+# object `{"<provider>": "<listing id>"}`. Portable (backup and sync). Blank
+# means never chosen; `{}` is an explicit clear, so an older file that lacks
+# the key never clears a choice. F95 and LC are never stored: their default is
+# always the thread in `f95_url` and `lc_url` (a new thread needs replacement).
+SOURCE_LISTINGS_COLUMN = "source_listings"
+FORUM_PROVIDERS: frozenset[str] = frozenset({"f95", "lc"})
+_LISTING_ID_MAX = 200
+
+
+def normalize_listing_id(site: str, value: object) -> str:
+    """A listing ID in the form its provider stores ("" when unusable)."""
+    if not isinstance(value, str | int) or isinstance(value, bool):
+        return ""
+    text = str(value).strip()
+    if not text or len(text) > _LISTING_ID_MAX or not text.isprintable():
+        return ""
+    if site == "dlsite":
+        return text.upper()
+    if site in ("vndb", "itch"):
+        return text.lower()
+    return text
+
+
+def normalize_source_listings(value: object) -> dict[str, str]:
+    """`{provider: listing id}` of a `source_listings` value, in provider order.
+
+    Unknown providers, F95, LC and unusable IDs are dropped; blank or
+    unreadable values give `{}`.
+    """
+    if isinstance(value, str):
+        if not value.strip():
+            return {}
+        try:
+            value = cast(object, json.loads(value))
+        except (ValueError, TypeError):
+            return {}
+    if not isinstance(value, Mapping):
+        return {}
+    raw = cast(Mapping[object, object], value)
+    cleaned: dict[str, str] = {}
+    for site in BUILTIN_PROVIDER_ORDER:
+        if site in FORUM_PROVIDERS or site not in raw:
+            continue
+        listing_id = normalize_listing_id(site, raw[site])
+        if listing_id:
+            cleaned[site] = listing_id
+    return cleaned
+
+
+def source_listings_chosen(value: object) -> bool:
+    """Whether a stored `source_listings` value was ever written (`{}` included)."""
+    if isinstance(value, str):
+        return bool(value.strip())
+    return isinstance(value, Mapping)
+
+
 def normalize_sources_off(value: object) -> list[str]:
     """The known provider ids of a `sources_off` value, in provider order."""
     if isinstance(value, str):
