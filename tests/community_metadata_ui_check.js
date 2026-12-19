@@ -17,6 +17,7 @@ async page => {
       await page.reload();
       await page.locator('[data-game-id="91"]').click();
       const dialog = page.getByRole("dialog").first();
+      await dialog.getByTestId("sources-manage-toggle").click();
       const details = dialog.locator("[data-source-observations]");
       await details.first().waitFor();
       const labels = await details.allInnerTexts();

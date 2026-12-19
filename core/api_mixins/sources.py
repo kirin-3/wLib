@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 import sqlite3
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping, Sequence
+from dataclasses import dataclass
 from typing import cast
 
 from core import database, lewdcorner
@@ -19,6 +20,9 @@ from core.metadata_preferences import (
     read_field_orders,
 )
 from core.sources.base import RESOLVED_FIELDS, Capability, SourceProvider, SourceRef
+from core.sources.evidence_storage import FieldOrigin
+from core.sources.issues import SourceSuggestion
+from core.sources.selection import Candidate, FieldDecision
 from core.sources.game_sources import (
     LISTING_OWN,
     SourceListing,
@@ -109,8 +113,73 @@ def _dev_status(
     return status if status in ("completed", "abandoned") else "ongoing"
 
 
+@dataclass(frozen=True)
+class _FieldState:
+    decisions: Mapping[str, FieldDecision]
+    candidates: Sequence[Candidate]
+    chosen: Mapping[str, object]
+    origins: Mapping[str, FieldOrigin]
+    blocked: Collection[tuple[str, str]]
+    orders: Mapping[str, list[str]]
+
+
+def _field_state(
+    game: dict[str, object], active: Sequence[SourceRef], stored_primary: str
+) -> _FieldState:
+    """Each shared field's decision from local data (clears a blocked cover)."""
+    from core.sources.field_state import blocked_cover, unavailable_origins
+
+    gid = int(str(game["id"]))
+    values, evidence = effective_source_state(game, active)
+    by_game = database.get_field_origins([gid])
+    origins = by_game.get(gid, {})
+    blocked = unavailable_origins(by_game)
+    if blocked_cover(game, origins, blocked):
+        game["cover_image_path"] = ""
+    chosen = choose(game, active, values, primary=stored_primary)
+    protected = (effective_locked_fields(game) & set(RESOLVED_FIELDS)) | set(
+        user_set_fields(game, chosen)
+    )
+    orders = read_field_orders()
+    decisions, candidates = decide(
+        game,
+        active,
+        values,
+        primary=stored_primary,
+        evidence=evidence,
+        protected=frozenset(protected),
+        orders=orders,
+    )
+    return _FieldState(decisions, candidates, chosen, origins, blocked, orders)
+
+
 class SourcesMixin(ApiBase):
     """Bridge methods exposed for the Game Details Sources section and field resets."""
+
+    def _reviewed_suggestions(
+        self, game: Mapping[str, object]
+    ) -> list[tuple[SourceSuggestion, str]]:
+        """The game's suggestions computed again now, each with its revision.
+
+        Reads the current library (claims), catalog and settings; never a
+        request or a write.
+        """
+        from core.dlsite_import import owned_game_ids
+        from core.sources.issues import source_issue_report, suggestion_revision
+
+        gid = int(str(game["id"]))
+        off = sites_off()
+        report = source_issue_report(
+            [game], off=off, dlsite_owned_ids=owned_game_ids([game])
+        )
+        try:
+            sha = self.catalog.installed_sha256() or ""
+        except (OSError, sqlite3.Error):
+            sha = ""
+        return [
+            (row, suggestion_revision(game, row, catalog_sha256=sha, off=off))
+            for row in report.suggestions.get(gid, [])
+        ]
 
     def get_game_sources(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
@@ -216,6 +285,141 @@ class SourcesMixin(ApiBase):
             "user_set": user_set,
         }
 
+    def get_game_source_summary(self, game_id: object) -> dict[str, object]:
+        """Each provider the game uses and its effective roles, in one call.
+
+        Composes the readers behind the detailed views (sources, listings,
+        field decisions, tracking) from local data only: no request, no
+        write. Alternate listings are counted under their provider. A field
+        whose saved choice gives no value names its fallback; when the
+        chosen site is off or restricted on this device the reason is only
+        `policy`, so a hidden provider is never named.
+        """
+        gid = self._coerce_db_id(game_id)
+        if gid is None:
+            return {"success": False, "error": "Invalid game id"}
+        game = _load_game_with_links(gid)
+        if game is None:
+            return {
+                "success": False,
+                "error": "Game not found",
+                "error_code": "game_not_found",
+            }
+        from core import game_lookup
+        from core.sources.tracking import read_global_policy, tracking_for_games
+
+        detail = sources_for_games_detailed([game], with_listings=True).get(gid)
+        active = detail.sources if detail is not None else []
+        ignored = detail.ignored if detail is not None else []
+        listings = detail.listings if detail is not None else []
+        off = sites_off()
+        stored_primary = database.normalize_primary_source(game.get("primary_source"))
+        active_primary = effective_primary(active, stored_primary)
+        state = _field_state(game, active, stored_primary)
+        tracking = tracking_for_games([game], global_policy=read_global_policy()).get(
+            gid
+        )
+        values = source_values_for_game(game, active)
+
+        own_off = [
+            ref
+            for ref in game_identities(game)
+            if not source_in_use(game, ref, off=off)
+        ]
+        fields_by_site: dict[str, list[str]] = {}
+        fallbacks: list[dict[str, object]] = []
+        for name in RESOLVED_FIELDS:
+            decision = state.decisions[name]
+            if decision.site and decision.reason != "protected":
+                fields_by_site.setdefault(decision.site, []).append(name)
+            if not decision.dormant:
+                continue
+            chosen_site = decision.dormant.split(":", 1)[0]
+            current = get_provider(decision.site) if decision.site else None
+            # Off or unknown here: never named (a restricted provider).
+            hidden = chosen_site in off or get_provider(chosen_site) is None
+            chosen_provider = None if hidden else get_provider(chosen_site)
+            fallbacks.append(
+                {
+                    "field": name,
+                    # `policy`: the choice cannot be used on this device.
+                    "reason": "policy" if hidden else "no_value",
+                    "choice_name": chosen_provider.display_name
+                    if chosen_provider
+                    else "",
+                    "site": decision.site,
+                    "display_name": current.display_name if current else "",
+                }
+            )
+
+        listing_counts: dict[str, int] = {}
+        for item in listings:
+            if not item.ignored and item.ref.site not in off:
+                listing_counts[item.ref.site] = listing_counts.get(item.ref.site, 0) + 1
+
+        providers: list[dict[str, object]] = []
+        for ref in sorted(
+            [*active, *own_off], key=lambda ref: provider_order(ref.site)
+        ):
+            provider = get_provider(ref.site)
+            is_off = ref in own_off
+            roles: list[str] = []
+            fields = [] if is_off else fields_by_site.get(ref.site, [])
+            if not is_off:
+                if ref.site == active_primary:
+                    roles.append("primary")
+                if any(f not in ("cover_image_path", "rating") for f in fields):
+                    roles.append("details")
+                if "cover_image_path" in fields:
+                    roles.append("cover")
+                if "rating" in fields:
+                    roles.append("rating")
+                if tracking is not None and tracking.version.site == ref.site:
+                    roles.append("version")
+                if tracking is not None and tracking.status.site == ref.site:
+                    roles.append("status")
+            src_vals: Mapping[str, object] = {} if is_off else values.get(ref.site, {})
+            count = listing_counts.get(ref.site, 0)
+            providers.append(
+                {
+                    "site": ref.site,
+                    "display_name": provider.display_name if provider else ref.site,
+                    "external_id": ref.external_id,
+                    "url": ref.url,
+                    "origin": ref.origin,
+                    "primary": not is_off and ref.site == active_primary,
+                    "turned_off": is_off,
+                    "site_off": ref.site in off,
+                    "rating": str(src_vals.get("rating") or ""),
+                    "roles": roles,
+                    "fields": fields,
+                    "alternates": max(0, count - 1),
+                    "attachable": ref.origin == "group"
+                    and ref.site not in off
+                    and not _attach_problem(game, ref),
+                }
+            )
+        own_keys = {ref.key for ref in own_off}
+        return {
+            "success": True,
+            "game_id": gid,
+            # `missing`: no readable catalog; only the game's own IDs show.
+            "catalog": "ready" if game_lookup.catalog_readable() else "missing",
+            "effective_primary": active_primary,
+            "primary_explicit": bool(stored_primary)
+            and stored_primary == active_primary,
+            "providers": providers,
+            "ignored_count": sum(
+                1 for ref in ignored if ref.key not in own_keys and ref.site not in off
+            ),
+            "fallbacks": fallbacks,
+            # Computed again for this review; approve with `revision`.
+            "suggestions": [
+                {**row.as_payload(), "revision": revision}
+                for row, revision in self._reviewed_suggestions(game)
+            ],
+        }
+
     def get_game_field_explanations(self, game_id: object) -> dict[str, object]:
         """Why each shared field shows its value, from local data only.
 
@@ -237,29 +441,12 @@ class SourcesMixin(ApiBase):
         detail = sources_for_games_detailed([game]).get(gid)
         active = detail.sources if detail is not None else []
         stored_primary = database.normalize_primary_source(game.get("primary_source"))
-        values, evidence = effective_source_state(game, active)
-        from core.sources.field_state import blocked_cover, unavailable_origins
-
-        by_game = database.get_field_origins([gid])
-        origins = by_game.get(gid, {})
-        blocked = unavailable_origins(by_game)
-        if blocked_cover(game, origins, blocked):
-            game["cover_image_path"] = ""
-        chosen = choose(game, active, values, primary=stored_primary)
-        protected = (effective_locked_fields(game) & set(RESOLVED_FIELDS)) | set(
-            user_set_fields(game, chosen)
-        )
-        orders = read_field_orders()
-        decisions, candidates = decide(
-            game,
-            active,
-            values,
-            primary=stored_primary,
-            evidence=evidence,
-            protected=frozenset(protected),
-            orders=orders,
-        )
+        state = _field_state(game, active, stored_primary)
+        decisions, candidates = state.decisions, state.candidates
+        origins, blocked, chosen = state.origins, state.blocked, state.chosen
+        orders = state.orders
         choices = field_choices(game)
+        off_here = sites_off()
         copied = personal_fields(game)
         locked = effective_locked_fields(game)
         user_set = user_set_fields(game, chosen)
@@ -299,13 +486,21 @@ class SourcesMixin(ApiBase):
                         else f"{item.site}:{item.external_id}",
                     }
                 )
+            choice = choices.get(name, "")
+            # A choice of a site off or unknown on this device is never named:
+            # only `dormant_policy` says a saved choice waits (it stays saved).
+            chosen_site = choice.split(":", 1)[0]
+            hidden = bool(choice) and (
+                chosen_site in off_here or get_provider(chosen_site) is None
+            )
             fields.append(
                 {
                     "field": name,
                     # This game's choice for the field ("" inherits) and, when
                     # it gave no value, the same choice reported as dormant.
-                    "choice": choices.get(name, ""),
-                    "dormant": decision.dormant,
+                    "choice": "" if hidden else choice,
+                    "dormant": "" if hidden else decision.dormant,
+                    "dormant_policy": hidden,
                     "personal": name in copied,
                     "user_set": name in user_set,
                     "locked": name in locked,
@@ -452,13 +647,19 @@ class SourcesMixin(ApiBase):
         }
 
     def attach_game_source(
-        self, game_id: object, site: object, external_id: object
+        self,
+        game_id: object,
+        site: object,
+        external_id: object,
+        revision: object = "",
     ) -> dict[str, object]:
-        """Save a catalog partner the game shows as a source to the game itself.
+        """Save a current catalog partner or an explicitly reviewed suggestion.
 
-        Only a partner the game currently derives (its catalog group, the LC
-        rules, not cleared or ignored) on a site the game has no own identity
-        for, and that no other game owns, is saved.
+        Without a revision only active group partners qualify. Both paths
+        require an empty site and an unclaimed listing. With the `revision` of a
+        reviewed suggestion (`get_game_source_summary`), the suggestion is
+        computed again first: when the game, the library, the catalog or the
+        settings changed what it offers, nothing is saved (`stale`).
         """
         gid = self._coerce_db_id(game_id)
         if gid is None:
@@ -474,17 +675,39 @@ class SourcesMixin(ApiBase):
         ext_id = str(external_id or "").strip()
         if normalized_site not in PROVIDER_IDS or not ext_id:
             return {"success": False, "error": "Invalid source identity"}
-        detail = sources_for_games_detailed([game]).get(gid)
-        ref = next(
-            (
-                item
-                for item in (detail.sources if detail is not None else [])
-                if item.origin == "group"
-                and item.site == normalized_site
-                and item.external_id == ext_id
-            ),
-            None,
-        )
+        if not isinstance(revision, str) or len(revision) > 64:
+            return {"success": False, "error": "Invalid suggestion revision"}
+        if revision and not any(
+            row.site == normalized_site
+            and row.external_id == ext_id
+            and current == revision
+            for row, current in self._reviewed_suggestions(game)
+        ):
+            return {
+                "success": False,
+                "error": "This suggestion is no longer current",
+                "error_code": "stale",
+            }
+        if revision:
+            # The freshly verified partner may come only from a retained,
+            # inactive link. It has no row among the game's active sources.
+            provider = get_provider(normalized_site)
+            url = provider.url_for_id(ext_id) if provider else ""
+            ref = (
+                SourceRef(normalized_site, ext_id, url, origin="group") if url else None
+            )
+        else:
+            detail = sources_for_games_detailed([game]).get(gid)
+            ref = next(
+                (
+                    item
+                    for item in (detail.sources if detail is not None else [])
+                    if item.origin == "group"
+                    and item.site == normalized_site
+                    and item.external_id == ext_id
+                ),
+                None,
+            )
         if ref is None or ref.site in sites_off():
             return {
                 "success": False,

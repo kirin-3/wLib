@@ -164,11 +164,14 @@ export const reasonText = (
   siteName: string,
   field: OrderField,
   dormant = "",
+  policy = false,
 ): string => {
   const label = FIELD_ORDER_LABELS[field].toLowerCase();
-  const fallback = dormant
-    ? `Your choice ${choiceLabel(dormant)} has no ${label} now. It comes back when it has one. `
-    : "";
+  const fallback = policy
+    ? "Your chosen source is not available on this device. You can change this in Settings. "
+    : dormant
+      ? `Your choice ${choiceLabel(dormant)} has no ${label} now. It comes back when it has one. `
+      : "";
   switch (reason) {
     case "protected":
       return "Your value. Sources do not change it.";

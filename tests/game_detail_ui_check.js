@@ -117,6 +117,9 @@ async (page) => {
     check((await ratingCard.locator(".summary-label").innerText()).trim() === "F95 rating" && (await ratingCard.locator(".summary-value").innerText()).trim() === "4.2", "The rating card must show the F95 source rating");
     check(await sources.locator(".source-row").filter({ hasText: "F95Zone" }).locator(".source-rating").count() === 0, "The F95 source row must not repeat the rating the card shows");
     check(await sources.locator(".source-row").filter({ hasText: "DLsite" }).locator(".source-rating").count() === 1, "Other source rows keep their own rating");
+    // The detailed controls open on request (redesign-game-source-management).
+    check(await dialog.getByTestId("sources-help").count() === 0, "Source controls must stay closed until asked for");
+    await dialog.getByTestId("sources-manage-toggle").click();
     check(await dialog.getByTestId("sources-help").isVisible(), "Sources must explain Primary, From catalog, Ignore and Turn off");
     check(await dialog.getByRole("button", { name: "Remove tag Fantasy" }).isVisible(), "Tags must be expanded by default");
     check(await save.count() === 0, "The dialog must have no Save changes button: every field saves on its own");

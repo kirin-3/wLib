@@ -26,6 +26,8 @@ async page => {
       await page.reload();
       await page.locator('[data-game-id="92"]').click();
       let dialog = page.getByRole("dialog").first();
+      // Listing details are in the source controls (redesign-game-source-management).
+      await dialog.getByTestId("sources-manage-toggle").click();
       const details = dialog.locator("[data-source-observations]");
       await details.first().waitFor();
       const labels = (await details.allInnerTexts()).join(" | ");
@@ -41,7 +43,8 @@ async page => {
       await page.locator('[data-game-id="93"]').click();
       dialog = page.getByRole("dialog").first();
       // Rows and their labels come in the same answer.
-      await dialog.locator(".source-row").filter({ hasText: "Steam" }).first().waitFor();
+      await dialog.getByTestId("sources-manage-toggle").click();
+      await dialog.locator("#detail-sources-manage .source-row").filter({ hasText: "Steam" }).first().waitFor();
       check(!await dialog.locator("[data-source-observations]").count(), "older shape gives no labels");
       await page.keyboard.press("Escape");
     }

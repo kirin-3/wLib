@@ -63,7 +63,51 @@ async (page) => {
       check(await source('DLsite').isVisible(), `${theme} source visible`);
       await page.screenshot({path:`/tmp/wlib-source-${theme}.png`});
     }
-    return 'All source filters, group count, old/new presets and both themes passed.';
+    // Game details: the compact Sources summary and its paths
+    // (redesign-game-source-management).
+    await page.locator('[data-game-id="2"]').first().click();
+    const detail = page.getByRole('dialog').first();
+    const f95Row = detail.locator('[data-summary-site="f95"]');
+    await f95Row.waitFor();
+    check(await f95Row.locator('.source-primary-badge').count() === 1, 'F95 is primary in the summary');
+    check((await f95Row.locator('[data-source-roles]').innerText()).includes('Details'), 'F95 supplies details');
+    check(await detail.locator('[data-summary-site="dlsite"]').count() === 1, 'DLsite has a summary row');
+    check(await detail.getByRole('button', { name: 'Make primary' }).count() === 0, 'no field or primary controls before Manage sources');
+    // A draft on the Info tab stays while a path goes there and back.
+    await detail.getByRole('tab', { name: 'Info', exact: true }).click();
+    const draft = detail.locator('#detail-bookmark-url');
+    await draft.fill('https://example.org/draft');
+    await detail.getByRole('tab', { name: 'Overview', exact: true }).click();
+    for (const [path, section] of [['fields', 'field-sources'], ['tracking', 'tracking-sources'], ['gallery', 'gallery-sources'], ['downloads', 'download-sources'], ['tags', 'tag-sources']]) {
+      const button = detail.locator(`[data-source-path="${path}"]`);
+      await button.focus();
+      await page.keyboard.press('Enter');
+      const toggle = detail.locator(`[data-testid="${section}"] button[aria-expanded]`).first();
+      await page.waitForFunction(() => document.activeElement?.getAttribute('aria-expanded') === 'true');
+      check(await toggle.evaluate(el => el === document.activeElement), `${path}: focus moves to its view`);
+      // Escape (controller Back) returns too.
+      if (path === 'tracking') await page.keyboard.press('Escape');
+      else await detail.getByTestId('sources-return').click();
+      await page.waitForFunction(p => document.activeElement?.getAttribute('data-source-path') === p, path);
+      check(await detail.getByRole('tab', { name: 'Overview', exact: true }).getAttribute('aria-selected') === 'true', `${path}: back shows Overview`);
+    }
+    await detail.getByRole('tab', { name: 'Info', exact: true }).click();
+    check(await draft.inputValue() === 'https://example.org/draft', 'the Info draft stays');
+    await draft.fill('');
+    await detail.getByRole('tab', { name: 'Overview', exact: true }).click();
+    // Detailed controls open on request; Make primary keeps its Undo.
+    await detail.getByTestId('sources-manage-toggle').click();
+    const dlsiteControls = detail.locator('#detail-sources-manage .source-row').filter({ has: page.locator('[data-site="dlsite"]') });
+    await dlsiteControls.getByRole('button', { name: 'Make primary' }).click();
+    await page.waitForFunction(() => !!document.querySelector('[data-summary-site="dlsite"] .source-primary-badge'));
+    await page.getByRole('button', { name: 'Undo', exact: true }).last().click();
+    await page.waitForFunction(() => !!document.querySelector('[data-summary-site="f95"] .source-primary-badge'));
+    await detail.getByTestId('sources-manage-done').click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'sources-manage-toggle');
+    check(await detail.locator('#detail-sources-manage').count() === 0, 'Done closes the controls');
+    await page.keyboard.press('Escape');
+    await detail.waitFor({ state: 'hidden' });
+    return 'All source filters, group count, old/new presets, both themes, the Sources summary, its paths, draft, focus and Undo passed.';
   } finally {
     await page.evaluate(items => { for (const [key, value] of items) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); }, previous);
     await page.reload();

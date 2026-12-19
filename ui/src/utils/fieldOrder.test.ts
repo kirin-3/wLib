@@ -58,4 +58,9 @@ test("summaries, choices and reasons read plainly", () => {
     "Your choice Steam 1 has no overview now. It comes back when it has one. From F95Zone, in the automatic order.",
   );
   assert.equal(reasonText("selected", "Steam", "title"), "Follows Steam for this game.");
+  // A choice of a site off on this device is not named (redesign-game-source-management).
+  assert.equal(
+    reasonText("automatic", "F95Zone", "overview", "", true),
+    "Your chosen source is not available on this device. You can change this in Settings. From F95Zone, in the automatic order.",
+  );
 });

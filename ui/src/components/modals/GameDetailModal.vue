@@ -5,7 +5,8 @@ import { ENGINE_OPTIONS, isRpgMakerEngine, type EngineOption } from "../../utils
 import SettingsHelpLink from "../settings/SettingsHelpLink.vue";
 import { confirmAction } from "../../utils/confirm";
 import { addLeaveGuard } from "../../utils/leaveGuard";
-import { useControllerActions } from "../../utils/controllerActions";
+import { useControllerActions, type ControllerHandlers } from "../../utils/controllerActions";
+import { focusCandidates } from "../../utils/spatialFocus";
 import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
 import ListingPreview from "../ListingPreview.vue";
@@ -24,7 +25,12 @@ import { sandboxSwitchState, networkSwitchState } from "../../utils/sandbox";
 import { japaneseLocaleSwitchState, WINDOWS_TOOLS_ROUTE } from "../../utils/localeEmulator";
 import { HTML_PLAYER_OPTIONS, isHtmlTarget, normalizeHtmlPlayer, resolveWebPlayer } from "../../utils/webPlayer";
 import type { HtmlPlayerChoice } from "../../utils/webPlayer";
-import type { LocaleEmulatorStatus, SandboxStatus, SourceListingProvider } from "../../services/api";
+import type {
+  GameSourceSummaryResponse,
+  LocaleEmulatorStatus,
+  SandboxStatus,
+  SourceListingProvider,
+} from "../../services/api";
 import GameCompanionTools from "../GameCompanionTools.vue";
 import TagColorPicker from "../TagColorPicker.vue";
 import { colorForTag, loadTagColors } from "../../utils/tagColors";
@@ -100,7 +106,10 @@ import {
   resetTooltip,
   type SourceRowViewModel,
   hasCheckSource,
-  describeBenefits,
+  describeSuggestion,
+  siteLabel,
+  buildSourceSummaryRows,
+  sourceFallbackText,
 } from "../../utils/gameSources";
 import {
   buildListingGroups,
@@ -820,9 +829,126 @@ const refreshMigrateCatalogState = async () => {
   }
 };
 
-const openSingleMigrate = async () => {
+// Compact Sources summary (redesign-game-source-management): the roles
+// show at once; the detailed rows and listings open on request.
+const sourceSummary = ref<GameSourceSummaryResponse | null>(null);
+const summaryRows = computed(() => buildSourceSummaryRows(sourceSummary.value?.providers ?? []));
+// Retained links can find partners that supply no active fields yet.
+const additionalSuggestions = computed(() =>
+  (sourceSummary.value?.suggestions ?? [])
+    .filter(item => item.revision && !summaryRows.value.some(row =>
+      row.site === item.site && row.externalId === item.external_id && row.canAttach,
+    ))
+    .map(item => ({
+      site: item.site,
+      displayName: siteLabel(item.site),
+      externalId: item.external_id,
+      benefit: describeSuggestion(item.benefits, item.observed),
+    })),
+);
+const summaryFallbacks = computed(() =>
+  (sourceSummary.value?.fallbacks ?? []).map((item) => ({ ...item, text: sourceFallbackText(item) })),
+);
+const summaryCatalogMissing = computed(() => sourceSummary.value?.catalog === "missing");
+const sourcesManageOpen = ref(false);
+const sourceListingsOpen = ref(false);
+// The control that opened a secondary view, so Back returns focus to it.
+let sourcesManageOpener: HTMLElement | null = null;
+const openerOf = (event?: Event): HTMLElement | null =>
+  event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+const focusSoon = (target: () => HTMLElement | null | undefined) =>
+  void nextTick(() => target()?.focus({ preventScroll: false }));
+
+const toggleSourcesManage = (event?: Event, listings = false) => {
+  if (sourcesManageOpen.value && !listings) {
+    closeSourcesManage();
+    return;
+  }
+  sourcesManageOpener = openerOf(event);
+  sourcesManageOpen.value = true;
+  // A disclosure keeps focus on its button; a listings path moves to the listings.
+  if (listings) {
+    sourceListingsOpen.value = true;
+    focusSoon(() => modalRef.value?.querySelector<HTMLElement>("[data-testid='source-listings'] > summary"));
+  }
+};
+/** Close the detailed controls; focus goes back to the control that opened them. */
+const closeSourcesManage = () => {
+  sourcesManageOpen.value = false;
+  sourceListingsOpen.value = false;
+  const opener = sourcesManageOpener;
+  sourcesManageOpener = null;
+  // A reload can render the summary row again: find the same control by site.
+  const site = opener?.closest<HTMLElement>("[data-summary-site]")?.dataset.summarySite;
+  focusSoon(() => {
+    if (opener?.isConnected) return opener;
+    const again = site
+      ? modalRef.value?.querySelector<HTMLElement>(`[data-summary-site='${CSS.escape(site)}'] [data-summary-alternates]`)
+      : null;
+    return again ?? modalRef.value?.querySelector<HTMLElement>("[data-testid='sources-manage-toggle']");
+  });
+};
+
+// Paths from the summary into the specialist views of the Info tab. Their
+// drafts stay: the Info panel is only hidden while another tab shows.
+type SourcePath = "fields" | "tags" | "gallery" | "tracking" | "downloads";
+const SOURCE_PATH_SECTIONS: Record<SourcePath, string> = {
+  fields: "field-sources",
+  tags: "tag-sources",
+  gallery: "gallery-sources",
+  tracking: "tracking-sources",
+  downloads: "download-sources",
+};
+const SOURCE_PATH_LABELS: Record<SourcePath, string> = {
+  fields: "Compare fields",
+  tags: "Tags",
+  gallery: "Screenshots",
+  tracking: "Updates and status",
+  downloads: "Downloads",
+};
+const sourcePaths = Object.keys(SOURCE_PATH_LABELS) as SourcePath[];
+const sourcesReturn = ref<{ path: SourcePath; opener: HTMLElement | null } | null>(null);
+const openSourcePath = (path: SourcePath, event?: Event) => {
+  sourcesReturn.value = { path, opener: openerOf(event) };
+  selectTab("Info");
+  void nextTick(() => {
+    const section = modalRef.value?.querySelector<HTMLElement>(`[data-testid='${SOURCE_PATH_SECTIONS[path]}']`);
+    const toggle = section?.querySelector<HTMLButtonElement>("button[aria-expanded]");
+    if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+    section?.scrollIntoView({ block: "start", behavior: detailScrollBehavior() });
+    toggle?.focus({ preventScroll: true });
+  });
+};
+/** Back from a specialist view to the Sources summary, focusing the path that opened it. */
+const returnToSources = () => {
+  const target = sourcesReturn.value;
+  if (!target) return false;
+  sourcesReturn.value = null;
+  selectTab("Overview");
+  focusSoon(() =>
+    target.opener?.isConnected
+      ? target.opener
+      : modalRef.value?.querySelector<HTMLElement>(`[data-source-path='${target.path}']`),
+  );
+  return true;
+};
+// Any other tab change ends the way back.
+watch(activeTab, (tab) => {
+  if (tab !== "Info") sourcesReturn.value = null;
+});
+
+// Migrate disables its button while it matches: remember it to focus it again.
+let migrateOpener: HTMLElement | null = null;
+/** The Migrate button once its review closed; the dialog focuses it again. */
+const takeMigrateOpener = (): HTMLElement | null => {
+  const opener = migrateOpener;
+  migrateOpener = null;
+  return opener?.isConnected ? opener : null;
+};
+const openSingleMigrate = async (event?: Event) => {
   const game = props.game;
   if (!game || migrateBusy.value || migrateDisabledReason.value) return;
+  migrateOpener = openerOf(event);
   migrateBusy.value = true;
   try {
     const resp = await api.matchLibraryGames([game.id], true);
@@ -860,6 +986,10 @@ const openSingleMigrate = async () => {
     notifyError(String(error));
   } finally {
     migrateBusy.value = false;
+    if (!migrateReviewOpen.value) {
+      const opener = takeMigrateOpener();
+      void nextTick(() => opener?.focus());
+    }
   }
 };
 
@@ -993,43 +1123,58 @@ const resetMatchRejections = async () => {
 
 // Bumped after each sources load, so "Where fields come from" reads again.
 const sourcesRevision = ref(0);
+const sourceLoadFailed = ref(false);
+const clearSourceReview = () => {
+  rawGameSources.value = [];
+  rawIgnoredSources.value = [];
+  rawListingProviders.value = [];
+  sourceUserSet.value = {};
+  sourceSummary.value = null;
+};
 const loadGameSources = async (explicitId?: number) => {
   const id = explicitId ?? props.game?.id;
+  if (!isOpen.value || typeof id !== "number" || id !== props.game?.id) return;
   const request = ++sourcesRequestId;
-  if (!isOpen.value || typeof id !== "number") {
-    rawGameSources.value = [];
-    rawIgnoredSources.value = [];
-    rawListingProviders.value = [];
-    sourceUserSet.value = {};
-    return;
-  }
+  sourceLoadFailed.value = false;
   try {
-    const [result, listings] = await Promise.all([api.getGameSources(id), api.getGameSourceListings(id)]);
+    const [result, listings, summary] = await Promise.all([
+      api.getGameSources(id),
+      api.getGameSourceListings(id),
+      api.getGameSourceSummary(id),
+    ]);
     if (request !== sourcesRequestId) return;
-    if (result.success) {
-      rawGameSources.value = result.sources ?? [];
-      rawIgnoredSources.value = result.ignored_sources ?? [];
-      sourceUserSet.value = result.user_set ?? {};
+    if (!result.success || !listings.success || !summary.success) {
+      clearSourceReview();
+      sourceLoadFailed.value = true;
+      return;
     }
-    if (listings.success) rawListingProviders.value = listings.providers ?? [];
+    rawGameSources.value = result.sources ?? [];
+    rawIgnoredSources.value = result.ignored_sources ?? [];
+    sourceUserSet.value = result.user_set ?? {};
+    rawListingProviders.value = listings.providers ?? [];
+    sourceSummary.value = summary;
     sourcesRevision.value += 1;
   } catch {
-    // Keep existing source state on transient errors.
+    if (request !== sourcesRequestId) return;
+    clearSourceReview();
+    sourceLoadFailed.value = true;
   }
 };
 
 watch(
   () => [isOpen.value, props.game] as const,
-  ([open, game]) => {
+  ([open, game], previous) => {
+    if (!open || game?.id !== previous?.[1]?.id) {
+      ++sourcesRequestId;
+      clearSourceReview();
+      sourceLoadFailed.value = false;
+      migrateReviewOpen.value = false;
+      sourcesManageOpen.value = false;
+      sourcesReturn.value = null;
+    }
     if (open && typeof game?.id === "number") {
       void loadGameSources(game.id);
       void refreshMigrateCatalogState();
-    } else if (!open) {
-      rawGameSources.value = [];
-      rawIgnoredSources.value = [];
-      rawListingProviders.value = [];
-      sourceUserSet.value = {};
-      migrateReviewOpen.value = false;
     }
   },
   { immediate: true },
@@ -1178,13 +1323,21 @@ const replaceThread = async (group: ListingGroupView, row: ListingRowView) => {
 };
 
 // Save a catalog partner to the game: it becomes the game's own source.
-const attachSource = async (source: SourceRowViewModel) => {
+const attachSource = async (source: Pick<SourceRowViewModel, "site" | "displayName" | "externalId">) => {
   const gameId = props.game?.id;
   if (typeof gameId !== "number" || sourcesBusy.value) return;
   sourcesBusy.value = true;
   try {
-    const result = await api.attachGameSource(gameId, source.site, source.externalId);
+    const found = reviewedSuggestion(source);
+    const revision = found?.revision ?? "";
+    const result = await api.attachGameSource(gameId, source.site, source.externalId, revision);
     if (!result.success) {
+      if (result.error_code === "stale") {
+        // Something changed since the review: show the current state again.
+        await loadGameSources(gameId);
+        notifyError("This suggestion changed. Check the Sources section again.");
+        return;
+      }
       notifyError(result.error || "Could not save the source.");
       return;
     }
@@ -1773,12 +1926,15 @@ const gameRating = computed(() =>
 const repeatsShownRating = (source: { site: string; externalId: string }) =>
   `${source.site}:${source.externalId}` === gameRating.value.sourceKey;
 // What saving a catalog partner would add ("" when it adds nothing new).
+// Only advertise suggestions from the current review with its approval revision.
+const reviewedSuggestion = (source: { site: string; externalId: string }) =>
+  sourceSummary.value?.suggestions?.find((item) =>
+    item.site === source.site && item.external_id === source.externalId && item.revision,
+  );
 const sourceBenefitText = (source: { site: string; externalId: string; canAttach: boolean }) => {
   if (!source.canAttach) return "";
-  const found = libraryGame.value?.source_suggestions?.find(
-    (item) => item.site === source.site && item.external_id === source.externalId,
-  );
-  return found ? describeBenefits(found.benefits) : "";
+  const found = reviewedSuggestion(source);
+  return found ? describeSuggestion(found.benefits, found.observed) : "";
 };
 
 const weightedRatingNote = computed(() => {
@@ -2824,7 +2980,7 @@ const downloadJob = computed(() => (props.game ? updateDownloads.jobFor(props.ga
 const downloadStatusText = computed(() => gameDownloadStatus(downloadJob.value));
 
 const modalRef = useTemplateRef<HTMLElement>("modalRef");
-useControllerActions(modalRef, {
+const detailControllerHandlers: ControllerHandlers = {
   back: () => { if (actionsOpen.value) { closePopover("actions"); return true; } if (collectionsOpen.value) { closePopover("collections"); return true; } return false; },
   play: () => launchGame(),
   // Y opens the More menu (Check for updates, Move, Uninstall, links) from any
@@ -2833,6 +2989,26 @@ useControllerActions(modalRef, {
   prevTab: () => cycleControllerTab(-1),
   nextTab: () => cycleControllerTab(1),
   hints: [{ button: "A", label: "Select" }, { button: "B", label: "Back" }, { button: "X", label: "Play" }, { button: "Y", label: "More" }, { button: "LB/RB", label: "Tabs" }],
+};
+useControllerActions(modalRef, detailControllerHandlers);
+// In the source controls, left and right stay in one source row: a row's
+// actions sit far to the right, so a position match could pick the summary
+// buttons above instead.
+const sourcesManageRef = useTemplateRef<HTMLElement>("sourcesManage");
+useControllerActions(sourcesManageRef, {
+  ...detailControllerHandlers,
+  move: (direction) => {
+    if (direction !== "left" && direction !== "right") return false;
+    const active = document.activeElement;
+    const row = active instanceof HTMLElement ? active.closest<HTMLElement>(".source-row") : null;
+    if (!row || !active) return false;
+    const inRow = focusCandidates(row);
+    const next = inRow[inRow.indexOf(active as HTMLElement) + (direction === "right" ? 1 : -1)];
+    if (!next) return false;
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: "nearest", inline: "nearest" });
+    return true;
+  },
 });
 function cycleControllerTab(step: number) {
   const tabs = detailTabs.value;
@@ -2939,13 +3115,22 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 useModalKeyboard(
   modalRef,
   () => isOpen.value && !!props.game && !migrateReviewOpen.value,
+  // Escape (and controller Back) first leaves a source view opened from the
+  // Sources summary, focusing the control that opened it.
   () => {
     if (engineMenuOpen.value) engineMenuOpen.value = false;
+    else if (activeTab.value === "Info" && returnToSources()) return;
+    else if (
+      activeTab.value === "Overview" &&
+      sourcesManageOpen.value &&
+      !!document.activeElement?.closest("#detail-sources-manage")
+    ) closeSourcesManage();
     else void requestClose();
   },
   // Focus starts on the selected tab: Tab goes into its panel, Shift+Tab to the
   // header actions, and the arrow keys (or LB/RB) change the tab.
-  () => modalRef.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'),
+  // After the Migrate review closes, focus goes back to the Migrate button.
+  () => takeMigrateOpener() ?? modalRef.value?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]'),
 );
 
 const saveQuickFields = async (
@@ -4236,7 +4421,7 @@ const removeAttachment = async (name: string) => {
 
           <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
-          <div v-if="showSourcesSection || showCatalogMatchChoices" class="space-y-3" data-testid="game-sources-section">
+          <div v-if="sourceLoadFailed || additionalSuggestions.length || showSourcesSection || showCatalogMatchChoices" class="space-y-3" data-testid="game-sources-section">
             <div class="detail-heading-row">
               <h3 class="detail-group-heading">Sources</h3>
               <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
@@ -4263,104 +4448,152 @@ const removeAttachment = async (name: string) => {
                 </button>
               </div>
             </div>
-            <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
-              wLib reads details and the rating from the primary source first.
-              "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
-              Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
+            <p v-if="sourceLoadFailed" role="alert" class="detail-help-text">
+              Could not load sources.
+              <button type="button" class="source-action-btn" @click="loadGameSources()">Retry loading sources</button>
             </p>
-            <div v-if="sourceRows.length" class="sources-list">
-              <div
-                v-for="source in sourceRows"
-                :key="`${source.site}:${source.externalId}`"
+            <ul v-if="summaryRows.length" class="sources-list" data-testid="sources-summary" aria-label="Sources and their roles">
+              <li
+                v-for="row in summaryRows"
+                :key="`summary:${row.key}`"
                 class="source-row"
+                :class="{ 'source-row-ignored': row.inactive }"
+                :data-summary-site="row.site"
               >
                 <div class="source-row-main">
-                  <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
+                  <span class="source-site-badge" :data-site="row.site">{{ row.displayName }}</span>
                   <button
                     type="button"
                     class="source-link-btn"
-                    :title="source.url"
-                    @click="api.openInBrowser(source.url)"
+                    :title="row.url"
+                    :aria-label="`Open ${row.displayName} page ${row.externalId}`"
+                    @click="api.openInBrowser(row.url)"
                   >
-                    <span class="truncate">{{ source.externalId }}</span>
+                    <span class="truncate">{{ row.externalId }}</span>
                     <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                   </button>
-                  <span v-if="source.rating && !repeatsShownRating(source)" class="source-rating">
+                  <span v-if="row.rating && !repeatsShownRating({ site: row.site, externalId: row.externalId })" class="source-rating">
                     <IconStarFilled class="h-3 w-3 shrink-0" aria-hidden="true" />
-                    {{ source.rating }}
+                    {{ row.rating }}
                   </span>
-                  <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
-                  <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
-                  <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-source-benefits>
-                    {{ sourceBenefitText(source) }}
-                  </span>
-                </div>
-                <div class="source-row-actions">
-                  <span v-if="source.siteOff" class="source-catalog-badge">Turned off in Settings</span>
-                  <span v-else-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
-                  <span v-else-if="source.primary" class="source-primary-badge">Primary</span>
-                  <button
-                    v-else-if="source.canMakePrimary"
-                    type="button"
-                    class="source-action-btn"
-                    aria-describedby="detail-sources-help"
-                    :disabled="sourcesBusy"
-                    @click="makePrimarySource(source)"
+                  <span v-if="row.fromCatalog" class="source-catalog-badge">From catalog</span>
+                  <span
+                    v-if="sourceBenefitText({ site: row.site, externalId: row.externalId, canAttach: row.canAttach })"
+                    class="source-catalog-badge"
+                    data-summary-benefits
                   >
-                    Make primary
-                  </button>
+                    {{ sourceBenefitText({ site: row.site, externalId: row.externalId, canAttach: row.canAttach }) }}
+                  </span>
+                  <span v-if="row.inactiveLabel" class="source-catalog-badge">{{ row.inactiveLabel }}</span>
+                  <span v-else-if="row.primary" class="source-primary-badge ml-auto">Primary</span>
+                </div>
+                <div class="source-roles-line">
+                  <span class="source-roles" data-source-roles>{{ row.roleText }}</span>
                   <button
-                    v-if="source.canTurnOff"
+                    v-if="row.alternatesText"
                     type="button"
                     class="source-action-btn source-action-subtle"
-                    aria-describedby="detail-sources-help"
-                    :disabled="sourcesBusy"
-                    @click="toggleIgnoreSource(source, !source.turnedOff)"
+                    :aria-label="`${row.alternatesText} for ${row.displayName}`"
+                    data-summary-alternates
+                    @click="toggleSourcesManage($event, true)"
                   >
-                    {{ source.turnedOff ? "Turn on" : "Turn off" }}
-                  </button>
-                  <button
-                    v-if="source.canAttach"
-                    type="button"
-                    class="source-action-btn"
-                    aria-describedby="detail-sources-help"
-                    :disabled="sourcesBusy"
-                    data-source-attach
-                    @click="attachSource(source)"
-                  >
-                    Save to game
-                  </button>
-                  <button
-                    v-if="source.canIgnore"
-                    type="button"
-                    class="source-action-btn source-action-subtle"
-                    aria-describedby="detail-sources-help"
-                    :disabled="sourcesBusy"
-                    @click="toggleIgnoreSource(source, true)"
-                  >
-                    Ignore
+                    {{ row.alternatesText }}
                   </button>
                 </div>
-                <p
-                  v-if="source.observations.length"
-                  class="source-observations"
-                  :title="source.observedFrom || undefined"
-                  data-source-observations
-                >
-                  {{ source.observations.join(" · ") }}
-                </p>
+              </li>
+            </ul>
+            <div
+              v-for="item in additionalSuggestions"
+              :key="`suggestion:${item.site}:${item.externalId}`"
+              class="source-row"
+              data-testid="additional-source"
+            >
+              <div class="source-row-main">
+                <span class="source-site-badge" :data-site="item.site">{{ item.displayName }}</span>
+                <span>{{ item.externalId }}</span>
+                <span class="source-catalog-badge">{{ item.benefit }}</span>
               </div>
+              <button
+                type="button"
+                class="source-action-btn"
+                :disabled="sourcesBusy"
+                :aria-label="`Save ${item.displayName} ${item.externalId} to game`"
+                @click="attachSource(item)"
+              >Save to game</button>
             </div>
-
-            <details v-if="ignoredSourceRows.length" class="ignored-sources-disclosure">
-              <summary class="ignored-sources-summary">
-                Ignored from catalog ({{ ignoredSourceRows.length }})
-              </summary>
-              <div class="sources-list mt-2">
+            <p v-if="summaryCatalogMissing && summaryRows.length" class="detail-help-text" role="note" data-testid="sources-catalog-missing">
+              The game catalog is not available. Only this game's own links show.
+            </p>
+            <p
+              v-for="fallback in summaryFallbacks"
+              :key="`fallback:${fallback.field}`"
+              class="detail-help-text"
+              role="note"
+              data-source-fallback
+            >
+              {{ fallback.text }}
+              <button
+                v-if="fallback.reason === 'policy'"
+                type="button"
+                class="underline"
+                style="color: var(--brand-text)"
+                @click="closeAndNavigate('/settings#source-sites')"
+              >
+                Open Settings
+              </button>
+            </p>
+            <div class="source-paths" role="group" aria-label="More source controls" data-testid="source-paths">
+              <button
+                v-if="sourceRows.length || ignoredSourceRows.length || listingGroups.length"
+                type="button"
+                class="source-action-btn"
+                :aria-expanded="sourcesManageOpen"
+                aria-controls="detail-sources-manage"
+                data-testid="sources-manage-toggle"
+                @click="toggleSourcesManage($event)"
+              >
+                {{ sourcesManageOpen ? "Hide source controls" : "Manage sources" }}
+              </button>
+              <button
+                v-if="otherListings"
+                type="button"
+                class="source-action-btn source-action-subtle"
+                data-testid="sources-listings-path"
+                @click="toggleSourcesManage($event, true)"
+              >
+                Other listings ({{ otherListings }})
+              </button>
+              <button
+                v-for="path in sourcePaths"
+                :key="path"
+                type="button"
+                class="source-action-btn source-action-subtle"
+                :data-source-path="path"
+                @click="openSourcePath(path, $event)"
+              >
+                {{ SOURCE_PATH_LABELS[path] }}
+              </button>
+            </div>
+            <div
+              v-if="sourcesManageOpen"
+              id="detail-sources-manage"
+              ref="sourcesManage"
+              class="space-y-3"
+              tabindex="-1"
+              role="region"
+              aria-label="Source controls"
+              data-testid="sources-manage"
+            >
+              <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
+                wLib reads details and the rating from the primary source first.
+                "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
+                Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
+              </p>
+              <div v-if="sourceRows.length" class="sources-list">
                 <div
-                  v-for="source in ignoredSourceRows"
-                  :key="`ignored:${source.site}:${source.externalId}`"
-                  class="source-row source-row-ignored"
+                  v-for="source in sourceRows"
+                  :key="`${source.site}:${source.externalId}`"
+                  class="source-row"
                 >
                   <div class="source-row-main">
                     <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
@@ -4373,134 +4606,237 @@ const removeAttachment = async (name: string) => {
                       <span class="truncate">{{ source.externalId }}</span>
                       <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                     </button>
-                    <span class="source-catalog-badge">From catalog</span>
+                    <span v-if="source.rating && !repeatsShownRating(source)" class="source-rating">
+                      <IconStarFilled class="h-3 w-3 shrink-0" aria-hidden="true" />
+                      {{ source.rating }}
+                    </span>
+                    <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
+                    <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
+                    <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-source-benefits>
+                      {{ sourceBenefitText(source) }}
+                    </span>
                   </div>
                   <div class="source-row-actions">
+                    <span v-if="source.siteOff" class="source-catalog-badge">Turned off in Settings</span>
+                    <span v-else-if="source.turnedOff" class="source-catalog-badge">Turned off</span>
+                    <span v-else-if="source.primary" class="source-primary-badge">Primary</span>
                     <button
+                      v-else-if="source.canMakePrimary"
                       type="button"
                       class="source-action-btn"
+                      aria-describedby="detail-sources-help"
                       :disabled="sourcesBusy"
-                      @click="toggleIgnoreSource(source, false)"
+                      @click="makePrimarySource(source)"
                     >
-                      Stop ignoring
+                      Make primary
+                    </button>
+                    <button
+                      v-if="source.canTurnOff"
+                      type="button"
+                      class="source-action-btn source-action-subtle"
+                      aria-describedby="detail-sources-help"
+                      :disabled="sourcesBusy"
+                      @click="toggleIgnoreSource(source, !source.turnedOff)"
+                    >
+                      {{ source.turnedOff ? "Turn on" : "Turn off" }}
+                    </button>
+                    <button
+                      v-if="source.canAttach"
+                      type="button"
+                      class="source-action-btn"
+                      aria-describedby="detail-sources-help"
+                      :disabled="sourcesBusy"
+                      data-source-attach
+                      @click="attachSource(source)"
+                    >
+                      Save to game
+                    </button>
+                    <button
+                      v-if="source.canIgnore"
+                      type="button"
+                      class="source-action-btn source-action-subtle"
+                      aria-describedby="detail-sources-help"
+                      :disabled="sourcesBusy"
+                      @click="toggleIgnoreSource(source, true)"
+                    >
+                      Ignore
                     </button>
                   </div>
+                  <p
+                    v-if="source.observations.length"
+                    class="source-observations"
+                    :title="source.observedFrom || undefined"
+                    data-source-observations
+                  >
+                    {{ source.observations.join(" · ") }}
+                  </p>
                 </div>
               </div>
-            </details>
 
-            <details v-if="listingGroups.length" class="ignored-sources-disclosure" data-testid="source-listings">
-              <summary class="ignored-sources-summary">Other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
-              <p id="detail-listings-help" class="detail-help-text mt-2">
-                Some sites have more than one page for this game, such as a translation.
-                Use picks the page wLib reads details from. It does not add a link or change your threads.
-              </p>
-              <div
-                v-for="group in listingGroups"
-                :key="`listings:${group.site}`"
-                class="mt-2 space-y-1"
-                :data-listing-site="group.site"
-              >
-                <div class="flex items-center gap-2">
-                  <span class="source-site-badge" :data-site="group.site">{{ group.displayName }}</span>
-                  <button
-                    v-if="group.canReset"
-                    type="button"
-                    class="source-action-btn source-action-subtle ml-auto"
-                    :disabled="sourcesBusy"
-                    data-listing-reset
-                    @click="chooseListing(group, '')"
-                  >
-                    Use automatic
-                  </button>
-                </div>
-                <p v-if="group.note" class="detail-help-text" role="status">{{ group.note }}</p>
-                <div class="sources-list">
+              <details v-if="ignoredSourceRows.length" class="ignored-sources-disclosure">
+                <summary class="ignored-sources-summary">
+                  Ignored from catalog ({{ ignoredSourceRows.length }})
+                </summary>
+                <div class="sources-list mt-2">
                   <div
-                    v-for="row in group.rows"
-                    :key="`listing:${row.key}`"
-                    class="source-row"
-                    :class="{ 'source-row-ignored': row.ignored }"
-                    :data-listing="row.key"
+                    v-for="source in ignoredSourceRows"
+                    :key="`ignored:${source.site}:${source.externalId}`"
+                    class="source-row source-row-ignored"
                   >
                     <div class="source-row-main">
+                      <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
                       <button
                         type="button"
                         class="source-link-btn"
-                        :title="row.url"
-                        @click="api.openInBrowser(row.url)"
+                        :title="source.url"
+                        @click="api.openInBrowser(source.url)"
                       >
-                        <span class="truncate">{{ row.externalId }}</span>
+                        <span class="truncate">{{ source.externalId }}</span>
                         <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
                       </button>
-                      <span class="source-catalog-badge">{{ row.label }}</span>
-                      <span v-if="row.isChosen" class="source-catalog-badge">Your choice</span>
+                      <span class="source-catalog-badge">From catalog</span>
                     </div>
                     <div class="source-row-actions">
-                      <span v-if="row.isDefault" class="source-primary-badge">In use</span>
                       <button
-                        v-else-if="row.canUse"
                         type="button"
                         class="source-action-btn"
-                        aria-describedby="detail-listings-help"
-                        :aria-label="`Use ${group.displayName} listing ${row.externalId}`"
                         :disabled="sourcesBusy"
-                        data-listing-use
-                        @click="chooseListing(group, row.externalId)"
+                        @click="toggleIgnoreSource(source, false)"
                       >
-                        Use
+                        Stop ignoring
                       </button>
-                      <button
-                        v-if="row.canReplace"
-                        type="button"
-                        class="source-action-btn"
-                        :aria-label="`Replace the ${group.displayName} thread with ${row.externalId}`"
-                        :disabled="sourcesBusy || migrateBusy"
-                        data-listing-replace
-                        @click="replaceThread(group, row)"
-                      >
-                        Replace thread…
-                      </button>
-                      <button
-                        v-if="row.canIgnore"
-                        type="button"
-                        class="source-action-btn source-action-subtle"
-                        :aria-label="`${row.own ? 'Turn off' : 'Ignore'} ${group.displayName} listing ${row.externalId}`"
-                        :disabled="sourcesBusy"
-                        data-listing-ignore
-                        @click="toggleListing(group, row, true)"
-                      >
-                        {{ row.own ? "Turn off" : "Ignore" }}
-                      </button>
-                      <button
-                        v-if="row.canRestore"
-                        type="button"
-                        class="source-action-btn"
-                        :aria-label="`${row.own ? 'Turn on' : 'Stop ignoring'} ${group.displayName} listing ${row.externalId}`"
-                        :disabled="sourcesBusy"
-                        data-listing-restore
-                        @click="toggleListing(group, row, false)"
-                      >
-                        {{ row.own ? "Turn on" : "Stop ignoring" }}
-                      </button>
-                    </div>
-                    <div
-                      v-if="row.observations.length || row.previewUrl"
-                      class="source-observations"
-                      :title="row.observedFrom || undefined"
-                      data-listing-observations
-                    >
-                      <ListingPreview
-                        v-if="row.previewUrl"
-                        :url="row.previewUrl"
-                        class="source-observation-preview"
-                      />
-                      <span>{{ row.observations.join(" · ") }}</span>
                     </div>
                   </div>
                 </div>
-              </div>
-            </details>
+              </details>
+
+              <details
+                v-if="listingGroups.length"
+                class="ignored-sources-disclosure"
+                data-testid="source-listings"
+                :open="sourceListingsOpen"
+                @toggle="sourceListingsOpen = ($event.target as HTMLDetailsElement).open"
+              >
+                <summary class="ignored-sources-summary">Other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
+                <p id="detail-listings-help" class="detail-help-text mt-2">
+                  Some sites have more than one page for this game, such as a translation.
+                  Use picks the page wLib reads details from. It does not add a link or change your threads.
+                </p>
+                <div
+                  v-for="group in listingGroups"
+                  :key="`listings:${group.site}`"
+                  class="mt-2 space-y-1"
+                  :data-listing-site="group.site"
+                >
+                  <div class="flex items-center gap-2">
+                    <span class="source-site-badge" :data-site="group.site">{{ group.displayName }}</span>
+                    <button
+                      v-if="group.canReset"
+                      type="button"
+                      class="source-action-btn source-action-subtle ml-auto"
+                      :disabled="sourcesBusy"
+                      data-listing-reset
+                      @click="chooseListing(group, '')"
+                    >
+                      Use automatic
+                    </button>
+                  </div>
+                  <p v-if="group.note" class="detail-help-text" role="status">{{ group.note }}</p>
+                  <div class="sources-list">
+                    <div
+                      v-for="row in group.rows"
+                      :key="`listing:${row.key}`"
+                      class="source-row"
+                      :class="{ 'source-row-ignored': row.ignored }"
+                      :data-listing="row.key"
+                    >
+                      <div class="source-row-main">
+                        <button
+                          type="button"
+                          class="source-link-btn"
+                          :title="row.url"
+                          @click="api.openInBrowser(row.url)"
+                        >
+                          <span class="truncate">{{ row.externalId }}</span>
+                          <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                        </button>
+                        <span class="source-catalog-badge">{{ row.label }}</span>
+                        <span v-if="row.isChosen" class="source-catalog-badge">Your choice</span>
+                      </div>
+                      <div class="source-row-actions">
+                        <span v-if="row.isDefault" class="source-primary-badge">In use</span>
+                        <button
+                          v-else-if="row.canUse"
+                          type="button"
+                          class="source-action-btn"
+                          aria-describedby="detail-listings-help"
+                          :aria-label="`Use ${group.displayName} listing ${row.externalId}`"
+                          :disabled="sourcesBusy"
+                          data-listing-use
+                          @click="chooseListing(group, row.externalId)"
+                        >
+                          Use
+                        </button>
+                        <button
+                          v-if="row.canReplace"
+                          type="button"
+                          class="source-action-btn"
+                          :aria-label="`Replace the ${group.displayName} thread with ${row.externalId}`"
+                          :disabled="sourcesBusy || migrateBusy"
+                          data-listing-replace
+                          @click="replaceThread(group, row)"
+                        >
+                          Replace thread…
+                        </button>
+                        <button
+                          v-if="row.canIgnore"
+                          type="button"
+                          class="source-action-btn source-action-subtle"
+                          :aria-label="`${row.own ? 'Turn off' : 'Ignore'} ${group.displayName} listing ${row.externalId}`"
+                          :disabled="sourcesBusy"
+                          data-listing-ignore
+                          @click="toggleListing(group, row, true)"
+                        >
+                          {{ row.own ? "Turn off" : "Ignore" }}
+                        </button>
+                        <button
+                          v-if="row.canRestore"
+                          type="button"
+                          class="source-action-btn"
+                          :aria-label="`${row.own ? 'Turn on' : 'Stop ignoring'} ${group.displayName} listing ${row.externalId}`"
+                          :disabled="sourcesBusy"
+                          data-listing-restore
+                          @click="toggleListing(group, row, false)"
+                        >
+                          {{ row.own ? "Turn on" : "Stop ignoring" }}
+                        </button>
+                      </div>
+                      <div
+                        v-if="row.observations.length || row.previewUrl"
+                        class="source-observations"
+                        :title="row.observedFrom || undefined"
+                        data-listing-observations
+                      >
+                        <ListingPreview
+                          v-if="row.previewUrl"
+                          :url="row.previewUrl"
+                          class="source-observation-preview"
+                        />
+                        <span>{{ row.observations.join(" · ") }}</span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              </details>
+              <button
+                type="button"
+                class="source-action-btn source-action-subtle"
+                data-testid="sources-manage-done"
+                @click="closeSourcesManage"
+              >
+                Done
+              </button>
+            </div>
 
             <div v-if="remainingStoreLinks.length" class="flex flex-wrap gap-2">
               <button
@@ -6073,6 +6409,11 @@ const removeAttachment = async (name: string) => {
             </div>
           </div>
 
+          <div v-if="sourcesReturn?.path === 'fields'" class="source-return-bar">
+            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
+              Back to Sources
+            </button>
+          </div>
           <GameFieldSources
             v-if="game && typeof game.id === 'number'"
             :game-id="game.id"
@@ -6083,6 +6424,11 @@ const removeAttachment = async (name: string) => {
             @reset="resetFieldToSource"
           />
 
+          <div v-if="sourcesReturn?.path === 'tags'" class="source-return-bar">
+            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
+              Back to Sources
+            </button>
+          </div>
           <GameTagSources
             v-if="game && typeof game.id === 'number'"
             :game-id="game.id"
@@ -6091,6 +6437,11 @@ const removeAttachment = async (name: string) => {
             @changed="onTagSourcesChanged"
           />
 
+          <div v-if="sourcesReturn?.path === 'gallery'" class="source-return-bar">
+            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
+              Back to Sources
+            </button>
+          </div>
           <GameGallerySources
             v-if="game && typeof game.id === 'number'"
             :game-id="game.id"
@@ -6099,12 +6450,22 @@ const removeAttachment = async (name: string) => {
             @changed="onGalleryChanged"
           />
 
+          <div v-if="sourcesReturn?.path === 'tracking'" class="source-return-bar">
+            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
+              Back to Sources
+            </button>
+          </div>
           <GameTrackingSources
             v-if="game && typeof game.id === 'number'"
             :game-id="game.id"
             :busy="sourcesBusy"
           />
 
+          <div v-if="sourcesReturn?.path === 'downloads'" class="source-return-bar">
+            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
+              Back to Sources
+            </button>
+          </div>
           <GameDownloadSources
             v-if="game && typeof game.id === 'number'"
             :game-id="game.id"
@@ -7469,6 +7830,39 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .source-row-ignored {
   opacity: 0.8;
+}
+
+.source-roles-line {
+  flex-basis: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  min-width: 0;
+}
+
+.source-roles {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+
+.source-paths {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.source-return-bar {
+  display: flex;
+  justify-content: flex-start;
+}
+
+#detail-sources-manage:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 4px;
+  border-radius: 0.5rem;
 }
 
 .source-observations {

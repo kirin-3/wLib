@@ -32,7 +32,9 @@ async page => {
       await card.click();
       const dialog = page.getByRole('dialog').first();
       await dialog.waitFor();
-      const rows = dialog.locator('.source-row');
+      // Row actions are in the source controls (redesign-game-source-management).
+      await dialog.getByTestId('sources-manage-toggle').click();
+      const rows = dialog.locator('#detail-sources-manage .source-row');
       await rows.first().waitFor();
       const texts = await rows.allInnerTexts();
       for (const name of ['Steam', 'itch.io', 'Anime-Sharing']) {
@@ -58,7 +60,8 @@ async page => {
     await page.reload();
     await page.locator('[data-game-id="91"]').click();
     const dialog = page.getByRole('dialog').first();
-    const steamRow = dialog.locator('.source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'Steam' }) });
+    await dialog.getByTestId('sources-manage-toggle').click();
+    const steamRow = dialog.locator('#detail-sources-manage .source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'Steam' }) });
     await steamRow.waitFor();
     await page.evaluate(async () => {
       const modality = await import('/src/utils/inputModality.ts');

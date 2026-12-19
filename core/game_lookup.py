@@ -324,6 +324,23 @@ def catalog_installed() -> bool:
         return False
 
 
+def catalog_readable() -> bool:
+    """True when the catalog is on and its file opens with game groups."""
+    if database.get_setting("catalog_enabled") == "0":
+        return False
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return False
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            _ = cast(
+                object, conn.execute("SELECT 1 FROM game_groups LIMIT 1").fetchone()
+            )
+            return True
+    except (sqlite3.Error, OSError, ValueError):
+        return False
+
+
 def premium_lc_threads(limit: int = 3) -> list[str]:
     """LC threads the catalog marks Premium, newest update first, for LC Plus detection.
 
@@ -777,6 +794,11 @@ def _thread_screenshots(table: str, thread_ids: Sequence[str]) -> dict[str, list
 def f95_thread_screenshots(thread_id: str) -> list[str] | None:
     """Return the catalog list, or None when no readable catalog row exists."""
     return _thread_screenshots("f95_threads", [thread_id]).get(thread_id)
+
+
+def f95_threads_screenshots(thread_ids: Sequence[str]) -> dict[str, list[str]]:
+    """The F95 catalog's screenshot lists for many threads (read-only)."""
+    return _thread_screenshots("f95_threads", thread_ids)
 
 
 def lc_thread_screenshots(thread_id: str) -> list[str] | None:
@@ -2846,13 +2868,13 @@ def _steam_observations(
 def store_gallery(
     provider: str, listing_ids: Sequence[str], roles: Sequence[str]
 ) -> dict[str, list[GalleryReference]]:
-    """DLsite or Steam references of the given roles from the optional
+    """Store and VNDB references of the given roles from the optional
     gallery package, by listing ID; {} when optional data is off or no
     package matches the installed core. Never a request."""
     from core.catalog_packages import gallery_references
 
     if (
-        provider not in ("dlsite", "steam", "vndb")
+        provider not in ("dlsite", "steam", "vndb", "itch")
         or database.get_setting("catalog_enabled") == "0"
         or database.get_setting(CATALOG_OPTIONAL_SETTING) != "true"
     ):

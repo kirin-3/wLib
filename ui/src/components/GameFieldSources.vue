@@ -69,7 +69,7 @@ const label = (row: FieldExplanation) => FIELD_ORDER_LABELS[fieldOf(row)];
 const explanation = (row: FieldExplanation): string => {
   if (row.personal) return "Your copied value. Sources do not change it.";
   if (row.locked) return "Locked. Sources do not change it.";
-  return reasonText(row.reason, row.display_name || row.site, fieldOf(row), row.dormant ?? "");
+  return reasonText(row.reason, row.display_name || row.site, fieldOf(row), row.dormant ?? "", !!row.dormant_policy);
 };
 const shortValue = (value: string): string => (value.length > 80 ? `${value.slice(0, 79)}…` : value);
 const freshness = (item: FieldCandidate): string => {
@@ -83,7 +83,7 @@ const isFollowed = (row: FieldExplanation, item: FieldCandidate) =>
   !!row.choice && choiceMatches(row.choice, item.site, item.external_id);
 const canCopy = (row: FieldExplanation) => (COPYABLE_FIELDS as readonly string[]).includes(row.field);
 const summaryText = computed(() => {
-  const custom = rows.value.filter((row) => row.choice || row.personal).length;
+  const custom = rows.value.filter((row) => row.choice || row.dormant_policy || row.personal).length;
   return custom ? `${custom} ${custom === 1 ? "field has" : "fields have"} a choice for this game` : "";
 });
 
@@ -186,7 +186,7 @@ const toggleCompare = (row: FieldExplanation) => {
                 :aria-describedby="`field-sources-reason-${row.field}`" @click="toggleCompare(row)">
                 {{ comparing === row.field ? "Hide" : `Compare (${row.candidates.length})` }}
               </button>
-              <button v-if="row.choice" type="button" class="fs-btn" :disabled="acting || busy"
+              <button v-if="row.choice || row.dormant_policy" type="button" class="fs-btn" :disabled="acting || busy"
                 :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Inherit</button>
               <button v-if="row.user_set && !row.locked" type="button" class="fs-btn" :disabled="acting || busy"
                 :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">Reset</button>

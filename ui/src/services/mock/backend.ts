@@ -54,6 +54,7 @@ import {
 } from "./downloadPolicy";
 import {
   mockGetGameFieldExplanations,
+  mockGetGameSourceSummary,
   mockGetGameSources,
   mockResetGameFields,
   mockSetGamePrimarySource,
@@ -3505,6 +3506,8 @@ export class MockBackend {
         return mockGetGameSources(Number(args[0]));
       case "get_game_field_explanations":
         return mockGetGameFieldExplanations(Number(args[0]));
+      case "get_game_source_summary":
+        return mockGetGameSourceSummary(Number(args[0]));
       case "get_game_tag_sources":
         return mockGetGameTagSources(Number(args[0]));
       case "set_game_tag_policy":
@@ -3568,7 +3571,7 @@ export class MockBackend {
       case "set_game_source_listing":
         return mockSetGameSourceListing(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""));
       case "attach_game_source":
-        return mockAttachGameSource(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""));
+        return mockAttachGameSource(Number(args[0]), String(args[1] ?? ""), String(args[2] ?? ""), String(args[3] ?? ""));
       case "set_game_source_ignored":
         return mockSetGameSourceIgnored(
           Number(args[0]),

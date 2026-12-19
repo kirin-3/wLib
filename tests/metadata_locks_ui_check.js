@@ -257,8 +257,10 @@ async page => {
     await page.evaluate(() => localStorage.setItem('wlib-mock-settings', JSON.stringify({ sources_off: ['vndb'] })));
     await openCompare();
     const dormant = await reason('title');
-    check(dormant.startsWith('Your choice VNDB v17 has no title now. It comes back') && dormant.includes('From F95Zone'),
+    // A choice of a site turned off is not named (redesign-game-source-management).
+    check(dormant.startsWith('Your chosen source is not available on this device.') && dormant.includes('From F95Zone') && !dormant.includes('VNDB'),
       'Unavailable choice is explained: ' + dormant);
+    check(await detail.getByTestId('field-inherit-title').count() === 1, 'Inherit stays for a hidden choice');
     await detail.getByTestId('field-inherit-title').click();
     await detail.getByTestId('field-inherit-title').waitFor({ state: 'detached' });
 

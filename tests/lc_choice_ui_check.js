@@ -19,12 +19,16 @@ async (page) => {
   await page.goto("http://127.0.0.1:5173/");
   const title = page.getByRole("button", { name: "Two threads", exact: true });
   await title.click();
-  const ownLc = page.locator(".source-row").filter({ has: page.locator('[data-site="lc"]') });
+  // Turn on/off are in the source controls (redesign-game-source-management).
+  const manage = () => page.getByTestId("sources-manage-toggle").click();
+  await manage();
+  const ownLc = page.locator("#detail-sources-manage .source-row").filter({ has: page.locator('[data-site="lc"]') });
   await ownLc.getByText("Primary", { exact: true }).waitFor();
   await ownLc.getByRole("button", { name: "Turn off", exact: true }).click();
   await ownLc.getByRole("button", { name: "Turn on", exact: true }).waitFor();
   await page.reload();
   await title.click();
+  await manage();
   await ownLc.getByText("Turned off", { exact: true }).waitFor();
   await ownLc.getByRole("button", { name: "Turn on", exact: true }).click();
   await ownLc.getByText("Primary", { exact: true }).waitFor();

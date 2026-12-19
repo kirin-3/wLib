@@ -8,6 +8,11 @@ import type {
   GameFieldExplanationsResponse,
   GameSourcesResponse,
   GameSourceListingsResponse,
+  GameSourceSummaryResponse,
+  ReviewedSourceSuggestion,
+  SourceRole,
+  SourceSummaryFallback,
+  SourceSummaryProvider,
   SourceActionResponse,
   SourceListing,
   SourceListingProvider,
@@ -20,6 +25,7 @@ import { sourceInUse } from "../../utils/gameSources.ts";
 import { coerceMetadataLocked, isFieldLocked, isLockableField } from "../../utils/metadataLocks.ts";
 import { choiceFor, choiceMatches, effectiveOrder, type OrderField } from "../../utils/fieldOrder.ts";
 import { readMockFieldOrders, rememberMockFields } from "./fieldPreferences";
+import { mockGetGameTracking } from "./tracking";
 
 const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 const DISPLAY_NAMES: Record<string, string> = {
@@ -687,6 +693,7 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
   const userSet = sources.user_set ?? {};
   const gameMap = game as unknown as Record<string, unknown>;
   const orders = readMockFieldOrders();
+  const off = readMockSettings().effective_sources_off;
   const choices = game.metadata_field_choices ?? {};
   const copied = new Set(game.metadata_personal_fields ?? []);
   const fields: FieldExplanation[] = RESOLVED_FIELDS.map((field) => {
@@ -708,9 +715,12 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
         choice: choiceFor(entry.site, entry.external_id),
       }));
     const locked = isLockableField(field) && isFieldLocked(game.metadata_locked, game.locked_fields, field);
+    // A choice of a site off on this device is kept but never named.
+    const hidden = !!choice && off.includes(choice.split(":")[0] ?? "");
     const extra = {
-      choice,
-      dormant: choice && winnerReason !== "selected" ? choice : "",
+      choice: hidden ? "" : choice,
+      dormant: hidden ? "" : choice && winnerReason !== "selected" ? choice : "",
+      dormant_policy: hidden,
       personal: copied.has(field),
       user_set: field in userSet,
       locked,
@@ -762,6 +772,97 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
   };
 };
 
+/** Same payload shape as `get_game_source_summary`; reads mock data only. */
+export const mockGetGameSourceSummary = (gameId: number): GameSourceSummaryResponse => {
+  const sources = mockGetGameSources(gameId);
+  if (!sources.success) return sources;
+  const explained = mockGetGameFieldExplanations(gameId);
+  const listings = mockGetGameSourceListings(gameId);
+  const tracking = mockGetGameTracking(gameId);
+  const off = readMockSettings().effective_sources_off;
+  const fields = explained.fields ?? [];
+  const fieldsBySite = new Map<string, string[]>();
+  for (const item of fields) {
+    if (!item.site || item.reason === "protected") continue;
+    fieldsBySite.set(item.site, [...(fieldsBySite.get(item.site) ?? []), item.field]);
+  }
+  const versionSite = tracking.roles?.version.site ?? "";
+  const statusSite = tracking.roles?.status.site ?? "";
+  const providers: SourceSummaryProvider[] = (sources.sources ?? []).map((row) => {
+    const own = row.turned_off ? [] : fieldsBySite.get(row.site) ?? [];
+    const roles: SourceRole[] = [];
+    if (!row.turned_off) {
+      if (row.primary) roles.push("primary");
+      if (own.some((field) => field !== "cover_image_path" && field !== "rating")) roles.push("details");
+      if (own.includes("cover_image_path")) roles.push("cover");
+      if (own.includes("rating")) roles.push("rating");
+      if (versionSite === row.site) roles.push("version");
+      if (statusSite === row.site) roles.push("status");
+    }
+    const usable = (listings.providers ?? [])
+      .find((provider) => provider.site === row.site)
+      ?.listings.filter((listing) => !listing.ignored).length ?? 0;
+    return {
+      site: row.site,
+      display_name: row.display_name,
+      external_id: row.external_id,
+      url: row.url,
+      origin: row.origin === "group" ? "group" : "own",
+      primary: row.primary,
+      turned_off: !!row.turned_off,
+      site_off: !!row.site_off,
+      rating: row.rating,
+      roles,
+      fields: own,
+      alternates: Math.max(0, usable - 1),
+      attachable: !!row.attachable,
+    };
+  });
+  const fallbacks: SourceSummaryFallback[] = fields
+    .filter((item) => !!item.dormant || !!item.dormant_policy)
+    .map((item) => {
+      const chosen = (item.dormant ?? "").split(":")[0] ?? "";
+      const hidden = !!item.dormant_policy || off.includes(chosen) || !DISPLAY_NAMES[chosen];
+      return {
+        field: item.field,
+        reason: hidden ? "policy" : "no_value",
+        choice_name: hidden ? "" : DISPLAY_NAMES[chosen] ?? chosen,
+        site: item.site,
+        display_name: item.display_name,
+      };
+    });
+  return {
+    success: true,
+    game_id: gameId,
+    catalog: readMockSettings().catalog_enabled ? "ready" : "missing",
+    effective_primary: sources.effective_primary ?? "",
+    primary_explicit: sources.primary_explicit ?? false,
+    providers,
+    ignored_count: (sources.ignored_sources ?? []).length,
+    fallbacks,
+    suggestions: mockReviewedSuggestions(gameId),
+  };
+};
+
+/** The mock review token: it changes when the game's own sources change. */
+const mockSuggestionRevision = (game: GameRecord, site: string, externalId: string): string =>
+  `mock:${site}:${externalId}:${game.f95_url ?? ""}:${game.lc_url ?? ""}:${(game.links ?? []).map((link) => `${link.source}:${link.id}`).join(",")}`;
+
+const mockReviewedSuggestions = (gameId: number): ReviewedSourceSuggestion[] => {
+  const game = readMockGames().find((item) => item.id === gameId);
+  if (!game) return [];
+  if (game.match_excluded) return [];
+  const off = readMockSettings().effective_sources_off;
+  const held = new Set(buildMockEntries(game).filter(entry => entry.origin === "own").map(entry => entry.site));
+  return (game.source_suggestions ?? []).filter(item =>
+    !off.includes(item.site) && !held.has(item.site) &&
+    !game.ignored_sources?.includes(`${item.site}:${item.external_id}`),
+  ).map((item) => ({
+    ...item,
+    revision: mockSuggestionRevision(game, item.site, item.external_id),
+  }));
+};
+
 export const mockSetGamePrimarySource = (
   gameId: number,
   site: string,
@@ -804,23 +905,30 @@ export const mockAttachGameSource = (
   gameId: number,
   site: string,
   externalId: string,
+  revision = "",
 ): ApiBasicResponse => {
   const games = readMockGames();
   const index = games.findIndex((item) => item.id === gameId);
   const game = games[index];
   if (!game) return { success: false, error: "Game not found", error_code: "game_not_found" };
+  if (revision && !mockReviewedSuggestions(gameId).some(item =>
+    item.site === site && item.external_id === externalId && item.revision === revision,
+  )) {
+    return { success: false, error: "This suggestion is no longer current", error_code: "stale" };
+  }
   const entry = buildMockEntries(game).find(
     (item) => item.origin === "group" && item.site === site && item.external_id === externalId,
   );
-  if (!entry) {
+  const url = entry?.url ?? (revision && site === "f95" ? `https://f95zone.to/threads/${externalId}/` : "");
+  if (!url) {
     return { success: false, error: "This source is not a catalog partner of the game", error_code: "not_eligible" };
   }
   const updated: GameRecord =
     site === "f95"
-      ? { ...game, f95_url: entry.url }
+      ? { ...game, f95_url: url }
       : site === "lc"
-        ? { ...game, lc_url: entry.url }
-        : { ...game, links: [...(game.links ?? []), { source: site as StoreLink["source"], id: externalId, url: entry.url }] };
+        ? { ...game, lc_url: url }
+        : { ...game, links: [...(game.links ?? []), { source: site as StoreLink["source"], id: externalId, url }] };
   games[index] = updated;
   writeMockGames(games);
   return { success: true };

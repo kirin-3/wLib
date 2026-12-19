@@ -144,11 +144,49 @@ async (page) => {
     await page.locator('[data-game-id="2"]').click();
     const detail = page.getByRole('dialog').first();
     const listings = detail.locator('[data-testid="source-listings"]');
-    await listings.waitFor();
-    const summary = listings.locator('summary');
-    await summary.focus();
+    const chosen = () => page.evaluate(() => {
+      const list = JSON.parse(localStorage.getItem('wlib-mock-games') || '[]');
+      return list.find(g => g.id === 2)?.source_listings ?? null;
+    });
+    // The compact summary shows roles; listings open only on request
+    // (redesign-game-source-management).
+    const summaryRow = detail.locator('[data-summary-site="f95"]');
+    await summaryRow.waitFor();
+    check(await summaryRow.locator('.source-primary-badge').count() === 1 && (await summaryRow.locator('[data-source-roles]').innerText()).trim().length > 0, 'the summary names roles');
+    check(await listings.count() === 0, 'listings stay closed until asked for');
+    const alternates = detail.getByTestId('sources-listings-path');
+    await alternates.focus();
     await page.keyboard.press('Enter');
-    check(await listings.evaluate(el => el.open), 'Other listings opens with Enter');
+    await listings.waitFor();
+    check(await listings.evaluate(el => el.open), 'the alternate listings button opens Other listings');
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid="source-listings"] > summary'));
+    // Controller: back out after inspecting; focus returns, nothing is saved.
+    const controller = async action => page.evaluate(async action => {
+      const modality = await import('/src/utils/inputModality.ts');
+      modality.setInputModality('controller');
+      const module = await import('/src/utils/controllerActions.ts');
+      module.dispatchController(action, () => {});
+    }, action);
+    await listings.locator('[data-listing="animesharing:2090002"] [data-listing-use]').focus();
+    await controller({ type: 'back' });
+    await listings.waitFor({ state: 'detached' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'sources-listings-path');
+    check(await detail.isVisible(), 'Back closes the source controls, not the dialog');
+    check(await chosen() === null, 'backing out changes no preference');
+    await page.evaluate(async () => (await import('/src/utils/inputModality.ts')).setInputModality('pointer'));
+    // Migrate…: closing its review gives focus back to the button.
+    const migrateButton = detail.getByTestId('migrate-source-btn');
+    await migrateButton.focus();
+    await page.keyboard.press('Enter');
+    const review = page.getByRole('dialog').filter({ hasNot: page.locator('[data-testid="game-sources-section"]') }).last();
+    await review.waitFor();
+    await page.keyboard.press('Escape');
+    await review.waitFor({ state: 'hidden' });
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'migrate-source-btn');
+    check(await detail.isVisible(), 'Escape closes only the migrate review');
+    await alternates.focus();
+    await page.keyboard.press('Enter');
+    await listings.waitFor();
     const listingSite = listings.locator('[data-listing-site="animesharing"]');
     const ambiguous = listingSite.locator('[data-listing="animesharing:1990002"]');
     check(await ambiguous.locator('[data-listing-use]').count() === 0, 'an ambiguous listing has no Use');
@@ -159,10 +197,6 @@ async (page) => {
     await english.locator('[data-listing-use]').focus();
     await page.keyboard.press('Enter');
     await english.locator('.source-primary-badge', { hasText: 'In use' }).waitFor();
-    const chosen = () => page.evaluate(() => {
-      const list = JSON.parse(localStorage.getItem('wlib-mock-games') || '[]');
-      return list.find(g => g.id === 2)?.source_listings ?? null;
-    });
     check(JSON.stringify(await chosen()) === '{"animesharing":"2090002"}', 'keyboard Use saved the choice');
     check((await english.innerText()).includes('Your choice'), 'the chosen listing is marked');
     const listingUndo = page.getByRole('button', { name: 'Undo', exact: true }).last();
@@ -239,7 +273,7 @@ async (page) => {
     await japanese.locator('[data-listing-use]').waitFor();
     check(JSON.stringify(await chosen()) === '{}', 'Use automatic records a clear');
 
-    return 'Migrate and listing checks passed (add, replace, unlink, Undo, keyboard and controller, double press, ignore, restore, reset, duplicate thread, light/dark/130%).';
+    return 'Migrate and listing checks passed (summary, on-demand listings, controller back-out, add, replace, unlink, Undo, keyboard and controller, double press, ignore, restore, reset, duplicate thread, light/dark/130%).';
   } finally {
     await page.evaluate(items => {
       for (const [key, value] of items) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

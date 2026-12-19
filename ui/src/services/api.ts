@@ -1836,12 +1836,14 @@ export interface LewdCornerPartner {
 export type SourceIssue = "better_source" | "source_gone" | "source_off";
 
 // What attaching a catalog partner would add (`core/sources/issues.py`).
-export type SourceBenefit = "version" | "status" | "build" | "artwork" | "metadata";
+export type SourceBenefit = "version" | "status" | "build" | "artwork" | "gallery" | "metadata";
 
 export interface SourceSuggestion {
   site: string;
   external_id: string;
   benefits: SourceBenefit[];
+  /** The benefits local catalog values back now; the others are potential. */
+  observed?: SourceBenefit[] | undefined;
 }
 
 export interface GameRecord {
@@ -3020,6 +3022,8 @@ export interface FieldExplanation {
   choice?: string;
   /** The same choice when it gives no value now (the fallback is shown). */
   dormant?: string;
+  /** A saved choice of a site off on this device: kept, but not named. */
+  dormant_policy?: boolean;
   /** True when the field holds a value copied as personal (Copy). */
   personal?: boolean;
   /** True when the value is the user's (edited, cleared or copied). */
@@ -3260,6 +3264,58 @@ export interface GameTagSourcesResponse extends ApiBasicResponse {
   /** The game's tags after the change, as stored. */
   tags_text?: string;
   changed_game_ids?: number[];
+}
+
+/** A role a provider has for one game now (`get_game_source_summary`). */
+export type SourceRole = "primary" | "details" | "cover" | "rating" | "version" | "status";
+
+/** One provider in the compact Sources summary. */
+export interface SourceSummaryProvider {
+  site: string;
+  display_name: string;
+  external_id: string;
+  url: string;
+  origin: "own" | "group";
+  primary: boolean;
+  turned_off: boolean;
+  site_off: boolean;
+  rating: string;
+  roles: SourceRole[];
+  /** Resolved fields this provider supplies now. */
+  fields: string[];
+  /** Other usable listings of this provider, grouped under it. */
+  alternates: number;
+  attachable: boolean;
+}
+
+/** A field whose saved choice gives no value now. */
+export interface SourceSummaryFallback {
+  field: string;
+  /** "policy": the chosen site is off on this device and is not named. */
+  reason: "no_value" | "policy";
+  /** The chosen provider's name; "" for "policy". */
+  choice_name: string;
+  /** The source shown instead ("" when none). */
+  site: string;
+  display_name: string;
+}
+
+/** `get_game_source_summary`: local data only, no request. */
+export interface GameSourceSummaryResponse extends ApiBasicResponse {
+  game_id?: number;
+  catalog?: "ready" | "missing";
+  effective_primary?: string;
+  primary_explicit?: boolean;
+  providers?: SourceSummaryProvider[];
+  ignored_count?: number;
+  fallbacks?: SourceSummaryFallback[];
+  /** Suggestions computed again for this review; approve with `revision`. */
+  suggestions?: ReviewedSourceSuggestion[];
+}
+
+export interface ReviewedSourceSuggestion extends SourceSuggestion {
+  /** Pass to `attachGameSource`; a change since the review makes it stale. */
+  revision: string;
 }
 
 export interface GameFieldExplanationsResponse extends ApiBasicResponse {
@@ -5462,6 +5518,11 @@ class ApiService {
   }
 
   /** Why each shared field shows its value. Local data only: never a network request. */
+  /** Each provider of a game and its roles now, for the compact Sources section. */
+  async getGameSourceSummary(gameId: number): Promise<GameSourceSummaryResponse> {
+    return this.invoke<GameSourceSummaryResponse>("get_game_source_summary", gameId);
+  }
+
   async getGameFieldExplanations(gameId: number): Promise<GameFieldExplanationsResponse> {
     return this.invoke<GameFieldExplanationsResponse>("get_game_field_explanations", gameId);
   }
@@ -5504,17 +5565,23 @@ class ApiService {
     );
   }
 
-  /** Saves a catalog partner the game shows as a source to the game itself. */
+  /**
+   * Saves a catalog partner the game shows as a source to the game itself.
+   * With a reviewed suggestion's `revision`, a stale review is refused
+   * (`error_code: "stale"`) and nothing is saved.
+   */
   async attachGameSource(
     gameId: number,
     site: string,
     externalId: string,
+    revision = "",
   ): Promise<ApiBasicResponse> {
     return this.invokeLibraryChange<ApiBasicResponse>(
       "attach_game_source",
       gameId,
       site,
       externalId,
+      revision,
     );
   }
 

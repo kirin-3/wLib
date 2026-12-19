@@ -810,6 +810,7 @@ def test_field_explanations_read_local_data_only(env_with_catalog, monkeypatch):
         for key in (
             "choice",
             "dormant",
+            "dormant_policy",
             "personal",
             "user_set",
             "locked",
@@ -819,6 +820,7 @@ def test_field_explanations_read_local_data_only(env_with_catalog, monkeypatch):
     }
     assert extras["choice"] == ""
     assert extras["dormant"] == ""
+    assert extras["dormant_policy"] is False
     assert extras["personal"] is False
     assert extras["locked"] is False
     assert extras["candidates"] == []

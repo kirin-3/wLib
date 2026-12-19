@@ -8,7 +8,9 @@ async page => {
   const keys = ["wlib-mock-games", "wlib-theme", "wlib-ui-motion"];
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const attribution = "Data: VNDB (vndb.org), Open Database License";
-  const vndbRow = dialog => dialog.locator(".source-row").filter({ hasText: "VNDB" }).first();
+  // Listing details are in the source controls (redesign-game-source-management).
+  const vndbRow = dialog => dialog.locator("#detail-sources-manage .source-row").filter({ hasText: "VNDB" }).first();
+  const manage = dialog => dialog.getByTestId("sources-manage-toggle").click();
   try {
     for (const theme of ["light", "dark"]) {
       await page.evaluate(theme => {
@@ -30,6 +32,7 @@ async page => {
       // A linked release gives its value; the conflict stays visible.
       await page.locator('[data-game-id="94"]').click();
       let dialog = page.getByRole("dialog").first();
+      await manage(dialog);
       let details = vndbRow(dialog).locator("[data-source-observations]");
       await details.waitFor();
       let text = await details.innerText();
@@ -51,6 +54,7 @@ async page => {
       // Without a linked release no engine is stated for the game.
       await page.locator('[data-game-id="97"]').click();
       dialog = page.getByRole("dialog").first();
+      await manage(dialog);
       details = vndbRow(dialog).locator("[data-source-observations]");
       await details.waitFor();
       text = await details.innerText();
@@ -62,6 +66,7 @@ async page => {
       // Unclassified is said; missing optional data says nothing.
       await page.locator('[data-game-id="95"]').click();
       dialog = page.getByRole("dialog").first();
+      await manage(dialog);
       details = vndbRow(dialog).locator("[data-source-observations]");
       await details.waitFor();
       text = await details.innerText();
@@ -76,6 +81,7 @@ async page => {
       // An older catalog: the row shows, without labels or errors.
       await page.locator('[data-game-id="96"]').click();
       dialog = page.getByRole("dialog").first();
+      await manage(dialog);
       await vndbRow(dialog).waitFor();
       check(!await vndbRow(dialog).locator("[data-source-observations]").count(), "older shape gives no labels");
       await page.keyboard.press("Escape");

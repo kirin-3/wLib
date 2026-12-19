@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game details Sources section with a controller, in light and dark: the D-pad
 // walks down to a source row, right reaches the row's "Make primary" (not the
-// focusable region around the section), A makes it primary and Back closes the
-// dialog.
+// focusable region around the section), A makes it primary, Back closes the
+// source controls and Back again closes the dialog.
 // Run against the Vite mock app with
 // playwright-cli run-code --filename tests/sources_controller_ui_check.js.
 async page => {
@@ -42,7 +42,14 @@ async page => {
       await card.click();
       const dialog = page.getByRole('dialog').first();
       await dialog.waitFor();
-      const dlsite = dialog.locator('.source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'DLsite' }) });
+      // Row actions are in the source controls (redesign-game-source-management):
+      // A on "Manage sources" opens them and keeps focus on the button.
+      const manage = dialog.getByTestId('sources-manage-toggle');
+      await manage.focus();
+      await dispatch({ type: 'activate' });
+      await dialog.locator('#detail-sources-manage').waitFor();
+      check(await manage.evaluate(el => el === document.activeElement && el.getAttribute('aria-expanded') === 'true'), `${theme}: Manage sources did not open in place`);
+      const dlsite = dialog.locator('#detail-sources-manage .source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'DLsite' }) });
       const makePrimary = dlsite.getByRole('button', { name: 'Make primary' });
       await makePrimary.waitFor();
       const factor = await page.evaluate(() => Number(document.documentElement.style.getPropertyValue('--ui-scale')));
@@ -72,13 +79,18 @@ async page => {
       await dispatch({ type: 'activate' });
       await dlsite.locator('.source-primary-badge').waitFor({ timeout: 5000 });
       // Go back to F95 using only the keyboard.
-      const f95 = dialog.locator('.source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'F95Zone' }) });
+      const f95 = dialog.locator('#detail-sources-manage .source-row').filter({ has: page.locator('.source-site-badge', { hasText: 'F95Zone' }) });
       const chooseF95 = f95.getByRole('button', { name: 'Make primary' });
       await f95.getByRole('button', { name: 'Turn off' }).focus();
       await page.keyboard.press('Shift+Tab');
       check(await chooseF95.evaluate(el => el === document.activeElement), `${theme}: Shift+Tab missed Make primary`);
       await page.keyboard.press('Enter');
       await f95.locator('.source-primary-badge').waitFor({ timeout: 5000 });
+      // Back from inside the source controls closes them and returns to their button.
+      await f95.getByRole('button', { name: 'Turn off' }).focus();
+      await dispatch({ type: 'back' });
+      await dialog.locator('#detail-sources-manage').waitFor({ state: 'detached', timeout: 5000 });
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'sources-manage-toggle');
       await dispatch({ type: 'back' });
       await dialog.waitFor({ state: 'hidden', timeout: 5000 });
       results[`${theme}-${scale}`] = path.length;

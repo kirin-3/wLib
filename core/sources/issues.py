@@ -6,15 +6,24 @@ saved filters and smart collections of older wLib still read it. A game gets
 it only for an eligible catalog partner that adds a concrete capability the
 game does not have now (`SourceSuggestion.benefits`). A partner whose values
 the game already shows through its catalog group adds no artwork or metadata.
+
+Each suggestion also says which benefits rest on values the local catalog
+has now (`observed`: a cover, details, screenshots, a listed version, a
+known status, an owned purchase) and which are only what the provider can
+do (version checks or a status not read yet, forum downloads). Nothing here
+sends a request or writes the library.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, cast
 
 from core import database, game_lookup, lewdcorner
+from core.gallery_choice import STORE_GALLERY_SOURCES
 from core.metadata_locks import is_field_locked
 from core.source_choices import sites_off
 from core.sources.base import THREAD_COLUMNS, Capability, SourceRef
@@ -25,15 +34,17 @@ from core.sources.identity import (
     sources_in_use,
 )
 from core.sources.registry import get_provider
+from core.versions import actionable_remote_version
 
 SourceIssue = Literal["better_source", "source_gone", "source_off"]
 # What attaching a partner adds, in the order the UI lists them.
-SourceBenefit = Literal["version", "status", "build", "artwork", "metadata"]
+SourceBenefit = Literal["version", "status", "build", "artwork", "gallery", "metadata"]
 BENEFIT_ORDER: tuple[SourceBenefit, ...] = (
     "version",
     "status",
     "build",
     "artwork",
+    "gallery",
     "metadata",
 )
 
@@ -42,6 +53,8 @@ _REMOVED_SITES = frozenset(("f95", "lc", "ryuugames"))
 _METADATA_FIELDS = ("developer", "overview", "engine", "tags")
 # Sites whose builds the build picker reads only from the game's own source.
 _OWN_BUILD_SITES = frozenset(("f95", "lc", "ryuugames"))
+# Sites whose screenshots the game gallery can show (local catalog only).
+_GALLERY_SITES = frozenset(("f95", "lc", *STORE_GALLERY_SOURCES))
 
 
 @dataclass(frozen=True)
@@ -51,12 +64,16 @@ class SourceSuggestion:
     site: str
     external_id: str
     benefits: tuple[SourceBenefit, ...]
+    # The benefits that rest on values the local catalog has now; the rest
+    # are capabilities of the provider (a potential gain).
+    observed: tuple[SourceBenefit, ...] = ()
 
     def as_payload(self) -> dict[str, object]:
         return {
             "site": self.site,
             "external_id": self.external_id,
             "benefits": list(self.benefits),
+            "observed": list(self.observed),
         }
 
 
@@ -127,13 +144,17 @@ def addition_benefits(
     shown: bool,
     values: Mapping[str, object],
     owned_worknos: Collection[str],
+    gallery: int = 0,
+    lacks_gallery: bool = False,
 ) -> tuple[SourceBenefit, ...]:
     """What saving this partner to the game would add, in `BENEFIT_ORDER`.
 
     `shown`: the game already shows the partner's values through its catalog
     group, so artwork and metadata are no new benefit. `values` are the
     partner's catalog values. A DLsite build counts only for a purchase read
-    on this device (`owned_worknos`, upper case); never a guess.
+    on this device (`owned_worknos`, upper case); never a guess. `gallery`
+    is the partner's usable screenshot count; it adds a gallery only when
+    the game shows none (`lacks_gallery`).
     """
     provider = get_provider(site)
     if provider is None:
@@ -169,7 +190,95 @@ def addition_benefits(
             for field in _METADATA_FIELDS
         ):
             benefits.add("metadata")
+        if gallery > 0 and lacks_gallery:
+            benefits.add("gallery")
     return tuple(item for item in BENEFIT_ORDER if item in benefits)
+
+
+def observed_benefits(
+    benefits: Sequence[SourceBenefit],
+    site: str,
+    *,
+    version: str = "",
+    status_known: bool = False,
+) -> tuple[SourceBenefit, ...]:
+    """The benefits a local value backs now, in `BENEFIT_ORDER`.
+
+    Artwork, details and screenshots come from catalog values. A build is
+    observed only for a DLsite purchase read on this device; a forum build
+    is a potential gain until its thread is read. A version check is
+    observed when the catalog lists the partner's version, a status when
+    the catalog knows it.
+    """
+    found: set[SourceBenefit] = {
+        item for item in benefits if item in ("artwork", "gallery", "metadata")
+    }
+    if "build" in benefits and site == "dlsite":
+        found.add("build")
+    if "version" in benefits and actionable_remote_version(version):
+        found.add("version")
+    if "status" in benefits and status_known:
+        found.add("status")
+    return tuple(item for item in BENEFIT_ORDER if item in found)
+
+
+def _stored_gallery(game: Mapping[str, object]) -> bool:
+    """The game has saved or personal screenshots, or a locked gallery."""
+    from core.manual_details import decode_user_screenshots
+
+    if is_field_locked(game, "screenshots"):
+        return True
+    if decode_user_screenshots(game.get("user_screenshots")):
+        return True
+    raw = game.get("screenshots")
+    if isinstance(raw, list):
+        return bool(cast(list[object], raw))
+    text = str(raw or "").strip()
+    return text not in ("", "[]", "null")
+
+
+def gallery_counts(
+    identities: Collection[tuple[str, str]],
+) -> dict[tuple[str, str], int]:
+    """Usable screenshots per listing from the local catalog and its
+    optional gallery package, after site permissions and this device's
+    content switches. Never a request; a missing package gives nothing."""
+    from core.artwork import STORE_SCREENSHOT_ROLES, content_filter, reference_content
+    from core.catalog_format import gallery_url_allowed
+
+    by_site: dict[str, set[str]] = {}
+    off = sites_off()
+    for site, external_id in identities:
+        if site in _GALLERY_SITES and site not in off and external_id:
+            by_site.setdefault(site, set()).add(external_id)
+    if not by_site:
+        return {}
+    filters = content_filter()
+    counts: dict[tuple[str, str], int] = {}
+    threads = {
+        "f95": game_lookup.f95_threads_screenshots,
+        "lc": game_lookup.lc_threads_screenshots,
+    }
+    for site, read in threads.items():
+        if ids := by_site.get(site):
+            for thread_id, urls in read(sorted(ids)).items():
+                counts[(site, thread_id)] = len(urls) if filters.allows("") else 0
+    for site in STORE_GALLERY_SOURCES:
+        if not (ids := by_site.get(site)):
+            continue
+        refs = game_lookup.store_gallery(site, sorted(ids), STORE_SCREENSHOT_ROLES)
+        for listing_id in ids:
+            key = listing_id.upper() if site == "dlsite" else listing_id.lower()
+            usable = 0
+            for ref in refs.get(key, []):
+                image = dict(cast(Mapping[str, object], ref))
+                if gallery_url_allowed(site, str(image.get("url") or "")) and (
+                    filters.allows(reference_content(site, image))
+                ):
+                    usable += 1
+            if usable:
+                counts[(site, listing_id)] = usable
+    return counts
 
 
 def owned_dlsite_worknos() -> frozenset[str]:
@@ -245,12 +354,7 @@ def source_issue_report(
     partners_by_identity = game_lookup.catalog_group_partners(lookup) if lookup else {}
     removed_lookup = {
         identity for identity in lookup if identity[0] in _REMOVED_SITES
-    } | {
-        partner
-        for partners in partners_by_identity.values()
-        for partner in partners
-        if partner[0] in _REMOVED_SITES
-    }
+    } | {partner for partners in partners_by_identity.values() for partner in partners}
     removed: set[tuple[str, str]] = (
         game_lookup.removed_catalog_sources(sorted(removed_lookup))
         if removed_lookup
@@ -323,12 +427,40 @@ def source_issue_report(
         owned_dlsite_worknos() if "dlsite" in unseen else frozenset()
     )
 
+    # Screenshots only matter for a game without any gallery now: one with
+    # no saved, personal or locked gallery and no screenshots from its own
+    # sources in use. Only partners not shown yet can add one.
+    gallery_games: set[int] = set()
+    gallery_lookup: set[tuple[str, str]] = set()
+    for game_id, candidates in raw_candidates.items():
+        if _stored_gallery(game_by_id[game_id]):
+            continue
+        partners = {
+            (site, partner_id)
+            for site, partner_id, shown in candidates
+            if not shown and site in _GALLERY_SITES
+        }
+        if not partners:
+            continue
+        gallery_games.add(game_id)
+        gallery_lookup |= partners
+        gallery_lookup |= {
+            (ref.site, ref.external_id)
+            for ref in in_use_by_game[game_id]
+            if ref.site in _GALLERY_SITES
+        }
+    screenshots = gallery_counts(gallery_lookup) if gallery_lookup else {}
+
     suggestions: dict[int, list[SourceSuggestion]] = {}
     for game_id, candidates in raw_candidates.items():
         game = game_by_id[game_id]
         context = addition_context(
             in_use_by_game[game_id],
             dlsite_owned=game_id in owned_build_ids,
+        )
+        lacks_gallery = game_id in gallery_games and not any(
+            screenshots.get((ref.site, ref.external_id), 0)
+            for ref in in_use_by_game[game_id]
         )
         rows: list[SourceSuggestion] = []
         for site, partner_id, shown in sorted(
@@ -353,11 +485,14 @@ def source_issue_report(
                 shown=shown,
                 values=unseen_values.get((site, partner_id), {}),
                 owned_worknos=owned_worknos,
+                gallery=0 if shown else screenshots.get((site, partner_id), 0),
+                lacks_gallery=lacks_gallery,
             )
             if benefits:
                 rows.append(SourceSuggestion(site, partner_id, benefits))
         if rows:
             suggestions[game_id] = rows
+    suggestions = _with_observed(suggestions)
 
     issues: dict[int, list[SourceIssue]] = {}
     for game_id, own in own_by_game.items():
@@ -376,6 +511,51 @@ def source_issue_report(
         if found:
             issues[game_id] = found
     return SourceIssueReport(issues, suggestions)
+
+
+def _with_observed(
+    suggestions: dict[int, list[SourceSuggestion]],
+) -> dict[int, list[SourceSuggestion]]:
+    """Mark the benefits local values back, with one catalog read per kind."""
+    from dataclasses import replace
+
+    versions: dict[str, set[str]] = {}
+    vndb: set[str] = set()
+    for rows in suggestions.values():
+        for row in rows:
+            if "version" in row.benefits and row.site in ("f95", "lc"):
+                versions.setdefault(row.site, set()).add(row.external_id)
+            if "status" in row.benefits and row.site == "vndb":
+                vndb.add(row.external_id)
+    listed: dict[tuple[str, str], str] = {}
+    for site, ids in versions.items():
+        read = (
+            game_lookup.f95_thread_entries
+            if site == "f95"
+            else game_lookup.lc_thread_entries
+        )
+        for thread_id, entry in read(sorted(ids)).items():
+            listed[(site, thread_id)] = str(entry.get("version") or "")
+    statuses = {
+        key.lower()
+        for key in (game_lookup.vndb_dev_statuses(sorted(vndb)) if vndb else {})
+    }
+    return {
+        game_id: [
+            replace(
+                row,
+                observed=observed_benefits(
+                    row.benefits,
+                    row.site,
+                    version=listed.get((row.site, row.external_id), ""),
+                    status_known=row.site == "vndb"
+                    and row.external_id.lower() in statuses,
+                ),
+            )
+            for row in rows
+        ]
+        for game_id, rows in suggestions.items()
+    }
 
 
 def _order(site: str) -> int:
@@ -405,3 +585,37 @@ def source_issues_for_games(
         off=off,
         library_thread_keys=library_thread_keys,
     ).issues
+
+
+def suggestion_revision(
+    game: Mapping[str, object],
+    suggestion: SourceSuggestion,
+    *,
+    catalog_sha256: str,
+    off: Collection[str],
+) -> str:
+    """A token for one reviewed suggestion as it stands now.
+
+    It changes when the game's identities, choices or rejections change,
+    when the sources in use or the suggestion's benefits change (a lock, a new gallery, another
+    game claiming the partner, a content switch), when another catalog is
+    installed or when sites are turned on or off. Approval with an older
+    token is refused (`attach_game_source`), so a late or stale review never
+    attaches a source.
+    """
+    from core import match_review
+
+    payload = [
+        match_review.game_revision(game),
+        sorted(database.normalize_ignored_sources(game.get("ignored_sources"))),
+        # The sources in use (the LC choice and turned-off sources included).
+        sorted(ref.key for ref in sources_in_use(game, off=off)),
+        suggestion.site,
+        suggestion.external_id,
+        list(suggestion.benefits),
+        list(suggestion.observed),
+        catalog_sha256,
+        sorted(off),
+    ]
+    raw = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]

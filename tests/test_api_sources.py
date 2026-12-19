@@ -548,3 +548,239 @@ def test_source_undo_preserves_later_locked_edit_and_its_baseline(sources_env):
         assert json.loads(row[BASELINE_COLUMN])["title"] == "DLsite EN Title"
     finally:
         api.source_resolver.shutdown()
+
+
+# ---------------------------------------------------------------------------
+# Source role summary (redesign-game-source-management)
+# ---------------------------------------------------------------------------
+
+
+def _summary(api, game_id):
+    result = api.get_game_source_summary(game_id)
+    assert result["success"] is True
+    return result
+
+
+def test_summary_of_a_game_without_sources_is_empty(sources_env):
+    game_id = database.add_game("Local Only", "/games/local.exe")
+    api = Api()
+    result = _summary(api, game_id)
+    assert result["providers"] == []
+    assert result["fallbacks"] == []
+    assert result["ignored_count"] == 0
+    assert result["catalog"] == "ready"
+    assert result["effective_primary"] == ""
+    assert api.get_game_source_summary("x")["success"] is False
+    missing = api.get_game_source_summary(999)
+    assert missing["error_code"] == "game_not_found"
+
+
+def test_summary_names_roles_and_reads_nothing_remote(sources_env, monkeypatch):
+    import urllib.request
+
+    def no_network(*_args, **_kwargs):
+        raise AssertionError("the summary must not send requests")
+
+    monkeypatch.setattr(urllib.request, "urlopen", no_network)
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    _ = api.source_resolver.resolve_now([game_id])
+    before = database.get_game(game_id)
+    result = _summary(api, game_id)
+    by_site = {row["site"]: row for row in result["providers"]}
+    assert list(by_site) == ["f95", "dlsite"]
+    f95 = by_site["f95"]
+    assert f95["primary"] is True and f95["origin"] == "own"
+    assert {"primary", "details", "cover", "rating"} <= set(f95["roles"])
+    assert f95["rating"] == "4.5/5"
+    assert "title" in f95["fields"]
+    dlsite = by_site["dlsite"]
+    assert dlsite["origin"] == "group" and dlsite["attachable"] is True
+    assert "primary" not in dlsite["roles"]
+    assert result["primary_explicit"] is False
+    after = database.get_game(game_id)
+    for row in (before, after):
+        row[BASELINE_COLUMN] = json.loads(row[BASELINE_COLUMN] or "{}")
+    assert after == before
+
+    _ = api.set_game_primary_source(game_id, "dlsite")
+    result = _summary(api, game_id)
+    by_site = {row["site"]: row for row in result["providers"]}
+    assert by_site["dlsite"]["primary"] is True
+    assert {"primary", "details", "cover"} <= set(by_site["dlsite"]["roles"])
+    assert result["primary_explicit"] is True
+
+
+def test_summary_leaves_out_ignored_sources_and_counts_them(sources_env):
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    _ = api.source_resolver.resolve_now([game_id])
+    assert api.set_game_source_ignored(game_id, "dlsite", "RJ123456", True)["success"]
+    result = _summary(api, game_id)
+    assert [row["site"] for row in result["providers"]] == ["f95"]
+    assert result["ignored_count"] == 1
+
+    # An own source turned off stays listed without roles.
+    assert api.set_game_source_ignored(game_id, "f95", "100", True)["success"]
+    result = _summary(api, game_id)
+    f95 = next(row for row in result["providers"] if row["site"] == "f95")
+    assert f95["turned_off"] is True and f95["roles"] == []
+
+
+def test_summary_groups_alternate_ids_under_their_provider(sources_env):
+    from core.store_links import link_from_id
+
+    game_id = database.add_game("Work", "/games/w.exe")
+    database.replace_game_links(
+        game_id,
+        "user",
+        [link_from_id("dlsite", "RJ123456"), link_from_id("dlsite", "RJ654321")],
+        replace_all=True,
+    )
+    api = Api()
+    result = _summary(api, game_id)
+    dlsite_rows = [row for row in result["providers"] if row["site"] == "dlsite"]
+    assert len(dlsite_rows) == 1
+    assert dlsite_rows[0]["alternates"] == 1
+
+
+def test_summary_without_a_catalog_shows_own_sources(sources_env):
+    (sources_env / "catalog.db").unlink()
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    result = _summary(api, game_id)
+    assert result["catalog"] == "missing"
+    assert [row["site"] for row in result["providers"]] == ["f95"]
+    assert result["providers"][0]["primary"] is True
+
+
+def test_summary_explains_a_dormant_choice_without_naming_a_site_off(sources_env):
+    game_id = database.add_game(
+        "F95 Title", "/games/g.exe", "https://f95zone.to/threads/100/"
+    )
+    api = Api()
+    _ = api.source_resolver.resolve_now([game_id])
+    chosen = api.set_game_field_choice(game_id, "cover_image_path", "dlsite:RJ123456")
+    assert chosen["success"] is True
+    assert database.get_game(game_id)["cover_image_path"] == "https://dlsite/cover.jpg"
+
+    assert api.save_settings({"sources_off": ["dlsite"]})["success"]
+    _ = api.source_resolver.resolve_now([game_id])
+    result = _summary(api, game_id)
+    fallback = next(
+        item for item in result["fallbacks"] if item["field"] == "cover_image_path"
+    )
+    assert fallback["reason"] == "policy"
+    assert fallback["choice_name"] == ""
+    assert fallback["site"] == "f95"
+    assert "dlsite" not in json.dumps(result)
+    # The field explanations do not name it either; Inherit stays possible.
+    explained = api.get_game_field_explanations(game_id)
+    cover = next(f for f in explained["fields"] if f["field"] == "cover_image_path")
+    assert (cover["choice"], cover["dormant"], cover["dormant_policy"]) == (
+        "",
+        "",
+        True,
+    )
+    # Only the global field order (every provider, no game data) names it.
+    assert "dlsite" not in json.dumps(
+        [{k: v for k, v in f.items() if k != "order"} for f in explained["fields"]]
+    )
+    # The saved choice stays.
+    assert "dlsite" in str(database.get_game(game_id).get("metadata_field_choices"))
+    # Turning the site on again brings the choice back.
+    assert api.save_settings({"sources_off": []})["success"]
+    _ = api.source_resolver.resolve_now([game_id])
+    cover = next(
+        f
+        for f in api.get_game_field_explanations(game_id)["fields"]
+        if f["field"] == "cover_image_path"
+    )
+    assert cover["choice"] == "dlsite:RJ123456" and cover["dormant_policy"] is False
+
+
+def _store_game():
+    from core.store_links import link_from_id
+
+    game_id = database.add_game("Store Game", "/games/s.exe")
+    database.replace_game_links(
+        game_id, "user", [link_from_id("dlsite", "RJ123456")], replace_all=True
+    )
+    return game_id
+
+
+def _reviewed(api, game_id):
+    [row] = [
+        item for item in _summary(api, game_id)["suggestions"] if item["site"] == "f95"
+    ]
+    return row
+
+
+def test_review_lists_fresh_suggestions_without_attaching(sources_env):
+    game_id = _store_game()
+    api = Api()
+    links = database.get_game_links(game_id)
+    row = _reviewed(api, game_id)
+    assert row["external_id"] == "100"
+    assert row["benefits"] == ["version", "status", "build"]
+    # The catalog lists the thread's version, so the version check is observed.
+    assert row["observed"] == ["version"]
+    assert len(row["revision"]) == 24
+    _ = api.get_games()
+    # Reading the review and the library never attaches the partner.
+    game = database.get_game(game_id)
+    assert not game["f95_url"]
+    assert database.get_game_links(game_id) == links
+
+    approved = api.attach_game_source(game_id, "f95", "100", row["revision"])
+    assert approved["success"] is True
+    assert database.get_game(game_id)["f95_url"] == "https://f95zone.to/threads/100/"
+
+
+@pytest.mark.parametrize("change", ["claimed", "catalog", "settings", "rejected"])
+def test_a_stale_review_is_refused_and_writes_nothing(sources_env, monkeypatch, change):
+    game_id = _store_game()
+    api = Api()
+    revision = _reviewed(api, game_id)["revision"]
+    if change == "claimed":
+        database.add_game("Owner", "/games/o.exe", "https://f95zone.to/threads/100/")
+    elif change == "catalog":
+        monkeypatch.setattr(api.catalog, "installed_sha256", lambda: "sha-2")
+    elif change == "settings":
+        assert api.save_settings({"sources_off": ["steam"]})["success"]
+    else:
+        database.update_game(game_id, {database.MATCH_REJECTIONS_COLUMN: ["f95:100"]})
+    result = api.attach_game_source(game_id, "f95", "100", revision)
+    assert result == {
+        "success": False,
+        "error": "This suggestion is no longer current",
+        "error_code": "stale",
+    }
+    assert not database.get_game(game_id)["f95_url"]
+
+
+def test_an_unknown_review_token_is_refused(sources_env):
+    game_id = _store_game()
+    api = Api()
+    assert (
+        api.attach_game_source(game_id, "f95", "100", "nope")["error_code"] == "stale"
+    )
+    assert api.attach_game_source(game_id, "f95", "100", 5)["success"] is False
+    assert not database.get_game(game_id)["f95_url"]
+
+
+def test_review_can_save_a_partner_found_only_through_an_inactive_link(sources_env):
+    game_id = _store_game()
+    database.update_game(game_id, {"ignored_sources": ["dlsite:RJ123456"]})
+    api = Api()
+    assert all(p["site"] != "f95" for p in _summary(api, game_id)["providers"])
+    row = _reviewed(api, game_id)
+    assert not api.attach_game_source(game_id, "f95", "100")["success"]
+    assert api.attach_game_source(game_id, "f95", "100", row["revision"])["success"]
+    assert database.get_game(game_id)["f95_url"] == "https://f95zone.to/threads/100/"

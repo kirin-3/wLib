@@ -27,8 +27,12 @@ async page => {
     await page.getByText(title, { exact: true }).first().click();
     await header().waitFor();
   };
+  // Escape inside the source controls closes them first, then the dialog.
   const close = async () => {
-    await page.keyboard.press('Escape');
+    for (let i = 0; i < 3 && await header().isVisible(); i++) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(100);
+    }
     await header().waitFor({ state: 'hidden' });
   };
   try {
@@ -64,7 +68,9 @@ async page => {
       await open('F95 turned off');
       check(await header().getByRole('button', { name: 'Download game', exact: true }).count() === 0,
         `${theme}: an F95 thread turned off for the game offers no build`);
-      const thread = header().locator('.source-row').filter({ has: page.locator('[data-site="f95"]') });
+      // Turn on/off are in the source controls (redesign-game-source-management).
+      await header().getByTestId('sources-manage-toggle').click();
+      const thread = header().locator('#detail-sources-manage .source-row').filter({ has: page.locator('[data-site="f95"]') });
       const turnOn = thread.getByRole('button', { name: 'Turn on', exact: true });
       await turnOn.focus();
       await page.keyboard.press('Enter');
@@ -73,6 +79,7 @@ async page => {
       await download.waitFor({ state: 'detached' });
       await close();
       await open('F95 turned off');
+      await header().getByTestId('sources-manage-toggle').click();
       await turnOn.waitFor();
       const stored = await page.evaluate(() => JSON.parse(localStorage.getItem('wlib-mock-games')).find(game => game.id === 83));
       check(stored.f95_url.endsWith('/83/') && stored.ignored_sources.includes('f95:83'),

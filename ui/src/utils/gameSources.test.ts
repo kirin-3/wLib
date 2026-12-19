@@ -2,9 +2,13 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
-import type { GameSource, StoreLink } from "../services/api";
+import type { GameSource, SourceSummaryProvider, StoreLink } from "../services/api";
 import {
   buildIgnoredSourceRows,
+  buildSourceSummaryRows,
+  describeSuggestion,
+  sourceFallbackText,
+  sourceRoleText,
   candidateBenefitText,
   migrationSkip,
   describeBenefits,
@@ -322,4 +326,114 @@ test("migration skips only a selected version checker for an installation", () =
   assert.equal(migrationSkip({ ...game, exe_path: "" }, candidate, ["f95:100"]), "");
   const linked = { ...game, f95_url: candidate.identities[0].url };
   assert.equal(migrationSkip(linked, candidate, ["f95:100", "ryuugames:42"]), "");
+});
+
+const makeProvider = (overrides: Partial<SourceSummaryProvider> = {}): SourceSummaryProvider => ({
+  site: "f95",
+  display_name: "F95Zone",
+  external_id: "100",
+  url: "https://f95zone.to/threads/100/",
+  origin: "own",
+  primary: false,
+  turned_off: false,
+  site_off: false,
+  rating: "",
+  roles: [],
+  fields: [],
+  alternates: 0,
+  attachable: false,
+  ...overrides,
+});
+
+test("the summary lists F95 as primary and both ratings without field selectors", () => {
+  const rows = buildSourceSummaryRows([
+    makeProvider({ site: "lc", display_name: "LewdCorner", external_id: "9", rating: "4.0/5", roles: ["status"] }),
+    makeProvider({ primary: true, rating: "4.3/5", roles: ["version", "primary", "details", "rating"] }),
+  ]);
+  assert.deepEqual(rows.map((row) => [row.site, row.primary, row.rating]), [
+    ["f95", true, "4.3/5"],
+    ["lc", false, "4.0/5"],
+  ]);
+  assert.equal(rows[0]?.roleText, "Details · Rating · Version checks");
+  assert.equal(rows[1]?.roleText, "Development status");
+  assert.equal(sourceRoleText([]), "Used only when others have no value");
+});
+
+test("the summary groups alternate listings and marks catalog partners", () => {
+  const rows = buildSourceSummaryRows([
+    makeProvider({ site: "dlsite", display_name: "DLsite", external_id: "RJ1", origin: "group", alternates: 2 }),
+    makeProvider({ site: "animesharing", display_name: "Anime-Sharing", external_id: "5", origin: "group", alternates: 1 }),
+  ]);
+  assert.deepEqual(rows.map((row) => [row.site, row.fromCatalog, row.alternatesText]), [
+    ["dlsite", true, "2 other listings"],
+    ["animesharing", true, "1 other listing"],
+  ]);
+});
+
+test("a source turned off has no role, rating or primary in the summary", () => {
+  const [own, site] = buildSourceSummaryRows([
+    makeProvider({ turned_off: true, primary: true, rating: "4.0/5", roles: ["primary"] }),
+    makeProvider({ site: "dlsite", external_id: "RJ1", site_off: true, turned_off: true, rating: "3/5" }),
+  ]);
+  assert.equal(own?.primary, false);
+  assert.equal(own?.rating, "");
+  assert.equal(own?.roleText, "Not used now");
+  assert.equal(own?.inactiveLabel, "Turned off");
+  assert.equal(site?.inactiveLabel, "Turned off in Settings");
+});
+
+test("bookmarks and other store links stay links, never summary rows", () => {
+  const providers = [makeProvider({ primary: true })];
+  const rows = buildSourceSummaryRows([
+    ...providers,
+    makeProvider({ site: "patreon", display_name: "Patreon", external_id: "me" }),
+  ]);
+  assert.deepEqual(rows.map((row) => row.site), ["f95"]);
+  const links: StoreLink[] = [
+    { source: "patreon", id: "me", url: "https://www.patreon.com/me" },
+    { source: "f95", id: "100", url: "https://f95zone.to/threads/100/" },
+  ];
+  const remaining = otherStoreLinks(links, [makeSource({ primary: true })]);
+  assert.deepEqual(remaining.map((link) => link.source), ["patreon"]);
+});
+
+test("the expanded controls keep primary and ignored-source actions", () => {
+  const rows = buildSourceRows([
+    makeSource({ primary: true }),
+    makeSource({ site: "dlsite", display_name: "DLsite", external_id: "RJ1", origin: "group", attachable: true }),
+  ]);
+  const dlsite = rows.find((row) => row.site === "dlsite");
+  assert.equal(dlsite?.canMakePrimary, true);
+  assert.equal(dlsite?.canIgnore, true);
+  assert.equal(dlsite?.canAttach, true);
+  const [ignored] = buildIgnoredSourceRows([
+    makeSource({ site: "dlsite", external_id: "RJ1", origin: "group", ignored: true }),
+  ]);
+  assert.equal(ignored?.canStopIgnoring, true);
+  assert.equal(sourceChoiceMessage(ignored!, false), "Restored DLsite from catalog.");
+});
+
+test("a fallback names a chosen source only when it is usable here", () => {
+  assert.equal(
+    sourceFallbackText({ field: "cover_image_path", reason: "no_value", choice_name: "VNDB", site: "f95", display_name: "F95Zone" }),
+    "Cover image: VNDB has no value now. F95Zone is used for now.",
+  );
+  const policy = sourceFallbackText({ field: "cover_image_path", reason: "policy", choice_name: "", site: "f95", display_name: "F95Zone" });
+  assert.equal(
+    policy,
+    "Cover image: your chosen source is not available on this device. F95Zone is used for now. You can change this in Settings.",
+  );
+  assert.equal(
+    sourceFallbackText({ field: "overview", reason: "policy", choice_name: "", site: "", display_name: "" }),
+    "Overview: your chosen source is not available on this device. The saved value stays. You can change this in Settings.",
+  );
+});
+
+test("a suggestion separates what is there now from what a site can add", () => {
+  assert.equal(describeSuggestion(["version", "status", "build"], []), "Can add version checks, development status, and downloads");
+  assert.equal(describeSuggestion(["version", "gallery", "artwork"], ["gallery", "artwork"]), "Adds artwork and screenshots; can add version checks");
+  assert.equal(describeSuggestion(["gallery"], ["gallery"]), "Adds screenshots");
+  // An older answer without `observed` keeps the old wording.
+  assert.equal(describeSuggestion(["metadata"]), "Adds game details");
+  assert.equal(describeSuggestion([], []), "");
 });

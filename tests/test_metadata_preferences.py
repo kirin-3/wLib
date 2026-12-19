@@ -511,7 +511,9 @@ def test_follow_choice_stays_dormant_while_unavailable_and_resumes():
         assert _game(gid)["overview"] == "F95 text"
         explained = api.get_game_field_explanations(gid)
         overview = next(f for f in explained["fields"] if f["field"] == "overview")
-        assert (overview["choice"], overview["dormant"]) == ("lc", "lc")
+        # A site turned off is not named (redesign-game-source-management).
+        assert (overview["choice"], overview["dormant"]) == ("", "")
+        assert overview["dormant_policy"] is True
         assert overview["site"] == "f95"
         assert _game(gid)[FIELD_CHOICES_COLUMN] == {"overview": "lc"}
         database.update_settings({"sources_off": "[]"})

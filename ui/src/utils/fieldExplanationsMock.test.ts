@@ -10,6 +10,7 @@ const FIELD_KEYS = [
   "choice",
   "display_name",
   "dormant",
+  "dormant_policy",
   "external_id",
   "field",
   "locked",

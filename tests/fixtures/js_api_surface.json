@@ -85,7 +85,8 @@
   "attach_game_source": [
     "game_id",
     "site",
-    "external_id"
+    "external_id",
+    "revision"
   ],
   "backup_game_saves": [
     "game_id"
@@ -373,6 +374,9 @@
     "game_id"
   ],
   "get_game_source_listings": [
+    "game_id"
+  ],
+  "get_game_source_summary": [
     "game_id"
   ],
   "get_game_sources": [

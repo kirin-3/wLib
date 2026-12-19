@@ -1128,3 +1128,32 @@ def test_add_game_draft_follows_the_global_order() -> None:
     )
     draft = combined_thread_entry(dict(f95), dict(lc), field_orders={"title": ["lc"]})
     assert (draft["title"], draft["developer"]) == ("LC Name", "F95 Dev")
+
+
+# redesign-game-source-management: a preferred provider turned off on this
+# device stays hidden; the card shows the fallback and keeps no value of it.
+
+
+def test_a_preferred_provider_turned_off_gives_the_fallback_only(
+    tmp_path: Path,
+) -> None:
+    target = tmp_path / "off-index.db"
+    orders = {"title": ["vndb"]}
+    catalog = make_catalog(tmp_path)
+    _ = build_index(
+        catalog,
+        target,
+        catalog_sha256="abc",
+        sites_off=("vndb",),
+        field_orders=orders,
+    )
+    automatic = tmp_path / "automatic-index.db"
+    _ = build_index(catalog, automatic, catalog_sha256="abc", sites_off=("vndb",))
+    card = _games(target)["dlsite:RJ01234567"]
+    # The fallback is the automatic choice; nothing of VNDB is stored.
+    assert card["title"] != "VN Title"
+    assert card["title"] == _games(automatic)["dlsite:RJ01234567"]["title"]
+    assert card["developer"] == "Circle EN"
+    assert b"VN Title" not in target.read_bytes()
+    # The saved order is kept: turning VNDB on again uses it.
+    assert index_is_current(target, "abc", ("vndb",), orders)

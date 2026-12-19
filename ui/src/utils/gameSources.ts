@@ -1,5 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { GameMatchCandidate, GameRecord, GameSource, SourceBenefit, SourceProvider, StoreLink } from "../services/api";
+import type {
+  GameMatchCandidate,
+  GameRecord,
+  GameSource,
+  SourceBenefit,
+  SourceProvider,
+  SourceRole,
+  SourceSummaryFallback,
+  SourceSummaryProvider,
+  StoreLink,
+} from "../services/api";
 import { isFieldLocked } from "./metadataLocks.ts";
 import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import { isInstalled } from "./ownership.ts";
@@ -322,12 +332,13 @@ export const resetTooltip = (field: string, sourceValue: string): string => {
 };
 
 // What saving a partner adds (`core/sources/issues.py` `BENEFIT_ORDER`).
-const BENEFIT_ORDER: readonly SourceBenefit[] = ["version", "status", "build", "artwork", "metadata"];
+const BENEFIT_ORDER: readonly SourceBenefit[] = ["version", "status", "build", "artwork", "gallery", "metadata"];
 const BENEFIT_TEXT: Record<SourceBenefit, string> = {
   version: "version checks",
   status: "development status",
   build: "downloads",
   artwork: "artwork",
+  gallery: "screenshots",
   metadata: "game details",
 };
 
@@ -342,6 +353,29 @@ export const describeBenefits = (benefits: readonly SourceBenefit[]): string => 
   const names = mergeBenefits([benefits]).map((item) => BENEFIT_TEXT[item]);
   if (!names.length) return "";
   return `Adds ${new Intl.ListFormat("en", { type: "conjunction" }).format(names)}`;
+};
+
+const listText = (items: readonly SourceBenefit[]): string =>
+  new Intl.ListFormat("en", { type: "conjunction" }).format(items.map((item) => BENEFIT_TEXT[item]));
+
+/**
+ * The benefit line of a suggested partner. Benefits that local values back
+ * ("observed") are "Adds …"; the provider's other capabilities are only
+ * "Can add …", so a possible gain never reads as one that is there now.
+ * Without `observed` (an older answer) every benefit reads as "Adds".
+ */
+export const describeSuggestion = (
+  benefits: readonly SourceBenefit[],
+  observed?: readonly SourceBenefit[] | undefined,
+): string => {
+  if (!observed) return describeBenefits(benefits);
+  const all = mergeBenefits([benefits]);
+  const seen = all.filter((item) => observed.includes(item));
+  const potential = all.filter((item) => !observed.includes(item));
+  const parts: string[] = [];
+  if (seen.length) parts.push(`Adds ${listText(seen)}`);
+  if (potential.length) parts.push(`${seen.length ? "can" : "Can"} add ${listText(potential)}`);
+  return parts.join("; ");
 };
 
 /**
@@ -380,3 +414,89 @@ export function migrationSkip(
   if (!catalog || /^(unknown|n\/a|na|none|null)$/i.test(catalog)) return "";
   return compareVersions(installed, catalog) === null ? catalog : "";
 }
+
+// ---------------------------------------------------------------------------
+// Compact Sources summary (redesign-game-source-management)
+// ---------------------------------------------------------------------------
+
+// "primary" shows as the row's Primary badge, not in the role words.
+const ROLE_ORDER: readonly Exclude<SourceRole, "primary">[] = ["details", "cover", "rating", "version", "status"];
+const ROLE_LABELS: Record<Exclude<SourceRole, "primary">, string> = {
+  details: "Details",
+  cover: "Cover",
+  rating: "Rating",
+  version: "Version checks",
+  status: "Development status",
+};
+
+export interface SourceSummaryRow {
+  key: string;
+  site: string;
+  displayName: string;
+  externalId: string;
+  url: string;
+  primary: boolean;
+  fromCatalog: boolean;
+  /** Turned off for this game or in Settings: it has no role now. */
+  inactive: boolean;
+  inactiveLabel: string;
+  rating: string;
+  /** "Details · Cover · Version checks"; "Not used now" when turned off. */
+  roleText: string;
+  /** "1 other listing", "3 other listings" or "". */
+  alternatesText: string;
+  /** A catalog partner the user can save to the game. */
+  canAttach: boolean;
+}
+
+/** The roles of one provider in a fixed order, as words. A source in use
+ * without a role fills fields only when the others have no value. */
+export const sourceRoleText = (roles: readonly SourceRole[]): string => {
+  const known = ROLE_ORDER.filter((role) => roles.includes(role));
+  return known.length ? known.map((role) => ROLE_LABELS[role]).join(" · ") : "Used only when others have no value";
+};
+
+/**
+ * One row per provider for the compact summary. Store links that are not
+ * sources and personal bookmarks are never rows: they stay links.
+ */
+export const buildSourceSummaryRows = (providers: readonly SourceSummaryProvider[]): SourceSummaryRow[] =>
+  providers
+    .filter((item) => PROVIDER_SITES.has(item.site))
+    .slice()
+    .sort((left, right) => siteOrder(left.site) - siteOrder(right.site))
+    .map((item) => {
+      const inactive = item.turned_off || item.site_off;
+      return {
+        key: `${item.site}:${item.external_id}`,
+        site: item.site,
+        displayName: siteLabel(item.site, item.display_name),
+        externalId: item.external_id,
+        url: item.url,
+        primary: item.primary && !inactive,
+        fromCatalog: item.origin === "group",
+        inactive,
+        inactiveLabel: item.site_off ? "Turned off in Settings" : item.turned_off ? "Turned off" : "",
+        rating: inactive ? "" : item.rating,
+        roleText: inactive ? "Not used now" : sourceRoleText(item.roles),
+        alternatesText: item.alternates > 0
+          ? `${item.alternates} other listing${item.alternates === 1 ? "" : "s"}`
+          : "",
+        canAttach: item.origin === "group" && item.attachable && !inactive,
+      };
+    });
+
+/**
+ * Why a field shows another source than the game's saved choice. A choice
+ * of a site that is off on this device is never named ("policy").
+ */
+export const sourceFallbackText = (fallback: SourceSummaryFallback): string => {
+  const label = resetFieldLabel(fallback.field);
+  const shown = fallback.display_name || siteLabel(fallback.site);
+  const instead = shown ? ` ${shown} is used for now.` : " The saved value stays.";
+  if (fallback.reason === "policy") {
+    return `${label}: your chosen source is not available on this device.${instead} You can change this in Settings.`;
+  }
+  const chosen = fallback.choice_name || "your chosen source";
+  return `${label}: ${chosen} has no value now.${instead}`;
+};
