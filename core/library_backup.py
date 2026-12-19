@@ -44,6 +44,11 @@ from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_match
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
+from core.gallery_choice import (
+    GALLERY_CHOICE_COLUMN,
+    encode_gallery_choice,
+    normalize_gallery_choice,
+)
 from core.source_tags import normalize_source_tags
 from core.launch_commands import COMMAND_MAX
 from core.series import SERIES_NAME_MAX, SERIES_ORDER_MAX, clean_series_text
@@ -113,6 +118,15 @@ METADATA_FIELDS = (
     "user_f95_tags",
     # The last LC, DLsite and VNDB tag lists, so imported tags merge right.
     "source_tags",
+    # The tag contributor policy and the user's explicit tag edits: objects,
+    # `{}` for an explicit policy reset, null when never written (older wLib
+    # ignores both keys and an older file without them keeps these).
+    source_tags.TAG_POLICY_COLUMN,
+    source_tags.TAG_EDITS_COLUMN,
+    # The gallery choice (core/artwork.py): an object, `{}` for an explicit
+    # return to automatic, null when never written. The device's content
+    # switches stay out of every file.
+    GALLERY_CHOICE_COLUMN,
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -539,6 +553,28 @@ def _zone_times(record: dict[str, object]) -> dict[str, object]:
     return record
 
 
+def _portable_metadata(game: Mapping[str, object]) -> dict[str, object]:
+    from core.artwork import temporary_artwork_url
+
+    metadata = _pick_fields(game, METADATA_FIELDS)
+    if temporary_artwork_url(metadata.get("cover_image_path")):
+        metadata["cover_image_path"] = ""
+    images = metadata.get("screenshots")
+    if isinstance(images, list):
+        metadata["screenshots"] = [
+            url for url in cast(list[object], images) if not temporary_artwork_url(url)
+        ]
+    baseline = metadata.get(BASELINE_COLUMN)
+    if isinstance(baseline, str) and "?" in baseline:
+        fields = _coerce_mapping(
+            cast(object, json.loads(normalize_baseline(baseline) or "{}"))
+        )
+        if temporary_artwork_url(fields.get("cover_image_path")):
+            del fields["cover_image_path"]
+            metadata[BASELINE_COLUMN] = json.dumps(fields, ensure_ascii=False)
+    return metadata
+
+
 def build_library_backup(
     options: Mapping[str, object] | None = None,
     *,
@@ -552,7 +588,7 @@ def build_library_backup(
     )
     for game in get_all_games():
         exported_game: dict[str, object] = {
-            "metadata": _pick_fields(game, METADATA_FIELDS),
+            "metadata": _portable_metadata(game),
         }
         sync_uid = _sync_uid(game.get("sync_uid"))
         if sync_uid:
@@ -1693,7 +1729,7 @@ def _collections_json_text(value: object) -> str:
     return json.dumps(names)
 
 
-def _screenshots_json_text(value: object) -> str:
+def _screenshots_json_text(value: object, *, limit: int = 20) -> str:
     parsed_value: object = None
     if isinstance(value, str):
         try:
@@ -1710,7 +1746,7 @@ def _screenshots_json_text(value: object) -> str:
             stripped = item.strip()
             if stripped.startswith(("https://", "http://")):
                 urls.append(stripped)
-                if len(urls) >= 20:
+                if len(urls) >= limit:
                     break
     return json.dumps(urls)
 
@@ -1739,6 +1775,12 @@ def _normalize_game_field(field: str, value: object) -> object:
     if field == "source_tags":
         # NULL means "no list from LC, DLsite or VNDB yet".
         return normalize_source_tags(value)
+    if field == source_tags.TAG_POLICY_COLUMN:
+        return source_tags.encode_tag_policy(source_tags.normalize_tag_policy(value))
+    if field == source_tags.TAG_EDITS_COLUMN:
+        return source_tags.encode_tag_edits(source_tags.normalize_tag_edits(value))
+    if field == GALLERY_CHOICE_COLUMN:
+        return encode_gallery_choice(normalize_gallery_choice(value))
     if field == "rating_count":
         return database.coerce_rating_count(value)
     if field == "ownership":
@@ -1813,8 +1855,12 @@ def _normalize_game_field(field: str, value: object) -> object:
 def _normalized_fields(
     source: Mapping[str, object], fields: Sequence[str]
 ) -> dict[str, object]:
+    from core.metadata_locks import is_field_locked
+
     return {
-        field: _normalize_game_field(field, source.get(field))
+        field: _screenshots_json_text(source[field], limit=256)
+        if field == "screenshots" and is_field_locked(source, field)
+        else _normalize_game_field(field, source.get(field))
         for field in fields
         if field in source
     }
@@ -1843,6 +1889,14 @@ def _import_fields_for_game(
         ):
             # Same rule: a missing key or null keeps this device's choices.
             _ = fields.pop(database.FIELD_CHOICES_COLUMN, None)
+        for column in (
+            source_tags.TAG_POLICY_COLUMN,
+            source_tags.TAG_EDITS_COLUMN,
+            GALLERY_CHOICE_COLUMN,
+        ):
+            if not isinstance(metadata_section.get(column), dict):
+                # A missing key or null (never written) keeps this device's value.
+                _ = fields.pop(column, None)
         incoming_personal = metadata_section.get(database.PERSONAL_FIELDS_COLUMN)
         if not isinstance(incoming_personal, list) or (
             incoming_personal and fields.get(database.PERSONAL_FIELDS_COLUMN) == "[]"
@@ -2585,6 +2639,9 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         database.SOURCE_LISTINGS_COLUMN,
         database.FIELD_CHOICES_COLUMN,
         database.PERSONAL_FIELDS_COLUMN,
+        source_tags.TAG_POLICY_COLUMN,
+        source_tags.TAG_EDITS_COLUMN,
+        GALLERY_CHOICE_COLUMN,
     ):
         # Blank is "never chosen"; "{}" / "[]" is an explicit choice of none.
         return _coerce_text(local_value).strip() == ""
@@ -2787,6 +2844,7 @@ def _merge_imported_lc_tags(
         sqlite3.Row | None,
         cursor.execute(
             "SELECT tags, f95_tags, source_tags, user_f95_tags, tags_user_edited, "
+            + f"{source_tags.TAG_POLICY_COLUMN}, {source_tags.TAG_EDITS_COLUMN}, "
             + f"{database.METADATA_LOCKED_COLUMN}, {database.LOCKED_FIELDS_COLUMN} "
             + "FROM games WHERE id = ?",
             (game_id,),
@@ -2794,32 +2852,13 @@ def _merge_imported_lc_tags(
     )
     if row is None:
         return
-    if database.is_field_locked(
-        {str(key): cast(object, row[key]) for key in row.keys()}, "tags"
-    ):
+    values = {str(key): cast(object, row[key]) for key in row.keys()}
+    if database.is_field_locked(values, "tags"):
         return
-    last = source_tags.last_lists(
-        cast(object, row["f95_tags"]), cast(object, row["source_tags"])
+    # Only called while "Add tags from other sources" is on.
+    tag_updates = source_tags.reconcile_row(
+        values, {"lc": lc_tags}, others_enabled=True
     )
-    stored_tags = source_tags.split_tags(cast(object, row["tags"])) or []
-    stored_kept = source_tags.split_tags(cast(object, row["user_f95_tags"])) or []
-    merged = source_tags.merge_source_tags(
-        stored_tags,
-        last,
-        {"lc": lc_tags},
-        bool(cast(object, row["tags_user_edited"])),
-        stored_kept,
-    )
-    tag_updates: dict[str, object] = {}
-    if source_tags.join_tags(merged.tags) != source_tags.join_tags(stored_tags):
-        tag_updates["tags"] = source_tags.join_tags(merged.tags)
-    lists = source_tags.encode_source_tags(
-        {site: merged.last[site] for site in source_tags.OTHER_SITES}
-    )
-    if lists != normalize_source_tags(cast(object, row["source_tags"])):
-        tag_updates[source_tags.SOURCE_TAGS_COLUMN] = lists
-    if source_tags.join_tags(merged.kept) != source_tags.join_tags(stored_kept):
-        tag_updates["user_f95_tags"] = source_tags.join_tags(merged.kept)
     if tag_updates:
         _update_game_row(cursor, game_id, tag_updates)
 

@@ -21,10 +21,38 @@ from core.host_platform import (
     is_linux,
 )
 from core.api_mixins.base import ApiBase, normalize_thread_url
+from core.api_mixins.tag_policy import user_tag_edit_fields
+from core.artwork import (
+    CONTENT_UNCLASSIFIED,
+    STORE_SCREENSHOT_ROLES,
+    GalleryImage,
+    asset_key,
+    build_gallery,
+    chosen_sources,
+    classify_urls,
+    content_filter,
+    full_url,
+    merge_images,
+    reference_content,
+    vndb_cover_classes,
+    temporary_artwork_url,
+    store_host_provider,
+    thumb_url,
+)
+from core.gallery_choice import (
+    DEFAULT_GALLERY_CHOICE,
+    GALLERY_CHOICE_COLUMN,
+    GALLERY_SOURCES,
+    STORE_GALLERY_SOURCES,
+    gallery_choice_payload,
+    normalize_gallery_choice,
+)
+from core.catalog_format import GALLERY_ROLE_SCREENSHOT, gallery_url_allowed
 from core.api_mixins.types import (
     ExecutableModifiedTimeResponse,
 )
 
+from core.source_tags import TAG_POLICY_COLUMN
 from core.sources.game_sources import sources_for_game
 from core.sources.identity import (
     game_identities,
@@ -74,20 +102,55 @@ class _SiteLinkError(ValueError):
 def _store_gallery_ids(game: Mapping[str, object]) -> list[tuple[str, str]]:
     # Resolve the user's selected listing once, including catalog-only choices.
     active = {ref.site: ref.external_id for ref in sources_for_game(game)}
-    return [
-        (site, active[site]) for site in ("itch", "steam", "dlsite") if site in active
-    ]
+    return [(site, active[site]) for site in STORE_GALLERY_SOURCES if site in active]
 
 
-def _catalog_gallery(
-    game: Mapping[str, object], *, stores: list[tuple[str, str]] | None = None
-) -> list[str] | None:
-    """Use the same provider preference for displaying and pinning a gallery.
+_GALLERY_NAMES = {
+    "f95": "F95Zone",
+    "lc": "LewdCorner",
+    "stored": "Saved with the game",
+    "itch": "itch.io",
+    "steam": "Steam",
+    "dlsite": "DLsite",
+    "vndb": "VNDB",
+}
 
-    F95, then LC, from the core catalog; then itch.io, Steam and DLsite from
-    the optional gallery package, which only fills a gallery the forums
-    leave empty. Steam keeps all-ages and mature screenshots in Steam's order.
-    """
+
+def _store_images(site: str, external_id: str) -> list[dict[str, object]]:
+    """One store listing's screenshots from the optional package, with class."""
+    if site == "itch":
+        urls = game_lookup.itch_gallery(external_id) or []
+        return [
+            {
+                "url": url,
+                "provider": "itch",
+                "listing_id": external_id,
+                "role": GALLERY_ROLE_SCREENSHOT,
+                "content": CONTENT_UNCLASSIFIED,
+            }
+            for url in urls
+            if gallery_url_allowed(site, url)
+        ]
+    refs = game_lookup.store_gallery(site, [external_id], STORE_SCREENSHOT_ROLES)
+    images: list[dict[str, object]] = []
+    for items in refs.values():
+        for ref in items:
+            image: dict[str, object] = dict(cast(Mapping[str, object], ref))
+            if not gallery_url_allowed(site, str(image.get("url") or "")):
+                continue
+            image["content"] = reference_content(site, image)
+            images.append(image)
+    return images
+
+
+def _gallery_sources(
+    game: Mapping[str, object],
+    *,
+    stores: list[tuple[str, str]] | None = None,
+    stored: list[str] | None = None,
+) -> tuple[dict[str, list[dict[str, object]]], bool]:
+    """Every gallery the game can show, by source, and whether the core
+    catalog has an entry for one of its threads. Local data only."""
     threads = [
         (ref.site, ref.external_id)
         for ref in sources_in_use(game)
@@ -96,23 +159,45 @@ def _catalog_gallery(
     blocked = game_lookup.unavailable_metadata_sources(threads)
     ids = {site: ext for site, ext in threads if (site, ext) not in blocked}
     f95 = game_lookup.f95_thread_screenshots(ids["f95"]) if "f95" in ids else None
-    gallery = f95
-    if not f95 and "lc" in ids:
-        lc = game_lookup.lc_thread_screenshots(ids["lc"])
-        if lc or f95 is None:
-            gallery = lc
-    if not gallery:
-        if stores is None:
-            stores = _store_gallery_ids(game)
-        for site, external_id in stores:
-            shots = (
-                game_lookup.itch_gallery(external_id)
-                if site == "itch"
-                else game_lookup.store_screenshots(site, external_id)
-            )
-            if shots:
-                return shots
-    return gallery
+    lc = game_lookup.lc_thread_screenshots(ids["lc"]) if "lc" in ids else None
+    available: dict[str, list[dict[str, object]]] = {
+        "f95": [{"url": url, "provider": "f95"} for url in f95 or []],
+        "lc": [{"url": url, "provider": "lc"} for url in lc or []],
+        "stored": [{"url": url, "provider": ""} for url in stored or []],
+    }
+    for site, external_id in _store_gallery_ids(game) if stores is None else stores:
+        available[site] = _store_images(site, external_id)
+    return available, f95 is not None or lc is not None
+
+
+def _stored_screenshots(game: Mapping[str, object]) -> list[str]:
+    raw = game.get("screenshots")
+    if isinstance(raw, list):
+        decoded = cast(object, raw)
+    else:
+        try:
+            decoded = cast(object, json.loads(str(raw or "[]")))
+        except ValueError:
+            decoded = []
+    if not isinstance(decoded, list):
+        return []
+    return [item for item in cast(list[object], decoded) if isinstance(item, str)]
+
+
+def _catalog_gallery(
+    game: Mapping[str, object], *, stores: list[tuple[str, str]] | None = None
+) -> list[str] | None:
+    """The gallery a lock saves: the game's gallery choice applied to its
+    sources (core catalog, stored list, optional store galleries), before
+    this device's content switches. None when no source has images."""
+    available, _in_catalog = _gallery_sources(
+        game, stores=stores, stored=_stored_screenshots(game)
+    )
+    choice = normalize_gallery_choice(game.get(GALLERY_CHOICE_COLUMN))
+    images = build_gallery(choice, available)
+    return [
+        image["url"] for image in images if not temporary_artwork_url(image["url"])
+    ] or None
 
 
 def _optional_gallery_state(stores: list[tuple[str, str]]) -> str:
@@ -509,11 +594,25 @@ class LibraryMixin(ApiBase):
             dlsite_owned_ids=dlsite_owned,
         )
         issues_by_game = report.issues
+        filters = content_filter()
+        restricted: set[int] = (
+            set()
+            if filters.show_mature and filters.show_unclassified
+            else {
+                gid
+                for gid, content in vndb_cover_classes(games, field_origins).items()
+                if not filters.allows(content)
+            }
+        )
         for game, lc_id in zip(games, lc_ids, strict=True):
             game_id = int(str(game["id"]))
             origins = field_origins.get(game_id, {})
             if blocked_cover(game, origins, blocked):
                 game["cover_image_path"] = ""
+            elif game_id in restricted:
+                # A class this device hides: no remote or cached copy shows.
+                game["cover_image_path"] = ""
+                game["cover_restricted"] = True
             rating = origins.get("rating")
             game["rating_site"] = (
                 ""
@@ -534,6 +633,15 @@ class LibraryMixin(ApiBase):
         return games
 
     def get_game_screenshots(self, game_id: int) -> dict[str, object]:
+        """The gallery the game details show, with credits and content classes.
+
+        Personal links come first. The game's gallery choice picks and joins
+        the source galleries (a locked gallery shows its saved list). Site
+        permissions and this device's content switches apply before any
+        address is handed out: a hidden image is never requested. Store
+        images get a 127.0.0.1:8183/artwork/ address that checks every
+        request and redirect. Local data only.
+        """
         from core.database import get_game
         from core.game_covers import LC_IMAGE_ADDRESS
         from core.game_lookup import screenshot_urls
@@ -545,7 +653,9 @@ class LibraryMixin(ApiBase):
         off = set(sites_off())
         # Stored or locked provider URLs can survive a source switch.
         # Honor the choice without removing the saved gallery.
-        refs = game_identities(game)
+        linked = {**game, "links": database.get_game_links(game_id)}
+        stores = _store_gallery_ids(linked)
+        refs = game_identities(linked)
         blocked = game_lookup.unavailable_metadata_sources(
             [(ref.site, ref.external_id) for ref in refs]
         )
@@ -553,52 +663,121 @@ class LibraryMixin(ApiBase):
             if (ref.site, ref.external_id) in blocked or not source_in_use(
                 game, ref, off=off
             ):
-                off.add(ref.site)
+                if ref.site not in dict(stores):
+                    off.add(ref.site)
         screenshots_locked = is_field_locked(game, "screenshots")
-        # Resolve store listings for both the gallery and its availability hint.
-        linked = {**game, "links": database.get_game_links(game_id)}
-        stores = [] if screenshots_locked else _store_gallery_ids(linked)
-        catalog = (
-            None if screenshots_locked else _catalog_gallery(linked, stores=stores)
-        )
-        try:
-            stored = cast(object, json.loads(str(game.get("screenshots") or "[]")))
-        except ValueError:
-            stored = []
-        library = (
-            [item for item in cast(list[object], stored) if isinstance(item, str)]
-            if isinstance(stored, list)
-            else []
-        )
+        library = _stored_screenshots(game)
+        choice = normalize_gallery_choice(game.get(GALLERY_CHOICE_COLUMN))
+        available, in_catalog = _gallery_sources(linked, stores=stores, stored=library)
+        known = {
+            asset_key(image["url"]): image["content"]
+            for image in merge_images(
+                (site, available.get(site, [])) for site in STORE_GALLERY_SOURCES
+            )
+        }
+        if screenshots_locked:
+            # The saved gallery, classed by what the package knows of it.
+            gallery = classify_urls(
+                build_gallery(DEFAULT_GALLERY_CHOICE, {"stored": available["stored"]}),
+                known,
+            )
+            picked = ["stored"] if gallery else []
+        else:
+            picked = chosen_sources(choice, available)
+            gallery = merge_images((site, available.get(site, [])) for site in picked)
+            gallery = classify_urls(gallery, known)
+        filters = content_filter()
         user_urls = decode_user_screenshots(game.get("user_screenshots"))
-        combined_urls: list[str] = []
-        seen_urls: set[str] = set()
-        source_gallery = library if screenshots_locked else (catalog or library)
-        for url in [*user_urls, *source_gallery]:
-            if url in seen_urls:
+        images: list[GalleryImage] = [
+            {
+                "url": url,
+                "credits": [],
+                "provider": "",
+                "listing_id": "",
+                "role": "",
+                "content": "",
+                "personal": True,
+            }
+            for url in user_urls
+        ]
+        seen_urls = set(user_urls)
+        hidden = 0
+        for image in gallery:
+            if image["url"] in seen_urls:
                 continue
-            provider = screenshot_provider_for_url(url)
+            seen_urls.add(image["url"])
+            if not filters.allows(image["content"]):
+                hidden += 1
+                continue
+            images.append(image)
+        screenshots: list[dict[str, object]] = []
+        for image in images:
+            url = image["url"]
+            provider = screenshot_provider_for_url(url) or store_host_provider(url)
             if provider and provider in off:
                 continue
-            seen_urls.add(url)
-            combined_urls.append(url)
-        screenshots: list[dict[str, str]] = []
-        for url in combined_urls:
+            entry: dict[str, object] = {
+                "source": image["credits"][0] if image["credits"] else "personal",
+                "credits": list(image["credits"]),
+                "content": image["content"],
+                "personal": image["personal"],
+            }
+            width, height = image.get("width"), image.get("height")
+            if width is not None and height is not None:
+                entry["width"], entry["height"] = width, height
+            store = store_host_provider(url)
             if lewdcorner.hosts_url(url):
                 if not lewdcorner.fetchable_image_url(url):
                     continue  # The extension fetches only full LC attachments.
                 # The wLib window never loads LC URLs; the local address fetches
                 # the image through the browser extension (core/extension_server.py).
                 local = f"{LC_IMAGE_ADDRESS}{self.lc_image_keys.add(url)}"
-                screenshots.append({"thumb": local, "full": local})
+                entry.update(thumb=local, full=local)
+            elif store and not image["personal"]:
+                entry.update(
+                    thumb=self.artwork_keys.address(
+                        thumb_url(url), store, image["content"]
+                    ),
+                    full=self.artwork_keys.address(
+                        full_url(url), store, image["content"]
+                    ),
+                )
             else:
-                screenshots.append(screenshot_urls(url))
+                entry.update(screenshot_urls(url))
+            screenshots.append(entry)
+        shown_sources = {
+            str(item["source"]) for item in screenshots if not item["personal"]
+        }
         return {
             "success": True,
             "screenshots": screenshots,
-            "source": "catalog" if catalog else "library",
-            "in_catalog": catalog is not None,
+            "source": "library"
+            if screenshots_locked or picked == ["stored"] or not picked
+            else "catalog",
+            "in_catalog": in_catalog
+            or any(available.get(site) for site in STORE_GALLERY_SOURCES),
             "optional_gallery": _optional_gallery_state(stores),
+            "locked": screenshots_locked,
+            "gallery_choice": gallery_choice_payload(choice),
+            "gallery_choice_default": choice.is_default,
+            "gallery_sources": [
+                {
+                    "id": site,
+                    "display_name": _GALLERY_NAMES[site],
+                    "count": len(available.get(site, [])),
+                    "shown": site in shown_sources,
+                }
+                for site in GALLERY_SOURCES
+                if site == "stored"
+                or (site == "f95" and str(game.get("f95_url") or "").strip())
+                or (site == "lc" and str(game.get("lc_url") or "").strip())
+                or site in dict(stores)
+            ],
+            # Store images this device's content switches keep out.
+            "hidden_count": hidden,
+            # Only hidden images: the strip shows a placeholder instead.
+            "restricted": hidden > 0
+            and not any(not item["personal"] for item in screenshots),
         }
 
     def _add_local_cover_url(
@@ -2048,6 +2227,7 @@ class LibraryMixin(ApiBase):
         if {
             database.FIELD_CHOICES_COLUMN,
             database.PERSONAL_FIELDS_COLUMN,
+            TAG_POLICY_COLUMN,
         } & updated_fields.keys():
             return {
                 "success": False,
@@ -2117,6 +2297,8 @@ class LibraryMixin(ApiBase):
                 "error_code": "game_not_found",
             }
 
+        # A user's tag edit is recorded apart from the source lists.
+        updated_fields.update(user_tag_edit_fields(stored, updated_fields))
         if "f95_url" in updated_fields:
             updated_fields["f95_url"] = normalize_thread_url(
                 str(updated_fields["f95_url"] or "")

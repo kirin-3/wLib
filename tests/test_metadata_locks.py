@@ -683,7 +683,10 @@ def test_lock_freezes_visible_catalog_gallery_over_old_stored_copy(monkeypatch, 
         monkeypatch.setattr(
             game_lookup, "f95_thread_screenshots", lambda _: ["https://new.example/c"]
         )
-        assert api.get_game_screenshots(gid)["screenshots"] == before
+        # The same images; the credit becomes the saved gallery.
+        assert [
+            shot["full"] for shot in api.get_game_screenshots(gid)["screenshots"]
+        ] == [shot["full"] for shot in before]
         assert json.loads(database.get_game(gid)["screenshots"]) == [
             "https://catalog.example/b"
         ]

@@ -164,6 +164,41 @@ def explicit_primary(game: Mapping[str, object], primary: str | None = None) -> 
     )
 
 
+def with_cover_asset(
+    game: Mapping[str, object],
+    sources: Sequence[SourceRef],
+    values: Mapping[str, SourceValues],
+) -> Mapping[str, SourceValues]:
+    """Values where a cover choice with an artwork role
+    (`steam:<app>@library_capsule`) gives that asset as the listing's cover.
+
+    The asset comes from the optional gallery package (local data only).
+    Without it, the listing gives its own cover."""
+    from core.metadata_preferences import choice_role, split_choice
+
+    choice = field_choices(game).get("cover_image_path", "")
+    role = choice_role(choice)
+    if not role:
+        return values
+    site, external_id = split_choice(choice)
+    if site not in values or not any(
+        ref.site == site and ref.external_id == external_id for ref in sources
+    ):
+        return values
+    from core import game_lookup
+
+    refs = game_lookup.store_gallery(site, [external_id], (role,))
+    url = next((ref["url"] for items in refs.values() for ref in items), "")
+    if not url:
+        return values
+    return {
+        **values,
+        site: cast(
+            SourceValues, cast(object, {**values[site], "cover_image_path": url})
+        ),
+    }
+
+
 def decide(
     game: Mapping[str, object],
     sources: Sequence[SourceRef],
@@ -179,6 +214,7 @@ def decide(
     The game's own field choices come from its row; `orders` are the global
     field orders (read from the setting when not given).
     """
+    values = with_cover_asset(game, sources, values)
     candidates = candidates_for(sources, values, evidence)
     decisions = select_fields(
         SelectionInputs(

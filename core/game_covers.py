@@ -20,10 +20,16 @@ from collections.abc import Callable, Iterable
 from uuid import uuid4
 
 from core import database, lewdcorner
+from core.image_validation import (
+    MAX_COVER_SIZE as MAX_COVER_SIZE,
+    MAX_TYPE_BOX_SIZE as MAX_TYPE_BOX_SIZE,
+    UNSUPPORTED_IMAGE,
+    COVER_TYPES as COVER_TYPES,
+    image_looks_complete as image_looks_complete,
+    inspect_image as _inspect_image,
+    validate_image_bytes as validate_image_bytes,
+)
 
-MAX_COVER_SIZE = 20 * 1024 * 1024
-MAX_TYPE_BOX_SIZE = 64 * 1024
-UNSUPPORTED_IMAGE = "The file is not a supported image (JPEG, PNG, WebP, GIF or AVIF)."
 COVER_NAME_RE = re.compile(r"[0-9a-f]{32}\.(jpg|png|webp|gif|avif)\Z")
 # Device-local copies of LC screenshots in the cover cache folder.
 LC_COPY_RE = re.compile(r"lc-([0-9a-f]{32})\.(jpg|png|webp|gif|avif)\Z")
@@ -37,13 +43,6 @@ LC_COPY_MAX_OTHER_BYTES = 500 * 1024 * 1024
 LC_COPY_TOUCH_AFTER_SECONDS = 24 * 3600
 # A failed LC screenshot fetch is not tried again for this long.
 LC_FAILURE_RETRY_SECONDS = 24 * 3600
-COVER_TYPES = {
-    "jpg": "image/jpeg",
-    "png": "image/png",
-    "webp": "image/webp",
-    "gif": "image/gif",
-    "avif": "image/avif",
-}
 
 
 def covers_dir() -> Path:
@@ -107,78 +106,6 @@ def cover_file(
     return child_file(folder or covers_dir().resolve(), name)
 
 
-def image_looks_complete(data: bytes) -> bool:
-    """False for an image whose end is missing (a download cut off midway).
-
-    Checks the end marker of the formats that have one; others pass."""
-    try:
-        kind = _image_type(data[:64])
-    except ValueError:
-        return True
-    if kind == "jpg":
-        # Some encoders append padding or metadata after the end marker.
-        return b"\xff\xd9" in data[-1024:]
-    if kind == "png":
-        return b"IEND" in data[-16:]
-    if kind == "gif":
-        return data.rstrip(b"\x00").endswith(b"\x3b")
-    if kind == "webp":
-        return len(data) >= int.from_bytes(data[4:8], "little") + 8
-    return True
-
-
-def _image_type(header: bytes) -> str:
-    if header.startswith(b"\xff\xd8\xff"):
-        return "jpg"
-    if header.startswith(b"\x89PNG\r\n\x1a\n"):
-        return "png"
-    if header.startswith((b"GIF87a", b"GIF89a")):
-        return "gif"
-    if header.startswith(b"RIFF") and header[8:12] == b"WEBP":
-        return "webp"
-    if header[4:8] == b"ftyp":
-        box_size = int.from_bytes(header[:4], "big")
-        payload = 8
-        if box_size == 1:
-            box_size = int.from_bytes(header[8:16], "big")
-            payload = 16
-        if (
-            box_size == len(header)
-            and payload + 8 <= box_size <= MAX_TYPE_BOX_SIZE
-            and (box_size - payload) % 4 == 0
-        ):
-            # The minor version between major and compatible brands is not a brand.
-            brands = [header[payload : payload + 4]] + [
-                header[i : i + 4] for i in range(payload + 8, box_size, 4)
-            ]
-            if any(brand in (b"avif", b"avis") for brand in brands):
-                return "avif"
-    raise ValueError(UNSUPPORTED_IMAGE)
-
-
-def _inspect_image(stream: BinaryIO) -> tuple[str, bytes]:
-    """Read a bounded prefix once, shared by validation and byte-preserving copy."""
-    source_size = (
-        len(stream.getbuffer())
-        if isinstance(stream, io.BytesIO)
-        else os.fstat(stream.fileno()).st_size
-    )
-    if source_size > MAX_COVER_SIZE:
-        raise ValueError("The image is larger than 20 MiB.")
-    header = stream.read(12)
-    if header[4:8] == b"ftyp":
-        size = int.from_bytes(header[:4], "big")
-        if size == 1:
-            header += stream.read(4)
-            if len(header) != 16:
-                raise ValueError(UNSUPPORTED_IMAGE)
-            size = int.from_bytes(header[8:16], "big")
-        if not len(header) <= size <= min(source_size, MAX_TYPE_BOX_SIZE):
-            raise ValueError(UNSUPPORTED_IMAGE)
-        header += stream.read(size - len(header))
-    return _image_type(header), header
-
-
 def _open_image_source(path: str | Path) -> BinaryIO:
     """Open a regular file for reading; reject FIFOs/devices before touching them.
 
@@ -196,13 +123,6 @@ def _open_image_source(path: str | Path) -> BinaryIO:
         os.close(fd)
         raise
     return os.fdopen(fd, "rb")
-
-
-def validate_image_bytes(data: bytes) -> str:
-    """The extension of a supported image in ``data``; ValueError otherwise."""
-    with io.BytesIO(data) as stream:
-        extension, _ = _inspect_image(stream)
-    return extension
 
 
 def read_cover_preview(path: str) -> tuple[bytes, int]:
@@ -649,13 +569,26 @@ class CoverCacheService:
         lc_work: list[tuple[int, str]] = []
         from core.sources.field_state import blocked_cover, unavailable_origins
 
+        from core.artwork import (
+            ArtworkRef,
+            CONTENT_ALL_AGES,
+            content_filter,
+            fetch_artwork,
+            store_host_provider,
+            vndb_cover_classes,
+        )
+
         work = database.get_cover_cache_work()
         origins = database.get_field_origins([int(str(game["id"])) for game in work])
         blocked = unavailable_origins(origins)
+        classes = vndb_cover_classes(work, origins)
+        filters = content_filter()
         for game in work:
             if self.disabled or self._stop.is_set():
                 return
             game_id = int(str(game["id"]))
+            if game_id in classes and not filters.allows(classes[game_id]):
+                continue
             if blocked_cover(game, origins.get(game_id, {}), blocked):
                 continue
             url = str(game.get("cover_image_path") or "")
@@ -682,6 +615,12 @@ class CoverCacheService:
                 # Other LC images (thumbnails, proxy images) are never fetched.
                 if lewdcorner.fetchable_image_url(url):
                     lc_work.append((game_id, url))
+            elif store := store_host_provider(url):
+                ref = ArtworkRef(url, store, classes.get(game_id, CONTENT_ALL_AGES))
+                if not self._fetch_and_store(
+                    game_id, url, lambda _, ref=ref: fetch_artwork(ref)[0], waiting
+                ):
+                    return
             elif not self._fetch_and_store(
                 game_id, url, lambda url: f95_get_bytes(url, MAX_COVER_SIZE), waiting
             ):

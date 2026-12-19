@@ -14,11 +14,18 @@ from typing import Protocol, cast
 
 from core import database
 from core.database import is_archived
-from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
+from core.f95_tags import fill_empty_f95_tags, split_tags
 from core.f95zone import normalize_thread_url
 from core.metadata_locks import is_field_locked
 from core.sources.identity import F95_NOT_TURNED_OFF_SQL, f95_off_marker
-from core.source_tags import parse_source_tags
+from core.source_tags import (
+    SETTING as SOURCE_TAGS_SETTING,
+    TAG_EDITS_COLUMN,
+    TAG_POLICY_COLUMN,
+    parse_source_tags,
+    reconcile_row,
+    setting_enabled as source_tags_enabled,
+)
 from core.versions import has_update, normalize_version
 
 
@@ -468,12 +475,14 @@ class F95PageStore:
         from core.database import get_connection
 
         changes: dict[int, dict[str, object]] = {}
+        others_enabled = source_tags_enabled(database.get_setting(SOURCE_TAGS_SETTING))
         with closing(get_connection()) as conn:
             conn.row_factory = sqlite3.Row
             _ = conn.execute("BEGIN IMMEDIATE")
             cursor = conn.cursor()
             _ = cursor.execute(
                 "SELECT id, tags, f95_tags, user_f95_tags, tags_user_edited, source_tags, "
+                + f"{TAG_POLICY_COLUMN}, {TAG_EDITS_COLUMN}, "
                 + "metadata_locked, locked_fields FROM games WHERE f95_url = ? "
                 + f"AND {F95_NOT_TURNED_OFF_SQL}",
                 (normalized_url, f95_off_marker(normalized_url)),
@@ -490,33 +499,17 @@ class F95PageStore:
                     "tags",
                 ):
                     continue
-                fields: dict[str, object] = {}
-                previous: dict[str, object] = {}
-                stored_tags = str(cast(object, game["tags"]) or "")
-                raw_baseline = cast(object, game["f95_tags"])
-                stored_baseline = None if raw_baseline is None else str(raw_baseline)
-                stored_kept = str(cast(object, game["user_f95_tags"]) or "")
-                tags, baseline, kept = merge_f95_tags(
-                    split_tags(stored_tags) or [],
-                    split_tags(stored_baseline),
-                    f95_tags,
-                    bool(cast(object, game["tags_user_edited"])),
-                    split_tags(stored_kept) or [],
-                    parse_source_tags(cast(object, game["source_tags"])),
+                row = {str(key): cast(object, game[key]) for key in game.keys()}
+                fields = reconcile_row(
+                    row, {"f95": f95_tags}, others_enabled=others_enabled
                 )
-                new_tags = ", ".join(tags)
-                if new_tags != ", ".join(split_tags(stored_tags) or []):
-                    fields["tags"] = new_tags
-                    previous["tags"] = stored_tags
-                new_baseline = None if baseline is None else ", ".join(baseline)
-                if new_baseline != stored_baseline:
-                    fields["f95_tags"] = new_baseline
-                    previous["f95_tags"] = stored_baseline
-                new_kept = ", ".join(kept)
-                if new_kept != ", ".join(split_tags(stored_kept) or []):
-                    fields["user_f95_tags"] = new_kept
-                    previous["user_f95_tags"] = stored_kept
-
+                # Undo restores the edit record too, so it is not read as an edit.
+                previous = {
+                    key: str(row.get(key) or "")
+                    if key in ("tags", "user_f95_tags", TAG_EDITS_COLUMN)
+                    else row.get(key)
+                    for key in fields
+                }
                 if fields:
                     set_clause = ", ".join(f"{key} = ?" for key in fields)
                     _ = cursor.execute(

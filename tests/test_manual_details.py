@@ -185,7 +185,7 @@ def test_user_screenshots_validation_isolation_and_network_policy(api):
     assert api.save_settings({"sources_off": ["f95"]})["success"] is True
     shots = api.get_game_screenshots(gid)
     assert shots["success"] is True
-    assert shots["screenshots"] == [
+    assert [{"thumb": x["thumb"], "full": x["full"]} for x in shots["screenshots"]] == [
         {
             "thumb": "https://cdn.example.com/user1.png",
             "full": "https://cdn.example.com/user1.png",
@@ -372,9 +372,10 @@ def test_gallery_applies_disabled_sites_to_manual_references(api):
     urls = [f"https://{host}/image.png" for host in hosts.values()] + [other]
     assert api.update_game(gid, {"user_screenshots": urls})["success"]
     assert api.save_settings({"sources_off": list(hosts)})["success"]
-    assert api.get_game_screenshots(gid)["screenshots"] == [
-        {"thumb": other, "full": other}
-    ]
+    assert [
+        {"thumb": x["thumb"], "full": x["full"]}
+        for x in api.get_game_screenshots(gid)["screenshots"]
+    ] == [{"thumb": other, "full": other}]
     assert database.get_all_games()[0]["user_screenshots"] == urls
     assert api.save_settings({"sources_off": []})["success"]
     assert urls[3] in [

@@ -57,6 +57,19 @@ from core.metadata_preferences import (
     personal_fields_written,
     register_setting_io,
 )
+from core.gallery_choice import (
+    gallery_choice_payload,
+    gallery_choice_written,
+    normalize_gallery_choice,
+)
+from core.source_tags import (
+    normalize_tag_edits,
+    normalize_tag_policy,
+    tag_edits_payload,
+    tag_edits_written,
+    tag_policy_payload,
+    tag_policy_written,
+)
 from core.store_links import (
     LINK_ORIGINS,
     MATCHABLE_SOURCES,
@@ -249,6 +262,9 @@ SYNC_GAME_COLUMNS = (
     "f95_tags",
     "user_f95_tags",
     "source_tags",
+    "tag_policy",
+    "tag_edits",
+    "gallery_choice",
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -2024,6 +2040,13 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         ("user_f95_tags", "TEXT DEFAULT ''"),
         # The last LC, DLsite and VNDB tag lists (JSON object, NULL = none yet).
         ("source_tags", "TEXT"),
+        # Tag contributor policy and explicit personal tag edits
+        # (core/source_tags.py), portable. Blank: never written.
+        ("tag_policy", "TEXT NOT NULL DEFAULT ''"),
+        ("tag_edits", "TEXT NOT NULL DEFAULT ''"),
+        # The game's gallery choice (core/artwork.py), portable. Blank: never
+        # written; `{}`: an explicit return to automatic.
+        ("gallery_choice", "TEXT NOT NULL DEFAULT ''"),
         ("rating", "TEXT DEFAULT ''"),
         ("rating_count", "INTEGER"),
         ("rating_updated_at", "TEXT DEFAULT ''"),
@@ -3103,6 +3126,24 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             if personal_fields_written(game_dict.get(PERSONAL_FIELDS_COLUMN))
             else None
         )
+        # None: never written (an export then carries nothing to replace).
+        game_dict["tag_policy"] = (
+            tag_policy_payload(normalize_tag_policy(game_dict.get("tag_policy")))
+            if tag_policy_written(game_dict.get("tag_policy"))
+            else None
+        )
+        game_dict["gallery_choice"] = (
+            gallery_choice_payload(
+                normalize_gallery_choice(game_dict.get("gallery_choice"))
+            )
+            if gallery_choice_written(game_dict.get("gallery_choice"))
+            else None
+        )
+        game_dict["tag_edits"] = (
+            tag_edits_payload(normalize_tag_edits(game_dict.get("tag_edits")))
+            if tag_edits_written(game_dict.get("tag_edits"))
+            else None
+        )
         game_dict[MATCH_EXCLUDED_COLUMN] = bool(
             _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
         )
@@ -4130,6 +4171,83 @@ def field_snapshot(
     )
 
 
+# The columns a tag policy change reads and may write (core/source_tags.py).
+TAG_STATE_COLUMNS = (
+    "tags",
+    "tags_user_edited",
+    "f95_tags",
+    "user_f95_tags",
+    "source_tags",
+    "tag_policy",
+    "tag_edits",
+)
+
+
+def change_gallery_choice(
+    game_id: int, value: str, *, expected: str | None = None
+) -> tuple[str, str] | None:
+    """Apply a choice or conditional undo under the same write lock as the read."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[str] | None,
+            conn.execute(
+                "SELECT gallery_choice FROM games WHERE id=?", (game_id,)
+            ).fetchone(),
+        )
+        if row is None:
+            return None
+        before = str(row[0] or "")
+        if expected is not None and expected != before:
+            return before, before
+        if expected is None and not before and value == "{}":
+            return before, before
+        if before != value:
+            _ = conn.execute(
+                "UPDATE games SET gallery_choice=? WHERE id=?", (value, game_id)
+            )
+        return before, value
+
+
+def change_game_tags(
+    game_id: int,
+    change: Callable[[dict[str, object]], Mapping[str, object] | None],
+) -> tuple[dict[str, object], dict[str, object]] | None:
+    """Run ``change`` on one game's raw tag columns in one write transaction.
+
+    ``change`` gets the stored values (with the lock columns) and returns the
+    tag columns to write, or None to write nothing. Returns the values before
+    and after, or None when the game does not exist.
+    """
+    columns = ", ".join(
+        (*TAG_STATE_COLUMNS, METADATA_LOCKED_COLUMN, LOCKED_FIELDS_COLUMN)
+    )
+    with closing(get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            sqlite3.Row | None,
+            conn.execute(
+                f"SELECT {columns} FROM games WHERE id = ?", (game_id,)
+            ).fetchone(),
+        )
+        if row is None:
+            return None
+        before = {str(key): cast(object, row[key]) for key in row.keys()}
+        updates = {
+            key: value
+            for key, value in (change(dict(before)) or {}).items()
+            if key in TAG_STATE_COLUMNS
+        }
+        if updates:
+            assignments = ", ".join(f"{key} = ?" for key in updates)
+            _ = conn.execute(
+                f"UPDATE games SET {assignments} WHERE id = ?",
+                (*updates.values(), game_id),
+            )
+        return before, {**before, **updates}
+
+
 def undo_field_change(before: FieldSnapshot, expected: FieldSnapshot) -> bool:
     """Compare and restore one action without reverting other fields or their origins."""
     from core.sources.evidence_storage import ORIGINS_TABLE
@@ -4218,6 +4336,9 @@ def update_game(
         "f95_tags",
         "user_f95_tags",
         "source_tags",
+        "tag_policy",
+        "tag_edits",
+        "gallery_choice",
         "rating",
         "rating_count",
         "rating_updated_at",
@@ -4292,6 +4413,9 @@ def update_game(
             or k == PERSONAL_FIELDS_COLUMN
             or k == "f95_tags"
             or k == "source_tags"
+            or k == "tag_policy"
+            or k == "tag_edits"
+            or k == "gallery_choice"
             or k == "rating_count"
             or k == BASELINE_COLUMN
             or k in THREAD_STATE_COLUMNS
@@ -4312,6 +4436,37 @@ def update_game(
         from core.source_tags import normalize_source_tags
 
         safe_fields["source_tags"] = normalize_source_tags(safe_fields["source_tags"])
+
+    if "tag_policy" in safe_fields:
+        from core.source_tags import encode_tag_policy, normalize_tag_policy
+
+        # None restores "never written" (undo); anything else is a policy.
+        raw_policy = safe_fields["tag_policy"]
+        safe_fields["tag_policy"] = (
+            encode_tag_policy(normalize_tag_policy(raw_policy))
+            if raw_policy is not None and raw_policy != ""
+            else ""
+        )
+
+    if "gallery_choice" in safe_fields:
+        from core.gallery_choice import encode_gallery_choice, normalize_gallery_choice
+
+        raw_gallery = safe_fields["gallery_choice"]
+        safe_fields["gallery_choice"] = (
+            encode_gallery_choice(normalize_gallery_choice(raw_gallery))
+            if raw_gallery is not None and raw_gallery != ""
+            else ""
+        )
+
+    if "tag_edits" in safe_fields:
+        from core.source_tags import encode_tag_edits, normalize_tag_edits
+
+        raw_edits = safe_fields["tag_edits"]
+        safe_fields["tag_edits"] = (
+            encode_tag_edits(normalize_tag_edits(raw_edits))
+            if raw_edits is not None and raw_edits != ""
+            else ""
+        )
 
     if "note_links" in safe_fields:
         safe_fields["note_links"] = json.dumps(

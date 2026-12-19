@@ -54,13 +54,10 @@ from core.source_tags import (
     OTHER_SITES,
     SETTING as SOURCE_TAGS_SETTING,
     SOURCE_TAGS_COLUMN,
-    encode_source_tags,
-    join_tags,
+    TAG_EDITS_COLUMN,
     last_lists,
-    merge_source_tags,
-    normalize_source_tags,
+    reconcile_row,
     setting_enabled as source_tags_enabled,
-    split_tags,
 )
 from core.store_links import StoreLink
 from core.thread_details import BASELINE_COLUMN
@@ -84,7 +81,7 @@ def _owned_dlsite_worknos() -> frozenset[str]:
 
 
 # Columns a tag merge writes that the library does not show.
-_HIDDEN_TAG_COLUMNS = frozenset({SOURCE_TAGS_COLUMN, "user_f95_tags"})
+_HIDDEN_TAG_COLUMNS = frozenset({SOURCE_TAGS_COLUMN, "user_f95_tags", TAG_EDITS_COLUMN})
 
 
 @dataclass
@@ -160,13 +157,15 @@ def merge_game_tags(
     catalog_on: bool,
     tags_enabled: bool,
 ) -> dict[str, object]:
-    """Column updates that merge the LC, DLsite and VNDB tags of one game.
+    """Column updates that merge the LC, DLsite, VNDB, Steam and itch.io tags.
 
     Each of these sources gives its tag list when it is an active source with
     tags. A source with a last list that is no longer a source gives an empty
     list: with the catalog on (it left the game or its group), or for LC when
-    LC is off for the game. With the setting off every last list becomes
-    empty. F95 tags keep their own triggers (`f95-tag-refresh`).
+    LC is off for the game. The switch "Add tags from other sources" and the
+    game's tag policy decide which last lists count; a source they leave out
+    keeps its list, so its tags come back when it counts again. F95 tags keep
+    their own triggers (`f95-tag-refresh`).
     """
     if is_field_locked(row, "tags"):
         return {}
@@ -174,10 +173,10 @@ def merge_game_tags(
     active_sites = {ref.site for ref in active_refs}
     answers: dict[str, list[str]] = {}
     for site in OTHER_SITES:
-        if not tags_enabled:
-            if last[site] is not None:
-                answers[site] = []
-        elif site in active_sites:
+        if site in active_sites:
+            if not tags_enabled:
+                # Gated: the list is neither read nor replaced.
+                continue
             tags = values.get(site, {}).get("tags")
             if isinstance(tags, list):
                 answers[site] = tags
@@ -186,26 +185,7 @@ def merge_game_tags(
             or (site == "lc" and has_identity(row, "lc") and not uses_source(row, "lc"))
         ):
             answers[site] = []
-    if not answers:
-        return {}
-    stored_tags = split_tags(row.get("tags")) or []
-    stored_kept = split_tags(row.get("user_f95_tags")) or []
-    merged = merge_source_tags(
-        stored_tags,
-        last,
-        answers,
-        bool(row.get("tags_user_edited")),
-        stored_kept,
-    )
-    updates: dict[str, object] = {}
-    if join_tags(merged.tags) != join_tags(stored_tags):
-        updates["tags"] = join_tags(merged.tags)
-    lists = encode_source_tags({site: merged.last[site] for site in OTHER_SITES})
-    if lists != normalize_source_tags(row.get(SOURCE_TAGS_COLUMN)):
-        updates[SOURCE_TAGS_COLUMN] = lists
-    if join_tags(merged.kept) != join_tags(stored_kept):
-        updates["user_f95_tags"] = join_tags(merged.kept)
-    return updates
+    return reconcile_row(row, answers, others_enabled=tags_enabled)
 
 
 def _links_in(

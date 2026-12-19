@@ -543,6 +543,21 @@ class ApiBase:
         self._game_field_undo: OrderedDict[
             str, tuple[database.FieldSnapshot, database.FieldSnapshot]
         ] = OrderedDict()
+        # Store artwork served through 127.0.0.1:8183/artwork/ (core/artwork.py):
+        # the keys handed out and a small in-memory copy of served images.
+        from core.artwork import ArtworkCache, ArtworkKeys
+
+        self.artwork_keys: ArtworkKeys = hide_from_js(ArtworkKeys())
+        self.artwork_cache: ArtworkCache = hide_from_js(ArtworkCache())
+        # Undo of a game's gallery choice: token -> (game id, before, after).
+        self._gallery_choice_undo: OrderedDict[str, tuple[int, str, str]] = (
+            OrderedDict()
+        )
+        # Undo of a game's tag policy changes (core/api_mixins/tag_policy.py):
+        # token -> (game id, tag columns before, tag columns after).
+        self._tag_policy_undo: OrderedDict[
+            str, tuple[int, dict[str, object], dict[str, object]]
+        ] = OrderedDict()
         self._migrate_undo_lock: threading.Lock = threading.Lock()
         self._migrate_undo_store: OrderedDict[str, MigrateUndoSnapshot] = OrderedDict()
         # Keep each review batch independent of the smaller migration history.

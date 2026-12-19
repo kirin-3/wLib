@@ -159,7 +159,8 @@ def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
     for name in inputs.fields:
         ordered = _ordered(inputs, name)
         winner: tuple[Candidate, Reason] | None = None
-        raw_choice = str(inputs.field_choice.get(name) or "").strip()
+        # An artwork role picks the asset value before selection (`decide`).
+        raw_choice = str(inputs.field_choice.get(name) or "").strip().partition("@")[0]
         site_part, sep, id_part = raw_choice.partition(":")
         choice = f"{site_part.lower()}{sep}{id_part}"
         slots: list[tuple[Candidate, Reason]] = [

@@ -8,6 +8,7 @@ more mixins use it."""
 from __future__ import annotations
 
 from core.api_mixins.app_update import AppUpdateMixin
+from core.api_mixins.artwork import ArtworkMixin
 from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
@@ -28,6 +29,7 @@ from core.api_mixins.settings import SettingsMixin
 from core.api_mixins.sources import SourcesMixin
 from core.api_mixins.storage import StorageMixin
 from core.api_mixins.sync import SyncMixin
+from core.api_mixins.tag_policy import TagPolicyMixin
 from core.api_mixins.updates import UpdatesMixin
 from core.api_mixins.web_media import WebMediaMixin
 from core.api_mixins.base import ApiBase
@@ -39,8 +41,9 @@ class Api(
     # Before DiscoverMixin, which it extends.
     MatchReviewMixin,
     DiscoverMixin,
-    # Before LibraryMixin, which it extends.
+    # Before LibraryMixin, which they extend.
     NativeDropMixin,
+    ArtworkMixin,
     LibraryMixin,
     SyncMixin,
     ExtensionMixin,
@@ -57,6 +60,7 @@ class Api(
     SettingsMixin,
     SourcesMixin,
     FieldPreferencesMixin,
+    TagPolicyMixin,
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,

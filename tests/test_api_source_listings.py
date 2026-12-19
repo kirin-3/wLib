@@ -391,10 +391,10 @@ def test_store_gallery_uses_only_the_selected_product(api, monkeypatch):
     assert api.set_game_source_listing(game_id, "dlsite", "RJ01000002")["success"]
     calls = []
 
-    def screenshots(site, workno):
-        calls.append((site, workno))
-        return None
+    def gallery(site, worknos, roles):
+        calls.extend((site, workno) for workno in worknos)
+        return {}
 
-    monkeypatch.setattr(game_lookup, "store_screenshots", screenshots)
+    monkeypatch.setattr(game_lookup, "store_gallery", gallery)
     assert api.get_game_screenshots(game_id)["success"]
     assert calls == [("dlsite", "RJ01000002")]

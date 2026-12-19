@@ -215,25 +215,54 @@ def orders_key(orders: Mapping[str, Sequence[str]], fields: Iterable[str]) -> st
 # ---------------------------------------------------------------------------
 
 
+# A cover choice can name one store artwork asset of a listing by its role:
+# `steam:413150@library_capsule` (customize-game-artwork-and-tags). Only Steam
+# listings have artwork roles; an older wLib drops such a choice.
+COVER_ROLE_PROVIDERS: frozenset[str] = frozenset({"steam"})
+
+
+def strip_role(choice: str) -> str:
+    """The choice without its artwork role."""
+    return choice.partition("@")[0]
+
+
+def choice_role(choice: str) -> str:
+    """The artwork role of a cover choice, or ''."""
+    return choice.partition("@")[2]
+
+
 def split_choice(choice: str) -> tuple[str, str]:
     """`(provider, listing id)` of a stored choice; the id is '' for a provider."""
-    site, _sep, external_id = choice.partition(":")
+    site, _sep, external_id = strip_role(choice).partition(":")
     return site, external_id
 
 
 def normalize_choice(field: str, value: object) -> str:
     """One choice in stored form, or '' when it is unusable for `field`."""
+    from core.catalog_format import GALLERY_ART_ROLES
+
     if not isinstance(value, str):
         return ""
-    site, sep, raw_id = value.strip().partition(":")
+    text, _at, role = value.strip().partition("@")
+    site, sep, raw_id = text.partition(":")
     site = site.strip().lower()
     if site not in eligible_providers(field):
         return ""
     if site in FORUM_PROVIDERS or not sep:
         # Forum choices follow the thread slot, never a stored thread id.
-        return site
+        return site if not role else ""
     external_id = normalize_listing_id(site, raw_id)
-    return f"{site}:{external_id}" if external_id else ""
+    if not external_id:
+        return ""
+    if role:
+        if (
+            field != "cover_image_path"
+            or site not in COVER_ROLE_PROVIDERS
+            or role not in GALLERY_ART_ROLES
+        ):
+            return ""
+        return f"{site}:{external_id}@{role}"
+    return f"{site}:{external_id}"
 
 
 def normalize_field_choices(value: object) -> dict[str, str]:

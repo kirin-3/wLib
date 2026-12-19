@@ -1,0 +1,463 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Game details → Info → "Where tags come from": which sources add tags to
+     this game (all, one source first with fallback, or only selected ones),
+     tags that no source may add, where each tag comes from, and the tags the
+     user removed. Each change merges the tags at once (after unlock when the
+     tags are locked) and can be undone. Local data only: no request is sent. -->
+<script setup lang="ts">
+import { computed, ref, watch } from "vue";
+import { api, type GameTagPolicy, type GameTagSource, type GameTagSourcesResponse } from "../services/api";
+import {
+  SOURCE_STATUS_TEXT,
+  TAG_MODE_HINTS,
+  TAG_MODE_LABELS,
+  TAG_POLICY_MODES,
+  addExclusion,
+  movePreferred,
+  normalizePolicy,
+  originText,
+  preferredOrder,
+  removeExclusion,
+  sourceStatus,
+  toggleSelected,
+  type TagPolicy,
+  type TagPolicyMode,
+} from "../utils/tagPolicy";
+import { notifyError, notifyUndo } from "../utils/toast";
+
+const props = defineProps<{
+  gameId: number;
+  /** Changes whenever the parent saved the tags; the section loads again. */
+  revision: number;
+  busy?: boolean | undefined;
+}>();
+const emit = defineEmits<{
+  (event: "changed", tags: string): void;
+}>();
+
+const open = ref(false);
+const data = ref<GameTagSourcesResponse | null>(null);
+const loadError = ref("");
+const actionError = ref("");
+const acting = ref(false);
+const newExclusion = ref("");
+let request = 0;
+
+const load = async () => {
+  const current = ++request;
+  try {
+    const result = await api.getGameTagSources(props.gameId);
+    if (current !== request) return;
+    if (!result.success) throw new Error(result.error || "Could not read where tags come from");
+    data.value = result;
+    loadError.value = "";
+  } catch (error) {
+    if (current === request) loadError.value = error instanceof Error ? error.message : String(error);
+  }
+};
+
+watch(
+  () => [open.value, props.gameId, props.revision] as const,
+  ([isOpen]) => {
+    if (isOpen) void load();
+  },
+  { immediate: true },
+);
+watch(() => props.gameId, () => {
+  data.value = null;
+  actionError.value = "";
+  newExclusion.value = "";
+});
+
+const policy = computed<TagPolicy>(() => {
+  const value = data.value?.policy;
+  return value ? normalizePolicy(value) : { mode: "all", sources: [], exclude: [] };
+});
+const names = computed<Record<string, string>>(() =>
+  Object.fromEntries((data.value?.sources ?? []).map((source) => [source.site, source.display_name])),
+);
+const sources = computed<GameTagSource[]>(() => {
+  const all = data.value?.sources ?? [];
+  if (policy.value.mode !== "preferred") return all;
+  const order = preferredOrder(policy.value);
+  return [...all].sort((a, b) => order.indexOf(a.site as never) - order.indexOf(b.site as never));
+});
+const disabled = computed(() => acting.value || !!props.busy);
+const summaryText = computed(() => (data.value && !data.value.is_default ? "Custom for this game" : ""));
+const statusText = (source: GameTagSource): string => {
+  const text = SOURCE_STATUS_TEXT[sourceStatus(source)];
+  return source.tags.length ? `${text} · ${source.tags.length} ${source.tags.length === 1 ? "tag" : "tags"}` : text;
+};
+
+const run = async (action: () => Promise<GameTagSourcesResponse>, message: string) => {
+  if (disabled.value) return;
+  const gameId = props.gameId;
+  acting.value = true;
+  actionError.value = "";
+  try {
+    const result = await action();
+    if (!result.success) {
+      if (props.gameId === gameId) actionError.value = result.error || "Could not change the tag sources.";
+      return;
+    }
+    if (props.gameId === gameId) {
+      data.value = result;
+      if (result.changed) emit("changed", result.tags_text ?? "");
+    }
+    const token = result.undo_token;
+    if (result.changed && token) {
+      notifyUndo(message, async () => {
+        const undone = await api.undoGameTagChange(token);
+        if (!undone.success) throw new Error(undone.error || "Could not undo the change");
+        if (props.gameId === gameId) {
+          data.value = undone;
+          emit("changed", undone.tags_text ?? "");
+        }
+      });
+    }
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : String(error));
+  } finally {
+    acting.value = false;
+  }
+};
+
+const save = (next: TagPolicy, message: string) => {
+  const value: GameTagPolicy = normalizePolicy(next);
+  void run(() => api.setGameTagPolicy(props.gameId, value), message);
+};
+
+const setMode = (mode: TagPolicyMode) => {
+  if (mode === policy.value.mode) return;
+  const sources =
+    mode === "selected"
+      ? (data.value?.sources ?? []).filter((source) => source.contributing).map((source) => source.site)
+      : mode === "preferred"
+        ? preferredOrder(policy.value)
+        : [];
+  save({ ...policy.value, mode, sources }, `Tags now use: ${TAG_MODE_LABELS[mode].toLowerCase()}.`);
+};
+const toggleSource = (source: GameTagSource, on: boolean) =>
+  save(
+    toggleSelected(policy.value, source.site, on),
+    on ? `${source.display_name} adds tags to this game.` : `${source.display_name} no longer adds tags to this game.`,
+  );
+const move = (source: GameTagSource, delta: -1 | 1) =>
+  save(movePreferred(policy.value, source.site, delta), `${source.display_name} moved in the tag order.`);
+const exclusionError = ref("");
+const addExcluded = () => {
+  const next = addExclusion(policy.value, newExclusion.value);
+  if (!next) {
+    exclusionError.value = newExclusion.value.trim() ? "A tag cannot have a comma or more than 100 characters." : "";
+    return;
+  }
+  exclusionError.value = "";
+  const tag = newExclusion.value.trim();
+  newExclusion.value = "";
+  save(next, `Sources no longer add “${tag}” to this game.`);
+};
+const removeExcluded = (tag: string) => save(removeExclusion(policy.value, tag), `Sources can add “${tag}” again.`);
+const restore = (tag: string) =>
+  void run(() => api.restoreGameTag(props.gameId, tag), `“${tag}” comes back from its sources.`);
+const reset = () =>
+  void run(() => api.resetGameTagPolicy(props.gameId), "Tags use all sources again. Tags you removed stay removed.");
+</script>
+
+<template>
+  <section class="tag-sources space-y-3" aria-labelledby="tag-sources-heading" data-testid="tag-sources">
+    <h3 id="tag-sources-heading" class="detail-group-heading">
+      <button type="button" class="tag-sources-toggle" :aria-expanded="open" aria-controls="tag-sources-body"
+        data-testid="tag-sources-toggle" @click="open = !open">
+        Where tags come from
+        <span v-if="!open && summaryText" class="tag-sources-summary">{{ summaryText }}</span>
+      </button>
+    </h3>
+    <div v-if="open" id="tag-sources-body" class="space-y-3">
+      <p class="text-xs" style="color: var(--text-muted)">
+        Choose which sources add tags to this game. Tags you add or remove yourself stay as you set them.
+      </p>
+      <p v-if="loadError" class="text-xs" role="alert" style="color: var(--danger-text)">{{ loadError }}</p>
+      <template v-if="data">
+        <p v-if="data.locked" class="tag-sources-note" data-testid="tag-sources-locked">
+          The tags are locked. Your choice is saved now and changes the tags after you unlock them.
+        </p>
+        <p v-if="!data.others_enabled" class="tag-sources-note" data-testid="tag-sources-gated">
+          “Add tags from other sources” is off in Settings → Sources. Only F95Zone adds tags now.
+        </p>
+
+        <fieldset class="tag-sources-modes">
+          <legend class="tag-sources-label">Sources that add tags</legend>
+          <label v-for="mode in TAG_POLICY_MODES" :key="mode" class="tag-sources-mode">
+            <input type="radio" name="tag-sources-mode" :value="mode" :checked="policy.mode === mode" :disabled="disabled"
+              :data-testid="`tag-mode-${mode}`" @change="setMode(mode)" />
+            <span>
+              <span class="tag-sources-mode-name">{{ TAG_MODE_LABELS[mode] }}</span>
+              <span class="tag-sources-mode-hint">{{ TAG_MODE_HINTS[mode] }}</span>
+            </span>
+          </label>
+        </fieldset>
+
+        <ul class="tag-sources-list" aria-label="Tag sources">
+          <li v-for="(source, index) in sources" :key="source.site" class="tag-sources-row" :data-site="source.site"
+            :data-status="sourceStatus(source)">
+            <label v-if="policy.mode === 'selected'" class="tag-sources-check">
+              <input type="checkbox" :checked="policy.sources.includes(source.site)" :disabled="disabled || source.gated"
+                :aria-label="`${source.display_name} adds tags`" :data-testid="`tag-source-${source.site}`"
+                @change="toggleSource(source, ($event.target as HTMLInputElement).checked)" />
+            </label>
+            <div class="min-w-0 flex-1">
+              <p class="tag-sources-name">{{ source.display_name }}</p>
+              <p class="tag-sources-detail" :title="source.tags.join(', ')">{{ statusText(source) }}</p>
+            </div>
+            <div v-if="policy.mode === 'preferred'" class="tag-sources-actions">
+              <button type="button" class="ts-btn" :disabled="disabled || index === 0"
+                :aria-label="`Move ${source.display_name} up`" :data-testid="`tag-source-up-${source.site}`"
+                @click="move(source, -1)">Up</button>
+              <button type="button" class="ts-btn" :disabled="disabled || index === sources.length - 1"
+                :aria-label="`Move ${source.display_name} down`" :data-testid="`tag-source-down-${source.site}`"
+                @click="move(source, 1)">Down</button>
+            </div>
+          </li>
+        </ul>
+
+        <div>
+          <label for="tag-sources-exclude" class="tag-sources-label">Tags no source adds</label>
+          <ul v-if="policy.exclude.length" class="tag-sources-chips" aria-label="Excluded tags">
+            <li v-for="tag in policy.exclude" :key="tag" class="tag-sources-chip">
+              <span>{{ tag }}</span>
+              <button type="button" class="ts-chip-btn" :disabled="disabled" :aria-label="`Allow ${tag} again`"
+                :data-testid="`tag-exclude-remove-${tag}`" @click="removeExcluded(tag)">×</button>
+            </li>
+          </ul>
+          <div class="tag-sources-add">
+            <input id="tag-sources-exclude" v-model="newExclusion" type="text" maxlength="100" class="modal-input"
+              placeholder="Tag name" :disabled="disabled" :aria-invalid="exclusionError ? 'true' : undefined"
+              aria-describedby="tag-sources-exclude-hint" data-testid="tag-exclude-input" @keydown.enter.prevent="addExcluded" />
+            <button type="button" class="ts-btn" :disabled="disabled || !newExclusion.trim()"
+              data-testid="tag-exclude-add" @click="addExcluded">Exclude</button>
+          </div>
+          <p id="tag-sources-exclude-hint" class="tag-sources-mode-hint">
+            “Big-tits” and “big tits” are the same tag. A tag you add yourself stays.
+          </p>
+          <p v-if="exclusionError" class="text-xs" role="alert" style="color: var(--danger-text)">{{ exclusionError }}</p>
+        </div>
+
+        <div v-if="data.tags?.length">
+          <p class="tag-sources-label">Tags and where they come from</p>
+          <ul class="tag-sources-origins" aria-label="Tags and where they come from">
+            <li v-for="item in data.tags" :key="item.tag" class="tag-sources-origin" :data-tag="item.tag">
+              <span class="tag-sources-name">{{ item.tag }}</span>
+              <span class="tag-sources-detail">{{ originText(item, names) }}</span>
+            </li>
+          </ul>
+        </div>
+
+        <div v-if="data.removed?.length">
+          <p class="tag-sources-label">Tags you removed</p>
+          <ul class="tag-sources-chips" aria-label="Tags you removed">
+            <li v-for="tag in data.removed" :key="tag" class="tag-sources-chip">
+              <span>{{ tag }}</span>
+              <button type="button" class="ts-btn" :disabled="disabled || data.locked" :aria-label="`Restore ${tag}`"
+                :data-testid="`tag-restore-${tag}`" @click="restore(tag)">Restore</button>
+            </li>
+          </ul>
+        </div>
+
+        <p v-if="actionError" class="text-xs" role="alert" style="color: var(--danger-text)" data-testid="tag-sources-error">
+          {{ actionError }}
+        </p>
+        <button v-if="!data.is_default" type="button" class="ts-btn" :disabled="disabled" data-testid="tag-sources-reset"
+          @click="reset">Use all sources</button>
+      </template>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.tag-sources-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-height: var(--detail-target, 2.25rem);
+  color: inherit;
+  font: inherit;
+  text-align: start;
+}
+.tag-sources-summary,
+.tag-sources-mode-hint,
+.tag-sources-detail {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+  text-transform: none;
+  letter-spacing: normal;
+}
+.tag-sources-mode-hint {
+  display: block;
+}
+.tag-sources-note {
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  padding: 0.5rem 0.75rem;
+}
+.tag-sources-modes {
+  display: grid;
+  gap: 0.375rem;
+  border: 0;
+  margin: 0;
+  padding: 0;
+}
+.tag-sources-label {
+  display: block;
+  margin-bottom: 0.375rem;
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.tag-sources-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  min-height: var(--detail-target, 2.25rem);
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.tag-sources-mode input,
+.tag-sources-check input {
+  margin-top: 0.2rem;
+  accent-color: var(--brand);
+}
+.tag-sources-mode-name {
+  display: block;
+  color: var(--text-primary);
+}
+.tag-sources-list,
+.tag-sources-origins,
+.tag-sources-chips {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.tag-sources-list {
+  display: grid;
+  gap: 0.375rem;
+}
+.tag-sources-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  padding: 0.375rem 0.75rem;
+}
+.tag-sources-row[data-status="gated"],
+.tag-sources-row[data-status="left-out"],
+.tag-sources-row[data-status="no-list"] {
+  border-style: dashed;
+}
+.tag-sources-check {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--detail-target, 2.25rem);
+}
+.tag-sources-name {
+  color: var(--text-primary);
+  font-size: 0.8125rem;
+  overflow-wrap: anywhere;
+}
+.tag-sources-actions,
+.tag-sources-add {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.tag-sources-add {
+  display: flex;
+  margin-top: 0.375rem;
+}
+.tag-sources-add .modal-input {
+  flex: 1 1 10rem;
+  min-width: 0;
+}
+.tag-sources-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.tag-sources-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--bg-inset);
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  padding: 0.125rem 0.25rem 0.125rem 0.625rem;
+}
+.tag-sources-origins {
+  display: grid;
+  gap: 0.25rem;
+  max-height: 14rem;
+  overflow-y: auto;
+}
+.tag-sources-origin {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 0.5rem;
+  border-bottom: 1px solid var(--border);
+  padding: 0.25rem 0;
+}
+.ts-btn,
+.ts-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: var(--detail-target, 2.25rem);
+  padding: 0.25rem 0.625rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
+}
+.ts-chip-btn {
+  min-width: var(--detail-target, 2.25rem);
+  border-radius: 999px;
+  font-size: 0.875rem;
+}
+.ts-btn:hover:not(:disabled),
+.ts-chip-btn:hover:not(:disabled) {
+  color: var(--brand-text);
+  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
+  background: var(--bg-overlay);
+}
+.ts-btn:focus-visible,
+.ts-chip-btn:focus-visible,
+.tag-sources-toggle:focus-visible,
+.tag-sources-mode input:focus-visible,
+.tag-sources-check input:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.ts-btn:disabled,
+.ts-chip-btn:disabled {
+  color: var(--text-muted);
+  border-style: dashed;
+  cursor: not-allowed;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ts-btn,
+  .ts-chip-btn {
+    transition: none;
+  }
+}
+</style>

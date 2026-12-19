@@ -347,6 +347,9 @@
   "get_game_companion_tools": [
     "game_id"
   ],
+  "get_game_cover_candidates": [
+    "game_id"
+  ],
   "get_game_field_explanations": [
     "game_id"
   ],
@@ -372,6 +375,9 @@
     "game_id"
   ],
   "get_game_steam_state": [
+    "game_id"
+  ],
+  "get_game_tag_sources": [
     "game_id"
   ],
   "get_game_tool_status": [
@@ -723,6 +729,9 @@
     "game_id",
     "fields"
   ],
+  "reset_game_tag_policy": [
+    "game_id"
+  ],
   "reset_metadata_field_orders": [],
   "resolve_extension_pairing": [
     "request_id",
@@ -740,6 +749,10 @@
   "restore_game_saves_backup": [
     "game_id",
     "backup_name"
+  ],
+  "restore_game_tag": [
+    "game_id",
+    "tag"
   ],
   "restore_mods_after_update": [
     "game_id",
@@ -825,6 +838,10 @@
     "field",
     "choice"
   ],
+  "set_game_gallery_choice": [
+    "game_id",
+    "choice"
+  ],
   "set_game_match_excluded": [
     "game_id",
     "excluded"
@@ -860,6 +877,10 @@
   "set_game_steam_shortcut": [
     "game_id",
     "enabled"
+  ],
+  "set_game_tag_policy": [
+    "game_id",
+    "policy"
   ],
   "set_games_series": [
     "game_ids",
@@ -976,9 +997,15 @@
   "sync_steam_shortcuts": [],
   "take_abandoned_notices": [],
   "take_mod_notices": [],
+  "undo_game_gallery_choice": [
+    "token"
+  ],
   "undo_game_match": [
     "game_id",
     "added",
+    "token"
+  ],
+  "undo_game_tag_change": [
     "token"
   ],
   "undo_match_review": [

@@ -4,7 +4,7 @@ import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
-import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
+import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
@@ -63,6 +63,15 @@ import {
   mockUndoMetadataFieldOrder,
   undoMockFields,
 } from "./fieldPreferences";
+import {
+  mockGetGameTagSources,
+  mockResetGameTagPolicy,
+  mockRestoreGameTag,
+  mockSetGameTagPolicy,
+  mockUndoGameTagChange,
+  recordMockTagEdit,
+} from "./tagPolicy";
+import { mockGameGallery, mockGetGameCoverCandidates, mockSetGameGalleryChoice, mockUndoGameGalleryChoice } from "./artwork";
 import { MockStorage } from "./storage";
 import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
@@ -777,7 +786,7 @@ export class MockBackend {
           "vndb.org": "vndb", "ryuugames.com": "ryuugames", "steamstatic.com": "steam",
           "steampowered.com": "steam", "itch.io": "itch", "itch.zone": "itch", "anime-sharing.com": "animesharing",
         };
-        const combined = [...new Set([...(game.user_screenshots ?? []), ...(game.screenshots ?? [])])].filter((url) => {
+        const allowed = (url: string) => {
           try {
             const host = new URL(url).hostname.toLowerCase();
             const domain = host.replace(/\.$/, "").split(".").slice(-2).join(".");
@@ -787,22 +796,33 @@ export class MockBackend {
             return false;
           }
           return true;
-        });
+        };
+        const personalUrls = [...new Set(game.user_screenshots ?? [])].filter(allowed);
+        const coreUrls = [...new Set(game.screenshots ?? [])].filter((url) => allowed(url) && !personalUrls.includes(url));
         const screensLocked = isFieldLocked(game.metadata_locked, game.locked_fields, "screenshots");
         // itch.io, Steam and DLsite galleries come from optional catalog data.
         const hasStoreGallery = !screensLocked
           && ["itch", "steam", "dlsite"].some((site) => sourceInUse(game, site, [...off]));
         const optional = mockCatalogOptional(readMockSettings().catalog_enabled);
-        return {
-          success: true,
-          screenshots: combined.map(mockScreenshotUrls),
-          source: !screensLocked && (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
-          in_catalog: !!(game.f95_url || game.lc_url),
-          optional_gallery: !hasStoreGallery
-            ? "none"
-            : Object.values(optional.packages).some((item) => item.active) ? "available" : "unavailable",
-        };
+        return mockGameGallery(
+          game,
+          personalUrls.map((url) => ({ ...mockScreenshotUrls(url), source: "personal" as const, credits: [], content: "" as const, personal: true })),
+          coreUrls.map(mockScreenshotUrls),
+          {
+            source: "library",
+            in_catalog: !!(game.f95_url || game.lc_url),
+            optional_gallery: !hasStoreGallery
+              ? "none"
+              : Object.values(optional.packages).some((item) => item.active) ? "available" : "unavailable",
+          },
+        );
       }
+      case "set_game_gallery_choice":
+        return mockSetGameGalleryChoice(Number(args[0]), args[1], (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
+      case "undo_game_gallery_choice":
+        return mockUndoGameGalleryChoice(args[0], (id) => this._respond("get_game_screenshots", [id]) as GameScreenshotsResponse);
+      case "get_game_cover_candidates":
+        return mockGetGameCoverCandidates(Number(args[0]));
       case "get_games": {
         // get_all_games() embeds every game's additional targets in the same
         // order as get_launch_targets(); the library launch menu reads them there.
@@ -970,6 +990,12 @@ export class MockBackend {
           fields.links = pages.links;
           if (pages.f95Url !== (current.f95_url || "")) fields.f95_url = pages.f95Url;
           if (pages.lcUrl !== (current.lc_url || "")) fields.lc_url = pages.lcUrl;
+        }
+        if (current && "tag_policy" in fields) {
+          return { success: false, error_code: "invalid_fields", error: "Use Follow, Copy or Reset to change field preferences." };
+        }
+        if (current && "tags" in fields && fields.tags_user_edited === true) {
+          recordMockTagEdit(current.id, String(current.tags ?? ""), String(fields.tags ?? ""));
         }
         const commandError = applyMockLaunchCommandFields(fields);
         if (commandError) return commandError;
@@ -3444,6 +3470,16 @@ export class MockBackend {
         return mockGetGameSources(Number(args[0]));
       case "get_game_field_explanations":
         return mockGetGameFieldExplanations(Number(args[0]));
+      case "get_game_tag_sources":
+        return mockGetGameTagSources(Number(args[0]));
+      case "set_game_tag_policy":
+        return mockSetGameTagPolicy(Number(args[0]), args[1]);
+      case "reset_game_tag_policy":
+        return mockResetGameTagPolicy(Number(args[0]));
+      case "restore_game_tag":
+        return mockRestoreGameTag(Number(args[0]), args[1]);
+      case "undo_game_tag_change":
+        return mockUndoGameTagChange(args[0]);
       case "get_metadata_field_orders":
         return mockGetMetadataFieldOrders();
       case "preview_metadata_field_order":

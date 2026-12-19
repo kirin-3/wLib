@@ -22,7 +22,7 @@ export function screenshotUrls(url: string): ScreenshotUrls {
 // stored list shown before that answer) is left out, never loaded. Under
 // Local only, or with the image's site turned off, remote images are left out
 // too; local copies stay.
-export function displayScreenshots(images: ScreenshotUrls[]): ScreenshotUrls[] {
+export function displayScreenshots<T extends ScreenshotUrls>(images: T[]): T[] {
   return images.filter(image =>
     !isLewdCornerMedia(image.thumb) && !isLewdCornerMedia(image.full) &&
     isRemoteMediaAllowed(image.thumb) && isRemoteMediaAllowed(image.full));

@@ -171,6 +171,23 @@ const saveSourceTags = async (event: Event) => {
   if (!(await saveNow(sourceTagsStatus, { source_tags_enabled: sourceTagsEnabled.value }))) sourceTagsEnabled.value = previous;
   sourceTagsSaving.value = false;
 };
+// Store artwork content switches (device-local, on by default): a hidden
+// class is never requested, a cached copy included.
+const artworkKeys = ["artwork_show_mature", "artwork_show_unclassified"] as const;
+type ArtworkKey = (typeof artworkKeys)[number];
+const artworkValues = reactive<Record<ArtworkKey, boolean>>({ artwork_show_mature: true, artwork_show_unclassified: true });
+const artworkSaving = reactive<Record<ArtworkKey, boolean>>({ artwork_show_mature: false, artwork_show_unclassified: false });
+const artworkStatus: Record<ArtworkKey, ReturnType<typeof useSaveStatus>> = {
+  artwork_show_mature: useSaveStatus(),
+  artwork_show_unclassified: useSaveStatus(),
+};
+const saveArtworkSwitch = async (key: ArtworkKey, event: Event) => {
+  const previous = artworkValues[key];
+  artworkValues[key] = (event.target as HTMLInputElement).checked;
+  artworkSaving[key] = true;
+  if (!(await saveNow(artworkStatus[key], { [key]: artworkValues[key] }))) artworkValues[key] = previous;
+  artworkSaving[key] = false;
+};
 // Settings → Sources: shared sites (`sources_off`), device override, and Local only.
 const siteProviders = ref<SourceProvider[]>([]);
 const siteRows = computed(() => siteSwitches(siteProviders.value));
@@ -760,6 +777,7 @@ const applySettings = (data: SettingsResponse) => {
   syncUiNetworkPolicy();
   for (const { key } of lcSettings) if (!lcSaving[key]) lcValues[key] = !!data[key];
   if (!sourceTagsSaving.value) sourceTagsEnabled.value = data.source_tags_enabled !== false;
+  for (const key of artworkKeys) if (!artworkSaving[key]) artworkValues[key] = data[key] !== false;
   if (!lcPlusSaving.value) applyLcPlus(data);
   customStatuses.value = [...(data.custom_play_statuses || [])];
   collectionList.value = [...(data.collections || [])];
@@ -3377,6 +3395,50 @@ const browseUrm = async () => {
                 :disabled="settingsLoading || !!settingsLoadError || sourceTagsSaving"
                 class="sr-only peer"
                 @change="saveSourceTags"
+              />
+              <div class="ui-toggle"></div>
+            </label>
+          </SettingRow>
+        </SettingsGroup>
+
+        <SettingsGroup id="artwork-content" title="Store artwork">
+          <template #actions><SettingsHelpLink page="Getting-Started" anchor="screenshots-and-covers" /></template>
+          <SettingRow data-settings-row="artwork_show_mature" data-settings-bound
+            data-keywords="artwork screenshots covers gallery mature adult nsfw steam vndb content images hide"
+            v-show="settingsRowVisible('artwork_show_mature')" data-testid="settings-artwork-mature"
+            label="Show mature store artwork" label-id="settings-artwork_show_mature-label" control-id="settings-artwork_show_mature"
+            help="Steam and VNDB screenshots and covers marked as mature. Off hides them on this device and wLib does not load them. Forum screenshots and your own links always show."
+            :save-state="artworkStatus.artwork_show_mature.state.value" :save-error="artworkStatus.artwork_show_mature.error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                id="settings-artwork_show_mature"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="settings-artwork_show_mature-label"
+                :checked="artworkValues.artwork_show_mature"
+                :disabled="settingsLoading || !!settingsLoadError || artworkSaving.artwork_show_mature"
+                class="sr-only peer"
+                @change="saveArtworkSwitch('artwork_show_mature', $event)"
+              />
+              <div class="ui-toggle"></div>
+            </label>
+          </SettingRow>
+          <SettingRow data-settings-row="artwork_show_unclassified" data-settings-bound
+            data-keywords="artwork screenshots covers gallery unclassified unknown unrated steam vndb itch dlsite content images hide"
+            v-show="settingsRowVisible('artwork_show_unclassified')" data-testid="settings-artwork-unclassified"
+            label="Show unclassified store artwork" label-id="settings-artwork_show_unclassified-label" control-id="settings-artwork_show_unclassified"
+            help="Store screenshots and covers with no content class, such as images the catalog has no rating for. Off hides them on this device and wLib does not load them."
+            :save-state="artworkStatus.artwork_show_unclassified.state.value" :save-error="artworkStatus.artwork_show_unclassified.error.value">
+            <label class="relative inline-flex items-center cursor-pointer shrink-0">
+              <input
+                id="settings-artwork_show_unclassified"
+                type="checkbox"
+                role="switch"
+                aria-labelledby="settings-artwork_show_unclassified-label"
+                :checked="artworkValues.artwork_show_unclassified"
+                :disabled="settingsLoading || !!settingsLoadError || artworkSaving.artwork_show_unclassified"
+                class="sr-only peer"
+                @change="saveArtworkSwitch('artwork_show_unclassified', $event)"
               />
               <div class="ui-toggle"></div>
             </label>

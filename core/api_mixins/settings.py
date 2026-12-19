@@ -24,6 +24,7 @@ from core.host_platform import (
 from core.bridge_exposure import hide_from_js, python_only
 from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
+from core.artwork import SHOW_MATURE_SETTING, SHOW_UNCLASSIFIED_SETTING, ContentFilter
 from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.api_mixins.base import ApiBase
 from core import display_server, lewdcorner, render_mode, source_tags
@@ -261,6 +262,14 @@ class SettingsMixin(ApiBase):
                 "source_tags_enabled": source_tags.setting_enabled(
                     get_setting_fn(source_tags.SETTING)
                 ),
+                # Device-local (core/artwork.py): store artwork classes shown
+                # on this device. Never exported or synced.
+                SHOW_MATURE_SETTING: ContentFilter.from_settings(
+                    get_setting_fn
+                ).show_mature,
+                SHOW_UNCLASSIFIED_SETTING: ContentFilter.from_settings(
+                    get_setting_fn
+                ).show_unclassified,
                 **self._lc_plus_settings(get_setting_fn),
                 # Device-local, like the two rendering rows below: each device has
                 # its own GPU. graphics_fallback is read-only (set at start after a
@@ -454,6 +463,18 @@ class SettingsMixin(ApiBase):
             return {"success": False, "error": "Settings must be an object"}
 
         settings_map = cast(Mapping[str, object], settings)
+        artwork_updates: dict[str, str] = {}
+        for key in (SHOW_MATURE_SETTING, SHOW_UNCLASSIFIED_SETTING):
+            if key not in settings_map:
+                continue
+            value = str(settings_map[key]).strip().lower()
+            if value not in {"true", "false", "1", "0", "on", "off"}:
+                return {
+                    "success": False,
+                    "field": key,
+                    "error": "Choose whether to show this artwork.",
+                }
+            artwork_updates[key] = "true" if value in {"true", "1", "on"} else "false"
         display_key = display_server.GAME_DISPLAY_SERVER_SETTING
         display_value = None
         if display_key in settings_map:
@@ -914,6 +935,12 @@ class SettingsMixin(ApiBase):
                 )
                 if optional_on != was_optional:
                     optional_change = optional_on
+            for artwork_key, artwork_value in artwork_updates.items():
+                update_setting_fn(artwork_key, artwork_value)
+            if artwork_updates:
+                # Served copies follow the new choice at once.
+                self.artwork_cache.clear()
+                self.cover_cache.wake()
             source_tags_changed = False
             if source_tags.SETTING in settings_map:
                 was_on = source_tags.setting_enabled(

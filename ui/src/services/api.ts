@@ -7,6 +7,7 @@
 
 import type { DiagnosticsRendering, GraphicsFallback, GraphicsRendering } from "../utils/renderingMode";
 import type { LaunchMode } from "../utils/launchMode";
+import type { GallerySourceId } from "../utils/galleryChoice";
 import { LibraryChangeCollector, changedGameIds, libraryRefreshEvent } from "../utils/libraryRefresh";
 import { createSharedRequest, shouldInvalidateSharedSettings } from "../utils/sharedRequest";
 import { trackUiWork } from "../utils/uiBusy";
@@ -36,15 +37,99 @@ interface PyWebViewBridge {
   api?: Record<string, ApiInvoker>;
 }
 
+/** A gallery source: forum threads, the saved list, or a store gallery. */
+export type { GallerySourceId };
+/** Store artwork class; "" for forum, saved and personal images. */
+export type ArtworkContent = "all_ages" | "mature" | "unclassified" | "";
+export type GalleryMode = "auto" | "provider" | "combine";
+
+export interface GameGalleryChoice {
+  mode: GalleryMode;
+  sources: GallerySourceId[];
+}
+
+export interface GameScreenshot {
+  thumb: string;
+  full: string;
+  /** The first source credited for the image; "personal" for your links. */
+  source?: GallerySourceId | "personal" | undefined;
+  /** Every source that gives the same image. */
+  credits?: GallerySourceId[] | undefined;
+  content?: ArtworkContent | undefined;
+  personal?: boolean | undefined;
+  width?: number | undefined;
+  height?: number | undefined;
+}
+
+export interface GameGallerySource {
+  id: GallerySourceId;
+  display_name: string;
+  /** Images this source has (before content switches). */
+  count: number;
+  /** Whether the shown gallery has an image from this source. */
+  shown: boolean;
+}
+
 export interface GameScreenshotsResponse extends ApiBasicResponse {
-  screenshots: { thumb: string; full: string }[];
+  screenshots: GameScreenshot[];
   source: "catalog" | "library";
   in_catalog: boolean;
   /**
-   * `unavailable`: an itch.io listing is in use and no optional gallery
+   * `unavailable`: a store listing is in use and no optional gallery
    * package matches the installed catalog. `none`: no listing it covers.
    */
   optional_gallery?: "available" | "unavailable" | "none";
+  /** The saved gallery shows; a new choice applies after unlock. */
+  locked?: boolean;
+  gallery_choice?: GameGalleryChoice;
+  gallery_choice_default?: boolean;
+  gallery_sources?: GameGallerySource[];
+  /** Store images this device's content switches keep out. */
+  hidden_count?: number;
+  /** Only hidden images: show a placeholder, request nothing. */
+  restricted?: boolean;
+}
+
+export interface GameGalleryChoiceResponse extends GameScreenshotsResponse {
+  changed?: boolean;
+  undo_token?: string;
+  changed_game_ids?: number[];
+  error_code?: string;
+}
+
+export interface GameCoverCandidate {
+  /** The value for setGameFieldChoice("cover_image_path", ...). */
+  choice: string;
+  site: string;
+  external_id: string;
+  display_name: string;
+  /** "cover", or a store artwork role such as "library_capsule". */
+  role: string;
+  role_label: string;
+  content: ArtworkContent;
+  /** A loadable address (store art goes through 127.0.0.1:8183/artwork/). */
+  url: string;
+  /** The cover the game shows now. */
+  current: boolean;
+  /** The game's saved choice. */
+  chosen: boolean;
+  width?: number;
+  height?: number;
+}
+
+export interface GameCoverCandidatesResponse extends ApiBasicResponse {
+  candidates?: GameCoverCandidate[];
+  /** Candidates this device's content switches keep out. */
+  hidden_count?: number;
+  choice?: string;
+  current?: string;
+  locked?: boolean;
+  /** Device-local: a local cover file shows in front of any remote choice. */
+  local_cover?: boolean;
+  local_cover_url?: string;
+  /** The game names a local file that is gone; the remote cover shows. */
+  local_cover_missing?: boolean;
+  error_code?: string;
 }
 
 export interface ApiErrorResult {
@@ -1745,6 +1830,14 @@ export interface GameRecord {
   f95_tags?: string | null;
   // User-added tags that the last F95 tag list also has (core/f95_tags.py).
   user_f95_tags?: string;
+  /** Tag contributor policy; null when never written. */
+  tag_policy?: GameTagPolicy | null;
+  /** Explicit personal tag edits; null when never written. */
+  tag_edits?: GameTagEdits | null;
+  /** Gallery sources and order; null when never written. In backups and sync. */
+  gallery_choice?: GameGalleryChoice | null;
+  /** The cover has a class this device hides; no remote or cached copy shows. */
+  cover_restricted?: boolean;
   id: number;
   title: string;
   exe_path: string;
@@ -2071,6 +2164,9 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   local_only?: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io". In backups and sync. */
   source_tags_enabled?: boolean;
+  /** Device-local store artwork content switches. */
+  artwork_show_mature?: boolean;
+  artwork_show_unclassified?: boolean;
   lc_enabled?: boolean;
   lc_plus_mode?: LcPlusMode;
   /** Device-local: last version whose "wLib updated" notice showed. */
@@ -2393,6 +2489,10 @@ export interface SettingsResponse extends GamescopeSettings {
   local_only: boolean;
   /** "Add tags from LC, DLsite, VNDB, Steam and itch.io" (on by default). In backups and sync. */
   source_tags_enabled: boolean;
+  /** Device-local: show store artwork classed as mature (on by default). */
+  artwork_show_mature: boolean;
+  /** Device-local: show store artwork with no class (on by default). */
+  artwork_show_unclassified: boolean;
   lc_enabled: boolean;
   /** The effective LC Plus state: Yes, or Auto with Plus detected on this device. */
   lc_plus: boolean;
@@ -2957,6 +3057,59 @@ export interface FieldOrderPreviewResponse extends ApiBasicResponse {
 
 export interface CopyFieldResponse extends SourceActionResponse {
   value?: string;
+}
+
+/** A game's tag contributor policy (`core/source_tags.py`). */
+export interface GameTagPolicy {
+  mode: "all" | "preferred" | "selected";
+  sources: string[];
+  exclude: string[];
+}
+
+/** The user's explicit tag changes of a game, apart from the source lists. */
+export interface GameTagEdits {
+  removed: string[];
+  added: string[];
+  visible?: string[];
+}
+
+export interface GameTagSource {
+  site: string;
+  display_name: string;
+  /** False when the source never gave a list. */
+  has_list: boolean;
+  tags: string[];
+  contributing: boolean;
+  /** Off by the setting "Add tags from other sources". */
+  gated: boolean;
+}
+
+export interface GameTagOrigin {
+  tag: string;
+  /** The contributing sources that list the tag. */
+  sources: string[];
+  /** Added by the user; stays whatever the sources do. */
+  personal: boolean;
+  excluded: boolean;
+}
+
+/** `get_game_tag_sources` and the tag policy actions. Local data only. */
+export interface GameTagSourcesResponse extends ApiBasicResponse {
+  policy?: GameTagPolicy;
+  is_default?: boolean;
+  policy_written?: boolean;
+  others_enabled?: boolean;
+  locked?: boolean;
+  sources?: GameTagSource[];
+  tags?: GameTagOrigin[];
+  /** Tags the user removed that a source still lists. */
+  removed?: string[];
+  changed?: boolean;
+  /** Pass to `undoGameTagChange`; "" when nothing changed. */
+  undo_token?: string;
+  /** The game's tags after the change, as stored. */
+  tags_text?: string;
+  changed_game_ids?: number[];
 }
 
 export interface GameFieldExplanationsResponse extends ApiBasicResponse {
@@ -5217,6 +5370,44 @@ class ApiService {
 
   async resetGameFields(gameId: number, fields: string[]): Promise<SourceActionResponse> {
     return this.invokeLibraryChange<SourceActionResponse>("reset_game_fields", gameId, fields);
+  }
+
+  /** Where each tag of a game comes from, and its tag policy. Local data only. */
+  async getGameTagSources(gameId: number): Promise<GameTagSourcesResponse> {
+    return this.invoke<GameTagSourcesResponse>("get_game_tag_sources", gameId);
+  }
+
+  /** Save a game's tag policy; its tags merge under it now (after unlock when locked). */
+  async setGameTagPolicy(gameId: number, policy: GameTagPolicy): Promise<GameTagSourcesResponse> {
+    return this.invokeLibraryChange<GameTagSourcesResponse>("set_game_tag_policy", gameId, policy);
+  }
+
+  /** Back to all sources and no exclusions; tags the user removed stay removed. */
+  async resetGameTagPolicy(gameId: number): Promise<GameTagSourcesResponse> {
+    return this.invokeLibraryChange<GameTagSourcesResponse>("reset_game_tag_policy", gameId);
+  }
+
+  /** Let a tag the user removed come back from its sources. */
+  async restoreGameTag(gameId: number, tag: string): Promise<GameTagSourcesResponse> {
+    return this.invokeLibraryChange<GameTagSourcesResponse>("restore_game_tag", gameId, tag);
+  }
+
+  async undoGameTagChange(token: string): Promise<GameTagSourcesResponse> {
+    return this.invokeLibraryChange<GameTagSourcesResponse>("undo_game_tag_change", token);
+  }
+
+  /** Save which sources make the game's gallery; returns the new gallery. */
+  async setGameGalleryChoice(gameId: number, choice: GameGalleryChoice): Promise<GameGalleryChoiceResponse> {
+    return this.invokeLibraryChange<GameGalleryChoiceResponse>("set_game_gallery_choice", gameId, choice);
+  }
+
+  async undoGameGalleryChoice(token: string): Promise<GameGalleryChoiceResponse> {
+    return this.invokeLibraryChange<GameGalleryChoiceResponse>("undo_game_gallery_choice", token);
+  }
+
+  /** Covers the game can follow, with source, role, size and class. Local data only. */
+  async getGameCoverCandidates(gameId: number): Promise<GameCoverCandidatesResponse> {
+    return this.invoke<GameCoverCandidatesResponse>("get_game_cover_candidates", gameId);
   }
 
   /** The global source order of each field. */

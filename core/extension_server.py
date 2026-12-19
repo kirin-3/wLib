@@ -783,6 +783,46 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         _ = self.wfile.write(data)
 
+    def _serve_artwork(self, key: str) -> None:
+        """A store image by the key a bridge answer handed out.
+
+        The site, Local only and this device's content switches are checked
+        on every request, a cached copy included, so a change made after the
+        address was handed out wins. A fetch follows redirects only to the
+        provider's own image hosts (core/artwork.py). Copies stay in memory.
+        """
+        from http.client import HTTPException
+        from core.artwork import ArtworkBlocked, check_artwork_allowed, fetch_artwork
+
+        api = api_ref
+        ref = api.artwork_keys.get(key) if api is not None else None
+        if api is None or ref is None:
+            self.send_error(404)
+            return
+        try:
+            check_artwork_allowed(ref)
+            cached = api.artwork_cache.get(ref.url)
+            if cached is None:
+                data, content_type = fetch_artwork(ref)
+                api.artwork_cache.put(ref.url, data, content_type)
+            else:
+                data, content_type = cached
+            check_artwork_allowed(ref)
+        except (ArtworkBlocked, OSError, ValueError, HTTPException) as exc:
+            logging.getLogger(__name__).info(
+                "Store artwork %s not served: %s", key, exc
+            )
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("X-Content-Type-Options", "nosniff")
+        # The rules are read again for each request: no browser cache.
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        _ = self.wfile.write(data)
+
     def do_GET(self) -> None:
         from urllib.parse import urlparse as _urlparse
 
@@ -811,6 +851,10 @@ class ExtensionRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Cache-Control", "private, max-age=31536000, immutable")
             self.end_headers()
             _ = self.wfile.write(data)
+            return
+
+        if _urlparse(self.path).path.startswith("/artwork/"):
+            self._serve_artwork(_urlparse(self.path).path.removeprefix("/artwork/"))
             return
 
         if _urlparse(self.path).path.startswith("/lc-images/"):

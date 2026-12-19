@@ -62,24 +62,28 @@ def test_cover_cache_under_local_only_fetches_nothing_and_keeps_copies(
 def test_cover_cache_skips_a_turned_off_site_without_a_failure(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    from core import scraper
+    import io
+    from urllib.request import Request
+
+    from core import artwork
 
     database.init_db()
     vndb_url = "https://t.vndb.org/cv/1.jpg"
     steam_url = "https://shared.steamstatic.com/a.png"
     _ = database.add_game("VNDB", "", "", cover_image=vndb_url)
-    _ = database.add_game("Steam", "", "", cover_image=steam_url)
+    steam_id = database.add_game("Steam", "", "", cover_image=steam_url)
     calls: list[str] = []
 
-    def fetch(url: str, _limit: int) -> bytes:
-        calls.append(url)
-        return PNG
+    def fetch(request: Request, provider: str, content: str) -> io.BytesIO:
+        calls.append(request.full_url)
+        return io.BytesIO(PNG)
 
-    monkeypatch.setattr(scraper, "f95_get_bytes", fetch)
+    monkeypatch.setattr(artwork, "_open", fetch)
     database.update_setting(source_choices.SOURCES_OFF_SETTING, json.dumps(["vndb"]))
     service = game_covers.CoverCacheService()
     service._fill()  # pyright: ignore[reportPrivateUsage]
     assert calls == [steam_url]
+    assert database.get_game(steam_id)["cover_cache"]
     assert vndb_url not in service._failed  # pyright: ignore[reportPrivateUsage]
 
 

@@ -152,7 +152,7 @@ def test_game_screenshots_use_catalog_without_changing_library(started, monkeypa
     )
     api = Api()
     result = api.get_game_screenshots(game_id)
-    assert result == {
+    assert _legacy(result) == {
         "success": True,
         "screenshots": [
             {
@@ -172,7 +172,7 @@ def test_game_screenshots_use_catalog_without_changing_library(started, monkeypa
         assert result["source"] == "library" and result["in_catalog"] == (
             value is not None
         )
-        assert result["screenshots"] == [
+        assert _shot_urls(result) == [
             {"thumb": "https://stored/a", "full": "https://stored/a"}
         ]
     assert database.get_game(game_id) == before
@@ -196,7 +196,7 @@ def test_lc_only_game_gets_catalog_screenshots_as_local_addresses(started, monke
     result = api.get_game_screenshots(game_id)
     local = [shot["full"] for shot in result["screenshots"]]
     assert all(u.startswith(game_covers.LC_IMAGE_ADDRESS) for u in local)
-    assert result == {
+    assert _legacy(result) == {
         "success": True,
         "screenshots": [{"thumb": u, "full": u} for u in local],
         "source": "catalog",
@@ -1167,8 +1167,22 @@ def _client(setup, optional):
     )
 
 
-def _full_urls(result):
-    return [shot["full"] for shot in result["screenshots"]]
+def _full_urls(result, api=None):
+    """Full image URLs; store images resolve through their local address."""
+    urls = [str(shot["full"]) for shot in result["screenshots"]]
+    return [api.artwork_keys.url_for(url) for url in urls] if api else urls
+
+
+def _legacy(result):
+    """The payload keys older views read (newer keys are additive)."""
+    keys = ("success", "source", "in_catalog", "optional_gallery")
+    return {**{key: result[key] for key in keys}, "screenshots": _shot_urls(result)}
+
+
+def _shot_urls(result):
+    return [
+        {"thumb": shot["thumb"], "full": shot["full"]} for shot in result["screenshots"]
+    ]
 
 
 def test_optional_gallery_reaches_only_the_matching_listing(itch_setup, tmp_path):
@@ -1191,7 +1205,7 @@ def test_optional_gallery_reaches_only_the_matching_listing(itch_setup, tmp_path
     client = _client(itch_setup, True)
     assert client.check(force=True)["optional"]["installed"] == ["gallery"]
     result = api.get_game_screenshots(itch_setup["game"])
-    assert _full_urls(result) == [
+    assert _full_urls(result, api) == [
         "https://img.itch.zone/s/one.png",
         "https://img.itch.zone/s/two.png",
     ]
@@ -1224,7 +1238,7 @@ def test_removing_the_package_falls_back_and_keeps_personal_screenshots(
     assert len(api.get_game_screenshots(itch_setup["game"])["screenshots"]) == 3
     client.remove_packages()
     result = api.get_game_screenshots(itch_setup["game"])
-    assert _full_urls(result) == ["https://mine.example/a.png"]
+    assert _full_urls(result, api) == ["https://mine.example/a.png"]
     assert result["optional_gallery"] == "unavailable"
     assert database.get_game(itch_setup["game"])["user_screenshots"]
 
@@ -1520,7 +1534,7 @@ def test_store_facts_and_artwork_reach_the_app_from_a_v1_core(steam_setup, tmp_p
     ]
     assert set(observed["artwork"]) >= {"header", "library_capsule", "library_hero"}
     result = api.get_game_screenshots(steam_setup["steam_game"])
-    urls = _full_urls(result)
+    urls = _full_urls(result, api)
     assert len(urls) == 11 and result["optional_gallery"] == "available"
     assert all("/steam/apps/339800/ss_" in url for url in urls)
     # Steam's order: the fourth screenshot is the first mature one.

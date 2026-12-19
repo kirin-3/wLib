@@ -5176,6 +5176,8 @@ def test_refresh_info_records_previous_values_for_a_mixed_run(monkeypatch):
         "cover_image_path": "https://img/old.jpg",
         "tags": "3dcg, my-pick",
         "f95_tags": "3dcg",
+        # Undo also puts back the (never written) tag edit record.
+        "tag_edits": "",
         "rating": "4.1/5 (30 reviews)",
         "rating_count": 30,
         "rating_updated_at": "2026-01-01T00:00:00+00:00",

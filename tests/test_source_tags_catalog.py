@@ -469,3 +469,289 @@ def test_first_pass_waits_for_the_first_catalog_install(tmp_path, monkeypatch):
     assert api.source_resolver.wait_idle()
     assert database.get_setting("source_tags_merged_once") == "1"
     assert _game(game_id)["tags"] == "3dcg, male protagonist, " + ", ".join(DLSITE_TAGS)
+
+
+# customize-game-artwork-and-tags: contributor policy and exclusions
+
+
+def _policy_api(monkeypatch: pytest.MonkeyPatch) -> Api:
+    api = Api()
+    monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
+    assert api.source_resolver.wait_idle()
+    return api
+
+
+def _vndb_link(game_id: int) -> None:
+    database.replace_game_links(
+        game_id,
+        "user",
+        [{"source": "vndb", "id": "v77", "url": "https://vndb.org/v77"}],
+    )
+
+
+def _origins(api: Api, game_id: int) -> dict[str, list[str]]:
+    payload = api.get_game_tag_sources(game_id)
+    assert payload["success"] is True
+    return {
+        str(item["tag"]): list(item["sources"])
+        for item in payload["tags"]  # pyright: ignore[reportGeneralTypeIssues]
+    }
+
+
+def test_selected_sources_keep_one_tag_with_its_eligible_origin(catalog, monkeypatch):
+    game_id = _f95_game()
+    _vndb_link(game_id)
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    assert _game(game_id)["tags"] == (
+        "3dcg, male protagonist, " + ", ".join(DLSITE_TAGS) + ", married heroine"
+    )
+    # F95 and VNDB map a tag to the same name: one tag, two origins.
+    assert _origins(api, game_id)["male protagonist"] == ["f95", "vndb"]
+
+    res = api.set_game_tag_policy(
+        game_id, {"mode": "selected", "sources": ["f95", "dlsite"]}
+    )
+    assert res["success"] is True and res["changed"] is True
+    assert _game(game_id)["tags"] == "3dcg, male protagonist, " + ", ".join(DLSITE_TAGS)
+    assert _origins(api, game_id)["male protagonist"] == ["f95"]
+    # The VNDB list stays: only the policy leaves it out.
+    assert _lists(game_id)["vndb"] == ["male protagonist", "married heroine"]
+
+    # A later resolve pass keeps the policy.
+    _ = api.source_resolver.resolve_now([game_id])
+    assert "married heroine" not in str(_game(game_id)["tags"])
+
+
+def test_preferred_source_falls_back_when_it_has_no_list(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    res = api.set_game_tag_policy(game_id, {"mode": "preferred", "sources": ["vndb"]})
+    assert res["success"] is True
+    # No VNDB list: the next source in the built-in order (F95) gives the tags.
+    assert _game(game_id)["tags"] == "3dcg, male protagonist"
+
+    _vndb_link(game_id)
+    _ = api.source_resolver.resolve_now([game_id])
+    assert _game(game_id)["tags"] == "male protagonist, married heroine"
+
+
+def test_selected_source_without_a_list_gives_no_tags(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    assert api.update_game(
+        game_id,
+        {
+            "tags": str(_game(game_id)["tags"]) + ", my pick",
+            "tags_user_edited": True,
+        },
+    )["success"]
+    res = api.set_game_tag_policy(game_id, {"mode": "selected", "sources": ["lc"]})
+    assert res["success"] is True
+    # Only the personal addition stays.
+    assert _game(game_id)["tags"] == "my pick"
+
+
+def test_excluded_tags_compare_normalized_and_reset_restores_them(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    res = api.set_game_tag_policy(game_id, {"mode": "all", "exclude": ["Pure-Love"]})
+    assert res["success"] is True
+    assert "pure love" not in str(_game(game_id)["tags"])
+    assert res["policy"] == {"mode": "all", "sources": [], "exclude": ["Pure-Love"]}
+
+    reset = api.reset_game_tag_policy(game_id)
+    assert reset["success"] is True and reset["is_default"] is True
+    assert "pure love" in str(_game(game_id)["tags"])
+    # An explicit reset, so a sync carries it.
+    assert _game(game_id)["tag_policy"] == "{}"
+
+
+def test_a_personal_addition_survives_an_exclusion(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    tags = str(_game(game_id)["tags"])
+    assert api.update_game(
+        game_id, {"tags": tags + ", Outdoor", "tags_user_edited": True}
+    )["success"]
+    res = api.set_game_tag_policy(game_id, {"exclude": ["outdoor", "netorare"]})
+    assert res["success"] is True
+    final = str(_game(game_id)["tags"])
+    assert "Outdoor" in final and "netorare" not in final
+
+
+def test_the_global_switch_gates_every_policy(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    assert api.set_game_tag_policy(
+        game_id, {"mode": "selected", "sources": ["dlsite"]}
+    )["success"]
+    assert _game(game_id)["tags"] == ", ".join(DLSITE_TAGS)
+
+    assert api.save_settings({"source_tags_enabled": False})["success"] is True
+    assert api.source_resolver.wait_idle()
+    # The switch wins: DLsite gives no tags, and F95 is not selected.
+    assert _game(game_id)["tags"] == ""
+    assert _lists(game_id) == {"dlsite": DLSITE_TAGS}
+
+    assert api.save_settings({"source_tags_enabled": True})["success"] is True
+    assert api.source_resolver.wait_idle()
+    assert _game(game_id)["tags"] == ", ".join(DLSITE_TAGS)
+
+
+def test_invalid_policies_change_nothing(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    for policy, code in (
+        ("all", "invalid_policy"),
+        ({"mode": "best"}, "invalid_mode"),
+        ({"mode": "selected", "sources": ["ryuugames"]}, "invalid_sources"),
+        ({"mode": "selected", "sources": ["f95", "f95"]}, "duplicate_source"),
+        ({"exclude": ["a, b"]}, "invalid_exclude"),
+    ):
+        res = api.set_game_tag_policy(game_id, policy)
+        assert res["success"] is False and res["error_code"] == code
+    assert _game(game_id)["tag_policy"] == ""
+
+
+# 2.4 Re-enabling a contributor
+
+
+def test_reenabled_contributor_restores_policy_omissions_not_removals(
+    catalog, monkeypatch, tmp_path
+):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    tags = [tag for tag in str(_game(game_id)["tags"]).split(", ") if tag != "netorare"]
+    assert api.update_game(
+        game_id, {"tags": ", ".join(tags), "tags_user_edited": True}
+    )["success"]
+
+    # Leave DLsite out: its tags, unique "heartwarming" included, leave.
+    assert api.set_game_tag_policy(game_id, {"mode": "selected", "sources": ["f95"]})[
+        "success"
+    ]
+    assert _game(game_id)["tags"] == "3dcg, male protagonist"
+    # Back to the default: the policy-only omissions return, the removal stays.
+    assert api.reset_game_tag_policy(game_id)["success"]
+    assert _game(game_id)["tags"] == "3dcg, male protagonist, pure love, heartwarming"
+    removed = api.get_game_tag_sources(game_id)["removed"]
+    assert removed == ["netorare"]
+
+    # The same through the global switch.
+    assert api.save_settings({"source_tags_enabled": False})["success"]
+    assert api.source_resolver.wait_idle()
+    assert _game(game_id)["tags"] == "3dcg, male protagonist"
+    assert api.save_settings({"source_tags_enabled": True})["success"]
+    assert api.source_resolver.wait_idle()
+    assert _game(game_id)["tags"] == "3dcg, male protagonist, pure love, heartwarming"
+
+    # A sync to a fresh device keeps the removal there.
+    payload = build_sync_backup("2026-12-19T00:00:00Z", "dev")
+    from core.library_backup import apply_library_backup
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "device-b.db"))
+    database.init_db()
+    database.update_setting("source_tags_merged_once", "1")
+    database.update_setting("sources_resolved_once", "1")
+    _ = apply_library_backup(payload, {"sections": list(SUPPORTED_SECTIONS)})
+    other = database.get_all_games()[0]
+    other_id = int(str(other["id"]))
+    _ = resolve_games([other_id])
+    assert _game(other_id)["tags"] == "3dcg, male protagonist, pure love, heartwarming"
+
+
+def test_reset_keeps_a_manual_removal(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    assert api.set_game_tag_policy(game_id, {"exclude": ["3dcg"]})["success"]
+    tags = [tag for tag in str(_game(game_id)["tags"]).split(", ") if tag != "moe"]
+    tags = [tag for tag in tags if tag != "pure love"]
+    assert api.update_game(
+        game_id, {"tags": ", ".join(tags), "tags_user_edited": True}
+    )["success"]
+    assert api.reset_game_tag_policy(game_id)["success"]
+    final = str(_game(game_id)["tags"])
+    assert "3dcg" in final and "pure love" not in final
+
+
+def test_restore_a_removed_tag(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    tags = [tag for tag in str(_game(game_id)["tags"]).split(", ") if tag != "netorare"]
+    assert api.update_game(
+        game_id, {"tags": ", ".join(tags), "tags_user_edited": True}
+    )["success"]
+    res = api.restore_game_tag(game_id, "Netorare")
+    assert res["success"] is True and res["removed"] == []
+    assert "netorare" in str(_game(game_id)["tags"])
+
+
+def test_locked_tags_keep_their_value_until_unlock(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    before = _game(game_id)["tags"]
+    assert api.update_game(game_id, {"locked_fields": ["tags"]})["success"]
+    res = api.set_game_tag_policy(game_id, {"mode": "selected", "sources": ["f95"]})
+    assert res["success"] is True and res["locked"] is True
+    assert _game(game_id)["tags"] == before
+    assert api.restore_game_tag(game_id, "3dcg")["error_code"] == "field_locked"
+
+    assert api.update_game(game_id, {"locked_fields": []})["success"]
+    assert api.source_resolver.wait_idle()
+    _ = api.source_resolver.resolve_now([game_id])
+    assert _game(game_id)["tags"] == "3dcg, male protagonist"
+
+
+def test_undo_a_policy_change(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    before = _game(game_id)
+    res = api.set_game_tag_policy(game_id, {"mode": "selected", "sources": ["f95"]})
+    token = str(res["undo_token"])
+    changed = _game(game_id)
+    undone = api.undo_game_tag_change(token)
+    assert undone["success"] is True
+    after = _game(game_id)
+    for column in ("tags", "tag_policy", "tag_edits", "source_tags", "f95_tags"):
+        if (
+            column in ("tag_policy", "tag_edits")
+            and not before[column]
+            and changed[column]
+        ):
+            assert after[column] == "{}"
+        else:
+            assert after[column] == before[column]
+    assert api.undo_game_tag_change(token)["error_code"] == "undo_expired"
+
+    # An Undo never replaces a later change.
+    res = api.set_game_tag_policy(game_id, {"exclude": ["3dcg"]})
+    assert api.update_game(game_id, {"tags": "mine", "tags_user_edited": True})[
+        "success"
+    ]
+    assert (
+        api.undo_game_tag_change(str(res["undo_token"]))["error_code"]
+        == "changed_since"
+    )
+    assert _game(game_id)["tags"] == "mine"
+
+
+def test_undo_does_not_replace_newly_locked_tags(catalog, monkeypatch):
+    game_id = _f95_game()
+    api = _policy_api(monkeypatch)
+    _ = api.source_resolver.resolve_now([game_id])
+    res = api.set_game_tag_policy(game_id, {"mode": "selected", "sources": ["f95"]})
+    assert api.update_game(game_id, {"locked_fields": ["tags"]})["success"]
+    locked = _game(game_id)["tags"]
+    assert api.undo_game_tag_change(res["undo_token"])["error_code"] == "changed_since"
+    assert _game(game_id)["tags"] == locked

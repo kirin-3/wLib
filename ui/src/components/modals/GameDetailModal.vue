@@ -10,6 +10,10 @@ import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
 import ListingPreview from "../ListingPreview.vue";
 import GameFieldSources from "../GameFieldSources.vue";
+import GameTagSources from "../GameTagSources.vue";
+import GameGallerySources from "../GameGallerySources.vue";
+import GameCoverPicker from "../GameCoverPicker.vue";
+import { contentLabel } from "../../utils/galleryChoice";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Ref } from "vue";
 import { useEventListener } from "../../composables/useEventListener";
@@ -114,6 +118,7 @@ const updateDownloads = useUpdateDownloads();
 import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
+import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
 import { defaultTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, weightedRating, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
@@ -647,6 +652,15 @@ const playStatus = ref<PlayStatus>(DEFAULT_PLAY_STATUS);
 const ownership = ref<GameOwnership>("owned");
 const isFavorite = ref(false);
 const tags = ref<string[]>([]);
+// Reloads "Where tags come from" after any tag change.
+const tagsRevision = ref(0);
+watch(tags, () => { tagsRevision.value += 1; }, { deep: true });
+const onTagSourcesChanged = (text: string) => {
+  const gameId = props.game?.id;
+  if (typeof gameId !== "number") return;
+  tags.value = parseGameTags(text);
+  gamesStore.patch(gameId, { tags: text });
+};
 const engine = ref<EngineOption>("Others");
 const newTag = ref("");
 const latestVersion = ref("");
@@ -690,7 +704,9 @@ let attachmentsRequestId = 0;
 const coverImageFailed = ref(false);
 const lightboxIndex = ref<number | null>(null);
 const failedScreenshots = ref<Set<string>>(new Set());
-const loadedScreenshots = ref<ScreenshotUrls[] | null>(null);
+const loadedScreenshots = ref<GameScreenshot[] | null>(null);
+// The whole last gallery answer: choice, sources, hidden count.
+const galleryResponse = ref<GameScreenshotsResponse | null>(null);
 const inCatalog = ref(false);
 // "unavailable": a store listing has screenshots only in optional catalog data.
 const optionalGalleryMissing = ref(false);
@@ -703,6 +719,7 @@ const loadScreenshots = async () => {
   const id = props.game?.id;
   const request = ++screenshotsRequest;
   loadedScreenshots.value = null;
+  galleryResponse.value = null;
   inCatalog.value = false;
   optionalGalleryMissing.value = false;
   fullFallbacks.value = new Set();
@@ -711,14 +728,28 @@ const loadScreenshots = async () => {
   try {
     const result = await api.getGameScreenshots(id);
     if (request !== screenshotsRequest) return;
-    if (result.success && result.screenshots) {
-      loadedScreenshots.value = result.screenshots;
-      inCatalog.value = result.in_catalog;
-      // A forum thread has its own gallery and its own "Check thread now".
-      optionalGalleryMissing.value = result.optional_gallery === "unavailable"
-        && !(props.game?.f95_url || "").trim() && !(props.game?.lc_url || "").trim();
-    }
+    if (result.success && result.screenshots) applyGallery(result);
   } catch { /* Leave the gallery empty when eligibility is unknown. */ }
+};
+const applyGallery = (result: GameScreenshotsResponse) => {
+  galleryResponse.value = result;
+  loadedScreenshots.value = result.screenshots;
+  inCatalog.value = result.in_catalog;
+  // A forum thread has its own gallery and its own "Check thread now".
+  optionalGalleryMissing.value = result.optional_gallery === "unavailable"
+    && !(props.game?.f95_url || "").trim() && !(props.game?.lc_url || "").trim();
+};
+// A new gallery choice: show its gallery at once (no second request).
+const onGalleryChanged = (result: GameScreenshotsResponse) => {
+  screenshotsRequest++;
+  lightboxIndex.value = null;
+  failedScreenshots.value = new Set();
+  fullFallbacks.value = new Set();
+  applyGallery(result);
+};
+const screenshotLabel = (image: GameScreenshot, index: number): string => {
+  const label = contentLabel(image.content);
+  return label ? `View screenshot ${index + 1} (${label.toLowerCase()})` : `View screenshot ${index + 1}`;
 };
 // Discard the previous listing's images when the source or package changes,
 // including while an image is open in the lightbox.
@@ -4575,7 +4606,8 @@ const removeAttachment = async (name: string) => {
                 :key="`${image.full}-${index}`"
                 type="button"
                 class="screenshot-thumb-button"
-                :aria-label="`View screenshot ${index + 1}`"
+                :aria-label="screenshotLabel(image, index)"
+                :data-content="image.content || undefined"
                 @click="openLightboxAt(index + (hasCoverImage ? 1 : 0))"
               >
                 <img
@@ -4585,15 +4617,21 @@ const removeAttachment = async (name: string) => {
                   class="screenshot-thumb"
                   @error="markScreenshotFailed(image)"
                 />
+                <span v-if="contentLabel(image.content)" class="screenshot-content-badge" aria-hidden="true">
+                  {{ contentLabel(image.content) }}
+                </span>
               </button>
             </div>
             <div v-else class="screenshot-empty">
-              <p v-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
-                Store screenshots (itch.io, Steam, DLsite) come with optional catalog data. Turn it on in Settings, Game catalog.
+              <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
+                The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
+              </p>
+              <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
+                Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
               </p>
               <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
               <button
-                v-if="!inCatalog && !optionalGalleryMissing"
+                v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
                 type="button"
                 class="modal-btn"
                 :disabled="updateCheckState.running"
@@ -6012,6 +6050,13 @@ const removeAttachment = async (name: string) => {
                 <button type="button" class="modal-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
                 <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
               </div>
+              <GameCoverPicker
+                v-if="game && typeof game.id === 'number'"
+                class="mt-2"
+                :game-id="game.id"
+                :busy="coverBusy || moving || sourcesBusy"
+                @changed="void loadGameSources(game.id)"
+              />
               <p v-if="coverError" role="alert" class="text-sm mt-2" style="color: var(--danger-text)">{{ coverError }}</p>
             </div>
 
@@ -6034,6 +6079,22 @@ const removeAttachment = async (name: string) => {
             @changed="void loadGameSources(game.id)"
             @toggle-lock="toggleLock"
             @reset="resetFieldToSource"
+          />
+
+          <GameTagSources
+            v-if="game && typeof game.id === 'number'"
+            :game-id="game.id"
+            :revision="tagsRevision"
+            :busy="sourcesBusy || lockBusy"
+            @changed="onTagSourcesChanged"
+          />
+
+          <GameGallerySources
+            v-if="game && typeof game.id === 'number'"
+            :game-id="game.id"
+            :gallery="galleryResponse"
+            :busy="sourcesBusy || lockBusy"
+            @changed="onGalleryChanged"
           />
 
           <section class="info-links space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">
@@ -7199,6 +7260,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 .screenshot-thumb-button {
+  position: relative;
   flex: 0 0 auto;
   height: 6rem;
   border-radius: 0.5rem;
@@ -7207,6 +7269,19 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-inset);
   padding: 0;
   cursor: pointer;
+}
+
+.screenshot-content-badge {
+  position: absolute;
+  inset-inline-start: 0.25rem;
+  bottom: 0.25rem;
+  border-radius: 999px;
+  padding: 0 0.375rem;
+  background: rgb(0 0 0 / 0.7);
+  color: #fff;
+  font-size: 0.625rem;
+  line-height: 1.125rem;
+  pointer-events: none;
 }
 
 .screenshot-thumb-button:hover {

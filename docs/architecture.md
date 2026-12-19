@@ -80,6 +80,7 @@ flowchart TD
 | App shell and bridge | `main.py`, `core/api.py`, `core/api_mixins/`, `core/database.py`, `core/host_platform.py`, `core/ui_events.py`, `core/native_drop.py` (desktop drops) |
 | Library migration and sync | `core/library_backup.py`, `core/library_sync.py`, `core/external_import.py`, `core/litedb.py`, `core/backup_format.py` |
 | Game files and library tools | `core/archive_install.py`, `core/game_scan.py`, `core/game_saves.py`, `core/game_attachments.py`, `core/game_covers.py` |
+| Game artwork and tags | `core/image_validation.py` (shared file type and size checks), `core/artwork.py` (gallery choice, content classes, duplicates, the checked `/artwork/` image path, memory-only cache), `core/api_mixins/artwork.py` (gallery choice and cover picker), `core/source_tags.py` and `core/api_mixins/tag_policy.py` (tag policy and edits) |
 | Mod tools and save editors | `core/game_tools.py`, `core/renpy_tools.py`, `core/rpgm_tools.py`, `core/rpgm_plugins.py`, `core/rgss_tools.py`, `core/unity_tools.py`, `core/rpgm_saves.py`, `core/rgss_saves.py`, `core/ruby_marshal.py`, `core/_save_io.py`, `core/lzstring.py` |
 | Launching and updates | `core/launcher.py`, `core/game_sandbox.py`, `core/umu.py`, `core/umu_launch_wrapper.py`, `core/desktop_notify.py` |
 | Built-in web player | `core/web_launch.py`, `core/web_player.py`, `core/web_video.py`, `core/api_mixins/web_media.py` |
