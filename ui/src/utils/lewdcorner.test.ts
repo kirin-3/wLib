@@ -35,7 +35,8 @@ test("download sites respect LC settings and default to the latest eligible site
     const sites = downloadSites(record, settings);
     assert.equal(defaultDownloadSite(record, sites), latest_site === "lc" ? "lc" : "f95");
     assert.deepEqual(sites.map(({version, older}) => [version, older]), [
-      ["v1", latest_site === "lc"], ["v2", latest_site === "f95"],
+      // Older only by evidence: v2 is never older than a tracked F95 v1.
+      ["v1", latest_site === "lc"], ["v2", false],
     ]);
   }
   assert.deepEqual(

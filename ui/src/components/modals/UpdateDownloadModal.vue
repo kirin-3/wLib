@@ -3,7 +3,7 @@
 import {computed, ref, useId, useTemplateRef, watch} from 'vue';
 import {IconAlertTriangle, IconCheck, IconChevronRight, IconCircleCheck, IconCopy, IconDeviceFloppy, IconDownload, IconExternalLink, IconInfoCircle, IconLoader2, IconPuzzle, IconRefresh, IconSend, IconSettings, IconX} from '@tabler/icons-vue';
 import {useRouter} from 'vue-router';
-import {api, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
+import {api, type DownloadRanking, type DownloadReview, type DownloadSite, type DownloadSiteOption, type RpdlSearchResponse, type RpdlTorrent, type UpdateBuild, type UpdateMirror} from '../../services/api';
 import {useUpdateDownloads} from '../../composables/useUpdateDownloads';
 import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtensionSwitch, orderBuilds, pickerBuilds, pickerTargetVersion, pickerTitle, pickerVersionLine, preselect, selectableBuild, settlePickerStart, siteUnavailable, suitable, visibleArchivePassword, type HostPlatform} from '../../utils/updateDownloads';
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
@@ -13,6 +13,7 @@ import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
 import {formatSize, formatUploadDate, keepTorrentChoice, RPDL_SETTINGS_ROUTE, rpdlCanChoose, rpdlMarks, rpdlNote, rpdlOpenByDefault, rpdlPreselected, rpdlPrimaryAction, rpdlPrimaryLabel, rpdlSummary, torrentSentMessage} from '../../utils/torrentDownloads';
 import {addedNotice, FAILURE_ACTION_LABELS} from '../../utils/downloadQueue';
 import {SITE_SETTINGS_ROUTE} from '../../utils/extensionSiteSettings';
+import {reviewChip, reviewConfirmation} from '../../utils/downloadPolicy';
 import {notify} from '../../utils/toast';
 import {confirmAction} from '../../utils/confirm';
 import {isLocalOnly} from '../../utils/networkPolicy';
@@ -34,6 +35,9 @@ const passwordCopied = ref(false);
 let passwordCopyTimer: ReturnType<typeof setTimeout> | null = null;
 const sites = ref<DownloadSiteOption[]>([]);
 const activeSite = ref<DownloadSite | ''>('');
+// The shared ranking (picker and Download selected) and the shown site's review.
+const ranking = ref<DownloadRanking | null>(null);
+const review = ref<DownloadReview | null>(null);
 const siteNames = DOWNLOAD_SITE_NAMES;
 const error = ref('');
 const loading = ref(false);
@@ -114,6 +118,7 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
   if (!game.value) return;
   const current = ++generation;
   activeSite.value = site;
+  review.value = null;
   loading.value = true; error.value = ''; version.value = ''; archivePassword.value = ''; passwordCopied.value = false; builds.value = []; extraStatus.value = {};
   chosenBuild.value = null; chosenMirror.value = null;
   // A selected torrent remains selected when changing thread sites.
@@ -124,6 +129,8 @@ async function loadLinks(site: DownloadSite | '' = activeSite.value) {
     ]);
     if (current !== generation) return;
     if (response.sites) sites.value = response.sites;
+    if (response.ranking) ranking.value = response.ranking;
+    review.value = response.review ?? null;
     // The asked-for site is gone (LC turned off, or an LC Plus thread): show the default site.
     if (!response.success && !response.site && siteUnavailable(site, response.sites)) { void loadLinks(''); return; }
     if (response.site) activeSite.value = response.site;
@@ -147,6 +154,7 @@ function openPicker() {
   // A start still running for a closed picker does not block this one.
   busy.value = false;
   sites.value = [];
+  ranking.value = null; review.value = null;
   chosenTorrent.value = null;
   userChose = false;
   exportNotice.value = ''; exportError.value = ''; sentMessage.value = '';
@@ -246,9 +254,24 @@ const sendToClient = () => runExport(async torrentId => {
   if (!response.success) throw new Error(response.error || 'Could not send the torrent to the watch folder');
   sentMessage.value = torrentSentMessage(response.folder || watchFolder.value);
 });
+// A build that is not a verified match of the tracked version needs an explicit yes.
+async function reviewAccepted(): Promise<boolean> {
+  const current = review.value;
+  if (modMode.value || chosenTorrent.value || !activeSite.value) return true;
+  const reasons = [current?.message];
+  if (chosenBuild.value?.kind === "old") reasons.push("This build is listed under older versions.");
+  if (chosenBuild.value && !suitable(chosenBuild.value, platform.value)) reasons.push("This build may be incompatible with your platform.");
+  const message = reasons.filter(Boolean).join(" ");
+  if (!message) return true;
+  const session = pickerSession;
+  const mirror = chosenMirror.value;
+  return await confirmAction(reviewConfirmation(activeSite.value, message))
+    && session === pickerSession && mirror === chosenMirror.value;
+}
 async function start(inApp = false) {
   if (!game.value || busy.value || exporting.value || !canDownload.value) return;
   if (chosenTorrent.value && !inApp && primaryAction.value === 'send') { await sendToClient(); return; }
+  if (!(await reviewAccepted())) return;
   busy.value=true; error.value=''; exportError.value=''; exportNotice.value=''; sentMessage.value='';
   const current = game.value;
   const replaces = downloads.replacing.value;
@@ -295,6 +318,7 @@ async function openBrowser() {
   const current = game.value;
   const mirror = chosenMirror.value;
   if (!current || busy.value || (!mirror && !onlySuitablePatches.value)) return;
+  if (mirror && !(await reviewAccepted())) return;
   const session = pickerSession;
   // Read before the answer: closing the picker resets the mode.
   const forMod = modMode.value;
@@ -395,8 +419,20 @@ async function copyArchivePassword() {
           >
             <span>{{ siteNames[option.site] }}</span>
             <span class="chip font-mono">{{ option.version || 'Unknown' }}</span>
-            <span v-if="option.older" class="chip chip-warn">Older</span>
+            <span v-if="reviewChip(option)" class="chip chip-warn" :title="option.review_message || undefined">{{ reviewChip(option) }}</span>
           </button>
+        </div>
+        <!-- Why this site: shown for the recommended site only. Another site's own note is its review. -->
+        <div v-if="!modMode && ranking && activeSite === ranking.recommended && (ranking.reason || ranking.fallback)" class="text-xs space-y-1" style="color: var(--text-secondary)" data-testid="picker-ranking">
+          <p v-if="ranking.reason">{{ ranking.reason }}</p>
+          <p v-if="ranking.fallback" class="flex items-start gap-1.5" data-testid="picker-fallback">
+            <IconInfoCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+            <span>{{ ranking.fallback }}</span>
+          </p>
+        </div>
+        <div v-if="!modMode && review && !loading" class="callout callout-warn" role="note" data-testid="picker-review">
+          <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+          <p>{{ review.message }} Check it before you download: wLib asks you to confirm.</p>
         </div>
         <div v-if="loading" class="flex items-center gap-3 py-8 justify-center text-sm" style="color: var(--text-muted)">
           <IconLoader2 class="w-5 h-5 animate-spin" aria-hidden="true" />

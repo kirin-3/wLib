@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
+import type { DownloadReview, DownloadSite, DownloadSiteOption, GameRecord, UpdateBuild, UpdateMirror } from "../services/api";
 import { isInstalled } from "./libraryGames.ts";
 
 export const selectableBuild = (build: UpdateBuild, uninstalled: boolean): boolean =>
@@ -103,10 +103,13 @@ export type BulkDownloadDecision =
   | { kind: "start"; build: UpdateBuild; mirror: UpdateMirror }
   | { kind: "needs-choice"; reason: string };
 export function bulkDownloadDecision(
-  links: { success?: boolean; error?: string; builds?: UpdateBuild[] },
+  links: { success?: boolean; error?: string; builds?: UpdateBuild[]; review?: DownloadReview | null | undefined },
   host: HostPlatform,
 ): BulkDownloadDecision {
   if (!links.success) return { kind: "needs-choice", reason: `Links did not load: ${links.error || "unknown error"}` };
+  // The same ranking as the picker chose this site; a build that is not a
+  // verified match of the tracked version waits for the user's choice.
+  if (links.review) return { kind: "needs-choice", reason: `Needs review: ${links.review.message}` };
   const builds = links.builds || [];
   const choice = preselect(builds, host);
   if (choice) return { kind: "start", ...choice };

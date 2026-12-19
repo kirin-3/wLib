@@ -57,6 +57,14 @@ from core.metadata_preferences import (
     personal_fields_written,
     register_setting_io,
 )
+from core.download_policy import (
+    DOWNLOAD_POLICY_COLUMN as DOWNLOAD_POLICY_COLUMN,
+    DOWNLOAD_POLICY_SETTING as DOWNLOAD_POLICY_SETTING,
+    download_policy_payload,
+    download_policy_written,
+    encode_download_policy,
+    normalize_download_policy,
+)
 from core.tracking_policy import (
     TRACKING_POLICY_COLUMN as TRACKING_POLICY_COLUMN,
     RolePolicy,
@@ -209,6 +217,9 @@ GENERAL_SETTINGS_KEYS = (
     # Version and status tracking policies (core/tracking_policy.py), a JSON
     # object; blank: never set, "{}": reset. wLib 1.1.0 ignores it.
     TRACKING_POLICY_SETTING,
+    # Download source order and purchase preference (core/download_policy.py),
+    # a JSON object; blank: never set, "{}": reset. wLib 1.1.0 ignores it.
+    DOWNLOAD_POLICY_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library
@@ -278,6 +289,7 @@ SYNC_GAME_COLUMNS = (
     "tag_edits",
     "gallery_choice",
     TRACKING_POLICY_COLUMN,
+    DOWNLOAD_POLICY_COLUMN,
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -2064,6 +2076,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # portable intent only. Blank: never written; `{}`: an explicit clear.
         # What each source reported stays device-local in game_source_state.
         (TRACKING_POLICY_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        # Download source order and purchase preference
+        # (core/download_policy.py), portable intent only. Blank: never
+        # written; `{}`: an explicit clear. DLsite sign-in and purchases stay
+        # on the device.
+        (DOWNLOAD_POLICY_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         ("rating", "TEXT DEFAULT ''"),
         ("rating_count", "INTEGER"),
         ("rating_updated_at", "TEXT DEFAULT ''"),
@@ -3163,6 +3180,13 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             if tracking_policy_written(game_dict.get(TRACKING_POLICY_COLUMN))
             else None
         )
+        game_dict[DOWNLOAD_POLICY_COLUMN] = (
+            download_policy_payload(
+                normalize_download_policy(game_dict.get(DOWNLOAD_POLICY_COLUMN))
+            )
+            if download_policy_written(game_dict.get(DOWNLOAD_POLICY_COLUMN))
+            else None
+        )
         game_dict["tag_edits"] = (
             tag_edits_payload(normalize_tag_edits(game_dict.get("tag_edits")))
             if tag_edits_written(game_dict.get("tag_edits"))
@@ -4247,6 +4271,34 @@ def change_tracking_role(
         return row[0], True
 
 
+def change_download_policy(
+    game_id: int, change: Callable[[str], str | None]
+) -> tuple[str, str] | None:
+    """Rewrite one game's download policy in one write transaction.
+
+    `change` gets the stored text and returns the text to store, or None to
+    keep it. Returns `(before, after)`, or None when the game is missing.
+    """
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[str] | None,
+            conn.execute(
+                "SELECT download_policy FROM games WHERE id=?", (game_id,)
+            ).fetchone(),
+        )
+        if row is None:
+            return None
+        before = row[0] or ""
+        after = change(before)
+        if after is None or after == before:
+            return before, before
+        _ = conn.execute(
+            "UPDATE games SET download_policy=? WHERE id=?", (after, game_id)
+        )
+        return before, after
+
+
 def change_gallery_choice(
     game_id: int, value: str, *, expected: str | None = None
 ) -> tuple[str, str] | None:
@@ -4404,6 +4456,7 @@ def update_game(
         "tag_edits",
         "gallery_choice",
         TRACKING_POLICY_COLUMN,
+        DOWNLOAD_POLICY_COLUMN,
         "rating",
         "rating_count",
         "rating_updated_at",
@@ -4482,6 +4535,7 @@ def update_game(
             or k == "tag_edits"
             or k == "gallery_choice"
             or k == TRACKING_POLICY_COLUMN
+            or k == DOWNLOAD_POLICY_COLUMN
             or k == "rating_count"
             or k == BASELINE_COLUMN
             or k in THREAD_STATE_COLUMNS
@@ -4530,6 +4584,15 @@ def update_game(
         safe_fields[TRACKING_POLICY_COLUMN] = (
             encode_tracking_policy(normalize_tracking_policy(raw_tracking))
             if raw_tracking is not None and raw_tracking != ""
+            else ""
+        )
+
+    if DOWNLOAD_POLICY_COLUMN in safe_fields:
+        # None restores "never written" (undo); anything else is a policy.
+        raw_download = safe_fields[DOWNLOAD_POLICY_COLUMN]
+        safe_fields[DOWNLOAD_POLICY_COLUMN] = (
+            encode_download_policy(normalize_download_policy(raw_download))
+            if raw_download is not None and raw_download != ""
             else ""
         )
 

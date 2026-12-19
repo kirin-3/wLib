@@ -1063,10 +1063,43 @@ export interface UpdateMirror { link_id: string; host: string; label: string; pa
 export interface UpdateBuild { label: string; section: string; platform: string; kind: string; mirrors: UpdateMirror[] }
 /** A provider with builds, in provider order (design D5). */
 export type DownloadSite = "f95" | "lc" | "dlsite" | "ryuugames";
-export interface DownloadSiteOption { site: DownloadSite; version: string; older: boolean }
+/**
+ * Why a site's build is not a verified match of the tracked version
+ * (configure-game-download-sources); "" when it is, or no version is tracked.
+ */
+export type DownloadReviewCode = "" | "older_version" | "different_version" | "unknown_version" | "incomparable" | "edition_uncertain";
+export interface DownloadSiteOption {
+  site: DownloadSite;
+  version: string;
+  /** Only a forum version that compares lower than the tracked version. */
+  older: boolean;
+  review?: DownloadReviewCode | undefined;
+  review_message?: string | undefined;
+  /** DLsite only: the game's own listing ("exact") or a related one. */
+  purchase?: "" | "exact" | "related" | undefined;
+}
+export type DownloadRankingReason = "" | "purchase" | "game_order" | "global_order" | "tracked" | "automatic";
+/** The one ranking the picker and Download selected share. */
+export interface DownloadRanking {
+  recommended: DownloadSite | null;
+  reason_code: DownloadRankingReason;
+  reason: string;
+  /** Why the preferred (or tracked) site is not the chosen one; "" when it is. */
+  fallback: string;
+  target_version: string;
+  target_site: string;
+  order: DownloadSite[];
+  order_from: "game" | "global" | "default";
+  prefer_purchases: boolean;
+  purchases_from: "game" | "global" | "default";
+}
+export interface DownloadReview { code: Exclude<DownloadReviewCode, "">; message: string }
 export interface UpdateDownloadLinks extends ApiBasicResponse {
   site?: DownloadSite;
   sites?: DownloadSiteOption[];
+  ranking?: DownloadRanking;
+  /** The shown site needs review before a download; null when it matches. */
+  review?: DownloadReview | null;
   version?: string;
   archive_password?: string;
   builds?: UpdateBuild[];
@@ -1840,6 +1873,8 @@ export interface GameRecord {
   gallery_choice?: GameGalleryChoice | null;
   /** Version and status tracking of this game; null when never written. In backups and sync. */
   tracking_policy?: GameTrackingPolicy | null;
+  /** Download source order and purchase preference of this game; null when never written. In backups and sync. */
+  download_policy?: DownloadPolicy | null;
   /**
    * Present when an explicit tracking policy applies. `latest_version`,
    * `latest_site` and the thread flags then show the tracked result; the
@@ -3110,6 +3145,34 @@ export interface GameTrackingChangeResponse extends ApiBasicResponse {
   changed?: boolean;
   /** Restores the earlier policy with `updateGame` (Undo). */
   previous?: { tracking_policy: GameTrackingPolicy | null };
+  changed_game_ids?: number[];
+}
+
+/** A download source preference: a key that is left out inherits (configure-game-download-sources). */
+export interface DownloadPolicy {
+  /** Sites first in this order; empty is automatic (the newest version's site). */
+  order?: DownloadSite[];
+  prefer_purchases?: boolean;
+}
+export interface DownloadPolicySite { site: DownloadSite; display_name: string; /** Off on this device: kept in an order, skipped here. */ enabled: boolean }
+export interface DownloadPolicyResponse extends ApiBasicResponse {
+  policy?: Required<DownloadPolicy>;
+  sites?: DownloadPolicySite[];
+  /** The earlier policy: set it again to undo. */
+  previous?: Required<DownloadPolicy>;
+}
+export interface GameDownloadPolicyResponse extends ApiBasicResponse {
+  game_id?: number;
+  game_policy?: DownloadPolicy;
+  global_policy?: Required<DownloadPolicy>;
+  effective?: { order: DownloadSite[]; order_from: "game" | "global" | "default"; prefer_purchases: boolean; purchases_from: "game" | "global" | "default" };
+  sites?: DownloadPolicySite[];
+}
+export interface GameDownloadPolicyChangeResponse extends ApiBasicResponse {
+  changed?: boolean;
+  /** The earlier game policy (null: never written); pass it back with `replace` to undo. */
+  previous?: DownloadPolicy | null;
+  game_policy?: DownloadPolicy;
   changed_game_ids?: number[];
 }
 
@@ -5523,6 +5586,37 @@ class ApiService {
     policy: TrackingRolePolicy | null,
   ): Promise<GameTrackingChangeResponse> {
     return this.invokeLibraryChange<GameTrackingChangeResponse>("set_game_tracking_policy", gameId, role, policy);
+  }
+
+  /** The global download order and purchase preference. Local data only. */
+  async getDownloadPolicy(): Promise<DownloadPolicyResponse> {
+    return this.invoke<DownloadPolicyResponse>("get_download_policy");
+  }
+
+  /** Change the given keys of the global download policy; an empty order is automatic. */
+  async setDownloadPolicy(policy: DownloadPolicy): Promise<DownloadPolicyResponse> {
+    return this.invoke<DownloadPolicyResponse>("set_download_policy", policy);
+  }
+
+  async resetDownloadPolicy(): Promise<DownloadPolicyResponse> {
+    return this.invoke<DownloadPolicyResponse>("reset_download_policy");
+  }
+
+  /** One game's download policy, the global one and the result. Local data only. */
+  async getGameDownloadPolicy(gameId: number): Promise<GameDownloadPolicyResponse> {
+    return this.invoke<GameDownloadPolicyResponse>("get_game_download_policy", gameId);
+  }
+
+  /**
+   * Set keys of a game's download policy; a key set to null inherits again and
+   * null clears the whole policy. `replace` stores `policy` exactly (Undo).
+   */
+  async setGameDownloadPolicy(
+    gameId: number,
+    policy: { order?: DownloadSite[] | null; prefer_purchases?: boolean | null } | null,
+    replace = false,
+  ): Promise<GameDownloadPolicyChangeResponse> {
+    return this.invokeLibraryChange<GameDownloadPolicyChangeResponse>("set_game_download_policy", gameId, policy, replace);
   }
 
   /** The global source order of each field. */

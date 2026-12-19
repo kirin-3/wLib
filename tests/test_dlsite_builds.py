@@ -238,3 +238,173 @@ def test_library_marks_the_games_the_picker_offers_dlsite_for() -> None:
     assert turned_off != owned
     database.update_setting("sources_off", '["dlsite"]')
     assert owned_game_ids(database.get_all_games()) == set()
+
+
+# --- configure-game-download-sources: exact purchase, fresh access ---------
+
+
+def _picker(monkeypatch, urls: list[str] | None = None):
+    from core.downloads.manager import DownloadManager
+    from core.downloads.queue import DownloadQueue
+    from core.downloads.workers import HostWorker
+
+    parts = urls or [dlsite_host.page_url("maniax", WORKNO)]
+    monkeypatch.setattr(dlsite_host, "part_urls", lambda site_id, workno: parts)
+    manager = DownloadManager()
+    downloads = update_downloads.UpdateDownloads(manager)
+    queue = DownloadQueue([HostWorker(manager, downloads.relink)], run_thread=False)
+    downloads.queue = queue
+    return downloads, queue
+
+
+def _dlsite_link(downloads, game_id: int) -> str:
+    links = downloads.get_links(game_id, "dlsite")
+    assert links["success"] is True, links
+    build = cast(list[dict[str, object]], links["builds"])[0]
+    return str(cast(list[dict[str, object]], build["mirrors"])[0]["link_id"])
+
+
+def test_library_ownership_alone_offers_no_purchase() -> None:
+    _signed_in()
+    database.replace_dlsite_purchases([{"workno": "RJ00000001"}])
+    game = _game()
+    database.update_game(cast(int, game["id"]), {"ownership": "owned"})
+    owned = database.get_game(cast(int, game["id"]))
+    assert owned is not None
+    owned["links"] = game["links"]
+    assert [s["site"] for s in _sites(owned)] == ["f95"]
+
+
+@pytest.mark.parametrize(
+    ("lose", "message"),
+    [
+        (lambda: dlsite_account.forget_session(), dlsite_account.NOT_CONNECTED_MESSAGE),
+        (lambda: dlsite_account.mark_expired(), dlsite_account.EXPIRED_MESSAGE),
+        (
+            lambda: database.replace_dlsite_purchases([{"workno": "RJ00000001"}]),
+            update_downloads.PURCHASE_CHANGED_MESSAGE,
+        ),
+    ],
+)
+def test_access_is_checked_again_right_before_queueing(
+    monkeypatch, lose, message
+) -> None:
+    _signed_in()
+    _owned()
+    game_id = cast(int, _game()["id"])
+    downloads, queue = _picker(monkeypatch)
+    link_id = _dlsite_link(downloads, game_id)
+    lose()
+    with pytest.raises(DownloadError) as caught:
+        _ = downloads.start(game_id, link_id)
+    assert str(caught.value) == message
+    # Nothing is queued and no other edition or site is tried.
+    assert queue.jobs() == []
+    queue.close()
+
+
+def test_files_no_longer_offered_stop_the_queueing(monkeypatch) -> None:
+    _signed_in()
+    _owned()
+    game_id = cast(int, _game(f95=False)["id"])
+    downloads, queue = _picker(monkeypatch)
+    link_id = _dlsite_link(downloads, game_id)
+
+    def refused(site_id: str, workno: str) -> list[str]:
+        raise DownloadError(dlsite_host.NOT_OFFERED_MESSAGE)
+
+    monkeypatch.setattr(dlsite_host, "part_urls", refused)
+    with pytest.raises(DownloadError, match="did not offer"):
+        _ = downloads.start(game_id, link_id)
+    assert queue.jobs() == []
+    queue.close()
+
+
+def test_a_confirmed_multi_file_purchase_queues_one_job(monkeypatch) -> None:
+    _signed_in()
+    _owned()
+    game_id = cast(int, _game(f95=False)["id"])
+    urls = [
+        f"https://www.dlsite.com/maniax/download/=/number/{n}/product_id/{WORKNO}.html"
+        for n in (1, 2, 3)
+    ]
+    downloads, queue = _picker(monkeypatch, urls)
+    job = downloads.start(game_id, _dlsite_link(downloads, game_id))
+    assert [item.id for item in queue.jobs()] == [job.id]
+    result = downloads.relink(job)(lambda _stage: None, __import__("threading").Event())
+    assert result["parts"] == urls
+    queue.close()
+
+
+def test_a_related_edition_and_an_unversioned_purchase_need_review(
+    monkeypatch,
+) -> None:
+    from core import game_lookup
+    from core.sources.legacy_state import thread_id
+
+    _signed_in()
+    _owned()
+    database.update_setting("download_policy", '{"prefer_purchases":true}')
+    # A translated F95 game whose catalog group lists the Japanese DLsite work.
+    game_id = database.add_game(
+        "Game", "", f95_url=f"https://f95zone.to/threads/game.{next(_THREADS)}/"
+    )
+    stored = database.get_game(game_id)
+    assert stored is not None
+    f95_id = thread_id(stored, "f95")
+    monkeypatch.setattr(
+        game_lookup,
+        "catalog_group_partners",
+        lambda _ids: {("f95", f95_id): [("dlsite", WORKNO)]},
+    )
+    monkeypatch.setattr(
+        update_downloads.scraper,
+        "fetch_thread_download_links",
+        lambda url: {"success": False, "error": "not read in this test"},
+    )
+    downloads, queue = _picker(monkeypatch)
+    links = downloads.get_links(game_id)
+    sites = {s["site"]: s for s in cast(list[dict[str, object]], links["sites"])}
+    assert sites["dlsite"]["purchase"] == "related"
+    assert sites["dlsite"]["review"] == "edition_uncertain"
+    assert links["site"] == "f95", "a related purchase is never preferred"
+
+    # The game's own link: exact, but no version for a specific update.
+    own = _game()
+    database.update_game(
+        cast(int, own["id"]),
+        {"latest_version": "1.2", "latest_site": "f95", "f95_latest_version": "1.2"},
+    )
+    links = downloads.get_links(cast(int, own["id"]))
+    sites = {s["site"]: s for s in cast(list[dict[str, object]], links["sites"])}
+    assert sites["dlsite"]["purchase"] == "exact"
+    assert sites["dlsite"]["review"] == "unknown_version"
+    assert links["site"] == "f95"
+    assert "Your DLsite purchase is not chosen" in str(
+        cast(dict[str, object], links["ranking"])["fallback"]
+    )
+    # A first download without a tracked version takes the verified purchase.
+    first = _game()
+    links = downloads.get_links(cast(int, first["id"]))
+    assert links["site"] == "dlsite"
+    assert cast(dict[str, object], links["ranking"])["reason_code"] == "purchase"
+    queue.close()
+
+
+def test_expired_purchase_cannot_outrank_an_available_forum(monkeypatch):
+    _signed_in("expired")
+    _owned()
+    game = _game()
+    database.update_setting(
+        "download_policy", '{"prefer_purchases":true,"order":["dlsite"]}'
+    )
+    downloads, queue = _picker(monkeypatch)
+    monkeypatch.setattr(
+        update_downloads.scraper,
+        "fetch_thread_download_links",
+        lambda *args, **kwargs: {"success": True, "builds": []},
+    )
+    links = downloads.get_links(int(str(game["id"])))
+    assert links["site"] == "f95"
+    assert "expired" in links["ranking"]["fallback"]
+    queue.close()

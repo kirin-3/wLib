@@ -288,3 +288,58 @@ test('pathless Owned game and installed Wishlist game follow installation for pi
   assert.equal(pickerTitle('game', false, pickerVersionLine(wishInstalled, '0.8')), 'Download update');
   assert.equal(selectableBuild(patch, false), true);
 });
+
+// --- configure-game-download-sources: review before an uncertain download ---
+
+test('bulk download skips a site that needs review and keeps the reason', async () => {
+  const {rankDownloadSites, effectivePolicy} = await import('./downloadPolicy.ts');
+  const forums = [{site: 'f95' as const, version: '1.2', older: false}, {site: 'lc' as const, version: '1.1', older: false}];
+  // LC 1.1 is tracked; with LC gone only F95 1.2 is left: a different version.
+  const {sites, ranking} = rankDownloadSites({latest_site: 'lc', latest_version: '1.1'}, forums.slice(0, 1), effectivePolicy(null, null));
+  const shown = sites.find(site => site.site === ranking.recommended);
+  assert.equal(shown?.review, 'different_version');
+  const decision = bulkDownloadDecision({success: true, builds: [build('linux')], review: {code: 'different_version', message: shown?.review_message ?? ''}}, 'linux');
+  assert.equal(decision.kind, 'needs-choice');
+  assert.equal(decision.kind === 'needs-choice' && decision.reason, 'Needs review: F95Zone has 1.2, not the tracked version 1.1.');
+  // A verified match still starts at once.
+  assert.equal(bulkDownloadDecision({success: true, builds: [build('linux')], review: null}, 'linux').kind, 'start');
+});
+
+test('older, uncertain and incompatible alternatives each need review', async () => {
+  const {reviewOf, reviewChip, reviewMessage, reviewConfirmation} = await import('./downloadPolicy.ts');
+  const cases: Array<[string, string, string, boolean, string, string]> = [
+    // site, version, tracked site, older, review, chip
+    ['f95', '1.0', 'lc', true, 'older_version', 'Older'],
+    ['f95', '1.2', 'lc', false, 'different_version', 'Other version'],
+    ['f95', '', 'lc', false, 'unknown_version', 'Check version'],
+    ['dlsite', '', 'f95', false, 'unknown_version', 'Check version'],
+    ['ryuugames', 'V1.2', 'f95', false, 'incomparable', 'Not comparable'],
+    ['f95', 'Ep 3', 'lc', false, 'incomparable', 'Not comparable'],
+    ['lc', '1.1', 'lc', false, '', ''],
+    ['lc', '', 'both', false, 'unknown_version', 'Check version'],
+  ];
+  for (const [site, version, targetSite, older, review, chip] of cases) {
+    const found = reviewOf(site, version, '1.1', targetSite);
+    assert.deepEqual(found, {older, review}, `${site} ${version} vs ${targetSite}`);
+    assert.equal(reviewChip({...found}), chip);
+  }
+  assert.equal(reviewChip({review: 'edition_uncertain', older: false}), 'Check edition');
+  assert.match(reviewMessage('edition_uncertain', 'dlsite', '', '1.1'), /another edition or language/);
+  const confirmation = reviewConfirmation('f95', 'F95Zone has 1.2, not the tracked version 1.1.');
+  assert.equal(confirmation.title, 'Download from F95Zone?');
+  assert.match(confirmation.message, /does not swap it/);
+  // No tracked version: nothing to compare, so nothing needs review.
+  assert.deepEqual(reviewOf('dlsite', '', '', ''), {older: false, review: ''});
+});
+
+test('a mixed batch queues the safe game and lists the other for review', () => {
+  const batch = [
+    {id: 1, links: {success: true, builds: [build('linux')], review: null}},
+    {id: 2, links: {success: true, builds: [build('linux')], review: {code: 'unknown_version' as const, message: 'Your DLsite purchase gives no version, so it may not be the tracked version 1.2.'}}},
+    {id: 3, links: {success: true, builds: [build('windows')], review: null}},
+  ];
+  const decisions = batch.map(item => [item.id, bulkDownloadDecision(item.links, 'linux')] as const);
+  assert.deepEqual(decisions.map(([id, decision]) => [id, decision.kind]), [[1, 'start'], [2, 'needs-choice'], [3, 'start']]);
+  const second = decisions[1]?.[1];
+  assert.match(second?.kind === 'needs-choice' ? second.reason : '', /^Needs review: Your DLsite purchase gives no version/);
+});

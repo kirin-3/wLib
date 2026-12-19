@@ -2,6 +2,7 @@
 import type { DownloadSite, DownloadSiteOption, GameRecord, LcPlusCheck, LcPlusTier } from "../services/api";
 
 import { sourceInUse } from "./gameSources.ts";
+import { reviewOf } from "./downloadPolicy.ts";
 
 export type LewdCornerMode = "" | "on" | "off";
 
@@ -53,8 +54,9 @@ type DownloadThread = UpdateThread & Pick<
  * The build picker's sites for a game, in provider order, as the backend's
  * `download_sites()`: the F95 thread and the LC thread in use, a DLsite work
  * the stored account bought, and an own Ryuugames link in use. Sites turned
- * off in Settings (`sites_off`) are left out. Only a known F95 or LC version
- * can be "older"; DLsite has no version and Ryuugames its own numbering.
+ * off in Settings (`sites_off`) are left out. Only a forum version that
+ * compares lower than the tracked version is "older"; DLsite has no version
+ * and Ryuugames its own numbering.
  */
 export function downloadSites(
   game: DownloadThread,
@@ -75,7 +77,10 @@ export function downloadSites(
       : site === "lc" ? game.lc_latest_version || ""
       : site === "ryuugames" && latest === "ryuugames" ? game.latest_version || ""
       : "";
-    const older = !!version && (site === "f95" || site === "lc") && latest !== "" && latest !== "both" && latest !== site;
+    // Older only by evidence: a forum version lower than the tracked one.
+    const versions: Record<string, string> = { f95: game.f95_latest_version || "", lc: game.lc_latest_version || "" };
+    const target = (game.latest_version || "").trim() || versions[latest === "both" ? "f95" : latest] || "";
+    const { older } = reviewOf(site, version, target, latest);
     return { site, version, older };
   });
 }

@@ -11,7 +11,7 @@ import time
 import uuid
 from dataclasses import dataclass
 from typing import NamedTuple, cast, final
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Mapping, Sequence
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
 from core.download_links import (
@@ -19,6 +19,21 @@ from core.download_links import (
     Build,
     host_of_domain,
     masked_download_site,
+)
+from core.download_policy import (
+    DOWNLOAD_POLICY_COLUMN,
+    DOWNLOAD_POLICY_SETTING,
+    DownloadPolicy,
+    effective_download_policy,
+    normalize_download_policy,
+)
+from core.download_ranking import (
+    Ranking,
+    automatic_site,
+    rank_download_sites,
+    review_of,
+    review_message,
+    target_of,
 )
 from core.downloads import failures
 from core.downloads.hosts import dlsite as dlsite_host
@@ -77,6 +92,8 @@ class _Link:
     # The release came from the thread read's rules (a bare title version or
     # the starter post), not from a bracketed title version.
     version_fallback: bool = False
+    listing: str = ""
+    target: tuple[str, str] | None = None
 
     @property
     def site(self) -> BuildSite:
@@ -126,11 +143,12 @@ def download_sites(
     """The build picker's sites: each provider with `Capability.BUILDS` that offers one.
 
     The version comes from the site's state row (`states`, read for the game
-    when not given); the one the latest site does not name is "older".
+    when not given). A forum build is "older" only when its version compares
+    lower than the tracked version (configure-game-download-sources): never
+    by site alone, and never DLsite or Ryuugames.
     """
     rows = _state_rows(game) if states is None else states
-    latest = game.get("latest_site")
-    options: list[DownloadSite] = []
+    found: list[tuple[BuildSite, str]] = []
     for provider in build_providers():
         make = cast(
             Callable[..., DownloadOption | None] | None,
@@ -149,40 +167,115 @@ def download_sites(
         if option is None:
             continue
         site = option["site"]
-        version = _site_version(game, site, rows)
-        # Only a known F95 or LC version can be "older" (design D5): DLsite
-        # has no version and Ryuugames its own numbering.
-        options.append(
-            {
-                "site": site,
-                "version": version,
-                "older": bool(version)
-                and site in ("f95", "lc")
-                and latest not in ("", "both", None)
-                and latest != site,
-            }
-        )
-    return options
+        found.append((site, _site_version(game, site, rows)))
+    target, target_site = target_of(game, dict(found))
+    return [
+        {
+            "site": site,
+            "version": version,
+            "older": review_of(site, version, target, target_site)[0],
+        }
+        for site, version in found
+    ]
 
 
 def default_download_site(
     game: Mapping[str, object], sites: list[DownloadSite]
 ) -> BuildSite | None:
-    """The site the picker opens on (design D5).
+    """The automatic opening site (design D5), before download preferences.
 
     The latest version's site; F95 when both threads have it or its site is
     not known; else the primary source's site; else the first offered site.
+    `rank_sites()` applies the user's download order on top.
     """
-    offered = [item["site"] for item in sites]
-    latest = str(game.get("latest_site") or "")
-    if latest in offered:
-        return latest
-    if latest in ("", "both") and "f95" in offered:
-        return "f95"
     primary = database.normalize_primary_source(game.get("primary_source"))
-    if primary in offered:
-        return primary
-    return offered[0] if offered else None
+    return automatic_site(game, [item["site"] for item in sites], primary)
+
+
+def unavailable_reasons(
+    game: Mapping[str, object],
+    offered: Sequence[str],
+    *,
+    lc_plus: bool,
+    catalog_tier: str,
+) -> dict[str, str]:
+    """Why each build site the game does not offer is missing (a clause).
+
+    Read only for the picker's fallback line: a preferred site that cannot
+    give a usable build is explained, and no site is turned on for it.
+    """
+    from core import dlsite_account
+    from core.source_choices import sites_off
+
+    off = sites_off()
+    reasons: dict[str, str] = {}
+    for provider in build_providers():
+        site = provider.id
+        if site in offered:
+            continue
+        if site in off:
+            reasons[site] = "it is turned off in Settings"
+        elif site in ("f95", "lc"):
+            if not uses_source(game, site):
+                reasons[site] = f"this game has no {provider.display_name} thread"
+            elif site == "lc" and catalog_tier.casefold() == "premium" and not lc_plus:
+                reasons[site] = "this is an LC Plus thread"
+        elif site == "dlsite":
+            if dlsite_account.session_state() == dlsite_account.EXPIRED:
+                reasons[site] = "your DLsite sign-in expired"
+            elif not dlsite_account.session_state():
+                reasons[site] = "you are not signed in to DLsite"
+            else:
+                reasons[site] = "this DLsite account has no purchase of this game"
+        elif site == "ryuugames":
+            reasons[site] = "this game has no Ryuugames link"
+    return reasons
+
+
+def _global_download_policy() -> DownloadPolicy:
+    try:
+        stored = database.get_setting(DOWNLOAD_POLICY_SETTING)
+    except sqlite3.Error:
+        # No settings table yet (a fresh or test database): automatic.
+        return DownloadPolicy()
+    return normalize_download_policy(stored)
+
+
+def rank_sites(
+    game: Mapping[str, object],
+    sites: Sequence[DownloadSite],
+    *,
+    lc_plus: bool,
+    catalog_tier: str = "",
+) -> Ranking:
+    """The one ranking the picker and Download selected use (configure-game-download-sources)."""
+    from core.sources.registry import dlsite_purchase_match
+    from core import dlsite_account
+
+    if (
+        any(item["site"] == "dlsite" for item in sites)
+        and dlsite_account.session_state() == dlsite_account.EXPIRED
+    ):
+        sites = [item for item in sites if item["site"] != "dlsite"]
+    policy = effective_download_policy(
+        normalize_download_policy(game.get(DOWNLOAD_POLICY_COLUMN)),
+        _global_download_policy(),
+    )
+    offered = [item["site"] for item in sites]
+    purchase = ""
+    if "dlsite" in offered:
+        match = dlsite_purchase_match(game)
+        purchase = "" if match is None else ("exact" if match[1] else "related")
+    return rank_download_sites(
+        game,
+        cast(Sequence[Mapping[str, object]], sites),
+        policy,
+        primary=database.normalize_primary_source(game.get("primary_source")),
+        purchase=purchase,
+        unavailable=unavailable_reasons(
+            game, offered, lc_plus=lc_plus, catalog_tier=catalog_tier
+        ),
+    )
 
 
 def read_site_builds(game: Mapping[str, object], site: BuildSite) -> BuildRead:
@@ -278,9 +371,11 @@ class UpdateDownloads:
         )
         lc_plus = bool(lc_id) and database.lc_plus_effective()
         tier = str(catalog.get("tier") or "")
-        sites = download_sites(
+        offered = download_sites(
             game, lc_enabled=lc_enabled, lc_plus=lc_plus, catalog_tier=tier
         )
+        ranking = rank_sites(game, offered, lc_plus=lc_plus, catalog_tier=tier)
+        sites = ranking["sites"]
         selected: BuildSite | None
         if site:
             wanted = build_site(site)
@@ -288,8 +383,32 @@ class UpdateDownloads:
                 (item["site"] for item in sites if item["site"] == wanted), None
             )
         else:
-            selected = default_download_site(game, sites)
+            selected = ranking["recommended"]
+        review = next(
+            (
+                {"code": item["review"], "message": item["review_message"]}
+                for item in sites
+                if item["site"] == selected and item["review"]
+            ),
+            None,
+        )
+        decision: dict[str, object] = {
+            "sites": sites,
+            "ranking": {key: value for key, value in ranking.items() if key != "sites"},
+            "review": review,
+        }
         if selected is None:
+            if any(item["site"] == "dlsite" for item in offered) and not any(
+                item["site"] == "dlsite" for item in sites
+            ):
+                from core import dlsite_account
+
+                return {
+                    "success": False,
+                    "error": dlsite_account.EXPIRED_MESSAGE,
+                    "code": "dlsite_expired",
+                    **decision,
+                }
             error = (
                 "This is an LC Plus thread. Use F95Zone or an LC Plus account."
                 if site in ("", "lc")
@@ -298,7 +417,7 @@ class UpdateDownloads:
                 and uses_source(game, "lc")
                 else "This game has no available thread for downloads"
             )
-            return {"success": False, "error": error, "sites": sites}
+            return {"success": False, "error": error, **decision}
         with self.lock:
             generation = self.generations.get(game_id, 0)
             fetch = self.fetches.get(game_id, 0) + 1
@@ -310,10 +429,34 @@ class UpdateDownloads:
             return {
                 "success": False,
                 "site": selected,
-                "sites": sites,
+                **decision,
                 "code": result["code"] or None,
                 "error": result["error"] or "Could not load download links",
             }
+        # A freshly read release can disagree with the observation used to
+        # open the picker. Keep the requested target and require review.
+        if selected != "dlsite":
+            live = result["version"]
+            older, code = review_of(
+                selected, live, ranking["target_version"], ranking["target_site"]
+            )
+            if code:
+                message = review_message(
+                    code, selected, live, ranking["target_version"]
+                )
+                decision["review"] = {"code": code, "message": message}
+                for option in sites:
+                    if option["site"] == selected:
+                        option.update(
+                            version=live,
+                            older=older,
+                            review=code,
+                            review_message=message,
+                        )
+        listing = next(
+            (ref.external_id for ref in game_identities(game) if ref.site == selected),
+            "",
+        )
         builds = cast(list[Build], result["builds"])
         archive_password = result["archive_password"]
         output: list[dict[str, object]] = []
@@ -346,6 +489,11 @@ class UpdateDownloads:
                     fetch,
                     archive_password,
                     result["version_fallback"],
+                    listing,
+                    (
+                        str(game.get("latest_version") or ""),
+                        str(game.get("latest_site") or ""),
+                    ),
                 )
                 mirrors.append(
                     {
@@ -395,7 +543,7 @@ class UpdateDownloads:
         return {
             "success": True,
             "site": selected,
-            "sites": sites,
+            **decision,
             "version": result["version"],
             "archive_password": archive_password,
             "builds": output,
@@ -530,12 +678,46 @@ class UpdateDownloads:
         if not _in_app(host, url):
             raise DownloadError(_not_in_app_error(host))
         game = database.get_game(game_id) or {}
+        if link.target is not None:
+            current = effective_game(game_id)
+            if (
+                current is None
+                or (
+                    str(current.get("latest_version") or ""),
+                    str(current.get("latest_site") or ""),
+                )
+                != link.target
+            ):
+                raise DownloadError(
+                    "The tracked version changed. Reload the download list."
+                )
+            if link.site == "lc":
+                lc_id = lewdcorner.extract_thread_id(current.get("lc_url"))
+                if lc_id and not database.lc_plus_effective():
+                    tier = (
+                        game_lookup.lc_thread_entries([lc_id])
+                        .get(lc_id, {})
+                        .get("tier")
+                    )
+                    if str(tier).casefold() == "premium":
+                        raise DownloadError(
+                            "This thread requires LC Plus. Reload the download list."
+                        )
+            if link.site != "dlsite" and link.listing:
+                if not uses_source(current, link.site) or not any(
+                    ref.site == link.site and ref.external_id == link.listing
+                    for ref in game_identities(current)
+                ):
+                    raise DownloadError(
+                        "The download source changed. Reload the download list."
+                    )
         source = _link_source(link)
         resolve = self._resolver(url, host)
         if host == "dlsite":
             work = _dlsite_work(url)
             if work is None:
                 raise DownloadError(dlsite_host.NOT_OFFERED_MESSAGE)
+            _ = check_dlsite_access(game_id, *work)
             source["workno"], source["site_id"] = work
             resolve = _dlsite_resolver(*work)
         if mod:
@@ -797,6 +979,43 @@ def _dlsite_work(url: str) -> tuple[str, str] | None:
     if match is None or not dlsite_host.valid_work(match.group(2), match.group(1)):
         return None
     return match.group(2), match.group(1)
+
+
+PURCHASE_CHANGED_MESSAGE = (
+    "This DLsite purchase is no longer available for this game. "
+    "Reload the download list."
+)
+
+
+def check_dlsite_access(game_id: int, workno: str, site_id: str) -> list[str]:
+    """Check the exact purchase right before it is queued; returns its file URLs.
+
+    The session must still be signed in, the purchase cache must still list
+    this work for this game, and DLsite must still offer its files. Any
+    failure raises DownloadError with a plain next step; wLib never switches
+    to another edition or site by itself.
+    """
+    from core import dlsite_account
+    from core.sources.registry import dlsite_purchase_match
+
+    state = dlsite_account.session_state()
+    if not state:
+        raise DownloadError(dlsite_account.NOT_CONNECTED_MESSAGE)
+    if state == dlsite_account.EXPIRED:
+        raise DownloadError(dlsite_account.EXPIRED_MESSAGE)
+    try:
+        game = effective_game(game_id)
+    except sqlite3.Error:
+        game = None
+    match = dlsite_purchase_match(game) if game is not None else None
+    if match is None or str(match[0].get("workno") or "").upper() != workno:
+        raise DownloadError(PURCHASE_CHANGED_MESSAGE)
+    if (str(match[0].get("site_id") or "maniax")) != site_id:
+        raise DownloadError(PURCHASE_CHANGED_MESSAGE)
+    parts = dlsite_host.part_urls(site_id, workno)
+    if not parts:
+        raise DownloadError(dlsite_host.NOT_OFFERED_MESSAGE)
+    return parts
 
 
 def _dlsite_resolver(workno: str, site_id: str) -> Resolve:

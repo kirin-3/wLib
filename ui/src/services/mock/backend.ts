@@ -2,7 +2,7 @@
 import { classifyMockManualLink, parseMockSiteLinks } from "./siteLinks";
 import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/personalBookmarks";
 import { f95ThreadId } from "../../utils/addGameForm.ts";
-import { defaultDownloadSite, downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
+import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
@@ -43,6 +43,15 @@ import { respondMockRecipes } from "./recipes";
 import { applyMockSeriesFields, respondMockSeries } from "./series";
 import { MockF95Account } from "./f95Account";
 import { MockDlsiteAccount, mockDlsiteAccount } from "./dlsiteAccount";
+import {
+  mockDlsiteAccessError,
+  mockGetDownloadPolicy,
+  mockGetGameDownloadPolicy,
+  mockRankSites,
+  mockResetDownloadPolicy,
+  mockSetDownloadPolicy,
+  mockSetGameDownloadPolicy,
+} from "./downloadPolicy";
 import {
   mockGetGameFieldExplanations,
   mockGetGameSources,
@@ -2445,18 +2454,28 @@ export class MockBackend {
         const game = readMockGames().find(item => item.id === args[0]);
         if (!game) return {success:false, error:"Game not found"};
         const mockSettings = readMockSettings();
-        const sites = downloadSites(game, { lc_plus: mockSettings.lc_plus, sites_off: mockSettings.effective_sources_off });
-        const site = args[1] || defaultDownloadSite(game, sites);
+        const offered = downloadSites(game, { lc_plus: mockSettings.lc_plus, sites_off: mockSettings.effective_sources_off });
+        // One ranking for the picker and Download selected (configure-game-download-sources).
+        const {sites, ranking} = mockRankSites(game, offered);
+        const site = args[1] || ranking.recommended || "";
         const option = sites.find(item => item.site === site);
-        if (!option) return {success:false, sites, error:"This game has no available thread for downloads"};
+        const shown = option?.review ? {code: option.review, message: option.review_message || ""} : null;
+        if (!option) return {success:false, sites, ranking, review:null, error:"This game has no available thread for downloads"};
+        const decision = {sites, ranking, review:shown};
+        if (site === "dlsite") {
+          return {success:true, site, ...decision, version:"", archive_password:"", builds:[{
+            label:"Your DLsite purchase", section:"", platform:"windows", kind:"full",
+            mirrors:[{link_id:"mock-dlsite-purchase",host:"dlsite",label:"DLsite (2 files)",part:"",split:false,in_app:true}],
+          }]};
+        }
         const prefix = site === "lc" ? "mock-lc" : "mock";
         // "wlib-mock-thread-sections" = "on": a thread with every picker group.
         // Use it with a wishlisted game in "wlib-mock-games" (no exe_path) to see
         // the "Install the game first" line instead of Additional files.
         if (localStorage.getItem("wlib-mock-thread-sections") === "on") {
-          return {success:true, site, sites, version:option.version || "v1.2", archive_password:"", builds:mockSectionBuilds(prefix)};
+          return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"", builds:mockSectionBuilds(prefix)};
         }
-        return {success:true, site, sites, version:option.version || "v1.2", archive_password:"f95zone", builds:[{
+        return {success:true, site, ...decision, version:option.version || "v1.2", archive_password:"f95zone", builds:[{
           // Listed first, as a post with an "Old Versions" spoiler above the current links would be.
           label:"Win", section:"Old Versions", platform:"windows", kind:"old",
           mirrors:[{link_id:`${prefix}-old-mega`,host:"mega",label:"MEGA",part:"",split:false,in_app:true}],
@@ -2484,6 +2503,12 @@ export class MockBackend {
         const gameId = Number(args[0]);
         if (this._mockRunningGames.has(gameId)) return {success:false,error:"Close the game before downloading an update"};
         const link = String(args[1]);
+        if (link === "mock-dlsite-purchase") {
+          // `check_dlsite_access()`: the sign-in is checked again before queueing.
+          const lost = mockDlsiteAccessError();
+          if (lost) return {success:false, error:lost};
+          return this._mockDownloads.add("host", gameId, "", {site:"dlsite",label:"Your DLsite purchase",section:"",platform:"windows",host:"dlsite",part:""}, typeof args[2] === "string" ? args[2] : null);
+        }
         const site: DownloadSite = link.startsWith("mock-lc-") ? "lc" : "f95";
         const host = link.endsWith("-buzzheavier") ? "buzzheavier" : link.endsWith("-mega") ? "mega" : "pixeldrain";
         return this._mockDownloads.add("host", gameId, "v1.2", {site,label:"Windows/Linux",section:"",platform:"windows/linux",host,part:"",archive_password:"f95zone"}, typeof args[2] === "string" ? args[2] : null);
@@ -3490,6 +3515,16 @@ export class MockBackend {
         return mockRestoreGameTag(Number(args[0]), args[1]);
       case "undo_game_tag_change":
         return mockUndoGameTagChange(args[0]);
+      case "get_download_policy":
+        return mockGetDownloadPolicy();
+      case "set_download_policy":
+        return mockSetDownloadPolicy(args[0]);
+      case "reset_download_policy":
+        return mockResetDownloadPolicy();
+      case "get_game_download_policy":
+        return mockGetGameDownloadPolicy(Number(args[0]));
+      case "set_game_download_policy":
+        return mockSetGameDownloadPolicy(Number(args[0]), args[1], args[2]);
       case "get_tracking_policy":
         return mockGetTrackingPolicy();
       case "set_tracking_policy":

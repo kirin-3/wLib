@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from core.api_mixins.app_update import AppUpdateMixin
 from core.api_mixins.artwork import ArtworkMixin
+from core.api_mixins.download_policy import DownloadPolicyMixin
 from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
@@ -63,6 +64,7 @@ class Api(
     FieldPreferencesMixin,
     TagPolicyMixin,
     TrackingMixin,
+    DownloadPolicyMixin,
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,

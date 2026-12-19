@@ -332,6 +332,7 @@
   "get_discover_status": [],
   "get_dlsite_purchase_read_status": [],
   "get_download_accounts": [],
+  "get_download_policy": [],
   "get_download_queue": [
     "include_history"
   ],
@@ -348,6 +349,9 @@
     "game_id"
   ],
   "get_game_cover_candidates": [
+    "game_id"
+  ],
+  "get_game_download_policy": [
     "game_id"
   ],
   "get_game_field_explanations": [
@@ -729,6 +733,7 @@
     "target_ids"
   ],
   "report_first_library_load": [],
+  "reset_download_policy": [],
   "reset_game_fields": [
     "game_id",
     "fields"
@@ -825,6 +830,9 @@
   "set_auto_check_setting": [
     "frequency"
   ],
+  "set_download_policy": [
+    "policy"
+  ],
   "set_game_collections": [
     "game_id",
     "names"
@@ -837,6 +845,11 @@
   "set_game_cover_file": [
     "game_id",
     "path"
+  ],
+  "set_game_download_policy": [
+    "game_id",
+    "policy",
+    "replace"
   ],
   "set_game_field_choice": [
     "game_id",

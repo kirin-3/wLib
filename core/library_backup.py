@@ -44,6 +44,13 @@ from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_match
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
+from core.download_policy import (
+    DOWNLOAD_POLICY_COLUMN,
+    DOWNLOAD_POLICY_SETTING,
+    encode_download_policy,
+    encode_global_download_policy,
+    normalize_download_policy,
+)
 from core.tracking_policy import (
     TRACKING_POLICY_COLUMN,
     TRACKING_POLICY_SETTING,
@@ -138,6 +145,10 @@ METADATA_FIELDS = (
     # object, `{}` for an explicit clear, null when never written. Only the
     # intent travels; what each source reported stays on the device.
     TRACKING_POLICY_COLUMN,
+    # The download source order and purchase preference
+    # (core/download_policy.py): an object, `{}` for an explicit clear, null
+    # when never written. DLsite sign-in and purchases stay on the device.
+    DOWNLOAD_POLICY_COLUMN,
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -1794,6 +1805,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return encode_gallery_choice(normalize_gallery_choice(value))
     if field == TRACKING_POLICY_COLUMN:
         return encode_tracking_policy(normalize_tracking_policy(value))
+    if field == DOWNLOAD_POLICY_COLUMN:
+        return encode_download_policy(normalize_download_policy(value))
     if field == "rating_count":
         return database.coerce_rating_count(value)
     if field == "ownership":
@@ -1917,6 +1930,13 @@ def _import_fields_for_game(
             # Only an explicit empty object clears the tracking policy; a
             # missing key, null or wholly unknown sources keep this device's.
             _ = fields.pop(TRACKING_POLICY_COLUMN, None)
+        incoming_download = metadata_section.get(DOWNLOAD_POLICY_COLUMN)
+        if not isinstance(incoming_download, dict) or (
+            incoming_download and fields.get(DOWNLOAD_POLICY_COLUMN) == "{}"
+        ):
+            # Only an explicit empty object clears the download policy; a
+            # missing key, null or wholly unknown sites keep this device's.
+            _ = fields.pop(DOWNLOAD_POLICY_COLUMN, None)
         incoming_personal = metadata_section.get(database.PERSONAL_FIELDS_COLUMN)
         if not isinstance(incoming_personal, list) or (
             incoming_personal and fields.get(database.PERSONAL_FIELDS_COLUMN) == "[]"
@@ -2527,6 +2547,20 @@ def _import_setting_groups(
                 if decoded_policy and not policy:
                     continue
                 value = encode_global_policy(policy)
+            if key == DOWNLOAD_POLICY_SETTING:
+                # Same rule: only an explicit empty object resets the policy.
+                try:
+                    decoded_download = cast(object, json.loads(value))
+                except ValueError:
+                    continue
+                if not isinstance(decoded_download, dict):
+                    continue
+                download = normalize_download_policy(
+                    cast(dict[str, object], decoded_download)
+                )
+                if decoded_download and download.empty:
+                    continue
+                value = encode_global_download_policy(download)
             if (
                 group_name == "paths"
                 and key not in NON_PATH_SETTINGS_KEYS
@@ -2677,6 +2711,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         source_tags.TAG_EDITS_COLUMN,
         GALLERY_CHOICE_COLUMN,
         TRACKING_POLICY_COLUMN,
+        DOWNLOAD_POLICY_COLUMN,
     ):
         # Blank is "never chosen"; "{}" / "[]" is an explicit choice of none.
         return _coerce_text(local_value).strip() == ""
