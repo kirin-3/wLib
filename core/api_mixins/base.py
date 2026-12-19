@@ -53,6 +53,7 @@ from core.launcher import (
 from core.scraper import Scraper
 from core.versions import actionable_remote_version, has_update, normalize_version
 from core.app_version import APP_VERSION
+from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.api_mixins.types import (
     ProgressStatus,
     ExtensionSyncStatus,
@@ -243,6 +244,10 @@ class ApiBase:
                 app_version=APP_VERSION,
                 enabled=self._catalog_enabled,
                 on_installed=self._on_catalog_installed,
+                optional_enabled=self._catalog_optional_enabled,
+                on_gallery_changed=lambda: self._post_ui_event(
+                    "wlib-catalog-gallery-changed"
+                ),
             )
         )
         self._onboarding_lock: threading.Lock = threading.Lock()
@@ -2702,6 +2707,25 @@ class ApiBase:
         except sqlite3.Error:
             return True
 
+    def _catalog_optional_enabled(self) -> bool:
+        """Device-local switch for optional catalog packages; off by default."""
+        import sqlite3
+
+        from core.database import get_setting
+
+        try:
+            return get_setting(CATALOG_OPTIONAL_SETTING) == "true"
+        except sqlite3.Error:
+            return False
+
+    def _remove_catalog_optional(self) -> dict[str, object]:
+        """Turn optional catalog data off and delete it; the core stays."""
+        from core.database import update_setting
+
+        update_setting(CATALOG_OPTIONAL_SETTING, "false")
+        self.catalog.remove_packages()
+        return {"success": True}
+
     def _classify_onboarding_profile(self) -> str:
         """'fresh', 'pending', 'existing' or 'finished' for this start.
 
@@ -2917,6 +2941,7 @@ class ApiBase:
             default_proton_path=default_proton_path,
             game_proton_versions=game_proton_versions,
             purge_cover_cache=purge_covers,
+            remove_catalog_optional=self._remove_catalog_optional,
             game_title=game_title,
         )
 

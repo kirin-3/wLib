@@ -1045,3 +1045,42 @@ def test_storage_scan_counts_multiple_download_roots_and_skips_missing(tmp_path:
     assert cats["download_archives"]["bytes"] < 65536
     assert cats["torrent_data"]["files"] >= 4
     assert cats["torrent_data"]["bytes"] >= 8192 + 16384
+
+
+def test_optional_catalog_data_is_its_own_category(tmp_path: Path):
+    """On Linux and Windows the optional packages are counted apart from the
+    core catalog, its index and the cover cache, and only when they exist."""
+    from core.storage_usage import PlanInput, build_scan_plan
+
+    data_dir = tmp_path / "data"
+    (data_dir / "covers" / "cache").mkdir(parents=True)
+    _ = (data_dir / "covers" / "cache" / "1.jpg").write_bytes(b"c" * 4096)
+    _ = (data_dir / "catalog.db").write_bytes(b"k" * 4096)
+    _ = (data_dir / "discover-index.db").write_bytes(b"i" * 4096)
+
+    def plan():
+        return build_scan_plan(
+            PlanInput(
+                games=[],
+                library_folders=[],
+                pattern="",
+                wine_prefix_path="",
+                data_dir=str(data_dir),
+                picked_roots={},
+                home_dir=str(tmp_path / "Home"),
+            )
+        )
+
+    assert not [u for u in plan().units if u.category == "catalog_optional"]
+    packages = data_dir / "catalog-packages"
+    packages.mkdir()
+    _ = (packages / ".package-tmp.xz").write_bytes(b"x" * 4096)
+    _ = (packages / "packages.json").write_text("{}")
+    assert not [u for u in plan().units if u.category == "catalog_optional"]
+    _ = (packages / "gallery.db").write_bytes(b"g" * 8192)
+    by_category: dict[str, list[str]] = {}
+    for unit in plan().units:
+        by_category.setdefault(unit.category, []).append(os.path.basename(unit.path))
+    assert by_category["catalog_optional"] == ["gallery.db"]
+    assert sorted(by_category["catalog"]) == ["catalog.db", "discover-index.db"]
+    assert by_category["cover_cache"] == ["cache"]

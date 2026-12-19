@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import re
+import sqlite3
 import sys
 import threading
 from collections.abc import Callable, Mapping
@@ -23,6 +24,7 @@ from core.host_platform import (
 from core.bridge_exposure import hide_from_js, python_only
 from core.app_log import UiErrorLimiter, format_ui_error
 from core.app_version import APP_VERSION
+from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.api_mixins.base import ApiBase
 from core import display_server, lewdcorner, render_mode, source_tags
 from core.source_choices import (
@@ -103,6 +105,17 @@ class SettingsMixin(ApiBase):
             }
         except Exception as exc:
             return {"success": False, "error": str(exc) or "Could not read the catalog"}
+
+    def remove_catalog_optional_data(self) -> dict[str, object]:
+        """Turn optional catalog data off and delete it; the core catalog stays."""
+        try:
+            _ = self._remove_catalog_optional()
+        except (OSError, sqlite3.Error) as exc:
+            return {
+                "success": False,
+                "error": str(exc) or "Could not remove the optional catalog data",
+            }
+        return self.get_catalog_status()
 
     def check_catalog_now(
         self, allow_network_once: object = False
@@ -223,6 +236,9 @@ class SettingsMixin(ApiBase):
                     get_setting_fn("storage_recount_after_changes") == "true"
                 ),
                 "catalog_enabled": get_setting_fn("catalog_enabled") != "0",
+                CATALOG_OPTIONAL_SETTING: (
+                    get_setting_fn(CATALOG_OPTIONAL_SETTING) == "true"
+                ),
                 # Sites turned off in Settings (design D11), in provider order,
                 # plus device-local override and Local only policy.
                 SOURCES_OFF_SETTING: normalize_sources_off(
@@ -886,6 +902,18 @@ class SettingsMixin(ApiBase):
                 update_setting_fn("catalog_enabled", "1" if catalog_enabled else "0")
                 if not catalog_enabled or not was_enabled:
                     catalog_change = catalog_enabled
+            optional_change: bool | None = None
+            if CATALOG_OPTIONAL_SETTING in settings_map:
+                was_optional = get_setting_fn(CATALOG_OPTIONAL_SETTING) == "true"
+                raw_optional = settings_map[CATALOG_OPTIONAL_SETTING]
+                optional_on = (
+                    raw_optional is True or str(raw_optional).strip().lower() == "true"
+                )
+                update_setting_fn(
+                    CATALOG_OPTIONAL_SETTING, "true" if optional_on else "false"
+                )
+                if optional_on != was_optional:
+                    optional_change = optional_on
             source_tags_changed = False
             if source_tags.SETTING in settings_map:
                 was_on = source_tags.setting_enabled(
@@ -983,6 +1011,14 @@ class SettingsMixin(ApiBase):
                 self.discover_index.remove()
                 self._game_match_cache.clear()
             elif catalog_change is True and policy_after.automatic_game_network_allowed:
+                _ = self._start_catalog(force=True)
+            if optional_change is False:
+                self.catalog.remove_packages()
+            elif (
+                optional_change is True
+                and catalog_change is None
+                and policy_after.automatic_game_network_allowed
+            ):
                 _ = self._start_catalog(force=True)
             if any(key in torrent_values for key in torrent_settings.HELPER_KEYS):
                 from core.downloads.torrents import supervisor as torrent_supervisor

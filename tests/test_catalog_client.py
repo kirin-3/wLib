@@ -884,3 +884,435 @@ def test_listing_relations_publish_and_install_under_the_v1_format(
     _publish_listings(tmp_path, server, "2026-12-20T05:00:00Z", new_data=False)
     assert client.check(force=True)["updated"] is True
     assert game_lookup.catalog_related_listings([work]) == {}
+
+
+# Optional packages ----------------------------------------------------------
+
+
+def _gallery(tmp_path, name, urls=("https://img.itch.zone/a.png",)):
+    from catalog_server.packages import GalleryListing, build_gallery_package
+
+    package = build_gallery_package(
+        [GalleryListing("itch", "studio/game", "2026-12-01T00:00:00Z", tuple(urls))],
+        str(tmp_path / f"pkg-{name}"),
+    )
+    assert package is not None
+    return package
+
+
+def _publish_with_package(
+    server, tmp_path, stamp, package, *, core_sha256=None, edit=None
+):
+    manifest = server.publish(tmp_path, stamp)
+    path = f"v1/packages/{package.name}"
+    server.files["/" + path] = open(package.path, "rb").read()
+    descriptor = {
+        "kind": "gallery",
+        "format": 1,
+        "core_sha256": core_sha256 or manifest["snapshot"]["sha256"],
+        "path": path,
+        "size": package.size,
+        "sha256": package.sha256,
+        "uncompressed_size": package.uncompressed_size,
+        "rows": package.rows,
+    }
+    if edit is not None:
+        edit(descriptor)
+    manifest["packages"] = [descriptor]
+    server.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+    return manifest
+
+
+class Switch:
+    def __init__(self, on=True):
+        self.on = on
+
+    def __call__(self):
+        return self.on
+
+
+def _optional_client(tmp_path, switch, clock=None, opener=None):
+    kwargs = {} if opener is None else {"opener": opener}
+    return CatalogClient(
+        str(tmp_path / "data"),
+        app_version="9.9.9",
+        clock=clock or Clock(),
+        optional_enabled=switch,
+        **kwargs,
+    )
+
+
+def _package_paths(server):
+    return [r["path"] for r in server.requests if r["path"].startswith("/v1/packages/")]
+
+
+def test_optional_package_is_off_by_default(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    client = _client(tmp_path)
+    assert client.check() == {"success": True, "updated": True}
+    assert _package_paths(server) == []
+    assert not os.path.exists(os.path.join(client.data_dir, "catalog-packages"))
+    assert client.status()["optional"]["packages"] == {}
+
+
+def test_optional_package_installs_and_is_bound_to_the_core(tmp_path, server):
+    package = _gallery(tmp_path, "a")
+    manifest = _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", package)
+    client = _optional_client(tmp_path, Switch())
+    result = client.check()
+    assert result["updated"] is True
+    assert result["optional"] == {"success": True, "installed": ["gallery"]}
+    path = catalog_module.package_file(client.data_dir, "gallery")
+    conn = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    assert conn.execute("SELECT url FROM gallery_assets").fetchall() == [
+        ("https://img.itch.zone/a.png",)
+    ]
+    conn.close()
+    entry = catalog_module.installed_packages(client.data_dir)["gallery"]
+    assert entry["core_sha256"] == manifest["snapshot"]["sha256"]
+    status = client.status()["optional"]
+    assert status["enabled"] is True and status["last_error"] is None
+    assert status["packages"]["gallery"]["active"] is True
+    assert status["packages"]["gallery"]["rows"] == 1
+    # Unchanged on the next check: no download of core or package.
+    server.requests.clear()
+    assert client.check(force=True)["updated"] is False
+    assert _package_paths(server) == []
+    assert [n for n in os.listdir(client.packages_dir) if n.startswith(".")] == []
+
+
+def test_identical_package_rebinds_to_a_new_core_without_download(tmp_path, server):
+    package = _gallery(tmp_path, "a")
+    _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", package)
+    client = _optional_client(tmp_path, Switch())
+    _ = client.check()
+    server.requests.clear()
+    manifest = _publish_with_package(server, tmp_path, "2026-12-19T05:00:00Z", package)
+    assert client.check(force=True)["updated"] is True
+    assert _package_paths(server) == []
+    entry = catalog_module.installed_packages(client.data_dir)["gallery"]
+    assert entry["core_sha256"] == manifest["snapshot"]["sha256"]
+
+
+def test_package_for_another_core_is_not_installed_or_read(tmp_path, server):
+    _publish_with_package(
+        server,
+        tmp_path,
+        "2026-12-18T05:00:00Z",
+        _gallery(tmp_path, "a"),
+        core_sha256="f" * 64,
+    )
+    client = _optional_client(tmp_path, Switch())
+    assert client.check()["optional"] == {"success": True, "installed": []}
+    assert _package_paths(server) == []
+    assert client.status()["optional"]["packages"] == {}
+
+
+def test_withdrawn_package_is_removed(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    client = _optional_client(tmp_path, Switch())
+    _ = client.check()
+    server.publish(tmp_path, "2026-12-19T05:00:00Z")  # core only
+    _ = client.check(force=True)
+    assert catalog_module.installed_packages(client.data_dir) == {}
+    assert not os.path.exists(catalog_module.package_file(client.data_dir, "gallery"))
+
+
+@pytest.mark.parametrize(
+    ("edit", "error"),
+    [
+        (lambda d: d.update(size=d["size"] - 1), "larger than the manifest says"),
+        (lambda d: d.update(size=d["size"] + 1), "incomplete"),
+        (lambda d: d.update(uncompressed_size=10), "larger than allowed"),
+    ],
+)
+def test_bad_package_keeps_the_core_and_records_the_error(
+    tmp_path, server, edit, error
+):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a"), edit=edit
+    )
+    client = _optional_client(tmp_path, Switch())
+    result = client.check()
+    assert result["success"] is True and result["updated"] is True
+    assert result["optional"]["success"] is False
+    assert error in result["optional"]["error"]
+    assert _titles(client) == ["A"]
+    assert catalog_module.installed_packages(client.data_dir) == {}
+    assert error in client.status()["optional"]["last_error"]
+    assert [n for n in os.listdir(client.packages_dir) if n.startswith(".")] == []
+
+
+def test_corrupt_package_fails_its_checksum(tmp_path, server):
+    package = _gallery(tmp_path, "a")
+    _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", package)
+    data = server.files[f"/v1/packages/{package.name}"]
+    server.files[f"/v1/packages/{package.name}"] = bytes([data[0] ^ 1]) + data[1:]
+    client = _optional_client(tmp_path, Switch())
+    assert "checksum" in client.check()["optional"]["error"]
+
+
+def test_package_of_the_wrong_kind_is_refused(tmp_path, server):
+    import lzma
+
+    package = _gallery(tmp_path, "a")
+    # Rewrite the package's kind, then publish it under a matching digest.
+    raw = tmp_path / "wrong.db"
+    raw.write_bytes(lzma.decompress(open(package.path, "rb").read()))
+    conn = sqlite3.connect(raw)
+    conn.execute("UPDATE meta SET value = 'other' WHERE key = 'package_kind'")
+    conn.commit()
+    conn.close()
+    data = lzma.compress(raw.read_bytes())
+    digest = hashlib.sha256(data).hexdigest()
+    path = f"v1/packages/gallery-{digest}.sqlite.xz"
+    manifest = server.publish(tmp_path, "2026-12-18T05:00:00Z")
+    server.files["/" + path] = data
+    manifest["packages"] = [
+        {
+            "kind": "gallery",
+            "format": 1,
+            "core_sha256": manifest["snapshot"]["sha256"],
+            "path": path,
+            "size": len(data),
+            "sha256": digest,
+            "uncompressed_size": raw.stat().st_size,
+        }
+    ]
+    server.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+    client = _optional_client(tmp_path, Switch())
+    assert "does not match" in client.check()["optional"]["error"]
+    assert catalog_module.installed_packages(client.data_dir) == {}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        lambda d: d.update(path="v1/packages/../snapshots/x.sqlite.xz"),
+        lambda d: d.update(
+            path="https://evil.test/v1/packages/gallery-" + d["sha256"] + ".sqlite.xz"
+        ),
+        lambda d: d.update(path="v1/packages/gallery-" + "0" * 64 + ".sqlite.xz"),
+        lambda d: d.update(size=200 * 1024 * 1024),
+        lambda d: d.update(kind="artwork"),
+        lambda d: d.update(format=2),
+        lambda d: d.update(core_sha256="nope"),
+    ],
+)
+def test_invalid_descriptors_are_skipped_before_any_request(tmp_path, server, edit):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a"), edit=edit
+    )
+    client = _optional_client(tmp_path, Switch())
+    result = client.check()
+    assert result["updated"] is True
+    assert result["optional"] == {"success": True, "installed": []}
+    assert _package_paths(server) == []
+
+
+def test_too_many_descriptors_are_bounded(tmp_path, server):
+    manifest = _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    good = manifest["packages"][0]
+    manifest["packages"] = [{"kind": "x"}] * 4 + [good]
+    assert catalog_module.package_descriptors(manifest) == []
+
+
+def test_off_origin_redirect_is_refused():
+    handler = catalog_module._SameOriginRedirects(
+        catalog_module._origin("https://wlib-db.example/v1/manifest.json")
+    )
+    from urllib.request import Request
+
+    request = Request("https://wlib-db.example/v1/packages/x")
+    with pytest.raises(catalog_module.CatalogError, match="another host"):
+        handler.redirect_request(request, None, 302, "Found", {}, "https://evil.test/x")
+    same = handler.redirect_request(
+        request, None, 302, "Found", {}, "https://wlib-db.example/v1/other"
+    )
+    assert same is not None and same.full_url == "https://wlib-db.example/v1/other"
+
+
+def test_switching_off_during_download_stops_the_install(tmp_path, server):
+    package = _gallery(tmp_path, "a")
+    _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", package)
+    switch = Switch()
+    real_open = catalog_module._urllib_open
+
+    def opener(url, headers):
+        response = real_open(url, headers)
+        if "/v1/packages/" in url:
+            switch.on = False  # the user switches it off mid-download
+        return response
+
+    client = _optional_client(tmp_path, switch, opener=opener)
+    result = client.check()
+    assert result["updated"] is True and _titles(client) == ["A"]
+    assert result["optional"]["cancelled"] is True
+    assert catalog_module.installed_packages(client.data_dir) == {}
+    assert not os.path.exists(catalog_module.package_file(client.data_dir, "gallery"))
+
+
+def test_new_core_during_download_discards_the_package(tmp_path, server):
+    package = _gallery(tmp_path, "a")
+    _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", package)
+    real_open = catalog_module._urllib_open
+    holder = {}
+
+    def opener(url, headers):
+        if "/v1/packages/" in url:
+            # Another core lands while the package downloads.
+            sidecar = holder["client"]._read_sidecar()
+            sidecar["manifest"]["snapshot"]["sha256"] = "e" * 64
+            holder["client"]._write_sidecar(sidecar)
+        return real_open(url, headers)
+
+    client = _optional_client(tmp_path, Switch(), opener=opener)
+    holder["client"] = client
+    result = client.check()
+    assert result["optional"]["cancelled"] is True
+    assert catalog_module.installed_packages(client.data_dir) == {}
+
+
+def test_local_only_blocks_package_requests(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    allowed = Switch()
+    client = CatalogClient(
+        str(tmp_path / "data"),
+        app_version="9.9.9",
+        clock=Clock(),
+        optional_enabled=lambda: True,
+        network_allowed=allowed,
+    )
+    real = client._update
+
+    def update_then_block(*args, **kwargs):
+        out = real(*args, **kwargs)
+        allowed.on = False  # Local only switched on after the core installed
+        return out
+
+    client._update = update_then_block
+    result = client.check()
+    assert result.get("skipped") == "local_only"
+    assert _package_paths(server) == []
+
+
+def test_offline_keeps_the_installed_package(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    client = _optional_client(tmp_path, Switch())
+    _ = client.check()
+    server.files.clear()
+    assert client.check(force=True)["success"] is False
+    assert client.status()["optional"]["packages"]["gallery"]["active"] is True
+
+
+def test_remove_packages_keeps_the_core_and_remove_takes_both(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    client = _optional_client(tmp_path, Switch())
+    _ = client.check()
+    client.remove_packages()
+    assert not os.path.exists(client.packages_dir)
+    assert _titles(client) == ["A"]
+    _ = client.check(force=True)
+    assert catalog_module.installed_packages(client.data_dir)
+    client.remove()
+    assert not os.path.exists(client.packages_dir)
+    assert not os.path.exists(client.catalog_path)
+
+
+def test_leftover_package_files_go_at_start(tmp_path, server):
+    _publish_with_package(
+        server, tmp_path, "2026-12-18T05:00:00Z", _gallery(tmp_path, "a")
+    )
+    client = _optional_client(tmp_path, Switch())
+    _ = client.check()
+    os.remove(client.packages_sidecar_path)  # a removal that left the file
+    old = os.path.join(client.packages_dir, ".package-stale.xz")
+    open(old, "wb").close()
+    os.utime(old, (1, 1))
+    _ = _optional_client(tmp_path, Switch())
+    assert os.listdir(client.packages_dir) == []
+
+
+def test_package_activation_failure_keeps_previous_gallery(
+    tmp_path, server, monkeypatch
+):
+    stamp = "2026-12-18T05:00:00Z"
+    _publish_with_package(server, tmp_path, stamp, _gallery(tmp_path, "first"))
+    client = _optional_client(tmp_path, Switch())
+    assert client.check()["optional"]["success"]
+    previous = catalog_module.active_package_path(client.data_dir, "gallery")
+    before = catalog_module._file_sha256(previous)
+    (tmp_path / "second").mkdir()
+    _publish_with_package(
+        server,
+        tmp_path / "second",
+        stamp,
+        _gallery(tmp_path, "next", ("https://img.itch.zone/b.png",)),
+    )
+
+    def fail_write(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(client, "_write_package_sidecar", fail_write)
+    result = client.check(force=True)
+    assert result["success"] and not result["optional"]["success"]
+    assert catalog_module.active_package_path(client.data_dir, "gallery") == previous
+    assert catalog_module._file_sha256(previous) == before
+    assert _titles(client) == ["A"]
+
+
+def test_short_expanded_package_rejected(tmp_path, server):
+    _publish_with_package(
+        server,
+        tmp_path,
+        "2026-12-18T05:00:00Z",
+        _gallery(tmp_path, "a"),
+        edit=lambda d: d.update(uncompressed_size=d["uncompressed_size"] + 1),
+    )
+    client = _optional_client(tmp_path, Switch())
+    result = client.check()
+    assert result["success"] and not result["optional"]["success"]
+    assert not catalog_module.active_package_path(client.data_dir, "gallery")
+
+
+def test_unrelated_files_survive_start_and_removal(tmp_path, server):
+    client = _optional_client(tmp_path, Switch())
+    os.makedirs(client.packages_dir)
+    personal = tmp_path / "data" / "catalog-packages" / "unrelated.db"
+    personal.write_bytes(b"personal")
+    client = _optional_client(tmp_path, Switch())
+    client.remove_packages()
+    assert personal.read_bytes() == b"personal"
+
+
+def test_rebinding_rechecks_permission(tmp_path, server, monkeypatch):
+    gallery = _gallery(tmp_path, "a")
+    _publish_with_package(server, tmp_path, "2026-12-18T05:00:00Z", gallery)
+    switch = Switch()
+    client = _optional_client(tmp_path, switch)
+    assert client.check()["optional"]["success"]
+    _publish_with_package(server, tmp_path, "2026-12-19T05:00:00Z", gallery)
+    original = catalog_module._file_sha256
+
+    def disable(path):
+        value = original(path)
+        if os.path.dirname(path) == client.packages_dir:
+            switch.on = False
+            client.remove_packages()
+        return value
+
+    monkeypatch.setattr(catalog_module, "_file_sha256", disable)
+    assert client.check(force=True)["optional"].get("cancelled")
+    assert not os.path.exists(client.packages_sidecar_path)

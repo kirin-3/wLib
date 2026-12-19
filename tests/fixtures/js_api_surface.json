@@ -671,6 +671,7 @@
   "release_download_archive": [
     "path"
   ],
+  "remove_catalog_optional_data": [],
   "remove_download": [
     "job_id"
   ],

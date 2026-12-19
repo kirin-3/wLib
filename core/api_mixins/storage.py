@@ -201,6 +201,7 @@ class StorageMixin(ApiBase):
                 "cover_cache": os.path.join(data_dir, "covers", "cache"),
                 "other_caches": os.path.join(data_dir, "install-scratch"),
                 "catalog": data_dir,
+                "catalog_optional": os.path.join(data_dir, "catalog-packages"),
                 "logs_and_backups": os.path.join(data_dir, "logs"),
             }
             if raw in category_paths:

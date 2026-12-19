@@ -26,6 +26,7 @@ const OPENABLE_CATEGORIES = new Set([
   "cover_cache",
   "other_caches",
   "catalog",
+  "catalog_optional",
   "logs_and_backups",
 ]);
 
@@ -47,6 +48,7 @@ const CATEGORY_FAMILY: Record<string, ChartFamily> = {
   cover_cache: "app-data",
   other_caches: "app-data",
   catalog: "app-data",
+  catalog_optional: "app-data",
   logs_and_backups: "app-data",
 };
 

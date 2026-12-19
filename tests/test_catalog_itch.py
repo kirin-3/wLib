@@ -1101,3 +1101,111 @@ def test_upgrade_resumes_legacy_sweep_from_saved_page(tmp_path):
     assert game in _ids(ctx)
     assert ctx.state.get("itch", "sweep_stats")["generation"] == started
     assert ctx.state.get("itch", "sweep_page") == 93
+
+
+class _Bucket:
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def put_file(self, key, path, content_type, cache_control):
+        with open(path, "rb") as handle:
+            self.objects[key] = handle.read()
+
+    def put_bytes(self, key, data, content_type, cache_control):
+        self.objects[key] = data
+
+    def list_keys(self, prefix):
+        return [key for key in self.objects if key.startswith(prefix)]
+
+    def delete(self, key):
+        del self.objects[key]
+
+    def get_bytes(self, key):
+        return self.objects.get(key)
+
+
+class _Body:
+    def __init__(self, data: bytes):
+        self.data, self.at = data, 0
+
+    def read(self, amt=None):
+        end = len(self.data) if amt is None else self.at + amt
+        chunk, self.at = self.data[self.at : end], min(end, len(self.data))
+        return chunk
+
+    def close(self):
+        pass
+
+
+def test_itch_json_reaches_lookup_through_the_optional_package(tmp_path, monkeypatch):
+    """A synthetic data.json answer goes through collection, publication with
+    a gallery package, verified install and lookup, without the app ever
+    contacting itch.io."""
+    from catalog_server.runner import RunResult, publish_cycle
+    from core.catalog import CatalogClient
+    from core.catalog_packages import gallery_references
+
+    game, sibling = "feed/a", "feed/b"
+    transport = _site(
+        [_feed([_item(game), _item(sibling)])],
+        {game: _body(game, 3), sibling: _body(sibling, 0)},
+    )
+    (tmp_path / "builder").mkdir()
+    ctx, _ = make_context(tmp_path / "builder", transport)
+    _sweep(ItchSource(), ctx)
+    builder_requests = len(transport.requests)
+
+    bucket = _Bucket()
+    result = publish_cycle(
+        ctx.catalog,
+        ctx.state,
+        RunResult(run_id=ctx.state.start_run("2026-12-18T00:00:00Z")),
+        storage=bucket,
+        work_dir=str(tmp_path / "work"),
+        now=lambda: "2026-12-18T05:00:00Z",
+        force_publish=False,
+        report=None,
+    )
+    manifest = result.manifest
+    assert manifest is not None and len(manifest["packages"]) == 1
+    assert manifest["packages"][0]["rows"] == 1  # the sibling has no screenshots
+
+    app_requests: list[str] = []
+
+    def opener(url, headers):
+        app_requests.append(url)
+        return _Body(bucket.objects[url.removeprefix("https://cdn.test/")])
+
+    monkeypatch.setenv("WLIB_CATALOG_MANIFEST_URL", "https://cdn.test/v1/manifest.json")
+    data_dir = str(tmp_path / "app")
+    client = CatalogClient(
+        data_dir, app_version="test", opener=opener, optional_enabled=lambda: True
+    )
+    outcome = client.check()
+    assert outcome["updated"] is True
+    assert outcome["optional"] == {"success": True, "installed": ["gallery"]}
+
+    found = gallery_references(data_dir, "itch", [game, sibling, "other/game"])
+    assert list(found) == [game]
+    assert [ref["url"] for ref in found[game]] == [
+        f"https://img.itch.zone/s/a-{n}.png" for n in range(3)
+    ]
+    assert {(ref["provider"], ref["listing_id"]) for ref in found[game]} == {
+        ("itch", game)
+    }
+
+    client.remove_packages()
+    assert gallery_references(data_dir, "itch", [game]) == {}
+    # The core still answers for both listings.
+    import sqlite3
+
+    conn = sqlite3.connect(f"file:{client.catalog_path}?mode=ro", uri=True)
+    assert conn.execute("SELECT id FROM itch_games ORDER BY id").fetchall() == [
+        (game,),
+        (sibling,),
+    ]
+    conn.close()
+    # The app fetched only the catalog's own files; itch.io saw no request
+    # after the builder's sweep.
+    assert all(url.startswith("https://cdn.test/v1/") for url in app_requests)
+    assert len(transport.requests) == builder_requests

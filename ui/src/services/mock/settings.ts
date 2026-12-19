@@ -78,6 +78,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   storage_recount_after_changes: false,
   save_backup_keep: "all",
   catalog_enabled: true,
+  catalog_optional_data: false,
   sources_off: [],
   sources_override_enabled: false,
   sources_off_override: [],
@@ -292,6 +293,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         : DEFAULT_MOCK_SETTINGS.storage_recount_after_changes,
     save_backup_keep: isSaveBackupKeep(source.save_backup_keep) ? source.save_backup_keep : "all",
     catalog_enabled: source.catalog_enabled !== false,
+    catalog_optional_data: source.catalog_optional_data === true,
     // Like the backend: known provider ids only, in provider order.
     sources_off: Array.isArray(source.sources_off)
       ? DEFAULT_MOCK_SETTINGS.providers

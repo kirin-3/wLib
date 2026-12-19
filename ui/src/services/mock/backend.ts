@@ -201,6 +201,33 @@ function mockScreenshotUrls(url: string): { thumb: string; full: string } {
   return { thumb: url.replace("attachments.f95zone.to", "preview.f95zone.to"), full: url.replace("preview.f95zone.to", "attachments.f95zone.to") };
 }
 
+/**
+ * Optional catalog data as the backend reports it. `wlib-mock-catalog-optional`
+ * = "missing" keeps the switch on with no package, "stale" binds it to another
+ * catalog build, "error" adds a failed check.
+ */
+function mockCatalogOptional(installed: boolean) {
+  const enabled = readMockSettings().catalog_optional_data;
+  const mode = localStorage.getItem("wlib-mock-catalog-optional") ?? "";
+  const packages: Record<string, { size: number; rows: number; active: boolean; installed_at: string }> =
+    enabled && installed && mode !== "missing"
+      ? {
+        gallery: {
+          size: 3_407_872,
+          rows: 4120,
+          active: mode !== "stale",
+          installed_at: "2026-10-27T08:13:00Z",
+        },
+      }
+      : {};
+  return {
+    enabled,
+    packages,
+    last_check: enabled && installed ? "2026-10-27T08:13:00Z" : null,
+    last_error: enabled && mode === "error" ? "The optional catalog data failed its checksum" : null,
+  };
+}
+
 const MOCK_EXPLICIT_NETWORK_METHODS = new Set([
   "check_all_updates",
   "check_catalog_now",
@@ -254,7 +281,10 @@ export class MockBackend {
   _mockDiscover = new MockDiscover();
   _mockF95Account = new MockF95Account();
   _mockDlsiteAccount = new MockDlsiteAccount();
-  _mockStorage = new MockStorage(() => this._mockRunningGames.size > 0);
+  _mockStorage = new MockStorage(() => this._mockRunningGames.size > 0, {
+    on: () => readMockSettings().catalog_optional_data,
+    turnOff: () => writeMockSettings({ ...readMockSettings(), catalog_optional_data: false }),
+  });
   _mockWebPlayerExports = new Map<number, number>();
   _mockDownloads = new MockDownloads(() => this._mockRunningGames.size > 0, () => {
     const settings = readMockSettings();
@@ -749,11 +779,16 @@ export class MockBackend {
           return true;
         });
         const screensLocked = isFieldLocked(game.metadata_locked, game.locked_fields, "screenshots");
+        const hasItch = !screensLocked && sourceInUse(game, "itch", [...off]);
+        const optional = mockCatalogOptional(readMockSettings().catalog_enabled);
         return {
           success: true,
           screenshots: combined.map(mockScreenshotUrls),
           source: !screensLocked && (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
           in_catalog: !!(game.f95_url || game.lc_url),
+          optional_gallery: !hasItch
+            ? "none"
+            : Object.values(optional.packages).some((item) => item.active) ? "available" : "unavailable",
         };
       }
       case "get_games": {
@@ -1383,7 +1418,26 @@ export class MockBackend {
           last_check: installed ? localStorage.getItem("wlib-mock-catalog-checked") || "2026-10-27T08:12:00Z" : null,
           last_error: null,
           checking: false,
+          optional: mockCatalogOptional(installed),
           ...(method === "check_catalog_now" ? { started: true } : {}),
+        };
+      }
+      case "remove_catalog_optional_data": {
+        const settings = readMockSettings();
+        writeMockSettings({ ...settings, catalog_optional_data: false });
+        const enabled = settings.catalog_enabled;
+        const installed = localStorage.getItem("wlib-mock-catalog-installed") === "0" ? false : enabled;
+        return {
+          success: true,
+          mock: true,
+          enabled,
+          installed,
+          built_at: installed ? "2026-10-27T05:58:40Z" : null,
+          sources: installed ? MOCK_CATALOG_SOURCES : {},
+          last_check: installed ? "2026-10-27T08:12:00Z" : null,
+          last_error: null,
+          checking: false,
+          optional: mockCatalogOptional(installed),
         };
       }
       case "get_onboarding_state": {

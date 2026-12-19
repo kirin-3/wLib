@@ -25,6 +25,7 @@ from core.api_mixins.types import (
     ExecutableModifiedTimeResponse,
 )
 
+from core.sources.game_sources import sources_for_game
 from core.sources.identity import (
     game_identities,
     has_identity,
@@ -70,8 +71,21 @@ class _SiteLinkError(ValueError):
         self.bookmark_candidate: dict[str, str] | None = bookmark_candidate
 
 
-def _catalog_gallery(game: Mapping[str, object]) -> list[str] | None:
-    """Use the same provider preference for displaying and pinning a gallery."""
+def _gallery_itch_id(game: Mapping[str, object]) -> str:
+    # Follow the effective listing, including an eligible catalog-only choice.
+    return next(
+        (ref.external_id for ref in sources_for_game(game) if ref.site == "itch"), ""
+    )
+
+
+def _catalog_gallery(
+    game: Mapping[str, object], *, itch_id: str | None = None
+) -> list[str] | None:
+    """Use the same provider preference for displaying and pinning a gallery.
+
+    F95, then LC, from the core catalog; then itch.io from the optional
+    gallery package, which only fills a gallery the forums leave empty.
+    """
     threads = [
         (ref.site, ref.external_id)
         for ref in sources_in_use(game)
@@ -80,11 +94,25 @@ def _catalog_gallery(game: Mapping[str, object]) -> list[str] | None:
     blocked = game_lookup.unavailable_metadata_sources(threads)
     ids = {site: ext for site, ext in threads if (site, ext) not in blocked}
     f95 = game_lookup.f95_thread_screenshots(ids["f95"]) if "f95" in ids else None
+    gallery = f95
     if not f95 and "lc" in ids:
         lc = game_lookup.lc_thread_screenshots(ids["lc"])
         if lc or f95 is None:
-            return lc
-    return f95
+            gallery = lc
+    if not gallery:
+        if itch_id is None:
+            itch_id = _gallery_itch_id(game)
+        if itch_id and (itch := game_lookup.itch_gallery(itch_id)):
+            return itch
+    return gallery
+
+
+def _optional_gallery_state(itch_id: str) -> str:
+    """ "unavailable" when an itch.io listing is in use and no optional gallery
+    package matches the installed catalog, else "available" or "none"."""
+    if not itch_id:
+        return "none"
+    return "available" if game_lookup.optional_gallery_available() else "unavailable"
 
 
 def resolve_ryuugames_permalink(url: str) -> StoreLink | None:
@@ -521,7 +549,12 @@ class LibraryMixin(ApiBase):
             ):
                 off.add(ref.site)
         screenshots_locked = is_field_locked(game, "screenshots")
-        catalog = None if screenshots_locked else _catalog_gallery(game)
+        # Store links name the itch.io listing an optional gallery belongs to.
+        linked = {**game, "links": database.get_game_links(game_id)}
+        itch_id = "" if screenshots_locked else _gallery_itch_id(linked)
+        catalog = (
+            None if screenshots_locked else _catalog_gallery(linked, itch_id=itch_id)
+        )
         try:
             stored = cast(object, json.loads(str(game.get("screenshots") or "[]")))
         except ValueError:
@@ -559,6 +592,7 @@ class LibraryMixin(ApiBase):
             "screenshots": screenshots,
             "source": "catalog" if catalog else "library",
             "in_catalog": catalog is not None,
+            "optional_gallery": _optional_gallery_state(itch_id),
         }
 
     def _add_local_cover_url(
@@ -2103,7 +2137,9 @@ class LibraryMixin(ApiBase):
             and self._catalog_enabled()
         ):
             # Catalog images take precedence over the last thread-page copy.
-            snapshot_screens = _catalog_gallery(stored)
+            snapshot_screens = _catalog_gallery(
+                {**stored, "links": database.get_game_links(coerced_id)}
+            )
 
         try:
             if has_links_update:

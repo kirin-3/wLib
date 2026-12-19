@@ -239,9 +239,16 @@ class GameRequestGuard(BaseHandler):
 
 
 def open_game_request(
-    request: Request, *, timeout: float, context: SSLContext | None = None
+    request: Request,
+    *,
+    timeout: float,
+    context: SSLContext | None = None,
+    handlers: Iterable[BaseHandler] = (),
 ) -> object:
-    """Keep the initiating provider's restrictions across redirected requests."""
+    """Keep the initiating provider's restrictions across redirected requests.
+
+    `handlers` adds urllib handlers, such as a stricter redirect handler.
+    """
     guard = GameRequestGuard(provider_for_url(request.full_url))
-    opener = build_opener(guard, HTTPSHandler(context=context))
+    opener = build_opener(guard, HTTPSHandler(context=context), *handlers)
     return cast(object, opener.open(request, timeout=timeout))

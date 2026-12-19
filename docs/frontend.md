@@ -226,6 +226,10 @@ Explicit network actions go through `ApiService.invokeNetwork(method, action, ar
 
 ## Game screenshot gallery
 
+`CatalogSettings.vue` lets users enable optional itch.io screenshots for this device, check for updates and remove installed data. The Storage page also offers removal on Linux and Windows. Both removal actions turn the optional download off.
+
+`GameDetailModal.vue` reloads the screenshot strip on listing changes and `wlib-catalog-gallery-changed` events. The event invalidates pending reads and closes the lightbox so a removed gallery cannot stay open. The bridge reports `optional_gallery` as `available`, `unavailable` or `none`. Games with an eligible itch.io listing and no forum thread show a Settings hint when the package is unavailable.
+
 Game Detail waits for `get_game_screenshots` before loading images, including user links. The bridge filters disabled providers, puts user links first and removes duplicates. Catalog screenshots follow, with stored thread screenshots as a fallback. F95 thumbnails use the preview host and fall back to full images on error. The lightbox uses full images.
 
 - **Overview strip** (`GameDetailModal.vue`) shows a horizontally scrolling row of lazy thumbnail buttons for any game with available screenshots, including a game without a thread. Each button opens the lightbox at the corresponding image, accounting for the cover. When the strip is empty, only F95 games show a catalog note or a **Check thread now** action.

@@ -162,6 +162,7 @@ def test_game_screenshots_use_catalog_without_changing_library(started, monkeypa
         ],
         "source": "catalog",
         "in_catalog": True,
+        "optional_gallery": "none",
     }
     for value in ([], None):
         monkeypatch.setattr(
@@ -200,6 +201,7 @@ def test_lc_only_game_gets_catalog_screenshots_as_local_addresses(started, monke
         "screenshots": [{"thumb": u, "full": u} for u in local],
         "source": "catalog",
         "in_catalog": True,
+        "optional_gallery": "none",
     }
     assert [api.lc_image_keys.get(u.rsplit("/", 1)[1]) for u in local] == lc_shots
     assert "lewdcorner.com" not in json.dumps(result)
@@ -1020,3 +1022,392 @@ def test_library_export_and_sync_never_include_the_discover_index(started, tmp_p
         text = json.dumps(document)
         assert "discover-index" not in text
         assert "discover-index-marker" not in text
+
+
+def _itch_catalog(tmp_path, server_dir, stamp, updated_at, *, gallery_revision=None):
+    """Publish a v1 core with one itch.io game (and its sibling) plus a gallery
+    package for `studio/game`, as the builder does."""
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.packages import build_packages
+    from catalog_server.publish import publish
+    from catalog_server.snapshot import build_snapshot
+    from catalog_server.store import open_stores
+
+    folder = tmp_path / f"build-{stamp.replace(':', '')}"
+    catalog, state = open_stores(str(folder))
+    catalog.upsert(
+        "itch_games",
+        "id",
+        [
+            {
+                "id": game_id,
+                "title": game_id,
+                "developers": ["Studio"],
+                "url": f"https://studio.itch.io/{game_id.split('/')[1]}",
+                "updated_at": updated_at,
+            }
+            for game_id in ("studio/game", "studio/sibling")
+        ],
+        stamp,
+    )
+    state.put_itch_gallery(
+        "studio/game",
+        gallery_revision or updated_at,
+        ["https://img.itch.zone/s/one.png", "https://img.itch.zone/s/two.png"],
+        stamp,
+    )
+    rebuild_groups(catalog)
+    storage = _DirStorage(server_dir)
+    snapshot = build_snapshot(catalog, str(folder / "out"), stamp)
+    packages = build_packages(catalog, state, str(folder / "pkg"))
+    manifest = publish(storage, snapshot, {"itch": {"count": 2}}, packages=packages)
+    catalog.close()
+    state.close()
+    return manifest
+
+
+class _DirStorage:
+    """The bucket as a folder; a file:// opener serves it."""
+
+    def __init__(self, root):
+        self.root = root
+
+    def _path(self, key):
+        return os.path.join(self.root, *key.split("/"))
+
+    def put_file(self, key, path, content_type, cache_control):
+        with open(path, "rb") as handle:
+            self.put_bytes(key, handle.read(), content_type, cache_control)
+
+    def put_bytes(self, key, data, content_type, cache_control):
+        os.makedirs(os.path.dirname(self._path(key)), exist_ok=True)
+        with open(self._path(key), "wb") as handle:
+            handle.write(data)
+
+    def list_keys(self, prefix):
+        keys = []
+        for folder, _dirs, files in os.walk(self.root):
+            for name in files:
+                rel = os.path.relpath(os.path.join(folder, name), self.root)
+                key = rel.replace(os.sep, "/")
+                if key.startswith(prefix):
+                    keys.append(key)
+        return sorted(keys)
+
+    def delete(self, key):
+        os.remove(self._path(key))
+
+    def get_bytes(self, key):
+        try:
+            with open(self._path(key), "rb") as handle:
+                return handle.read()
+        except FileNotFoundError:
+            return None
+
+
+class _Body:
+    def __init__(self, data):
+        self.data, self.at = data, 0
+
+    def read(self, amt=None):
+        end = len(self.data) if amt is None else self.at + amt
+        chunk, self.at = self.data[self.at : end], min(end, len(self.data))
+        return chunk
+
+    def close(self):
+        pass
+
+
+@pytest.fixture
+def itch_setup(started, tmp_path, monkeypatch):
+    """App data and library database in one folder, as in the app; catalog
+    requests go to a local folder and are recorded."""
+    from core import database
+
+    data = tmp_path / "data"
+    data.mkdir(exist_ok=True)
+    monkeypatch.setattr("core.database.DB_PATH", str(data / "wlib.db"))
+    init_db()
+    update_setting("onboarding", "done")
+    server_dir = str(tmp_path / "bucket")
+    monkeypatch.setenv("WLIB_CATALOG_MANIFEST_URL", "https://cdn.test/v1/manifest.json")
+    requests = []
+
+    def opener(url, headers):
+        requests.append(url)
+        key = url.removeprefix("https://cdn.test/")
+        with open(os.path.join(server_dir, *key.split("/")), "rb") as handle:
+            return _Body(handle.read())
+
+    game_id = database.add_game("Itch game", "")
+    database.replace_game_links(
+        game_id, "user", [{"url": "https://studio.itch.io/game"}]
+    )
+    sibling = database.add_game("Sibling", "")
+    database.replace_game_links(
+        sibling, "user", [{"url": "https://studio.itch.io/sibling"}]
+    )
+    return {
+        "data": str(data),
+        "server_dir": server_dir,
+        "opener": opener,
+        "requests": requests,
+        "game": game_id,
+        "sibling": sibling,
+    }
+
+
+def _client(setup, optional):
+    update_setting("catalog_optional_data", "true" if optional else "false")
+    return CatalogClient(
+        setup["data"],
+        app_version="test",
+        opener=setup["opener"],
+        optional_enabled=lambda: optional,
+    )
+
+
+def _full_urls(result):
+    return [shot["full"] for shot in result["screenshots"]]
+
+
+def test_optional_gallery_reaches_only_the_matching_listing(itch_setup, tmp_path):
+    from core import game_lookup
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    api = Api()
+    core_only = _client(itch_setup, False)
+    assert core_only.check()["updated"] is True
+    # Core only: lookups work and the gallery is reported unavailable.
+    result = api.get_game_screenshots(itch_setup["game"])
+    assert result["screenshots"] == [] and result["optional_gallery"] == "unavailable"
+    assert game_lookup.itch_gallery("studio/game") is None
+
+    client = _client(itch_setup, True)
+    assert client.check(force=True)["optional"]["installed"] == ["gallery"]
+    result = api.get_game_screenshots(itch_setup["game"])
+    assert _full_urls(result) == [
+        "https://img.itch.zone/s/one.png",
+        "https://img.itch.zone/s/two.png",
+    ]
+    assert result["source"] == "catalog" and result["optional_gallery"] == "available"
+    # The sibling listing of the same developer gets nothing.
+    sibling = api.get_game_screenshots(itch_setup["sibling"])
+    assert sibling["screenshots"] == []
+    # Lookup reads files only: no request names a game.
+    assert all("studio" not in url for url in itch_setup["requests"])
+
+
+def test_removing_the_package_falls_back_and_keeps_personal_screenshots(
+    itch_setup, tmp_path
+):
+    from core import database
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    database.update_game(
+        itch_setup["game"],
+        {"user_screenshots": json.dumps(["https://mine.example/a.png"])},
+    )
+    api = Api()
+    client = _client(itch_setup, True)
+    _ = client.check()
+    assert len(api.get_game_screenshots(itch_setup["game"])["screenshots"]) == 3
+    client.remove_packages()
+    result = api.get_game_screenshots(itch_setup["game"])
+    assert _full_urls(result) == ["https://mine.example/a.png"]
+    assert result["optional_gallery"] == "unavailable"
+    assert database.get_game(itch_setup["game"])["user_screenshots"]
+
+
+def test_core_replacement_hides_references_of_an_older_revision(itch_setup, tmp_path):
+    from core import game_lookup
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    client = _client(itch_setup, True)
+    _ = client.check()
+    assert game_lookup.itch_gallery("studio/game")
+    # A new core where the game changed: the builder has no current read, so
+    # no package entry joins, and the installed package is withdrawn.
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-19T05:00:00Z",
+        "2026-12-10T00:00:00Z",
+        gallery_revision="2026-12-01T00:00:00Z",
+    )
+    _ = client.check(force=True)
+    assert game_lookup.itch_gallery("studio/game") is None
+    assert not game_lookup.optional_gallery_available()
+
+
+def test_package_bound_to_another_core_is_not_read(itch_setup, tmp_path):
+    from core import game_lookup
+    import core.catalog as catalog_module
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    client = _client(itch_setup, True)
+    _ = client.check()
+    sidecar = catalog_module.read_package_sidecar(itch_setup["data"])
+    sidecar["installed"]["gallery"]["core_sha256"] = "0" * 64
+    client._write_package_sidecar(sidecar)
+    assert game_lookup.itch_gallery("studio/game") is None
+    assert client.status()["optional"]["packages"]["gallery"]["active"] is False
+
+
+def test_older_core_without_revisions_reads_no_gallery(itch_setup, tmp_path):
+    import sqlite3
+
+    from core import game_lookup
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    client = _client(itch_setup, True)
+    _ = client.check()
+    assert game_lookup.itch_gallery("studio/game")
+    # An older snapshot schema has no itch.io revision to match against.
+    with closing(sqlite3.connect(client.catalog_path)) as conn:
+        conn.execute("ALTER TABLE itch_games DROP COLUMN updated_at")
+        conn.commit()
+    assert game_lookup.itch_gallery("studio/game") is None
+
+
+def test_optional_setting_is_off_by_default_and_round_trips(itch_setup, tmp_path):
+    from core import game_lookup
+
+    api = Api()
+    assert api.get_settings()["catalog_optional_data"] is False
+    assert api.get_catalog_status()["optional"]["enabled"] is False
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    assert api.save_settings({"catalog_optional_data": True})["success"] is True
+    assert get_setting("catalog_optional_data") == "true"
+    # Turning it on starts a forced check (start_background is stubbed here).
+    api.catalog._opener = itch_setup["opener"]
+    assert api.catalog.check(force=True)["optional"]["installed"] == ["gallery"]
+    assert game_lookup.itch_gallery("studio/game")
+    # Turning it off deletes the packages; the core stays.
+    assert api.save_settings({"catalog_optional_data": False})["success"] is True
+    assert get_setting("catalog_optional_data") == "false"
+    assert not os.path.exists(api.catalog.packages_dir)
+    assert os.path.exists(api.catalog.catalog_path)
+    assert game_lookup.itch_gallery("studio/game") is None
+
+
+def test_remove_bridge_turns_it_off_and_keeps_the_core(itch_setup, tmp_path):
+    api = Api()
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    update_setting("catalog_optional_data", "true")
+    api.catalog._opener = itch_setup["opener"]
+    _ = api.catalog.check()
+    status = api.remove_catalog_optional_data()
+    assert status["success"] is True and status["installed"] is True
+    assert status["optional"] == {
+        "enabled": False,
+        "packages": {},
+        "last_check": None,
+        "last_error": None,
+    }
+    assert get_setting("catalog_optional_data") == "false"
+    # Turning the whole catalog off removes the optional data too.
+    update_setting("catalog_optional_data", "true")
+    _ = api.catalog.check(force=True)
+    assert os.path.exists(api.catalog.packages_dir)
+    assert api.save_settings({"catalog_enabled": False})["success"] is True
+    assert not os.path.exists(api.catalog.packages_dir)
+
+
+def test_removal_while_a_reader_has_the_package_open(itch_setup, tmp_path):
+    import sqlite3
+    import sys
+
+    from core import game_lookup
+    import core.catalog as catalog_module
+
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    client = _client(itch_setup, True)
+    _ = client.check()
+    path = catalog_module.package_file(itch_setup["data"], "gallery")
+    reader = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
+    try:
+        assert reader.execute("SELECT COUNT(*) FROM gallery_assets").fetchone() == (2,)
+        client.remove_packages()
+        # The binding goes first, so nothing reads the file any more, even
+        # where Windows keeps an open file in place.
+        assert game_lookup.itch_gallery("studio/game") is None
+        assert catalog_module.installed_packages(itch_setup["data"]) == {}
+        if sys.platform != "win32":
+            assert not os.path.exists(path)
+    finally:
+        reader.close()
+    # The next start deletes whatever was left behind.
+    _ = _client(itch_setup, True)
+    assert not os.path.exists(path)
+
+
+def test_optional_gallery_changes_refresh_open_views_and_respect_disable(
+    itch_setup, tmp_path, monkeypatch
+):
+    from core import game_lookup
+
+    api = Api()
+    events = []
+    monkeypatch.setattr(
+        api, "_post_ui_event", lambda name, detail=None: events.append(name)
+    )
+    _itch_catalog(
+        tmp_path,
+        itch_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        "2026-12-01T00:00:00Z",
+    )
+    api.catalog._opener = itch_setup["opener"]
+    api.catalog.on_installed = None
+    assert api.catalog.check()["updated"]
+    events.clear()
+    update_setting("catalog_optional_data", "true")
+    assert api.catalog.check(force=True)["optional"]["installed"] == ["gallery"]
+    assert "wlib-catalog-gallery-changed" in events
+    assert game_lookup.itch_gallery("studio/game")
+    update_setting("catalog_optional_data", "false")
+    assert not game_lookup.itch_gallery("studio/game")
+    events.clear()
+    assert api.remove_catalog_optional_data()["success"]
+    assert "wlib-catalog-gallery-changed" in events

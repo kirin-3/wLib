@@ -120,6 +120,7 @@ F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing a
 | GPU crash guard (device-local; written by wLib only while its window renders with the GPU) | `~/.local/share/wLib/.gpu_crash_guard` | `%LOCALAPPDATA%\wLib\.gpu_crash_guard` |
 | App log | `~/.local/share/wLib/logs/wlib.log` | `%LOCALAPPDATA%\wLib\logs\wlib.log` |
 | Game catalog cache | `~/.local/share/wLib/catalog.db` + `catalog.json` | `%LOCALAPPDATA%\wLib\catalog.db` + `catalog.json` |
+| Optional catalog data (device-local, off by default; `<kind>-<sha256>.db` and `packages.json`, temporary `.package-*` downloads) | `~/.local/share/wLib/catalog-packages/` | `%LOCALAPPDATA%\wLib\catalog-packages\` |
 | Local covers | `~/.local/share/wLib/covers/` | `%LOCALAPPDATA%\wLib\covers\` |
 | Remote cover cache | `~/.local/share/wLib/covers/cache/` | `%LOCALAPPDATA%\wLib\covers\cache\` |
 | Generated animated-cover card copies | `~/.local/share/wLib/covers/cards/` | `%LOCALAPPDATA%\wLib\covers\cards\` |

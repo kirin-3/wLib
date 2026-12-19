@@ -437,6 +437,7 @@ def test_every_action_has_a_risk_tier_in_statuses_and_preview(tmp_path: Path):
         "proton_builds": "review",
         "cover_cache": "safe",
         "bepinex_cache": "safe",
+        "catalog_optional": "review",
     }
 
     statuses = cleanup.action_statuses(None)
@@ -661,3 +662,45 @@ def test_cover_cache_action_deletes_library_and_discover_lc_copies(
     handler.do_GET()
     handler.send_response.assert_called_once_with(200)
     assert game_covers.lc_copy_file(game_covers.lc_image_key(discover_url)) is None
+
+
+def test_optional_catalog_data_cleanup_goes_through_the_client(tmp_path: Path):
+    data_dir = tmp_path / "data"
+    packages = data_dir / "catalog-packages"
+    packages.mkdir(parents=True)
+    _ = (packages / "gallery.db").write_bytes(b"g" * 8192)
+    _ = (packages / "packages.json").write_text("{}")
+    _ = (data_dir / "catalog.db").write_bytes(b"c" * 4096)
+    calls: list[str] = []
+
+    def remove() -> dict[str, object]:
+        calls.append("remove")
+        for child in packages.iterdir():
+            child.unlink()
+        packages.rmdir()
+        return {"success": True}
+
+    ctx = CleanupContext(data_dir=lambda: str(data_dir), remove_catalog_optional=remove)
+    _scan, cleanup = _make_services(tmp_path, lambda: ctx)
+    prev = cleanup.preview("catalog_optional")
+    assert prev["success"] is True and prev["count"] == 1
+    assert prev["bytes"] >= 8192 and prev["tier"] == "review"
+    result = cleanup.run(str(prev["preview_id"]))
+    assert result["success"] is True and result["removed"] == 1
+    assert calls == ["remove"]
+    # The core catalog stays.
+    assert (data_dir / "catalog.db").exists()
+    # Nothing installed: nothing to free, no misleading size.
+    again = cleanup.preview("catalog_optional")
+    assert again["count"] == 0 and again["bytes"] == 0
+
+
+def test_optional_preview_excludes_staging_and_status_only(tmp_path: Path):
+    folder = tmp_path / "catalog-packages"
+    folder.mkdir()
+    (folder / ".package-tmp.xz").write_bytes(b"x" * 8192)
+    (folder / "packages.json").write_text("{}")
+    (folder / "other.db").write_bytes(b"x" * 4096)
+    ctx = CleanupContext(data_dir=lambda: str(tmp_path))
+    _scan, cleanup = _make_services(tmp_path, lambda: ctx)
+    assert cleanup.preview("catalog_optional")["count"] == 0

@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from core.sources.base import SourceValues
 
 from core import database, f95zone, lewdcorner
-from core.catalog import CATALOG_FILE
+from core.catalog import CATALOG_FILE, CATALOG_OPTIONAL_SETTING
 from core.catalog_format import (
     LISTING_RELATION_COLUMNS,
     LISTING_RELATIONS_TABLE,
@@ -762,6 +762,34 @@ def lc_thread_screenshots(thread_id: str) -> list[str] | None:
 def lc_threads_screenshots(thread_ids: Sequence[str]) -> dict[str, list[str]]:
     """The LC catalog's screenshot lists for many threads (read-only)."""
     return _thread_screenshots("lc_threads", thread_ids)
+
+
+def itch_gallery(game_id: str) -> list[str] | None:
+    """Screenshots the optional gallery package holds for an itch.io game, or
+    None when no package for the installed core has any. Never a request."""
+    from core.catalog_packages import gallery_references
+
+    if (
+        database.get_setting("catalog_enabled") == "0"
+        or database.get_setting(CATALOG_OPTIONAL_SETTING) != "true"
+    ):
+        return None
+    key = str(game_id).strip().lower()
+    refs = gallery_references(str(Path(database.DB_PATH).parent), "itch", [key])
+    found = refs.get(key)
+    return [ref["url"] for ref in found] if found else None
+
+
+def optional_gallery_available() -> bool:
+    """True when an optional gallery package matches the installed catalog."""
+    from core.catalog_packages import gallery_available
+
+    if (
+        database.get_setting("catalog_enabled") == "0"
+        or database.get_setting(CATALOG_OPTIONAL_SETTING) != "true"
+    ):
+        return False
+    return gallery_available(str(Path(database.DB_PATH).parent))
 
 
 def f95_thread_ratings(

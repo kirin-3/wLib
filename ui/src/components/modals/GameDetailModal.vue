@@ -690,6 +690,8 @@ const lightboxIndex = ref<number | null>(null);
 const failedScreenshots = ref<Set<string>>(new Set());
 const loadedScreenshots = ref<ScreenshotUrls[] | null>(null);
 const inCatalog = ref(false);
+// "unavailable": an itch.io listing has screenshots only in optional catalog data.
+const optionalGalleryMissing = ref(false);
 const fullFallbacks = ref<Set<string>>(new Set());
 let screenshotsRequest = 0;
 // Only the bridge response has applied provider preferences and resolved
@@ -700,6 +702,7 @@ const loadScreenshots = async () => {
   const request = ++screenshotsRequest;
   loadedScreenshots.value = null;
   inCatalog.value = false;
+  optionalGalleryMissing.value = false;
   fullFallbacks.value = new Set();
   failedScreenshots.value = new Set();
   if (!isOpen.value || typeof id !== "number") return;
@@ -709,10 +712,27 @@ const loadScreenshots = async () => {
     if (result.success && result.screenshots) {
       loadedScreenshots.value = result.screenshots;
       inCatalog.value = result.in_catalog;
+      // A forum thread has its own gallery and its own "Check thread now".
+      optionalGalleryMissing.value = result.optional_gallery === "unavailable"
+        && !(props.game?.f95_url || "").trim() && !(props.game?.lc_url || "").trim();
     }
   } catch { /* Leave the gallery empty when eligibility is unknown. */ }
 };
-watch(() => [isOpen.value, props.game?.id] as const, () => { void loadScreenshots(); }, { immediate: true });
+// Discard the previous listing's images when the source or package changes,
+// including while an image is open in the lightbox.
+const refreshGallery = () => {
+  lightboxIndex.value = null;
+  void loadScreenshots();
+};
+watch(() => {
+  const game = props.game;
+  return isOpen.value && game
+    ? JSON.stringify([game.id, game.f95_url, game.lc_url, game.lc_mode, game.links, game.source_listings, game.ignored_sources])
+    : "";
+}, refreshGallery, { immediate: true });
+useEventListener(window, "wlib-catalog-gallery-changed", () => {
+  if (isOpen.value) refreshGallery();
+});
 const webPlayerExportCount = ref(0);
 let webPlayerExportsRequestId = 0;
 watch(() => [isOpen.value, props.game?.id] as const, async ([open, gameId]) => {
@@ -4493,7 +4513,7 @@ const removeAttachment = async (name: string) => {
             </div>
           </div>
           <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
-          <div v-if="game.f95_url || gameScreenshots.length">
+          <div v-if="game.f95_url || gameScreenshots.length || optionalGalleryMissing">
             <div class="instant-save-heading mb-3">
               <h3 class="detail-group-heading">Screenshots</h3>
               <FieldSaveFeedback v-bind="lockStatusOf('screenshots')" class="ml-auto" />
@@ -4542,9 +4562,12 @@ const removeAttachment = async (name: string) => {
               </button>
             </div>
             <div v-else class="screenshot-empty">
-              <p class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
+              <p v-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
+                itch.io screenshots come with optional catalog data. Turn it on in Settings, Game catalog.
+              </p>
+              <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
               <button
-                v-if="!inCatalog"
+                v-if="!inCatalog && !optionalGalleryMissing"
                 type="button"
                 class="modal-btn"
                 :disabled="updateCheckState.running"

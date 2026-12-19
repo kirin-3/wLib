@@ -17,6 +17,7 @@ from core.catalog_format import SOURCE_COUNT, SOURCE_UPDATED_AT
 from .groups import rebuild_groups
 from .links import rebuild_links
 from .net import BudgetExhausted, Pacer, RateLimited
+from .packages import build_packages
 from .publish import Storage, publish, publish_refusal, published_sources
 from .snapshot import build_snapshot
 from .sources import BackfillSource, Source, SourceContext
@@ -200,6 +201,10 @@ def publish_cycle(
                     catalog, os.path.join(work_dir, "snapshots"), now()
                 )
                 tick()
+                packages = build_packages(
+                    catalog, state, os.path.join(work_dir, "packages")
+                )
+                tick()
 
                 def _published(manifest: dict[str, object]) -> None:
                     # The manifest is live: a later retention error must not
@@ -208,12 +213,18 @@ def publish_cycle(
 
                 try:
                     result.manifest = publish(
-                        storage, snapshot, counts, on_published=_published
+                        storage,
+                        snapshot,
+                        counts,
+                        on_published=_published,
+                        packages=packages,
                     )
                 finally:
                     if result.manifest is not None:
                         published = snapshot.name
                     os.remove(snapshot.path)
+                    for package in packages:
+                        os.remove(package.path)
     except Exception as exc:
         result.error = f"{type(exc).__name__}: {exc}"
         raise

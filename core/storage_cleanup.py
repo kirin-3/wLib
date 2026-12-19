@@ -28,6 +28,7 @@ from datetime import datetime
 from typing import Literal, final
 
 from core.archive_install import is_within_real, real_path
+from core.catalog import package_data_files
 from core.game_saves import BACKUP_NAME_PATTERN, BACKUP_TIMESTAMP_FORMAT, list_backups
 from core.host_platform import get_data_dir
 from core.storage_usage import (
@@ -55,6 +56,7 @@ CleanupActionId = Literal[
     "proton_builds",
     "cover_cache",
     "bepinex_cache",
+    "catalog_optional",
 ]
 
 ACTION_ORDER: tuple[CleanupActionId, ...] = (
@@ -65,6 +67,7 @@ ACTION_ORDER: tuple[CleanupActionId, ...] = (
     "proton_builds",
     "cover_cache",
     "bepinex_cache",
+    "catalog_optional",
 )
 
 ACTION_LABELS: dict[CleanupActionId, str] = {
@@ -75,6 +78,7 @@ ACTION_LABELS: dict[CleanupActionId, str] = {
     "proton_builds": "Unused Proton builds",
     "cover_cache": "Cover cache",
     "bepinex_cache": "BepInEx download cache",
+    "catalog_optional": "Optional catalog data",
 }
 
 CleanupTier = Literal["safe", "review", "risky"]
@@ -91,6 +95,8 @@ ACTION_TIERS: dict[CleanupActionId, CleanupTier] = {
     "proton_builds": "review",
     "cover_cache": "safe",
     "bepinex_cache": "safe",
+    # Comes back only when the user turns the download on again.
+    "catalog_optional": "review",
 }
 
 
@@ -130,6 +136,8 @@ class CleanupContext:
     default_proton_path: Callable[[], str] = lambda: ""
     game_proton_versions: Callable[[], Sequence[str]] = lambda: ()
     purge_cover_cache: Callable[[], dict[str, object]] | None = None
+    # Turns optional catalog data off, then deletes it (core/catalog.py).
+    remove_catalog_optional: Callable[[], dict[str, object]] | None = None
     game_title: Callable[[int], str] = lambda _gid: ""
 
 
@@ -198,6 +206,8 @@ def _allowed_roots(action: CleanupActionId, ctx: CleanupContext) -> list[str]:
             os.path.join(base, "covers", "cache"),
             os.path.join(base, "covers", "cards"),
         ]
+    if action == "catalog_optional":
+        return [base]
     return [os.path.join(base, "bepinex-cache")]
 
 
@@ -247,6 +257,12 @@ def _action_copy(action: CleanupActionId, ctx: CleanupContext) -> tuple[str, str
         )
     if action == "cover_cache":
         return ("User-chosen local covers stay.", "")
+    if action == "catalog_optional":
+        return (
+            "The game catalog, Discover, your covers and your screenshots stay. "
+            + "Optional catalog downloads turn off until you turn them on again.",
+            "",
+        )
     return ("Installed BepInEx files inside game folders stay.", "")
 
 
@@ -542,6 +558,18 @@ def list_action_targets(
         return _list_proton_targets(ctx, active_budget)
     if action == "cover_cache":
         return _list_cover_cache_targets(ctx, active_budget)
+    if action == "catalog_optional":
+        packages = package_data_files(ctx.data_dir())
+        if not packages:
+            return []
+        size = sum(measure(path, active_budget).bytes for path in packages)
+        return [
+            CleanupTarget(
+                path=os.path.dirname(packages[0]),
+                bytes=size,
+                label="Gallery references",
+            )
+        ]
     return _list_children_targets(
         [os.path.join(ctx.data_dir(), "bepinex-cache")], active_budget
     )
@@ -550,7 +578,7 @@ def list_action_targets(
 def measure_all_actions(
     ctx: CleanupContext, budget: MeasureBudget | None = None
 ) -> dict[str, ActionSummary]:
-    """Compute summary counts and sizes for all 7 cleanup actions (stored in report)."""
+    """Compute summary counts and sizes for every cleanup action (stored in report)."""
     active_budget = budget if budget is not None else MeasureBudget()
     summary: dict[str, ActionSummary] = {}
     for action in ACTION_ORDER:
@@ -704,6 +732,10 @@ class StorageCleanupService:
 
                 if entry.action == "cover_cache":
                     freed, removed, failed, skipped = self._run_cover_cache(entry, ctx)
+                elif entry.action == "catalog_optional":
+                    freed, removed, failed, skipped = self._run_catalog_optional(
+                        entry, ctx
+                    )
                 else:
                     freed, removed, failed, skipped = self._run_path_targets(entry, ctx)
 
@@ -751,6 +783,27 @@ class StorageCleanupService:
         removed = max(0, before_count - after_count)
         failed = after_count
         return freed, removed, failed, 0
+
+    def _run_catalog_optional(
+        self, entry: PreviewEntry, ctx: CleanupContext
+    ) -> tuple[int, int, int, int]:
+        """Through the catalog client, so the switch turns off first and no
+        download puts the files back."""
+        before = list_action_targets("catalog_optional", ctx)
+        if not before:
+            return 0, 0, 0, len(entry.targets)
+        if ctx.remove_catalog_optional is not None:
+            res = ctx.remove_catalog_optional()
+            if res.get("success") is False:
+                raise OSError(str(res.get("error") or "Could not remove the data"))
+        else:
+            allowed = _allowed_roots("catalog_optional", ctx)
+            for path in package_data_files(ctx.data_dir()):
+                if _path_strictly_inside_roots(path, allowed):
+                    _safe_delete(path)
+        after = list_action_targets("catalog_optional", ctx)
+        freed = max(0, sum(t.bytes for t in before) - sum(t.bytes for t in after))
+        return freed, len(before) - len(after), len(after), 0
 
     def _run_path_targets(
         self, entry: PreviewEntry, ctx: CleanupContext
@@ -889,6 +942,14 @@ class StorageCleanupService:
                     b_sum += m.bytes
                     f_sum += m.files
             _set_cat("cover_cache", b_sum, f_sum)
+
+        elif action == "catalog_optional":
+            sizes = [measure(path) for path in package_data_files(data_dir)]
+            _set_cat(
+                "catalog_optional",
+                sum(m.bytes for m in sizes),
+                sum(m.files for m in sizes),
+            )
 
         # Refresh action summary for the action that ran.
         remaining = list_action_targets(action, ctx)

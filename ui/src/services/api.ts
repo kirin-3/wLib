@@ -40,6 +40,11 @@ export interface GameScreenshotsResponse extends ApiBasicResponse {
   screenshots: { thumb: string; full: string }[];
   source: "catalog" | "library";
   in_catalog: boolean;
+  /**
+   * `unavailable`: an itch.io listing is in use and no optional gallery
+   * package matches the installed catalog. `none`: no listing it covers.
+   */
+  optional_gallery?: "available" | "unavailable" | "none";
 }
 
 export interface ApiErrorResult {
@@ -2050,6 +2055,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
   catalog_enabled?: boolean;
+  /** Device-local: download optional catalog packages (gallery references). */
+  catalog_optional_data?: boolean;
   /** Provider ids turned off in Settings. In backups and sync. */
   sources_off?: string[];
   /** Device-local: override shared sources_off on this device alone. */
@@ -2369,6 +2376,7 @@ export interface SettingsResponse extends GamescopeSettings {
   save_backup_keep: SaveBackupKeep;
   providers: SourceProvider[];
   catalog_enabled: boolean;
+  catalog_optional_data: boolean;
   /** Shared provider ids the user turned off in Settings, in provider order. */
   sources_off: string[];
   /** Device-local: true when this device overrides shared sources_off. */
@@ -2403,7 +2411,8 @@ export type StorageCleanupActionId =
   | "save_backups"
   | "proton_builds"
   | "cover_cache"
-  | "bepinex_cache";
+  | "bepinex_cache"
+  | "catalog_optional";
 
 /**
  * How much a cleanup action can lose: `safe` caches and leftovers come back by
@@ -2550,6 +2559,24 @@ export interface CatalogSourceStatus {
   updated_at: string | null;
 }
 
+export interface CatalogOptionalPackage {
+  /** Bytes on disk. */
+  size: number;
+  /** Listings the package covers. */
+  rows: number;
+  /** False when it was verified for another catalog build; then it is not read. */
+  active: boolean;
+  installed_at?: string | null;
+}
+
+/** Optional catalog data: device-local, off by default. */
+export interface CatalogOptionalStatus {
+  enabled: boolean;
+  packages: Record<string, CatalogOptionalPackage>;
+  last_check?: string | null;
+  last_error?: string | null;
+}
+
 export interface CatalogStatusResponse extends ApiBasicResponse {
   enabled?: boolean;
   installed?: boolean;
@@ -2559,6 +2586,7 @@ export interface CatalogStatusResponse extends ApiBasicResponse {
   last_error?: string | null;
   checking?: boolean;
   started?: boolean;
+  optional?: CatalogOptionalStatus;
 }
 
 export type OnboardingStatus = "" | "done" | "skipped";
@@ -4171,6 +4199,11 @@ class ApiService {
 
   async getCatalogStatus(): Promise<CatalogStatusResponse> {
     return this.invoke<CatalogStatusResponse>("get_catalog_status");
+  }
+
+  /** Turns optional catalog data off and deletes it; the core catalog stays. */
+  async removeCatalogOptionalData(): Promise<CatalogStatusResponse> {
+    return this.invoke<CatalogStatusResponse>("remove_catalog_optional_data");
   }
 
   async checkCatalogNow(): Promise<CatalogStatusResponse> {

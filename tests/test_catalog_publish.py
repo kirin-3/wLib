@@ -148,3 +148,191 @@ def test_publish_refusal_rules():
     )
     # A source that was never published can't drop.
     assert publish_refusal(counts(f95=100), counts(f95=100, dlsite=0)) == ""
+
+
+def _package(tmp_path, urls=("https://img.itch.zone/a.png",)):
+    from catalog_server.packages import GalleryListing, build_gallery_package
+
+    package = build_gallery_package(
+        [GalleryListing("itch", "studio/game", "2026-12-01T00:00:00Z", tuple(urls))],
+        str(tmp_path / "packages"),
+    )
+    assert package is not None
+    return package
+
+
+def test_packages_upload_before_the_manifest(tmp_path):
+    storage = MemoryStorage()
+    snapshot = _snapshot(tmp_path)
+    package = _package(tmp_path)
+    manifest = publish(storage, snapshot, SOURCES, packages=[package])
+    package_key = f"v1/packages/{package.name}"
+    assert storage.order == [
+        "v1/snapshots/catalog-20261027T051209Z.sqlite.xz",
+        package_key,
+        "v1/generations/catalog-20261027T051209Z.json",
+        "v1/manifest.json",
+    ]
+    assert (
+        storage.objects[package_key]["cache"] == "public, max-age=31536000, immutable"
+    )
+    assert manifest["packages"] == [
+        {
+            "kind": "gallery",
+            "format": 1,
+            "core_sha256": snapshot.sha256,
+            "path": package_key,
+            "size": package.size,
+            "sha256": package.sha256,
+            "uncompressed_size": package.uncompressed_size,
+            "rows": 1,
+        }
+    ]
+    # The manifest carries descriptors only: no staging state or references.
+    text = storage.objects["v1/manifest.json"]["data"].decode()
+    assert "img.itch.zone" not in text and "itch_gallery" not in text
+    assert len(text) < 64 * 1024
+
+
+def test_failed_package_upload_still_publishes_the_core(tmp_path, caplog):
+    storage = MemoryStorage(fail_on="v1/packages/")
+    snapshot = _snapshot(tmp_path)
+    with caplog.at_level(logging.ERROR):
+        manifest = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)])
+    assert "packages" not in manifest
+    assert storage.order == [
+        "v1/snapshots/catalog-20261027T051209Z.sqlite.xz",
+        "v1/manifest.json",
+    ]
+    assert json.loads(storage.objects["v1/manifest.json"]["data"]) == manifest
+
+
+def test_failed_generation_record_advertises_no_package(tmp_path):
+    storage = MemoryStorage(fail_on="v1/generations/")
+    snapshot = _snapshot(tmp_path)
+    manifest = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)])
+    assert "packages" not in manifest
+    # The unadvertised upload is not protected and goes at the prune.
+    assert not storage.list_keys("v1/packages/")
+
+
+def test_oversized_manifest_drops_packages(tmp_path, monkeypatch):
+    import catalog_server.publish as publish_module
+
+    storage = MemoryStorage()
+    snapshot = _snapshot(tmp_path)
+    limit = len(
+        publish_module._encode(publish_module.build_manifest(snapshot, SOURCES))
+    )
+    monkeypatch.setattr(publish_module, "MAX_MANIFEST_BYTES", limit)
+    manifest = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)])
+    assert "packages" not in manifest
+
+
+def test_identical_package_is_reused_for_a_new_core(tmp_path):
+    storage = MemoryStorage()
+    package = _package(tmp_path)
+    first = publish(
+        storage,
+        _snapshot(tmp_path / "a", "2026-10-27T05:00:00Z"),
+        SOURCES,
+        packages=[package],
+    )
+    storage.order.clear()
+    second_snapshot = _snapshot(tmp_path / "b", "2026-10-28T05:00:00Z")
+    second = publish(storage, second_snapshot, SOURCES, packages=[package])
+    # No second upload; the new manifest declares the same bytes for its core.
+    assert f"v1/packages/{package.name}" not in storage.order
+    assert second["packages"][0]["sha256"] == first["packages"][0]["sha256"]
+    assert second["packages"][0]["core_sha256"] == second_snapshot.sha256
+
+
+def test_package_retention_follows_retained_snapshots(tmp_path, monkeypatch):
+    import catalog_server.publish as publish_module
+
+    monkeypatch.setattr(publish_module, "SNAPSHOTS_TO_KEEP", 2)
+    storage = MemoryStorage()
+    names = []
+    for day in (1, 2, 3):
+        package = _package(tmp_path / f"p{day}", [f"https://img.itch.zone/{day}.png"])
+        names.append(f"v1/packages/{package.name}")
+        stamp = f"2026-10-0{day}T05:00:00Z"
+        _ = publish(
+            storage,
+            _snapshot(tmp_path / f"s{day}", stamp),
+            SOURCES,
+            packages=[package],
+        )
+    # Day 1's snapshot left retention, so did its package and record.
+    assert sorted(storage.list_keys("v1/packages/")) == sorted(names[1:])
+    assert sorted(storage.list_keys("v1/generations/")) == [
+        "v1/generations/catalog-20261002T050000Z.json",
+        "v1/generations/catalog-20261003T050000Z.json",
+    ]
+    # A core-only publish keeps the packages earlier retained snapshots need.
+    _ = publish(storage, _snapshot(tmp_path / "s4", "2026-10-04T05:00:00Z"), SOURCES)
+    assert storage.list_keys("v1/packages/") == [names[2]]
+
+
+def test_unreadable_generation_record_keeps_every_package(tmp_path):
+    storage = MemoryStorage()
+    package = _package(tmp_path)
+    _ = publish(
+        storage,
+        _snapshot(tmp_path / "a", "2026-10-01T05:00:00Z"),
+        SOURCES,
+        packages=[package],
+    )
+    storage.objects["v1/generations/catalog-20261001T050000Z.json"]["data"] = b"{"
+    storage.objects["v1/packages/gallery-" + "0" * 64 + ".sqlite.xz"] = {"data": b""}
+    _ = publish(storage, _snapshot(tmp_path / "b", "2026-10-02T05:00:00Z"), SOURCES)
+    assert len(storage.list_keys("v1/packages/")) == 2
+
+
+def test_baseline_reader_accepts_a_manifest_with_packages(tmp_path, monkeypatch):
+    """The released reader ignores unknown keys: a manifest with packages
+    installs the core exactly as before."""
+    from core.catalog import CatalogClient
+
+    storage = MemoryStorage()
+    snapshot = _snapshot(tmp_path)
+    _ = publish(storage, snapshot, SOURCES, packages=[_package(tmp_path)])
+
+    class _Body:
+        def __init__(self, data):
+            self.data, self.at = data, 0
+
+        def read(self, amt=None):
+            end = len(self.data) if amt is None else self.at + amt
+            chunk, self.at = self.data[self.at : end], min(end, len(self.data))
+            return chunk
+
+        def close(self):
+            pass
+
+    requested = []
+
+    def opener(url, headers):
+        requested.append(url)
+        return _Body(storage.objects[url.split("/", 3)[3]]["data"])
+
+    monkeypatch.setenv("WLIB_CATALOG_MANIFEST_URL", "https://cdn.test/v1/manifest.json")
+    client = CatalogClient(str(tmp_path / "app"), app_version="test", opener=opener)
+    assert client.check()["updated"] is True
+    # Optional data is off by default: only the manifest and the core.
+    assert requested == [
+        "https://cdn.test/v1/manifest.json",
+        "https://cdn.test/v1/snapshots/catalog-20261027T051209Z.sqlite.xz",
+    ]
+
+
+def test_oversized_core_manifest_preserves_previous_generation(tmp_path, monkeypatch):
+    import catalog_server.publish as publish_module
+
+    storage = MemoryStorage()
+    publish(storage, _snapshot(tmp_path / "old"), SOURCES)
+    before = storage.get_bytes("v1/manifest.json")
+    monkeypatch.setattr(publish_module, "MAX_MANIFEST_BYTES", 100)
+    with pytest.raises(ValueError, match="size limit"):
+        publish(storage, _snapshot(tmp_path / "new", "2026-10-28T05:00:00Z"), SOURCES)
+    assert storage.get_bytes("v1/manifest.json") == before

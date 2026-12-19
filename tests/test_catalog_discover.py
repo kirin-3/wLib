@@ -1010,3 +1010,36 @@ def test_secondary_developer_is_searchable_but_not_a_match(index: Path) -> None:
     assert decision.status == "none"
     alternate, _ = match_name(index, folder="日本語タイトル")
     assert alternate.status == "sure"
+
+
+def test_discover_index_never_reads_the_optional_gallery(tmp_path):
+    """The gallery package sits beside the core; Discover indexes the core alone."""
+    from catalog_server.packages import GalleryListing, build_gallery_package
+
+    catalog = make_catalog(tmp_path)
+    package = build_gallery_package(
+        [
+            GalleryListing(
+                "itch",
+                "creator/game",
+                "2026-12-01T00:00:00Z",
+                ("https://img.itch.zone/s/indexed.png",),
+            )
+        ],
+        str(tmp_path / "pkg"),
+    )
+    assert package is not None
+    packages = Path(catalog).parent / "catalog-packages"
+    packages.mkdir()
+    import lzma
+
+    (packages / "gallery.db").write_bytes(
+        lzma.decompress(Path(package.path).read_bytes())
+    )
+    target = tmp_path / "index.sqlite"
+    with_package = build_index(catalog, target, catalog_sha256="abc")
+    data = target.read_bytes()
+    assert b"img.itch.zone" not in data and b"gallery" not in data
+    (packages / "gallery.db").unlink()
+    without = build_index(catalog, tmp_path / "index2.sqlite", catalog_sha256="abc")
+    assert with_package.entries == without.entries

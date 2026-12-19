@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { CatalogStatusResponse } from "../services/api";
+import { formatStorageBytes } from "./storage.ts";
 
 export const CATALOG_SOURCE_LABELS: Record<string, string> = {
   f95: "F95Zone",
@@ -50,3 +51,23 @@ export const catalogSummary = (status: CatalogStatusResponse | null): string => 
   if (!status.installed) return "Not downloaded yet.";
   return `Built ${formatCatalogTime(status.built_at)}.`;
 };
+
+/** One line on optional catalog data (device-local, off by default). */
+export const catalogOptionalSummary = (status: CatalogStatusResponse | null): string => {
+  if (!status || status.success === false) return "";
+  if (!status.enabled) return "Turn on the game catalog to use optional data.";
+  const optional = status.optional;
+  if (!optional?.enabled) return "Off. wLib downloads no optional data.";
+  const gallery = optional.packages.gallery;
+  if (gallery?.active) {
+    const games = gallery.rows === 1 ? "1 itch.io game" : `${gallery.rows.toLocaleString()} itch.io games`;
+    return `Screenshot links for ${games}, ${formatStorageBytes(gallery.size)}.`;
+  }
+  if (gallery) return "Waiting for data that matches the installed catalog.";
+  if (status.checking) return "Downloading optional data…";
+  return "Not downloaded yet.";
+};
+
+/** Bytes the optional packages use on disk. */
+export const catalogOptionalBytes = (status: CatalogStatusResponse | null): number =>
+  Object.values(status?.optional?.packages ?? {}).reduce((sum, item) => sum + Math.max(0, item.size), 0);

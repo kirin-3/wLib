@@ -32,6 +32,7 @@ from datetime import UTC, datetime
 from typing import Literal, TypedDict, cast, final
 
 from core import power
+from core.catalog import package_data_files
 from core.archive_install import (
     absolute_game_path,
     destination_forms,
@@ -72,6 +73,7 @@ CATEGORY_ORDER: tuple[tuple[str, str], ...] = (
     ("cover_cache", "Cover cache"),
     ("other_caches", "Other caches"),
     ("catalog", "Catalog"),
+    ("catalog_optional", "Optional catalog data"),
     ("logs_and_backups", "Logs and database backups"),
 )
 
@@ -1348,6 +1350,11 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         file_path = os.path.join(data_dir, name)
         if os.path.lexists(file_path) and not os.path.islink(file_path):
             _ = add_unit("catalog", file_path, "Catalog")
+
+    # 10b. Optional catalog data (`catalog-packages/`): device-local packages
+    # the user turned on, apart from the core catalog so they can go alone.
+    for package in package_data_files(data_dir):
+        _ = add_unit("catalog_optional", package, "Optional catalog data")
 
     # 11. Logs and database backups (`logs/`, `db-backups/`).
     for name in ("logs", "db-backups"):
