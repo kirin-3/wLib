@@ -2,8 +2,9 @@
 """Build optional enrichment packages beside the core snapshot.
 
 A package is a small SQLite database, xz-compressed and named after its own
-SHA-256. It holds data most apps never show (today: itch.io screenshot
-references), so the core snapshot does not grow for every user. The package
+SHA-256. It holds data most apps never show (itch.io screenshots, DLsite
+samples, Steam screenshots and artwork roles), so the core snapshot does
+not grow for every user. The package
 has no build time in it: the same content gives the same file, and a later
 manifest can declare those bytes again for its new core.
 """
@@ -20,6 +21,7 @@ from typing import cast
 from core.catalog_format import (
     GALLERY_PACKAGE_SCHEMA,
     GALLERY_ROLE_SCREENSHOT,
+    GALLERY_ROLES,
     MAX_GALLERY_IMAGES,
     MAX_PACKAGE_BYTES,
     MAX_PACKAGE_UNCOMPRESSED_BYTES,
@@ -45,6 +47,12 @@ class GalleryListing:
     listing_id: str
     revision: str
     urls: tuple[str, ...]
+    # The role of each URL, same order; empty means all screenshots.
+    roles: tuple[str, ...] = ()
+
+    def assets(self) -> list[tuple[str, str]]:
+        roles = self.roles or (GALLERY_ROLE_SCREENSHOT,) * len(self.urls)
+        return list(zip(roles, self.urls, strict=True))
 
 
 @dataclass(frozen=True)
@@ -100,6 +108,74 @@ def gallery_listings(catalog: CatalogStore, state: StateStore) -> list[GalleryLi
     return listings
 
 
+# Store providers: the core column that holds the revision staged
+# references were read at (DLsite: the details read time; Steam: the asset
+# change time). A listing whose core row moved on is left out.
+_STORE_REVISIONS: dict[str, tuple[str, str, str]] = {
+    "dlsite": ("dlsite_works", "product_id", "details_checked_at"),
+    "steam": ("steam_apps", "app_id", "asset_revision"),
+}
+
+
+def _store_revisions(catalog: CatalogStore, provider: str) -> dict[str, str]:
+    table, key, column = _STORE_REVISIONS[provider]
+    columns = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            catalog.conn.execute(f"PRAGMA table_info({table})").fetchall(),
+        )
+    }
+    if column not in columns:
+        return {}
+    rows = cast(
+        list[tuple[object, object]],
+        catalog.conn.execute(
+            f"SELECT {key}, {column} FROM {table} "
+            + f"WHERE removed_at IS NULL AND {column} IS NOT NULL"
+        ).fetchall(),
+    )
+    return {str(listing_id): str(revision) for listing_id, revision in rows}
+
+
+def store_gallery_listings(
+    catalog: CatalogStore, state: StateStore
+) -> list[GalleryListing]:
+    """Staged DLsite samples and Steam artwork that still match their core
+    row's revision, on the provider's image hosts only, each URL once per
+    listing, in staged order, at most MAX_GALLERY_IMAGES."""
+    listings: list[GalleryListing] = []
+    for provider in _STORE_REVISIONS:
+        current = _store_revisions(catalog, provider)
+        for listing_id, (revision, assets) in sorted(
+            state.provider_gallery(provider).items()
+        ):
+            if current.get(listing_id) != revision:
+                continue
+            kept: list[tuple[str, str]] = []
+            for role, url in assets:
+                if (
+                    role not in GALLERY_ROLES
+                    or any(url == seen for _role, seen in kept)
+                    or not gallery_url_allowed(provider, url)
+                ):
+                    continue
+                kept.append((role, url))
+                if len(kept) >= MAX_GALLERY_IMAGES:
+                    break
+            if kept:
+                listings.append(
+                    GalleryListing(
+                        provider,
+                        listing_id,
+                        revision,
+                        tuple(url for _role, url in kept),
+                        tuple(role for role, _url in kept),
+                    )
+                )
+    return listings
+
+
 def _write_gallery_db(path: str, listings: Sequence[GalleryListing]) -> tuple[int, int]:
     conn = sqlite3.connect(path)
     try:
@@ -116,8 +192,8 @@ def _write_gallery_db(path: str, listings: Sequence[GalleryListing]) -> tuple[in
                 ],
             )
             for listing in listings:
-                for position, url in enumerate(listing.urls):
-                    key = (listing.provider, GALLERY_ROLE_SCREENSHOT, url)
+                for position, (role, url) in enumerate(listing.assets()):
+                    key = (listing.provider, role, url)
                     asset_id = assets.get(key)
                     if asset_id is None:
                         asset_id = assets[key] = len(assets) + 1
@@ -211,7 +287,13 @@ def build_packages(
     """Every optional package for this core. A failure leaves it out: the core
     publishes without optional data."""
     try:
-        package = build_gallery_package(gallery_listings(catalog, state), out_dir)
+        package = build_gallery_package(
+            [
+                *gallery_listings(catalog, state),
+                *store_gallery_listings(catalog, state),
+            ],
+            out_dir,
+        )
     except Exception:  # noqa: BLE001 - optional data must not block the core
         log.exception("building the gallery package failed; publishing the core only")
         return []

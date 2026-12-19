@@ -15,11 +15,15 @@ from typing import TYPE_CHECKING, TypedDict, cast
 from urllib.parse import urlsplit, urlunsplit
 
 if TYPE_CHECKING:
+    from core.catalog_packages import GalleryReference
     from core.sources.base import SourceValues
 
 from core import database, f95zone, lewdcorner
 from core.catalog import CATALOG_FILE, CATALOG_OPTIONAL_SETTING
 from core.catalog_format import (
+    GALLERY_ART_ROLES,
+    GALLERY_ROLE_SCREENSHOT,
+    GALLERY_ROLE_SCREENSHOT_MATURE,
     ryuu_cover_allowed,
     LISTING_PREVIEW_COLUMNS,
     LISTING_PREVIEWS_TABLE,
@@ -2299,6 +2303,32 @@ OBSERVATION_KEYS: tuple[str, ...] = (
     "title_languages",  # Anime-Sharing: language words in the thread title
     "version",  # Anime-Sharing: the number of an explicit version marker
     "preview_url",  # a qualified list preview, only while remote images may load
+    # Store facts (enrich-store-provider-metadata), DLsite and Steam:
+    "languages",  # DLsite: languages its verified option codes name
+    "language_support",  # Steam: [{language, interface, audio, subtitles}]
+    "publishers",  # Steam: publishers, never the developer
+    "series",  # DLsite series name or Steam franchises: a store series
+    "creators",  # DLsite: credited roles ({role: [names]})
+    "editions",  # DLsite: the product numbers of one edition group
+    "translation_role",  # DLsite: "original" or "translation" (product link only)
+    "translation_of",  # DLsite: the original product number of a translation
+    "translations",  # DLsite: product numbers of translations of this work
+    "translation_language",
+    "review_score",  # Steam review category, 1 through 9
+    "review_label",  # Steam's own review label ("Very Positive")
+    "review_percent",  # Steam: percent positive, the original scale
+    "review_count",
+    "release_precision",  # Steam: day, month, quarter or year
+    "release_planned",  # Steam: an upcoming app's planned period at that precision
+    "coming_soon",  # Steam: True for an upcoming app
+    "coming_soon_text",  # Steam's message for an upcoming app
+    "original_release_date",  # Steam: the original release (ISO date)
+    "early_access",  # Steam: True in early access
+    "listing_updated",  # DLsite: the listing's last edit (not a file change)
+    "file_date",  # DLsite: the content file's own date
+    "file_type",
+    "file_size",  # bytes
+    "artwork",  # Steam: {role: url} from the optional gallery package
     "observed_at",  # when the catalog builder read these values
 )
 
@@ -2535,6 +2565,288 @@ def _animesharing_observations(
     return results
 
 
+def _json_value(value: object) -> object:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        return cast(object, json.loads(value))
+    except ValueError:
+        return None
+
+
+def _set_day(target: dict[str, object], key: str, value: object) -> None:
+    """A store date ("2026-12-18 22:08:34" or an ISO date) as its day."""
+    match = re.match(
+        r"(\d{4}-\d{2}-\d{2})(?:[ T]\d{2}:\d{2}:\d{2}Z?)?$", _clean_text(value)
+    )
+    if match:
+        target[key] = match.group(1)
+
+
+_DLSITE_OBSERVED = (
+    "released_at",
+    "languages",
+    "series_name",
+    "translation_role",
+    "translation_original",
+    "translation_children",
+    "translation_language",
+    "creators",
+    "platforms",
+    "editions",
+    "listing_updated_at",
+    "file_date",
+    "file_type",
+    "file_size",
+    "last_seen",
+)
+_DLSITE_PLATFORMS = {"pc": "windows", "android": "android", "ios": "ios"}
+_TRANSLATION_ROLES = frozenset({"original", "translation"})
+
+
+def _dlsite_observations(
+    conn: sqlite3.Connection, ids: Sequence[str]
+) -> dict[str, dict[str, object]]:
+    """DLsite edition evidence. Product links are evidence only: they never
+    move a purchase, a group or a user series."""
+    if "dlsite_works" not in _catalog_tables(conn):
+        return {}
+    columns = _table_columns(conn, "dlsite_works")
+    present = [name for name in _DLSITE_OBSERVED if name in columns]
+    if "removed_at" not in columns or not set(present) - {"released_at", "last_seen"}:
+        return {}
+    keys = sorted({str(value).strip().upper() for value in ids if str(value).strip()})
+    results: dict[str, dict[str, object]] = {}
+    for offset in range(0, len(keys), 500):
+        chunk = keys[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT product_id, {', '.join(present)} FROM dlsite_works "
+                + f"WHERE removed_at IS NULL AND product_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            observed: dict[str, object] = {}
+            _set_list(observed, "languages", data.get("languages"))
+            if series := _clean_text(data.get("series_name")):
+                observed["series"] = [series]
+            role = _clean_text(data.get("translation_role"))
+            if role in _TRANSLATION_ROLES:
+                observed["translation_role"] = role
+            _set_text(observed, "translation_of", data.get("translation_original"))
+            _set_list(observed, "translations", data.get("translation_children"))
+            _set_text(
+                observed, "translation_language", data.get("translation_language")
+            )
+            creators = _json_value(data.get("creators"))
+            if isinstance(creators, dict):
+                credits: dict[str, list[str]] = {}
+                for key, value in cast(dict[object, object], creators).items():
+                    names = [
+                        name.strip()
+                        for name in (
+                            cast(list[object], value) if isinstance(value, list) else []
+                        )
+                        if isinstance(name, str) and name.strip()
+                    ]
+                    if names:
+                        credits[str(key)] = names
+                if credits:
+                    observed["creators"] = credits
+            platforms = [
+                _DLSITE_PLATFORMS[name]
+                for name in _strings(data.get("platforms"))
+                if name in _DLSITE_PLATFORMS
+            ]
+            if platforms:
+                observed["platforms"] = list(dict.fromkeys(platforms))
+            editions = _json_value(data.get("editions"))
+            if isinstance(editions, list):
+                kept: list[dict[str, object]] = []
+                for entry in cast(list[object], editions):
+                    if not isinstance(entry, dict):
+                        continue
+                    item = cast(dict[str, object], entry)
+                    product = _clean_text(item.get("product_id"))
+                    if not product:
+                        continue
+                    edition: dict[str, object] = {"product_id": product}
+                    _set_text(edition, "label", item.get("label"))
+                    languages = item.get("languages")
+                    if isinstance(languages, list):
+                        _set_list(edition, "languages", json.dumps(languages))
+                    kept.append(edition)
+                if len(kept) > 1:
+                    observed["editions"] = kept
+            _set_day(observed, "release_date", data.get("released_at"))
+            _set_day(observed, "listing_updated", data.get("listing_updated_at"))
+            _set_day(observed, "file_date", data.get("file_date"))
+            _set_text(observed, "file_type", data.get("file_type"))
+            size = data.get("file_size")
+            if isinstance(size, int) and not isinstance(size, bool) and size > 0:
+                observed["file_size"] = size
+            if observed and (at := _clean_text(data.get("last_seen"))):
+                observed["observed_at"] = at
+            if observed:
+                results[str(data["product_id"])] = observed
+    return results
+
+
+_STEAM_OBSERVED = (
+    "released_at",
+    "publishers",
+    "franchises",
+    "rating",
+    "review_count",
+    "review_label",
+    "review_score",
+    "release_precision",
+    "release_planned",
+    "coming_soon",
+    "coming_soon_text",
+    "original_released_at",
+    "early_access",
+    "languages",
+    "platforms",
+    "last_seen",
+)
+_STEAM_PLATFORMS = frozenset({"windows", "mac", "linux"})
+_RELEASE_PRECISIONS = frozenset({"day", "month", "quarter", "year"})
+
+
+def _steam_language_support(value: object) -> list[dict[str, object]]:
+    support: list[dict[str, object]] = []
+    if not isinstance(value, list):
+        return support
+    for entry in cast(list[object], value):
+        if not isinstance(entry, dict):
+            continue
+        item = cast(dict[str, object], entry)
+        name = _clean_text(item.get("language"))
+        roles = {
+            key: item.get(key) is True for key in ("interface", "audio", "subtitles")
+        }
+        if name and any(roles.values()):
+            support.append({"language": name, **roles})
+    return support
+
+
+def _steam_observations(
+    conn: sqlite3.Connection, ids: Sequence[str], artwork_allowed: bool
+) -> dict[str, dict[str, object]]:
+    """Typed Steam store facts. Store data never implies a purchase, a build
+    version or a managed installation."""
+    if "steam_apps" not in _catalog_tables(conn):
+        return {}
+    columns = _table_columns(conn, "steam_apps")
+    present = [name for name in _STEAM_OBSERVED if name in columns]
+    numbers = _sqlite_ids(list(ids))
+    if "removed_at" not in columns or not numbers or not present:
+        return {}
+    results: dict[str, dict[str, object]] = {}
+    for offset in range(0, len(numbers), 500):
+        chunk = numbers[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT app_id, {', '.join(present)} FROM steam_apps "
+                + f"WHERE removed_at IS NULL AND app_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            observed: dict[str, object] = {}
+            _set_list(observed, "publishers", data.get("publishers"))
+            _set_list(observed, "series", data.get("franchises"))
+            support = _steam_language_support(_json_value(data.get("languages")))
+            if support:
+                observed["language_support"] = support
+            platforms = [
+                name
+                for name in _strings(data.get("platforms"))
+                if name in _STEAM_PLATFORMS
+            ]
+            if platforms:
+                observed["platforms"] = platforms
+            percent = data.get("rating")
+            count = data.get("review_count")
+            if (
+                isinstance(percent, int | float)
+                and not isinstance(percent, bool)
+                and isinstance(count, int)
+                and count > 0
+            ):
+                score = data.get("review_score")
+                if isinstance(score, int) and 1 <= score <= 9:
+                    observed["review_score"] = score
+                observed["review_percent"] = round(float(percent))
+                observed["review_count"] = count
+                _set_text(observed, "review_label", data.get("review_label"))
+            _set_day(observed, "release_date", data.get("released_at"))
+            precision = _clean_text(data.get("release_precision"))
+            if precision in _RELEASE_PRECISIONS:
+                observed["release_precision"] = precision
+                _set_text(observed, "release_planned", data.get("release_planned"))
+            if data.get("coming_soon") == 1:
+                observed["coming_soon"] = True
+                _set_text(observed, "coming_soon_text", data.get("coming_soon_text"))
+            if data.get("early_access") == 1:
+                observed["early_access"] = True
+            _set_day(
+                observed, "original_release_date", data.get("original_released_at")
+            )
+            if observed and (at := _clean_text(data.get("last_seen"))):
+                observed["observed_at"] = at
+            if observed:
+                results[str(data["app_id"])] = observed
+    if artwork_allowed and results:
+        art = store_gallery("steam", list(results), GALLERY_ART_ROLES)
+        for listing_id, refs in art.items():
+            if listing_id in results:
+                results[listing_id]["artwork"] = {
+                    ref.get("role", ""): ref["url"] for ref in refs if ref.get("role")
+                }
+    return results
+
+
+def store_gallery(
+    provider: str, listing_ids: Sequence[str], roles: Sequence[str]
+) -> dict[str, list[GalleryReference]]:
+    """DLsite or Steam references of the given roles from the optional
+    gallery package, by listing ID; {} when optional data is off or no
+    package matches the installed core. Never a request."""
+    from core.catalog_packages import gallery_references
+
+    if (
+        provider not in ("dlsite", "steam")
+        or database.get_setting("catalog_enabled") == "0"
+        or database.get_setting(CATALOG_OPTIONAL_SETTING) != "true"
+    ):
+        return {}
+    return gallery_references(
+        str(Path(database.DB_PATH).parent), provider, listing_ids, roles
+    )
+
+
+def store_screenshots(provider: str, listing_id: str) -> list[str] | None:
+    """A store listing's screenshots (Steam: all-ages and mature, in Steam's
+    order; DLsite: samples) from the optional gallery package, or None."""
+    refs = store_gallery(
+        provider,
+        [listing_id],
+        (GALLERY_ROLE_SCREENSHOT, GALLERY_ROLE_SCREENSHOT_MATURE),
+    )
+    key = listing_id.strip().upper() if provider == "dlsite" else listing_id.strip()
+    found = refs.get(key)
+    return [ref["url"] for ref in found] if found else None
+
+
 def catalog_listing_observations(
     identities: Sequence[tuple[str, str]],
     *,
@@ -2588,6 +2900,12 @@ def catalog_listing_observations(
                     found = _ryuu_observations(conn, ids)
                 elif site == "animesharing":
                     found = _animesharing_observations(
+                        conn, ids, policy.automatic_game_network_allowed
+                    )
+                elif site == "dlsite":
+                    found = _dlsite_observations(conn, ids)
+                elif site == "steam":
+                    found = _steam_observations(
                         conn, ids, policy.automatic_game_network_allowed
                     )
                 else:

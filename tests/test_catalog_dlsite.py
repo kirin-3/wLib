@@ -756,3 +756,181 @@ def test_the_fresh_check_and_a_sweep_step_use_their_lanes(tmp_path):
     found = lanes(ctx.state, "dlsite")
     assert found[:fresh] == ["fresh"] * fresh
     assert found[fresh:] and set(found[fresh:]) == {"background"}
+
+
+# --- Edition evidence (enrich-store-provider-metadata) ----------------------
+
+
+def _translation(**fields: object) -> dict[str, object]:
+    info: dict[str, object] = {
+        "is_translation_agree": False,
+        "is_volunteer": False,
+        "is_original": True,
+        "is_parent": False,
+        "is_child": False,
+        "original_workno": None,
+        "parent_workno": None,
+        "child_worknos": [],
+        "lang": None,
+    }
+    info.update(fields)
+    return info
+
+
+def test_verified_language_codes_and_unknown_codes():
+    from catalog_server.sources.dlsite import batch_evidence
+
+    evidence = batch_evidence(
+        {"options": "SND#MS2#JPN#ENG#CHI#CHI_HANS#KO_KR#OTL#XYZ_NEW#bad code"}
+    )
+    # Every code stays as written; only verified ones name a language.
+    assert evidence["options"] == [
+        "SND",
+        "MS2",
+        "JPN",
+        "ENG",
+        "CHI",
+        "CHI_HANS",
+        "KO_KR",
+        "OTL",
+        "XYZ_NEW",
+    ]
+    assert evidence["languages"] == [
+        "Japanese",
+        "English",
+        "Chinese (Simplified)",
+        "Korean",
+    ]
+    # A plain Chinese code alone is kept; unknown codes give no language.
+    assert batch_evidence({"options": "CHI#OTL"})["languages"] == ["Chinese"]
+    assert batch_evidence({"options": "XYZ#SND"})["languages"] == []
+    assert batch_evidence({"options": None}) == {"options": [], "languages": []}
+
+
+def test_an_answer_without_the_keys_gives_no_evidence():
+    from catalog_server.sources.dlsite import batch_evidence
+
+    # Older or partial answers must not clear what a fuller answer stored.
+    assert batch_evidence({"work_name": "x"}) == {}
+
+
+def test_series_and_translation_links_are_qualified_evidence():
+    from catalog_server.sources.dlsite import batch_evidence
+
+    original = batch_evidence(
+        {
+            "title_id": "SRI0000059914",
+            "title_name": "壁尻",
+            "translation_info": _translation(
+                is_parent=True, child_worknos=["RJ01900001", "bogus", "RJ01900001"]
+            ),
+        }
+    )
+    assert original["series_id"] == "SRI0000059914"
+    assert original["series_name"] == "壁尻"
+    assert original["translation_role"] == "original"
+    assert original["translation_children"] == ["RJ01900001"]
+    child = batch_evidence(
+        {
+            "title_id": "not-a-series",
+            "title_name": "x",
+            "translation_info": _translation(
+                is_original=False,
+                is_child=True,
+                original_workno="RJ01795246",
+                parent_workno="RJ01795246",
+                lang="ENG",
+            ),
+        }
+    )
+    assert child["series_id"] is None and child["series_name"] is None
+    assert child["translation_role"] == "translation"
+    assert child["translation_original"] == "RJ01795246"
+    assert child["translation_parent"] == "RJ01795246"
+    assert child["translation_language"] == "English"
+    # An original without translations has no role; an unknown code no language.
+    plain = batch_evidence({"translation_info": _translation(lang="XXX")})
+    assert plain["translation_role"] is None
+    assert plain["translation_language"] is None
+
+
+def test_editions_keep_their_own_rows_and_groups(tmp_path):
+    """An original and its translation stay two works in two groups: the
+    link is evidence on each row, never a merge."""
+    from catalog_server.groups import rebuild_groups
+
+    details = fixture_json("dlsite_product_info.json")
+    details["VJ01006811"].update(
+        options="JPN#SND",
+        title_id="SRI0000000001",
+        title_name="Series",
+        translation_info=_translation(is_parent=True, child_worknos=["VJ01006817"]),
+    )
+    details["VJ01006817"].update(
+        options="ENG",
+        title_id="SRI0000000001",
+        title_name="Series",
+        translation_info=_translation(
+            is_original=False,
+            is_child=True,
+            original_workno="VJ01006811",
+            parent_workno="VJ01006811",
+            lang="ENG",
+        ),
+    )
+    transport = _transport(details=details)
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.state.put("dlsite", "sweep_cursor", [1, 1])
+    DlsiteSource().sweep_step(ctx)
+    stored = rows(
+        ctx.catalog,
+        "SELECT product_id, languages, series_id, translation_role, "
+        + "translation_original, translation_children FROM dlsite_works "
+        + "ORDER BY product_id",
+    )
+    assert stored == [
+        (
+            "VJ01006811",
+            '["Japanese"]',
+            "SRI0000000001",
+            "original",
+            None,
+            '["VJ01006817"]',
+        ),
+        (
+            "VJ01006817",
+            '["English"]',
+            "SRI0000000001",
+            "translation",
+            "VJ01006811",
+            "[]",
+        ),
+    ]
+    _ = rebuild_groups(ctx.catalog)
+    groups = rows(
+        ctx.catalog,
+        "SELECT id, group_key FROM game_groups WHERE src = 'dlsite' ORDER BY id",
+    )
+    assert [work for work, _key in groups] == ["VJ01006811", "VJ01006817"]
+    assert groups[0][1] != groups[1][1]
+
+
+def test_a_partial_answer_keeps_stored_edition_evidence(tmp_path):
+    details = fixture_json("dlsite_product_info.json")
+    details["VJ01006811"]["title_id"] = "SRI0000000002"
+    details["VJ01006811"]["title_name"] = "Kept"
+    ctx, _ = make_context(tmp_path, _transport(details=details))
+    ctx.state.put("dlsite", "sweep_cursor", [1, 1])
+    DlsiteSource().sweep_step(ctx)
+    partial = fixture_json("dlsite_product_info.json")
+    for info in partial.values():
+        for key in ("options", "title_id", "title_name"):
+            info.pop(key, None)
+    ctx2, _ = make_context(tmp_path, _transport(details=partial))
+    ctx2.state.put("dlsite", "sweep_cursor", [1, 1])
+    DlsiteSource().sweep_step(ctx2)
+    assert rows(
+        ctx2.catalog,
+        "SELECT series_id, series_name, languages FROM dlsite_works "
+        + "WHERE product_id = 'VJ01006811'",
+    ) == [("SRI0000000002", "Kept", '["Japanese"]')]

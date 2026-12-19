@@ -147,3 +147,86 @@ test("a preview never follows redirects or sends credentials", async (t) => {
   request.mock.mockImplementation(async () => new Response(new Blob(["image"], { type: "image/png" })));
   assert.equal((await loadListingPreview(url, signal))?.type, "image/png");
 });
+
+test("Steam store facts keep language roles, publisher and the review scale", () => {
+  assert.deepEqual(
+    observationLabels({
+      language_support: [
+        { language: "English", interface: true, audio: true, subtitles: true },
+        { language: "French", interface: true, audio: false, subtitles: true },
+        { language: "Japanese", interface: false, audio: false, subtitles: true },
+      ],
+      platforms: ["windows", "mac"],
+      publishers: ["Big Publisher"],
+      series: ["Hades"],
+      review_label: "Overwhelmingly Positive",
+      review_percent: 96,
+      review_count: 23975,
+      release_date: "2020-09-17",
+      original_release_date: "2019-12-10",
+      artwork: { header: "https://shared.fastly.steamstatic.com/x/header.jpg" },
+    }),
+    [
+      "Windows, Mac",
+      "Released 2020-09-17",
+      // Subtitles alone are never shown as full audio.
+      "Languages: English (full audio), French, Japanese (subtitles only)",
+      "First released 2019-12-10",
+      "Publisher: Big Publisher",
+      "Store series: Hades",
+      "Overwhelmingly Positive (96% of 23,975 reviews)",
+    ],
+  );
+});
+
+test("an upcoming Steam app shows its planned period or message, never a day", () => {
+  assert.deepEqual(
+    observationLabels({ coming_soon: true, release_precision: "month", release_planned: "2032-10", early_access: true }),
+    ["Planned 2032-10", "Early access"],
+  );
+  assert.deepEqual(observationLabels({ coming_soon: true, coming_soon_text: "When it's done" }), ["When it's done"]);
+  assert.deepEqual(observationLabels({ coming_soon: true }), ["Coming soon"]);
+});
+
+test("DLsite edition evidence keeps listing edits and file dates apart", () => {
+  assert.deepEqual(
+    observationLabels({
+      languages: ["Japanese", "English"],
+      platforms: ["windows"],
+      series: ["Series"],
+      creators: { scenario: ["Writer A"], voice: ["Voice B", "Voice C"], unknown_role: [] },
+      editions: [
+        { product_id: "RJ01795246", label: "PC edition" },
+        { product_id: "RJ01795284" },
+      ],
+      translations: ["RJ01900001"],
+      listing_updated: "2026-12-18",
+      file_date: "2026-12-16",
+      file_type: "EXE",
+      file_size: 297419373,
+    }),
+    [
+      "Windows",
+      "Languages: Japanese, English",
+      "Store series: Series",
+      "Scenario: Writer A; Voice: Voice B, Voice C",
+      "Editions: PC edition, RJ01795284",
+      "Translations: RJ01900001",
+      "Listing edited 2026-12-18",
+      "File date 2026-12-16",
+      "File: EXE, 283.6 MB",
+    ],
+  );
+  assert.deepEqual(
+    observationLabels({ translation_role: "translation", translation_of: "RJ01795246", translation_language: "English" }),
+    ["Translation of RJ01795246 (English)"],
+  );
+  // A single edition is no edition list; a review without a count is no label.
+  assert.deepEqual(observationLabels({ editions: [{ product_id: "RJ1" }], review_percent: 90 }), []);
+});
+
+test("an announced Steam release day is still a plan", () => {
+  assert.deepEqual(observationLabels({
+    coming_soon: true, release_precision: "day", release_date: "2030-05-18",
+  }), ["Planned 2030-05-18"]);
+});

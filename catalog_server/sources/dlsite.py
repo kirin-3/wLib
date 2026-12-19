@@ -9,7 +9,7 @@ map in `state.sqlite` translates genre IDs into English.
 
 import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from datetime import timedelta
 from html import unescape
 from typing import cast
@@ -66,6 +66,34 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 # with their Japanese name, which product.json does translate.
 JAPANESE_RE = re.compile(r"[぀-ヿ㐀-鿿ｦ-ﾟ]")
 
+# Language option codes (`options`, `editions[].lang`, `translation_info.lang`)
+# whose meaning was checked against DLsite's own language filters
+# (`options[0]/<code>` lists only works in that language) and the language
+# names on the work pages. Any other code, also `OTL` ("other languages"),
+# names no language: it stays in `options` as written and confers nothing.
+LANGUAGE_CODES: dict[str, str] = {
+    "JPN": "Japanese",
+    "ENG": "English",
+    "CHI_HANS": "Chinese (Simplified)",
+    "CHI_HANT": "Chinese (Traditional)",
+    "CHI": "Chinese",
+    "KO_KR": "Korean",
+    "SPA": "Spanish",
+    "FRE": "French",
+    "GER": "German",
+    "ITA": "Italian",
+    "POR": "Portuguese",
+    "RUS": "Russian",
+    "POL": "Polish",
+    "DUT": "Dutch",
+    "ARA": "Arabic",
+}
+_SPECIFIC_CHINESE = frozenset({"CHI_HANS", "CHI_HANT"})
+_OPTION_CODE_RE = re.compile(r"^[A-Z0-9_]{2,16}$")
+# DLsite series ("title") IDs, such as `SRI0000059914`.
+_SERIES_ID_RE = re.compile(r"^SRI\d{6,12}$")
+_PRODUCT_ID_RE = re.compile(r"^(?:RJ|VJ|BJ|RE)\d{6,8}$")
+
 
 def normalize_genre_id(raw: object) -> str:
     text = str(raw or "").strip()
@@ -78,6 +106,82 @@ def _english_or_none(english: object, japanese: object) -> str | None:
     en = str(english or "").strip()
     jp = str(japanese or "").strip()
     return en if en and en != jp else None
+
+
+def option_codes(raw: object) -> list[str]:
+    """`options` ("SND#JPN#ENG") as a list of codes, in DLsite's order, each once."""
+    if isinstance(raw, list):
+        parts = [str(part) for part in cast(list[object], raw)]
+    elif isinstance(raw, str):
+        parts = raw.replace(",", "#").split("#")
+    else:
+        return []
+    return list(
+        dict.fromkeys(
+            code
+            for part in parts
+            if _OPTION_CODE_RE.fullmatch(code := part.strip().upper())
+        )
+    )
+
+
+def language_names(codes: Iterable[str]) -> list[str]:
+    """The languages verified codes name, in `LANGUAGE_CODES` order. A plain
+    "Chinese" is left out when a script-specific Chinese is named."""
+    present = {code for code in codes if code in LANGUAGE_CODES}
+    if present & _SPECIFIC_CHINESE:
+        present.discard("CHI")
+    return [name for code, name in LANGUAGE_CODES.items() if code in present]
+
+
+def _product_id(value: object) -> str | None:
+    text = str(value or "").strip().upper()
+    return text if _PRODUCT_ID_RE.fullmatch(text) else None
+
+
+def batch_evidence(info: Mapping[str, object]) -> dict[str, object]:
+    """Edition evidence from one `product/info/ajax` entry.
+
+    Only keys the answer holds are returned, so an answer without them never
+    clears values a fuller answer stored. Original and translation IDs are
+    qualified evidence about the product numbers, never a game group: each
+    product number stays its own work, and only the number a user bought
+    carries that purchase."""
+    evidence: dict[str, object] = {}
+    if "options" in info:
+        codes = option_codes(info.get("options"))
+        evidence["options"] = codes
+        evidence["languages"] = language_names(codes)
+    if "title_id" in info:
+        series_id = str(info.get("title_id") or "").strip()
+        valid = bool(_SERIES_ID_RE.fullmatch(series_id))
+        name = unescape(str(info.get("title_name") or "")).strip()
+        evidence["series_id"] = series_id if valid else None
+        evidence["series_name"] = name if valid and name else None
+    translation = info.get("translation_info")
+    if isinstance(translation, dict):
+        fields = cast(dict[str, object], translation)
+        children = fields.get("child_worknos")
+        child_ids = [
+            work
+            for value in (
+                cast(list[object], children) if isinstance(children, list) else []
+            )
+            if (work := _product_id(value))
+        ]
+        lang = str(fields.get("lang") or "").strip().upper()
+        evidence["translation_original"] = _product_id(fields.get("original_workno"))
+        evidence["translation_parent"] = _product_id(fields.get("parent_workno"))
+        evidence["translation_children"] = list(dict.fromkeys(child_ids))
+        evidence["translation_language"] = LANGUAGE_CODES.get(lang)
+        evidence["translation_role"] = (
+            "translation"
+            if fields.get("is_child") is True
+            else "original"
+            if fields.get("is_parent") is True or child_ids
+            else None
+        )
+    return evidence
 
 
 def parse_listing(payload: object) -> tuple[list[dict[str, object]], int]:
@@ -228,6 +332,7 @@ def merge_details(
             "cover_url": f"https:{image}" if image.startswith("//") else image or None,
             "url": WORK_URL.format(site=site, product_id=product_id),
         }
+        row.update(batch_evidence(info))
         if en_details is not None:
             en_raw = en_details.get(product_id)
             if isinstance(en_raw, dict):

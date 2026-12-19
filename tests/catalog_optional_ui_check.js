@@ -78,7 +78,7 @@ async page => {
         await page.keyboard.press('Space');
       }
       const status = page.locator('[data-settings-row="catalog-optional-status"]');
-      await status.getByText(/Screenshot links for 4.120 itch\.io games/).waitFor();
+      await status.getByText(/Image links for 4.120 listings/).waitFor();
       if (!(await optional.isChecked())) throw Error('Switch did not turn on');
       const rowColor = await status.locator('p').evaluate(el => getComputedStyle(el).color);
       if (!rowColor || rowColor === 'rgba(0, 0, 0, 0)') throw Error('Status text has no color');

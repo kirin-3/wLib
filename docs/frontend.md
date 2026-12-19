@@ -672,7 +672,7 @@ missing), or when `localStorage["wlib-mock-locale-emulator"]` is `"installed"`;
 
 ## Game catalog
 
-The game dialog displays evidence for each active source and each alternative listing. `utils/listingObservations.ts` formats the labels and keeps release, version and thread dates distinct. Empty observations add no row. The read date appears on hover.
+The game dialog displays evidence for each active source and each alternative listing. `utils/listingObservations.ts` formats the labels and keeps release, version and thread dates distinct. Empty observations add no row. The read date appears on hover. DLsite and Steam rows add store facts (`storeLabels`): typed Steam languages (a subtitle-only language is labeled **subtitles only**, never full audio), the publisher apart from the developer, the store series, Steam's review label with percent and count, planned days or less precise periods for upcoming apps, DLsite credits, editions, translation links, listing edits apart from file dates, and file size. Store facts never use ownership or install wording. The Screenshots hint and Settings name itch.io, Steam and DLsite. The installed count refers to listings, since multiple listings can describe one game. `tests/store_metadata_ui_check.js` checks the labels in both themes and that an older catalog gives none.
 
 Anime-Sharing previews are disabled pending qualification. For a qualified URL, `ListingPreview.vue` fetches the image with no credentials or referrer and rejects redirects. The host must allow the app to read the response through CORS. Only a supported image blob reaches the image element. Changing the listing or closing the view aborts the request and releases the local URL.
 

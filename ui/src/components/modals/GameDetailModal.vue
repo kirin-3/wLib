@@ -691,7 +691,7 @@ const lightboxIndex = ref<number | null>(null);
 const failedScreenshots = ref<Set<string>>(new Set());
 const loadedScreenshots = ref<ScreenshotUrls[] | null>(null);
 const inCatalog = ref(false);
-// "unavailable": an itch.io listing has screenshots only in optional catalog data.
+// "unavailable": a store listing has screenshots only in optional catalog data.
 const optionalGalleryMissing = ref(false);
 const fullFallbacks = ref<Set<string>>(new Set());
 let screenshotsRequest = 0;
@@ -4585,7 +4585,7 @@ const removeAttachment = async (name: string) => {
             </div>
             <div v-else class="screenshot-empty">
               <p v-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
-                itch.io screenshots come with optional catalog data. Turn it on in Settings, Game catalog.
+                Store screenshots (itch.io, Steam, DLsite) come with optional catalog data. Turn it on in Settings, Game catalog.
               </p>
               <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
               <button

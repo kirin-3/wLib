@@ -71,20 +71,22 @@ class _SiteLinkError(ValueError):
         self.bookmark_candidate: dict[str, str] | None = bookmark_candidate
 
 
-def _gallery_itch_id(game: Mapping[str, object]) -> str:
-    # Follow the effective listing, including an eligible catalog-only choice.
-    return next(
-        (ref.external_id for ref in sources_for_game(game) if ref.site == "itch"), ""
-    )
+def _store_gallery_ids(game: Mapping[str, object]) -> list[tuple[str, str]]:
+    # Resolve the user's selected listing once, including catalog-only choices.
+    active = {ref.site: ref.external_id for ref in sources_for_game(game)}
+    return [
+        (site, active[site]) for site in ("itch", "steam", "dlsite") if site in active
+    ]
 
 
 def _catalog_gallery(
-    game: Mapping[str, object], *, itch_id: str | None = None
+    game: Mapping[str, object], *, stores: list[tuple[str, str]] | None = None
 ) -> list[str] | None:
     """Use the same provider preference for displaying and pinning a gallery.
 
-    F95, then LC, from the core catalog; then itch.io from the optional
-    gallery package, which only fills a gallery the forums leave empty.
+    F95, then LC, from the core catalog; then itch.io, Steam and DLsite from
+    the optional gallery package, which only fills a gallery the forums
+    leave empty. Steam keeps all-ages and mature screenshots in Steam's order.
     """
     threads = [
         (ref.site, ref.external_id)
@@ -100,17 +102,21 @@ def _catalog_gallery(
         if lc or f95 is None:
             gallery = lc
     if not gallery:
-        if itch_id is None:
-            itch_id = _gallery_itch_id(game)
-        if itch_id and (itch := game_lookup.itch_gallery(itch_id)):
-            return itch
+        if stores is None:
+            stores = _store_gallery_ids(game)
+        for site, external_id in stores:
+            shots = (
+                game_lookup.itch_gallery(external_id)
+                if site == "itch"
+                else game_lookup.store_screenshots(site, external_id)
+            )
+            if shots:
+                return shots
     return gallery
 
 
-def _optional_gallery_state(itch_id: str) -> str:
-    """ "unavailable" when an itch.io listing is in use and no optional gallery
-    package matches the installed catalog, else "available" or "none"."""
-    if not itch_id:
+def _optional_gallery_state(stores: list[tuple[str, str]]) -> str:
+    if not stores:
         return "none"
     return "available" if game_lookup.optional_gallery_available() else "unavailable"
 
@@ -549,11 +555,11 @@ class LibraryMixin(ApiBase):
             ):
                 off.add(ref.site)
         screenshots_locked = is_field_locked(game, "screenshots")
-        # Store links name the itch.io listing an optional gallery belongs to.
+        # Resolve store listings for both the gallery and its availability hint.
         linked = {**game, "links": database.get_game_links(game_id)}
-        itch_id = "" if screenshots_locked else _gallery_itch_id(linked)
+        stores = [] if screenshots_locked else _store_gallery_ids(linked)
         catalog = (
-            None if screenshots_locked else _catalog_gallery(linked, itch_id=itch_id)
+            None if screenshots_locked else _catalog_gallery(linked, stores=stores)
         )
         try:
             stored = cast(object, json.loads(str(game.get("screenshots") or "[]")))
@@ -592,7 +598,7 @@ class LibraryMixin(ApiBase):
             "screenshots": screenshots,
             "source": "catalog" if catalog else "library",
             "in_catalog": catalog is not None,
-            "optional_gallery": _optional_gallery_state(itch_id),
+            "optional_gallery": _optional_gallery_state(stores),
         }
 
     def _add_local_cover_url(

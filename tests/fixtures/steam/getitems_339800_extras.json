@@ -1,0 +1,106 @@
+{
+ "response": {
+  "store_items": [
+   {
+    "item_type": 0,
+    "id": 339800,
+    "success": 1,
+    "visible": true,
+    "name": "HuniePop",
+    "appid": 339800,
+    "type": 0,
+    "content_descriptorids": [
+     1,
+     3,
+     5,
+     4
+    ],
+    "assets": {
+     "asset_url_format": "steam/apps/339800/${FILENAME}?t=1736461926",
+     "main_capsule": "capsule_616x353.jpg",
+     "small_capsule": "capsule_231x87.jpg",
+     "header": "header.jpg",
+     "hero_capsule": "hero_capsule.jpg",
+     "library_capsule": "library_600x900.jpg",
+     "library_capsule_2x": "library_600x900_2x.jpg",
+     "library_hero": "library_hero.jpg",
+     "community_icon": "a49f1398797b570567b73ec5f74e2e31cc39e273",
+     "page_background_path": "app/339800?t=1736461926",
+     "last_modified": 1736461926
+    },
+    "release": {
+     "steam_release_date": 1421691540
+    },
+    "platforms": {
+     "windows": true,
+     "mac": true,
+     "steamos_linux": true,
+     "vr_support": {},
+     "steam_deck_compat_category": 2,
+     "steam_os_compat_category": 2,
+     "steam_frame_compat_category": 0,
+     "steam_machine_compat_category": 2
+    },
+    "supported_languages": [
+     {
+      "elanguage": 0,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": true,
+      "subtitles": true
+     }
+    ],
+    "screenshots": {
+     "all_ages_screenshots": [
+      {
+       "filename": "steam/apps/339800/ss_b8da9e4c6254b19a8398ced8981db77ec68c19ec.jpg?t=1736461926",
+       "ordinal": 1
+      },
+      {
+       "filename": "steam/apps/339800/ss_fae6061d1becda99d3dfa0172174f2dc50d3ffbc.jpg?t=1736461926",
+       "ordinal": 2
+      },
+      {
+       "filename": "steam/apps/339800/ss_308a6b6a6980b566aa76062e231508400a5e2921.jpg?t=1736461926",
+       "ordinal": 3
+      },
+      {
+       "filename": "steam/apps/339800/ss_f6a38f296e0c404dd6d5c8882ae2979e9f6248c0.jpg?t=1736461926",
+       "ordinal": 5
+      },
+      {
+       "filename": "steam/apps/339800/ss_d387fce6f06b12ced13c1066dc088913e019e6fc.jpg?t=1736461926",
+       "ordinal": 6
+      },
+      {
+       "filename": "steam/apps/339800/ss_3b02963b384097d777e75a0c722e8f441b7c1985.jpg?t=1736461926",
+       "ordinal": 8
+      },
+      {
+       "filename": "steam/apps/339800/ss_a9aff3c4379ebd60167a753d784c7bf73af182d1.jpg?t=1736461926",
+       "ordinal": 10
+      }
+     ],
+     "mature_content_screenshots": [
+      {
+       "filename": "steam/apps/339800/ss_340f727959b23f39b0f5156aa6f100ca13675d19.jpg?t=1736461926",
+       "ordinal": 4
+      },
+      {
+       "filename": "steam/apps/339800/ss_d5e176956de454b725619103a5f64eb74c087afa.jpg?t=1736461926",
+       "ordinal": 7
+      },
+      {
+       "filename": "steam/apps/339800/ss_e4a4b0136ebc2e7e4d6b81d2869028e215d095c8.jpg?t=1736461926",
+       "ordinal": 9
+      },
+      {
+       "filename": "steam/apps/339800/ss_58606c3b8240888b2d17152068947ace30a27404.jpg?t=1736461926",
+       "ordinal": 11
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

@@ -65,9 +65,31 @@ MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_PACKAGE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
 MAX_GALLERY_IMAGES = 30
 MAX_ASSET_URL_LENGTH = 1024
-# Hosts a gallery reference may point to, by provider.
-GALLERY_HOSTS: dict[str, tuple[str, ...]] = {"itch": ("itch.zone", "itch.io")}
+# Hosts a gallery reference may point to, by provider. Older apps know only
+# itch.io and ignore references of the other providers.
+GALLERY_HOSTS: dict[str, tuple[str, ...]] = {
+    "itch": ("itch.zone", "itch.io"),
+    "dlsite": ("img.dlsite.jp",),
+    "steam": ("steamstatic.com",),
+}
 GALLERY_ROLE_SCREENSHOT = "screenshot"
+# Steam screenshots Steam marks as mature content: a content class of its
+# own, never mixed into the all-ages `screenshot` role.
+GALLERY_ROLE_SCREENSHOT_MATURE = "screenshot_mature"
+# Store artwork roles (Steam's asset names). The core keeps only the library
+# capsule (`cover_url`) and header (`header_url`); the package adds the rest.
+GALLERY_ART_ROLES: tuple[str, ...] = (
+    "header",
+    "main_capsule",
+    "small_capsule",
+    "hero_capsule",
+    "library_capsule",
+    "library_capsule_2x",
+    "library_hero",
+)
+GALLERY_ROLES: frozenset[str] = frozenset(
+    {GALLERY_ROLE_SCREENSHOT, GALLERY_ROLE_SCREENSHOT_MATURE, *GALLERY_ART_ROLES}
+)
 
 
 def package_name(kind: str, sha256: str) -> str:
@@ -118,7 +140,14 @@ def gallery_url_allowed(provider: str, url: str) -> bool:
         port = parts.port
     except ValueError:
         return False
-    if parts.scheme != "https" or parts.username or parts.password or port:
+    if (
+        parts.scheme != "https"
+        or parts.username is not None
+        or parts.password is not None
+        or port is not None
+        or "\\" in url
+        or any(ord(c) < 32 for c in url)
+    ):
         return False
     return any(
         host == domain or host.endswith("." + domain)

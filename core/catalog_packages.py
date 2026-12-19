@@ -12,11 +12,12 @@ import sqlite3
 from collections.abc import Sequence
 from contextlib import closing
 from pathlib import Path
-from typing import TypedDict, cast
+from typing import NotRequired, TypedDict, cast
 
 from core.catalog import CATALOG_FILE, active_package_path
 from core.catalog_format import (
     GALLERY_ROLE_SCREENSHOT,
+    GALLERY_ROLES,
     MAX_GALLERY_IMAGES,
     PACKAGE_KIND_GALLERY,
     gallery_url_allowed,
@@ -30,38 +31,64 @@ class GalleryReference(TypedDict):
     # Attribution: the listing page the reference was read from.
     provider: str
     listing_id: str
+    # Store providers only: the asset role (`screenshot`, `screenshot_mature`,
+    # `header`, `library_hero`, ...). itch.io references are all screenshots.
+    role: NotRequired[str]
+
+
+# The core row and column each provider's references are bound to, and how a
+# listing ID is written there. A reference counts only while the core row has
+# the revision it was read at.
+_REVISIONS: dict[str, tuple[str, str, str]] = {
+    "itch": ("itch_games", "id", "updated_at"),
+    "dlsite": ("dlsite_works", "product_id", "details_checked_at"),
+    "steam": ("steam_apps", "app_id", "asset_revision"),
+}
+
+
+def _listing_key(provider: str, value: object) -> str:
+    text = str(value).strip()
+    if provider == "itch":
+        return text.lower()
+    if provider == "dlsite":
+        return text.upper()
+    return text
 
 
 def _connect(path: str) -> sqlite3.Connection:
     return sqlite3.connect(f"{Path(os.path.abspath(path)).as_uri()}?mode=ro", uri=True)
 
 
-def _itch_revisions(core_path: str, ids: Sequence[str]) -> dict[str, str]:
-    """The live core rows' `updated_at` for these itch.io IDs."""
+def _core_revisions(
+    core_path: str, provider: str, ids: Sequence[str]
+) -> dict[str, str]:
+    """The live core rows' revisions for these listing IDs; {} when the core
+    lacks the columns (an older snapshot)."""
+    table, key, column = _REVISIONS[provider]
     found: dict[str, str] = {}
     with closing(_connect(core_path)) as conn:
         columns = {
             str(row[1])
             for row in cast(
                 list[tuple[object, ...]],
-                conn.execute("PRAGMA table_info(itch_games)").fetchall(),
+                conn.execute(f"PRAGMA table_info({table})").fetchall(),
             )
         }
-        if not {"id", "updated_at", "removed_at"} <= columns:
+        if not {key, column, "removed_at"} <= columns:
             return {}
         for offset in range(0, len(ids), _CHUNK):
             chunk = list(ids[offset : offset + _CHUNK])
             marks = ",".join("?" for _ in chunk)
-            for game_id, updated_at in cast(
+            for listing_id, revision in cast(
                 list[tuple[object, object]],
                 conn.execute(
-                    "SELECT id, updated_at FROM itch_games "
-                    + f"WHERE removed_at IS NULL AND id IN ({marks})",
+                    f"SELECT {key}, {column} FROM {table} "
+                    + f"WHERE removed_at IS NULL AND {key} IN ({marks})",
                     chunk,
                 ).fetchall(),
             ):
-                if isinstance(updated_at, str) and updated_at:
-                    found[str(game_id)] = updated_at
+                if revision is not None and str(revision):
+                    found[str(listing_id)] = str(revision)
     return found
 
 
@@ -71,42 +98,48 @@ def gallery_available(data_dir: str) -> bool:
 
 
 def gallery_references(
-    data_dir: str, provider: str, listing_ids: Sequence[str]
+    data_dir: str,
+    provider: str,
+    listing_ids: Sequence[str],
+    roles: Sequence[str] = (GALLERY_ROLE_SCREENSHOT,),
 ) -> dict[str, list[GalleryReference]]:
-    """Ordered screenshot references by listing ID; listings without any are
-    left out. Returns {} when no package matches the installed core."""
-    if provider != "itch":
+    """Ordered references of the given roles by listing ID; listings without
+    any are left out. Returns {} when no package matches the installed core.
+    Store references carry their role; itch.io ones keep their older shape."""
+    if provider not in _REVISIONS:
         return {}
+    wanted_roles = [role for role in roles if role in GALLERY_ROLES]
     ids = sorted(
-        {str(value).strip().lower() for value in listing_ids if str(value).strip()}
+        {_listing_key(provider, value) for value in listing_ids if str(value).strip()}
     )
     package = active_package_path(data_dir, PACKAGE_KIND_GALLERY)
-    if not ids or not package:
+    if not ids or not package or not wanted_roles:
         return {}
     try:
-        current = _itch_revisions(os.path.join(data_dir, CATALOG_FILE), ids)
+        current = _core_revisions(os.path.join(data_dir, CATALOG_FILE), provider, ids)
         if not current:
             return {}
         found: dict[str, list[GalleryReference]] = {}
+        role_marks = ",".join("?" for _ in wanted_roles)
         with closing(_connect(package)) as conn:
             wanted = sorted(current)
             for offset in range(0, len(wanted), _CHUNK):
                 chunk = wanted[offset : offset + _CHUNK]
                 marks = ",".join("?" for _ in chunk)
                 rows = cast(
-                    list[tuple[str, str, str]],
+                    list[tuple[str, str, str, str]],
                     conn.execute(
-                        "SELECT l.listing_id, l.revision, a.url "
+                        "SELECT l.listing_id, l.revision, a.url, a.role "
                         + "FROM gallery_listings l "
                         + "JOIN gallery_assets a ON a.asset_id = l.asset_id "
                         + "WHERE l.provider = ? AND a.provider = l.provider "
-                        + "AND a.role = ? "
+                        + f"AND a.role IN ({role_marks}) "
                         + f"AND l.listing_id IN ({marks}) "
                         + "ORDER BY l.listing_id, l.position",
-                        [provider, GALLERY_ROLE_SCREENSHOT, *chunk],
+                        [provider, *wanted_roles, *chunk],
                     ).fetchall(),
                 )
-                for listing_id, revision, url in rows:
+                for listing_id, revision, url, role in rows:
                     # A newer core describes another revision: the
                     # references no longer belong to this listing.
                     if current.get(listing_id) != revision:
@@ -115,13 +148,14 @@ def gallery_references(
                         continue
                     refs = found.setdefault(listing_id, [])
                     if len(refs) < MAX_GALLERY_IMAGES:
-                        refs.append(
-                            {
-                                "url": str(url),
-                                "provider": provider,
-                                "listing_id": listing_id,
-                            }
-                        )
+                        reference: GalleryReference = {
+                            "url": str(url),
+                            "provider": provider,
+                            "listing_id": listing_id,
+                        }
+                        if provider != "itch":
+                            reference["role"] = str(role)
+                        refs.append(reference)
     except (sqlite3.Error, OSError, ValueError):
         return {}
     # The package may have been withdrawn or replaced while SQLite held

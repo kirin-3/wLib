@@ -327,3 +327,316 @@ def test_a_single_run_stops_the_backlog_at_its_background_budget(tmp_path):
     assert ctx.pacer.remaining("dlsite_details") == 60
     # The listing's budget is untouched.
     assert ctx.pacer.remaining("dlsite") == 200
+
+
+# --- Details and enrichment (enrich-store-provider-metadata) ----------------
+
+DETAILS = "dlsite_product_json_details.json"
+
+
+def _details_columns(ctx: SourceContext, product_id: str) -> dict[str, object]:
+    cursor = ctx.catalog.conn.execute(
+        "SELECT description, description_language, creators, platforms, editions, "
+        + "listing_updated_at, file_date, file_type, file_size, details_checked_at "
+        + "FROM dlsite_works WHERE product_id = ?",
+        (product_id,),
+    )
+    names = [column[0] for column in cursor.description]
+    (row,) = cursor.fetchall()
+    return dict(zip(names, row, strict=True))
+
+
+def test_a_details_read_keeps_roles_dates_files_and_samples(tmp_path):
+    import json
+
+    transport = FakeTransport()
+    transport.route("product.json", _answers({"RJ01795246": fixture_json(DETAILS)}))
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(ctx, _work("RJ01795246"))
+    assert DlsiteDetailsSource().backfill_step(ctx) is False
+    stored = _details_columns(ctx, "RJ01795246")
+    # Japanese text: the legacy column stays empty, the text is kept apart.
+    assert stored["description"] is None
+    assert stored["description_language"] == "ja"
+    assert ctx.state.provider_texts("dlsite", "RJ01795246") == {
+        "ja": "テスト用の短い紹介文です。\n二行目。"
+    }
+    assert json.loads(str(stored["creators"])) == {
+        "scenario": ["Writer A"],
+        "illust": ["Artist B", "Artist C"],
+        "voice": ["Voice D"],
+    }
+    assert json.loads(str(stored["platforms"])) == ["pc"]
+    editions = json.loads(str(stored["editions"]))
+    assert [edition["product_id"] for edition in editions] == [
+        "RJ01795246",
+        "RJ01795284",
+    ]
+    assert editions[1]["label"] == "Android版"
+    assert editions[1]["languages"] == [
+        "Japanese",
+        "English",
+        "Chinese (Simplified)",
+        "Chinese (Traditional)",
+        "Korean",
+    ]
+    # The listing edit and the content file keep their own dates.
+    assert stored["listing_updated_at"] == "2026-12-18 22:08:34"
+    assert stored["file_date"] == "2026-12-16 18:22:36"
+    assert stored["file_type"] == "EXE"
+    assert stored["file_size"] == 297419373
+    assert stored["details_checked_at"] == ctx.now()
+    # Verified samples in order, the off-host reference dropped.
+    revision, assets = ctx.state.provider_gallery("dlsite")["RJ01795246"]
+    assert revision == ctx.now()
+    assert assets == [
+        (
+            "screenshot",
+            "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01796000/RJ01795246_img_smp1.jpg",
+        ),
+        (
+            "screenshot",
+            "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01796000/RJ01795246_img_smp2.jpg",
+        ),
+    ]
+
+
+def test_an_english_description_still_fills_the_legacy_column(tmp_path):
+    transport = FakeTransport()
+    transport.route(
+        "product.json",
+        _answers({"RJ1": _with_intro(DETAILS, "RJ1", "An English story.")}),
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(ctx, _work("RJ1"))
+    assert DlsiteDetailsSource().backfill_step(ctx) is False
+    stored = _details_columns(ctx, "RJ1")
+    assert stored["description"] == "An English story."
+    assert stored["description_language"] == "en"
+    # English text lives only in the legacy column.
+    assert ctx.state.provider_texts("dlsite", "RJ1") == {}
+
+
+def test_a_listing_edit_is_not_a_file_change():
+    from catalog_server.sources.dlsite_details import parse_details
+
+    payload = _with_intro(DETAILS, "RJ1")
+    assert isinstance(payload, list)
+    work = payload[0]
+    work["update_date"] = "2026-12-20 10:00:00"
+    del work["contents"]
+    details = parse_details(payload, "RJ1")
+    assert details["listing_updated_at"] == "2026-12-20 10:00:00"
+    # No file date: the listing change alone gives no file revision.
+    assert details["file_date"] is None
+    work["file_date"] = "2026-12-19 09:00:00"
+    assert parse_details(payload, "RJ1")["file_date"] == "2026-12-19 09:00:00"
+
+
+@pytest.mark.parametrize(
+    ("text", "language"),
+    [
+        ("An English story.", "en"),
+        ("ひらがなの文", "ja"),
+        ("한국어 소개", "ko"),
+        ("中文简介", "und"),
+        ("12345", "und"),
+    ],
+)
+def test_text_language(text, language):
+    from catalog_server.sources.dlsite_details import text_language
+
+    assert text_language(text) == language
+
+
+def test_a_partial_answer_keeps_stored_details(tmp_path):
+    transport = FakeTransport()
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(ctx, _work("RJ01795246"))
+    from catalog_server.sources.dlsite_details import parse_details
+
+    full = parse_details(fixture_json(DETAILS), "RJ01795246")
+    _ = ctx.catalog.set_dlsite_details("RJ01795246", full, ctx.now())
+    partial = parse_details([{"workno": "RJ01795246", "intro_s": ""}], "RJ01795246")
+    _ = ctx.catalog.set_dlsite_details("RJ01795246", partial, ctx.now())
+    stored = _details_columns(ctx, "RJ01795246")
+    assert stored["file_size"] == 297419373
+    assert stored["platforms"] == '["pc"]'
+
+
+def _place(ctx: SourceContext, *members: tuple[str, str, str]) -> None:
+    """Put (src, id, group key) rows into `game_groups`."""
+    with ctx.catalog.conn:
+        ctx.catalog.conn.executemany(
+            "INSERT INTO game_groups (src, id, group_key) VALUES (?, ?, ?)", members
+        )
+
+
+def test_the_enrichment_queue_reads_placed_works_the_ordinary_queue_skips(tmp_path):
+    transport = FakeTransport()
+    transport.route("product.json", _english_for_every_work)
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(
+        ctx,
+        _work("RJ1", "2024-01-01 00:00:00"),  # covered by an F95 thread
+        _work("RJ2", "2023-01-01 00:00:00"),  # read before details were kept
+        _work("RJ3", "2025-01-01 00:00:00", site="appx"),  # smartphone only
+        _work("RJ4", "2022-01-01 00:00:00"),  # not placed in a group
+        _work("RJ5", "2021-01-01 00:00:00"),  # DLsite-only: ordinary queue
+    )
+    _ = ctx.catalog.set_dlsite_description("RJ2", None, "2020-06-01T00:00:00Z")
+    _place(
+        ctx,
+        ("dlsite", "RJ1", "g1"),
+        ("f95", "100", "g1"),
+        ("dlsite", "RJ2", "g2"),
+        ("dlsite", "RJ3", "g3"),
+        ("f95", "300", "g3"),
+        ("dlsite", "RJ5", "g5"),
+    )
+    assert [work for work, _url in ctx.catalog.dlsite_enrichment_queue(10)] == [
+        "RJ1",
+        "RJ2",
+    ]
+    # The ordinary queue does not change.
+    assert [
+        work for work, _url in ctx.catalog.dlsite_details_queue("backfill", 10)
+    ] == ["RJ4", "RJ5"]
+    source = DlsiteDetailsSource()
+    while not source.backfill_step(ctx):
+        pass
+    read = [_workno(request) for request in transport.requests]
+    # The queues take turns: enrichment, ordinary, enrichment, ordinary.
+    assert read == ["RJ1", "RJ4", "RJ2", "RJ5"]
+    assert "RJ3" not in read
+    # The covered work's description was read once and kept: one read serves both.
+    assert _description(ctx, "RJ1")[0] == "An English story RJ1."
+
+
+def test_enrichment_resumes_after_a_restart(tmp_path):
+    transport = FakeTransport()
+    transport.route("product.json", _english_for_every_work)
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(ctx, *[_work(f"RJ{n}", f"202{n}-01-01 00:00:00") for n in range(1, 4)])
+    for n in range(1, 4):
+        _ = ctx.catalog.set_dlsite_description(f"RJ{n}", None, "2020-06-01T00:00:00Z")
+        _place(ctx, ("dlsite", f"RJ{n}", f"g{n}"))
+    assert DlsiteDetailsSource().backfill_step(ctx) is False
+    # A pause: new stores, same files. Completed evidence survives.
+    from catalog_server.store import CatalogStore, StateStore
+
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    state = StateStore(str(tmp_path / "state.sqlite"))
+    later = SourceContext(catalog, state, ctx.pacer, ctx.now)
+    assert [work for work, _url in catalog.dlsite_enrichment_queue(10)] == [
+        "RJ2",
+        "RJ1",
+    ]
+    source = DlsiteDetailsSource()
+    while not source.backfill_step(later):
+        pass
+    assert [_workno(request) for request in transport.requests] == ["RJ3", "RJ2", "RJ1"]
+
+
+def test_both_queues_share_the_background_cap(tmp_path):
+    """60 background reads per hour across ordinary and enrichment reads,
+    also when both queues have work."""
+    transport = FakeTransport()
+    transport.route("product.json", _english_for_every_work)
+    ctx, _ = make_context(tmp_path, transport)
+    works = [_work(f"RJ{n:05d}") for n in range(1, 101)]
+    _old_works(ctx, *works)
+    for n in range(1, 51):
+        # The first 50 are covered: only the enrichment queue reads them.
+        _place(ctx, ("dlsite", f"RJ{n:05d}", f"g{n}"), ("vndb", f"v{n}", f"g{n}"))
+    result = run_source(DlsiteDetailsSource(), ctx)
+    assert result.status == "budget"
+    assert result.requests == 60
+    read = [_workno(request) for request in transport.requests]
+    enrichment = [work for work in read if int(work[2:]) <= 50]
+    assert len(enrichment) == 30 and len(read) - len(enrichment) == 30
+    assert ctx.pacer.remaining("dlsite_details") == 60
+
+
+def test_fresh_reads_go_before_enrichment(tmp_path):
+    """New works are read on the fresh lane first; enrichment waits for the
+    background lane."""
+    from test_catalog_daemon import START, StepSource, _daemon
+
+    transport = FakeTransport()
+    transport.route("product.json", _english_for_every_work)
+    transport.route(lambda request: True, json_response({"ok": True}))
+    daemon, clock, state = _daemon(
+        tmp_path,
+        [StepSource("dlsite", sweep=False), DlsiteDetailsSource()],
+        transport=transport,
+    )
+    catalog = daemon._catalog
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [_work("RJ1", "2024-01-01")],
+        "2020-01-01T00:00:00Z",
+    )
+    with catalog.conn:
+        catalog.conn.executemany(
+            "INSERT INTO game_groups (src, id, group_key) VALUES (?, ?, ?)",
+            [("dlsite", "RJ1", "g1"), ("lc", "5", "g1")],
+        )
+    catalog.upsert(
+        "dlsite_works", "product_id", [_work("RJ90", "2001-01-01")], clock.iso()
+    )
+    assert daemon.run(until=START + 10 * 60) == 0
+    read = [
+        _workno(request)
+        for request in transport.requests
+        if "product.json" in request.url
+    ]
+    assert read == ["RJ90", "RJ1"]
+    assert len(state.request_times("dlsite_details", 0, "fresh")) == 1
+    assert len(state.request_times("dlsite_details", 0, "background")) == 1
+
+
+def test_invalid_dates_and_sibling_samples_are_not_evidence():
+    from catalog_server.sources.dlsite_details import parse_details
+
+    data = fixture_json(DETAILS)
+    data[0]["file_date"] = "2026-02-31"
+    data[0]["contents"] = []
+    data[0]["image_samples"][0]["workno"] = "RJ01795284"
+    data[0]["image_samples"][1]["type"] = "banner"
+    parsed = parse_details(data, "RJ01795246")
+    assert parsed["file_date"] is None
+    assert not parsed["samples"]
+
+
+def test_a_missing_description_does_not_erase_english_text(tmp_path):
+    from catalog_server.sources.dlsite_details import parse_details
+
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    _old_works(ctx, _work("RJ01795246"))
+    for data in [{"intro_s": "Story"}, {}]:
+        details = parse_details([data], "RJ01795246")
+        ctx.catalog.set_dlsite_details("RJ01795246", details, ctx.now())
+    row = _details_columns(ctx, "RJ01795246")
+    assert (row["description"], row["description_language"]) == ("Story", "en")
+
+
+def test_failed_sample_staging_leaves_the_work_queued(tmp_path, monkeypatch):
+    transport = FakeTransport()
+    transport.route("product.json", _answers({"RJ01795246": fixture_json(DETAILS)}))
+    ctx, _ = make_context(tmp_path, transport)
+    _old_works(ctx, _work("RJ01795246"))
+
+    def fail(*args):
+        raise OSError("disk full")
+
+    source = DlsiteDetailsSource()
+    with monkeypatch.context() as patch:
+        patch.setattr(ctx.state, "put_provider_gallery", fail)
+        with pytest.raises(OSError, match="disk full"):
+            source.backfill_step(ctx)
+    assert source.backfill_due(ctx)
+    assert _details_columns(ctx, "RJ01795246")["details_checked_at"] is None
+    assert source.backfill_step(ctx) is False
+    assert ctx.state.provider_gallery("dlsite")["RJ01795246"][1]

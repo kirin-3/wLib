@@ -382,3 +382,19 @@ def test_listings_and_sources_carry_catalog_only_observations(api, tmp_path):
     after = database.get_game(game_id)
     for column in ("version", "latest_version", "f95_version", "update_available"):
         assert after.get(column) == before.get(column)
+
+
+def test_store_gallery_uses_only_the_selected_product(api, monkeypatch):
+    from core import game_lookup
+
+    game_id = _game(("dlsite", "RJ02000000"), ("dlsite", "RJ01000002"))
+    assert api.set_game_source_listing(game_id, "dlsite", "RJ01000002")["success"]
+    calls = []
+
+    def screenshots(site, workno):
+        calls.append((site, workno))
+        return None
+
+    monkeypatch.setattr(game_lookup, "store_screenshots", screenshots)
+    assert api.get_game_screenshots(game_id)["success"]
+    assert calls == [("dlsite", "RJ01000002")]

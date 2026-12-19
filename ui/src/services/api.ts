@@ -2681,8 +2681,62 @@ export interface ListingObservations {
   version?: string;
   /** A qualified list preview; only given while remote images may load. */
   preview_url?: string;
+  // Store facts (enrich-store-provider-metadata). None of them means a
+  // purchase, a build version or a managed installation.
+  /** DLsite: languages its verified option codes name. */
+  languages?: string[];
+  /** Steam: each language with the roles Steam lists. */
+  language_support?: SteamLanguageSupport[];
+  /** Steam publishers; never the developer. */
+  publishers?: string[];
+  /** A store series (DLsite series, Steam franchise); never the user's series. */
+  series?: string[];
+  /** DLsite credited roles, such as { scenario: [...], voice: [...] }. */
+  creators?: Record<string, string[]>;
+  /** DLsite: the product numbers of one edition group. Each is its own work. */
+  editions?: StoreEdition[];
+  /** DLsite product links: evidence only, never a group or a purchase. */
+  translation_role?: "original" | "translation";
+  translation_of?: string;
+  translations?: string[];
+  translation_language?: string;
+  /** Steam's own review label and its original scale. */
+  review_label?: string;
+  review_score?: number;
+  review_percent?: number;
+  review_count?: number;
+  /** Steam: how much of the release date is known. */
+  release_precision?: "day" | "month" | "quarter" | "year";
+  /** An upcoming Steam app's planned period ("2032-10", "2032-Q4", "2032"). */
+  release_planned?: string;
+  coming_soon?: boolean;
+  coming_soon_text?: string;
+  original_release_date?: string;
+  early_access?: boolean;
+  /** DLsite: the listing's last edit. Not a file change. */
+  listing_updated?: string;
+  /** DLsite: the content file's own date. */
+  file_date?: string;
+  file_type?: string;
+  /** Bytes. */
+  file_size?: number;
+  /** Steam artwork by role, from optional catalog data. */
+  artwork?: Record<string, string>;
   /** When the catalog builder read these values. */
   observed_at?: string;
+}
+
+export interface SteamLanguageSupport {
+  language: string;
+  interface: boolean;
+  audio: boolean;
+  subtitles: boolean;
+}
+
+export interface StoreEdition {
+  product_id: string;
+  label?: string;
+  languages?: string[];
 }
 
 /** One Discover card: a catalog game group from the device-local index. */

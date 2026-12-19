@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { ListingObservations } from "../services/api";
+import type { ListingObservations, SteamLanguageSupport } from "../services/api";
 
 /**
- * Short labels for one listing's community evidence (enrich-community-provider-metadata).
+ * Short labels for one listing's community evidence (enrich-community-provider-metadata)
+ * and store facts (enrich-store-provider-metadata).
  *
  * Every value comes from the local catalog and belongs to that listing only.
  * A missing value gives no label: absent means unknown, never "no". Dates keep
@@ -26,6 +27,95 @@ const TRANSLATION_LABELS: Record<string, string> = {
 };
 
 const MAX_ALIASES = 2;
+const MAX_LANGUAGES = 6;
+
+const CREDIT_LABELS: Record<string, string> = {
+  scenario: "Scenario",
+  illust: "Illustration",
+  voice: "Voice",
+  music: "Music",
+  created: "Created by",
+  others: "Other",
+};
+
+const listWithMore = (values: string[], max: number): string => {
+  const more = values.length > max ? ` +${values.length - max}` : "";
+  return `${values.slice(0, max).join(", ")}${more}`;
+};
+
+const languageSupport = (entries: readonly SteamLanguageSupport[] | undefined): string[] =>
+  (entries ?? [])
+    .filter((entry) => entry.language?.trim())
+    .map((entry) => {
+      const name = entry.language.trim();
+      // A subtitle-only language is never shown as full audio.
+      if (entry.audio) return `${name} (full audio)`;
+      if (entry.subtitles && !entry.interface) return `${name} (subtitles only)`;
+      return name;
+    });
+
+const formatBytes = (bytes: number): string => {
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${unit === 0 ? value : value.toFixed(1)} ${units[unit]}`;
+};
+
+/** Labels for DLsite and Steam store facts, in a fixed order. */
+function storeLabels(observations: ListingObservations): string[] {
+  const labels: string[] = [];
+  const languages = names(observations.languages);
+  const support = languageSupport(observations.language_support);
+  if (support.length) labels.push(`Languages: ${listWithMore(support, MAX_LANGUAGES)}`);
+  else if (languages.length) labels.push(`Languages: ${listWithMore(languages, MAX_LANGUAGES)}`);
+  if (observations.coming_soon) {
+    const planned = isoDay(observations.release_date) || observations.release_planned?.trim();
+    labels.push(planned ? `Planned ${planned}` : observations.coming_soon_text?.trim() || "Coming soon");
+  }
+  if (observations.early_access) labels.push("Early access");
+  const original = isoDay(observations.original_release_date);
+  if (original) labels.push(`First released ${original}`);
+  const publishers = names(observations.publishers);
+  if (publishers.length) labels.push(`Publisher: ${publishers.join(", ")}`);
+  const series = names(observations.series);
+  if (series.length) labels.push(`Store series: ${series.join(", ")}`);
+  const percent = observations.review_percent;
+  const count = observations.review_count;
+  if (typeof percent === "number" && typeof count === "number" && count > 0) {
+    const scale = `${percent}% of ${count.toLocaleString("en-US")} reviews`;
+    const label = observations.review_label?.trim();
+    labels.push(label ? `${label} (${scale})` : scale);
+  }
+  const credits = Object.entries(observations.creators ?? {})
+    .map(([role, people]) => [CREDIT_LABELS[role] ?? role, names(people)] as const)
+    .filter(([, people]) => people.length)
+    .map(([role, people]) => `${role}: ${listWithMore(people, 3)}`);
+  if (credits.length) labels.push(credits.join("; "));
+  const editions = (observations.editions ?? [])
+    .map((edition) => edition.label?.trim() || edition.product_id?.trim() || "")
+    .filter(Boolean);
+  if (editions.length > 1) labels.push(`Editions: ${listWithMore(editions, 4)}`);
+  if (observations.translation_role === "translation" && observations.translation_of?.trim()) {
+    const language = observations.translation_language?.trim();
+    labels.push(`Translation of ${observations.translation_of.trim()}${language ? ` (${language})` : ""}`);
+  }
+  const translations = names(observations.translations);
+  if (translations.length) labels.push(`Translations: ${listWithMore(translations, 3)}`);
+  const listingUpdated = isoDay(observations.listing_updated);
+  if (listingUpdated) labels.push(`Listing edited ${listingUpdated}`);
+  const fileDate = isoDay(observations.file_date);
+  if (fileDate) labels.push(`File date ${fileDate}`);
+  const size = observations.file_size;
+  if (typeof size === "number" && size > 0) {
+    const type = observations.file_type?.trim();
+    labels.push(`File: ${type ? `${type}, ` : ""}${formatBytes(size)}`);
+  }
+  return labels;
+}
 
 const isoDay = (value: string | undefined): string => {
   const match = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "");
@@ -43,7 +133,7 @@ export function observationLabels(observations: ListingObservations | undefined)
   else if (observations.platform_text?.trim()) labels.push(observations.platform_text.trim());
   if (observations.version?.trim()) labels.push(`Ver. ${observations.version.trim()}`);
   const released = isoDay(observations.release_date);
-  if (released) labels.push(`Released ${released}`);
+  if (released && !observations.coming_soon) labels.push(`Released ${released}`);
   const versionDate = isoDay(observations.version_date);
   if (versionDate) labels.push(`Latest update ${versionDate}`);
   const threadUpdated = isoDay(observations.thread_updated);
@@ -64,6 +154,7 @@ export function observationLabels(observations: ListingObservations | undefined)
     const more = aliases.length > MAX_ALIASES ? ` +${aliases.length - MAX_ALIASES}` : "";
     labels.push(`Also known as: ${aliases.slice(0, MAX_ALIASES).join("; ")}${more}`);
   }
+  labels.push(...storeLabels(observations));
   return labels;
 }
 

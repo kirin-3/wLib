@@ -59,6 +59,10 @@ def _asked_ids(url: str) -> list[int]:
     return [entry["appid"] for entry in query["ids"]]
 
 
+def _data_request(url: str) -> dict:
+    return json.loads(parse_qs(urlsplit(url).query)["input_json"][0])["data_request"]
+
+
 def _steam_transport(items: dict[str, dict], app_pages=None) -> FakeTransport:
     """GetItems answers from `items` (unknown apps as Steam answers them);
     GetAppList answers `app_pages` in order."""
@@ -201,9 +205,20 @@ def test_a_named_app_is_read_once_in_the_fresh_lane(tmp_path):
     source = SteamSource(None)
     fresh_step(source, ctx)
     fresh_step(source, ctx)
-    reads = [r for r in transport.requests if GET_ITEMS_URL in r.url]
+    reads = [
+        r
+        for r in transport.requests
+        if GET_ITEMS_URL in r.url and "include_basic_info" in _data_request(r.url)
+    ]
     # The delisted app gave nothing, and is not asked again each hour.
     assert len(reads) == 1 and _asked_ids(reads[0].url) == [105400, 1145360]
+    # One second-pass read for the kept app only.
+    extras = [
+        r
+        for r in transport.requests
+        if GET_ITEMS_URL in r.url and "include_basic_info" not in _data_request(r.url)
+    ]
+    assert len(extras) == 1 and _asked_ids(extras[0].url) == [1145360]
 
 
 def test_fresh_lane_reads_apps_changed_since_the_last_check(tmp_path):
@@ -447,3 +462,358 @@ def test_a_refused_answer_pauses_steam_for_6_hours(tmp_path, url):
     transport.routes.pop(0)
     fresh_step(source, ctx)
     assert len(transport.requests) > sent
+
+
+# --- Store facts (enrich-store-provider-metadata) ---------------------------
+
+ADULT_EXTRAS = _item("getitems_339800_extras")
+MAINSTREAM_EXTRAS = _item("getitems_1145360_extras")
+
+
+def _two_pass_transport(
+    items: dict[str, dict], extras: dict[str, dict], app_pages=None
+) -> FakeTransport:
+    """First-pass answers from `items`, second-pass answers from `extras`."""
+    transport = _steam_transport(items, app_pages)
+
+    def get_extras(request: Request):
+        found = [
+            extras.get(str(app_id), {"id": app_id, "success": 15, "visible": False})
+            for app_id in _asked_ids(request.url)
+        ]
+        return json_response({"response": {"store_items": found}})
+
+    transport.routes.insert(
+        0,
+        (
+            lambda r: (
+                GET_ITEMS_URL in r.url
+                and "include_basic_info" not in _data_request(r.url)
+            ),
+            get_extras,
+        ),
+    )
+    return transport
+
+
+def test_the_first_pass_keeps_review_scale_franchises_and_release():
+    row = parse_item(ADULT)
+    assert row is not None
+    assert row["review_score"] == 9
+    assert row["review_label"] == "Overwhelmingly Positive"
+    assert row["franchises"] == ["HuniePop"]
+    assert row["asset_revision"] == "1736461926"
+    assert row["release_precision"] == "day"
+    assert row["coming_soon"] == 0 and row["release_planned"] is None
+    # Publisher and developer stay apart.
+    assert row["publishers"] == ["HuniePot"] and row["developers"] == ["HuniePot"]
+    # The inclusion inputs are unchanged.
+    assert row["descriptor_ids"] == [1, 3, 5, 4]
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        # A full planned date is shown and kept.
+        (
+            {
+                "steam_release_date": 1982818800,
+                "is_coming_soon": True,
+                "coming_soon_display": "date_full",
+            },
+            {
+                "released_at": "2032-10-31",
+                "release_precision": "day",
+                "release_planned": None,
+            },
+        ),
+        # Month precision: no day is published.
+        (
+            {
+                "steam_release_date": 1982818800,
+                "is_coming_soon": True,
+                "coming_soon_display": "date_month",
+            },
+            {
+                "released_at": None,
+                "release_precision": "month",
+                "release_planned": "2032-10",
+            },
+        ),
+        (
+            {
+                "steam_release_date": 1982818800,
+                "is_coming_soon": True,
+                "coming_soon_display": "date_quarter",
+            },
+            {
+                "released_at": None,
+                "release_precision": "quarter",
+                "release_planned": "2032-Q4",
+            },
+        ),
+        # A placeholder far in the future with a text display: no date at all.
+        (
+            {
+                "steam_release_date": 4262658632,
+                "is_coming_soon": True,
+                "coming_soon_display": "text_comingsoon",
+            },
+            {
+                "released_at": None,
+                "release_precision": None,
+                "coming_soon_text": "Coming soon",
+            },
+        ),
+        # A store message without a date survives.
+        (
+            {"is_coming_soon": True, "custom_release_date_message": "When it's done"},
+            {
+                "released_at": None,
+                "release_precision": None,
+                "coming_soon_text": "When it's done",
+            },
+        ),
+        (
+            {"is_coming_soon": True},
+            {"released_at": None, "coming_soon_text": "Coming soon"},
+        ),
+        # The original release and early access are their own facts.
+        (
+            {
+                "steam_release_date": 1600353507,
+                "original_steam_release_date": 1575997560,
+            },
+            {
+                "released_at": "2020-09-17",
+                "original_released_at": "2019-12-10",
+                "early_access": 0,
+            },
+        ),
+        (
+            {"steam_release_date": 1742853611, "is_early_access": True},
+            {"released_at": "2025-03-24", "early_access": 1},
+        ),
+    ],
+)
+def test_release_precision_and_coming_soon(release, expected):
+    item = copy.deepcopy(ADULT)
+    item["release"] = release
+    row = parse_item(item)
+    assert row is not None
+    for key, value in expected.items():
+        assert row[key] == value, key
+
+
+def test_typed_language_roles_and_platforms():
+    from catalog_server.sources.steam import parse_extras, parse_languages
+
+    extras = parse_extras(MAINSTREAM_EXTRAS)
+    assert extras is not None
+    languages = {entry["language"]: entry for entry in extras["languages"]}
+    assert languages["English"] == {
+        "language": "English",
+        "interface": True,
+        "audio": True,
+        "subtitles": True,
+    }
+    # French is listed for interface and subtitles only: never full audio.
+    assert languages["French"]["audio"] is False
+    assert languages["French"]["subtitles"] is True
+    assert "Portuguese - Brazil" in languages
+    assert extras["platforms"] == ["windows", "mac"]
+    # A subtitle-only language and an unknown ELanguage number.
+    assert parse_languages(
+        [
+            {
+                "elanguage": 10,
+                "supported": False,
+                "full_audio": False,
+                "subtitles": True,
+            },
+            {"elanguage": 999, "supported": True},
+        ]
+    ) == [
+        {"language": "Japanese", "interface": False, "audio": False, "subtitles": True}
+    ]
+
+
+def test_artwork_roles_and_content_classes():
+    from catalog_server.sources.steam import gallery_assets
+
+    assets = gallery_assets(ADULT_EXTRAS)
+    roles = [role for role, _url in assets]
+    assert roles[:7] == [
+        "header",
+        "main_capsule",
+        "small_capsule",
+        "hero_capsule",
+        "library_capsule",
+        "library_capsule_2x",
+        "library_hero",
+    ]
+    shots = [(role, url) for role, url in assets if role.startswith("screenshot")]
+    # Steam's order across both classes, each class under its own role.
+    assert [role for role, _url in shots][:5] == [
+        "screenshot",
+        "screenshot",
+        "screenshot",
+        "screenshot_mature",
+        "screenshot",
+    ]
+    assert sum(role == "screenshot_mature" for role, _url in shots) == 4
+    assert all(
+        url.startswith(
+            "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/339800/"
+        )
+        for _role, url in assets
+    )
+
+
+def test_the_second_pass_reads_only_kept_apps_in_full_batches(tmp_path):
+    rejected = [
+        {**MAINSTREAM, "id": app_id, "appid": app_id} for app_id in range(5000, 5450)
+    ]
+    kept = [{**ADULT, "id": app_id, "appid": app_id} for app_id in range(9000, 9250)]
+    extras = [
+        json.loads(json.dumps(ADULT_EXTRAS).replace("339800", str(app_id)))
+        for app_id in range(9000, 9250)
+    ]
+    listed = [item["id"] for item in rejected + kept]
+    transport = _two_pass_transport(
+        _items(*rejected, *kept), _items(*extras), [(listed, False)]
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    _sweep(SteamSource(KEY), ctx)
+    reads = [r for r in transport.requests if GET_ITEMS_URL in r.url]
+    first = [r for r in reads if "include_basic_info" in _data_request(r.url)]
+    second = [r for r in reads if "include_basic_info" not in _data_request(r.url)]
+    # 700 listed apps: four first-pass batches; 250 kept apps: two second-pass
+    # batches (200, then the rest at the end), never a rejected app.
+    assert len(first) == 4
+    assert [len(_asked_ids(r.url)) for r in second] == [200, 50]
+    asked = {app_id for r in second for app_id in _asked_ids(r.url)}
+    assert asked == set(range(9000, 9250))
+    assert all(len(r.url) <= 7500 for r in reads)
+    stored = rows(
+        ctx.catalog,
+        "SELECT languages, platforms, extras_checked_at FROM steam_apps WHERE app_id = 9000",
+    )
+    assert json.loads(stored[0][0])[0]["language"] == "English"
+    assert json.loads(stored[0][1]) == ["windows", "mac", "linux"]
+    assert stored[0][2] is not None
+    revision, assets = ctx.state.provider_gallery("steam")["9000"]
+    assert revision == "1736461926" and assets
+    assert ctx.state.get("steam", "extras_queue") is None
+
+
+def test_extra_requests_count_against_the_same_budget(tmp_path):
+    kept = [{**ADULT, "id": app_id, "appid": app_id} for app_id in range(9000, 9003)]
+    transport = _two_pass_transport(_items(*kept), {}, [([9000, 9001, 9002], False)])
+    ctx, clock = make_context(tmp_path, transport)
+    ctx.pacer = Pacer(
+        ctx.state,
+        transport,
+        clock=clock,
+        sleep=clock.sleep,
+        limits={"steam": SiteLimits(min_delay=0, budget=3, window=3600)},
+    )
+    source = SteamSource(KEY)
+    with pytest.raises(net.BudgetExhausted):
+        _sweep(source, ctx)
+    # Tag list, app list and the first pass used the budget; the kept apps
+    # wait in the queue for the second pass.
+    assert ctx.state.get("steam", "extras_queue") == [9000, 9001, 9002]
+    assert len(transport.requests) == 3
+
+
+def test_wider_requests_split_without_skipping_ids():
+    from catalog_server.sources.steam import EXTRAS_REQUEST
+
+    ids = list(range(9_000_000, 9_000_450))
+    wide = {**EXTRAS_REQUEST, "include_basic_info": True, "include_reviews": True}
+    seen: list[int] = []
+    queue = ids
+    while queue:
+        batch = first_batch(queue, wide)
+        assert batch and len(items_url(batch, wide)) <= 7500
+        seen.extend(batch)
+        queue = queue[len(batch) :]
+    assert seen == ids
+    # A tighter URL limit splits into more requests, still without gaps.
+    from catalog_server.sources import steam
+
+    old = steam.MAX_URL_CHARS
+    try:
+        steam.MAX_URL_CHARS = 2000
+        assert len(first_batch(ids, wide)) < 200
+    finally:
+        steam.MAX_URL_CHARS = old
+
+
+def test_an_older_snapshot_cover_still_comes_from_the_capsule():
+    row = parse_item(ADULT)
+    assert row is not None
+    assert str(row["cover_url"]).endswith("library_600x900.jpg?t=1736461926")
+
+
+def test_the_request_measurement_counts_every_returned_app():
+    """The bench tool counts bytes of rejected apps too, per mode."""
+    from catalog_server.tools.bench_steam_requests import measure
+
+    adult = {**ADULT_EXTRAS, **ADULT}
+    answers = {
+        "first_pass": [ADULT, MAINSTREAM, NON_GAME],
+        "first_pass_wider": [adult, MAINSTREAM_EXTRAS, NON_GAME],
+        "second_pass": [ADULT_EXTRAS],
+    }
+
+    def fetch(url: str) -> bytes:
+        request = _data_request(url)
+        if "include_basic_info" not in request:
+            items = answers["second_pass"]
+        elif "include_screenshots" in request:
+            items = answers["first_pass_wider"]
+        else:
+            items = answers["first_pass"]
+        return json.dumps({"response": {"store_items": items}}).encode()
+
+    report = measure(fetch, {"general": [1145360, 365670, 339800]})
+    first = report["general/first_pass"]
+    wider = report["general/first_pass_wider"]
+    assert first["requests"] == wider["requests"] == 1
+    assert first["items"] == 3 and first["adult"] == 1
+    # The wider request costs bytes for the rejected apps as well.
+    assert wider["bytes"] > first["bytes"]
+    assert wider["url_chars"] > first["url_chars"]
+
+
+def test_gallery_preserves_mature_class_and_rejects_another_app():
+    from catalog_server.sources.steam import gallery_assets
+
+    item = copy.deepcopy(ADULT_EXTRAS)
+    shots = item["screenshots"]
+    shared = shots["all_ages_screenshots"][0]
+    shots["mature_content_screenshots"].append(shared)
+    assert [
+        (role, url)
+        for role, url in gallery_assets(item)
+        if url.endswith(shared["filename"])
+    ][0][0] == "screenshot_mature"
+    assert gallery_assets({**item, "id": 100}) == []
+
+
+def test_partial_refresh_keeps_known_steam_facts(tmp_path):
+    items = _items(ADULT)
+    ctx, _ = make_context(tmp_path, _steam_transport(items, [([339800], False)]))
+    source = SteamSource(KEY)
+    source._read(ctx, [339800], set())
+    query = "SELECT publishers, rating, review_count, asset_revision, released_at FROM steam_apps"
+    before = rows(ctx.catalog, query)
+    items["339800"] = {
+        k: v
+        for k, v in ADULT.items()
+        if k not in {"basic_info", "reviews", "assets", "release"}
+    }
+    source._read(ctx, [339800], set())
+    assert before and rows(ctx.catalog, query) == before

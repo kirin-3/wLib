@@ -60,8 +60,8 @@ export const catalogOptionalSummary = (status: CatalogStatusResponse | null): st
   if (!optional?.enabled) return "Off. wLib downloads no optional data.";
   const gallery = optional.packages.gallery;
   if (gallery?.active) {
-    const games = gallery.rows === 1 ? "1 itch.io game" : `${gallery.rows.toLocaleString()} itch.io games`;
-    return `Screenshot links for ${games}, ${formatStorageBytes(gallery.size)}.`;
+    const listings = gallery.rows === 1 ? "1 listing" : `${gallery.rows.toLocaleString()} listings`;
+    return `Image links for ${listings}, ${formatStorageBytes(gallery.size)}.`;
   }
   if (gallery) return "Waiting for data that matches the installed catalog.";
   if (status.checking) return "Downloading optional data…";

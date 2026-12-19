@@ -67,10 +67,10 @@ test('catalogOptionalSummary follows the switch, the package and its binding', (
   assert.equal(catalogOptionalSummary({ ...base, checking: true, optional: on }), 'Downloading optional data…');
   const gallery = { size: 3_407_872, rows: 4120, active: true };
   const active = { ...base, optional: { enabled: true, packages: { gallery } } };
-  assert.match(catalogOptionalSummary(active), /^Screenshot links for 4[,.\u202f\u00a0]?120 itch\.io games, /);
+  assert.match(catalogOptionalSummary(active), /^Image links for 4[,.\u202f\u00a0]?120 listings, /);
   assert.equal(catalogOptionalBytes(active), 3_407_872);
   const single = { ...base, optional: { enabled: true, packages: { gallery: { ...gallery, rows: 1 } } } };
-  assert.match(catalogOptionalSummary(single), /^Screenshot links for 1 itch\.io game, /);
+  assert.match(catalogOptionalSummary(single), /^Image links for 1 listing, /);
   const stale = { ...base, optional: { enabled: true, packages: { gallery: { ...gallery, active: false } } } };
   assert.equal(catalogOptionalSummary(stale), 'Waiting for data that matches the installed catalog.');
   assert.equal(catalogOptionalBytes(null), 0);

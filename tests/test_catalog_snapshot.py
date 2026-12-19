@@ -223,3 +223,89 @@ def test_core_snapshot_stays_complete_without_packages(tmp_path):
     assert build_index(str(db), tmp_path / "index.sqlite").entries == 3
     catalog.close()
     state.close()
+
+
+def test_store_galleries_join_the_core_revision_and_keep_roles(tmp_path):
+    """DLsite samples and Steam artwork reach the package only for a live core
+    row with the staged revision, on the provider's image host, with roles."""
+    from catalog_server.packages import build_gallery_package, store_gallery_listings
+    from catalog_server.store import open_stores
+
+    catalog, state = open_stores(str(tmp_path / "build"))
+    catalog.upsert(
+        "dlsite_works",
+        "product_id",
+        [
+            {
+                "product_id": pid,
+                "title": pid,
+                "url": f"https://www.dlsite.com/maniax/work/=/product_id/{pid}.html",
+            }
+            for pid in ("RJ01000001", "RJ01000002")
+        ],
+        STAMP,
+    )
+    _ = catalog.set_dlsite_details(
+        "RJ01000001", {"description": None}, "2026-12-10T00:00:00Z"
+    )
+    _ = catalog.set_dlsite_details(
+        "RJ01000002", {"description": None}, "2026-12-11T00:00:00Z"
+    )
+    catalog.upsert(
+        "steam_apps",
+        "app_id",
+        [
+            {
+                "app_id": 339800,
+                "title": "HuniePop",
+                "url": "https://store.steampowered.com/app/339800/",
+                "asset_revision": "1736461926",
+            }
+        ],
+        STAMP,
+    )
+    sample = "https://img.dlsite.jp/modpub/images2/work/doujin/RJ01001000/RJ01000001_img_smp1.jpg"
+    state.put_provider_gallery(
+        "dlsite",
+        "RJ01000001",
+        "2026-12-10T00:00:00Z",
+        [
+            ("screenshot", sample),
+            ("screenshot", "https://evil.example/x.jpg"),
+            ("bogus_role", sample),
+        ],
+        STAMP,
+    )
+    # Read at another revision than the core row now has: left out.
+    state.put_provider_gallery(
+        "dlsite", "RJ01000002", "2026-01-01T00:00:00Z", [("screenshot", sample)], STAMP
+    )
+    art = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/339800/header.jpg?t=1736461926"
+    mature = "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/339800/ss_340f727959b23f39b0f5156aa6f100ca13675d19.jpg?t=1736461926"
+    state.put_provider_gallery(
+        "steam",
+        "339800",
+        "1736461926",
+        [("header", art), ("screenshot_mature", mature)],
+        STAMP,
+    )
+    listings = store_gallery_listings(catalog, state)
+    assert [(item.provider, item.listing_id, item.assets()) for item in listings] == [
+        ("dlsite", "RJ01000001", [("screenshot", sample)]),
+        ("steam", "339800", [("header", art), ("screenshot_mature", mature)]),
+    ]
+    package = build_gallery_package(listings, str(tmp_path / "out"))
+    assert package is not None
+    db = tmp_path / "package.db"
+    db.write_bytes(lzma.decompress(open(package.path, "rb").read()))
+    conn = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    assert sorted(
+        conn.execute("SELECT provider, role FROM gallery_assets").fetchall()
+    ) == [
+        ("dlsite", "screenshot"),
+        ("steam", "header"),
+        ("steam", "screenshot_mature"),
+    ]
+    conn.close()
+    catalog.close()
+    state.close()

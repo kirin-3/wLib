@@ -270,6 +270,51 @@ export const mockListingObservations = (site: string, externalId: string): Listi
   if (site === "ryuugames") {
     return { original_language: "Japanese", release_date: "2023-07-16", observed_at: MOCK_OBSERVED_AT };
   }
+  // Store facts (enrich-store-provider-metadata). A listing an older catalog
+  // describes gives {} like before: the store facts are optional.
+  if (site === "steam") {
+    if (externalId.startsWith("9")) return {};
+    return {
+      language_support: [
+        { language: "English", interface: true, audio: true, subtitles: true },
+        { language: "Japanese", interface: false, audio: false, subtitles: true },
+      ],
+      platforms: ["windows", "linux"],
+      publishers: ["Mock Publisher"],
+      series: ["Mock Franchise"],
+      review_label: "Very Positive",
+      review_score: 8,
+      review_percent: 91,
+      review_count: 1520,
+      release_date: "2024-03-01",
+      release_precision: "day",
+      artwork: {
+        header: "https://shared.fastly.steamstatic.com/store_item_assets/steam/apps/1/header.jpg",
+      },
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
+  if (site === "dlsite") {
+    if (!externalId.toUpperCase().startsWith("RJ01")) return {};
+    return {
+      languages: ["Japanese", "English"],
+      platforms: ["windows"],
+      series: ["Mock series"],
+      creators: { scenario: ["Writer A"], voice: ["Voice B", "Voice C"] },
+      editions: [
+        { product_id: externalId, label: "PC edition", languages: ["Japanese", "English"] },
+        { product_id: "RJ01999999", label: "Android edition", languages: ["Japanese"] },
+      ],
+      translation_role: "original",
+      translations: ["RJ01888888"],
+      release_date: "2026-11-24",
+      listing_updated: "2026-11-28",
+      file_date: "2026-11-24",
+      file_type: "EXE",
+      file_size: 297419373,
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
   if (site === "animesharing") {
     const english = externalId.startsWith("20");
     if (externalId.startsWith("19")) return {};

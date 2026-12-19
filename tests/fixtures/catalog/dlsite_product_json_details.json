@@ -1,0 +1,41 @@
+[
+ {
+  "workno": "RJ01795246",
+  "product_id": "RJ01795246",
+  "site_id": "maniax",
+  "work_name": "Test work",
+  "regist_date": "2026-12-19 00:00:00",
+  "update_date": "2026-12-18 22:08:34",
+  "file_date": null,
+  "file_type": "EXE",
+  "file_type_string": "アプリケーション",
+  "contents_file_size": 297419373,
+  "contents": [
+   {
+    "workno": "RJ01795246",
+    "type": "content",
+    "file_name": "RJ01795246.zip",
+    "file_size": "297419373",
+    "update_date": "2026-12-16 18:22:36",
+    "extension": "zip"
+   }
+  ],
+  "platform": ["pc"],
+  "options": "SND#JPN#ENG#CHI_HANT#CHI_HANS#KO_KR#CHI#TRI",
+  "creaters": {
+   "scenario_by": [{"id": "1", "name": "Writer A", "classification": "scenario_by", "sub_classification": null}],
+   "illust_by": [{"id": "2", "name": "Artist B", "classification": "illust_by", "sub_classification": null}, {"id": "3", "name": "Artist C", "classification": "illust_by", "sub_classification": null}],
+   "voice_by": [{"id": "4", "name": "Voice D", "classification": "voice_by", "sub_classification": null}]
+  },
+  "editions": [
+   {"workno": "RJ01795246", "edition_id": 59349, "edition_type": "normal", "display_order": 1, "label": "PC版", "lang": "JPN,ENG,CHI_HANT,CHI_HANS,KO_KR"},
+   {"workno": "RJ01795284", "edition_id": 59349, "edition_type": "normal", "display_order": 2, "label": "Android版", "lang": "ENG,CHI_HANS,CHI_HANT,JPN,KO_KR"}
+  ],
+  "image_samples": [
+   {"workno": "RJ01795246", "type": "image_sample", "file_name": "RJ01795246_img_smp1.jpg", "update_date": "2026-12-16 18:23:06", "url": "//img.dlsite.jp/modpub/images2/work/doujin/RJ01796000/RJ01795246_img_smp1.jpg"},
+   {"workno": "RJ01795246", "type": "image_sample", "file_name": "RJ01795246_img_smp2.jpg", "update_date": "2026-12-16 18:23:06", "url": "//img.dlsite.jp/modpub/images2/work/doujin/RJ01796000/RJ01795246_img_smp2.jpg"},
+   {"workno": "RJ01795246", "type": "image_sample", "file_name": "evil.jpg", "url": "https://evil.example/x.jpg"}
+  ],
+  "intro_s": "テスト用の短い紹介文です。<br>二行目。"
+ }
+]

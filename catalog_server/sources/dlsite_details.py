@@ -7,22 +7,39 @@ background steps then read the backlog one work at a time, newest release
 first. Only works whose game group has no F95, LC, VNDB or Ryuugames entry
 are read: those sources already give the game an overview.
 
-The text is stored as plain text, and only when it is English: most
-descriptions are Japanese, which is no use to wLib's users. A read work is
-not read again, also when it had no description. A failed read stores
-nothing, so the work stays in the queue; it is skipped for a day, so a
-work that always fails does not hold up the works behind it.
+The legacy description is stored as plain text, and only when it is
+English: most descriptions are Japanese, which is no use to wLib's users.
+Other text is kept with its language in the builder's state
+(`provider_texts`), out of the published core. A read work is not read
+again, also when it had no description. A failed read stores nothing, so
+the work stays in the queue; it is skipped for a day, so a work that always
+fails does not hold up the works behind it.
+
+The same read keeps the work's detail evidence (credited roles, platforms,
+editions, listing and file dates, file facts) and its sample image
+references (staged for the optional gallery package). A separate, resumable
+enrichment queue reads placed works that the description queue skips or
+read before details were kept. It shares the `dlsite_details` budget and
+the background lane: the two queues take turns, the fresh check always goes
+first, and no extra allowance exists for images or languages.
 """
 
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta
 from html import unescape
 from typing import cast
 
+from core.catalog_format import (
+    GALLERY_ROLE_SCREENSHOT,
+    MAX_GALLERY_IMAGES,
+    gallery_url_allowed,
+)
+
 from ..net import HttpStatusError
 from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext, cap_description
-from .dlsite import JAPANESE_RE, PRODUCT_JSON_URL
+from .dlsite import JAPANESE_RE, PRODUCT_JSON_URL, language_names, option_codes
 
 QUEUE_CHUNK = 50
 # product.json answers the same for any site folder; the work URL gives one.
@@ -31,6 +48,17 @@ DEFAULT_SITE = "maniax"
 # until `RETRY_FAILED_AFTER` has passed.
 FAILED_KEY = "failed_reads"
 RETRY_FAILED_AFTER = timedelta(days=1)
+# kv row: which background queue had the last turn ("ordinary" or "enrichment").
+TURN_KEY = "background_turn"
+PROVIDER = "dlsite"
+_KANA_RE = re.compile(r"[぀-ヿｦ-ﾟ]")
+_HAN_RE = re.compile(r"[㐀-鿿]")
+_ROLE_RE = re.compile(r"^([a-z]{2,20})_by$")
+_PLATFORM_RE = re.compile(r"^[a-z0-9_]{2,20}$")
+_DATE_TIME_RE = re.compile(r"^\d{4}-\d{2}-\d{2}(?: \d{2}:\d{2}:\d{2})?$")
+_EDITION_ID_RE = re.compile(r"^(?:RJ|VJ|BJ|RE)\d{6,8}$")
+MAX_CREDITS_PER_ROLE = 20
+MAX_EDITIONS = 20
 
 _SITE_RE = re.compile(r"^https?://www\.dlsite\.com/(\w+)/")
 _BREAK_RE = re.compile(
@@ -92,6 +120,167 @@ def parse_description(payload: object, product_id: str) -> str | None:
     return text if text and is_english(text) else None
 
 
+def text_language(text: str) -> str:
+    """'en' for text the legacy column keeps, 'ja' with kana, 'ko' with
+    Hangul, else 'und': kanji alone can be Japanese or Chinese."""
+    if is_english(text):
+        return "en"
+    if _KANA_RE.search(text):
+        return "ja"
+    if _HANGUL_RE.search(text):
+        return "ko"
+    return "und"
+
+
+def _date_time(value: object) -> str | None:
+    text = str(value or "").strip()
+    if not _DATE_TIME_RE.fullmatch(text):
+        return None
+    try:
+        _ = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    return text
+
+
+def _dicts(value: object) -> list[dict[str, object]]:
+    if not isinstance(value, list):
+        return []
+    return [
+        cast(dict[str, object], item)
+        for item in cast(list[object], value)
+        if isinstance(item, dict)
+    ]
+
+
+def _creators(raw: object) -> dict[str, list[str]] | None:
+    """`creaters` ({"voice_by": [{"name": ...}]}) as {"voice": [names]}."""
+    if not isinstance(raw, dict):
+        return None
+    credits: dict[str, list[str]] = {}
+    for key, entries in cast(dict[object, object], raw).items():
+        match = _ROLE_RE.fullmatch(str(key))
+        if not match:
+            continue
+        names = list(
+            dict.fromkeys(
+                name
+                for entry in _dicts(entries)
+                if (name := unescape(str(entry.get("name") or "")).strip())
+            )
+        )[:MAX_CREDITS_PER_ROLE]
+        if names:
+            credits[match.group(1)] = names
+    return credits
+
+
+def _platforms(raw: object) -> list[str] | None:
+    if not isinstance(raw, list):
+        return None
+    return list(
+        dict.fromkeys(
+            name
+            for item in cast(list[object], raw)
+            if _PLATFORM_RE.fullmatch(name := str(item).strip().lower())
+        )
+    )
+
+
+def _editions(raw: object) -> list[dict[str, object]] | None:
+    """The product numbers of one edition group, in DLsite's order. Each
+    stays its own work: an edition is never a purchase of another."""
+    if not isinstance(raw, list):
+        return None
+    editions: list[dict[str, object]] = []
+    for entry in _dicts(cast(object, raw)):
+        workno = str(entry.get("workno") or "").strip().upper()
+        if not _EDITION_ID_RE.fullmatch(workno):
+            continue
+        order = entry.get("display_order")
+        editions.append(
+            {
+                "product_id": workno,
+                "label": unescape(str(entry.get("label") or "")).strip() or None,
+                "languages": language_names(option_codes(entry.get("lang"))),
+                "order": order
+                if isinstance(order, int) and not isinstance(order, bool)
+                else None,
+            }
+        )
+    return editions[:MAX_EDITIONS]
+
+
+def _file_date(fields: Mapping[str, object]) -> str | None:
+    """The content file's own date: `file_date`, else the newest content
+    file's `update_date`. `update_date` of the work is a listing edit."""
+    stated = _date_time(fields.get("file_date"))
+    if stated:
+        return stated
+    dates = [
+        date
+        for entry in _dicts(fields.get("contents"))
+        if (date := _date_time(entry.get("update_date")))
+    ]
+    return max(dates) if dates else None
+
+
+def _samples(raw: object, product_id: str) -> list[tuple[str, str]]:
+    """Sample image references in DLsite's order, as the answer gives them
+    (`url`), on DLsite's image host only. No URL is built from a pattern."""
+    found: list[tuple[str, str]] = []
+    for entry in _dicts(raw):
+        if (
+            entry.get("workno", product_id) != product_id
+            or entry.get("type", "image_sample") != "image_sample"
+        ):
+            continue
+        url = str(entry.get("url") or "").strip()
+        if url.startswith("//"):
+            url = "https:" + url
+        if any(url == kept for _role, kept in found) or not gallery_url_allowed(
+            PROVIDER, url
+        ):
+            continue
+        found.append((GALLERY_ROLE_SCREENSHOT, url))
+        if len(found) >= MAX_GALLERY_IMAGES:
+            break
+    return found
+
+
+def parse_details(payload: object, product_id: str) -> dict[str, object]:
+    """Everything one product.json answer gives: `description` (the legacy
+    English text, else None), `text` and `description_language` (the cleaned
+    text in any language), detail evidence and `samples`.
+
+    A key the answer lacks is left out (None). An empty list (no such work)
+    gives an empty read. Any other shape raises ValueError like
+    `parse_description`."""
+    description = parse_description(payload, product_id)
+    items = cast(list[object], payload)
+    if not items:
+        return {"description": None, "samples": []}
+    fields = cast(dict[str, object], items[0])
+    raw = fields.get("intro_s")
+    text = clean_description(raw) if isinstance(raw, str) else ""
+    file_size = fields.get("contents_file_size")
+    if not isinstance(file_size, int) or isinstance(file_size, bool):
+        file_size = None
+    file_type = str(fields.get("file_type") or "").strip().upper()
+    return {
+        "description": description,
+        "text": text or None,
+        "description_language": text_language(text) if text else None,
+        "creators": _creators(fields.get("creaters")),
+        "platforms": _platforms(fields.get("platform")),
+        "editions": _editions(fields.get("editions")),
+        "listing_updated_at": _date_time(fields.get("update_date")),
+        "file_date": _file_date(fields),
+        "file_type": file_type if re.fullmatch(r"[A-Z0-9_]{2,12}", file_type) else None,
+        "file_size": file_size if file_size and file_size > 0 else None,
+        "samples": _samples(fields.get("image_samples"), product_id),
+    }
+
+
 def product_json_url(product_id: str, work_url: str) -> str:
     match = _SITE_RE.match(work_url)
     site = match.group(1) if match else DEFAULT_SITE
@@ -127,19 +316,35 @@ class DlsiteDetailsSource:
             response = ctx.pacer.request(
                 self.name, product_json_url(product_id, work_url)
             )
-            description = parse_description(response.json(), product_id)
+            details = parse_details(response.json(), product_id)
         except (HttpStatusError, ConnectionError, ValueError):
             ctx.state.put(
                 self.name, FAILED_KEY, self._failures(ctx) | {product_id: ctx.now()}
             )
             raise
-        ctx.rows += ctx.catalog.set_dlsite_description(
-            product_id, description, ctx.now()
-        )
+        now = ctx.now()
+        text = details.get("text")
+        language = details.get("description_language")
+        if isinstance(text, str) and isinstance(language, str) and language != "en":
+            ctx.state.put_provider_text(PROVIDER, product_id, language, text, now)
+        samples = cast(list[tuple[str, str]], details.get("samples") or [])
+        # The read time is the revision: the core keeps it as
+        # `details_checked_at`, so a reader can tell the samples still match.
+        ctx.state.put_provider_gallery(PROVIDER, product_id, now, samples, now)
+        # Only mark the work complete after staging succeeds. Interrupted
+        # writes stay eligible for retry, and stale revisions cannot publish.
+        ctx.rows += ctx.catalog.set_dlsite_details(product_id, details, now)
         failures = self._failures(ctx)
         if product_id in failures:
             del failures[product_id]
             ctx.state.put(self.name, FAILED_KEY, failures)
+
+    def _enrichment_queue(
+        self, ctx: SourceContext, limit: int
+    ) -> list[tuple[str, str]]:
+        skip = self._failures(ctx)
+        queue = ctx.catalog.dlsite_enrichment_queue(limit + len(skip))
+        return [row for row in queue if row[0] not in skip][:limit]
 
     def incremental(self, ctx: SourceContext) -> None:
         """Read every new work that was not read yet."""
@@ -149,14 +354,27 @@ class DlsiteDetailsSource:
                 ctx.checkpoint()
 
     def backfill_due(self, ctx: SourceContext) -> bool:
-        return bool(self._queue(ctx, QUEUE_BACKFILL, 1))
+        return bool(
+            self._queue(ctx, QUEUE_BACKFILL, 1) or self._enrichment_queue(ctx, 1)
+        )
 
     def backfill_step(self, ctx: SourceContext) -> bool:
-        """Read the newest backlog work; True when the backlog is empty."""
-        queue = self._queue(ctx, QUEUE_BACKFILL, 1)
-        if not queue:
+        """Read one background work; True when both queues are empty.
+
+        The description backlog and the enrichment queue take turns, so
+        neither waits for the other to drain. Both count against the same
+        `dlsite_details` background cap, and each turn is stored, so a
+        restart goes on with the queue whose turn it is."""
+        ordinary = self._queue(ctx, QUEUE_BACKFILL, 1)
+        enrichment = self._enrichment_queue(ctx, 1)
+        if not ordinary and not enrichment:
             return True
-        product_id, work_url = queue[0]
+        last = ctx.state.get(self.name, TURN_KEY)
+        use_enrichment = bool(enrichment) and (not ordinary or last != "enrichment")
+        product_id, work_url = (enrichment if use_enrichment else ordinary)[0]
+        ctx.state.put(
+            self.name, TURN_KEY, "enrichment" if use_enrichment else "ordinary"
+        )
         self._read(ctx, product_id, work_url)
         return False
 

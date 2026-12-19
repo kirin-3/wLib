@@ -1,0 +1,171 @@
+{
+ "response": {
+  "store_items": [
+   {
+    "item_type": 0,
+    "id": 1145360,
+    "success": 1,
+    "visible": true,
+    "name": "Hades",
+    "appid": 1145360,
+    "type": 0,
+    "assets": {
+     "asset_url_format": "steam/apps/1145360/${FILENAME}?t=1758127023",
+     "main_capsule": "capsule_616x353.jpg",
+     "small_capsule": "capsule_231x87.jpg",
+     "header": "header.jpg",
+     "page_background": "page_bg_generated_v6b.jpg",
+     "hero_capsule": "hero_capsule.jpg",
+     "library_capsule": "library_600x900.jpg",
+     "library_capsule_2x": "library_600x900_2x.jpg",
+     "library_hero": "library_hero.jpg",
+     "library_hero_2x": "library_hero_2x.jpg",
+     "community_icon": "8a3fca36a00883e8066263ad35dd15d77a1f9abc",
+     "page_background_path": "app/1145360?t=1758127023",
+     "raw_page_background": "page_bg_raw.jpg",
+     "last_modified": 1758127023
+    },
+    "release": {
+     "steam_release_date": 1600353507,
+     "original_steam_release_date": 1575997560
+    },
+    "platforms": {
+     "windows": true,
+     "mac": true,
+     "vr_support": {},
+     "steam_deck_compat_category": 3,
+     "steam_os_compat_category": 2,
+     "steam_frame_compat_category": 3,
+     "steam_machine_compat_category": 3
+    },
+    "supported_languages": [
+     {
+      "elanguage": 0,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": true,
+      "subtitles": true
+     },
+     {
+      "elanguage": 2,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 3,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 1,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 5,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 4,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 22,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 8,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 6,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 12,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     },
+     {
+      "elanguage": 10,
+      "eadditionallanguage": -1,
+      "supported": true,
+      "full_audio": false,
+      "subtitles": true
+     }
+    ],
+    "screenshots": {
+     "all_ages_screenshots": [
+      {
+       "filename": "steam/apps/1145360/ss_c0fed447426b69981cf1721756acf75369801b31.jpg?t=1758127023",
+       "ordinal": 1
+      },
+      {
+       "filename": "steam/apps/1145360/ss_8a9f0953e8a014bd3df2789c2835cb787cd3764d.jpg?t=1758127023",
+       "ordinal": 2
+      },
+      {
+       "filename": "steam/apps/1145360/ss_68300459a8c3daacb2ec687adcdbf4442fcc4f47.jpg?t=1758127023",
+       "ordinal": 3
+      },
+      {
+       "filename": "steam/apps/1145360/ss_bcb499a0dd001f4101823f99ec5094d2872ba6ee.jpg?t=1758127023",
+       "ordinal": 4
+      },
+      {
+       "filename": "steam/apps/1145360/ss_8e07e477fa7ff2f88c8984bc89b9652a655da0e9.jpg?t=1758127023",
+       "ordinal": 5
+      },
+      {
+       "filename": "steam/apps/1145360/ss_34e6660705cfe47d2b2f95189c37f7cb77f75ca6.jpg?t=1758127023",
+       "ordinal": 6
+      },
+      {
+       "filename": "steam/apps/1145360/ss_217b70678a2eea71a974fba1a4cd8baa660581bb.jpg?t=1758127023",
+       "ordinal": 7
+      },
+      {
+       "filename": "steam/apps/1145360/ss_5e52844b891b54608eb51a850d6b53313eeed0f7.jpg?t=1758127023",
+       "ordinal": 8
+      },
+      {
+       "filename": "steam/apps/1145360/ss_abb2427810a4e91cc600f37c3630b912d4e0191b.jpg?t=1758127023",
+       "ordinal": 9
+      },
+      {
+       "filename": "steam/apps/1145360/ss_2a9e3f9ad4d29d900b890d56361be5b1634225a0.jpg?t=1758127023",
+       "ordinal": 10
+      },
+      {
+       "filename": "steam/apps/1145360/ss_e0622b5a57521b76182d7e7e1ae47ee440edcf90.jpg?t=1758127023",
+       "ordinal": 11
+      }
+     ]
+    }
+   }
+  ]
+ }
+}

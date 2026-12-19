@@ -779,14 +779,16 @@ export class MockBackend {
           return true;
         });
         const screensLocked = isFieldLocked(game.metadata_locked, game.locked_fields, "screenshots");
-        const hasItch = !screensLocked && sourceInUse(game, "itch", [...off]);
+        // itch.io, Steam and DLsite galleries come from optional catalog data.
+        const hasStoreGallery = !screensLocked
+          && ["itch", "steam", "dlsite"].some((site) => sourceInUse(game, site, [...off]));
         const optional = mockCatalogOptional(readMockSettings().catalog_enabled);
         return {
           success: true,
           screenshots: combined.map(mockScreenshotUrls),
           source: !screensLocked && (game.screenshots?.length ?? 0) > 0 && !!(game.f95_url || game.lc_url) ? "catalog" : "library",
           in_catalog: !!(game.f95_url || game.lc_url),
-          optional_gallery: !hasItch
+          optional_gallery: !hasStoreGallery
             ? "none"
             : Object.values(optional.packages).some((item) => item.active) ? "available" : "unavailable",
         };

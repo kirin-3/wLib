@@ -1411,3 +1411,166 @@ def test_optional_gallery_changes_refresh_open_views_and_respect_disable(
     events.clear()
     assert api.remove_catalog_optional_data()["success"]
     assert "wlib-catalog-gallery-changed" in events
+
+
+# --- Store facts in an isolated v1 fixture (enrich-store-provider-metadata) --
+
+_STEAM_FIXTURES = os.path.join(os.path.dirname(__file__), "fixtures", "steam")
+_STORE_OPTIONAL = (
+    "review_score",
+    "review_label",
+    "franchises",
+    "asset_revision",
+    "release_precision",
+    "release_planned",
+    "coming_soon",
+    "coming_soon_text",
+    "original_released_at",
+    "early_access",
+    "languages",
+    "platforms",
+    "extras_checked_at",
+)
+
+
+def _steam_item(name):
+    with open(os.path.join(_STEAM_FIXTURES, f"{name}.json"), encoding="utf-8") as f:
+        return json.load(f)["response"]["store_items"][0]
+
+
+def _store_catalog(tmp_path, server_dir, stamp, *, new_data=True, asset_revision=None):
+    """Publish a v1 core with the HuniePop Steam app, as the builder stores
+    it from real GetItems answers, plus its gallery package. Without
+    `new_data` the core is what an older builder wrote: no optional columns
+    and no store gallery."""
+    from catalog_server.groups import rebuild_groups
+    from catalog_server.packages import build_packages
+    from catalog_server.publish import publish
+    from catalog_server.snapshot import build_snapshot
+    from catalog_server.sources.steam import gallery_assets, parse_extras, parse_item
+    from catalog_server.store import open_stores
+
+    folder = tmp_path / f"build-{stamp.replace(':', '')}"
+    catalog, state = open_stores(str(folder))
+    row = parse_item(_steam_item("getitems_339800_adult"))
+    assert row is not None
+    if asset_revision is not None:
+        row["asset_revision"] = asset_revision
+    catalog.upsert("steam_apps", "app_id", [row], stamp)
+    extras_item = _steam_item("getitems_339800_extras")
+    extras = parse_extras(extras_item)
+    assert extras is not None
+    catalog.set_steam_extras(339800, extras, stamp)
+    state.put_provider_gallery(
+        "steam", "339800", "1736461926", gallery_assets(extras_item), stamp
+    )
+    rebuild_groups(catalog)
+    if not new_data:
+        for column in _STORE_OPTIONAL:
+            catalog.conn.execute(f"ALTER TABLE steam_apps DROP COLUMN {column}")
+        catalog.conn.commit()
+    snapshot = build_snapshot(catalog, str(folder / "out"), stamp)
+    packages = build_packages(catalog, state, str(folder / "pkg")) if new_data else []
+    manifest = publish(
+        _DirStorage(server_dir), snapshot, {"steam": {"count": 1}}, packages=packages
+    )
+    catalog.close()
+    state.close()
+    return manifest
+
+
+@pytest.fixture
+def steam_setup(itch_setup):
+    from core import database
+
+    game_id = database.add_game("HuniePop", "")
+    database.replace_game_links(
+        game_id, "user", [{"url": "https://store.steampowered.com/app/339800/"}]
+    )
+    return {**itch_setup, "steam_game": game_id}
+
+
+def test_store_facts_and_artwork_reach_the_app_from_a_v1_core(steam_setup, tmp_path):
+    from core import game_lookup, source_choices
+
+    _store_catalog(tmp_path, steam_setup["server_dir"], "2026-12-18T05:00:00Z")
+    api = Api()
+    # Core only: typed facts without artwork; the gallery is unavailable.
+    assert _client(steam_setup, False).check()["updated"] is True
+    source_choices.forget_policy()
+    found = game_lookup.catalog_listing_observations([("steam", "339800")])
+    observed = found[("steam", "339800")]
+    assert observed["language_support"] == [
+        {"language": "English", "interface": True, "audio": True, "subtitles": True}
+    ]
+    assert observed["publishers"] == ["HuniePot"]
+    assert observed["series"] == ["HuniePop"]
+    assert observed["review_label"] == "Overwhelmingly Positive"
+    assert observed["platforms"] == ["windows", "mac", "linux"]
+    assert "artwork" not in observed
+    result = api.get_game_screenshots(steam_setup["steam_game"])
+    assert result["screenshots"] == [] and result["optional_gallery"] == "unavailable"
+
+    # With optional data: artwork roles and both screenshot classes.
+    client = _client(steam_setup, True)
+    assert client.check(force=True)["optional"]["installed"] == ["gallery"]
+    source_choices.forget_policy()
+    observed = game_lookup.catalog_listing_observations([("steam", "339800")])[
+        ("steam", "339800")
+    ]
+    assert set(observed["artwork"]) >= {"header", "library_capsule", "library_hero"}
+    result = api.get_game_screenshots(steam_setup["steam_game"])
+    urls = _full_urls(result)
+    assert len(urls) == 11 and result["optional_gallery"] == "available"
+    assert all("/steam/apps/339800/ss_" in url for url in urls)
+    # Steam's order: the fourth screenshot is the first mature one.
+    refs = game_lookup.store_gallery("steam", ["339800"], ("screenshot_mature",))
+    assert urls[3] == refs["339800"][0]["url"]
+    assert refs["339800"][0]["role"] == "screenshot_mature"
+    # Nothing in the library changed, and no request named the app.
+    assert all("339800" not in url for url in steam_setup["requests"])
+
+
+def test_an_older_core_without_store_facts_still_reads(steam_setup, tmp_path):
+    from core import game_lookup, source_choices
+
+    _store_catalog(
+        tmp_path, steam_setup["server_dir"], "2026-12-18T05:00:00Z", new_data=False
+    )
+    assert _client(steam_setup, True).check()["updated"] is True
+    source_choices.forget_policy()
+    observed = game_lookup.catalog_listing_observations([("steam", "339800")])[
+        ("steam", "339800")
+    ]
+    assert set(observed) == {
+        "publishers",
+        "review_percent",
+        "review_count",
+        "release_date",
+        "observed_at",
+    }
+    values = game_lookup.source_catalog_values("steam", ["339800"])["339800"]
+    assert values["developer"] == "HuniePot"
+    assert str(values["cover_image_path"]).endswith("library_600x900.jpg?t=1736461926")
+    result = Api().get_game_screenshots(steam_setup["steam_game"])
+    assert result["screenshots"] == []
+
+
+def test_a_package_for_another_asset_revision_is_not_used(steam_setup, tmp_path):
+    """A core whose artwork changed rejects the staged references; rolling
+    the builder back to a matching core makes them usable again."""
+    from core import game_lookup
+
+    _store_catalog(
+        tmp_path,
+        steam_setup["server_dir"],
+        "2026-12-18T05:00:00Z",
+        asset_revision="1799999999",
+    )
+    client = _client(steam_setup, True)
+    assert client.check()["updated"] is True
+    assert game_lookup.store_screenshots("steam", "339800") is None
+    _store_catalog(tmp_path, steam_setup["server_dir"], "2026-12-19T05:00:00Z")
+    assert client.check(force=True)["updated"] is True
+    shots = game_lookup.store_screenshots("steam", "339800")
+    assert shots is not None and len(shots) == 11

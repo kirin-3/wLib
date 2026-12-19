@@ -72,6 +72,66 @@ LC_LABEL_COLUMNS: dict[str, str] = {
 }
 
 
+# Optional DLsite edition evidence (enrich-store-provider-metadata). Batch
+# columns come from `product/info/ajax`, the others from `product.json`
+# (sources/dlsite_details.py). NULL means not read yet, never "none".
+DLSITE_EVIDENCE_COLUMNS: dict[str, str] = {
+    # Every option code as written, and the languages the verified codes name.
+    "options": "TEXT",
+    "languages": "TEXT",
+    # DLsite's series ("title") ID and name; never a user series.
+    "series_id": "TEXT",
+    "series_name": "TEXT",
+    # Translation links between product numbers: evidence, not group identity.
+    "translation_role": "TEXT",
+    "translation_original": "TEXT",
+    "translation_parent": "TEXT",
+    "translation_children": "TEXT",
+    "translation_language": "TEXT",
+    # From product.json: credited roles ({role: [names]}), platforms, the
+    # editions of one edition group ([{product_id, label, languages, order}]).
+    "creators": "TEXT",
+    "platforms": "TEXT",
+    "editions": "TEXT",
+    # Listing edit time (`update_date`), and the content file's own date,
+    # type and size. A listing edit alone is no file revision.
+    "listing_updated_at": "TEXT",
+    "file_date": "TEXT",
+    "file_type": "TEXT",
+    "file_size": "INTEGER",
+    # The language of the read short description ('en', 'ja', 'ko', 'zh' or
+    # 'und'), and when the full details were read (the enrichment queue).
+    "description_language": "TEXT",
+    "details_checked_at": "TEXT",
+}
+
+
+# Optional Steam store facts (enrich-store-provider-metadata). The first
+# GetItems pass fills the review, franchise, release and asset columns; the
+# second pass, for kept apps only, fills `languages` and `platforms`.
+STEAM_FACT_COLUMNS: dict[str, str] = {
+    # Steam's review scale (1-9) and its label, beside `rating` (percent).
+    "review_score": "INTEGER",
+    "review_label": "TEXT",
+    "franchises": "TEXT",
+    # `assets.last_modified`: the revision staged artwork is bound to.
+    "asset_revision": "TEXT",
+    # 'day', 'month', 'quarter' or 'year'; the planned period of an upcoming
+    # app at that precision; its store message. `released_at` holds only a
+    # real (or fully shown planned) day, never a placeholder.
+    "release_precision": "TEXT",
+    "release_planned": "TEXT",
+    "coming_soon": "INTEGER",
+    "coming_soon_text": "TEXT",
+    "original_released_at": "TEXT",
+    "early_access": "INTEGER",
+    # [{language, interface, audio, subtitles}] and ["windows", "mac", "linux"].
+    "languages": "TEXT",
+    "platforms": "TEXT",
+    "extras_checked_at": "TEXT",
+}
+
+
 def _column_sql(columns: Mapping[str, str]) -> str:
     return ",\n    ".join(f"{name} {kind}" for name, kind in columns.items())
 
@@ -433,6 +493,29 @@ CREATE TABLE IF NOT EXISTS itch_gallery (
     screenshots TEXT NOT NULL,
     observed_at TEXT NOT NULL
 );
+-- Store artwork and sample references (DLsite samples, Steam screenshots
+-- and asset roles), staged for the optional gallery package and never
+-- published in the core. `assets` is a JSON list of [role, url] in page
+-- order; `revision` binds them to the core row they were read with.
+CREATE TABLE IF NOT EXISTS provider_gallery (
+    provider TEXT NOT NULL,
+    listing_id TEXT NOT NULL,
+    revision TEXT NOT NULL,
+    assets TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (provider, listing_id)
+);
+-- Plain store text per language (DLsite `intro_s` that is not English):
+-- preserved evidence, kept out of the core so its size does not grow.
+-- `language` is 'ja', 'ko', 'zh' or 'und' (not known).
+CREATE TABLE IF NOT EXISTS provider_texts (
+    provider TEXT NOT NULL,
+    listing_id TEXT NOT NULL,
+    language TEXT NOT NULL,
+    text TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (provider, listing_id, language)
+);
 CREATE TABLE IF NOT EXISTS source_status (
     source TEXT PRIMARY KEY,
     last_success_at TEXT,
@@ -658,6 +741,7 @@ class CatalogStore:
                         "genre_ids": "TEXT NOT NULL DEFAULT '[]'",
                         "description": "TEXT",
                         "description_checked_at": "TEXT",
+                        **DLSITE_EVIDENCE_COLUMNS,
                     },
                 ),
                 (
@@ -693,6 +777,7 @@ class CatalogStore:
                         "featured_checked_at": "TEXT",
                     },
                 ),
+                ("steam_apps", STEAM_FACT_COLUMNS),
                 # The feed's `createDate`; never a release version.
                 ("itch_games", {"created_at": "TEXT"}),
                 # The explicit version number and the title's language words.
@@ -871,6 +956,94 @@ class CatalogStore:
                 + "WHERE product_id = ?",
                 (description, now, product_id),
             ).rowcount
+
+    def set_dlsite_details(
+        self, product_id: str, details: Mapping[str, object], now: str
+    ) -> int:
+        """Store one product.json read: the legacy description (English only,
+        else NULL) and its language, the detail evidence and the read times.
+
+        Both queues then leave the work out. A detail the answer lacks keeps
+        the stored value, so a partial answer never clears richer data."""
+        columns = (
+            "creators",
+            "platforms",
+            "editions",
+            "listing_updated_at",
+            "file_date",
+            "file_type",
+            "file_size",
+        )
+        values = [
+            json.dumps(value, ensure_ascii=False)
+            if isinstance(value, (list, dict))
+            else value
+            for value in (details.get(column) for column in columns)
+        ]
+        kept = ", ".join(f"{column} = COALESCE(?, {column})" for column in columns)
+        with self.conn:
+            return self.conn.execute(
+                "UPDATE dlsite_works SET description = CASE WHEN ? IS NULL THEN description ELSE ? END, "
+                + "description_language = COALESCE(?, description_language), "
+                + f"description_checked_at = ?, details_checked_at = ?, {kept} "
+                + "WHERE product_id = ?",
+                (
+                    details.get("description_language"),
+                    details.get("description"),
+                    details.get("description_language"),
+                    now,
+                    now,
+                    *values,
+                    product_id,
+                ),
+            ).rowcount
+
+    def set_steam_extras(
+        self, app_id: int, extras: Mapping[str, object], now: str
+    ) -> int:
+        """Store the second-pass values of one app; a value the answer lacks
+        keeps the stored one."""
+        languages = extras.get("languages")
+        platforms = extras.get("platforms")
+        with self.conn:
+            return self.conn.execute(
+                "UPDATE steam_apps SET languages = COALESCE(?, languages), "
+                + "platforms = COALESCE(?, platforms), extras_checked_at = ? "
+                + "WHERE app_id = ?",
+                (
+                    None
+                    if languages is None
+                    else json.dumps(languages, ensure_ascii=False),
+                    None if platforms is None else json.dumps(platforms),
+                    now,
+                    app_id,
+                ),
+            ).rowcount
+
+    def dlsite_enrichment_queue(self, limit: int) -> list[tuple[str, str]]:
+        """Placed works whose full details were never read, as (product ID,
+        work URL), newest release first.
+
+        A placed work is a current DLsite work in `game_groups`, also one
+        whose group another source covers (the ordinary queue skips those).
+        Smartphone editions (`appx`) are never read. Works the ordinary
+        queue would read first are left to it, so one read serves both."""
+        covered = ", ".join(f"'{site}'" for site in DLSITE_DETAILS_COVERED_BY)
+        rows = self.conn.execute(
+            "SELECT w.product_id, w.url FROM dlsite_works w "
+            + "WHERE w.removed_at IS NULL AND w.details_checked_at IS NULL "
+            + "AND COALESCE(w.site, '') != 'appx' "
+            + "AND EXISTS (SELECT 1 FROM game_groups g "
+            + "WHERE g.src = 'dlsite' AND g.id = w.product_id) "
+            + "AND (w.description_checked_at IS NOT NULL OR EXISTS ("
+            + "SELECT 1 FROM game_groups g JOIN game_groups other "
+            + "ON other.group_key = g.group_key "
+            + "WHERE g.src = 'dlsite' AND g.id = w.product_id "
+            + f"AND other.src IN ({covered}))) "
+            + "ORDER BY w.released_at DESC, w.product_id LIMIT ?",
+            (limit,),
+        )
+        return cast(list[tuple[str, str]], rows.fetchall())
 
     def replace_listing_previews(
         self,
@@ -1549,6 +1722,80 @@ class StateStore:
                 + "observed_at = excluded.observed_at",
                 (game_id, revision, json.dumps(list(screenshots)), at),
             )
+
+    def put_provider_gallery(
+        self,
+        provider: str,
+        listing_id: str,
+        revision: str,
+        assets: Sequence[tuple[str, str]],
+        at: str,
+    ) -> None:
+        """Stage one listing's references. An empty list keeps stored ones:
+        a partial answer never clears richer evidence."""
+        if not assets:
+            return
+        with self.conn:
+            _ = self.conn.execute(
+                "INSERT INTO provider_gallery (provider, listing_id, revision, assets, "
+                + "observed_at) VALUES (?, ?, ?, ?, ?) "
+                + "ON CONFLICT(provider, listing_id) DO UPDATE SET "
+                + "revision = excluded.revision, assets = excluded.assets, "
+                + "observed_at = excluded.observed_at",
+                (
+                    provider,
+                    listing_id,
+                    revision,
+                    json.dumps([list(asset) for asset in assets]),
+                    at,
+                ),
+            )
+
+    def provider_gallery(
+        self, provider: str
+    ) -> dict[str, tuple[str, list[tuple[str, str]]]]:
+        """Staged references by listing ID, as (revision, [(role, url)])."""
+        rows = cast(
+            list[tuple[str, str, str]],
+            self.conn.execute(
+                "SELECT listing_id, revision, assets FROM provider_gallery "
+                + "WHERE provider = ? ORDER BY listing_id",
+                (provider,),
+            ).fetchall(),
+        )
+        found: dict[str, tuple[str, list[tuple[str, str]]]] = {}
+        for listing_id, revision, raw in rows:
+            assets: list[tuple[str, str]] = []
+            for item in cast(list[object], json.loads(raw)):
+                if isinstance(item, list):
+                    pair = cast(list[object], item)
+                    if len(pair) == 2:
+                        assets.append((str(pair[0]), str(pair[1])))
+            found[listing_id] = (revision, assets)
+        return found
+
+    def put_provider_text(
+        self, provider: str, listing_id: str, language: str, text: str, at: str
+    ) -> None:
+        with self.conn:
+            _ = self.conn.execute(
+                "INSERT INTO provider_texts (provider, listing_id, language, text, "
+                + "observed_at) VALUES (?, ?, ?, ?, ?) "
+                + "ON CONFLICT(provider, listing_id, language) DO UPDATE SET "
+                + "text = excluded.text, observed_at = excluded.observed_at",
+                (provider, listing_id, language, text, at),
+            )
+
+    def provider_texts(self, provider: str, listing_id: str) -> dict[str, str]:
+        rows = cast(
+            list[tuple[str, str]],
+            self.conn.execute(
+                "SELECT language, text FROM provider_texts "
+                + "WHERE provider = ? AND listing_id = ? ORDER BY language",
+                (provider, listing_id),
+            ).fetchall(),
+        )
+        return dict(rows)
 
     def itch_gallery(self) -> dict[str, tuple[str, list[str]]]:
         """Staged screenshot links by game ID, as (revision, links in page order)."""
