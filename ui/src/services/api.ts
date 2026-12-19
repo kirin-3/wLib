@@ -732,6 +732,8 @@ export interface BulkUpdateResultItem {
   // Present on "Refresh F95 info" runs only.
   info_changed?: boolean;
   previous?: RefreshInfoPrevious;
+  /** The effective result of a game with an explicit tracking policy. */
+  tracking?: GameTracking;
 }
 
 // Old values of only the fields that a "Refresh F95 info" run changed.
@@ -1836,6 +1838,14 @@ export interface GameRecord {
   tag_edits?: GameTagEdits | null;
   /** Gallery sources and order; null when never written. In backups and sync. */
   gallery_choice?: GameGalleryChoice | null;
+  /** Version and status tracking of this game; null when never written. In backups and sync. */
+  tracking_policy?: GameTrackingPolicy | null;
+  /**
+   * Present when an explicit tracking policy applies. `latest_version`,
+   * `latest_site` and the thread flags then show the tracked result; the
+   * automatic (legacy) values are in `tracking.<role>.automatic_value`.
+   */
+  tracking?: GameTracking;
   /** The cover has a class this device hides; no remote or cached copy shows. */
   cover_restricted?: boolean;
   id: number;
@@ -3024,6 +3034,83 @@ export interface FieldOrderRow {
   automatic: boolean;
   /** Every provider that can give the field, in effective order. */
   providers: FieldOrderProvider[];
+}
+
+/** Version and development-status tracking (configure-independent-game-tracking). */
+export type TrackingRole = "version" | "status";
+export type TrackingMode = "automatic" | "preferred" | "multiple";
+
+export interface TrackingRolePolicy {
+  mode: TrackingMode;
+  /** Provider ids in order; empty for automatic. */
+  sources: string[];
+}
+
+export type GameTrackingPolicy = Partial<Record<TrackingRole, TrackingRolePolicy>>;
+
+export interface TrackingObservation {
+  site: string;
+  /** A version, or a status ("" is in development, "completed", "onhold", "abandoned"). */
+  value: string;
+  at: string;
+  /** The source is in use on this device now. */
+  available: boolean;
+}
+
+export interface TrackingRoleResult {
+  mode: TrackingMode;
+  sources: string[];
+  /** Where the policy comes from: this game, the global policy or the default. */
+  from: "game" | "global" | "default";
+  value: string;
+  site: string;
+  at: string;
+  /** A later listed source supplies the value. */
+  fallback: boolean;
+  /** No listed source is in use now; the last value one reported. */
+  stale: boolean;
+  /** Listed sources that disagree and cannot be ordered against the value. */
+  conflicts: TrackingObservation[];
+  automatic_value: string;
+  automatic_site: string;
+}
+
+export interface GameTracking {
+  version: TrackingRoleResult;
+  status: TrackingRoleResult;
+}
+
+export interface TrackingProvider {
+  site: string;
+  display_name: string;
+  /** Off on this device: kept in a policy, skipped here. */
+  enabled: boolean;
+}
+
+export interface TrackingPolicyResponse extends ApiBasicResponse {
+  policy?: Record<TrackingRole, TrackingRolePolicy>;
+  providers?: Record<TrackingRole, TrackingProvider[]>;
+  /** The changed role's earlier policy (set it again to undo); both roles after a reset. */
+  previous?: TrackingRolePolicy | Record<TrackingRole, TrackingRolePolicy>;
+}
+
+export interface GameTrackingRole extends TrackingRoleResult {
+  game_policy: TrackingRolePolicy | null;
+  global_policy: TrackingRolePolicy;
+  observations: TrackingObservation[];
+  providers: TrackingProvider[];
+}
+
+export interface GameTrackingResponse extends ApiBasicResponse {
+  game_id?: number;
+  roles?: Record<TrackingRole, GameTrackingRole>;
+}
+
+export interface GameTrackingChangeResponse extends ApiBasicResponse {
+  changed?: boolean;
+  /** Restores the earlier policy with `updateGame` (Undo). */
+  previous?: { tracking_policy: GameTrackingPolicy | null };
+  changed_game_ids?: number[];
 }
 
 export interface FieldOrdersResponse extends ApiBasicResponse {
@@ -5408,6 +5495,34 @@ class ApiService {
   /** Covers the game can follow, with source, role, size and class. Local data only. */
   async getGameCoverCandidates(gameId: number): Promise<GameCoverCandidatesResponse> {
     return this.invoke<GameCoverCandidatesResponse>("get_game_cover_candidates", gameId);
+  }
+
+  /** The global version and status tracking policies. */
+  async getTrackingPolicy(): Promise<TrackingPolicyResponse> {
+    return this.invoke<TrackingPolicyResponse>("get_tracking_policy");
+  }
+
+  /** Save one role's global policy; `{ mode: "automatic" }` resets it. */
+  async setTrackingPolicy(role: TrackingRole, policy: TrackingRolePolicy): Promise<TrackingPolicyResponse> {
+    return this.invokeLibraryChange<TrackingPolicyResponse>("set_tracking_policy", role, policy);
+  }
+
+  async resetTrackingPolicy(): Promise<TrackingPolicyResponse> {
+    return this.invokeLibraryChange<TrackingPolicyResponse>("reset_tracking_policy");
+  }
+
+  /** One game's tracking: policies, what each source reported and the result. Local data only. */
+  async getGameTracking(gameId: number): Promise<GameTrackingResponse> {
+    return this.invoke<GameTrackingResponse>("get_game_tracking", gameId);
+  }
+
+  /** Set one role's policy for a game; null inherits the global policy again. */
+  async setGameTrackingPolicy(
+    gameId: number,
+    role: TrackingRole,
+    policy: TrackingRolePolicy | null,
+  ): Promise<GameTrackingChangeResponse> {
+    return this.invokeLibraryChange<GameTrackingChangeResponse>("set_game_tracking_policy", gameId, role, policy);
   }
 
   /** The global source order of each field. */

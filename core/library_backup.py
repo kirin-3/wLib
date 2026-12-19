@@ -44,6 +44,13 @@ from core.f95_rating import parse_f95_rating_text_count
 from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_match
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
+from core.tracking_policy import (
+    TRACKING_POLICY_COLUMN,
+    TRACKING_POLICY_SETTING,
+    encode_global_policy,
+    encode_tracking_policy,
+    normalize_tracking_policy,
+)
 from core.gallery_choice import (
     GALLERY_CHOICE_COLUMN,
     encode_gallery_choice,
@@ -127,6 +134,10 @@ METADATA_FIELDS = (
     # return to automatic, null when never written. The device's content
     # switches stay out of every file.
     GALLERY_CHOICE_COLUMN,
+    # The version and status tracking policy (core/tracking_policy.py): an
+    # object, `{}` for an explicit clear, null when never written. Only the
+    # intent travels; what each source reported stays on the device.
+    TRACKING_POLICY_COLUMN,
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -1781,6 +1792,8 @@ def _normalize_game_field(field: str, value: object) -> object:
         return source_tags.encode_tag_edits(source_tags.normalize_tag_edits(value))
     if field == GALLERY_CHOICE_COLUMN:
         return encode_gallery_choice(normalize_gallery_choice(value))
+    if field == TRACKING_POLICY_COLUMN:
+        return encode_tracking_policy(normalize_tracking_policy(value))
     if field == "rating_count":
         return database.coerce_rating_count(value)
     if field == "ownership":
@@ -1897,6 +1910,13 @@ def _import_fields_for_game(
             if not isinstance(metadata_section.get(column), dict):
                 # A missing key or null (never written) keeps this device's value.
                 _ = fields.pop(column, None)
+        incoming_tracking = metadata_section.get(TRACKING_POLICY_COLUMN)
+        if not isinstance(incoming_tracking, dict) or (
+            incoming_tracking and fields.get(TRACKING_POLICY_COLUMN) == "{}"
+        ):
+            # Only an explicit empty object clears the tracking policy; a
+            # missing key, null or wholly unknown sources keep this device's.
+            _ = fields.pop(TRACKING_POLICY_COLUMN, None)
         incoming_personal = metadata_section.get(database.PERSONAL_FIELDS_COLUMN)
         if not isinstance(incoming_personal, list) or (
             incoming_personal and fields.get(database.PERSONAL_FIELDS_COLUMN) == "[]"
@@ -2493,6 +2513,20 @@ def _import_setting_groups(
                 if decoded_orders and not orders:
                     continue
                 value = encode_field_orders(orders)
+            if key == TRACKING_POLICY_SETTING:
+                # Same rule: only an explicit empty object resets the policy.
+                try:
+                    decoded_policy = cast(object, json.loads(value))
+                except ValueError:
+                    continue
+                if not isinstance(decoded_policy, dict):
+                    continue
+                policy = normalize_tracking_policy(
+                    cast(dict[str, object], decoded_policy)
+                )
+                if decoded_policy and not policy:
+                    continue
+                value = encode_global_policy(policy)
             if (
                 group_name == "paths"
                 and key not in NON_PATH_SETTINGS_KEYS
@@ -2642,6 +2676,7 @@ def _is_fill_missing_empty(field: str, local_value: object) -> bool:
         source_tags.TAG_POLICY_COLUMN,
         source_tags.TAG_EDITS_COLUMN,
         GALLERY_CHOICE_COLUMN,
+        TRACKING_POLICY_COLUMN,
     ):
         # Blank is "never chosen"; "{}" / "[]" is an explicit choice of none.
         return _coerce_text(local_value).strip() == ""

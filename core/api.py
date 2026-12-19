@@ -30,6 +30,7 @@ from core.api_mixins.sources import SourcesMixin
 from core.api_mixins.storage import StorageMixin
 from core.api_mixins.sync import SyncMixin
 from core.api_mixins.tag_policy import TagPolicyMixin
+from core.api_mixins.tracking import TrackingMixin
 from core.api_mixins.updates import UpdatesMixin
 from core.api_mixins.web_media import WebMediaMixin
 from core.api_mixins.base import ApiBase
@@ -61,6 +62,7 @@ class Api(
     SourcesMixin,
     FieldPreferencesMixin,
     TagPolicyMixin,
+    TrackingMixin,
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,

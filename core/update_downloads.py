@@ -41,6 +41,7 @@ from core.sources.base import (
 )
 from core.sources.identity import game_identities, uses_source
 from core.sources.registry import build_providers, build_site
+from core.sources.tracking import effective_game
 
 
 # A build identity: what a saved download stores instead of its link.
@@ -261,15 +262,15 @@ class UpdateDownloads:
         `picker` is False for a background read (a queued job's relink): it
         neither fails when the picker closes nor makes the picker's read fail.
         """
-        game = database.get_game(game_id)
+        # Store-link sites (DLsite, Ryuugames) are found through the links,
+        # and the tracked version decides the default site (an explicit
+        # version policy can track another site than the legacy columns).
+        try:
+            game = effective_game(game_id)
+        except sqlite3.Error:
+            game = database.get_game(game_id)
         if not game:
             return {"success": False, "error": "Game not found"}
-        if "links" not in game:
-            # Store-link sites (DLsite, Ryuugames) are found through the links.
-            try:
-                game = {**game, "links": database.get_game_links(game_id)}
-            except sqlite3.Error:
-                pass
         lc_id = lewdcorner.extract_thread_id(game.get("lc_url"))
         catalog = game_lookup.lc_thread_entries([lc_id]).get(lc_id, {}) if lc_id else {}
         lc_enabled = bool(lc_id) and lewdcorner.setting_enabled(

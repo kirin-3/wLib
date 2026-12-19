@@ -12,6 +12,7 @@ import ListingPreview from "../ListingPreview.vue";
 import GameFieldSources from "../GameFieldSources.vue";
 import GameTagSources from "../GameTagSources.vue";
 import GameGallerySources from "../GameGallerySources.vue";
+import GameTrackingSources from "../GameTrackingSources.vue";
 import GameCoverPicker from "../GameCoverPicker.vue";
 import { contentLabel } from "../../utils/galleryChoice";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
@@ -6095,6 +6096,12 @@ const removeAttachment = async (name: string) => {
             :gallery="galleryResponse"
             :busy="sourcesBusy || lockBusy"
             @changed="onGalleryChanged"
+          />
+
+          <GameTrackingSources
+            v-if="game && typeof game.id === 'number'"
+            :game-id="game.id"
+            :busy="sourcesBusy"
           />
 
           <section class="info-links space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">

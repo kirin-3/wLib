@@ -4,7 +4,7 @@ async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const previousUrl = page.url();
   const viewport = page.viewportSize();
-  const keys = ["wlib-mock-games", "wlib-mock-play-sessions", "wlib-mock-platform", "wlib-mock-settings", "wlib-library-view-state", "wlib-theme", "wlib-ui-motion"];
+  const keys = ["wlib-mock-games", "wlib-mock-play-sessions", "wlib-mock-platform", "wlib-mock-settings", "wlib-mock-tracking-policy", "wlib-mock-field-orders", "wlib-interface-scale", "wlib-tv-mode", "wlib-library-view-state", "wlib-theme", "wlib-ui-motion"];
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   const errors = [];
   const onError = error => errors.push(String(error));
@@ -177,6 +177,128 @@ async (page) => {
       await openUpdateSettings();
       check(await toggle.count() === 0, "Windows hides desktop notifications");
       await page.keyboard.press("Escape");
+      // Independent version and status tracking (configure-independent-game-tracking).
+      await page.evaluate(() => {
+        const games = JSON.parse(localStorage.getItem("wlib-mock-games"));
+        games.push({
+          id: 74, title: "Tracked fixture", exe_path: "/fixture/tracked.sh", version: "1.0",
+          f95_url: "https://f95zone.to/threads/74/", lc_url: "https://lewdcorner.com/threads/740/", lc_mode: "on",
+          f95_latest_version: "1.2", lc_latest_version: "1.1", latest_version: "1.2", latest_site: "f95",
+          links: [{ source: "vndb", id: "v74", url: "https://vndb.org/v74" }],
+          mock_source_states: { vndb: { dev_status: "completed" } },
+          metadata_field_choices: { title: "lc" },
+        });
+        localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+        localStorage.setItem("wlib-mock-field-orders", JSON.stringify({ overview: ["vndb"] }));
+        localStorage.removeItem("wlib-mock-tracking-policy");
+        localStorage.setItem("wlib-mock-settings", JSON.stringify({ sources_off: [] }));
+      });
+      const metadataPreferences = () => page.evaluate(() => JSON.stringify([
+        localStorage.getItem("wlib-mock-field-orders"),
+        JSON.parse(localStorage.getItem("wlib-mock-games")).find(game => game.id === 74).metadata_field_choices,
+      ]));
+      const metadataBefore = await metadataPreferences();
+      const openSettings = async () => {
+        await page.goto(new URL("/#/settings#update-tracking", previousUrl).toString());
+        await page.reload();
+        await page.getByTestId("tracking-version-select").waitFor();
+      };
+      const updateRow = () => page.locator('[data-update-row="74"]');
+      const openUpdates = async () => {
+        await page.goto(new URL("/#/updates", previousUrl).toString());
+        await page.reload();
+        await updateRow().waitFor();
+      };
+      await openUpdates();
+      check((await updateRow().innerText()).includes("1.2"), "Automatic tracking shows the legacy F95 1.2");
+      check(await updateRow().getByTestId("update-tracking-note").count() === 0, "Automatic rows have no tracking note");
+
+      // Role change in Settings, with the keyboard: Automatic → Prefer F95Zone → Prefer LewdCorner.
+      await openSettings();
+      const versionSelect = page.getByTestId("tracking-version-select");
+      check(await versionSelect.inputValue() === "automatic", "Tracking starts automatic");
+      // Keyboard: Tab from the group's help link reaches the select, which saves on change.
+      await page.locator("#update-tracking [data-settings-row] select").first().focus();
+      check(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")) === "tracking-version-select", "The version select takes focus");
+      await page.keyboard.press("Shift+Tab");
+      await page.keyboard.press("Tab");
+      check(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")) === "tracking-version-select", "Tab reaches the version select");
+      await versionSelect.selectOption("prefer:f95");
+      await page.getByTestId("tracking-version").getByText("Saved").waitFor();
+      await versionSelect.selectOption("prefer:lc");
+      await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-tracking-policy") || "{}").version?.sources?.[0] === "lc")
+        .catch(() => { throw new Error("The choice must save Prefer LewdCorner"); });
+      await page.getByTestId("tracking-version").getByText("Saved").waitFor();
+      check(await page.getByTestId("tracking-status-select").inputValue() === "automatic", "The status role stays automatic");
+      await openUpdates();
+      check((await updateRow().innerText()).includes("1.1"), "Updates show the tracked LC 1.1");
+      check((await updateRow().innerText()).includes("on LewdCorner"), "Updates name the tracked source");
+      check(await updateRow().getByTestId("update-tracking-note").count() === 0, "A plain tracked source needs no extra note");
+      check(await metadataPreferences() === metadataBefore, "Tracking choices leave field orders and field choices unchanged");
+
+      // Game details: an own status choice (VNDB) and the stale fallback of a turned-off LC thread.
+      await page.getByTitle("Open Tracked fixture", { exact: true }).click();
+      await dialog.getByRole("tab", { name: "Info", exact: true }).click();
+      const dispatch = (action) => page.evaluate(async (act) => {
+        const modUrl = performance.getEntriesByType("resource").map((x) => x.name).find((url) => url.includes("/src/utils/controllerActions.ts"));
+        (await import(modUrl)).dispatchController(act, () => {});
+      }, action);
+      await dialog.getByTestId("tracking-sources-toggle").focus();
+      await dispatch({ type: "activate" });
+      const statusSelect = dialog.getByTestId("game-tracking-status-select");
+      await statusSelect.waitFor();
+      await page.waitForFunction(() => document.querySelector('[data-testid="game-tracking-version-select"]')?.disabled === false);
+      await dispatch({ type: "move", direction: "down" });
+      check(await page.evaluate(() => document.activeElement?.getAttribute("data-testid")) === "game-tracking-version-select", "Controller reaches the version choice");
+      check(await statusSelect.inputValue() === "inherit", "A game inherits the library setting");
+      check((await dialog.getByTestId("game-tracking-version-result").innerText()).includes("Library setting: Prefer LewdCorner"), "Inherited choice is named");
+      await statusSelect.selectOption("multiple");
+      await page.waitForFunction(() => document.querySelector('[data-testid="game-tracking-status-result"]')?.textContent?.includes("Compare statuses in order"));
+      check((await dialog.getByTestId("game-tracking-status-result").innerText()).includes("From F95Zone"), "Status comparison follows the first eligible source");
+      await statusSelect.selectOption("prefer:vndb");
+      await page.waitForFunction(() => document.querySelector('[data-testid="game-tracking-status-result"]')?.textContent?.includes("From VNDB"));
+      check((await dialog.getByTestId("game-tracking-status-result").innerText()).includes("Completed"), "VNDB gives the effective status");
+      check((await dialog.getByTestId("game-tracking-status-conflicts").innerText()).includes("F95Zone In development"), "The thread status stays visible as a conflict");
+      check(await dialog.locator('[data-testid="tracking-role-status"] li[data-site="f95"]').count() === 1, "The thread's own status observation stays listed");
+      await dialog.getByTestId("game-tracking-version-select").selectOption("only:lc");
+      await page.waitForFunction(() => document.querySelector('[data-testid="game-tracking-version-result"]')?.textContent?.includes("This game: Only LewdCorner"));
+      await close();
+      await page.evaluate(() => {
+        const games = JSON.parse(localStorage.getItem("wlib-mock-games"));
+        games.find(game => game.id === 74).lc_mode = "off";
+        localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+      });
+      await openUpdates();
+      check((await updateRow().getByTestId("update-tracking-note").innerText()).includes("Last known from LewdCorner (not in use now)"), "A turned-off source is shown as stale");
+      await page.getByTitle("Open Tracked fixture", { exact: true }).click();
+      await dialog.getByRole("tab", { name: "Info", exact: true }).click();
+      await dialog.getByTestId("tracking-sources-toggle").click();
+      await dialog.locator('[data-testid="tracking-role-version"] li[data-site="lc"][data-available="false"]').waitFor();
+      check(await contrast(dialog.getByTestId("game-tracking-version-result")) >= 4.5, "Tracking result contrast must pass AA");
+      await dialog.getByTestId("game-tracking-version-select").selectOption("inherit");
+      await page.waitForFunction(() => document.querySelector('[data-testid="game-tracking-version-result"]')?.textContent?.includes("Library setting"));
+      await close();
+
+      // Unavailable sources: VNDB off on this device is named and skipped.
+      await openSettings();
+      await page.getByTestId("tracking-status-select").selectOption("prefer:vndb");
+      await page.getByTestId("tracking-status").getByText("Saved").waitFor();
+      await page.evaluate(() => localStorage.setItem("wlib-mock-settings", JSON.stringify({ sources_off: ["vndb"] })));
+      await openSettings();
+      await page.getByTestId("tracking-status-off").waitFor();
+      check((await page.getByTestId("tracking-status-off").innerText()).includes("VNDB"), "A source off on this device is named");
+      // Controller and scale: the selects stay reachable at 200% interface scale and in TV mode.
+      await page.evaluate(() => { localStorage.setItem("wlib-interface-scale", "200"); localStorage.setItem("wlib-tv-mode", "on"); });
+      await openSettings();
+      check(await page.getByTestId("tracking-version-select").isVisible(), "Tracking select shows at 200% scale in TV mode");
+      check(await page.locator("#update-tracking").evaluate(el => el.scrollWidth <= el.clientWidth + 1), "Tracking group fits at 200% scale");
+      await page.getByTestId("tracking-reset-all").click();
+      await page.waitForFunction(() => document.querySelector('[data-testid="tracking-version-select"]')?.value === "automatic");
+      await page.evaluate(() => { localStorage.removeItem("wlib-interface-scale"); localStorage.removeItem("wlib-tv-mode"); localStorage.setItem("wlib-mock-settings", JSON.stringify({})); });
+      check(await metadataPreferences() === metadataBefore, "Metadata preferences are unchanged after tracking changes");
+      await page.goto(new URL("/#/", previousUrl).toString());
+      await page.reload();
+      evidence.push(`${theme}: tracking role change by keyboard, controller navigation, status comparison, Updates attribution, inherited choice, VNDB status with conflict, stale LC fallback, unavailable source, 200% TV scale, metadata preferences unchanged`);
       evidence.push(`${theme}: three layouts, AA text contrast, collection persistence, menu/modal skip and unskip, counts, live Journal and badge, 375/1280px, empty/error/retry, Linux toggle persistence, Windows hiding`);
     }
     check(errors.length === 0, `Unexpected browser errors: ${errors.join("; ")}`);

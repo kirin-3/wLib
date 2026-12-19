@@ -1073,7 +1073,10 @@ class DownloadsMixin(ApiBase):
                     old_exe = os.path.abspath(os.path.expanduser(old_exe))
                 if not title.strip():
                     title = str(game.get("title") or "")
-                latest = str(game.get("latest_version") or "").strip()
+                from core.sources.tracking import effective_game
+
+                tracked = effective_game(int(game_id))
+                latest = str((tracked or game).get("latest_version") or "").strip()
                 if latest:
                     version = latest
                 creator = str(game.get("developer") or "")

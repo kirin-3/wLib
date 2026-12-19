@@ -64,6 +64,15 @@ import {
   undoMockFields,
 } from "./fieldPreferences";
 import {
+  applyMockTracking,
+  mockGetGameTracking,
+  mockGetTrackingPolicy,
+  mockResetTrackingPolicy,
+  mockSetGameTrackingPolicy,
+  mockSetTrackingPolicy,
+  readMockTrackingPolicy,
+} from "./tracking";
+import {
   mockGetGameTagSources,
   mockResetGameTagPolicy,
   mockRestoreGameTag,
@@ -827,8 +836,9 @@ export class MockBackend {
         // get_all_games() embeds every game's additional targets in the same
         // order as get_launch_targets(); the library launch menu reads them there.
         const targets = readMockLaunchTargets();
+        const trackingPolicy = readMockTrackingPolicy();
         return readMockGames().map((game) => ({
-          ...game,
+          ...applyMockTracking(game, trackingPolicy),
           launch_targets: sortMockLaunchTargets(targets.filter((target) => target.game_id === game.id)),
           ...(this._mockPendingMetadata.has(game.id) ? { metadata_pending: true } : {}),
         }));
@@ -3480,6 +3490,16 @@ export class MockBackend {
         return mockRestoreGameTag(Number(args[0]), args[1]);
       case "undo_game_tag_change":
         return mockUndoGameTagChange(args[0]);
+      case "get_tracking_policy":
+        return mockGetTrackingPolicy();
+      case "set_tracking_policy":
+        return mockSetTrackingPolicy(args[0], args[1]);
+      case "reset_tracking_policy":
+        return mockResetTrackingPolicy();
+      case "get_game_tracking":
+        return mockGetGameTracking(Number(args[0]));
+      case "set_game_tracking_policy":
+        return mockSetGameTrackingPolicy(Number(args[0]), args[1], args[2]);
       case "get_metadata_field_orders":
         return mockGetMetadataFieldOrders();
       case "preview_metadata_field_order":

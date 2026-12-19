@@ -56,6 +56,7 @@ import {
   updateCheckSummary,
   updatesEmptyState,
   type UpdateCheckTone,
+  updateTrackingNote,
 } from "../utils/updateCheck";
 import type { BulkUpdateStartResponse, DownloadOffer, GameRecord, UpdateStatusResponse } from "../services/api";
 import { renderReleaseNotes } from "../utils/releaseNotesHtml";
@@ -1336,6 +1337,9 @@ onUnmounted(() => {
                   <span class="update-version-new font-bold" style="color: var(--success-text)">{{ game.latest_version }}</span>
                   <span v-if="latestSiteLabel(game)" class="ml-1 whitespace-nowrap text-xs" style="color: var(--text-muted)">{{ latestSiteLabel(game) }}</span>
                 </span>
+              </p>
+              <p v-if="updateTrackingNote(game)" class="text-xs" style="color: var(--text-muted)" data-testid="update-tracking-note">
+                {{ updateTrackingNote(game) }}
               </p>
               <p class="flex flex-wrap items-center gap-x-2 text-xs" style="color: var(--text-secondary)">
                 <span v-if="game.developer" class="truncate">{{ game.developer }}</span>

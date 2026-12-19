@@ -33,6 +33,7 @@ from core.sources.f95_checks import (
     version_check_fields,
 )
 from core.sources.identity import uses_thread
+from core.tracking_policy import RolePolicy
 from core.versions import actionable_remote_version, normalize_version
 
 
@@ -553,10 +554,15 @@ class RyuugamesVersionChecker:
         catalog_enabled: bool = True,
         refresh_info: bool = False,
     ) -> list[dict[str, object]]:
+        from core.sources.tracking import read_global_policy
+
         _ = (lc_enabled, catalog_enabled)
         if refresh_info:
             return []
-        return [dict(game) for game in games if _ryuugames_ref(game) is not None]
+        policy = read_global_policy()
+        return [
+            dict(game) for game in games if _ryuugames_ref(game, policy) is not None
+        ]
 
     def run(
         self,
@@ -565,9 +571,11 @@ class RyuugamesVersionChecker:
         options: CheckOptions,
     ) -> CheckRunResult:
         from core import ryuugames
+        from core.sources.tracking import read_global_policy
 
         progress = sink.progress
-        refs = [(game, _ryuugames_ref(game)) for game in selected]
+        policy = read_global_policy()
+        refs = [(game, _ryuugames_ref(game, policy)) for game in selected]
         wanted = [(game, ref) for game, ref in refs if ref is not None]
         if (
             not wanted
@@ -602,11 +610,21 @@ class RyuugamesVersionChecker:
                     continue
                 game_id = int(str(game["id"]))
                 current = database.get_game(game_id)
-                if current is None or uses_thread({**current, "links": []}):
+                if current is None:
                     continue
+                current["links"] = database.get_game_links(game_id)
+                active = _ryuugames_ref(current, read_global_policy())
+                if active is None or active.external_id != ref.external_id:
+                    continue
+                with_thread = uses_thread(current)
                 version = str(version).strip()
                 # The row and the legacy columns change together.
                 sink.record_version(game_id, self.site, ref.external_id, version, at=at)
+                if with_thread:
+                    # An explicit version policy tracks this post beside the
+                    # thread: the thread's checker reports and counts the game,
+                    # with the tracked version, once every checker has run.
+                    continue
                 progress.append_result(
                     {
                         "id": game_id,
@@ -622,17 +640,37 @@ class RyuugamesVersionChecker:
             except Exception:
                 pass  # Ryuugames problems never fail a library update pass.
             finally:
-                progress.increment_checked()
+                if not uses_thread(game):
+                    progress.increment_checked()
                 progress.set_current("")
         return CheckRunResult()
 
 
-def _ryuugames_ref(game: Mapping[str, object]) -> SourceRef | None:
-    """The own Ryuugames link in use of a game that uses no F95 or LC thread."""
+def _tracks_ryuugames(
+    game: Mapping[str, object], policy: Mapping[str, RolePolicy]
+) -> bool:
+    """Whether an explicit version policy of the game lists Ryuugames."""
+    from core.sources.tracking import role_policies
+
+    version, _origin = role_policies(game, policy)["version"]
+    return not version.automatic and "ryuugames" in version.sources
+
+
+def _ryuugames_ref(
+    game: Mapping[str, object], policy: Mapping[str, RolePolicy] | None = None
+) -> SourceRef | None:
+    """The own Ryuugames link in use of a game Ryuugames is checked for.
+
+    Automatic tracking: a game that uses no F95 or LC thread. An explicit
+    version policy that lists Ryuugames also checks it beside a thread. Only
+    an own link counts: a catalog partner never gains a live check.
+    """
     from core.sources.identity import sources_in_use
 
     refs = sources_in_use(game)
-    if any(ref.site in ("f95", "lc") for ref in refs):
+    if any(ref.site in ("f95", "lc") for ref in refs) and not (
+        policy is not None and _tracks_ryuugames(game, policy)
+    ):
         return None
     return next(
         (ref for ref in refs if ref.site == "ryuugames" and ref.origin == "own"), None

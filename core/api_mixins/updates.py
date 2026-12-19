@@ -80,6 +80,9 @@ class UpdatesMixin(ApiBase):
             ):
                 return blocked
 
+            from core.sources.tracking import check_baseline, finalize_check_results
+
+            baseline = check_baseline([game])
             progress = _SingleCheckProgress()
             sink = UpdateCheckSink(self, progress)
             options = CheckOptions(
@@ -109,6 +112,9 @@ class UpdatesMixin(ApiBase):
             else:
                 _run_all()
             result = progress.result
+            if result:
+                # The tracked version of an explicit policy.
+                _ = finalize_check_results([result], baseline)
             if result.get("error"):
                 return {"success": False, **result}
             version = str(result.get("latest_version") or "")

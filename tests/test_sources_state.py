@@ -832,3 +832,140 @@ def test_vndb_status_round_trips_through_the_reconcile():
     _ = apply_library_backup(sync, {"sections": ["metadata", "user_state"]}, sync=True)
     with closing(database.get_connection()) as conn:
         assert state.legacy_matches_rows(game_id, connection=conn) == {}
+
+
+# --- configure-independent-game-tracking: effective tracking decisions ------
+
+
+def _tracking(game_id: int, policy: dict[str, object] | None = None):
+    from core.sources.tracking import derive_tracking, read_global_policy
+
+    if policy is not None:
+        database.update_game(game_id, {"tracking_policy": policy})
+    game = _game(game_id)
+    game["links"] = database.get_game_links(game_id)
+    return derive_tracking(game, _rows(game_id), read_global_policy())
+
+
+def _version(mode: str, *sources: str) -> dict[str, object]:
+    return {"version": {"mode": mode, "sources": list(sources)}}
+
+
+def test_automatic_tracking_is_the_legacy_projection(both_sites: int):
+    # No order between 0.8k and 0.75: the version posted last wins (LC rule).
+    _record(both_sites, "f95", "100", "0.8k", "2026-11-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "0.75", "2026-11-10T00:00:00Z")
+    result = _tracking(both_sites)
+    assert not result.explicit
+    assert (result.version.value, result.version.site) == ("0.75", "lc")
+    assert result.version.automatic_value == _game(both_sites)["latest_version"]
+
+
+def test_multiple_sources_never_rank_unordered_versions_by_time(both_sites: int):
+    _record(both_sites, "f95", "100", "0.8k", "2026-11-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "0.75", "2026-11-10T00:00:00Z")
+    result = _tracking(both_sites, _version("multiple", "f95", "lc"))
+    assert (result.version.value, result.version.site) == ("0.8k", "f95")
+    assert [(item.site, item.value) for item in result.version.conflicts] == [
+        ("lc", "0.75")
+    ]
+    # The legacy columns keep the automatic (posted-last) winner.
+    game = _game(both_sites)
+    assert (game["latest_version"], game["latest_site"]) == ("0.75", "lc")
+
+
+def test_multiple_sources_take_the_higher_version_and_tie_as_both(both_sites: int):
+    _record(both_sites, "f95", "100", "1.1")
+    _record(both_sites, "lc", "200", "1.2")
+    result = _tracking(both_sites, _version("multiple", "f95", "lc"))
+    assert (result.version.value, result.version.site) == ("1.2", "lc")
+    assert result.version.conflicts == () and not result.version.fallback
+    _record(both_sites, "f95", "100", "v1.2")
+    result = _tracking(both_sites)
+    assert (result.version.value, result.version.site) == ("v1.2", "both")
+
+
+def test_a_preferred_forum_wins_over_a_higher_one(both_sites: int):
+    _record(both_sites, "f95", "100", "1.2", "2026-11-01T00:00:00Z")
+    _record(both_sites, "lc", "200", "1.1", "2026-11-10T00:00:00Z")
+    result = _tracking(both_sites, _version("preferred", "lc"))
+    assert (result.version.value, result.version.site) == ("1.1", "lc")
+    assert (result.version.automatic_value, result.version.automatic_site) == (
+        "1.2",
+        "f95",
+    )
+    # An explicit single source keeps its provider on equal versions.
+    _record(both_sites, "lc", "200", "1.2", "2026-11-10T00:00:00Z")
+    result = _tracking(both_sites)
+    assert result.version.site == "lc"
+    assert _game(both_sites)["latest_site"] == "both"
+
+
+def test_missing_and_turned_off_sources_fall_back_or_go_stale(both_sites: int):
+    _record(both_sites, "f95", "100", "1.0")
+    result = _tracking(both_sites, _version("preferred", "lc", "f95"))
+    # LC has no version yet: the next listed source, marked as fallback.
+    assert (result.version.value, result.version.site) == ("1.0", "f95")
+    assert result.version.fallback and not result.version.stale
+    _record(both_sites, "lc", "200", "0.9")
+    database.update_game(both_sites, {"lc_mode": "off"})
+    result = _tracking(both_sites, _version("preferred", "lc"))
+    # Only LC is listed and it is turned off: its last version, marked stale.
+    assert (result.version.value, result.version.site) == ("0.9", "lc")
+    assert result.version.stale
+
+
+def test_no_eligible_version_source_gives_nothing():
+    database.init_db()
+    game_id = database.add_game("Local", "/local")
+    assert game_id is not None
+    result = _tracking(game_id, _version("preferred", "ryuugames"))
+    assert (result.version.value, result.version.site) == ("", "")
+    assert not result.version.stale and not result.version.fallback
+
+
+def test_conflicting_editions_stay_separate():
+    database.init_db()
+    game_id = database.add_game("Edition", "/edition", F95, "0.1")
+    assert game_id is not None
+    link = {"source": "ryuugames", "id": "77", "url": "https://www.ryuugames.com/?p=77"}
+    database.replace_game_links(game_id, "user", [link])
+    _record(game_id, "f95", "100", "0.5")
+    _record(game_id, "ryuugames", "77", "Chapter 3")
+    result = _tracking(game_id, _version("multiple", "ryuugames", "f95"))
+    # A Ryuugames build is never ordered against a forum version.
+    assert (result.version.value, result.version.site) == ("Chapter 3", "ryuugames")
+    assert [(item.site, item.value) for item in result.version.conflicts] == [
+        ("f95", "0.5")
+    ]
+    assert (_game(game_id)["latest_version"], _game(game_id)["latest_site"]) == (
+        "0.5",
+        "f95",
+    )
+
+
+def test_a_vndb_status_preference_overrides_the_thread_status_for_display():
+    database.init_db()
+    game_id = database.add_game("Novel", "/novel", F95, "0.1")
+    assert game_id is not None
+    database.replace_game_links(
+        game_id,
+        "user",
+        [{"source": "vndb", "id": "v17", "url": "https://vndb.org/v17"}],
+    )
+    _status(game_id, "f95", "100", "", "2026-11-01T00:00:00Z")
+    _status(game_id, "vndb", "v17", "completed", "2026-11-02T00:00:00Z")
+    status = {"status": {"mode": "preferred", "sources": ["vndb", "f95"]}}
+    result = _tracking(game_id, status)
+    assert (result.status.value, result.status.site) == ("completed", "vndb")
+    assert [(item.site, item.value) for item in result.status.conflicts] == [
+        ("f95", "")
+    ]
+    # The thread keeps its own flags (the automatic result).
+    assert not _game(game_id)["thread_completed"]
+    assert result.status.automatic_value == ""
+    # VNDB turned off for the game: the F95 status, marked as fallback.
+    database.update_game(game_id, {"ignored_sources": ["vndb:v17"]})
+    result = _tracking(game_id)
+    assert (result.status.value, result.status.site) == ("", "f95")
+    assert result.status.fallback

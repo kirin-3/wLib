@@ -263,3 +263,88 @@ test("the header names the last check in relative time and labels the automatic 
   assert.equal(autoCheckText("off"), "Automatic check: off");
   assert.equal(autoCheckText(undefined), "Automatic check: every week");
 });
+
+// --- configure-independent-game-tracking ------------------------------------
+
+import {
+  trackingAttribution,
+  trackingChoiceText,
+  trackingConflictText,
+  trackingOptionValue,
+  trackingOptions,
+  trackingPolicySummary,
+  updateTrackingNote,
+} from "./updateCheck.ts";
+import type { TrackingRoleResult } from "../services/api";
+
+const result = (over: Partial<TrackingRoleResult>): TrackingRoleResult => ({
+  mode: "preferred",
+  sources: ["lc", "f95"],
+  from: "game",
+  value: "1.1",
+  site: "lc",
+  at: "",
+  fallback: false,
+  stale: false,
+  conflicts: [],
+  automatic_value: "1.2",
+  automatic_site: "f95",
+  ...over,
+});
+
+test("tracking choices show whether a game inherits the library setting", () => {
+  const lcFirst = { mode: "preferred" as const, sources: ["lc", "f95", "ryuugames"] };
+  assert.equal(trackingChoiceText(null, lcFirst), "Library setting: Prefer LewdCorner, then F95Zone, Ryuugames");
+  assert.equal(trackingChoiceText({ mode: "preferred", sources: ["vndb"] }, lcFirst), "This game: Only VNDB");
+  assert.equal(trackingChoiceText(null, undefined), "Library setting: Automatic");
+  // The select of a game starts with the inherited choice and its summary.
+  const options = trackingOptions("version", null, lcFirst);
+  assert.deepEqual(options[0], { value: "inherit", label: "Library setting (Prefer LewdCorner, then F95Zone, Ryuugames)", policy: null });
+  assert.equal(trackingOptionValue("version", null, lcFirst), "inherit");
+  assert.equal(trackingOptionValue("version", lcFirst, null), "prefer:lc");
+  assert.equal(trackingOptionValue("version", { mode: "automatic", sources: [] }, null), "automatic");
+  assert.equal(trackingOptionValue("status", { mode: "preferred", sources: ["vndb"] }), "only:vndb");
+  assert.equal(trackingOptionValue("version", { mode: "multiple", sources: ["f95", "lc", "ryuugames"] }), "multiple");
+  // Status has no "highest version" choice; Settings has no inherit choice.
+  const status = trackingOptions("status", undefined).map((option) => option.value);
+  assert.ok(status.includes("multiple") && !status.includes("inherit"));
+  const multiple = { mode: "multiple" as const, sources: ["f95", "lc", "vndb"] };
+  assert.equal(trackingOptionValue("status", multiple), "multiple");
+  assert.equal(trackingChoiceText(multiple, undefined, "status"), "This game: Compare statuses in order — F95Zone, LewdCorner, VNDB");
+  assert.deepEqual(status, ["automatic", "prefer:f95", "prefer:lc", "prefer:vndb", "only:f95", "only:lc", "only:vndb", "multiple"]);
+  // A custom order from sync stays selectable as itself.
+  const custom = { mode: "preferred" as const, sources: ["ryuugames", "lc"] };
+  assert.equal(trackingOptionValue("version", custom), "custom");
+  assert.equal(trackingOptions("version", custom).at(-1)?.label, "Custom: Prefer Ryuugames, then LewdCorner");
+  assert.equal(trackingPolicySummary({ mode: "multiple", sources: ["f95", "lc"] }), "Highest version of F95Zone, LewdCorner");
+});
+
+test("tracking results name their source, fallback and stale state", () => {
+  assert.equal(trackingAttribution(undefined), "");
+  assert.equal(trackingAttribution(result({ mode: "automatic" })), "");
+  assert.equal(trackingAttribution(result({})), "From LewdCorner");
+  assert.equal(trackingAttribution(result({ site: "f95", fallback: true })), "From F95Zone (fallback)");
+  assert.equal(trackingAttribution(result({ stale: true })), "Last known from LewdCorner (not in use now)");
+  assert.equal(trackingAttribution(result({ site: "both", mode: "multiple" })), "From F95Zone and LewdCorner");
+  assert.equal(trackingAttribution(result({ site: "", value: "" })), "No chosen source has reported yet");
+});
+
+test("ambiguous results list the other editions without ranking them", () => {
+  const ambiguous = result({
+    mode: "multiple",
+    sources: ["ryuugames", "f95"],
+    site: "ryuugames",
+    value: "Chapter 3",
+    conflicts: [{ site: "f95", value: "0.5", at: "", available: true }],
+  });
+  assert.equal(trackingConflictText("version", ambiguous), "Also reported: F95Zone 0.5");
+  assert.equal(updateTrackingNote({ tracking: { version: ambiguous, status: result({ mode: "automatic" }) } }),
+    "From Ryuugames. Also reported: F95Zone 0.5");
+  const status = result({ value: "completed", site: "vndb", conflicts: [{ site: "f95", value: "", at: "", available: true }] });
+  assert.equal(trackingConflictText("status", status), "Also reported: F95Zone In development");
+  assert.equal(updateTrackingNote({}), "");
+  // A plain tracked source is already in the row's site label.
+  assert.equal(updateTrackingNote({ tracking: { version: result({}), status: result({ mode: "automatic" }) } }), "");
+  assert.equal(updateTrackingNote({ tracking: { version: result({ stale: true }), status: result({ mode: "automatic" }) } }),
+    "Last known from LewdCorner (not in use now)");
+});

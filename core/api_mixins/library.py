@@ -559,6 +559,7 @@ class LibraryMixin(ApiBase):
         from core.sources.resolve import stored_rating_site
 
         from core.sources.field_state import blocked_cover, unavailable_origins
+        from core.sources.tracking import apply_to_record, tracking_for_games
 
         field_origins = get_field_origins(
             [
@@ -604,8 +605,13 @@ class LibraryMixin(ApiBase):
                 if not filters.allows(content)
             }
         )
+        # Explicit version and status policies change what current wLib shows
+        # and acts on; the stored legacy columns keep the automatic values.
+        tracked = tracking_for_games(games)
         for game, lc_id in zip(games, lc_ids, strict=True):
             game_id = int(str(game["id"]))
+            if (tracking := tracked.get(game_id)) is not None:
+                apply_to_record(game, tracking)
             origins = field_origins.get(game_id, {})
             if blocked_cover(game, origins, blocked):
                 game["cover_image_path"] = ""

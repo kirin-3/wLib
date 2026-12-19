@@ -5082,7 +5082,15 @@ def match_download_offers(
 
     pending: list[dict[str, object]] = []
     try:
-        for game in get_all_games():
+        from core.sources.tracking import apply_to_record, tracking_for_games
+
+        games = get_all_games()
+        # The tracked version (an explicit policy can track another site).
+        tracked = tracking_for_games(games)
+        for game in games:
+            if (tracking := tracked.get(cast(int, game.get("id")))) is not None:
+                apply_to_record(game, tracking)
+        for game in games:
             # An uninstalled game has no installed version to update,
             # and the library treats it as having no update.
             from core.ownership import is_game_installed

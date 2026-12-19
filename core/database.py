@@ -57,6 +57,15 @@ from core.metadata_preferences import (
     personal_fields_written,
     register_setting_io,
 )
+from core.tracking_policy import (
+    TRACKING_POLICY_COLUMN as TRACKING_POLICY_COLUMN,
+    RolePolicy,
+    TRACKING_POLICY_SETTING as TRACKING_POLICY_SETTING,
+    encode_tracking_policy,
+    normalize_tracking_policy,
+    tracking_policy_payload,
+    tracking_policy_written,
+)
 from core.gallery_choice import (
     gallery_choice_payload,
     gallery_choice_written,
@@ -197,6 +206,9 @@ GENERAL_SETTINGS_KEYS = (
     # Field orders (core/metadata_preferences.py), a JSON object; blank: never
     # set, "{}": reset. wLib 1.1.0 ignores it.
     FIELD_ORDER_SETTING,
+    # Version and status tracking policies (core/tracking_policy.py), a JSON
+    # object; blank: never set, "{}": reset. wLib 1.1.0 ignores it.
+    TRACKING_POLICY_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library
@@ -265,6 +277,7 @@ SYNC_GAME_COLUMNS = (
     "tag_policy",
     "tag_edits",
     "gallery_choice",
+    TRACKING_POLICY_COLUMN,
     "f95_url",
     "lc_url",
     "lc_mode",
@@ -2047,6 +2060,10 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # The game's gallery choice (core/artwork.py), portable. Blank: never
         # written; `{}`: an explicit return to automatic.
         ("gallery_choice", "TEXT NOT NULL DEFAULT ''"),
+        # Version and status tracking policy (core/tracking_policy.py),
+        # portable intent only. Blank: never written; `{}`: an explicit clear.
+        # What each source reported stays device-local in game_source_state.
+        (TRACKING_POLICY_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         ("rating", "TEXT DEFAULT ''"),
         ("rating_count", "INTEGER"),
         ("rating_updated_at", "TEXT DEFAULT ''"),
@@ -3139,6 +3156,13 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             if gallery_choice_written(game_dict.get("gallery_choice"))
             else None
         )
+        game_dict[TRACKING_POLICY_COLUMN] = (
+            tracking_policy_payload(
+                normalize_tracking_policy(game_dict.get(TRACKING_POLICY_COLUMN))
+            )
+            if tracking_policy_written(game_dict.get(TRACKING_POLICY_COLUMN))
+            else None
+        )
         game_dict["tag_edits"] = (
             tag_edits_payload(normalize_tag_edits(game_dict.get("tag_edits")))
             if tag_edits_written(game_dict.get("tag_edits"))
@@ -4183,6 +4207,46 @@ TAG_STATE_COLUMNS = (
 )
 
 
+def games_with_tracking_overrides() -> set[int]:
+    """Include games that gained a policy while a check was in flight."""
+    with closing(get_connection()) as conn:
+        rows = cast(
+            list[tuple[int]],
+            conn.execute(
+                "SELECT id FROM games WHERE tracking_policy NOT IN ('', '{}')"
+            ).fetchall(),
+        )
+    return {row[0] for row in rows}
+
+
+def change_tracking_role(
+    game_id: int, role: str, policy: RolePolicy | None
+) -> tuple[str, bool] | None:
+    """Change only one role, preserving concurrent edits to the other role."""
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[str] | None,
+            conn.execute(
+                "SELECT tracking_policy FROM games WHERE id=?", (game_id,)
+            ).fetchone(),
+        )
+        if row is None:
+            return None
+        current = normalize_tracking_policy(row[0])
+        if current.get(role) == policy:
+            return row[0], False
+        if policy is None:
+            del current[role]
+        else:
+            current[role] = policy
+        _ = conn.execute(
+            "UPDATE games SET tracking_policy=? WHERE id=?",
+            (encode_tracking_policy(current), game_id),
+        )
+        return row[0], True
+
+
 def change_gallery_choice(
     game_id: int, value: str, *, expected: str | None = None
 ) -> tuple[str, str] | None:
@@ -4339,6 +4403,7 @@ def update_game(
         "tag_policy",
         "tag_edits",
         "gallery_choice",
+        TRACKING_POLICY_COLUMN,
         "rating",
         "rating_count",
         "rating_updated_at",
@@ -4416,6 +4481,7 @@ def update_game(
             or k == "tag_policy"
             or k == "tag_edits"
             or k == "gallery_choice"
+            or k == TRACKING_POLICY_COLUMN
             or k == "rating_count"
             or k == BASELINE_COLUMN
             or k in THREAD_STATE_COLUMNS
@@ -4455,6 +4521,15 @@ def update_game(
         safe_fields["gallery_choice"] = (
             encode_gallery_choice(normalize_gallery_choice(raw_gallery))
             if raw_gallery is not None and raw_gallery != ""
+            else ""
+        )
+
+    if TRACKING_POLICY_COLUMN in safe_fields:
+        # None restores "never written" (undo); anything else is a policy.
+        raw_tracking = safe_fields[TRACKING_POLICY_COLUMN]
+        safe_fields[TRACKING_POLICY_COLUMN] = (
+            encode_tracking_policy(normalize_tracking_policy(raw_tracking))
+            if raw_tracking is not None and raw_tracking != ""
             else ""
         )
 

@@ -2151,16 +2151,16 @@ class ApiBase:
             self._update_refresh_info = bool(refresh_info)
             self._update_delay_seconds = self._get_bulk_check_delay_seconds()
 
-        previous_latest_versions = {
-            int(str(game["id"])): str(game.get("latest_version") or "")
-            for game in all_games_raw
-            if isinstance(game.get("id"), int)
-        }
+        # The effective version and status before the check: a release or a
+        # status change is news only against these (a tracking change alone
+        # never is, configure-independent-game-tracking).
+        from core.sources.tracking import check_baseline, finalize_check_results
 
         def run_checks() -> None:
             outcome = "failed"
             error = "Update check interrupted before completion"
             try:
+                baseline = check_baseline(all_games_raw)
                 sink = UpdateCheckSink(self)
                 options = CheckOptions(
                     game_ids=game_ids,
@@ -2199,6 +2199,11 @@ class ApiBase:
 
                 if self._update_cancelled_now():
                     return
+                with self._update_lock:
+                    # Results show the tracked version of explicit policies.
+                    tracking_events = finalize_check_results(
+                        self._update_results, baseline
+                    )
                 batch_error = bool(batch_error_payload)
 
                 # A cancelled check keeps the old cursor, so the next check
@@ -2251,21 +2256,23 @@ class ApiBase:
                         for result in self._update_results
                         if result.get("has_update")
                         and not result.get("error")
+                        and (game_id := int(str(result["id"])))
+                        not in tracking_events.silent_versions
                         and normalize_version(result.get("latest_version"))
                         != normalize_version(
-                            previous_latest_versions.get(int(str(result["id"])), "")
+                            baseline[game_id].version if game_id in baseline else ""
                         )
                     ]
                     completed_titles = [
                         str(result["title"])
                         for result in self._update_results
                         if result.get("newly_finished") and not result.get("error")
-                    ]
+                    ] + tracking_events.finished
                     abandoned_titles = [
                         str(result["title"])
                         for result in self._update_results
                         if result.get("newly_abandoned") and not result.get("error")
-                    ]
+                    ] + tracking_events.abandoned
                     summary = build_update_summary(
                         updated_titles, completed_titles, abandoned_titles
                     )

@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-import type { RefreshInfoPrevious } from "../services/api";
+import type {
+  GameTracking,
+  RefreshInfoPrevious,
+  TrackingRole,
+  TrackingRolePolicy,
+  TrackingRoleResult,
+} from "../services/api";
 import { formatRelativeAge } from "./storage.ts";
 
 // Shared rules for reading the bulk update-check status in the Updates view and
@@ -296,4 +302,162 @@ export const autoCheckText = (frequency: string | null | undefined): string => {
   if (frequency === "off") return "Automatic check: off";
   if (frequency === "monthly") return "Automatic check: every month";
   return "Automatic check: every week";
+};
+
+// ---------------------------------------------------------------------------
+// Version and status tracking (configure-independent-game-tracking)
+// ---------------------------------------------------------------------------
+
+export const TRACKING_ROLES: readonly TrackingRole[] = ["version", "status"];
+
+export const TRACKING_ROLE_LABELS: Record<TrackingRole, string> = {
+  version: "Version",
+  status: "Development status",
+};
+
+/** The providers of each role, in built-in order (`core/tracking_policy.py`). */
+export const TRACKING_PROVIDERS: Record<TrackingRole, readonly string[]> = {
+  version: ["f95", "lc", "ryuugames"],
+  status: ["f95", "lc", "vndb"],
+};
+
+const TRACKING_SOURCE_NAMES: Record<string, string> = {
+  f95: "F95Zone",
+  lc: "LewdCorner",
+  ryuugames: "Ryuugames",
+  vndb: "VNDB",
+  both: "F95Zone and LewdCorner",
+};
+
+export const trackingSourceName = (site: string): string => TRACKING_SOURCE_NAMES[site] ?? site;
+
+const STATUS_VALUE_LABELS: Record<string, string> = {
+  "": "In development",
+  completed: "Completed",
+  onhold: "On hold",
+  abandoned: "Abandoned",
+};
+
+export const trackingStatusLabel = (value: string): string => STATUS_VALUE_LABELS[value] ?? value;
+
+const sameSources = (a: readonly string[], b: readonly string[]): boolean =>
+  a.length === b.length && a.every((site, index) => site === b[index]);
+
+/** One line for a policy: "Automatic", "Prefer LewdCorner, then F95Zone", "Only VNDB", … */
+export const trackingPolicySummary = (policy: TrackingRolePolicy | null | undefined, role: TrackingRole = "version"): string => {
+  if (!policy || policy.mode === "automatic" || !policy.sources.length) return "Automatic";
+  const names = policy.sources.map(trackingSourceName);
+  if (policy.mode === "multiple") return role === "status"
+    ? `Compare statuses in order — ${names.join(", ")}`
+    : `Highest version of ${names.join(", ")}`;
+  if (names.length === 1) return `Only ${names[0]}`;
+  return `Prefer ${names[0]}, then ${names.slice(1).join(", ")}`;
+};
+
+export interface TrackingOption {
+  value: string;
+  label: string;
+  /** null inherits the library setting (game details only). */
+  policy: TrackingRolePolicy | null;
+}
+
+/**
+ * The choices of one role's select. Each provider can be preferred (the
+ * others follow as fallbacks, in built-in order) or used alone; the version
+ * can also follow the highest version of every source. A stored policy that
+ * matches no preset (a custom order from sync) is offered as itself.
+ */
+export const trackingOptions = (
+  role: TrackingRole,
+  current: TrackingRolePolicy | null | undefined,
+  inherited?: TrackingRolePolicy | null | undefined,
+): TrackingOption[] => {
+  const providers = TRACKING_PROVIDERS[role];
+  const options: TrackingOption[] = [];
+  if (inherited !== undefined) {
+    options.push({ value: "inherit", label: `Library setting (${trackingPolicySummary(inherited, role)})`, policy: null });
+  }
+  options.push({ value: "automatic", label: "Automatic", policy: { mode: "automatic", sources: [] } });
+  for (const site of providers) {
+    const others = providers.filter((other) => other !== site);
+    options.push({
+      value: `prefer:${site}`,
+      label: `Prefer ${trackingSourceName(site)}, then others`,
+      policy: { mode: "preferred", sources: [site, ...others] },
+    });
+  }
+  for (const site of providers) {
+    options.push({
+      value: `only:${site}`,
+      label: `Only ${trackingSourceName(site)}`,
+      policy: { mode: "preferred", sources: [site] },
+    });
+  }
+  options.push({
+    value: "multiple",
+    label: role === "version" ? "Highest version of all sources" : "Compare all statuses in source order",
+    policy: { mode: "multiple", sources: [...providers] },
+  });
+  if (current && !options.some((option) => option.value === trackingOptionValue(role, current, inherited))) {
+    options.push({ value: "custom", label: `Custom: ${trackingPolicySummary(current, role)}`, policy: current });
+  }
+  return options;
+};
+
+/** The select value of a stored policy (`inherit` when the game has none). */
+export const trackingOptionValue = (
+  role: TrackingRole,
+  policy: TrackingRolePolicy | null | undefined,
+  inherited?: TrackingRolePolicy | null | undefined,
+): string => {
+  if (!policy) return inherited !== undefined ? "inherit" : "automatic";
+  if (policy.mode === "automatic" || !policy.sources.length) return "automatic";
+  const providers = TRACKING_PROVIDERS[role];
+  const [first] = policy.sources;
+  if (policy.mode === "multiple") return sameSources(policy.sources, providers) ? "multiple" : "custom";
+  if (first !== undefined && policy.sources.length === 1) return `only:${first}`;
+  if (first !== undefined && sameSources(policy.sources, [first, ...providers.filter((site) => site !== first)])) {
+    return `prefer:${first}`;
+  }
+  return "custom";
+};
+
+/** Where a game's choice comes from: "This game: …" or "Library setting: …". */
+export const trackingChoiceText = (
+  gamePolicy: TrackingRolePolicy | null | undefined,
+  globalPolicy: TrackingRolePolicy | null | undefined,
+  role: TrackingRole = "version",
+): string =>
+  gamePolicy
+    ? `This game: ${trackingPolicySummary(gamePolicy, role)}`
+    : `Library setting: ${trackingPolicySummary(globalPolicy, role)}`;
+
+/** Which source supplied an explicit result, with fallback and stale marks; "" when automatic. */
+export const trackingAttribution = (result: TrackingRoleResult | undefined): string => {
+  if (!result || result.mode === "automatic") return "";
+  if (!result.site) return "No chosen source has reported yet";
+  const name = trackingSourceName(result.site);
+  if (result.stale) return `Last known from ${name} (not in use now)`;
+  if (result.fallback) return `From ${name} (fallback)`;
+  return `From ${name}`;
+};
+
+/** The other sources that disagree with the result (no order between them); "" when none. */
+export const trackingConflictText = (role: TrackingRole, result: TrackingRoleResult | undefined): string => {
+  if (!result || result.mode === "automatic" || !result.conflicts.length) return "";
+  const parts = result.conflicts.map((item) =>
+    `${trackingSourceName(item.site)} ${role === "status" ? trackingStatusLabel(item.value) : item.value}`,
+  );
+  return `Also reported: ${parts.join(", ")}`;
+};
+
+/**
+ * The note under an Updates row, only when it adds to the row's site label: a
+ * fallback or stale source, or other editions; "" otherwise and for automatic games.
+ */
+export const updateTrackingNote = (game: { tracking?: GameTracking | undefined }): string => {
+  const version = game.tracking?.version;
+  const conflicts = trackingConflictText("version", version);
+  if (!version || (!version.fallback && !version.stale && !conflicts)) return "";
+  return [trackingAttribution(version), conflicts].filter(Boolean).join(". ");
 };

@@ -389,6 +389,9 @@
   "get_game_tools": [
     "game_id"
   ],
+  "get_game_tracking": [
+    "game_id"
+  ],
   "get_games": [],
   "get_games_by_ids": [
     "game_ids"
@@ -445,6 +448,7 @@
   "get_storage_state": [],
   "get_sync_status": [],
   "get_system_deps_command": [],
+  "get_tracking_policy": [],
   "get_umu_download_status": [],
   "get_umu_runtime_status": [],
   "get_umu_status": [],
@@ -733,6 +737,7 @@
     "game_id"
   ],
   "reset_metadata_field_orders": [],
+  "reset_tracking_policy": [],
   "resolve_extension_pairing": [
     "request_id",
     "allow"
@@ -882,6 +887,11 @@
     "game_id",
     "policy"
   ],
+  "set_game_tracking_policy": [
+    "game_id",
+    "role",
+    "policy"
+  ],
   "set_games_series": [
     "game_ids",
     "name",
@@ -935,6 +945,10 @@
   "set_tag_color": [
     "tag",
     "swatch"
+  ],
+  "set_tracking_policy": [
+    "role",
+    "policy"
   ],
   "set_urm_installed": [
     "game_id",

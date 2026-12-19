@@ -705,3 +705,144 @@ def test_steam_values_merge_by_time_with_catalog_values(monkeypatch):
     assert values["title"] == "App 339800"
     assert values["cover_image_path"] == "https://cdn/cover.jpg"
     assert row["live_at"]
+
+
+# --- configure-independent-game-tracking: checker work by role -------------
+
+
+def _tracked_ryuu_game() -> dict[str, object]:
+    games = _ryuu_games(1)
+    game_id = cast(int, games[0]["id"])
+    database.update_game(game_id, {"f95_url": "https://f95zone.to/threads/9/"})
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = database.get_game_links(game_id)
+    return game
+
+
+def test_explicit_ryuugames_is_checked_beside_a_forum_thread(monkeypatch):
+    game = _tracked_ryuu_game()
+    checker = RyuugamesVersionChecker()
+    # Automatic: the thread decides, Ryuugames is not read.
+    assert checker.select([game]) == []
+    database.update_game(
+        cast(int, game["id"]),
+        {
+            "tracking_policy": {
+                "version": {"mode": "preferred", "sources": ["ryuugames"]}
+            }
+        },
+    )
+    game = {**database.get_game(cast(int, game["id"])), "links": game["links"]}  # pyright: ignore[reportUnknownMemberType]
+    assert [g["id"] for g in checker.select([game])] == [game["id"]]
+    monkeypatch.setattr(
+        game_lookup, "resolve_page", lambda url: {"catalog_entry": {"version": "V2"}}
+    )
+    sink = _Sink()
+    _ = checker.run(checker.select([game]), sink, _options(catalog=True))
+    # Stored, but the thread's checker reports and counts the game.
+    assert [version for version, _at in sink.versions.values()] == ["V2"]
+    assert sink.progress.results == [] and sink.progress.checked == 0
+
+
+def test_a_global_ryuugames_preference_also_checks_beside_a_thread():
+    game = _tracked_ryuu_game()
+    database.update_setting(
+        "game_tracking_policy",
+        json.dumps({"version": {"mode": "multiple", "sources": ["f95", "ryuugames"]}}),
+    )
+    assert [g["id"] for g in RyuugamesVersionChecker().select([game])] == [game["id"]]
+    # A game that stays automatic keeps the thread rule.
+    database.update_game(
+        cast(int, game["id"]), {"tracking_policy": {"version": {"mode": "automatic"}}}
+    )
+    game = {**database.get_game(cast(int, game["id"])), "links": game["links"]}  # pyright: ignore[reportUnknownMemberType]
+    assert RyuugamesVersionChecker().select([game]) == []
+
+
+def test_a_preference_never_adds_a_live_check_without_an_own_link(monkeypatch):
+    database.init_db()
+    asked = _fake_vndb(monkeypatch)
+    game_id = database.add_game("Forum only", "", "https://f95zone.to/threads/9/")
+    assert game_id is not None
+    database.update_game(
+        game_id,
+        {
+            "tracking_policy": {
+                "version": {"mode": "preferred", "sources": ["ryuugames"]},
+                "status": {"mode": "preferred", "sources": ["vndb"]},
+            }
+        },
+    )
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = []
+    assert RyuugamesVersionChecker().select([game]) == []
+    vndb_checker = _vndb_checker()
+    assert vndb_checker.select([game]) == []
+    _ = vndb_checker.run([], _LiveSink(), _options(catalog=True))
+    assert asked == []
+
+
+def test_an_lc_preference_does_not_check_lc_turned_off_for_the_game():
+    database.init_db()
+    database.update_setting("lc_enabled", "true")
+    game_id = database.add_game(
+        "Both",
+        "",
+        "https://f95zone.to/threads/9/",
+        lc_url="https://lewdcorner.com/threads/200/",
+        lc_mode="off",
+    )
+    assert game_id is not None
+    database.update_game(
+        game_id,
+        {"tracking_policy": {"version": {"mode": "preferred", "sources": ["lc"]}}},
+    )
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = []
+    assert LcVersionChecker().select([game]) == []
+    assert [g["id"] for g in F95VersionChecker(None, None).select([game])] == [game_id]  # pyright: ignore[reportArgumentType]
+
+
+def test_a_vndb_status_preference_keeps_the_daily_read_limit(monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    asked = _fake_vndb(monkeypatch)
+    game = _vndb_game(
+        "Tracked",
+        "v5",
+        f95_url="https://f95zone.to/threads/9/",
+        tracking_policy={"status": {"mode": "preferred", "sources": ["vndb"]}},
+    )
+    database.upsert_game_source_state(
+        cast(int, game["id"]),
+        "vndb",
+        "v5",
+        "own",
+        live_at=(datetime.now(UTC) - timedelta(hours=3))
+        .isoformat()
+        .replace("+00:00", "Z"),
+    )
+    checker = _vndb_checker()
+    _ = checker.run(checker.select([game]), _LiveSink(), _options(catalog=True))
+    assert asked == []
+
+
+def test_ryuugames_discards_a_result_for_a_replaced_link(monkeypatch):
+    from core import ryuugames
+
+    games = _ryuu_games(1)
+    gid = cast(int, games[0]["id"])
+
+    def replace_link(ids: list[str]) -> ryuugames.PostVersions:
+        database.replace_game_links(
+            gid, "user", [{"url": "https://www.ryuugames.com/?p=999"}]
+        )
+        return ryuugames.PostVersions(found={ids[0]: ryuugames.PostVersion("V2", "")})
+
+    monkeypatch.setattr(ryuugames, "post_versions", replace_link)
+    sink = _Sink()
+    _ = RyuugamesVersionChecker().run(games, sink, _options(catalog=False))
+    assert not sink.versions and not sink.progress.results

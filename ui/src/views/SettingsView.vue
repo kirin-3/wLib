@@ -11,6 +11,7 @@ import FieldSaveFeedback from "../components/FieldSaveFeedback.vue";
 import SettingRow from "../components/settings/SettingRow.vue";
 import SettingsGroup from "../components/settings/SettingsGroup.vue";
 import FieldOrderSettings from "../components/settings/FieldOrderSettings.vue";
+import TrackingSettings from "../components/settings/TrackingSettings.vue";
 import SettingsHelpLink from "../components/settings/SettingsHelpLink.vue";
 import RunningGamesReadiness from "../components/settings/RunningGamesReadiness.vue";
 import { runnerLabel, isRunnerPath, optionalToolsSummary, windowsReadiness, type OptionalTool, type ReadinessTarget, type UmuReadiness } from "../utils/settingsReadiness";
@@ -3377,6 +3378,8 @@ const browseUrm = async () => {
         </SettingsGroup>
 
         <FieldOrderSettings />
+
+        <TrackingSettings />
 
         <SettingsGroup id="source-tags" title="Tags">
           <template #actions><SettingsHelpLink page="Getting-Started" anchor="tags" /></template>
