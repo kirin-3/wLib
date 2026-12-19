@@ -2722,8 +2722,70 @@ export interface ListingObservations {
   file_size?: number;
   /** Steam artwork by role, from optional catalog data. */
   artwork?: Record<string, string>;
+  // VNDB work and release evidence (enrich-vndb-metadata).
+  /** Each title with its language; `main` is the original language's title. */
+  titles?: VndbTitle[];
+  /** VNDB's platform codes, also those without a wLib name (ps2, psp, ...). */
+  platform_codes?: string[];
+  /** VNDB's units: category 1 (very short) to 5 (very long), average minutes and votes. */
+  length?: { category?: number; minutes?: number; votes?: number };
+  relations?: VndbRelation[];
+  /** The cover's size and content class; "unclassified" means no votes. */
+  cover?: { width?: number; height?: number; content: VndbContent };
+  /** Screenshots per content class, from optional catalog data. */
+  screenshot_content?: Partial<Record<VndbContent, number>>;
+  /** Every release of the work, from optional catalog data. */
+  releases?: VndbRelease[];
+  /** Facts of the releases a linked DLsite or Steam listing names; each only when they agree. */
+  edition?: { release_ids: string[]; engine?: string };
+  /** Known values that differ between releases, with the releases stating each. */
+  release_conflicts?: Partial<Record<"engine", { value: string; release_ids: string[] }[]>>;
+  /** When the release evidence was read. */
+  releases_observed_at?: string;
+  /** The data's source and license. Shown with the values. */
+  attribution?: string;
   /** When the catalog builder read these values. */
   observed_at?: string;
+}
+
+export type VndbContent = "safe" | "suggestive" | "explicit" | "violent" | "unclassified";
+
+export interface VndbTitle {
+  lang: string;
+  title: string;
+  latin?: string;
+  official?: boolean;
+  main: boolean;
+}
+
+export interface VndbRelation {
+  vn_id: string;
+  /** VNDB's relation code: seq, preq, fan, side, alt, ... */
+  relation: string;
+  official?: boolean;
+}
+
+/** One VNDB release. Every value belongs to this release, not to the work. */
+export interface VndbRelease {
+  release_id: string;
+  title: string;
+  released?: string;
+  rtype?: "complete" | "partial" | "trial";
+  minage?: number;
+  patch?: boolean;
+  official?: boolean;
+  freeware?: boolean;
+  uncensored?: boolean;
+  has_ero?: boolean;
+  engine?: string;
+  voiced?: 1 | 2 | 3 | 4;
+  platforms?: string[];
+  languages?: { lang: string; main: boolean; mtl?: boolean }[];
+  developers?: string[];
+  publishers?: string[];
+  image_types?: string[];
+  /** A linked DLsite or Steam listing of the same game names this release. */
+  compatible: boolean;
 }
 
 export interface SteamLanguageSupport {

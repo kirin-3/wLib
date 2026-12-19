@@ -1,0 +1,74 @@
+{
+  "more": false,
+  "results": [
+    {
+      "id": "r200",
+      "title": "Ever17 -the out of infinity- Premium Edition",
+      "alttitle": "エバー17 プレミアムエディション",
+      "released": "2003-07-24",
+      "minage": 18,
+      "patch": false,
+      "freeware": false,
+      "official": true,
+      "uncensored": null,
+      "has_ero": true,
+      "engine": "KiriKiri",
+      "voiced": 4,
+      "platforms": ["win"],
+      "languages": [{"lang": "ja", "mtl": false, "main": true}],
+      "media": [{"medium": "dvd", "qty": 1}],
+      "vns": [{"id": "v17", "rtype": "complete"}],
+      "producers": [
+        {"id": "p3", "name": "KID", "developer": true, "publisher": false},
+        {"id": "p9", "name": "Cyberfront", "developer": false, "publisher": true}
+      ],
+      "images": [
+        {"type": "pkgfront", "url": "https://t.vndb.org/pf/1.jpg", "dims": [600, 850], "sexual": 0, "violence": 0, "votecount": 3, "vn": null, "languages": null, "photo": false},
+        {"type": "other", "url": "https://t.vndb.org/pf/2.jpg"}
+      ],
+      "extlinks": [{"name": "dlsite", "id": "RJ01000017"}]
+    },
+    {
+      "id": "r201",
+      "title": "Ever17 Trial",
+      "alttitle": null,
+      "released": "2002-07-01",
+      "minage": 0,
+      "patch": false,
+      "freeware": true,
+      "official": true,
+      "uncensored": null,
+      "has_ero": false,
+      "engine": "Unity",
+      "voiced": null,
+      "platforms": ["win"],
+      "languages": [{"lang": "ja", "mtl": false, "main": true}],
+      "media": [{"medium": "in", "qty": 0}],
+      "vns": [{"id": "v17", "rtype": "trial"}],
+      "producers": [{"id": "p3", "name": "KID", "developer": true, "publisher": true}],
+      "images": [],
+      "extlinks": [{"name": "steam", "id": 9999}]
+    },
+    {
+      "id": "r202",
+      "title": "Ever17 English MTL patch",
+      "alttitle": null,
+      "released": "2020-01-01",
+      "minage": 18,
+      "patch": true,
+      "freeware": true,
+      "official": false,
+      "uncensored": null,
+      "has_ero": true,
+      "engine": null,
+      "voiced": null,
+      "platforms": ["win"],
+      "languages": [{"lang": "en", "mtl": true, "main": true}],
+      "media": [],
+      "vns": [{"id": "v17", "rtype": "partial"}, {"id": "v18", "rtype": "partial"}],
+      "producers": [{"id": "p77", "name": "Fan Group", "developer": false, "publisher": true}],
+      "images": [],
+      "extlinks": []
+    }
+  ]
+}

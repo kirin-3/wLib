@@ -315,6 +315,83 @@ export const mockListingObservations = (site: string, externalId: string): Listi
       observed_at: MOCK_OBSERVED_AT,
     };
   }
+  // VNDB work and release evidence (enrich-vndb-metadata). "v9…" is a VN an
+  // older catalog describes; an ID ending in 7 has a linked DLsite release.
+  if (site === "vndb") {
+    if (externalId.startsWith("v9")) return {};
+    // "…8": a cover nobody rated, and no optional data (no releases or screenshots).
+    if (externalId.endsWith("8")) {
+      return {
+        aliases: ["Unrated Mock VN"],
+        cover: { content: "unclassified" },
+        length: { category: 2 },
+        attribution: "VNDB (vndb.org), Open Database License",
+        observed_at: MOCK_OBSERVED_AT,
+      };
+    }
+    const linked = externalId.endsWith("7");
+    return {
+      aliases: ["Mock VN"],
+      titles: [
+        { lang: "ja", title: "モックVN", latin: "Mokku VN", official: true, main: true },
+        { lang: "en", title: "Mock VN", official: true, main: false },
+        { lang: "zh-Hans", title: "模拟", official: false, main: false },
+      ],
+      platforms: ["windows"],
+      platform_codes: ["win", "psp"],
+      length: { category: 4, minutes: 1860, votes: 214 },
+      relations: [{ vn_id: "v18", relation: "seq", official: true }],
+      cover: { content: "safe", width: 256, height: 360 },
+      screenshot_content: { safe: 6, explicit: 2, unclassified: 1 },
+      releases: [
+        {
+          release_id: "r201",
+          title: "Mock VN Trial",
+          released: "2019-03-01",
+          rtype: "trial",
+          minage: 0,
+          official: true,
+          engine: "Unity",
+          languages: [{ lang: "ja", main: true, mtl: false }],
+          compatible: false,
+        },
+        {
+          release_id: "r200",
+          title: "Mock VN",
+          released: "2019-06-01",
+          rtype: "complete",
+          minage: 18,
+          official: true,
+          engine: "KiriKiri",
+          publishers: ["Mock Publisher"],
+          languages: [{ lang: "ja", main: true, mtl: false }],
+          image_types: ["pkgfront"],
+          compatible: linked,
+        },
+        {
+          release_id: "r202",
+          title: "Mock VN English patch",
+          released: "2021-01-01",
+          rtype: "partial",
+          minage: 18,
+          patch: true,
+          official: false,
+          languages: [{ lang: "en", main: true, mtl: true }],
+          compatible: false,
+        },
+      ],
+      ...(linked ? { edition: { release_ids: ["r200"], engine: "KiriKiri" } } : {}),
+      release_conflicts: {
+        engine: [
+          { value: "KiriKiri", release_ids: ["r200"] },
+          { value: "Unity", release_ids: ["r201"] },
+        ],
+      },
+      releases_observed_at: MOCK_OBSERVED_AT,
+      attribution: "VNDB (vndb.org), Open Database License",
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
   if (site === "animesharing") {
     const english = externalId.startsWith("20");
     if (externalId.startsWith("19")) return {};

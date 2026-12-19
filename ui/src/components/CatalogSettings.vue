@@ -153,9 +153,9 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
     </p>
 
     <SettingRow data-settings-row="catalog-optional" data-settings-bound v-show="settingsRowVisible('catalog-optional')"
-      data-keywords="optional extra gallery screenshots itch.io steam dlsite artwork package download remove disk space"
+      data-keywords="optional extra gallery screenshots itch.io steam dlsite vndb releases engines translations artwork package download remove disk space"
       label="Download optional catalog data" control-id="catalog-optional"
-      help="Download links to itch.io screenshots, Steam artwork and screenshots, and DLsite samples on this device. Turning this off removes the links and keeps the game catalog."
+      help="Download links to itch.io screenshots, Steam artwork and screenshots, DLsite samples and VNDB screenshots, and VNDB release facts (languages, engines, publishers), on this device. Turning this off removes them and keeps the game catalog."
       :save-state="optionalSave.state.value" :save-error="optionalSave.error.value">
       <label class="relative inline-flex items-center cursor-pointer shrink-0">
         <input

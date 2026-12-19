@@ -489,3 +489,79 @@ def test_newest_bundle_cannot_establish_exact_sibling_listings(tmp_path):
         ),
         ("animesharing", "70", "animesharing", "60"): ("ambiguous", "work_code", None),
     }
+
+
+def _vndb_sweep(tmp_path, monkeypatch, *, evidence):
+    """A real VNDB sweep: the store-link pages hold only the adult release
+    r200 (DLsite RJ01000017); the evidence pages add the all-ages trial r201
+    (Steam 9999) and a machine-translated patch r202."""
+    import gzip
+    import json
+
+    from catalog_fakes import FakeTransport, fixture_json, json_response, make_context
+    from catalog_server.net import Response
+    from catalog_server.runner import run_source
+    from catalog_server.sources.vndb import EVIDENCE_ENV, TAGS_DUMP_URL, VndbSource
+
+    monkeypatch.setenv(EVIDENCE_ENV, "1" if evidence else "0")
+    evidence_page = fixture_json("vndb_release_evidence.json")
+    adult = {
+        "more": False,
+        "results": [
+            {
+                "id": "r200",
+                "title": "Ever17 Premium Edition",
+                "released": "2003-07-24",
+                "vns": [{"id": "v17"}],
+                "extlinks": [{"name": "dlsite", "id": "RJ01000017"}],
+            }
+        ],
+    }
+    transport = FakeTransport()
+    transport.route(TAGS_DUMP_URL, Response(200, gzip.compress(b"[]"), {}))
+    transport.route("/kana/vn", json_response(fixture_json("vndb_vn_enriched.json")))
+
+    def release(request):
+        filters = json.loads(request.body)["filters"]
+        return json_response(evidence_page if filters[0] == "vn" else adult)
+
+    transport.route("/kana/release", release)
+    folder = tmp_path / ("with" if evidence else "without")
+    folder.mkdir()
+    ctx, _ = make_context(folder, transport)
+    _works(ctx.catalog, "RJ01000017")
+    _steam(ctx.catalog, 9999)
+    assert run_source(VndbSource(), ctx).sweep_completed
+    return ctx
+
+
+def test_trial_and_all_ages_evidence_cannot_widen_canonical_links(
+    tmp_path, monkeypatch
+):
+    with_evidence = _vndb_sweep(tmp_path, monkeypatch, evidence=True)
+    # The evidence really holds the trial's Steam link and the all-ages age.
+    records = {
+        str(record["release_id"]): record
+        for record in with_evidence.state.vndb_release_evidence()
+    }
+    assert records["r201"]["steam_ids"] == ["9999"]
+    assert records["r201"]["minage"] == 0
+    assert records["r201"]["vns"] == [{"vn_id": "v17", "rtype": "trial"}]
+    groups = _groups(with_evidence.catalog)
+    assert groups[("vndb", "v17")] == groups[("dlsite", "RJ01000017")]
+    assert groups[("steam", "9999")] == "steam:9999"  # its own group, unjoined
+    # The canonical subset is only the adult store-link release.
+    assert [
+        row[0]
+        for row in with_evidence.catalog.conn.execute(
+            "SELECT release_id FROM vndb_releases"
+        )
+    ] == ["r200"]
+    # Groups and links are the same as a sweep without any evidence.
+    without = _vndb_sweep(tmp_path, monkeypatch, evidence=False)
+    assert _groups(without.catalog) == groups
+    links = "SELECT * FROM links ORDER BY 1, 2, 3, 4"
+    assert (
+        with_evidence.catalog.conn.execute(links).fetchall()
+        == without.catalog.conn.execute(links).fetchall()
+    )

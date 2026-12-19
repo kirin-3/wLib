@@ -166,3 +166,165 @@ def test_the_throttle_keeps_one_second_and_150_per_five_minutes(monkeypatch):
 
 def test_the_description_limit_matches_the_catalog():
     assert vndb_text.DESCRIPTION_MAX_CHARS == catalog_config.DESCRIPTION_MAX_CHARS
+
+
+# --- Live reads beside catalog enrichment (enrich-vndb-metadata) -------------
+
+from test_api_catalog import _client, itch_setup, started  # noqa: E402
+from test_catalog_vndb_lookup import _vndb_catalog, vndb_setup  # noqa: E402
+
+__all__ = ["itch_setup", "started", "vndb_setup"]
+
+
+def _live_check(game_id: int, read: vndb.VnReads, *, single: bool = True) -> int:
+    """Run the VNDB checker once over `read` with the catalog on and resolve
+    the game at once, as an update check does. Returns the read calls."""
+    from typing import cast
+    from unittest.mock import Mock
+
+    from core.api_mixins.base import ApiBase, UpdateCheckSink
+    from core.sources.base import CheckOptions, CheckProgress
+    from core.sources.checkers import VndbChecker
+    from core.sources.service import resolve_games
+
+    checker = VndbChecker()
+    calls = Mock(return_value=read)
+    checker.read = calls  # type: ignore[method-assign]
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = database.get_game_links(game_id)
+    api = cast(
+        ApiBase, Mock(source_resolver=Mock(enqueue=Mock(side_effect=resolve_games)))
+    )
+    sink = UpdateCheckSink(
+        api, cast(CheckProgress, Mock(is_cancelled=Mock(return_value=False)))
+    )
+    _ = checker.run(
+        checker.select([game], catalog_enabled=True),
+        sink,
+        CheckOptions(
+            game_ids=[game_id] if single else None,
+            lc_enabled=False,
+            catalog_enabled=True,
+            refresh_info=False,
+            automatic=not single,
+            single=single,
+        ),
+    )
+    return calls.call_count
+
+
+def _installed(setup, tmp_path, *, optional=True):
+    _vndb_catalog(tmp_path, setup["server_dir"], "2026-12-19T05:00:00Z")
+    assert _client(setup, optional).check(force=True)["success"] is True
+    from core import source_choices
+
+    source_choices.forget_policy()
+
+
+def _observed():
+    return game_lookup.catalog_listing_observations([("vndb", "v17")])[("vndb", "v17")]
+
+
+def _vndb_values(game_id: int) -> dict[str, object]:
+    """The VNDB source's merged values (live and catalog, per field)."""
+    from core.sources.game_sources import sources_for_game
+    from core.sources.service import source_values_for_game
+
+    game = database.get_game(game_id)
+    assert game is not None
+    game["links"] = database.get_game_links(game_id)
+    values = source_values_for_game(game, sources_for_game(game))
+    return dict(values.get("vndb", {}))
+
+
+def test_a_partial_live_result_keeps_catalog_artwork_credits_and_releases(
+    vndb_setup, tmp_path
+):
+    # Spec scenario "Partial live result": a newer title without images.
+    _installed(vndb_setup, tmp_path)
+    game_id = vndb_setup["vndb_game"]
+    before = _vndb_values(game_id)
+    assert before["title"] == "Ever17 -the out of infinity-"
+    live = vndb.parse_vn(
+        {"id": "v17", "title": "Ever17 (Live title)", "description": "Live text."}
+    )
+    assert "cover_image_path" not in live.values and "developer" not in live.values
+    assert _live_check(game_id, vndb.VnReads(found={"v17": live})) == 1
+    after = _vndb_values(game_id)
+    assert after["title"] == "Ever17 (Live title)"
+    assert after["overview"] == "Live text."
+    # The catalog's cover and credits stay where the live answer said nothing.
+    assert after["cover_image_path"] == "https://t.vndb.org/cv/38/86738.jpg"
+    assert after["developer"] == "KID"
+    game = database.get_game(game_id)
+    assert game is not None and game["overview"] == "Live text."
+    # The catalog-only evidence is untouched by the live read.
+    observed = _observed()
+    assert [release["release_id"] for release in observed["releases"]] == [
+        "r201",
+        "r200",
+        "r202",
+    ]
+    assert observed["screenshot_content"]["explicit"] == 1
+    assert observed["attribution"] == "VNDB (vndb.org), Open Database License"
+
+
+def test_missing_optional_packages_leave_live_and_core_values(vndb_setup, tmp_path):
+    _installed(vndb_setup, tmp_path, optional=False)
+    game_id = vndb_setup["vndb_game"]
+    live = vndb.parse_vn({"id": "v17", "title": "Live", "rating": 80, "votecount": 400})
+    assert _live_check(game_id, vndb.VnReads(found={"v17": live})) == 1
+    values = _vndb_values(game_id)
+    assert values["title"] == "Live" and values["rating"] == "4.0/5 (400 reviews)"
+    assert values["developer"] == "KID"
+    observed = _observed()
+    assert not {"releases", "edition", "screenshot_content"} & set(observed)
+    # Core work observations and their attribution still show.
+    assert observed["aliases"] == ["E17", "Ever 17"]
+    assert observed["attribution"] == "VNDB (vndb.org), Open Database License"
+
+
+def test_full_checks_keep_the_daily_pace_with_release_evidence(vndb_setup, tmp_path):
+    _installed(vndb_setup, tmp_path)
+    game_id = vndb_setup["vndb_game"]
+    read = vndb.VnReads(found={"v17": vndb.parse_vn({"id": "v17", "title": "T"})})
+    assert _live_check(game_id, read, single=False) == 1
+    # A second full check within 20 hours sends nothing to VNDB; the release
+    # evidence never asks for a live release read either.
+    assert _live_check(game_id, read, single=False) == 0
+    # A single-game check always reads.
+    assert _live_check(game_id, read, single=True) == 1
+
+
+def test_status_rules_do_not_change_with_release_evidence(vndb_setup, tmp_path):
+    from contextlib import closing
+
+    from core.sources.state import record_status
+
+    _installed(vndb_setup, tmp_path)
+    game_id = vndb_setup["vndb_game"]
+    # A trial and a partial patch are installed evidence; the status still
+    # comes only from the work's development status.
+    finished = vndb.parse_vn({"id": "v17", "title": "T", "devstatus": 0})
+    _ = _live_check(game_id, vndb.VnReads(found={"v17": finished}))
+    game = database.get_game(game_id)
+    assert game is not None and game["thread_completed"] == 1
+    # A game that uses an F95 thread keeps the thread's status.
+    thread_game = database.add_game(
+        "With thread", "", "https://f95zone.to/threads/x.123/", "1.0"
+    )
+    assert thread_game is not None
+    database.replace_game_links(thread_game, "user", [{"url": "https://vndb.org/v17"}])
+    with closing(database.get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        _ = record_status(
+            thread_game,
+            "vndb",
+            "v17",
+            "completed",
+            at="2026-12-19T06:00:00Z",
+            connection=conn,
+        )
+    other = database.get_game(thread_game)
+    assert other is not None and other["thread_completed"] == 0

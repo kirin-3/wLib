@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { ListingObservations, SteamLanguageSupport } from "../services/api";
+import type { ListingObservations, SteamLanguageSupport, VndbContent, VndbRelease } from "../services/api";
 
 /**
  * Short labels for one listing's community evidence (enrich-community-provider-metadata)
@@ -117,6 +117,155 @@ function storeLabels(observations: ListingObservations): string[] {
   return labels;
 }
 
+// VNDB (enrich-vndb-metadata). Release facts name their release; a value
+// for the game comes only from a release a linked store listing names.
+
+const LENGTH_LABELS: Record<number, string> = {
+  1: "very short",
+  2: "short",
+  3: "medium",
+  4: "long",
+  5: "very long",
+};
+
+const RELATION_LABELS: Record<string, string> = {
+  seq: "sequel",
+  preq: "prequel",
+  set: "same setting",
+  alt: "alternative version",
+  char: "shares characters",
+  side: "side story",
+  par: "parent story",
+  ser: "same series",
+  fan: "fandisc",
+  orig: "original game",
+};
+
+const CONTENT_LABELS: Record<VndbContent, string> = {
+  safe: "safe",
+  suggestive: "suggestive",
+  explicit: "explicit",
+  violent: "violent",
+  unclassified: "not classified",
+};
+
+const CONTENT_ORDER: VndbContent[] = ["safe", "suggestive", "explicit", "violent", "unclassified"];
+
+const RELEASE_TYPE_ORDER = ["complete", "partial", "trial"] as const;
+
+const MAX_RELEASE_LANGUAGES = 6;
+
+const formatMinutes = (minutes: number): string => {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.round(minutes / 6) / 10;
+  return `${Number.isInteger(hours) ? hours.toFixed(0) : hours.toFixed(1)} h`;
+};
+
+/** "en (machine, unofficial, patch, partial)": a language as one release states it. */
+const releaseLanguage = (release: VndbRelease, lang: string, mtl: boolean | undefined): string => {
+  const notes: string[] = [];
+  if (mtl) notes.push("machine");
+  if (release.official === false) notes.push("unofficial");
+  if (release.patch) notes.push("patch");
+  if (release.rtype === "partial") notes.push("partial");
+  if (release.rtype === "trial") notes.push("trial");
+  return notes.length ? `${lang} (${notes.join(", ")})` : lang;
+};
+
+/** Labels for VNDB work and release evidence, in a fixed order. */
+function vndbLabels(observations: ListingObservations): string[] {
+  const labels: string[] = [];
+  const titles = (observations.titles ?? []).filter((title) => title.lang?.trim() && title.title?.trim());
+  if (titles.length > 1) {
+    const langs = titles.map((title) => {
+      const lang = title.lang.trim();
+      if (title.main) return `${lang} (original)`;
+      return title.official === false ? `${lang} (unofficial)` : lang;
+    });
+    labels.push(`Titles: ${listWithMore(langs, MAX_LANGUAGES)}`);
+  }
+  const named = new Set(["win", "lin", "mac", "and", "ios", "web"]);
+  const other = names(observations.platform_codes).filter((code) => !named.has(code));
+  if (other.length) labels.push(`Also on: ${listWithMore(other, 4)}`);
+  const length = observations.length;
+  if (typeof length?.minutes === "number" && length.minutes > 0) {
+    const votes = typeof length.votes === "number" ? ` (${length.votes.toLocaleString("en-US")} votes)` : "";
+    labels.push(`Length: about ${formatMinutes(length.minutes)}${votes}`);
+  } else if (length?.category && LENGTH_LABELS[length.category]) {
+    labels.push(`Length: ${LENGTH_LABELS[length.category]}`);
+  }
+  const relations = observations.relations ?? [];
+  if (relations.length) {
+    const kinds = [...new Set(relations.map((item) => RELATION_LABELS[item.relation] ?? item.relation))];
+    labels.push(`Related: ${relations.length} (${listWithMore(kinds, 3)})`);
+  }
+  if (observations.cover?.content) labels.push(`Cover: ${CONTENT_LABELS[observations.cover.content]}`);
+  const shots = observations.screenshot_content ?? {};
+  const shotParts = CONTENT_ORDER.filter((key) => (shots[key] ?? 0) > 0).map(
+    (key) => `${shots[key]} ${CONTENT_LABELS[key]}`,
+  );
+  if (shotParts.length) labels.push(`Screenshots: ${shotParts.join(", ")}`);
+  labels.push(...releaseLabels(observations));
+  return labels;
+}
+
+function releaseLabels(observations: ListingObservations): string[] {
+  const releases = (observations.releases ?? []).filter((release) => release.release_id?.trim());
+  if (!releases.length) return [];
+  const labels: string[] = [];
+  const types = RELEASE_TYPE_ORDER.map((type) => [type, releases.filter((r) => r.rtype === type).length] as const)
+    .filter(([, count]) => count > 0)
+    .map(([type, count]) => `${count} ${type}`);
+  const patches = releases.filter((release) => release.patch).length;
+  if (patches) types.push(`${patches} patch${patches === 1 ? "" : "es"}`);
+  labels.push(`Releases: ${releases.length}${types.length ? ` (${types.join(", ")})` : ""}`);
+  const edition = observations.edition;
+  if (edition?.release_ids?.length) {
+    const ids = listWithMore(edition.release_ids, 3);
+    labels.push(edition.engine ? `Linked release ${ids}: ${edition.engine}` : `Linked release ${ids}`);
+  }
+  const engines = observations.release_conflicts?.engine ?? [];
+  if (engines.length > 1) {
+    const values = engines.map((entry) => `${entry.value} (${listWithMore(entry.release_ids, 3)})`);
+    labels.push(`Engines differ: ${listWithMore(values, 3)}`);
+  } else if (!edition?.engine) {
+    const known = [...new Set(releases.map((release) => release.engine?.trim() ?? "").filter(Boolean))];
+    const only = known[0];
+    if (known.length === 1 && only) {
+      const ids = releases.filter((release) => release.engine?.trim() === only).map((r) => r.release_id);
+      labels.push(`Engine: ${only} (${listWithMore(ids, 3)})`);
+    }
+  }
+  // Credits stay with their release: a publisher of one edition is not the game's.
+  const publishers = new Map<string, string[]>();
+  for (const release of releases) {
+    for (const name of names(release.publishers)) {
+      publishers.set(name, [...(publishers.get(name) ?? []), release.release_id]);
+    }
+  }
+  if (publishers.size) {
+    const credits = [...publishers].map(([name, ids]) => `${name} (${listWithMore(ids, 2)})`);
+    labels.push(`Release publishers: ${listWithMore(credits, 3)}`);
+  }
+  const byLanguage = new Map<string, Set<string>>();
+  for (const release of releases) {
+    for (const language of release.languages ?? []) {
+      const lang = language.lang?.trim();
+      if (!lang) continue;
+      const label = releaseLanguage(release, lang, language.mtl);
+      const ids = byLanguage.get(label) ?? new Set<string>();
+      ids.add(release.release_id);
+      byLanguage.set(label, ids);
+    }
+  }
+  // Languages of full releases first, then those with notes (trial, patch, ...).
+  const languages = [...byLanguage.keys()];
+  languages.sort((a, b) => Number(a.includes("(")) - Number(b.includes("(")));
+  const scoped = languages.map(label => `${label} [${listWithMore([...(byLanguage.get(label) ?? [])], 2)}]`);
+  if (scoped.length) labels.push(`Release languages: ${listWithMore(scoped, MAX_RELEASE_LANGUAGES)}`);
+  return labels;
+}
+
 const isoDay = (value: string | undefined): string => {
   const match = /^(\d{4}-\d{2}-\d{2})/.exec(value ?? "");
   return match?.[1] ?? "";
@@ -155,13 +304,21 @@ export function observationLabels(observations: ListingObservations | undefined)
     labels.push(`Also known as: ${aliases.slice(0, MAX_ALIASES).join("; ")}${more}`);
   }
   labels.push(...storeLabels(observations));
+  labels.push(...vndbLabels(observations));
+  // The data's license travels with its values, in view (not only on hover).
+  const attribution = observations.attribution?.trim();
+  if (attribution && labels.length) labels.push(`Data: ${attribution}`);
   return labels;
 }
 
 /** "From the catalog, read 2026-12-02", or "" without a read time. */
 export function observationSource(observations: ListingObservations | undefined): string {
   const day = isoDay(observations?.observed_at);
-  return day ? `From the wLib catalog, read ${day}` : "";
+  if (!day) return "";
+  const attribution = observations?.attribution?.trim();
+  const from = attribution ? `From ${attribution}, via the wLib catalog` : "From the wLib catalog";
+  const releases = isoDay(observations?.releases_observed_at);
+  return `${from}, read ${day}${releases ? `; releases read ${releases}` : ""}`;
 }
 
 /**

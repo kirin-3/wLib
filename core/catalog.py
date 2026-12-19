@@ -50,6 +50,8 @@ from core.catalog_format import (
     PACKAGE_FORMAT,
     PACKAGE_KIND,
     PACKAGE_KIND_GALLERY,
+    PACKAGE_KIND_RELEASES,
+    RELEASE_PACKAGE_TABLES,
     PACKAGE_KINDS,
     PACKAGE_ROWS,
     SNAPSHOT_PATH,
@@ -90,7 +92,8 @@ _PACKAGE_PATH_RE = re.compile(
 )
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
 _PACKAGE_TABLES: dict[str, frozenset[str]] = {
-    PACKAGE_KIND_GALLERY: GALLERY_PACKAGE_TABLES
+    PACKAGE_KIND_GALLERY: GALLERY_PACKAGE_TABLES,
+    PACKAGE_KIND_RELEASES: RELEASE_PACKAGE_TABLES,
 }
 
 
@@ -1320,6 +1323,13 @@ def _verify_package(path: str, kind: str) -> None:
                 )
                 _ = conn.execute(
                     "SELECT provider, listing_id, revision, position, asset_id FROM gallery_listings LIMIT 0"
+                )
+            if kind == PACKAGE_KIND_RELEASES and RELEASE_PACKAGE_TABLES <= tables:
+                _ = conn.execute(
+                    "SELECT provider, release_id, data FROM release_evidence LIMIT 0"
+                )
+                _ = conn.execute(
+                    "SELECT provider, listing_id, release_id, rtype FROM release_listings LIMIT 0"
                 )
             meta = (
                 dict(

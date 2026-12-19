@@ -59,11 +59,21 @@ export const catalogOptionalSummary = (status: CatalogStatusResponse | null): st
   const optional = status.optional;
   if (!optional?.enabled) return "Off. wLib downloads no optional data.";
   const gallery = optional.packages.gallery;
+  const releases = optional.packages.releases;
+  const parts: string[] = [];
   if (gallery?.active) {
     const listings = gallery.rows === 1 ? "1 listing" : `${gallery.rows.toLocaleString()} listings`;
-    return `Image links for ${listings}, ${formatStorageBytes(gallery.size)}.`;
+    parts.push(`Image links for ${listings}`);
   }
-  if (gallery) return "Waiting for data that matches the installed catalog.";
+  if (releases?.active) {
+    const works = releases.rows === 1 ? "1 visual novel" : `${releases.rows.toLocaleString()} visual novels`;
+    parts.push(`VNDB releases for ${works}`);
+  }
+  if (parts.length) {
+    const size = (gallery?.active ? gallery.size : 0) + (releases?.active ? releases.size : 0);
+    return `${parts.join("; ")}, ${formatStorageBytes(size)}.`;
+  }
+  if (gallery || releases) return "Waiting for data that matches the installed catalog.";
   if (status.checking) return "Downloading optional data…";
   return "Not downloaded yet.";
 };

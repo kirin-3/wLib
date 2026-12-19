@@ -5,7 +5,7 @@ import test from "node:test";
 import { loadListingPreview, observationLabels, observationPreview, observationSource } from "./listingObservations.ts";
 import { buildListingGroups } from "./sourceListings.ts";
 import { buildIgnoredSourceRows, buildSourceRows } from "./gameSources.ts";
-import type { GameSource, SourceListing } from "../services/api";
+import type { GameSource, SourceListing, VndbRelease } from "../services/api";
 
 test("forum evidence gives short labels that keep the date meanings apart", () => {
   assert.deepEqual(
@@ -229,4 +229,138 @@ test("an announced Steam release day is still a plan", () => {
   assert.deepEqual(observationLabels({
     coming_soon: true, release_precision: "day", release_date: "2030-05-18",
   }), ["Planned 2030-05-18"]);
+});
+
+// --- VNDB work and release evidence (enrich-vndb-metadata) -------------------
+
+const vndbRelease = (release: Partial<VndbRelease> & { release_id: string }): VndbRelease => ({
+  title: release.release_id,
+  compatible: false,
+  ...release,
+});
+
+const VNDB_RELEASES: VndbRelease[] = [
+  vndbRelease({
+    release_id: "r201",
+    rtype: "trial",
+    minage: 0,
+    engine: "Unity",
+    official: true,
+    languages: [{ lang: "ja", main: true, mtl: false }],
+  }),
+  vndbRelease({
+    release_id: "r200",
+    rtype: "complete",
+    engine: "KiriKiri",
+    official: true,
+    publishers: ["Cyberfront"],
+    languages: [{ lang: "ja", main: true, mtl: false }],
+  }),
+  vndbRelease({
+    release_id: "r202",
+    rtype: "partial",
+    patch: true,
+    official: false,
+    languages: [{ lang: "en", main: true, mtl: true }],
+  }),
+];
+
+test("VNDB work evidence keeps its units, roles and attribution in view", () => {
+  const labels = observationLabels({
+    titles: [
+      { lang: "ja", title: "エバー17", main: true, official: true },
+      { lang: "en", title: "Ever17", main: false, official: true },
+      { lang: "zh-Hans", title: "时空轮回", main: false, official: false },
+    ],
+    aliases: ["E17"],
+    platforms: ["windows"],
+    platform_codes: ["win", "ps2", "psp"],
+    length: { category: 4, minutes: 2190, votes: 312 },
+    relations: [
+      { vn_id: "v18", relation: "seq", official: true },
+      { vn_id: "v19", relation: "fan", official: false },
+    ],
+    cover: { content: "safe", width: 256, height: 363 },
+    attribution: "VNDB (vndb.org), Open Database License",
+    observed_at: "2026-12-19T05:00:00Z",
+  });
+  assert.deepEqual(labels, [
+    "Windows",
+    "Also known as: E17",
+    "Titles: ja (original), en, zh-Hans (unofficial)",
+    "Also on: ps2, psp",
+    "Length: about 36.5 h (312 votes)",
+    "Related: 2 (sequel, fandisc)",
+    "Cover: safe",
+    "Data: VNDB (vndb.org), Open Database License",
+  ]);
+  assert.equal(
+    observationSource({ observed_at: "2026-12-19T05:00:00Z", attribution: "VNDB (vndb.org), Open Database License" }),
+    "From VNDB (vndb.org), Open Database License, via the wLib catalog, read 2026-12-19",
+  );
+});
+
+test("absent and unclassified image scores stay apart", () => {
+  const unclassified = observationLabels({
+    cover: { content: "unclassified" },
+    screenshot_content: { safe: 1, explicit: 1, unclassified: 2 },
+  });
+  assert.deepEqual(unclassified, ["Cover: not classified", "Screenshots: 1 safe, 1 explicit, 2 not classified"]);
+  // No cover facts and no screenshots: nothing is said, not "safe".
+  assert.deepEqual(observationLabels({ aliases: ["E17"] }), ["Also known as: E17"]);
+  // A category without play-time votes uses VNDB's words.
+  assert.deepEqual(observationLabels({ length: { category: 2 } }), ["Length: short"]);
+});
+
+test("different engines are alternatives without a linked release", () => {
+  const labels = observationLabels({
+    releases: VNDB_RELEASES,
+    release_conflicts: {
+      engine: [
+        { value: "KiriKiri", release_ids: ["r200"] },
+        { value: "Unity", release_ids: ["r201"] },
+      ],
+    },
+    releases_observed_at: "2026-12-19T05:00:00Z",
+  });
+  assert.deepEqual(labels, [
+    "Releases: 3 (1 complete, 1 partial, 1 trial, 1 patch)",
+    "Engines differ: KiriKiri (r200), Unity (r201)",
+    "Release publishers: Cyberfront (r200)",
+    "Release languages: ja [r200], ja (trial) [r201], en (machine, unofficial, patch, partial) [r202]",
+  ]);
+  assert.ok(!labels.some((label) => label.startsWith("Engine:")));
+});
+
+test("a linked release gives the edition value and keeps the comparison", () => {
+  const labels = observationLabels({
+    releases: VNDB_RELEASES.map((release) => ({ ...release, compatible: release.release_id === "r200" })),
+    edition: { release_ids: ["r200"], engine: "KiriKiri" },
+    release_conflicts: {
+      engine: [
+        { value: "KiriKiri", release_ids: ["r200"] },
+        { value: "Unity", release_ids: ["r201"] },
+      ],
+    },
+  });
+  assert.ok(labels.includes("Linked release r200: KiriKiri"));
+  assert.ok(labels.includes("Engines differ: KiriKiri (r200), Unity (r201)"));
+});
+
+test("one known engine names its releases instead of the game", () => {
+  const labels = observationLabels({
+    releases: [VNDB_RELEASES[1]!, VNDB_RELEASES[2]!],
+  });
+  assert.ok(labels.includes("Engine: KiriKiri (r200)"));
+});
+
+test("missing optional VNDB data gives no release label", () => {
+  const labels = observationLabels({
+    aliases: ["E17"],
+    attribution: "VNDB (vndb.org), Open Database License",
+    observed_at: "2026-12-19T05:00:00Z",
+  });
+  assert.deepEqual(labels, ["Also known as: E17", "Data: VNDB (vndb.org), Open Database License"]);
+  // Attribution alone is not evidence.
+  assert.deepEqual(observationLabels({ attribution: "VNDB (vndb.org), Open Database License" }), []);
 });

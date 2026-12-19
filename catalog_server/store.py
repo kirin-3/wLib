@@ -132,6 +132,30 @@ STEAM_FACT_COLUMNS: dict[str, str] = {
 }
 
 
+# VNDB work observations (enrich-vndb-metadata), filled by the `vn` pages.
+# JSON lists keep VNDB's roles; NULL means not read yet or not given, never
+# "none". Cover scores are VNDB's vote averages (0 to 2) and vote count.
+VNDB_WORK_COLUMNS: dict[str, str] = {
+    "aliases": "TEXT",
+    # [{lang, title, latin, official, main}]; `title` keeps the chosen title.
+    "titles": "TEXT",
+    "platforms": "TEXT",
+    # VNDB's 1-5 length category, the average play time and its votes.
+    "length": "INTEGER",
+    "length_minutes": "INTEGER",
+    "length_votes": "INTEGER",
+    # [{vn_id, relation, official}], VNDB's relation names.
+    "relations": "TEXT",
+    "cover_width": "INTEGER",
+    "cover_height": "INTEGER",
+    "cover_sexual": "REAL",
+    "cover_violence": "REAL",
+    "cover_votecount": "INTEGER",
+    # The digest staged screenshots are bound to (optional gallery package).
+    "asset_revision": "TEXT",
+}
+
+
 def _column_sql(columns: Mapping[str, str]) -> str:
     return ",\n    ".join(f"{name} {kind}" for name, kind in columns.items())
 
@@ -497,6 +521,20 @@ CREATE TABLE IF NOT EXISTS itch_gallery (
 -- and asset roles), staged for the optional gallery package and never
 -- published in the core. `assets` is a JSON list of [role, url] in page
 -- order; `revision` binds them to the core row they were read with.
+-- Every release of an eligible VNDB work (enrich-vndb-metadata), for the
+-- optional release package; never in the core. `vndb_release_evidence` is
+-- the last complete generation; a running pass writes `vndb_release_staging`
+-- and replaces the generation only when its last page is read.
+CREATE TABLE IF NOT EXISTS vndb_release_evidence (
+    release_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    observed_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vndb_release_staging (
+    release_id TEXT PRIMARY KEY,
+    data TEXT NOT NULL,
+    observed_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS provider_gallery (
     provider TEXT NOT NULL,
     listing_id TEXT NOT NULL,
@@ -753,6 +791,7 @@ class CatalogStore:
                         "tag_ids": "TEXT NOT NULL DEFAULT '[]'",
                         # 0 finished, 1 in development, 2 cancelled.
                         "devstatus": "INTEGER",
+                        **VNDB_WORK_COLUMNS,
                     },
                 ),
                 (
@@ -1730,11 +1769,17 @@ class StateStore:
         revision: str,
         assets: Sequence[tuple[str, str]],
         at: str,
+        facts: Mapping[str, Mapping[str, object]] | None = None,
     ) -> None:
         """Stage one listing's references. An empty list keeps stored ones:
-        a partial answer never clears richer evidence."""
+        a partial answer never clears richer evidence. `facts` holds optional
+        asset facts by URL (VNDB: dimensions, content votes, release)."""
         if not assets:
             return
+        items: list[list[object]] = []
+        for role, url in assets:
+            known = (facts or {}).get(url)
+            items.append([role, url, dict(known)] if known else [role, url])
         with self.conn:
             _ = self.conn.execute(
                 "INSERT INTO provider_gallery (provider, listing_id, revision, assets, "
@@ -1746,7 +1791,7 @@ class StateStore:
                     provider,
                     listing_id,
                     revision,
-                    json.dumps([list(asset) for asset in assets]),
+                    json.dumps(items, ensure_ascii=False),
                     at,
                 ),
             )
@@ -1769,10 +1814,107 @@ class StateStore:
             for item in cast(list[object], json.loads(raw)):
                 if isinstance(item, list):
                     pair = cast(list[object], item)
-                    if len(pair) == 2:
+                    if len(pair) in (2, 3):
                         assets.append((str(pair[0]), str(pair[1])))
             found[listing_id] = (revision, assets)
         return found
+
+    def provider_gallery_facts(
+        self, provider: str
+    ) -> dict[str, dict[str, dict[str, object]]]:
+        """Staged asset facts by listing ID, then by URL."""
+        rows = cast(
+            list[tuple[str, str]],
+            self.conn.execute(
+                "SELECT listing_id, assets FROM provider_gallery WHERE provider = ?",
+                (provider,),
+            ).fetchall(),
+        )
+        found: dict[str, dict[str, dict[str, object]]] = {}
+        for listing_id, raw in rows:
+            for item in cast(list[object], json.loads(raw)):
+                if not isinstance(item, list):
+                    continue
+                entry = cast(list[object], item)
+                if len(entry) == 3 and isinstance(entry[2], dict):
+                    found.setdefault(listing_id, {})[str(entry[1])] = cast(
+                        dict[str, object], entry[2]
+                    )
+        return found
+
+    # --- VNDB release evidence (enrich-vndb-metadata) ----------------------
+
+    def stage_vndb_releases(
+        self, records: Sequence[Mapping[str, object]], at: str
+    ) -> int:
+        """Add one page of a running evidence pass. A release read on two
+        pages (shared by several works) is kept once, the later read winning."""
+        with self.conn:
+            _ = self.conn.executemany(
+                "INSERT INTO vndb_release_staging (release_id, data, observed_at) "
+                + "VALUES (?, ?, ?) ON CONFLICT(release_id) DO UPDATE SET "
+                + "data = excluded.data, observed_at = excluded.observed_at",
+                [
+                    (
+                        str(record["release_id"]),
+                        json.dumps(record, ensure_ascii=False, sort_keys=True),
+                        at,
+                    )
+                    for record in records
+                ],
+            )
+        return len(records)
+
+    def clear_vndb_release_staging(self) -> None:
+        with self.conn:
+            _ = self.conn.execute("DELETE FROM vndb_release_staging")
+
+    def staged_vndb_release_count(self) -> int:
+        row = cast(
+            tuple[int],
+            self.conn.execute("SELECT COUNT(*) FROM vndb_release_staging").fetchone(),
+        )
+        return row[0]
+
+    def promote_vndb_release_staging(self, generation: Mapping[str, object]) -> int:
+        """Commit rows, metadata and completion cursor together. A restart
+        before the runner resets the sweep must not replay only its last page."""
+        with self.conn:
+            _ = self.conn.execute("DELETE FROM vndb_release_evidence")
+            count = self.conn.execute(
+                "INSERT INTO vndb_release_evidence (release_id, data, observed_at) "
+                + "SELECT release_id, data, observed_at FROM vndb_release_staging"
+            ).rowcount
+            _ = self.conn.execute("DELETE FROM vndb_release_staging")
+            _ = self.conn.execute(
+                "DELETE FROM kv WHERE source='vndb' AND key='evidence_progress'"
+            )
+            _ = self.conn.executemany(
+                "INSERT OR REPLACE INTO kv (source,key,value) VALUES ('vndb',?,?)",
+                [
+                    (
+                        "evidence_generation",
+                        json.dumps({**generation, "releases": count}),
+                    ),
+                    ("sweep_cursor", json.dumps(["complete", None])),
+                ],
+            )
+        return count
+
+    def vndb_release_evidence(self) -> list[dict[str, object]]:
+        """The last complete generation, by release ID."""
+        rows = cast(
+            list[tuple[str]],
+            self.conn.execute(
+                "SELECT data FROM vndb_release_evidence ORDER BY release_id"
+            ).fetchall(),
+        )
+        records: list[dict[str, object]] = []
+        for (raw,) in rows:
+            value = cast(object, json.loads(raw))
+            if isinstance(value, dict):
+                records.append(cast(dict[str, object], value))
+        return records
 
     def put_provider_text(
         self, provider: str, listing_id: str, language: str, text: str, at: str

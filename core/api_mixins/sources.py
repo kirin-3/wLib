@@ -506,7 +506,11 @@ class SourcesMixin(ApiBase):
                 (item.ref.site, item.ref.external_id)
                 for item in listings
                 if not item.ignored
-            ]
+            ],
+            # Other store listings are comparison candidates, not selections.
+            active_stores={(ref.site, ref.external_id) for ref in detail.sources}
+            if detail
+            else set(),
         )
         # Keep the reset action reachable even if the catalog or the entire
         # provider disappears and there is no fallback listing.

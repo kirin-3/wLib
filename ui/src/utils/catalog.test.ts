@@ -74,4 +74,11 @@ test('catalogOptionalSummary follows the switch, the package and its binding', (
   const stale = { ...base, optional: { enabled: true, packages: { gallery: { ...gallery, active: false } } } };
   assert.equal(catalogOptionalSummary(stale), 'Waiting for data that matches the installed catalog.');
   assert.equal(catalogOptionalBytes(null), 0);
+  // VNDB release evidence is a second package; both sizes count.
+  const releases = { size: 1_048_576, rows: 2, active: true };
+  const both = { ...base, optional: { enabled: true, packages: { gallery, releases } } };
+  assert.match(catalogOptionalSummary(both), /^Image links for 4[,.\u202f\u00a0]?120 listings; VNDB releases for 2 visual novels, /);
+  assert.equal(catalogOptionalBytes(both), 3_407_872 + 1_048_576);
+  const onlyReleases = { ...base, optional: { enabled: true, packages: { releases: { ...releases, rows: 1 } } } };
+  assert.match(catalogOptionalSummary(onlyReleases), /^VNDB releases for 1 visual novel, /);
 });

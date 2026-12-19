@@ -57,9 +57,12 @@ PACKAGE_ROWS = "rows"
 # A descriptor's path, size, sha256 and uncompressed_size use the SNAPSHOT_* keys.
 PACKAGE_FORMAT_VERSION = 1
 SUPPORTED_PACKAGE_FORMATS: frozenset[int] = frozenset({1})
-# Screenshot references per listing. Release evidence is a later kind.
+# Screenshot references per listing.
 PACKAGE_KIND_GALLERY = "gallery"
-PACKAGE_KINDS: frozenset[str] = frozenset({PACKAGE_KIND_GALLERY})
+# Release evidence per listing (enrich-vndb-metadata): every release of an
+# eligible VNDB work. Apps without this kind skip its descriptor.
+PACKAGE_KIND_RELEASES = "releases"
+PACKAGE_KINDS: frozenset[str] = frozenset({PACKAGE_KIND_GALLERY, PACKAGE_KIND_RELEASES})
 MAX_PACKAGES = 4
 MAX_PACKAGE_BYTES = 64 * 1024 * 1024
 MAX_PACKAGE_UNCOMPRESSED_BYTES = 256 * 1024 * 1024
@@ -71,11 +74,15 @@ GALLERY_HOSTS: dict[str, tuple[str, ...]] = {
     "itch": ("itch.zone", "itch.io"),
     "dlsite": ("img.dlsite.jp",),
     "steam": ("steamstatic.com",),
+    "vndb": ("t.vndb.org",),
 }
 GALLERY_ROLE_SCREENSHOT = "screenshot"
-# Steam screenshots Steam marks as mature content: a content class of its
-# own, never mixed into the all-ages `screenshot` role.
+# Steam screenshots Steam marks as mature content, and VNDB screenshots
+# voted suggestive, explicit or violent: a content class of their own, never
+# mixed into the all-ages `screenshot` role.
 GALLERY_ROLE_SCREENSHOT_MATURE = "screenshot_mature"
+# VNDB screenshots without content votes: not known to be safe.
+GALLERY_ROLE_SCREENSHOT_UNCLASSIFIED = "screenshot_unclassified"
 # Store artwork roles (Steam's asset names). The core keeps only the library
 # capsule (`cover_url`) and header (`header_url`); the package adds the rest.
 GALLERY_ART_ROLES: tuple[str, ...] = (
@@ -88,8 +95,44 @@ GALLERY_ART_ROLES: tuple[str, ...] = (
     "library_hero",
 )
 GALLERY_ROLES: frozenset[str] = frozenset(
-    {GALLERY_ROLE_SCREENSHOT, GALLERY_ROLE_SCREENSHOT_MATURE, *GALLERY_ART_ROLES}
+    {
+        GALLERY_ROLE_SCREENSHOT,
+        GALLERY_ROLE_SCREENSHOT_MATURE,
+        GALLERY_ROLE_SCREENSHOT_UNCLASSIFIED,
+        *GALLERY_ART_ROLES,
+    }
 )
+
+# VNDB image content classes, from the average of the users' flag votes
+# (`sexual` and `violence`, 0 to 2). No votes is "unclassified", never safe.
+VNDB_CONTENT_SAFE = "safe"
+VNDB_CONTENT_SUGGESTIVE = "suggestive"
+VNDB_CONTENT_EXPLICIT = "explicit"
+VNDB_CONTENT_VIOLENT = "violent"
+VNDB_CONTENT_UNCLASSIFIED = "unclassified"
+
+
+def vndb_image_content(sexual: object, violence: object, votecount: object) -> str:
+    """The content class of one VNDB image, by VNDB's rounded vote levels."""
+    if (
+        isinstance(votecount, bool)
+        or not isinstance(votecount, int)
+        or votecount <= 0
+        or isinstance(sexual, bool)
+        or not isinstance(sexual, (int, float))
+        or isinstance(violence, bool)
+        or not isinstance(violence, (int, float))
+        or not 0 <= sexual <= 2
+        or not 0 <= violence <= 2
+    ):
+        return VNDB_CONTENT_UNCLASSIFIED
+    if sexual >= 1.5:
+        return VNDB_CONTENT_EXPLICIT
+    if sexual >= 0.5:
+        return VNDB_CONTENT_SUGGESTIVE
+    if violence >= 0.5:
+        return VNDB_CONTENT_VIOLENT
+    return VNDB_CONTENT_SAFE
 
 
 def package_name(kind: str, sha256: str) -> str:
@@ -126,6 +169,47 @@ CREATE TABLE gallery_listings (
 """
 GALLERY_PACKAGE_TABLES: frozenset[str] = frozenset(
     {"meta", "gallery_assets", "gallery_listings"}
+)
+# Optional facts of a gallery asset (VNDB: dimensions, content votes and the
+# release a screenshot shows). Readers that do not know the table ignore it,
+# and an asset without a row has no known facts.
+GALLERY_ASSET_FACTS_TABLE = """
+CREATE TABLE gallery_asset_facts (
+    asset_id INTEGER NOT NULL REFERENCES gallery_assets (asset_id),
+    listing_id TEXT NOT NULL,
+    width INTEGER,
+    height INTEGER,
+    sexual REAL,
+    violence REAL,
+    votecount INTEGER,
+    release_id TEXT,
+    PRIMARY KEY (asset_id, listing_id)
+) WITHOUT ROWID;
+"""
+
+# The release package: one JSON record per release (`release_evidence`) and
+# the listings each release belongs to (`release_listings`, VNDB: the VN ID
+# and its release type). `meta.observed_at` is when the builder finished
+# reading the generation: every record in it is at most that old.
+META_RELEASES_OBSERVED_AT = "observed_at"
+RELEASE_PACKAGE_SCHEMA = """
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE release_evidence (
+    provider TEXT NOT NULL,
+    release_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (provider, release_id)
+) WITHOUT ROWID;
+CREATE TABLE release_listings (
+    provider TEXT NOT NULL,
+    listing_id TEXT NOT NULL,
+    release_id TEXT NOT NULL,
+    rtype TEXT,
+    PRIMARY KEY (provider, listing_id, release_id)
+) WITHOUT ROWID;
+"""
+RELEASE_PACKAGE_TABLES: frozenset[str] = frozenset(
+    {"meta", "release_evidence", "release_listings"}
 )
 
 

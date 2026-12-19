@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 import threading
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -24,6 +24,9 @@ from core.catalog_format import (
     GALLERY_ART_ROLES,
     GALLERY_ROLE_SCREENSHOT,
     GALLERY_ROLE_SCREENSHOT_MATURE,
+    GALLERY_ROLE_SCREENSHOT_UNCLASSIFIED,
+    VNDB_CONTENT_UNCLASSIFIED,
+    vndb_image_content,
     ryuu_cover_allowed,
     LISTING_PREVIEW_COLUMNS,
     LISTING_PREVIEWS_TABLE,
@@ -2329,6 +2332,18 @@ OBSERVATION_KEYS: tuple[str, ...] = (
     "file_type",
     "file_size",  # bytes
     "artwork",  # Steam: {role: url} from the optional gallery package
+    # VNDB work and release evidence (enrich-vndb-metadata):
+    "titles",  # [{lang, title, latin, official, main}]; the chosen title stays
+    "platform_codes",  # VNDB's own platform codes, also those not in `platforms`
+    "length",  # {category (1-5), minutes, votes}: VNDB's units
+    "relations",  # [{vn_id, relation, official}]
+    "cover",  # {width, height, content}: VNDB's cover facts
+    "screenshot_content",  # {content class: count} from the optional gallery
+    "releases",  # every release of the work (optional release package)
+    "edition",  # facts of the releases a linked store listing names
+    "release_conflicts",  # {field: [{value, release_ids}]} that releases disagree on
+    "releases_observed_at",  # when the release generation was read
+    "attribution",  # the data's source and license, for display
     "observed_at",  # when the catalog builder read these values
 )
 
@@ -2824,7 +2839,7 @@ def store_gallery(
     from core.catalog_packages import gallery_references
 
     if (
-        provider not in ("dlsite", "steam")
+        provider not in ("dlsite", "steam", "vndb")
         or database.get_setting("catalog_enabled") == "0"
         or database.get_setting(CATALOG_OPTIONAL_SETTING) != "true"
     ):
@@ -2847,10 +2862,328 @@ def store_screenshots(provider: str, listing_id: str) -> list[str] | None:
     return [ref["url"] for ref in found] if found else None
 
 
+_VNDB_OBSERVED = (
+    "aliases",
+    "titles",
+    "platforms",
+    "length",
+    "length_minutes",
+    "length_votes",
+    "relations",
+    "cover_url",
+    "cover_width",
+    "cover_height",
+    "cover_sexual",
+    "cover_violence",
+    "cover_votecount",
+    "last_seen",
+)
+# VNDB platform codes with a wLib platform name; others keep their code.
+_VNDB_PLATFORMS = {
+    "win": "windows",
+    "lin": "linux",
+    "mac": "mac",
+    "and": "android",
+    "ios": "ios",
+    "web": "web",
+}
+VNDB_ATTRIBUTION = "VNDB (vndb.org), Open Database License"
+# Release values that can differ between releases of one work.
+_RELEASE_CONFLICT_FIELDS = ("engine",)
+
+
+def _list_of(value: object) -> list[object]:
+    return cast(list[object], value) if isinstance(value, list) else []
+
+
+def _dicts_of(value: object) -> list[dict[str, object]]:
+    return [
+        cast(dict[str, object], item)
+        for item in _list_of(value)
+        if isinstance(item, dict)
+    ]
+
+
+def _vndb_titles(value: object) -> list[dict[str, object]]:
+    titles: list[dict[str, object]] = []
+    for item in _dicts_of(_json_value(value)):
+        lang, title = _clean_text(item.get("lang")), _clean_text(item.get("title"))
+        if not lang or not title:
+            continue
+        entry: dict[str, object] = {"lang": lang, "title": title}
+        _set_text(entry, "latin", item.get("latin"))
+        official = item.get("official")
+        if isinstance(official, bool):
+            entry["official"] = official
+        entry["main"] = item.get("main") is True
+        titles.append(entry)
+    return titles
+
+
+def _vndb_relations(value: object) -> list[dict[str, object]]:
+    relations: list[dict[str, object]] = []
+    for item in _dicts_of(_json_value(value)):
+        vn_id = _clean_text(item.get("vn_id"))
+        relation = _clean_text(item.get("relation"))
+        if not re.fullmatch(r"v\d+", vn_id) or not relation:
+            continue
+        entry: dict[str, object] = {"vn_id": vn_id, "relation": relation}
+        official = item.get("official")
+        if isinstance(official, bool):
+            entry["official"] = official
+        relations.append(entry)
+    return relations
+
+
+def _positive_int(value: object) -> int | None:
+    return (
+        value
+        if isinstance(value, int) and not isinstance(value, bool) and value > 0
+        else None
+    )
+
+
+def _vndb_release(
+    record: Mapping[str, object], vn_id: str, dlsite_ids: set[str], steam_ids: set[str]
+) -> dict[str, object]:
+    """One release as the lookup shows it. `compatible` is True when a
+    store listing of the same game names this release."""
+    release: dict[str, object] = {
+        "release_id": _clean_text(record.get("release_id")),
+        "title": _clean_text(record.get("title")),
+    }
+    _set_text(release, "released", record.get("released"))
+    rtype = _clean_text(record.get("rtype"))
+    if rtype in ("trial", "partial", "complete"):
+        release["rtype"] = rtype
+    minage = record.get("minage")
+    if isinstance(minage, int) and not isinstance(minage, bool):
+        release["minage"] = minage
+    for flag in ("patch", "official", "freeware", "uncensored", "has_ero"):
+        value = record.get(flag)
+        if isinstance(value, bool):
+            release[flag] = value
+    _set_text(release, "engine", record.get("engine"))
+    voiced = record.get("voiced")
+    if voiced in (1, 2, 3, 4):
+        release["voiced"] = voiced
+    _set_list(release, "platforms", record.get("platforms"))
+    languages: list[dict[str, object]] = []
+    for item in _dicts_of(record.get("languages")):
+        lang = _clean_text(item.get("lang"))
+        if lang:
+            entry: dict[str, object] = {"lang": lang, "main": item.get("main") is True}
+            mtl = item.get("mtl")
+            if isinstance(mtl, bool):
+                entry["mtl"] = mtl
+            languages.append(entry)
+    if languages:
+        release["languages"] = languages
+    producers = _dicts_of(record.get("producers"))
+    for role, key in (("developer", "developers"), ("publisher", "publishers")):
+        names = [
+            name
+            for item in producers
+            if item.get(role) is True and (name := _clean_text(item.get("name")))
+        ]
+        if names:
+            release[key] = list(dict.fromkeys(names))
+    image_types = [
+        kind
+        for item in _dicts_of(record.get("images"))
+        if (not item.get("vn") or item.get("vn") == vn_id)
+        and (kind := _clean_text(item.get("type")))
+    ]
+    if image_types:
+        release["image_types"] = list(dict.fromkeys(image_types))
+    stores = {
+        str(value).strip().upper() for value in _list_of(record.get("dlsite_ids"))
+    }
+    apps = {str(value).strip() for value in _list_of(record.get("steam_ids"))}
+    release["compatible"] = bool(stores & dlsite_ids or apps & steam_ids)
+    return release
+
+
+def _release_conflicts(
+    releases: Sequence[Mapping[str, object]],
+) -> dict[str, list[dict[str, object]]]:
+    """Fields whose known values differ between releases, each value with
+    the releases that state it. Unknown values take no part."""
+    conflicts: dict[str, list[dict[str, object]]] = {}
+    for name in _RELEASE_CONFLICT_FIELDS:
+        by_value: dict[str, list[str]] = {}
+        for release in releases:
+            value = _clean_text(release.get(name))
+            if value:
+                by_value.setdefault(value, []).append(str(release.get("release_id")))
+        if len(by_value) > 1:
+            conflicts[name] = [
+                {"value": value, "release_ids": ids}
+                for value, ids in sorted(by_value.items())
+            ]
+    return conflicts
+
+
+def _release_edition(releases: Sequence[Mapping[str, object]]) -> dict[str, object]:
+    """Facts of the compatible releases (those a linked store listing names),
+    each only when those releases agree. Empty without such a release."""
+    chosen = [release for release in releases if release.get("compatible") is True]
+    if not chosen:
+        return {}
+    edition: dict[str, object] = {
+        "release_ids": [str(release.get("release_id")) for release in chosen]
+    }
+    for name in _RELEASE_CONFLICT_FIELDS:
+        values = {
+            value for release in chosen if (value := _clean_text(release.get(name)))
+        }
+        if len(values) == 1 and all(
+            _clean_text(release.get(name)) for release in chosen
+        ):
+            edition[name] = values.pop()
+    return edition
+
+
+def _vndb_observations(
+    conn: sqlite3.Connection,
+    ids: Sequence[str],
+    store_ids: Mapping[str, Sequence[str]],
+    optional_allowed: bool,
+) -> dict[str, dict[str, object]]:
+    """VNDB work observations from the core, and release evidence and
+    screenshot classes from the optional packages. Each release keeps its
+    own scope: a release fact becomes an edition fact only for a release a
+    linked DLsite or Steam listing of the same game names."""
+    if "vndb_vns" not in _catalog_tables(conn):
+        return {}
+    columns = _table_columns(conn, "vndb_vns")
+    present = [name for name in _VNDB_OBSERVED if name in columns]
+    keys = sorted({str(value).strip().lower() for value in ids if str(value).strip()})
+    if "removed_at" not in columns or not keys:
+        return {}
+    results: dict[str, dict[str, object]] = {}
+    for offset in range(0, len(keys), 500):
+        chunk = keys[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        selected = ", ".join(["vn_id", *present])
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT {selected} FROM vndb_vns "
+                + f"WHERE removed_at IS NULL AND vn_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            results[str(data["vn_id"])] = _vndb_work(data)
+    if optional_allowed and results:
+        _add_vndb_packages(results, sorted(results), store_ids)
+    for vn_id in list(results):
+        if results[vn_id]:
+            results[vn_id]["attribution"] = VNDB_ATTRIBUTION
+        else:
+            del results[vn_id]
+    return results
+
+
+def _vndb_work(data: Mapping[str, object]) -> dict[str, object]:
+    """The core observations of one VN; an older snapshot gives none."""
+    observed: dict[str, object] = {}
+    _set_list(observed, "aliases", data.get("aliases"))
+    if titles := _vndb_titles(data.get("titles")):
+        observed["titles"] = titles
+    codes = [code.strip() for code in _strings(data.get("platforms")) if code.strip()]
+    if codes:
+        observed["platform_codes"] = codes
+        named = [_VNDB_PLATFORMS[code] for code in codes if code in _VNDB_PLATFORMS]
+        if named:
+            observed["platforms"] = list(dict.fromkeys(named))
+    length: dict[str, object] = {}
+    category = data.get("length")
+    if isinstance(category, int) and 1 <= category <= 5:
+        length["category"] = category
+    if minutes := _positive_int(data.get("length_minutes")):
+        length["minutes"] = minutes
+        votes = data.get("length_votes")
+        if isinstance(votes, int) and votes >= 0:
+            length["votes"] = votes
+    if length:
+        observed["length"] = length
+    if relations := _vndb_relations(data.get("relations")):
+        observed["relations"] = relations
+    if _clean_text(data.get("cover_url")) and "cover_votecount" in data:
+        cover: dict[str, object] = {
+            "content": vndb_image_content(
+                data.get("cover_sexual"),
+                data.get("cover_violence"),
+                data.get("cover_votecount"),
+            )
+        }
+        width = _positive_int(data.get("cover_width"))
+        height = _positive_int(data.get("cover_height"))
+        if width and height:
+            cover["width"], cover["height"] = width, height
+        observed["cover"] = cover
+    if observed and (at := _clean_text(data.get("last_seen"))):
+        observed["observed_at"] = at
+    return observed
+
+
+def _add_vndb_packages(
+    results: dict[str, dict[str, object]],
+    vn_ids: Sequence[str],
+    store_ids: Mapping[str, Sequence[str]],
+) -> None:
+    """Screenshot classes and release evidence from the optional packages.
+    A missing package adds nothing; the core observations stay."""
+    from core.catalog_packages import release_evidence
+
+    shots = store_gallery(
+        "vndb",
+        vn_ids,
+        (
+            GALLERY_ROLE_SCREENSHOT,
+            GALLERY_ROLE_SCREENSHOT_MATURE,
+            GALLERY_ROLE_SCREENSHOT_UNCLASSIFIED,
+        ),
+    )
+    for vn_id, refs in shots.items():
+        counts: dict[str, int] = {}
+        for ref in refs:
+            content = ref.get("content", VNDB_CONTENT_UNCLASSIFIED)
+            counts[content] = counts.get(content, 0) + 1
+        if counts and vn_id in results:
+            results[vn_id]["screenshot_content"] = counts
+    evidence, observed_at = release_evidence(
+        str(Path(database.DB_PATH).parent), "vndb", vn_ids
+    )
+    dlsite_ids = {str(value).strip().upper() for value in store_ids.get("dlsite", ())}
+    steam_ids = {str(value).strip() for value in store_ids.get("steam", ())}
+    for vn_id, records in evidence.items():
+        if vn_id not in results:
+            continue
+        releases = [
+            _vndb_release(record, vn_id, dlsite_ids, steam_ids) for record in records
+        ]
+        releases = [release for release in releases if release.get("release_id")]
+        if not releases:
+            continue
+        observed = results[vn_id]
+        observed["releases"] = releases
+        if edition := _release_edition(releases):
+            observed["edition"] = edition
+        if conflicts := _release_conflicts(releases):
+            observed["release_conflicts"] = conflicts
+        if observed_at:
+            observed["releases_observed_at"] = observed_at
+
+
 def catalog_listing_observations(
     identities: Sequence[tuple[str, str]],
     *,
     lc_plus: bool | None = None,
+    active_stores: set[tuple[str, str]] | None = None,
 ) -> dict[tuple[str, str], dict[str, object]]:
     """Optional community observations per listing (`OBSERVATION_KEYS`).
 
@@ -2907,6 +3240,21 @@ def catalog_listing_observations(
                 elif site == "steam":
                     found = _steam_observations(
                         conn, ids, policy.automatic_game_network_allowed
+                    )
+                elif site == "vndb":
+                    found = _vndb_observations(
+                        conn,
+                        ids,
+                        {
+                            store: [
+                                value
+                                for value in by_site.get(store, [])
+                                if active_stores is None
+                                or (store, value) in active_stores
+                            ]
+                            for store in ("dlsite", "steam")
+                        },
+                        database.get_setting(CATALOG_OPTIONAL_SETTING) == "true",
                     )
                 else:
                     continue

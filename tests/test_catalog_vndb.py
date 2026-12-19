@@ -107,10 +107,12 @@ def test_vns_and_release_store_ids_are_stored(tmp_path):
     assert json.loads(release[1]) == ["VJ002520"]
     # Only 18+ material is asked for.
     bodies = _api_bodies(transport)
-    assert len(bodies) == 2
+    assert len(bodies) == 3
     assert {"description", "rating", "votecount"} <= set(bodies[0]["fields"].split(","))
     assert bodies[0]["filters"] == ["release", "=", ["minage", "=", 18]]
     assert ["minage", "=", 18] in bodies[1]["filters"]
+    # The evidence pass reads every release of the same works.
+    assert bodies[2]["filters"] == ["vn", "=", ["release", "=", ["minage", "=", 18]]]
     assert all(
         request.method == "POST"
         for request in transport.requests
@@ -198,8 +200,9 @@ def test_the_refresh_uses_the_background_lane(tmp_path):
     fresh_step(VndbSource(), ctx)
     assert background_step(VndbSource(), ctx) is False  # tags
     assert background_step(VndbSource(), ctx) is False  # vn
-    assert background_step(VndbSource(), ctx) is True  # release
-    assert lanes(ctx.state, "vndb") == ["background"] * 3
+    assert background_step(VndbSource(), ctx) is False  # release
+    assert background_step(VndbSource(), ctx) is True  # evidence
+    assert lanes(ctx.state, "vndb") == ["background"] * 4
 
 
 def test_the_vn_request_asks_for_tag_ids_categories_and_lies(tmp_path):
@@ -367,3 +370,460 @@ def test_a_cancelled_novel_keeps_its_status_in_the_catalog(tmp_path):
         "SELECT devstatus FROM vndb_vns WHERE vn_id = ?", (first["id"],)
     ).fetchone()
     assert stored == (2,)
+
+
+# --- enrich-vndb-metadata: work observations ---------------------------------
+
+
+def _enriched_transport(evidence=None):
+    transport = FakeTransport()
+    transport.route(TAGS_DUMP_URL, _dump())
+    transport.route("/kana/vn", json_response(fixture_json("vndb_vn_enriched.json")))
+
+    def release(request):
+        body = json.loads(request.body)
+        if body["filters"][0] == "vn" or body["filters"][1][0] == "vn":
+            return json_response(evidence or fixture_json("vndb_release_evidence.json"))
+        return json_response({"results": [], "more": False})
+
+    transport.route("/kana/release", release)
+    return transport
+
+
+def _enriched_vn(vn_id="v17"):
+    return next(
+        item
+        for item in fixture_json("vndb_vn_enriched.json")["results"]
+        if item["id"] == vn_id
+    )
+
+
+def test_the_vn_request_asks_for_the_work_fields(tmp_path):
+    transport = _transport()
+    ctx, _ = make_context(tmp_path, transport)
+    run_source(VndbSource(), ctx)
+    fields = set(_api_bodies(transport)[0]["fields"].split(","))
+    assert {
+        "aliases",
+        "titles.lang",
+        "titles.title",
+        "titles.latin",
+        "titles.official",
+        "titles.main",
+        "platforms",
+        "length",
+        "length_minutes",
+        "length_votes",
+        "relations.id",
+        "relations.relation",
+        "relations.relation_official",
+        "image.dims",
+        "image.sexual",
+        "image.violence",
+        "image.votecount",
+        "screenshots.url",
+        "screenshots.dims",
+        "screenshots.sexual",
+        "screenshots.release.id",
+    } <= fields
+
+
+def test_multiple_titles_keep_role_and_language():
+    # Spec scenario "Multiple titles".
+    row = parse_vn(_enriched_vn())
+    assert row["title"] == "Ever17 -the out of infinity-"
+    assert row["alttitle"] == "エバー17"
+    assert row["aliases"] == ["E17", "Ever 17"]
+    assert row["titles"] == [
+        {
+            "lang": "ja",
+            "title": "エバー17",
+            "latin": "Ever17",
+            "official": True,
+            "main": True,
+        },
+        {
+            "lang": "en",
+            "title": "Ever17 -the out of infinity-",
+            "official": True,
+            "main": False,
+        },
+        {
+            "lang": "zh-Hans",
+            "title": "时空轮回",
+            "latin": "Shikong Lunhui",
+            "official": False,
+            "main": False,
+        },
+    ]
+
+
+def test_platforms_length_and_typed_relations():
+    row = parse_vn(_enriched_vn())
+    assert row["platforms"] == ["win", "ps2", "psp"]
+    # The category (1-5), the average play time in minutes and its votes.
+    assert (row["length"], row["length_minutes"], row["length_votes"]) == (
+        4,
+        2190,
+        312,
+    )
+    assert row["relations"] == [
+        {"vn_id": "v18", "relation": "seq", "official": True},
+        {"vn_id": "v1234", "relation": "fan", "official": False},
+    ]
+
+
+def test_empty_and_missing_work_fields_stay_distinct():
+    empty = parse_vn(_enriched_vn("v18"))
+    assert empty["aliases"] == [] and empty["relations"] == []
+    assert empty["length"] is None and empty["length_minutes"] is None
+    assert empty["length_votes"] == 0
+    missing = parse_vn({"id": "v5", "title": "Old answer"})
+    for column in ("aliases", "titles", "platforms", "relations", "length"):
+        assert missing[column] is None
+
+
+def test_cover_scores_and_a_cover_without_votes():
+    scored = parse_vn(_enriched_vn())
+    assert (
+        scored["cover_width"],
+        scored["cover_height"],
+        scored["cover_sexual"],
+        scored["cover_violence"],
+        scored["cover_votecount"],
+    ) == (256, 363, 0.0, 0.0, 14)
+    unvoted = parse_vn(_enriched_vn("v18"))
+    assert unvoted["cover_sexual"] is None and unvoted["cover_votecount"] == 0
+
+
+def test_missing_score_is_unclassified():
+    # Spec scenario "Missing score".
+    from core.catalog_format import vndb_image_content
+
+    assert vndb_image_content(None, None, None) == "unclassified"
+    assert vndb_image_content(0, 0, 0) == "unclassified"
+    assert vndb_image_content(0.1, 0, 9) == "safe"
+    assert vndb_image_content(0.7, 0, 9) == "suggestive"
+    assert vndb_image_content(1.8, 0, 9) == "explicit"
+    assert vndb_image_content(0, 1.2, 9) == "violent"
+
+
+def test_screenshots_are_staged_with_content_roles_and_facts(tmp_path):
+    transport = _enriched_transport()
+    ctx, _ = make_context(tmp_path, transport)
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    revision, assets = ctx.state.provider_gallery("vndb")["v17"]
+    assert assets == [
+        ("screenshot", "https://t.vndb.org/sf/01/1.jpg"),
+        ("screenshot_mature", "https://t.vndb.org/sf/02/2.jpg"),
+        ("screenshot_unclassified", "https://t.vndb.org/sf/03/3.jpg"),
+        ("screenshot_unclassified", "https://t.vndb.org/sf/04/4.jpg"),
+    ]
+    facts = ctx.state.provider_gallery_facts("vndb")["v17"]
+    assert facts["https://t.vndb.org/sf/01/1.jpg"] == {
+        "width": 800,
+        "height": 600,
+        "sexual": 0.1,
+        "violence": 0.0,
+        "votecount": 9,
+        "release_id": "r200",
+    }
+    assert facts["https://t.vndb.org/sf/04/4.jpg"] == {"width": 640, "height": 480}
+    # The core row holds the revision the staged references belong to.
+    assert rows(
+        ctx.catalog, "SELECT asset_revision FROM vndb_vns WHERE vn_id = 'v17'"
+    ) == [(revision,)]
+    assert "v18" not in ctx.state.provider_gallery("vndb")
+    assert rows(
+        ctx.catalog, "SELECT asset_revision FROM vndb_vns WHERE vn_id = 'v18'"
+    ) == [(None,)]
+
+
+def test_work_columns_reach_the_catalog_as_json(tmp_path):
+    transport = _enriched_transport()
+    ctx, _ = make_context(tmp_path, transport)
+    run_source(VndbSource(), ctx)
+    aliases, titles, platforms, relations = rows(
+        ctx.catalog,
+        "SELECT aliases, titles, platforms, relations FROM vndb_vns "
+        + "WHERE vn_id = 'v17'",
+    )[0]
+    assert json.loads(aliases) == ["E17", "Ever 17"]
+    assert [title["lang"] for title in json.loads(titles)] == ["ja", "en", "zh-Hans"]
+    assert json.loads(platforms) == ["win", "ps2", "psp"]
+    assert json.loads(relations)[0] == {
+        "vn_id": "v18",
+        "relation": "seq",
+        "official": True,
+    }
+
+
+# --- enrich-vndb-metadata: release evidence pages ----------------------------
+
+from catalog_server.sources.vndb import (  # noqa: E402
+    EVIDENCE_ENV,
+    EVIDENCE_GENERATION_KEY,
+    EVIDENCE_PROGRESS_KEY,
+    parse_release_evidence,
+)
+
+
+def _release(number, vns=("v17",), **extra):
+    return {
+        "id": f"r{number}",
+        "title": f"Release {number}",
+        "released": "2020-01-01",
+        "minage": 18,
+        "patch": False,
+        "official": True,
+        "engine": "KiriKiri",
+        "languages": [{"lang": "ja", "mtl": False, "main": True}],
+        "vns": [{"id": vn, "rtype": "complete"} for vn in vns],
+        "extlinks": [],
+        **extra,
+    }
+
+
+def _evidence_pages(releases, page_size=100):
+    """A /release handler for the evidence pass that pages like VNDB: by
+    release ID after the cursor, `page_size` per answer."""
+    ordered = sorted(releases, key=lambda item: int(item["id"][1:]))
+
+    def answer(request):
+        body = json.loads(request.body)
+        filters = body["filters"]
+        if filters[0] != "vn" and filters[1][0] != "vn":
+            return json_response({"results": [], "more": False})
+        after = filters[2][2] if filters[0] == "and" else None
+        rest = [
+            item
+            for item in ordered
+            if after is None or int(item["id"][1:]) > int(after[1:])
+        ]
+        page = rest[:page_size]
+        return json_response({"results": page, "more": len(rest) > page_size})
+
+    return answer
+
+
+def _evidence_transport(releases, page_size=100, fail_after=None):
+    transport = FakeTransport()
+    transport.route(TAGS_DUMP_URL, _dump())
+    transport.route("/kana/vn", json_response(fixture_json("vndb_vn_enriched.json")))
+    pages = _evidence_pages(releases, page_size)
+    calls = {"evidence": 0}
+
+    def release(request):
+        body = json.loads(request.body)
+        filters = body["filters"]
+        if filters[0] == "vn" or filters[1][0] == "vn":
+            calls["evidence"] += 1
+            if fail_after is not None and calls["evidence"] > fail_after:
+                return Response(502, b"", {})
+        return pages(request)
+
+    transport.route("/kana/release", release)
+    return transport
+
+
+def _evidence_ids(state):
+    return sorted(str(record["release_id"]) for record in state.vndb_release_evidence())
+
+
+def test_evidence_follows_every_page_past_one_hundred(tmp_path):
+    releases = [_release(n) for n in range(1, 251)]
+    transport = _evidence_transport(releases)
+    ctx, _ = make_context(tmp_path, transport)
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    bodies = [
+        body
+        for body in _api_bodies(transport)
+        if body["fields"].startswith("id,title,alttitle,released,minage")
+    ]
+    assert len(bodies) == 3
+    assert bodies[1]["filters"][2] == ["id", ">", "r100"]
+    assert bodies[2]["filters"][2] == ["id", ">", "r200"]
+    assert all(body["results"] == 100 and body["sort"] == "id" for body in bodies)
+    assert len(_evidence_ids(ctx.state)) == 250
+    generation = ctx.state.get("vndb", EVIDENCE_GENERATION_KEY)
+    assert generation["releases"] == 250 and generation["requests"] == 3
+    assert generation["bytes"] > 0 and generation["completed_at"]
+    assert ctx.state.get("vndb", EVIDENCE_PROGRESS_KEY) is None
+    assert ctx.state.staged_vndb_release_count() == 0
+
+
+def test_a_shared_release_is_kept_once_with_every_work(tmp_path):
+    shared = _release(5, vns=("v17", "v18"))
+    transport = _evidence_transport([_release(1), shared])
+    ctx, _ = make_context(tmp_path, transport)
+    run_source(VndbSource(), ctx)
+    records = {
+        str(record["release_id"]): record
+        for record in ctx.state.vndb_release_evidence()
+    }
+    assert sorted(records) == ["r1", "r5"]
+    assert [vn["vn_id"] for vn in records["r5"]["vns"]] == ["v17", "v18"]
+    # The same release on two pages (a repeat of an earlier page) stays one row.
+    _ = ctx.state.stage_vndb_releases([parse_release_evidence(shared)], "later")
+    _ = ctx.state.stage_vndb_releases([parse_release_evidence(shared)], "later")
+    assert ctx.state.staged_vndb_release_count() == 1
+
+
+def test_evidence_pages_wait_for_the_shared_vndb_budget(tmp_path):
+    # 160 one-release pages: past 150 requests in 5 minutes the pacer waits
+    # instead of failing; ordinary VN and release pages count too.
+    releases = [_release(n) for n in range(1, 161)]
+    transport = _evidence_transport(releases, page_size=1)
+    ctx, clock = make_context(tmp_path, transport)
+    start = clock.now
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    sent = len(transport.requests)
+    assert sent == 1 + 1 + 1 + 160  # dump, vn, release, evidence pages
+    # Never more than 150 requests in any 5 minutes.
+    assert clock.now - start >= 300
+    assert len(_evidence_ids(ctx.state)) == 160
+
+
+def test_an_interrupted_pass_keeps_the_complete_generation(tmp_path):
+    # Spec scenario "Interrupted pagination".
+    first = [_release(n) for n in range(1, 151)]
+    ctx, clock = make_context(tmp_path, _evidence_transport(first))
+    assert run_source(VndbSource(), ctx).sweep_completed
+    links_before = rows(ctx.catalog, "SELECT * FROM vndb_releases ORDER BY release_id")
+    complete = _evidence_ids(ctx.state)
+    generation = ctx.state.get("vndb", EVIDENCE_GENERATION_KEY)
+
+    # The next week's pass: r1 is gone and r300 is new, but page 2 fails.
+    clock.now += 7 * 86400
+    second = [_release(n) for n in range(2, 151)] + [_release(300)]
+    ctx.pacer._transport = _evidence_transport(second, fail_after=1)
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "error"
+    # The published generation is untouched: nothing retired, nothing added.
+    assert _evidence_ids(ctx.state) == complete and "r1" in complete
+    assert ctx.state.get("vndb", EVIDENCE_GENERATION_KEY) == generation
+    assert ctx.state.staged_vndb_release_count() == 100
+    assert ctx.state.get("vndb", "sweep_cursor") == ["evidence", "r101"]
+    # Canonical links come only from the store-link release pages.
+    assert rows(ctx.catalog, "SELECT * FROM vndb_releases ORDER BY release_id") == (
+        links_before
+    )
+
+    # The next run resumes after the last stored page and completes.
+    ctx.pacer._transport = _evidence_transport(second)
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    ids = _evidence_ids(ctx.state)
+    assert "r1" not in ids and "r300" in ids and len(ids) == 150
+    resumed = json.loads(ctx.pacer._transport.requests[0].body)
+    assert resumed["filters"][2] == ["id", ">", "r101"]
+
+
+def test_a_reset_abandons_the_running_pass_only(tmp_path):
+    ctx, _ = make_context(tmp_path, _evidence_transport([_release(1)]))
+    run_source(VndbSource(), ctx)
+    _ = ctx.state.stage_vndb_releases([parse_release_evidence(_release(9))], "x")
+    VndbSource().reset_sweep(ctx)
+    assert ctx.state.staged_vndb_release_count() == 0
+    assert _evidence_ids(ctx.state) == ["r1"]
+
+
+def test_evidence_can_be_switched_off_for_a_rollback(tmp_path, monkeypatch):
+    monkeypatch.setenv(EVIDENCE_ENV, "0")
+    transport = _evidence_transport([_release(1)])
+    ctx, _ = make_context(tmp_path, transport)
+    result = run_source(VndbSource(), ctx)
+    assert result.status == "ok" and result.sweep_completed
+    assert len(_api_bodies(transport)) == 2  # vn and release pages only
+    assert _evidence_ids(ctx.state) == []
+
+
+def test_the_bench_measures_pages_bytes_and_the_sweep(tmp_path):
+    from catalog_server.tools.bench_vndb_releases import measure, sweep_seconds
+
+    releases = [
+        _release(n, vns=("v17", "v18") if n == 3 else ("v17",)) for n in range(1, 251)
+    ]
+    pages = _evidence_pages(releases)
+    sent = []
+
+    class _Request:
+        def __init__(self, body):
+            self.body = json.dumps(body).encode()
+
+    def post(endpoint, body):
+        sent.append((endpoint, body))
+        if body.get("count"):
+            counts = {"vn": 16000, "release": 21484}
+            if endpoint == "release" and body["filters"][0] == "vn":
+                return json.dumps({"count": 250, "results": [], "more": False}).encode()
+            return json.dumps(
+                {"count": counts[endpoint], "results": [], "more": False}
+            ).encode()
+        if endpoint == "vn":
+            return json.dumps(fixture_json("vndb_vn_enriched.json")).encode()
+        return pages(_Request(body)).body
+
+    pauses = []
+    report = measure(post, 3, str(tmp_path), pause=pauses.append)
+    assert pauses == [2.0] * 7
+    assert report["measurement_requests"] == len(sent)
+    assert report["releases_of_eligible_vns"] == 250
+    assert report["measured_evidence_pages"] == 3
+    assert report["measured_releases"] == 250
+    assert report["pages"] == {"vn": 160, "release": 215, "evidence": 3}
+    assert report["requests_per_sweep"] == {"before": 376, "after": 379}
+    assert report["bytes_per_evidence_page"] > 0
+    assert report["package_estimate_bytes"] > 0
+    # Three counts, three evidence pages, two VN pages; nothing else.
+    assert len(sent) == 8
+    # The pacer: 150 requests per 5 minutes, 1 second apart.
+    assert sweep_seconds(150) == 149.0
+    assert sweep_seconds(151) == 300.0
+    assert sweep_seconds(379) == 678.0
+
+
+def test_resume_after_promotion_does_not_republish_only_the_final_page(tmp_path):
+    from catalog_server.packages import vndb_release_evidence
+
+    transport = _evidence_transport([_release(i) for i in range(1, 251)])
+    ctx, _ = make_context(tmp_path, transport)
+    source = VndbSource()
+    for _ in range(10):
+        if source.sweep_step(ctx):
+            break
+    else:
+        pytest.fail("sweep failed to complete")
+    before = len(transport.requests)
+    # Restart after the generation was committed but before runner cleanup.
+    assert VndbSource().sweep_step(ctx)
+    assert len(transport.requests) == before
+    evidence = vndb_release_evidence(ctx.catalog, ctx.state)
+    assert evidence and len(evidence.records) == len(evidence.listings) == 250
+    assert ("v17", "r1", "complete") in evidence.listings
+
+
+@pytest.mark.parametrize(
+    "page",
+    [
+        {},
+        {"results": []},
+        {"results": [None], "more": False},
+        {"results": [_release(1)], "more": True},
+        {"results": [_release(9, vns=())], "more": False},
+    ],
+)
+def test_bad_evidence_page_cannot_replace_a_complete_generation(tmp_path, page):
+    ctx, _ = make_context(tmp_path, _evidence_transport([_release(2)]))
+    assert run_source(VndbSource(), ctx).sweep_completed
+    ctx.state.put("vndb", "sweep_cursor", ["evidence", "r1"])
+    transport = FakeTransport()
+    transport.route("/kana/release", json_response(page))
+    ctx.pacer._transport = transport
+    with pytest.raises(ValueError):
+        VndbSource().sweep_step(ctx)
+    assert _evidence_ids(ctx.state) == ["r2"]
+    assert ctx.state.get("vndb", "sweep_cursor") == ["evidence", "r1"]

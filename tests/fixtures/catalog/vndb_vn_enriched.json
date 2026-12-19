@@ -1,0 +1,65 @@
+{
+  "more": false,
+  "results": [
+    {
+      "id": "v17",
+      "title": "Ever17 -the out of infinity-",
+      "alttitle": "エバー17",
+      "olang": "ja",
+      "released": "2002-08-29",
+      "developers": [{"id": "p3", "name": "KID"}],
+      "description": "A story.",
+      "rating": 86.1,
+      "votecount": 9000,
+      "devstatus": 0,
+      "tags": [],
+      "aliases": ["E17", "Ever 17", "E17"],
+      "titles": [
+        {"lang": "ja", "title": "エバー17", "latin": "Ever17", "official": true, "main": true},
+        {"lang": "en", "title": "Ever17 -the out of infinity-", "latin": null, "official": true, "main": false},
+        {"lang": "zh-Hans", "title": "时空轮回", "latin": "Shikong Lunhui", "official": false, "main": false}
+      ],
+      "platforms": ["win", "ps2", "psp"],
+      "length": 4,
+      "length_minutes": 2190,
+      "length_votes": 312,
+      "relations": [
+        {"id": "v18", "relation": "seq", "relation_official": true},
+        {"id": "v1234", "relation": "fan", "relation_official": false},
+        {"id": "bad", "relation": "seq", "relation_official": true}
+      ],
+      "image": {
+        "url": "https://t.vndb.org/cv/38/86738.jpg",
+        "dims": [256, 363],
+        "sexual": 0,
+        "violence": 0,
+        "votecount": 14
+      },
+      "screenshots": [
+        {"url": "https://t.vndb.org/sf/01/1.jpg", "dims": [800, 600], "sexual": 0.1, "violence": 0, "votecount": 9, "release": {"id": "r200"}},
+        {"url": "https://t.vndb.org/sf/02/2.jpg", "dims": [800, 600], "sexual": 1.8, "violence": 0, "votecount": 6, "release": {"id": "r200"}},
+        {"url": "https://t.vndb.org/sf/03/3.jpg", "dims": [800, 600], "sexual": 0, "violence": 0, "votecount": 0, "release": {"id": "r201"}},
+        {"url": "https://t.vndb.org/sf/04/4.jpg", "dims": [640, 480], "release": null},
+        {"url": "https://evil.example/5.jpg", "dims": [800, 600], "sexual": 0, "violence": 0, "votecount": 3}
+      ]
+    },
+    {
+      "id": "v18",
+      "title": "Remember11",
+      "alttitle": null,
+      "olang": "ja",
+      "released": "2004-03-18",
+      "developers": [],
+      "tags": [],
+      "aliases": [],
+      "titles": [{"lang": "ja", "title": "Remember11", "latin": null, "official": true, "main": true}],
+      "platforms": [],
+      "length": null,
+      "length_minutes": null,
+      "length_votes": 0,
+      "relations": [],
+      "image": {"url": "https://t.vndb.org/cv/1/1.jpg", "dims": [256, 360], "sexual": null, "violence": null, "votecount": 0},
+      "screenshots": []
+    }
+  ]
+}
