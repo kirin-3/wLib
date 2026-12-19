@@ -47,6 +47,13 @@ from core.store_links import MATCHABLE_SOURCES, coerce_store_links
 from core.source_tags import normalize_source_tags
 from core.launch_commands import COMMAND_MAX
 from core.series import SERIES_NAME_MAX, SERIES_ORDER_MAX, clean_series_text
+from core.metadata_preferences import (
+    FIELD_ORDER_SETTING,
+    encode_field_orders,
+    normalize_field_choices,
+    normalize_field_orders,
+    normalize_personal_fields,
+)
 from core.source_choices import (
     SOURCES_OFF_SETTING,
     forget_sites_off,
@@ -134,6 +141,11 @@ METADATA_FIELDS = (
     # The default listing chosen per provider: an object, `{}` for an explicit
     # clear, null when never chosen (older wLib ignores the key).
     database.SOURCE_LISTINGS_COLUMN,
+    # Field preferences: the source each field follows (an object) and the
+    # fields copied as personal values (a list). `{}` / `[]` clear them, null
+    # means never written (older wLib ignores both keys).
+    database.FIELD_CHOICES_COLUMN,
+    database.PERSONAL_FIELDS_COLUMN,
     # Catalog match review choices (wLib 1.1.0 ignores both keys).
     database.MATCH_EXCLUDED_COLUMN,
     database.MATCH_REJECTIONS_COLUMN,
@@ -1776,6 +1788,10 @@ def _normalize_game_field(field: str, value: object) -> object:
         return json.dumps(database.normalize_ignored_sources(value))
     if field == database.SOURCE_LISTINGS_COLUMN:
         return json.dumps(database.normalize_source_listings(value))
+    if field == database.FIELD_CHOICES_COLUMN:
+        return json.dumps(normalize_field_choices(value))
+    if field == database.PERSONAL_FIELDS_COLUMN:
+        return json.dumps(normalize_personal_fields(value))
     if field == database.MATCH_REJECTIONS_COLUMN:
         return json.dumps(database.normalize_match_rejections(value))
     if field in database.THREAD_STATE_COLUMNS:
@@ -1821,6 +1837,18 @@ def _import_fields_for_game(
             # Only an explicit empty object clears the choices. A missing key,
             # null (never chosen) or an object with no usable entry keeps them.
             _ = fields.pop(database.SOURCE_LISTINGS_COLUMN, None)
+        incoming_choices = metadata_section.get(database.FIELD_CHOICES_COLUMN)
+        if not isinstance(incoming_choices, dict) or (
+            incoming_choices and fields.get(database.FIELD_CHOICES_COLUMN) == "{}"
+        ):
+            # Same rule: a missing key or null keeps this device's choices.
+            _ = fields.pop(database.FIELD_CHOICES_COLUMN, None)
+        incoming_personal = metadata_section.get(database.PERSONAL_FIELDS_COLUMN)
+        if not isinstance(incoming_personal, list) or (
+            incoming_personal and fields.get(database.PERSONAL_FIELDS_COLUMN) == "[]"
+        ):
+            # Only an explicit empty list clears the Copy markers.
+            _ = fields.pop(database.PERSONAL_FIELDS_COLUMN, None)
         incoming_bookmarks = metadata_section.get("personal_bookmarks")
         if not isinstance(incoming_bookmarks, list) or (
             incoming_bookmarks and fields.get("personal_bookmarks") == "[]"
@@ -2398,6 +2426,19 @@ def _import_setting_groups(
             if key == SOURCES_OFF_SETTING and not blank:
                 # Unknown provider ids (from a newer wLib) are dropped.
                 value = json.dumps(normalize_sources_off(value))
+            if key == FIELD_ORDER_SETTING:
+                # Only an explicit empty object resets the order. Blank,
+                # malformed or wholly unknown preferences carry no intent.
+                try:
+                    decoded_orders = cast(object, json.loads(value))
+                except ValueError:
+                    continue
+                if not isinstance(decoded_orders, dict):
+                    continue
+                orders = normalize_field_orders(cast(dict[str, object], decoded_orders))
+                if decoded_orders and not orders:
+                    continue
+                value = encode_field_orders(orders)
             if (
                 group_name == "paths"
                 and key not in NON_PATH_SETTINGS_KEYS
@@ -2540,8 +2581,12 @@ def _filter_fill_missing(
 
 def _is_fill_missing_empty(field: str, local_value: object) -> bool:
     """True when a local value counts as missing for fill-missing merges."""
-    if field == database.SOURCE_LISTINGS_COLUMN:
-        # Blank is "never chosen"; "{}" is an explicit choice of no listing.
+    if field in (
+        database.SOURCE_LISTINGS_COLUMN,
+        database.FIELD_CHOICES_COLUMN,
+        database.PERSONAL_FIELDS_COLUMN,
+    ):
+        # Blank is "never chosen"; "{}" / "[]" is an explicit choice of none.
         return _coerce_text(local_value).strip() == ""
     if field in ("collections", "note_links"):
         # Membership and note links are JSON lists; "[]" means none yet.

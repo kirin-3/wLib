@@ -10,6 +10,7 @@ from typing import cast
 
 from core.bridge_exposure import python_only
 from core.app_version import APP_VERSION
+from core.metadata_preferences import read_field_orders
 from core.api_mixins.base import ApiBase
 
 
@@ -76,10 +77,14 @@ class SyncMixin(ApiBase):
         return self.library_sync.list_snapshots()
 
     def restore_sync_snapshot(self, name: str) -> dict[str, object]:
+        before = read_field_orders()
         with self._library_import_running():
             result = self.library_sync.restore_snapshot(name)
         if result.get("success"):
-            self.source_resolver.enqueue(None)
+            if read_field_orders() != before:
+                self._field_orders_changed()
+            else:
+                self.source_resolver.enqueue(None)
             # Upload the restored library so other devices get it too.
             _ = self.library_sync.start_run()
         return result
@@ -173,6 +178,8 @@ class SyncMixin(ApiBase):
 
         from core.library_backup import import_library_backup
 
+        before = read_field_orders()
+
         try:
             with self._library_import_running():
                 payload = import_library_backup(path, dict(options or {}), passphrase)
@@ -189,7 +196,9 @@ class SyncMixin(ApiBase):
             *cast(list[int], payload.get("created_ids", [])),
             *cast(list[int], payload.get("updated_ids", [])),
         ]
-        if imported_ids:
+        if read_field_orders() != before:
+            self._field_orders_changed()
+        elif imported_ids:
             self.source_resolver.enqueue(imported_ids)
         self.cover_cache.wake()
         # Imported games can change which shortcuts Steam should show.

@@ -9,6 +9,7 @@ import { useControllerActions } from "../../utils/controllerActions";
 import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
 import ListingPreview from "../ListingPreview.vue";
+import GameFieldSources from "../GameFieldSources.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Ref } from "vue";
 import { useEventListener } from "../../composables/useEventListener";
@@ -957,6 +958,8 @@ const resetMatchRejections = async () => {
   }
 };
 
+// Bumped after each sources load, so "Where fields come from" reads again.
+const sourcesRevision = ref(0);
 const loadGameSources = async (explicitId?: number) => {
   const id = explicitId ?? props.game?.id;
   const request = ++sourcesRequestId;
@@ -976,6 +979,7 @@ const loadGameSources = async (explicitId?: number) => {
       sourceUserSet.value = result.user_set ?? {};
     }
     if (listings.success) rawListingProviders.value = listings.providers ?? [];
+    sourcesRevision.value += 1;
   } catch {
     // Keep existing source state on transient errors.
   }
@@ -6021,6 +6025,16 @@ const removeAttachment = async (name: string) => {
               <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
             </div>
           </div>
+
+          <GameFieldSources
+            v-if="game && typeof game.id === 'number'"
+            :game-id="game.id"
+            :revision="sourcesRevision"
+            :busy="sourcesBusy || lockBusy || metadataLocked"
+            @changed="void loadGameSources(game.id)"
+            @toggle-lock="toggleLock"
+            @reset="resetFieldToSource"
+          />
 
           <section class="info-links space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">
             <h3 id="info-links-heading" class="detail-group-heading">Links</h3>

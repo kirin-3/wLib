@@ -46,6 +46,17 @@ from core.source_choices import (
     SOURCE_LISTINGS_COLUMN as SOURCE_LISTINGS_COLUMN,
     register_policy_reader,
 )
+from core.metadata_preferences import (
+    FIELD_CHOICES_COLUMN as FIELD_CHOICES_COLUMN,
+    FIELD_ORDER_SETTING,
+    ORDERABLE_FIELDS,
+    PERSONAL_FIELDS_COLUMN as PERSONAL_FIELDS_COLUMN,
+    field_choices_written,
+    normalize_field_choices,
+    normalize_personal_fields,
+    personal_fields_written,
+    register_setting_io,
+)
 from core.store_links import (
     LINK_ORIGINS,
     MATCHABLE_SOURCES,
@@ -170,6 +181,9 @@ GENERAL_SETTINGS_KEYS = (
     # `local_only`) stay out of GENERAL_SETTINGS_KEYS so they are never exported
     # or synced and never bump sync timestamps.
     SOURCES_OFF_SETTING,
+    # Field orders (core/metadata_preferences.py), a JSON object; blank: never
+    # set, "{}": reset. wLib 1.1.0 ignores it.
+    FIELD_ORDER_SETTING,
 )
 ONBOARDING_FINISHED_STATES = frozenset({"done", "skipped"})
 # Setup steps: Welcome, Information sources ("catalog") and Build your library
@@ -281,6 +295,8 @@ SYNC_GAME_COLUMNS = (
     "primary_source",
     "ignored_sources",
     SOURCE_LISTINGS_COLUMN,
+    FIELD_CHOICES_COLUMN,
+    PERSONAL_FIELDS_COLUMN,
     MATCH_EXCLUDED_COLUMN,
     MATCH_REJECTIONS_COLUMN,
     "series",
@@ -2081,6 +2097,11 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # The listing chosen as each provider's default (core/source_choices.py).
         # Blank: never chosen. Portable: exported and synced.
         (SOURCE_LISTINGS_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        # Field preferences (core/metadata_preferences.py), portable: the
+        # source each field follows and the fields copied as personal values.
+        # Blank: never written; `{}` / `[]`: an explicit clear.
+        (FIELD_CHOICES_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        (PERSONAL_FIELDS_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         # Catalog match review (core/match_review.py): 1 keeps the game out of
         # unsolicited suggestions; the JSON list holds rejected "kind:id" keys.
         (MATCH_EXCLUDED_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
@@ -3072,6 +3093,16 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             if source_listings_chosen(game_dict.get(SOURCE_LISTINGS_COLUMN))
             else None
         )
+        game_dict[FIELD_CHOICES_COLUMN] = (
+            normalize_field_choices(game_dict.get(FIELD_CHOICES_COLUMN))
+            if field_choices_written(game_dict.get(FIELD_CHOICES_COLUMN))
+            else None
+        )
+        game_dict[PERSONAL_FIELDS_COLUMN] = (
+            normalize_personal_fields(game_dict.get(PERSONAL_FIELDS_COLUMN))
+            if personal_fields_written(game_dict.get(PERSONAL_FIELDS_COLUMN))
+            else None
+        )
         game_dict[MATCH_EXCLUDED_COLUMN] = bool(
             _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
         )
@@ -4059,6 +4090,98 @@ def _restore_unlocked_baseline(
     return json.dumps(merged, ensure_ascii=False) if merged else None
 
 
+class FieldSnapshot(NamedTuple):
+    game_id: int
+    fields: frozenset[str]
+    values: dict[str, object]
+    baseline: dict[str, object]
+    choices: dict[str, str]
+    personal: frozenset[str]
+    locked: frozenset[str]
+    origins: dict[str, FieldOrigin]
+
+
+def field_snapshot(
+    game: Mapping[str, object],
+    names: Iterable[str],
+    *,
+    connection: sqlite3.Connection | None = None,
+) -> FieldSnapshot:
+    """Only the fields a Follow, Copy, Inherit or Reset can undo."""
+    gid = int(str(game["id"]))
+    fields = frozenset(ORDERABLE_FIELDS).intersection(names)
+    columns = fields | (
+        {"rating_count", "rating_updated_at"} if "rating" in fields else set[str]()
+    )
+    baseline = _decode_baseline_dict(game.get(BASELINE_COLUMN))
+    choices = normalize_field_choices(game.get(FIELD_CHOICES_COLUMN))
+    origins = get_field_origins([gid], connection=connection)[gid]
+    return FieldSnapshot(
+        gid,
+        fields,
+        {key: game.get(key) for key in columns},
+        {key: baseline[key] for key in fields if key in baseline},
+        {key: choices[key] for key in fields if key in choices},
+        fields.intersection(
+            normalize_personal_fields(game.get(PERSONAL_FIELDS_COLUMN))
+        ),
+        frozenset(key for key in fields if is_field_locked(game, key)),
+        {key: origins[key] for key in fields if key in origins},
+    )
+
+
+def undo_field_change(before: FieldSnapshot, expected: FieldSnapshot) -> bool:
+    """Compare and restore one action without reverting other fields or their origins."""
+    from core.sources.evidence_storage import ORIGINS_TABLE
+
+    with closing(get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        gid = before.game_id
+        row = cast(
+            sqlite3.Row | None,
+            conn.execute("SELECT * FROM games WHERE id = ?", (gid,)).fetchone(),
+        )
+        if row is None:
+            return False
+        game = {str(k): cast(object, row[k]) for k in row.keys()}
+        fields = before.fields
+        if field_snapshot(game, fields, connection=conn) != expected:
+            return False
+        values = dict(before.values)
+        if before.baseline != expected.baseline:
+            baseline = _decode_baseline_dict(game.get(BASELINE_COLUMN))
+            for name in fields:
+                _ = baseline.pop(name, None)
+            baseline.update(before.baseline)
+            values[BASELINE_COLUMN] = (
+                json.dumps(baseline, ensure_ascii=False) if baseline else None
+            )
+        # Empty containers explicitly clear a choice on other devices too.
+        if before.choices != expected.choices:
+            choices = normalize_field_choices(game.get(FIELD_CHOICES_COLUMN))
+            for name in fields:
+                _ = choices.pop(name, None)
+            choices.update(before.choices)
+            values[FIELD_CHOICES_COLUMN] = json.dumps(choices)
+        if before.personal != expected.personal:
+            personal = set(normalize_personal_fields(game.get(PERSONAL_FIELDS_COLUMN)))
+            values[PERSONAL_FIELDS_COLUMN] = json.dumps(
+                sorted((personal - fields) | before.personal)
+            )
+        assignments = ", ".join(f"{key} = ?" for key in values)
+        _ = conn.execute(
+            f"UPDATE games SET {assignments} WHERE id = ?", (*values.values(), gid)
+        )
+        for name in expected.origins.keys() - before.origins.keys():
+            _ = conn.execute(
+                f"DELETE FROM {ORIGINS_TABLE} WHERE game_id = ? AND field = ?",
+                (gid, name),
+            )
+        _ = record_field_origins(gid, before.origins, connection=conn)
+        return True
+
+
 def update_game(
     game_id: int,
     fields: Mapping[str, object],
@@ -4144,6 +4267,8 @@ def update_game(
         "primary_source",
         "ignored_sources",
         SOURCE_LISTINGS_COLUMN,
+        FIELD_CHOICES_COLUMN,
+        PERSONAL_FIELDS_COLUMN,
         MATCH_EXCLUDED_COLUMN,
         MATCH_REJECTIONS_COLUMN,
         "series",
@@ -4163,6 +4288,8 @@ def update_game(
         and (
             v is not None
             or k == SOURCE_LISTINGS_COLUMN
+            or k == FIELD_CHOICES_COLUMN
+            or k == PERSONAL_FIELDS_COLUMN
             or k == "f95_tags"
             or k == "source_tags"
             or k == "rating_count"
@@ -4259,6 +4386,19 @@ def update_game(
         safe_fields[SOURCE_LISTINGS_COLUMN] = (
             json.dumps(normalize_source_listings(safe_fields[SOURCE_LISTINGS_COLUMN]))
             if safe_fields[SOURCE_LISTINGS_COLUMN] is not None
+            else ""
+        )
+    if FIELD_CHOICES_COLUMN in safe_fields:
+        # None restores "never chosen" (undo); anything else is a choice.
+        safe_fields[FIELD_CHOICES_COLUMN] = (
+            json.dumps(normalize_field_choices(safe_fields[FIELD_CHOICES_COLUMN]))
+            if safe_fields[FIELD_CHOICES_COLUMN] is not None
+            else ""
+        )
+    if PERSONAL_FIELDS_COLUMN in safe_fields:
+        safe_fields[PERSONAL_FIELDS_COLUMN] = (
+            json.dumps(normalize_personal_fields(safe_fields[PERSONAL_FIELDS_COLUMN]))
+            if safe_fields[PERSONAL_FIELDS_COLUMN] is not None
             else ""
         )
     if MATCH_REJECTIONS_COLUMN in safe_fields:
@@ -4658,6 +4798,18 @@ def update_game(
         safe_fields[SOURCE_LISTINGS_COLUMN] = (
             normalize_source_listings(stored)
             if source_listings_chosen(stored)
+            else None
+        )
+    if FIELD_CHOICES_COLUMN in safe_fields:
+        stored = safe_fields[FIELD_CHOICES_COLUMN]
+        safe_fields[FIELD_CHOICES_COLUMN] = (
+            normalize_field_choices(stored) if field_choices_written(stored) else None
+        )
+    if PERSONAL_FIELDS_COLUMN in safe_fields:
+        stored = safe_fields[PERSONAL_FIELDS_COLUMN]
+        safe_fields[PERSONAL_FIELDS_COLUMN] = (
+            normalize_personal_fields(stored)
+            if personal_fields_written(stored)
             else None
         )
     if MATCH_REJECTIONS_COLUMN in safe_fields:
@@ -5125,6 +5277,37 @@ def update_settings(
         _ = _settings_snapshot.set(None)
     if any(key in values for key in ALL_POLICY_SETTINGS):
         forget_policy()
+
+
+def modify_setting(
+    key: str, change: Callable[[str | None], str | None]
+) -> tuple[str | None, str | None]:
+    """Read and rewrite one setting in a single write transaction.
+
+    `change` gets the stored value (None when unset) and returns the value to
+    store, or None to leave it unchanged. Returns `(before, after)`; `after`
+    is `before` when nothing was written. A concurrent writer waits, so two
+    saves of different parts of one JSON setting never lose each other.
+    """
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        row = cast(
+            tuple[object] | None,
+            conn.execute("SELECT value FROM settings WHERE key = ?", (key,)).fetchone(),
+        )
+        before = None if row is None or row[0] is None else str(row[0])
+        after = change(before)
+        if after is None or after == before:
+            return before, before
+        _ = conn.execute(
+            "INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            (key, after),
+        )
+    if _settings_snapshot.get() is not None:
+        _ = _settings_snapshot.set(None)
+    if key in ALL_POLICY_SETTINGS:
+        forget_policy()
+    return before, after
 
 
 def get_save_backup_keep() -> int | None:
@@ -6076,3 +6259,4 @@ def _read_policy_settings() -> dict[str, object]:
 
 # `core.source_choices` reads the effective provider and network policy here.
 register_policy_reader(_read_policy_settings, lambda: DB_PATH)
+register_setting_io(get_setting, modify_setting)

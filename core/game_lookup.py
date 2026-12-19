@@ -587,14 +587,21 @@ _ENTRY_FIELDS: dict[str, str] = {
 
 
 def combined_thread_entry(
-    f95: dict[str, object], lc: dict[str, object]
+    f95: dict[str, object],
+    lc: dict[str, object],
+    *,
+    field_orders: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, object]:
     """One Add Game draft entry from an F95 and an LC catalog thread entry.
 
     Title, developer, cover and engine come from the shared selector with the
-    library's inputs (no personal choice), so a draft shows what the library
-    would choose; the other keys keep their own rules (F95 first).
+    library's inputs: the global field orders (`field_orders`, read from the
+    setting when not given) and no game's own choice, so a draft shows what a
+    new library game would choose; the other keys keep their own rules (F95
+    first). Values the user typed in the draft are the UI's and stay.
     """
+    from core.metadata_preferences import read_field_orders
+
     from core.sources.selection import Candidate, SelectionInputs, select_fields
 
     from core.source_choices import sites_off
@@ -617,7 +624,13 @@ def combined_thread_entry(
         for site, source in (("f95", f95), ("lc", lc))
         if source
     ]
-    decisions = select_fields(SelectionInputs(candidates, fields=tuple(_ENTRY_FIELDS)))
+    decisions = select_fields(
+        SelectionInputs(
+            candidates,
+            field_orders=read_field_orders() if field_orders is None else field_orders,
+            fields=tuple(_ENTRY_FIELDS),
+        )
+    )
     for name, key in _ENTRY_FIELDS.items():
         decision = decisions[name]
         if decision.has_candidate:

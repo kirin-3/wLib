@@ -18,6 +18,8 @@ import { readMockGames } from "./games";
 import { readMockSettings } from "./settings";
 import { sourceInUse } from "../../utils/gameSources.ts";
 import { coerceMetadataLocked, isFieldLocked, isLockableField } from "../../utils/metadataLocks.ts";
+import { choiceFor, choiceMatches, effectiveOrder, type OrderField } from "../../utils/fieldOrder.ts";
+import { readMockFieldOrders, rememberMockFields } from "./fieldPreferences";
 
 const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 const DISPLAY_NAMES: Record<string, string> = {
@@ -221,6 +223,31 @@ const chooseValues = (
     }
   }
   return chosen;
+};
+
+type MockReason = FieldExplanation["reason"];
+
+/** The winning entry of one field: the game's choice, its explicit primary, the field order, then built-in. */
+const mockWinner = (
+  game: GameRecord,
+  active: MockSourceEntry[],
+  field: string,
+  storedPrimary: string,
+): [MockSourceEntry | undefined, MockReason] => {
+  const choice = game.metadata_field_choices?.[field] ?? "";
+  const userOrder = readMockFieldOrders()[field as OrderField] ?? [];
+  const has = (entry: MockSourceEntry) => !!(entry.values[field as (typeof RESOLVED_FIELDS)[number]] ?? "").trim();
+  const slots: [MockSourceEntry | undefined, MockReason][] = [
+    [active.find((entry) => has(entry) && choiceMatches(choice, entry.site, entry.external_id)), "selected"],
+    [active.find((entry) => has(entry) && !!storedPrimary && entry.site === storedPrimary), "inherited"],
+    ...userOrder.map((site): [MockSourceEntry | undefined, MockReason] => [
+      active.find((entry) => has(entry) && entry.site === site),
+      "ordered",
+    ]),
+    [active.find(has), "automatic"],
+  ];
+  const found = slots.find(([entry]) => entry !== undefined);
+  return found ?? [undefined, "automatic"];
 };
 
 const snapshotPrevious = (game: GameRecord): Record<string, unknown> => {
@@ -602,13 +629,14 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     activeEntries[0]?.site ??
     "";
 
-  const chosen = chooseValues(activeEntries, effectivePrimary);
   const userSet: Record<string, string> = {};
   const gameMap = game as unknown as Record<string, unknown>;
+  const copied = new Set(game.metadata_personal_fields ?? []);
   for (const field of RESOLVED_FIELDS) {
-    const sourceVal = (chosen[field] || "").trim();
+    const [winner] = mockWinner(game, activeEntries, field, storedPrimary);
+    const sourceVal = (winner?.values[field] ?? "").trim();
     const storedVal = String(gameMap[field] ?? "").trim();
-    if (sourceVal && storedVal !== sourceVal) {
+    if (sourceVal && (storedVal !== sourceVal || copied.has(field))) {
       userSet[field] = sourceVal;
     }
   }
@@ -658,13 +686,37 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
   const effectivePrimary = sources.effective_primary ?? "";
   const userSet = sources.user_set ?? {};
   const gameMap = game as unknown as Record<string, unknown>;
-  const prioritized = [
-    ...active.filter((entry) => entry.site === effectivePrimary),
-    ...active.filter((entry) => entry.site !== effectivePrimary),
-  ];
+  const orders = readMockFieldOrders();
+  const choices = game.metadata_field_choices ?? {};
+  const copied = new Set(game.metadata_personal_fields ?? []);
   const fields: FieldExplanation[] = RESOLVED_FIELDS.map((field) => {
     const current = String(gameMap[field] ?? "").trim();
-    const winner = prioritized.find((entry) => (entry.values[field] ?? "").trim());
+    const choice = choices[field] ?? "";
+    const order = effectiveOrder(field as OrderField, orders[field as OrderField] ?? []);
+    const has = (entry: MockSourceEntry) => !!(entry.values[field] ?? "").trim();
+    const [winner, winnerReason] = mockWinner(game, active, field, storedPrimary);
+    const candidates = active
+      .filter(has)
+      .map((entry) => ({
+        site: entry.site,
+        external_id: entry.external_id,
+        display_name: DISPLAY_NAMES[entry.site] || entry.site,
+        value: (entry.values[field] ?? "").trim(),
+        rating_count: field === "rating" ? entry.values.rating_count ?? null : null,
+        path: "catalog" as const,
+        observed_at: MOCK_OBSERVED_AT,
+        choice: choiceFor(entry.site, entry.external_id),
+      }));
+    const locked = isLockableField(field) && isFieldLocked(game.metadata_locked, game.locked_fields, field);
+    const extra = {
+      choice,
+      dormant: choice && winnerReason !== "selected" ? choice : "",
+      personal: copied.has(field),
+      user_set: field in userSet,
+      locked,
+      order,
+      candidates,
+    };
     if (!winner) {
       return {
         field,
@@ -678,20 +730,14 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
         path: "",
         observed_at: "",
         origin: null,
+        ...extra,
       };
     }
     const candidate = (winner.values[field] ?? "").trim();
-    const protectedField =
-      (isLockableField(field) && isFieldLocked(game.metadata_locked, game.locked_fields, field)) ||
-      field in userSet;
-    const reason = protectedField
-      ? "protected"
-      : storedPrimary && winner.site === storedPrimary
-        ? "inherited"
-        : "automatic";
+    const protectedField = locked || field in userSet;
     return {
       field,
-      reason,
+      reason: protectedField ? "protected" : winnerReason,
       value: protectedField ? current : candidate,
       rating_count: field === "rating"
         ? (protectedField ? game.rating_count : winner.values.rating_count) ?? null
@@ -703,6 +749,7 @@ export const mockGetGameFieldExplanations = (gameId: number): GameFieldExplanati
       path: "catalog",
       observed_at: "",
       origin: null,
+      ...extra,
     };
   });
   return {
@@ -837,12 +884,15 @@ export const mockResetGameFields = (
       error_code: "field_locked",
     };
   }
-  const previous = snapshotPrevious(game);
   const info = mockGetGameSources(gameId);
   const userSet = info.user_set || {};
-  const updated: GameRecord = { ...game };
+  const copied = game.metadata_personal_fields ?? [];
+  const updated: GameRecord = {
+    ...game,
+    metadata_personal_fields: copied.filter((field) => !fields.includes(field)),
+  };
   const updatedMap = updated as unknown as Record<string, unknown>;
-  let changed = false;
+  let changed = copied.some((field) => fields.includes(field));
   for (const field of fields) {
     if (userSet[field]) {
       updatedMap[field] = userSet[field];
@@ -851,5 +901,5 @@ export const mockResetGameFields = (
   }
   games[index] = updated;
   writeMockGames(games);
-  return { success: true, changed, previous };
+  return { success: true, changed, previous: rememberMockFields(game, updated, fields) };
 };

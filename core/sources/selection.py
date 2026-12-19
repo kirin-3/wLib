@@ -8,17 +8,20 @@ inputs; nothing here reads settings, the database or the network:
 - `candidates`: one per eligible listing, already filtered for sites turned
   off, ignored identities, LC tier and withdrawals.
 - `protected`: fields whose current library value stays (locks, user edits).
-- `field_choice`: a per-field site choice (empty until source preferences).
+- `field_choice`: the game's per-field choice, a provider id or an exact
+  listing `"site:id"` (library only; Discover and drafts pass none).
 - `explicit_primary`: the user's saved primary site, '' when none was saved.
-- `global_order`: the user's site order (empty until source preferences).
+- `field_orders`: the user's global order per field (`metadata_field_order`).
 - `restricted`: `(site, field)` pairs this context cannot use (Discover never
   loads LewdCorner images, for example).
 - `current`: the library's current values, for retained explanations.
 
 Each decision says why its value won: `protected`, `selected` (per-field
-choice), `inherited` (explicit primary or the user's order), `automatic` (the
-built-in order) or `retained` (no eligible candidate; the current value stays).
-A built-in default is never reported as an explicit primary.
+choice), `inherited` (explicit primary), `ordered` (the user's field order),
+`automatic` (the built-in order) or `retained` (no eligible candidate; the
+current value stays). A built-in default is never reported as an explicit
+primary. A per-field choice that gave nothing stays stored (dormant) and is
+named in `FieldDecision.dormant` so the UI can explain the fallback.
 """
 
 from __future__ import annotations
@@ -28,10 +31,13 @@ from dataclasses import dataclass, field
 from typing import Literal
 
 from core import database
+from core.source_choices import normalize_listing_id
 from core.sources.base import RESOLVED_FIELDS, builtin_provider_order
 from core.sources.fields import AcquisitionPath
 
-Reason = Literal["protected", "selected", "inherited", "automatic", "retained"]
+Reason = Literal[
+    "protected", "selected", "inherited", "ordered", "automatic", "retained"
+]
 
 
 @dataclass(frozen=True)
@@ -60,7 +66,9 @@ class SelectionInputs:
     protected: frozenset[str] = frozenset()
     field_choice: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
     explicit_primary: str = ""
-    global_order: Sequence[str] = ()
+    field_orders: Mapping[str, Sequence[str]] = field(
+        default_factory=lambda: dict[str, Sequence[str]]()
+    )
     restricted: frozenset[tuple[str, str]] = frozenset()
     current: Mapping[str, object] = field(default_factory=lambda: dict[str, object]())
     fields: Sequence[str] = RESOLVED_FIELDS
@@ -85,6 +93,8 @@ class FieldDecision:
     external_id: str = ""
     path: str = ""
     observed_at: str = ""
+    # The per-field choice that could not supply a value ('' when none).
+    dormant: str = ""
 
     @property
     def has_candidate(self) -> bool:
@@ -95,11 +105,12 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _ordered(inputs: SelectionInputs) -> list[tuple[Candidate, Reason]]:
-    """Candidates in priority order with the reason a win in that slot gets.
+def _ordered(inputs: SelectionInputs, name: str) -> list[tuple[Candidate, Reason]]:
+    """Candidates of field `name` in priority order with the reason a win gets.
 
     Sorted first, so the input order never matters: built-in provider order,
-    then site and listing id.
+    then site and listing id. The explicit primary comes before the field's
+    global order; a calculated default primary is never passed in.
     """
     by_builtin = sorted(
         inputs.candidates,
@@ -111,15 +122,20 @@ def _ordered(inputs: SelectionInputs) -> list[tuple[Candidate, Reason]]:
     )
     primary = database.normalize_primary_source(inputs.explicit_primary)
     user_order = [
-        str(site).strip().lower() for site in inputs.global_order if str(site).strip()
+        str(site).strip().lower()
+        for site in inputs.field_orders.get(name, ())
+        if str(site).strip()
     ]
-    preferred: list[str] = [*([primary] if primary else []), *user_order]
+    preferred: list[tuple[str, Reason]] = [
+        *([(primary, "inherited")] if primary else []),
+        *((site, "ordered") for site in user_order),
+    ]
     ordered: list[tuple[Candidate, Reason]] = []
     seen: set[int] = set()
-    for site in preferred:
+    for site, reason in preferred:
         for index, item in enumerate(by_builtin):
             if index not in seen and item.site == site:
-                ordered.append((item, "inherited"))
+                ordered.append((item, reason))
                 seen.add(index)
     for index, item in enumerate(by_builtin):
         if index not in seen:
@@ -127,18 +143,30 @@ def _ordered(inputs: SelectionInputs) -> list[tuple[Candidate, Reason]]:
     return ordered
 
 
+def choice_matches(item: Candidate, choice: str) -> bool:
+    """Whether a per-field choice (`"site"` or `"site:id"`) names `item`."""
+    site, sep, external_id = choice.partition(":")
+    if item.site != site:
+        return False
+    return not sep or normalize_listing_id(site, item.external_id) == (
+        normalize_listing_id(site, external_id)
+    )
+
+
 def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
     """Decide every field in `inputs.fields`; deterministic for equal inputs."""
-    ordered = _ordered(inputs)
     decisions: dict[str, FieldDecision] = {}
     for name in inputs.fields:
+        ordered = _ordered(inputs, name)
         winner: tuple[Candidate, Reason] | None = None
-        choice = str(inputs.field_choice.get(name) or "").strip().lower()
+        raw_choice = str(inputs.field_choice.get(name) or "").strip()
+        site_part, sep, id_part = raw_choice.partition(":")
+        choice = f"{site_part.lower()}{sep}{id_part}"
         slots: list[tuple[Candidate, Reason]] = [
             *(
                 (item, "selected")
                 for item, _ in ordered
-                if choice and item.site == choice
+                if choice and choice_matches(item, choice)
             ),
             *ordered,
         ]
@@ -156,10 +184,11 @@ def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
         )
         if winner is None:
             decisions[name] = FieldDecision(
-                name, "retained", current, rating_count=current_count
+                name, "retained", current, rating_count=current_count, dormant=choice
             )
             continue
         item, reason = winner
+        dormant = choice if choice and reason != "selected" else ""
         value = _text(item.values.get(name))
         # Rating and review count stay one pair: a missing count stays unknown.
         count = (
@@ -179,6 +208,7 @@ def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
             item.external_id,
             evidence.path,
             evidence.observed_at,
+            dormant,
         )
     return decisions
 

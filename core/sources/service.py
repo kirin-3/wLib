@@ -15,6 +15,7 @@ from typing import cast, final
 from core import database, lewdcorner
 from core.catalog import CATALOG_FILE
 from core.metadata_locks import is_field_locked
+from core.metadata_preferences import FIELD_ORDER_SETTING, normalize_field_orders
 from core import game_lookup
 from core.source_choices import sites_off
 from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
@@ -358,6 +359,14 @@ def resolve_games(
             stored_evidence = read_evidence(list(fresh_rows), connection=conn)
             # Settings changed while the catalog was read: decide again.
             now = _Eligibility.now()
+            # The global field orders as they are at commit time.
+            order_row = cast(
+                tuple[object] | None,
+                conn.execute(
+                    "SELECT value FROM settings WHERE key = ?", (FIELD_ORDER_SETTING,)
+                ).fetchone(),
+            )
+            orders = normalize_field_orders(order_row[0] if order_row else "")
             if catalog_on != _catalog_available():
                 # A catalog toggle invalidates the batch, including group links.
                 continue
@@ -563,6 +572,7 @@ def resolve_games(
                         active_refs,
                         effective_values,
                         evidence=evidence_by_site,
+                        orders=orders,
                     )
                     chosen = chosen_values(decisions, candidates)
                     forced = force_fields.get(gid) if force_fields else None
@@ -614,16 +624,24 @@ def resolve_games(
 def effective_source_state(
     game: Mapping[str, object],
     sources: Sequence[SourceRef],
+    *,
+    catalog: Mapping[str, Mapping[str, SourceValues]] | None = None,
+    catalog_on: bool | None = None,
+    owned: frozenset[str] | None = None,
 ) -> tuple[dict[str, SourceValues], dict[str, dict[str, FieldEvidence]]]:
     """Current effective values and their evidence per active source (read-only).
 
     The same rules as a resolve pass, without writing anything and without
     any network request: catalog values are read from the local catalog.
+    A caller that checks many games passes `catalog` (values per site and
+    listing id, read in batches), `catalog_on` and `owned` once.
     """
     raw_id = game.get("id")
     gid = int(str(raw_id)) if raw_id is not None else -1
-    catalog_on = _catalog_available()
-    owned = _owned_dlsite_worknos()
+    if catalog_on is None:
+        catalog_on = _catalog_available()
+    if owned is None:
+        owned = _owned_dlsite_worknos()
     stored_states = (
         database.get_game_source_states([gid]).get(gid, {}) if gid > 0 else {}
     )
@@ -663,7 +681,9 @@ def effective_source_state(
             if obs.site == ref.site and obs.external_id == ref.external_id
         ]
         cat_vals: SourceValues = {}
-        if catalog_on:
+        if catalog_on and catalog is not None:
+            cat_vals = catalog.get(ref.site, {}).get(ref.external_id, {})
+        elif catalog_on:
             provider = get_provider(ref.site)
             if provider is not None:
                 cat_vals = provider.catalog_values([ref]).get(ref.external_id, {})

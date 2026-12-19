@@ -53,6 +53,16 @@ import {
   mockSetGameSourceIgnored,
   mockSetGameSourceListing,
 } from "./sources";
+import {
+  mockCopyGameFieldValue,
+  mockGetMetadataFieldOrders,
+  mockPreviewMetadataFieldOrder,
+  mockResetMetadataFieldOrders,
+  mockSetGameFieldChoice,
+  mockSetMetadataFieldOrder,
+  mockUndoMetadataFieldOrder,
+  undoMockFields,
+} from "./fieldPreferences";
 import { MockStorage } from "./storage";
 import { installMockNativeDrop, respondMockNativeDrop, saveMockDraftCover } from "./nativeDrop";
 import { MockUnityDecensor } from "./unityDecensor";
@@ -946,6 +956,9 @@ export class MockBackend {
         return { success: true, mock: true, id, title: game.title, metadata_pending: metadataPending };
       }
       case "update_game": {
+        if (isRecord(args[1]) && "field_undo_token" in args[1]) {
+          return undoMockFields(Number(args[0]), args[1].field_undo_token);
+        }
         const games = readMockGames();
         const fields = isRecord(args[1]) ? { ...args[1] } : {};
         const current = games.find(game => game.id === Number(args[0]));
@@ -3431,6 +3444,32 @@ export class MockBackend {
         return mockGetGameSources(Number(args[0]));
       case "get_game_field_explanations":
         return mockGetGameFieldExplanations(Number(args[0]));
+      case "get_metadata_field_orders":
+        return mockGetMetadataFieldOrders();
+      case "preview_metadata_field_order":
+        return mockPreviewMetadataFieldOrder(args[0], args[1]);
+      case "set_metadata_field_order":
+        return mockSetMetadataFieldOrder(args[0], args[1]);
+      case "reset_metadata_field_orders":
+        return mockResetMetadataFieldOrders();
+      case "undo_metadata_field_order":
+        return mockUndoMetadataFieldOrder(args[0]);
+      case "set_game_field_choice": {
+        // Follow shows the followed listing's value at once, like the resolver.
+        const explained = mockGetGameFieldExplanations(Number(args[0]));
+        const row = explained.fields?.find((item) => item.field === args[1]);
+        const match = row?.candidates?.find((item) => item.choice === args[2]);
+        return mockSetGameFieldChoice(Number(args[0]), args[1], args[2], match?.value);
+      }
+      case "copy_game_field_value": {
+        const explained = mockGetGameFieldExplanations(Number(args[0]));
+        const row = explained.fields?.find((item) => item.field === args[1]);
+        const wantedId = String(args[3] ?? "");
+        const match = row?.candidates?.find(
+          (item) => item.site === args[2] && (!wantedId || item.external_id === wantedId),
+        );
+        return mockCopyGameFieldValue(Number(args[0]), args[1], args[2], match?.value ?? "");
+      }
       case "set_game_primary_source":
         return mockSetGamePrimarySource(Number(args[0]), String(args[1] ?? ""));
       case "get_game_source_listings":

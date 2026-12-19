@@ -804,7 +804,26 @@ def test_field_explanations_read_local_data_only(env_with_catalog, monkeypatch):
     assert reply["primary_explicit"] is False
     fields = {item["field"]: item for item in reply["fields"]}
     assert fields["title"]["reason"] == "retained"
-    assert fields["developer"] == {
+    developer = dict(fields["developer"])
+    extras = {
+        key: developer.pop(key)
+        for key in (
+            "choice",
+            "dormant",
+            "personal",
+            "user_set",
+            "locked",
+            "order",
+            "candidates",
+        )
+    }
+    assert extras["choice"] == ""
+    assert extras["dormant"] == ""
+    assert extras["personal"] is False
+    assert extras["locked"] is False
+    assert extras["candidates"] == []
+    assert isinstance(extras["order"], list) and extras["order"]
+    assert developer == {
         "field": "developer",
         "reason": "retained",
         "value": "Me",

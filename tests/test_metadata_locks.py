@@ -805,3 +805,42 @@ def test_site_turned_off_gives_no_late_value(monkeypatch):
         if obs.field == "engine"
     ]
     assert stored == ["Ren'Py"]
+
+
+def test_copied_equal_value_is_never_adopted_or_replaced():
+    """configure-metadata-preferences: an explicit copy stays personal."""
+    api = _new_api()
+    try:
+        game_id = database.add_game("Copy", "", _THREAD)
+        assert game_id is not None
+        # Copy before any automatic baseline exists.
+        assert _page(game_id, {"overview": "Same text"}, "2026-11-01T00:00:00Z")
+        assert api.copy_game_field_value(game_id, "overview", "f95")["success"]
+        _ = _resolve(game_id)
+        game = _get_game_record(game_id)
+        assert game["overview"] == "Same text"
+        assert game["metadata_personal_fields"] == ["overview"]
+        raw = database.get_game(game_id)
+        assert raw is not None
+        baseline = json.loads(str(raw["thread_details_baseline"] or "{}"))
+        assert "overview" not in baseline
+        assert _origin(game_id, "overview") is None
+        assert _page(game_id, {"overview": "New text"}, "2026-11-02T00:00:00Z")
+        _ = _resolve(game_id)
+        assert _get_game_record(game_id)["overview"] == "Same text"
+        # Site ratings stay read-only: they cannot be copied.
+        refused = api.copy_game_field_value(game_id, "rating", "f95")
+        assert refused["error_code"] == "invalid_field"
+    finally:
+        api.source_resolver.shutdown()
+
+
+def test_locked_blank_stays_blank_under_a_field_order():
+    game_id = database.add_game("Game", "", _THREAD)
+    assert game_id is not None
+    _ = database.update_game(game_id, {"locked_fields": ["overview"]})
+    database.update_setting("metadata_field_order", '{"overview": ["f95"]}')
+    assert _page(game_id, {"overview": "Source text"}, "2026-11-01T00:00:00Z")
+    _ = _resolve(game_id)
+    assert _get_game_record(game_id)["overview"] == ""
+    assert _origin(game_id, "overview") is None

@@ -501,6 +501,7 @@ class ApiBase:
         self._web_media_converter: Converter | None = None
         _ = atexit.register(self._web_media_shutdown)
         from core.catalog_discover import DiscoverIndex
+        from core.metadata_preferences import read_field_orders
         from core.game_match import ExactNameCache
         from core.match_review import MatchReviewWorker
 
@@ -519,6 +520,7 @@ class ApiBase:
                 get_data_dir(),
                 enabled=self._catalog_enabled,
                 sites_off=source_choices.sites_off,
+                field_orders=read_field_orders,
                 on_ready=self._on_discover_index_ready,
                 on_stale=self.match_review.invalidate,
             )
@@ -531,6 +533,16 @@ class ApiBase:
         from collections import OrderedDict
         from core.api_mixins.types import MigrateUndoSnapshot
 
+        # Undo of global field order changes: token -> {field: (written,
+        # previous)}. In memory only; an Undo restores a field only while it
+        # still holds the order the change wrote.
+        self._field_order_undo_lock: threading.Lock = threading.Lock()
+        self._field_order_undo: OrderedDict[
+            str, dict[str, tuple[list[str], list[str]]]
+        ] = OrderedDict()
+        self._game_field_undo: OrderedDict[
+            str, tuple[database.FieldSnapshot, database.FieldSnapshot]
+        ] = OrderedDict()
         self._migrate_undo_lock: threading.Lock = threading.Lock()
         self._migrate_undo_store: OrderedDict[str, MigrateUndoSnapshot] = OrderedDict()
         # Keep each review batch independent of the smaller migration history.
@@ -554,6 +566,30 @@ class ApiBase:
         )
         if not self._catalog_held:
             self._start_startup_catalog_work()
+
+    def _field_orders_changed(self) -> None:
+        """Apply saved orders: Discover cards and every unprotected game field."""
+        self._invalidate_discover_index()
+        # In batches on the resolver thread; each batch reads the orders again
+        # inside its write transaction and keeps locks and edits made meanwhile.
+        self.source_resolver.enqueue(None)
+        self._post_ui_event("wlib-field-orders-changed")
+
+    def _remember_game_field_undo(
+        self, before: database.FieldSnapshot
+    ) -> dict[str, object]:
+        import secrets
+
+        game = database.get_game(before.game_id)
+        if game is None:
+            return {}
+        after = database.field_snapshot(game, before.fields)
+        token = secrets.token_urlsafe(18)
+        with self._field_order_undo_lock:
+            self._game_field_undo[token] = (before, after)
+            while len(self._game_field_undo) > 20:
+                _ = self._game_field_undo.popitem(last=False)
+        return {"field_undo_token": token}
 
     def _load_webview_module(self) -> WebviewModule | None:
         import importlib
@@ -1209,6 +1245,7 @@ class ApiBase:
         from core.source_choices import current_policy
 
         self._game_match_cache.clear()
+        self._post_ui_event("wlib-field-orders-changed")
         self._invalidate_discover_index()
         self._download_queue.apply_policy()
         policy = current_policy()

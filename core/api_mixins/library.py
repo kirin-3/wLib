@@ -2045,6 +2045,48 @@ class LibraryMixin(ApiBase):
         updated_fields: dict[str, object] = dict(
             cast(Mapping[str, object], fields or {})
         )
+        if {
+            database.FIELD_CHOICES_COLUMN,
+            database.PERSONAL_FIELDS_COLUMN,
+        } & updated_fields.keys():
+            return {
+                "success": False,
+                "error_code": "invalid_fields",
+                "error": "Use Follow, Copy or Reset to change field preferences.",
+            }
+        if "field_undo_token" in updated_fields:
+            token = updated_fields["field_undo_token"]
+            with self._field_order_undo_lock:
+                undo = (
+                    self._game_field_undo.get(token) if isinstance(token, str) else None
+                )
+                if (
+                    undo is None
+                    or undo[0].game_id != coerced_id
+                    or len(updated_fields) != 1
+                ):
+                    return {
+                        "success": False,
+                        "error_code": "undo_expired",
+                        "error": "This field change cannot be undone.",
+                    }
+                _ = self._game_field_undo.pop(str(token))
+            try:
+                if not database.undo_field_change(*undo):
+                    return {
+                        "success": False,
+                        "error_code": "changed_since",
+                        "error": "The field changed again. Your newer value was kept.",
+                    }
+            except sqlite3.Error as exc:
+                return {
+                    "success": False,
+                    "error": str(exc) or "Could not restore the field",
+                }
+            self.cover_cache.wake()
+            self._schedule_steam_sync()
+            return {"success": True, "changed_game_ids": [coerced_id]}
+
         # Only the installer records install activity.
         _ = updated_fields.pop("last_installed_at", None)
         # Only Allow (`allow_launch_commands`) and a saved command end a review.

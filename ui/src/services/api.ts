@@ -1773,6 +1773,10 @@ export interface GameRecord {
    * `null` when never chosen; `{}` after an explicit clear.
    */
   source_listings?: Record<string, string> | null;
+  /** The source each field follows (`{field: "site" | "site:id"}`); null when never chosen. */
+  metadata_field_choices?: Record<string, string> | null;
+  /** Fields copied as personal values; null when never written. */
+  metadata_personal_fields?: string[] | null;
   /** Local only: no unsolicited catalog suggestions. Explicit search still works. */
   match_excluded?: boolean;
   /** Rejected catalog identities (`kind:id`); groups sharing one are never suggested. */
@@ -2835,7 +2839,7 @@ export interface GameSourcesResponse extends ApiBasicResponse {
 }
 
 /** Why a shared field shows its value (metadata-resolution foundations). */
-export type FieldDecisionReason = "protected" | "selected" | "inherited" | "automatic" | "retained";
+export type FieldDecisionReason = "protected" | "selected" | "inherited" | "ordered" | "automatic" | "retained";
 
 /** How wLib obtained an observation; "unknown" for values stored before field evidence. */
 export type FieldEvidencePath = "" | "catalog" | "page" | "live" | "purchase" | "extension" | "unknown";
@@ -2867,6 +2871,92 @@ export interface FieldExplanation {
   observed_at: string;
   /** Where the stored value was last applied from; null when unknown. */
   origin: FieldOriginInfo | null;
+  /** The game's choice for this field: a provider id or `site:id`; "" inherits. */
+  choice?: string;
+  /** The same choice when it gives no value now (the fallback is shown). */
+  dormant?: string;
+  /** True when the field holds a value copied as personal (Copy). */
+  personal?: boolean;
+  /** True when the value is the user's (edited, cleared or copied). */
+  user_set?: boolean;
+  locked?: boolean;
+  /** The full effective global order of this field. */
+  order?: string[];
+  /** Every listing with a value for this field now. */
+  candidates?: FieldCandidate[];
+}
+
+/** One listing's current value of a field, for the comparison in game details. */
+export interface FieldCandidate {
+  site: string;
+  external_id: string;
+  display_name: string;
+  value: string;
+  rating_count: number | null;
+  path: FieldEvidencePath;
+  observed_at: string;
+  /** The choice that following this listing saves (`f95`, `lc` or `site:id`). */
+  choice: string;
+}
+
+/** A field the global order applies to (`metadata_preferences.ORDERABLE_FIELDS`). */
+export type OrderableField =
+  | "title"
+  | "developer"
+  | "cover_image_path"
+  | "rating"
+  | "engine"
+  | "overview"
+  | "original_title"
+  | "language";
+
+export interface FieldOrderProvider {
+  site: string;
+  display_name: string;
+  /** False when the site is turned off on this device: kept in the order, skipped. */
+  enabled: boolean;
+}
+
+export interface FieldOrderRow {
+  field: OrderableField;
+  /** The stored order (sparse); [] when automatic. */
+  order: string[];
+  automatic: boolean;
+  /** Every provider that can give the field, in effective order. */
+  providers: FieldOrderProvider[];
+}
+
+export interface FieldOrdersResponse extends ApiBasicResponse {
+  fields?: FieldOrderRow[];
+  field?: string;
+}
+
+export interface FieldOrderChangeResponse extends FieldOrdersResponse {
+  changed?: boolean;
+  /** Pass to `undoMetadataFieldOrder`; "" when nothing changed. */
+  undo_token?: string;
+}
+
+export interface FieldOrderPreviewSample {
+  game_id: number;
+  title: string;
+  before: string;
+  after: string;
+  site: string;
+}
+
+export interface FieldOrderPreviewResponse extends ApiBasicResponse {
+  field?: string;
+  /** Games whose field would change. */
+  changed?: number;
+  /** Games whose field differs but stays (lock, edit, copy, blank). */
+  kept?: number;
+  checked?: number;
+  samples?: FieldOrderPreviewSample[];
+}
+
+export interface CopyFieldResponse extends SourceActionResponse {
+  value?: string;
 }
 
 export interface GameFieldExplanationsResponse extends ApiBasicResponse {
@@ -2878,6 +2968,7 @@ export interface GameFieldExplanationsResponse extends ApiBasicResponse {
 }
 
 export interface SourceActionResponse extends ApiBasicResponse {
+  changed_game_ids?: number[];
   changed?: boolean;
   previous?: Record<string, unknown>;
 }
@@ -5126,6 +5217,44 @@ class ApiService {
 
   async resetGameFields(gameId: number, fields: string[]): Promise<SourceActionResponse> {
     return this.invokeLibraryChange<SourceActionResponse>("reset_game_fields", gameId, fields);
+  }
+
+  /** The global source order of each field. */
+  async getMetadataFieldOrders(): Promise<FieldOrdersResponse> {
+    return this.invoke<FieldOrdersResponse>("get_metadata_field_orders");
+  }
+
+  /** What an order would change, without saving it. Local data only. */
+  async previewMetadataFieldOrder(field: OrderableField, order: string[]): Promise<FieldOrderPreviewResponse> {
+    return this.invoke<FieldOrderPreviewResponse>("preview_metadata_field_order", field, order);
+  }
+
+  /** Save one field's order ([] resets it); other fields keep theirs. */
+  async setMetadataFieldOrder(field: OrderableField, order: string[]): Promise<FieldOrderChangeResponse> {
+    return this.invokeLibraryChange<FieldOrderChangeResponse>("set_metadata_field_order", field, order);
+  }
+
+  async resetMetadataFieldOrders(): Promise<FieldOrderChangeResponse> {
+    return this.invokeLibraryChange<FieldOrderChangeResponse>("reset_metadata_field_orders");
+  }
+
+  async undoMetadataFieldOrder(token: string): Promise<FieldOrdersResponse> {
+    return this.invokeLibraryChange<FieldOrdersResponse>("undo_metadata_field_order", token);
+  }
+
+  /** Follow a listing for one field of a game; "" inherits again. */
+  async setGameFieldChoice(gameId: number, field: OrderableField, choice: string): Promise<SourceActionResponse> {
+    return this.invokeLibraryChange<SourceActionResponse>("set_game_field_choice", gameId, field, choice);
+  }
+
+  /** Copy a listing's current value of a field as the game's personal value. */
+  async copyGameFieldValue(
+    gameId: number,
+    field: OrderableField,
+    site: string,
+    externalId: string,
+  ): Promise<CopyFieldResponse> {
+    return this.invokeLibraryChange<CopyFieldResponse>("copy_game_field_value", gameId, field, site, externalId);
   }
 
   async getOwnershipReview(): Promise<OwnershipReviewResponse> {

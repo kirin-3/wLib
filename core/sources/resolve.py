@@ -14,6 +14,7 @@ from urllib.parse import urlsplit, urlunsplit
 from core import database, f95zone, lewdcorner
 from core.f95_rating import parse_f95_rating_text_count, parse_f95_review_count
 from core.metadata_locks import effective_locked_fields
+from core.metadata_preferences import field_choices, personal_fields, read_field_orders
 from core.source_tags import clean_tags
 from core.sources.base import (
     RESOLVED_FIELDS,
@@ -171,14 +172,21 @@ def decide(
     primary: str | None = None,
     evidence: Mapping[str, Mapping[str, FieldEvidence]] | None = None,
     protected: frozenset[str] | None = None,
+    orders: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[dict[str, FieldDecision], list[Candidate]]:
-    """Run the shared selector for one library game."""
+    """Run the shared selector for one library game.
+
+    The game's own field choices come from its row; `orders` are the global
+    field orders (read from the setting when not given).
+    """
     candidates = candidates_for(sources, values, evidence)
     decisions = select_fields(
         SelectionInputs(
             candidates,
             protected=protected or frozenset(),
+            field_choice=field_choices(game),
             explicit_primary=explicit_primary(game, primary),
+            field_orders=read_field_orders() if orders is None else orders,
             current=game,
         )
     )
@@ -190,17 +198,22 @@ def choose(
     sources: Sequence[SourceRef],
     values: Mapping[str, SourceValues],
     primary: str | None = None,
+    *,
+    orders: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, object]:
-    """Pure field chooser (design D5), through the shared selector.
+    """Field chooser (design D5), through the shared selector.
 
-    Applies rules 2 and 3 of `game-sources`: the explicit primary source first,
-    then the default order (F95, LC, DLsite, VNDB, Ryuugames, ...). Fields where
-    no source has a value are omitted. Rating and `rating_count` move together
-    as one field. Input order never changes the result.
+    Applies rules 2 and 3 of `game-sources`: the game's field choice, the
+    explicit primary source, the global field order, then the default order
+    (F95, LC, DLsite, VNDB, Ryuugames, ...). Fields where no source has a
+    value are omitted. Rating and `rating_count` move together as one field.
+    Input order never changes the result.
     """
     if not sources:
         return {}
-    decisions, candidates = decide(game, sources, values, primary=primary)
+    decisions, candidates = decide(
+        game, sources, values, primary=primary, orders=orders
+    )
     return chosen_values(decisions, candidates)
 
 
@@ -281,6 +294,9 @@ def apply_choice_detailed(
     accepted: set[str] = set()
     forced_set = force_fields or frozenset()
     locked = effective_locked_fields(row)
+    # A copied value stays personal even when it equals the source value: it
+    # is never applied over, and never adopted as an automatic baseline.
+    copied = personal_fields(row)
     baseline = _decode_baseline(row.get(BASELINE_COLUMN))
     new_baseline: dict[str, object] = {
         key: baseline[key] for key in _ALL_BASELINE_KEYS if key in baseline
@@ -308,6 +324,8 @@ def apply_choice_detailed(
 
         if forced or field in SOURCE_ONLY_FIELDS:
             should_apply = True
+        elif field in copied:
+            pass
         elif has_baseline:
             if values_equal(field, stored_text, base_text):
                 should_apply = True
@@ -364,8 +382,13 @@ def apply_choice_detailed(
 def user_set_fields(
     row: Mapping[str, object], chosen: Mapping[str, object]
 ) -> dict[str, str]:
-    """Map each user-set resolved field whose source value differs to that source value."""
+    """Map each user-set resolved field whose source value differs to that source value.
+
+    A field copied as a personal value (Copy) is included even when it still
+    equals the source value.
+    """
     baseline = _decode_baseline(row.get(BASELINE_COLUMN))
+    copied = personal_fields(row)
     diffs: dict[str, str] = {}
     for field in RESOLVED_FIELDS:
         if field not in chosen or field in SOURCE_ONLY_FIELDS:
@@ -374,6 +397,9 @@ def user_set_fields(
         if not source_val:
             continue
         stored_val = str(normalize_detail(field, row.get(field)))
+        if field in copied:
+            diffs[field] = source_val
+            continue
         if values_equal(field, stored_val, source_val):
             continue
         raw_base = baseline.get(field) if field in baseline else None

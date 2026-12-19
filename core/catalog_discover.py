@@ -15,7 +15,7 @@ import sqlite3
 import threading
 import time
 from collections import defaultdict
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -29,6 +29,11 @@ from core.catalog_format import (
     LISTING_RELATIONS,
     LISTING_RELATIONS_TABLE,
 )
+from core.metadata_preferences import (
+    normalize_field_orders,
+    orders_key,
+    read_field_orders,
+)
 from core.store_links import MATCHABLE_SOURCES
 from core.tag_keys import normalize_text, tag_key
 
@@ -41,6 +46,9 @@ META_BUILT_AT = "built_at"
 # The effective sites turned off on this device when the index was built,
 # sorted and comma-separated. An index is current only for the same set.
 META_SITES_OFF = "sites_off"
+# The global field orders of the card fields when the index was built
+# (`metadata_preferences.orders_key`). Missing in older indexes: no orders.
+META_FIELD_ORDERS = "field_orders"
 
 SITE_ORDER: tuple[str, ...] = (
     "f95",
@@ -747,13 +755,16 @@ def _sort_title(title: str) -> str:
 CARD_FIELDS: tuple[str, ...] = ("title", "developer", "cover_image_path", "engine")
 
 
-def card_fields(entries: Iterable[Entry]) -> dict[str, str]:
+def card_fields(
+    entries: Iterable[Entry], orders: Mapping[str, Sequence[str]] | None = None
+) -> dict[str, str]:
     """A group's title, developer, cover and engine through the shared selector.
 
-    Discover inputs: catalog evidence only, no personal choice (no primary,
-    no per-field choice) and covers the window may load (`card_cover_url`
-    already empties a LewdCorner image, so it gives no candidate). With the
-    same inputs the library and Add Game choose the same values.
+    Discover inputs: catalog evidence only, the global field `orders` and no
+    game's own choice (no primary, no per-field choice), and covers the
+    window may load (`card_cover_url` already empties a LewdCorner image, so
+    it gives no candidate). With the same inputs the library and Add Game
+    choose the same values.
     """
     from core.sources.selection import Candidate, SelectionInputs, select_fields
 
@@ -770,19 +781,24 @@ def card_fields(entries: Iterable[Entry]) -> dict[str, str]:
         )
         for entry in entries
     ]
-    decisions = select_fields(SelectionInputs(candidates, fields=CARD_FIELDS))
+    decisions = select_fields(
+        SelectionInputs(candidates, field_orders=orders or {}, fields=CARD_FIELDS)
+    )
     return {name: decisions[name].value for name in CARD_FIELDS}
 
 
 def _card(
-    key: str, members: list[Entry], steam: Mapping[Node, list[str]]
+    key: str,
+    members: list[Entry],
+    steam: Mapping[Node, list[str]],
+    orders: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[tuple[object, ...], dict[str, tuple[str, bool]], set[tuple[str, str]]]:
     """The `games` row of a group, its tags (key -> name) and its identities."""
     by_site = {entry.site: entry for entry in members}
     today = datetime.now(UTC).strftime("%Y-%m-%d")
     ordered = [by_site[site] for site in SITE_ORDER if site in by_site]
     f95, lc = by_site.get("f95"), by_site.get("lc")
-    shown = card_fields(ordered)
+    shown = card_fields(ordered, orders)
     title = shown["title"]
     developer = shown["developer"]
     version, latest = lewdcorner.pick_latest(
@@ -914,6 +930,7 @@ def build_index(
     *,
     catalog_sha256: str = "",
     sites_off: Iterable[str] = (),
+    field_orders: Mapping[str, Sequence[str]] | None = None,
 ) -> BuildResult:
     """Build the index from a catalog file into `target`, replacing it atomically.
 
@@ -927,6 +944,7 @@ def build_index(
     """
     started = time.monotonic()
     off = frozenset(site for site in sites_off if site in SITE_BITS)
+    orders = normalize_field_orders(dict(field_orders or {}))
     source = Path(catalog_path)
     with closing(sqlite3.connect(source.as_uri() + "?mode=ro", uri=True)) as conn:
         tables = _tables(conn)
@@ -965,7 +983,7 @@ def build_index(
                 if not enabled:
                     continue
                 carded.add(key)
-                row, tags, ids = _card(key, enabled, steam)
+                row, tags, ids = _card(key, enabled, steam, orders)
                 rows.append(row)
                 for tag, name in tags.items():
                     tag_counts[tag] += 1
@@ -1018,6 +1036,7 @@ def build_index(
                         (META_FORMAT, str(INDEX_FORMAT)),
                         (META_CATALOG_SHA256, catalog_sha256),
                         (META_SITES_OFF, sites_off_key(off)),
+                        (META_FIELD_ORDERS, orders_key(orders, CARD_FIELDS)),
                         (
                             META_BUILT_AT,
                             datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.%fZ"),
@@ -1063,15 +1082,20 @@ def index_meta(path: str | os.PathLike[str]) -> dict[str, str]:
 
 
 def index_is_current(
-    path: str | os.PathLike[str], catalog_sha256: str, sites_off: Iterable[str] = ()
+    path: str | os.PathLike[str],
+    catalog_sha256: str,
+    sites_off: Iterable[str] = (),
+    field_orders: Mapping[str, Sequence[str]] | None = None,
 ) -> bool:
     """True when the index exists, has this layout and was built from this
-    catalog for this set of turned-off sites."""
+    catalog for this set of turned-off sites and these card field orders."""
     meta = index_meta(path)
     return (
         meta.get(META_FORMAT) == str(INDEX_FORMAT)
         and meta.get(META_CATALOG_SHA256) == catalog_sha256
         and meta.get(META_SITES_OFF, "") == sites_off_key(sites_off)
+        and meta.get(META_FIELD_ORDERS, "{}")
+        == orders_key(field_orders or {}, CARD_FIELDS)
     )
 
 
@@ -1087,6 +1111,7 @@ class DiscoverIndex:
         *,
         enabled: Callable[[], bool],
         sites_off: Callable[[], Iterable[str]] = lambda: (),
+        field_orders: Callable[[], Mapping[str, Sequence[str]]] = lambda: {},
         on_ready: Callable[[], None] | None = None,
         on_stale: Callable[[], None] | None = None,
     ) -> None:
@@ -1099,6 +1124,8 @@ class DiscoverIndex:
         self._enabled: Callable[[], bool] = enabled
         # The effective sites turned off on this device, read at each build.
         self._sites_off: Callable[[], Iterable[str]] = sites_off
+        # The global field orders, read at each build (portable setting).
+        self._field_orders: Callable[[], Mapping[str, Sequence[str]]] = field_orders
         # One build at a time. remove() does not wait for a build: the
         # setting is saved first, and a build checks it again after writing.
         self._lock: threading.Lock = threading.Lock()
@@ -1116,7 +1143,7 @@ class DiscoverIndex:
 
     def is_current(self, catalog_sha256: str) -> bool:
         return bool(catalog_sha256) and index_is_current(
-            self.path, catalog_sha256, self._sites_off()
+            self.path, catalog_sha256, self._sites_off(), self._field_orders()
         )
 
     def ensure(self, catalog_path: str | os.PathLike[str], catalog_sha256: str) -> bool:
@@ -1133,7 +1160,8 @@ class DiscoverIndex:
                     _notify(self._on_stale)
                     return False
                 off = sites_off_key(self._sites_off())
-                if index_is_current(self.path, catalog_sha256, off.split(",")):
+                orders = dict(self._field_orders())
+                if index_is_current(self.path, catalog_sha256, off.split(","), orders):
                     _notify(self._on_ready)
                     return built
                 _notify(self._on_stale)
@@ -1144,6 +1172,7 @@ class DiscoverIndex:
                         self.path,
                         catalog_sha256=catalog_sha256,
                         sites_off=off.split(","),
+                        field_orders=orders,
                     )
                 except (sqlite3.Error, OSError) as exc:
                     self.error = str(exc) or type(exc).__name__
@@ -1617,8 +1646,12 @@ def entry_details(
     card: Mapping[str, object],
     *,
     lc_plus: bool = False,
+    field_orders: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, object]:
     """Preview details of a group's entries, read from the catalog.
+
+    The overview, original title and language follow the global field orders
+    (`field_orders`, read from the setting when not given).
 
     `entries` lists each entry in site order with its page URL; the overview
     comes from the F95 thread, else the LC thread. Values the catalog lacks
@@ -1711,6 +1744,7 @@ def entry_details(
                 for site, data in (("f95", f95), ("lc", lc))
                 if data
             ],
+            field_orders=read_field_orders() if field_orders is None else field_orders,
             fields=("overview", "original_title", "language"),
         )
     )

@@ -6,18 +6,25 @@ import { createServer } from "vite";
 // The keys `get_game_field_explanations` returns (core/api_mixins/sources.py).
 const FIELD_KEYS = [
   "candidate",
+  "candidates",
+  "choice",
   "display_name",
+  "dormant",
   "external_id",
   "field",
+  "locked",
   "observed_at",
+  "order",
   "origin",
   "path",
+  "personal",
   "rating_count",
   "reason",
   "site",
+  "user_set",
   "value",
 ];
-const REASONS = new Set(["protected", "selected", "inherited", "automatic", "retained"]);
+const REASONS = new Set(["protected", "selected", "inherited", "ordered", "automatic", "retained"]);
 
 test("the browser mock answers field explanations with the bridge payload shape", async () => {
   const storage = new Map<string, string>();

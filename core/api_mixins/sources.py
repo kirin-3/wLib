@@ -11,6 +11,13 @@ from core import database, lewdcorner
 from core.catalog_format import RELATION_AMBIGUOUS
 from core.api_mixins.base import ApiBase
 from core.metadata_locks import effective_locked_fields, is_metadata_locked
+from core.metadata_preferences import (
+    PERSONAL_FIELDS_COLUMN,
+    effective_order,
+    field_choices,
+    personal_fields,
+    read_field_orders,
+)
 from core.sources.base import RESOLVED_FIELDS, Capability, SourceProvider, SourceRef
 from core.sources.game_sources import (
     LISTING_OWN,
@@ -242,14 +249,20 @@ class SourcesMixin(ApiBase):
         protected = (effective_locked_fields(game) & set(RESOLVED_FIELDS)) | set(
             user_set_fields(game, chosen)
         )
-        decisions, _candidates = decide(
+        orders = read_field_orders()
+        decisions, candidates = decide(
             game,
             active,
             values,
             primary=stored_primary,
             evidence=evidence,
             protected=frozenset(protected),
+            orders=orders,
         )
+        choices = field_choices(game)
+        copied = personal_fields(game)
+        locked = effective_locked_fields(game)
+        user_set = user_set_fields(game, chosen)
         fields: list[dict[str, object]] = []
         for name in RESOLVED_FIELDS:
             decision = decisions[name]
@@ -257,9 +270,47 @@ class SourcesMixin(ApiBase):
             origin = origins.get(name)
             if origin and (origin.site, origin.external_id) in blocked:
                 origin = None
+            compared: list[dict[str, object]] = []
+            for item in candidates:
+                raw_value = item.values.get(name)
+                text = raw_value.strip() if isinstance(raw_value, str) else ""
+                if not text:
+                    continue
+                item_provider = get_provider(item.site)
+                seen = item.evidence.get(name)
+                compared.append(
+                    {
+                        "site": item.site,
+                        "external_id": item.external_id,
+                        "display_name": item_provider.display_name
+                        if item_provider
+                        else item.site,
+                        "value": text,
+                        "rating_count": database.coerce_rating_count(
+                            item.values.get("rating_count")
+                        )
+                        if name == "rating"
+                        else None,
+                        "path": seen.path if seen else "",
+                        "observed_at": seen.observed_at if seen else "",
+                        # The choice that following this listing would save.
+                        "choice": item.site
+                        if item.site in FORUM_PROVIDERS
+                        else f"{item.site}:{item.external_id}",
+                    }
+                )
             fields.append(
                 {
                     "field": name,
+                    # This game's choice for the field ("" inherits) and, when
+                    # it gave no value, the same choice reported as dormant.
+                    "choice": choices.get(name, ""),
+                    "dormant": decision.dormant,
+                    "personal": name in copied,
+                    "user_set": name in user_set,
+                    "locked": name in locked,
+                    "order": effective_order(name, orders),
+                    "candidates": compared,
                     "reason": decision.reason,
                     "value": decision.value,
                     "rating_count": decision.rating_count,
@@ -679,17 +730,23 @@ class SourcesMixin(ApiBase):
                 "locked_fields": blocked_fields,
             }
 
-        previous = snapshot_game_undo_fields(game, valid_fields)
+        before = database.field_snapshot(game, valid_fields)
+        # Reset ends a copy too: the field follows its sources again.
+        copied = personal_fields(game)
+        kept_copies = sorted(copied - set(valid_fields))
+        unmarked = len(kept_copies) != len(copied)
+        if unmarked:
+            _ = database.update_game(gid, {PERSONAL_FIELDS_COLUMN: kept_copies})
         resolved = self.source_resolver.resolve_now(
             [gid], force_fields={gid: frozenset(valid_fields)}
         )
-        changed = gid in resolved.changed_ids
+        changed = unmarked or gid in resolved.changed_ids
         if changed:
             self.cover_cache.wake()
             self._schedule_steam_sync()
         return {
             "success": True,
             "changed": changed,
-            "previous": previous,
+            "previous": self._remember_game_field_undo(before),
             "changed_game_ids": sorted({gid, *resolved.changed_ids}),
         }

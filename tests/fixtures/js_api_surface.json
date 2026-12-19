@@ -202,6 +202,12 @@
     "username",
     "password"
   ],
+  "copy_game_field_value": [
+    "game_id",
+    "field",
+    "site",
+    "external_id"
+  ],
   "create_collection": [
     "name",
     "game_id"
@@ -395,6 +401,7 @@
   "get_match_review": [
     "include_rows"
   ],
+  "get_metadata_field_orders": [],
   "get_mod_preview": [
     "game_id",
     "staged_id",
@@ -655,6 +662,10 @@
   "preview_install_destination": [
     "options"
   ],
+  "preview_metadata_field_order": [
+    "field",
+    "order"
+  ],
   "preview_storage_cleanup": [
     "action"
   ],
@@ -712,6 +723,7 @@
     "game_id",
     "fields"
   ],
+  "reset_metadata_field_orders": [],
   "resolve_extension_pairing": [
     "request_id",
     "allow"
@@ -808,6 +820,11 @@
     "game_id",
     "path"
   ],
+  "set_game_field_choice": [
+    "game_id",
+    "field",
+    "choice"
+  ],
   "set_game_match_excluded": [
     "game_id",
     "excluded"
@@ -848,6 +865,10 @@
     "game_ids",
     "name",
     "positions"
+  ],
+  "set_metadata_field_order": [
+    "field",
+    "order"
   ],
   "set_onboarding_step": [
     "step"
@@ -961,6 +982,9 @@
     "token"
   ],
   "undo_match_review": [
+    "token"
+  ],
+  "undo_metadata_field_order": [
     "token"
   ],
   "uninstall_bepinex": [

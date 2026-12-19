@@ -497,3 +497,60 @@ def test_restricted_purchase_does_not_supply_projection_values():
         {"title": "Personal"}, [purchase, catalog], allowed
     )
     assert shown["title"] == "Public" and evidence["title"].path == "catalog"
+
+
+# configure-metadata-preferences: global field orders and per-game choices.
+_CANDIDATES = [
+    Candidate("f95", "100", {"title": "F95", "overview": "F95 text"}),
+    Candidate("dlsite", "RJ01", {"title": "DL", "overview": "DL text"}),
+    Candidate("vndb", "v1", {"title": "VN", "overview": ""}),
+]
+
+
+def test_order_per_field_and_precedence():
+    orders = {"overview": ["vndb", "dlsite"]}
+    decided = select_fields(SelectionInputs(_CANDIDATES, field_orders=orders))
+    # The order applies to the overview only; VNDB has none, DLsite is next.
+    assert (decided["overview"].site, decided["overview"].reason) == (
+        "dlsite",
+        "ordered",
+    )
+    assert (decided["title"].site, decided["title"].reason) == ("f95", "automatic")
+    # An explicit primary comes before the global order.
+    primary = select_fields(
+        SelectionInputs(_CANDIDATES, field_orders=orders, explicit_primary="f95")
+    )
+    assert (primary["overview"].site, primary["overview"].reason) == (
+        "f95",
+        "inherited",
+    )
+    # The game's own choice comes before both.
+    chosen = select_fields(
+        SelectionInputs(
+            _CANDIDATES,
+            field_orders=orders,
+            explicit_primary="f95",
+            field_choice={"overview": "dlsite:rj01"},
+        )
+    )
+    assert (chosen["overview"].site, chosen["overview"].reason) == (
+        "dlsite",
+        "selected",
+    )
+    # A choice of another listing stays dormant and the fallback is explained.
+    dormant = select_fields(
+        SelectionInputs(_CANDIDATES, field_choice={"overview": "dlsite:RJ99"})
+    )
+    assert dormant["overview"].site == "f95"
+    assert dormant["overview"].dormant == "dlsite:RJ99"
+
+
+def test_paired_rating_follows_its_order():
+    candidates = [
+        Candidate("f95", "100", {"rating": "4.0/5", "rating_count": None}),
+        Candidate("steam", "1", {"rating": "90%", "rating_count": 1200}),
+    ]
+    decided = select_fields(
+        SelectionInputs(candidates, field_orders={"rating": ["steam"]})
+    )
+    assert (decided["rating"].value, decided["rating"].rating_count) == ("90%", 1200)

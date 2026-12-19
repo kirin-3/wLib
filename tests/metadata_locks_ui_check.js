@@ -2,7 +2,8 @@
 // Run with playwright-cli run-code --filename tests/metadata_locks_ui_check.js.
 // Verifies whole-game and field lock toggles, nested lock preservation,
 // accessible descriptions, reset guards, unlock vs explicit reset, inline save
-// failure recovery, Overview lock sync, and light/dark/scaled/TV layouts.
+// failure recovery, Overview lock sync, light/dark/scaled/TV layouts, and the
+// "Where fields come from" comparison (follow, undo, unavailable, copy, reset, lock).
 async page => {
   const prevGames = await page.evaluate(() => localStorage.getItem('wlib-mock-games'));
   const prevSettings = await page.evaluate(() => localStorage.getItem('wlib-mock-settings'));
@@ -10,6 +11,7 @@ async page => {
   const prevTheme = await page.evaluate(() => localStorage.getItem('wlib-theme'));
   const prevScale = await page.evaluate(() => localStorage.getItem('wlib-interface-scale'));
   const prevTv = await page.evaluate(() => localStorage.getItem('wlib-tv-mode'));
+  const prevOrders = await page.evaluate(() => localStorage.getItem('wlib-mock-field-orders'));
   const url = page.url();
   const fail = message => { throw Error(message); };
   const check = (cond, message) => { if (!cond) fail(message); };
@@ -198,12 +200,106 @@ async page => {
       }
     }
 
+    // 9. Where fields come from: compare, follow, undo, unavailable choice,
+    // copy, reset and lock (configure-metadata-preferences).
+    await page.evaluate(() => {
+      localStorage.setItem('wlib-theme', 'dark');
+      localStorage.setItem('wlib-interface-scale', '100');
+      localStorage.setItem('wlib-tv-mode', 'off');
+      localStorage.setItem('wlib-mock-field-orders', '{}');
+      localStorage.setItem('wlib-mock-settings', JSON.stringify({ sources_off: [] }));
+      localStorage.setItem('wlib-mock-games', JSON.stringify([{
+        id: 902,
+        title: 'Compare Title',
+        exe_path: '/games/compare/game.exe',
+        ownership: 'owned',
+        f95_url: 'https://f95zone.to/threads/compare.90200/',
+        developer: 'Studio Compare',
+        overview: 'Initial overview',
+        links: [
+          { source: 'dlsite', id: 'RJ01234567', url: 'https://www.dlsite.com/maniax/work/=/product_id/RJ01234567.html' },
+          { source: 'vndb', id: 'v17', url: 'https://vndb.org/v17' },
+        ],
+        metadata_locked: false,
+        locked_fields: [],
+      }]));
+    });
+    const openCompare = async () => {
+      await page.reload();
+      const compareCard = page.locator('[data-game-id="902"]').first();
+      await compareCard.waitFor();
+      await compareCard.getByText('Compare Title', { exact: true }).first().click();
+      await detail.getByRole('tab', { name: 'Info' }).click();
+      const toggle = detail.getByTestId('field-sources-toggle');
+      await toggle.focus();
+      await page.keyboard.press('Enter');
+      check(await toggle.getAttribute('aria-expanded') === 'true', 'Enter must open Where fields come from');
+    };
+    const reason = field => detail.getByTestId('field-reason-' + field).innerText();
+    const compare = async field => {
+      const button = detail.getByTestId('field-compare-' + field);
+      if (await button.getAttribute('aria-expanded') !== 'true') await button.click();
+    };
+    await openCompare();
+    await compare('title');
+    const sites = await detail.locator('#field-sources-compare-title li').evaluateAll(items => items.map(item => item.dataset.site));
+    check(sites.join() === 'f95,dlsite,vndb', 'Compare lists each listing: ' + sites.join());
+    await detail.getByTestId('field-follow-title-dlsite').click();
+    await detail.getByTestId('field-inherit-title').waitFor();
+    check((await reason('title')).startsWith('Follows DLsite'), 'Follow explains its choice: ' + await reason('title'));
+    await page.getByRole('button', { name: 'Undo' }).last().click();
+    await detail.getByTestId('field-inherit-title').waitFor({ state: 'detached' });
+    check(!(await reason('title')).startsWith('Follows'), 'Undo removes the choice');
+
+    await compare('title');
+    await detail.getByTestId('field-follow-title-vndb').click();
+    await detail.getByTestId('field-inherit-title').waitFor();
+    await page.evaluate(() => localStorage.setItem('wlib-mock-settings', JSON.stringify({ sources_off: ['vndb'] })));
+    await openCompare();
+    const dormant = await reason('title');
+    check(dormant.startsWith('Your choice VNDB v17 has no title now. It comes back') && dormant.includes('From F95Zone'),
+      'Unavailable choice is explained: ' + dormant);
+    await detail.getByTestId('field-inherit-title').click();
+    await detail.getByTestId('field-inherit-title').waitFor({ state: 'detached' });
+
+    await compare('overview');
+    await detail.getByTestId('field-copy-overview-f95').click();
+    await detail.getByTestId('field-reset-overview').waitFor();
+    check((await reason('overview')).startsWith('Your copied value'), 'Copy marks the value as yours');
+    check(!(await detail.getByTestId('field-copy-rating-f95').count()), 'Site ratings have no Copy');
+    await detail.getByTestId('field-reset-overview').click();
+    await detail.getByTestId('field-reset-overview').waitFor({ state: 'detached' });
+    check(!(await reason('overview')).startsWith('Your copied value'), 'Reset ends the copy');
+
+    await detail.getByTestId('field-lock-developer').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="lock-field-developer"]')?.getAttribute('aria-pressed') === 'true');
+    check(await detail.getByTestId('field-lock-developer').getAttribute('aria-pressed') === 'true', 'Lock state shows in the comparison');
+    await compare('developer');
+    check(await detail.getByTestId('field-follow-developer-dlsite').isDisabled(), 'A locked field cannot follow a source');
+    await detail.getByTestId('field-lock-developer').click();
+    await page.waitForFunction(() => document.querySelector('[data-testid="lock-field-developer"]')?.getAttribute('aria-pressed') === 'false');
+
+    for (const cfg of [{ theme: 'light', scale: '100', tv: 'off' }, { theme: 'dark', scale: '150', tv: 'off' }]) {
+      await page.evaluate(({ theme, scale, tv }) => {
+        localStorage.setItem('wlib-theme', theme);
+        localStorage.setItem('wlib-interface-scale', scale);
+        localStorage.setItem('wlib-tv-mode', tv);
+      }, cfg);
+      await openCompare();
+      await compare('title');
+      const box = detail.getByTestId('field-sources');
+      const overflow = await box.evaluate(el => el.scrollWidth - el.clientWidth);
+      check(overflow <= 1, 'Comparison fits at ' + JSON.stringify(cfg));
+      const color = await detail.getByTestId('field-reason-title').evaluate(el => getComputedStyle(el).color);
+      check(color !== 'rgba(0, 0, 0, 0)', 'Reason text is visible at ' + JSON.stringify(cfg));
+    }
+
     check(pageErrors.length === 0, `Page errors: ${pageErrors.join('; ')}`);
-    return { ok: true, checked: ['field-locks', 'nested-lock-all', 'reset-guards', 'unlock-vs-reset', 'inline-errors', 'overview-sync', 'layouts'] };
+    return { ok: true, checked: ['field-locks', 'nested-lock-all', 'reset-guards', 'unlock-vs-reset', 'inline-errors', 'overview-sync', 'layouts', 'field-sources'] };
   } finally {
     page.off('pageerror', onError);
     await page.unroute(images, image);
-    await page.evaluate(({ prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv }) => {
+    await page.evaluate(({ prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv, prevOrders }) => {
       if (prevGames === null) localStorage.removeItem('wlib-mock-games');
       else localStorage.setItem('wlib-mock-games', prevGames);
       if (prevSettings === null) localStorage.removeItem('wlib-mock-settings');
@@ -216,7 +312,9 @@ async page => {
       else localStorage.setItem('wlib-interface-scale', prevScale);
       if (prevTv === null) localStorage.removeItem('wlib-tv-mode');
       else localStorage.setItem('wlib-tv-mode', prevTv);
-    }, { prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv });
+      if (prevOrders === null) localStorage.removeItem('wlib-mock-field-orders');
+      else localStorage.setItem('wlib-mock-field-orders', prevOrders);
+    }, { prevGames, prevSettings, prevFail, prevTheme, prevScale, prevTv, prevOrders });
     await page.reload();
   }
 }

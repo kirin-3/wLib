@@ -12,6 +12,7 @@ from core.api_mixins.discover import DiscoverMixin
 from core.api_mixins.dlsite import DlsiteMixin
 from core.api_mixins.downloads import DownloadsMixin
 from core.api_mixins.extension import ExtensionMixin
+from core.api_mixins.field_preferences import FieldPreferencesMixin
 from core.api_mixins.game_tools import GameToolsMixin
 from core.api_mixins.launch import LaunchMixin
 from core.api_mixins.library import LibraryMixin
@@ -55,6 +56,7 @@ class Api(
     AppUpdateMixin,
     SettingsMixin,
     SourcesMixin,
+    FieldPreferencesMixin,
     OnboardingMixin,
     StorageMixin,
     WebMediaMixin,

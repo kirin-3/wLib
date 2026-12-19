@@ -10,6 +10,7 @@ import type { DisplayServer, GamescopeFilter, GamescopeScaler, GamescopeWindowMo
 import FieldSaveFeedback from "../components/FieldSaveFeedback.vue";
 import SettingRow from "../components/settings/SettingRow.vue";
 import SettingsGroup from "../components/settings/SettingsGroup.vue";
+import FieldOrderSettings from "../components/settings/FieldOrderSettings.vue";
 import SettingsHelpLink from "../components/settings/SettingsHelpLink.vue";
 import RunningGamesReadiness from "../components/settings/RunningGamesReadiness.vue";
 import { runnerLabel, isRunnerPath, optionalToolsSummary, windowsReadiness, type OptionalTool, type ReadinessTarget, type UmuReadiness } from "../utils/settingsReadiness";
@@ -3356,6 +3357,8 @@ const browseUrm = async () => {
             </template>
           </SettingRow>
         </SettingsGroup>
+
+        <FieldOrderSettings />
 
         <SettingsGroup id="source-tags" title="Tags">
           <template #actions><SettingsHelpLink page="Getting-Started" anchor="tags" /></template>

@@ -1043,3 +1043,88 @@ def test_discover_index_never_reads_the_optional_gallery(tmp_path):
     (packages / "gallery.db").unlink()
     without = build_index(catalog, tmp_path / "index2.sqlite", catalog_sha256="abc")
     assert with_package.entries == without.entries
+
+
+# configure-metadata-preferences: global field orders reach Discover cards.
+
+
+def test_card_fields_follow_global_field_orders(tmp_path: Path) -> None:
+    target = tmp_path / "ordered-index.db"
+    orders = {"title": ["vndb"]}
+    _ = build_index(
+        make_catalog(tmp_path), target, catalog_sha256="abc", field_orders=orders
+    )
+    card = _games(target)["dlsite:RJ01234567"]
+    # The title order prefers VNDB; the developer keeps the automatic order.
+    assert (card["title"], card["developer"]) == ("VN Title", "Circle EN")
+    assert index_is_current(target, "abc", (), orders)
+    assert not index_is_current(target, "abc")
+    assert not index_is_current(target, "abc", (), {"title": ["dlsite"]})
+    # Orders of fields a card does not show never make the index stale.
+    assert index_is_current(target, "abc", (), {**orders, "overview": ["vndb"]})
+
+
+def test_index_without_order_meta_is_current_for_automatic_orders(
+    index: Path,
+) -> None:
+    with closing(sqlite3.connect(index)) as conn, conn:
+        _ = conn.execute("DELETE FROM meta WHERE key = 'field_orders'")
+    assert index_is_current(index, "abc")
+    assert not index_is_current(index, "abc", (), {"title": ["vndb"]})
+
+
+def test_index_lifecycle_rebuilds_when_an_order_changes(tmp_path: Path) -> None:
+    catalog = make_catalog(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    orders: dict[str, list[str]] = {}
+    manager = catalog_discover.DiscoverIndex(
+        str(data), enabled=lambda: True, field_orders=lambda: orders
+    )
+    assert manager.ensure(catalog, "sha-1") is True
+    assert manager.ensure(catalog, "sha-1") is False
+    orders["title"] = ["vndb"]
+    assert not manager.is_current("sha-1")
+    assert manager.ensure(catalog, "sha-1") is True
+    assert _games(manager.path)["dlsite:RJ01234567"]["title"] == "VN Title"
+
+
+def test_cards_and_library_choose_alike_and_keep_library_exceptions() -> None:
+    from core.sources.base import SourceRef
+    from core.sources.resolve import choose
+
+    entries = [
+        catalog_discover.Entry(
+            site="dlsite", id="RJ01", title="DL", developer="Circle"
+        ),
+        catalog_discover.Entry(site="vndb", id="v1", title="VN", developer="VN Dev"),
+    ]
+    refs = [SourceRef("dlsite", "RJ01", ""), SourceRef("vndb", "v1", "")]
+    values = {
+        "dlsite": {"title": "DL", "developer": "Circle"},
+        "vndb": {"title": "VN", "developer": "VN Dev"},
+    }
+    for orders in ({}, {"title": ["vndb"]}, {"developer": ["vndb", "dlsite"]}):
+        card = catalog_discover.card_fields(entries, orders)
+        library = choose({}, refs, values, orders=orders)
+        assert (card["title"], card["developer"]) == (
+            library["title"],
+            library["developer"],
+        )
+    # A library game's own choice is its exception; the card keeps the order.
+    orders = {"title": ["vndb"]}
+    exception = {"metadata_field_choices": {"title": "dlsite"}}
+    assert choose(exception, refs, values, orders=orders)["title"] == "DL"
+    assert catalog_discover.card_fields(entries, orders)["title"] == "VN"
+
+
+def test_add_game_draft_follows_the_global_order() -> None:
+    from core.game_lookup import combined_thread_entry
+
+    f95 = {"thread_id": 1, "title": "F95 Name", "developer": "F95 Dev"}
+    lc = {"thread_id": 2, "title": "LC Name", "developer": "LC Dev", "tier": "Free"}
+    assert combined_thread_entry(dict(f95), dict(lc), field_orders={})["title"] == (
+        "F95 Name"
+    )
+    draft = combined_thread_entry(dict(f95), dict(lc), field_orders={"title": ["lc"]})
+    assert (draft["title"], draft["developer"]) == ("LC Name", "F95 Dev")
