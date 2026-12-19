@@ -2396,23 +2396,13 @@ def extract_with_tool(
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
     technical = "\n".join(listing)
     dictionary = unpack_memory.dictionary_size(technical)
-    window = unpack_memory.window_size(technical)
     version = unpack_memory.seven_zip_version(technical)
     threaded = is_seven_zip and unpack_memory.is_7z_archive(technical)
-    cpus = os.cpu_count() or 1
     try:
-        with unpack_memory.GATE.budget(
-            dictionary,
-            cancel,
-            InstallCancelled,
-            window=window,
-            threads=cpus if threaded else 1,
-        ) as budget:
+        with unpack_memory.budget(dictionary, cancel, InstallCancelled) as budget:
             memory_args: list[str] = []
             if budget is not None and threaded:
-                memory_args = unpack_memory.seven_zip_switches(
-                    version, window, budget, cpus
-                )
+                memory_args = unpack_memory.seven_zip_switches(version, budget)
 
             def run(memory_args: list[str]) -> subprocess.CompletedProcess[str]:
                 return _run_extraction(
