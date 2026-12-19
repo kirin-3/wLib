@@ -98,3 +98,170 @@ def test_failed_second_temp_file_closes_and_removes_the_first(
     except OSError:
         return
     assert (info.st_dev, info.st_ino) != (dev, ino)
+
+
+# Core patches --------------------------------------------------------------
+
+import hashlib  # noqa: E402
+import lzma  # noqa: E402
+
+from core.catalog_format import (  # noqa: E402
+    PATCH_OP_END,
+    core_patch_copy,
+    core_patch_header,
+    core_patch_literal,
+)
+from tests.test_catalog_client import (  # noqa: E402
+    _installed_pair,
+    _sidecar,
+    _target_bytes,
+)
+
+
+def test_patch_installs_exactly_the_full_snapshot(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    assert descriptor["size"] < second["snapshot"]["size"]
+
+    assert client.check(force=True) == {"success": True, "updated": True}
+
+    # Only the manifest and the patch: the full snapshot is not downloaded.
+    assert server.paths() == ["/v1/manifest.json", "/" + descriptor["path"]]
+    with open(client.catalog_path, "rb") as handle:
+        assert handle.read() == _target_bytes(server, second)
+    sidecar = _sidecar(client)
+    assert sidecar["manifest"] == second
+    assert sidecar[SIDECAR_DB_SHA256] == descriptor["target_sha256"]
+    assert sidecar["last_delivery"] == {"method": "patch", "patch_error": None}
+    assert _leftovers(client) == []
+    # The same check again finds the target installed.
+    server.requests.clear()
+    assert client.check(force=True) == {"success": True, "updated": False}
+    assert server.paths() == ["/v1/manifest.json"]
+
+
+def _assert_full_fallback(client, server, second, reason):
+    assert client.check(force=True) == {"success": True, "updated": True}
+    with open(client.catalog_path, "rb") as handle:
+        assert handle.read() == _target_bytes(server, second)
+    delivery = _sidecar(client)["last_delivery"]
+    assert delivery["method"] == "full"
+    assert reason in delivery["patch_error"]
+    assert server.paths()[-1] == "/" + second["snapshot"]["path"]
+    assert len(server.requests) <= 3
+    assert _leftovers(client) == []
+
+
+def _hand_patch(server, second, descriptor, body, *, end=True):
+    base_sha, target_sha = descriptor["base_sha256"], descriptor["target_sha256"]
+    data = core_patch_header(
+        descriptor["base_size"], descriptor["target_size"], base_sha, target_sha
+    )
+    data += body + (PATCH_OP_END if end else b"")
+    server.serve_patch(second, lzma.compress(data, format=lzma.FORMAT_XZ))
+
+
+@pytest.mark.parametrize(
+    ("body", "reason"),
+    [
+        (lambda d: core_patch_copy(d["base_size"] - 10, 4096), "outside its bounds"),
+        (lambda d: core_patch_copy(2**64 - 100, 200), "outside its bounds"),
+        (lambda d: core_patch_copy(0, 0), "outside its bounds"),
+        (
+            lambda d: core_patch_literal(d["target_size"] + 1) + b"x" * 64,
+            "outside its bounds",
+        ),
+        (lambda d: b"Z", "unknown instruction"),
+        (lambda d: core_patch_copy(0, d["target_size"]), "checksum"),
+        (lambda d: core_patch_copy(0, 4096), "wrong length"),
+    ],
+)
+def test_bad_patch_instructions_fall_back_to_the_full_snapshot(
+    tmp_path, server, body, reason
+):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    _hand_patch(server, second, descriptor, body(descriptor))
+    _assert_full_fallback(client, server, second, reason)
+
+
+def test_decompression_past_the_declared_size_falls_back(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    data = server.files["/" + descriptor["path"]]
+    # The stream decodes to more than the descriptor allows.
+    server.serve_patch(second, data, decoded_size=descriptor["uncompressed_size"] - 1)
+    _assert_full_fallback(client, server, second, "larger than declared")
+
+
+def test_corrupt_patch_transfer_falls_back(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    path = "/" + descriptor["path"]
+    data = bytearray(server.files[path])
+    data[len(data) // 2] ^= 0xFF
+    server.files[path] = bytes(data)
+    _assert_full_fallback(client, server, second, "patch failed its checksum")
+
+
+def test_truncated_patch_transfer_falls_back(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    path = "/" + descriptor["path"]
+    server.files[path] = server.files[path][:-5]
+    _assert_full_fallback(client, server, second, "patch download was incomplete")
+
+
+def test_oversized_patch_descriptor_is_skipped_before_any_request(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    for key, value in (
+        ("size", 200 * 1024 * 1024 + 1),
+        ("uncompressed_size", 2**40),
+        ("target_size", 2**40),
+        ("base_size", 0),
+    ):
+        broken = dict(descriptor, **{key: value})
+        second["core_patches"] = [broken]
+        server.files["/v1/manifest.json"] = json.dumps(second).encode()
+        assert client.catalog_path  # same installed base every time
+        assert (
+            client._usable_patch(  # noqa: SLF001
+                second,
+                (
+                    _sidecar(client)["manifest"]["snapshot"]["sha256"],
+                    _sidecar(client)[SIDECAR_DB_SHA256],
+                ),
+                second["snapshot"]["sha256"],
+                second["snapshot"]["size"],
+                second["snapshot"]["uncompressed_size"],
+            )
+            is None
+        )
+    assert client.check(force=True) == {"success": True, "updated": True}
+    assert server.paths() == [
+        "/v1/manifest.json",
+        "/" + second["snapshot"]["path"],
+    ]
+
+
+def test_patch_that_saves_nothing_is_not_used(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    second["core_patches"][0]["size"] = second["snapshot"]["size"]
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    assert client.check(force=True) == {"success": True, "updated": True}
+    assert "/" + descriptor["path"] not in server.paths()
+
+
+def test_wrong_installed_base_downloads_no_patch(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    # The file changed behind the sidecar's back (a restore, a bad sector).
+    with open(client.catalog_path, "r+b") as handle:
+        handle.seek(200)
+        byte = handle.read(1)[0]
+        handle.seek(200)
+        handle.write(bytes([byte ^ 0xFF]))
+    _assert_full_fallback(client, server, second, "not the patch base")
+    assert "/" + descriptor["path"] not in server.paths()
+
+
+def test_patch_for_another_target_is_not_used(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    second["core_patches"][0]["target_core_sha256"] = hashlib.sha256(b"x").hexdigest()
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    assert client.check(force=True) == {"success": True, "updated": True}
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]

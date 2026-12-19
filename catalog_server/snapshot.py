@@ -29,6 +29,10 @@ class Snapshot:
     sha256: str
     uncompressed_size: int
     built_at: str
+    # SHA-256 of the decompressed core, and its path when the caller asked
+    # to keep it (the base of the next core patch).
+    db_sha256: str = ""
+    raw_path: str = ""
 
 
 def snapshot_name(built_at: str) -> str:
@@ -64,7 +68,11 @@ def _filter_previews(conn: sqlite3.Connection) -> None:
     )
 
 
-def build_snapshot(catalog: CatalogStore, out_dir: str, built_at: str) -> Snapshot:
+def build_snapshot(
+    catalog: CatalogStore, out_dir: str, built_at: str, *, keep_raw: bool = False
+) -> Snapshot:
+    """Build the compressed snapshot. With `keep_raw` the decompressed core
+    stays at `Snapshot.raw_path`; the caller removes or keeps it."""
     os.makedirs(out_dir, exist_ok=True)
     raw_path = os.path.join(out_dir, "snapshot.tmp.sqlite")
     name = snapshot_name(built_at)
@@ -88,10 +96,12 @@ def build_snapshot(catalog: CatalogStore, out_dir: str, built_at: str) -> Snapsh
         conn.close()
 
     digest = hashlib.sha256()
+    db_digest = hashlib.sha256()
     compressor = lzma.LZMACompressor(preset=XZ_PRESET)
     size = 0
     with open(raw_path, "rb") as source, open(xz_path, "wb") as target:
         while chunk := source.read(_CHUNK):
+            db_digest.update(chunk)
             data = compressor.compress(chunk)
             digest.update(data)
             size += len(data)
@@ -101,7 +111,19 @@ def build_snapshot(catalog: CatalogStore, out_dir: str, built_at: str) -> Snapsh
         size += len(data)
         _ = target.write(data)
     uncompressed_size = os.path.getsize(raw_path)
-    os.remove(raw_path)
+    kept = ""
+    if keep_raw:
+        kept = os.path.join(out_dir, name.removesuffix(".xz"))
+        os.replace(raw_path, kept)
+    else:
+        os.remove(raw_path)
     return Snapshot(
-        xz_path, name, size, digest.hexdigest(), uncompressed_size, built_at
+        xz_path,
+        name,
+        size,
+        digest.hexdigest(),
+        uncompressed_size,
+        built_at,
+        db_digest.hexdigest(),
+        kept,
     )

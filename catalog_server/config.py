@@ -259,6 +259,15 @@ def discord_webhook_from_env() -> str | None:
     return value
 
 
+# Set to "1" to publish core patches (docs/catalog.md "Core patches"). Off
+# by default: clients ignore patches until the builder advertises them.
+CORE_PATCHES_ENV = "WLIB_CATALOG_CORE_PATCHES"
+
+
+def core_patches_enabled() -> bool:
+    return os.environ.get(CORE_PATCHES_ENV, "").strip() == "1"
+
+
 def data_dir() -> str:
     return os.environ.get("WLIB_CATALOG_DATA_DIR") or DEFAULT_DATA_DIR
 

@@ -12,14 +12,22 @@ from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict, dataclass, field
 from typing import Protocol
 
-from core.catalog_format import SOURCE_COUNT, SOURCE_UPDATED_AT
+from core.catalog_format import SNAPSHOT_PREFIX, SOURCE_COUNT, SOURCE_UPDATED_AT
 
+from .config import core_patches_enabled
+from .core_patch import CorePatch, build_core_patch, drop_base, keep_base, load_base
 from .groups import rebuild_groups
 from .links import rebuild_links
 from .net import BudgetExhausted, Pacer, RateLimited
 from .packages import build_packages
-from .publish import Storage, publish, publish_refusal, published_sources
-from .snapshot import build_snapshot
+from .publish import (
+    Storage,
+    publish,
+    publish_refusal,
+    published_core,
+    published_sources,
+)
+from .snapshot import Snapshot, build_snapshot
 from .sources import BackfillSource, Source, SourceContext
 from .sources.f95 import load_names
 from .store import (
@@ -155,6 +163,50 @@ def manifest_sources(
     }
 
 
+def _core_patch(
+    storage: Storage, work_dir: str, snapshot: Snapshot
+) -> CorePatch | None:
+    """A patch from the live core to this snapshot, or None. A patch problem
+    never stops the full snapshot from publishing."""
+    try:
+        return build_core_patch(
+            load_base(work_dir),
+            published_core(storage),
+            target_path=snapshot.raw_path,
+            target_core_sha256=snapshot.sha256,
+            target_sha256=snapshot.db_sha256,
+            full_size=snapshot.size,
+            out_dir=os.path.join(work_dir, "patches"),
+        )
+    except Exception:  # noqa: BLE001 - publish the full snapshot anyway
+        log.exception("building the core patch failed")
+        return None
+
+
+def _settle_base(work_dir: str, snapshot: Snapshot, *, live: bool) -> None:
+    """A live snapshot's decompressed core becomes the next patch base; a
+    snapshot that did not go live leaves the old base in place."""
+    if not snapshot.raw_path:
+        return
+    if live:
+        try:
+            keep_base(
+                work_dir,
+                snapshot.raw_path,
+                SNAPSHOT_PREFIX + snapshot.name,
+                snapshot.sha256,
+                snapshot.db_sha256,
+            )
+            return
+        except OSError:
+            log.exception("keeping the core patch base failed")
+            drop_base(work_dir)
+    try:
+        os.remove(snapshot.raw_path)
+    except FileNotFoundError:
+        pass
+
+
 def publish_cycle(
     catalog: CatalogStore,
     state: StateStore,
@@ -197,34 +249,50 @@ def publish_cycle(
                 )
             else:
                 tick()
+                patches_on = core_patches_enabled()
+                if not patches_on:
+                    drop_base(work_dir)
                 snapshot = build_snapshot(
-                    catalog, os.path.join(work_dir, "snapshots"), now()
+                    catalog,
+                    os.path.join(work_dir, "snapshots"),
+                    now(),
+                    keep_raw=patches_on,
                 )
-                tick()
-                packages = build_packages(
-                    catalog, state, os.path.join(work_dir, "packages")
-                )
-                tick()
-
-                def _published(manifest: dict[str, object]) -> None:
-                    # The manifest is live: a later retention error must not
-                    # report this run as unpublished.
-                    result.manifest = manifest
-
+                core_patch: CorePatch | None = None
                 try:
-                    result.manifest = publish(
-                        storage,
-                        snapshot,
-                        counts,
-                        on_published=_published,
-                        packages=packages,
+                    tick()
+                    if patches_on:
+                        core_patch = _core_patch(storage, work_dir, snapshot)
+                        tick()
+                    packages = build_packages(
+                        catalog, state, os.path.join(work_dir, "packages")
                     )
+                    tick()
+
+                    def _published(manifest: dict[str, object]) -> None:
+                        # The manifest is live: a later retention error must
+                        # not report this run as unpublished.
+                        result.manifest = manifest
+
+                    try:
+                        result.manifest = publish(
+                            storage,
+                            snapshot,
+                            counts,
+                            on_published=_published,
+                            packages=packages,
+                            core_patch=core_patch,
+                        )
+                    finally:
+                        if result.manifest is not None:
+                            published = snapshot.name
+                        os.remove(snapshot.path)
+                        for package in packages:
+                            os.remove(package.path)
                 finally:
-                    if result.manifest is not None:
-                        published = snapshot.name
-                    os.remove(snapshot.path)
-                    for package in packages:
-                        os.remove(package.path)
+                    if core_patch is not None:
+                        os.remove(core_patch.path)
+                    _settle_base(work_dir, snapshot, live=result.manifest is not None)
     except Exception as exc:
         result.error = f"{type(exc).__name__}: {exc}"
         raise

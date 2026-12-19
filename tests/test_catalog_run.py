@@ -562,3 +562,78 @@ def test_status_shows_the_daemon_budgets_and_pauses(tmp_path, capsys):
 
     assert main(["--data-dir", str(tmp_path), "status"]) == 0
     assert json.loads(capsys.readouterr().out)["daemon"]["running"] is False
+
+
+def _add_threads(ctx, first: int, count: int) -> None:
+    ctx.catalog.conn.executemany(
+        "INSERT INTO f95_threads (thread_id, title, url, first_seen, last_seen) "
+        + "VALUES (?, ?, 'https://f95zone.to/threads/1/', 'now', 'now')",
+        [
+            (i, f"Game number {i} with a longer title")
+            for i in range(first, first + count)
+        ],
+    )
+    ctx.catalog.conn.commit()
+
+
+def test_run_publishes_a_core_patch_from_the_live_core(tmp_path, monkeypatch):
+    import json
+
+    from test_catalog_publish import MemoryStorage
+
+    from catalog_server.core_patch import load_base
+    from catalog_server.publish import MANIFEST_KEY
+
+    monkeypatch.setenv("WLIB_CATALOG_CORE_PATCHES", "1")
+    (tmp_path / "state").mkdir()
+    ctx, clock = make_context(tmp_path / "state", FakeTransport())
+    storage = MemoryStorage()
+    work = tmp_path / "work"
+
+    def one_run(store=storage):
+        clock.now += 3600
+        return run(
+            ctx.catalog,
+            ctx.state,
+            ctx.pacer,
+            {},
+            [],
+            storage=store,
+            work_dir=str(work),
+            now=clock.iso,
+        )
+
+    _add_threads(ctx, 1, 400)
+    first = one_run()
+    assert "core_patches" not in first.manifest  # no base yet
+    base = load_base(str(work))
+    assert base is not None
+    assert (base.snapshot_key, base.core_sha256) == (
+        first.manifest["snapshot"]["path"],
+        first.manifest["snapshot"]["sha256"],
+    )
+
+    _add_threads(ctx, 1000, 5)
+    second = one_run()
+    [descriptor] = second.manifest["core_patches"]
+    assert descriptor["base_core_sha256"] == first.manifest["snapshot"]["sha256"]
+    assert descriptor["target_core_sha256"] == second.manifest["snapshot"]["sha256"]
+    assert descriptor["size"] < second.manifest["snapshot"]["size"]
+    assert descriptor["path"] in storage.objects
+    assert load_base(str(work)).core_sha256 == second.manifest["snapshot"]["sha256"]
+    # Only the kept base stays in the work folder.
+    assert not list((work / "snapshots").iterdir())
+    assert not list((work / "patches").iterdir())
+
+    # A run whose manifest upload fails keeps the live core as the base.
+    _add_threads(ctx, 2000, 5)
+    with pytest.raises(ConnectionError):
+        one_run(MemoryStorage(fail_on=MANIFEST_KEY))
+    assert load_base(str(work)).core_sha256 == second.manifest["snapshot"]["sha256"]
+    assert json.loads(storage.objects[MANIFEST_KEY]["data"]) == second.manifest
+
+    # Turning patches off drops the kept base.
+    monkeypatch.delenv("WLIB_CATALOG_CORE_PATCHES")
+    third = one_run()
+    assert "core_patches" not in third.manifest
+    assert load_base(str(work)) is None

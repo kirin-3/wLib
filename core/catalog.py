@@ -12,6 +12,7 @@ import json
 import lzma
 import os
 import re
+import shutil
 import sqlite3
 import ssl
 import tempfile
@@ -21,7 +22,7 @@ from collections.abc import Callable, Mapping
 from contextlib import closing
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from http.client import HTTPMessage, HTTPResponse
+from http.client import HTTPException, HTTPMessage, HTTPResponse
 from pathlib import Path
 from typing import IO, Protocol, cast, override
 from urllib.parse import urlsplit
@@ -33,6 +34,18 @@ from core.network_policy import explicit_network_scope
 from core.source_choices import automatic_network_allowed
 from core.catalog_format import (
     GALLERY_PACKAGE_TABLES,
+    MANIFEST_CORE_PATCHES,
+    MAX_CORE_PATCHES,
+    PATCH_BASE_CORE_SHA256,
+    PATCH_BASE_SHA256,
+    PATCH_BASE_SIZE,
+    PATCH_FORMAT,
+    PATCH_TARGET_CORE_SHA256,
+    PATCH_TARGET_SHA256,
+    PATCH_TARGET_SIZE,
+    SUPPORTED_CORE_PATCH_FORMATS,
+    CorePatchError,
+    apply_core_patch,
     MANIFEST_GENERATED_AT,
     MANIFEST_KEY,
     MANIFEST_PACKAGES,
@@ -91,6 +104,14 @@ _PACKAGE_PATH_RE = re.compile(
     r"^v\d+/packages/(?P<kind>[a-z]+)-(?P<sha256>[0-9a-f]{64})\.sqlite\.xz$"
 )
 _SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+_PATCH_PATH_RE = re.compile(r"^v\d+/patches/core-(?P<sha256>[0-9a-f]{64})\.patch\.xz$")
+# A decoded patch is the literal bytes plus 13 bytes per instruction.
+MAX_PATCH_DECODED_BYTES = MAX_UNCOMPRESSED_BYTES + 64 * 1024 * 1024
+# Free space kept beyond what an update writes.
+SPACE_MARGIN_BYTES = 16 * 1024 * 1024
+# Sidecar key: how the last update arrived ("patch" or "full") and, after a
+# patch failed, why.
+SIDECAR_LAST_DELIVERY = "last_delivery"
 _PACKAGE_TABLES: dict[str, frozenset[str]] = {
     PACKAGE_KIND_GALLERY: GALLERY_PACKAGE_TABLES,
     PACKAGE_KIND_RELEASES: RELEASE_PACKAGE_TABLES,
@@ -103,6 +124,108 @@ class CatalogError(Exception):
 
 class PackageCancelled(CatalogError):
     """Optional data was switched off, or the core changed, during an install."""
+
+
+class _CatalogDisabled(CatalogError):
+    """Catalog downloads were switched off during a check."""
+
+
+# Serialize core commits across clients, separately from remove() so turning
+# the catalog off never waits for the Windows replacement retry.
+_CORE_COMMIT_LOCK = threading.Lock()
+
+
+class CatalogSuperseded(CatalogError):
+    """Another check installed a catalog while this one was working: its
+    staged result must not replace the newer installation."""
+
+
+@dataclass(frozen=True)
+class CorePatchDescriptor:
+    path: str
+    size: int
+    sha256: str
+    uncompressed_size: int
+    base_core_sha256: str
+    base_sha256: str
+    base_size: int
+    target_core_sha256: str
+    target_sha256: str
+    target_size: int
+
+
+def _bounded_int(value: object, limit: int) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value if 0 < value <= limit else None
+
+
+def _patch_descriptor(raw: object) -> CorePatchDescriptor | None:
+    """A supported, well-formed core patch descriptor, or None to skip it."""
+    if not isinstance(raw, dict):
+        return None
+    entry = cast(dict[str, object], raw)
+    version = entry.get(PATCH_FORMAT)
+    if (
+        isinstance(version, bool)
+        or not isinstance(version, int)
+        or version not in SUPPORTED_CORE_PATCH_FORMATS
+    ):
+        return None
+    digests = [
+        entry.get(key)
+        for key in (
+            SNAPSHOT_SHA256,
+            PATCH_BASE_CORE_SHA256,
+            PATCH_BASE_SHA256,
+            PATCH_TARGET_CORE_SHA256,
+            PATCH_TARGET_SHA256,
+        )
+    ]
+    if not all(isinstance(d, str) and _SHA256_RE.fullmatch(d) for d in digests):
+        return None
+    sha256, base_core, base_sha, target_core, target_sha = cast(list[str], digests)
+    path = entry.get(SNAPSHOT_PATH)
+    match = _PATCH_PATH_RE.fullmatch(path) if isinstance(path, str) else None
+    # The path is immutable: its name is the file's own digest.
+    if match is None or match["sha256"] != sha256:
+        return None
+    size = _bounded_int(entry.get(SNAPSHOT_SIZE), MAX_SNAPSHOT_BYTES)
+    decoded = _bounded_int(
+        entry.get(SNAPSHOT_UNCOMPRESSED_SIZE), MAX_PATCH_DECODED_BYTES
+    )
+    base_size = _bounded_int(entry.get(PATCH_BASE_SIZE), MAX_UNCOMPRESSED_BYTES)
+    target_size = _bounded_int(entry.get(PATCH_TARGET_SIZE), MAX_UNCOMPRESSED_BYTES)
+    if size is None or decoded is None or base_size is None or target_size is None:
+        return None
+    return CorePatchDescriptor(
+        cast(str, path),
+        size,
+        sha256,
+        decoded,
+        base_core,
+        base_sha,
+        base_size,
+        target_core,
+        target_sha,
+        target_size,
+    )
+
+
+def core_patch_descriptors(
+    manifest: Mapping[str, object],
+) -> list[CorePatchDescriptor]:
+    """The manifest's usable core patch descriptors. Unknown formats and
+    malformed entries are skipped before any request."""
+    raw = manifest.get(MANIFEST_CORE_PATCHES)
+    if not isinstance(raw, list):
+        return []
+    found: list[CorePatchDescriptor] = []
+    for item in cast(list[object], raw)[:MAX_CORE_PATCHES]:
+        descriptor = _patch_descriptor(item)
+        if descriptor is not None:
+            found.append(descriptor)
+    return found
 
 
 @dataclass(frozen=True)
@@ -388,6 +511,16 @@ def package_url(manifest: str, path: str) -> str:
     return url
 
 
+def patch_url(manifest: str, path: str) -> str:
+    """Resolve a core patch path; only the manifest's own host serves it."""
+    if not _PATCH_PATH_RE.fullmatch(path):
+        raise CatalogError("The catalog manifest has an invalid patch path")
+    url = _relative_url(manifest, path)
+    if _origin(url) != _origin(manifest):
+        raise CatalogError("The catalog patch is not on the catalog server")
+    return url
+
+
 def _relative_url(manifest: str, path: str) -> str:
     if manifest.endswith(MANIFEST_KEY):
         return manifest[: -len(MANIFEST_KEY)] + path
@@ -411,7 +544,9 @@ REPLACE_RETRY_SECONDS = 5.0
 _ON_WINDOWS: bool = os.name == "nt"
 
 
-def _replace_retrying(source: str, target: str) -> None:
+def _replace_retrying(
+    source: str, target: str, *, before_attempt: Callable[[], None] | None = None
+) -> None:
     """os.replace that waits out a reader holding the target open.
 
     Windows refuses to replace a file another handle has open, and a game
@@ -419,6 +554,8 @@ def _replace_retrying(source: str, target: str) -> None:
     """
     deadline = time.monotonic() + REPLACE_RETRY_SECONDS
     while True:
+        if before_attempt is not None:
+            before_attempt()
         try:
             os.replace(source, target)
             return
@@ -429,10 +566,14 @@ def _replace_retrying(source: str, target: str) -> None:
 
 
 def _file_sha256(path: str) -> str:
-    hasher = hashlib.sha256()
     with open(path, "rb") as handle:
-        while chunk := handle.read(_CHUNK):
-            hasher.update(chunk)
+        return _handle_sha256(handle)
+
+
+def _handle_sha256(handle: IO[bytes]) -> str:
+    hasher = hashlib.sha256()
+    while chunk := handle.read(_CHUNK):
+        hasher.update(chunk)
     return hasher.hexdigest()
 
 
@@ -441,6 +582,27 @@ def _remove(path: str) -> None:
         os.remove(path)
     except FileNotFoundError:
         pass
+
+
+def _installed_state(
+    sidecar: Mapping[str, object], catalog_path: str
+) -> tuple[str, str]:
+    """(snapshot SHA-256, catalog.db SHA-256) the sidecar records for the
+    installed catalog; ("", "") when none is installed."""
+    manifest = sidecar.get("manifest")
+    if not isinstance(manifest, dict) or not os.path.isfile(catalog_path):
+        return "", ""
+    snapshot = cast(dict[str, object], manifest).get(MANIFEST_SNAPSHOT)
+    core = (
+        cast(dict[str, object], snapshot).get(SNAPSHOT_SHA256)
+        if isinstance(snapshot, dict)
+        else None
+    )
+    recorded = sidecar.get(SIDECAR_DB_SHA256)
+    return (
+        core if isinstance(core, str) else "",
+        recorded if isinstance(recorded, str) else "",
+    )
 
 
 class CatalogClient:
@@ -735,7 +897,9 @@ class CatalogClient:
             return {"success": True, "skipped": "disabled"}
         if not self._may_dispatch(allow_network_once=allow_network_once):
             return {"success": True, "skipped": "local_only"}
-        sidecar = self._read_sidecar()
+        with _CORE_COMMIT_LOCK:
+            sidecar = self._read_sidecar()
+            started = _installed_state(sidecar, self.catalog_path)
         last = _parse_time(sidecar.get("last_check"))
         interval = (
             FAILED_CHECK_RETRY_SECONDS
@@ -749,25 +913,44 @@ class CatalogClient:
         try:
             if allow_network_once:
                 with explicit_network_scope():
-                    updated, manifest = self._update(sidecar, allow_network_once=True)
+                    updated, manifest = self._update(
+                        sidecar, started, allow_network_once=True
+                    )
             else:
-                updated, manifest = self._update(sidecar, allow_network_once=False)
-        except CatalogError as exc:
-            if str(exc) == "Local only is enabled":
+                updated, manifest = self._update(
+                    sidecar, started, allow_network_once=False
+                )
+        except _CatalogDisabled:
+            return {"success": True, "updated": False}
+        except CatalogSuperseded as exc:
+            # The newer installation wrote its own sidecar: keep it.
+            return {"success": False, "error": str(exc)}
+        except Exception as exc:
+            if isinstance(exc, CatalogError) and str(exc) == "Local only is enabled":
                 return {"success": True, "skipped": "local_only"}
             sidecar["last_error"] = str(exc) or type(exc).__name__
-            self._write_sidecar_if_enabled(sidecar)
+            try:
+                _ = self._record_check(sidecar, started)
+            except OSError as write_error:
+                print(
+                    f"[wLib] Could not record the failed catalog check: {write_error}"
+                )
             return {"success": False, "error": sidecar["last_error"]}
-        except Exception as exc:
-            sidecar["last_error"] = str(exc) or type(exc).__name__
-            self._write_sidecar_if_enabled(sidecar)
-            return {"success": False, "error": sidecar["last_error"]}
-        if not self._may_dispatch(allow_network_once=allow_network_once):
-            return {"success": True, "skipped": "local_only"}
-        sidecar["last_error"] = None
-        self._write_sidecar_if_enabled(sidecar)
         if updated:
+            # Activation already committed the matching sidecar. A change
+            # to network policy now only stops optional transfers.
             self._call_on_installed()
+            if not self._may_dispatch(allow_network_once=allow_network_once):
+                return {"success": True, "updated": True, "skipped": "local_only"}
+        elif not self._may_dispatch(allow_network_once=allow_network_once):
+            return {"success": True, "skipped": "local_only"}
+        else:
+            sidecar["last_error"] = None
+            if not self._record_check(sidecar, started):
+                return {
+                    "success": False,
+                    "error": "Another catalog update finished first",
+                }
         result: dict[str, object] = {"success": True, "updated": updated}
         if self._optional_enabled():
             if allow_network_once:
@@ -780,6 +963,16 @@ class CatalogClient:
                     manifest_url(), manifest, allow_network_once=False
                 )
         return result
+
+    def _record_check(
+        self, sidecar: Mapping[str, object], started: tuple[str, str]
+    ) -> bool:
+        # An unchanged or failed check must not put back an obsolete manifest.
+        with _CORE_COMMIT_LOCK:
+            if _installed_state(self._read_sidecar(), self.catalog_path) != started:
+                return False
+            self._write_sidecar_if_enabled(sidecar)
+            return True
 
     def _write_sidecar_if_enabled(self, sidecar: Mapping[str, object]) -> None:
         # Turning the setting off saves it and then calls remove(). Checking
@@ -811,14 +1004,18 @@ class CatalogClient:
         return cast(dict[str, object], manifest)
 
     def _update(
-        self, sidecar: dict[str, object], *, allow_network_once: bool = False
+        self,
+        sidecar: dict[str, object],
+        started: tuple[str, str],
+        *,
+        allow_network_once: bool = False,
     ) -> tuple[bool, dict[str, object]]:
         """Install the manifest's snapshot when it differs; return whether it
         did, and the manifest."""
         url = manifest_url()
         manifest = self._fetch_manifest(url, allow_network_once=allow_network_once)
         version = manifest.get(MANIFEST_SCHEMA_VERSION)
-        if not isinstance(version, int) or version not in SUPPORTED_SCHEMA_VERSIONS:
+        if type(version) is not int or version not in SUPPORTED_SCHEMA_VERSIONS:
             raise CatalogError("The published catalog needs a newer version of wLib")
         raw_snapshot = manifest.get(MANIFEST_SNAPSHOT)
         if not isinstance(raw_snapshot, dict):
@@ -829,13 +1026,22 @@ class CatalogClient:
         digest = snapshot.get(SNAPSHOT_SHA256)
         if (
             not isinstance(path, str)
-            or not isinstance(size, int)
+            or type(size) is not int
             or not isinstance(digest, str)
+            or not _SHA256_RE.fullmatch(digest)
         ):
             raise CatalogError("The catalog manifest's snapshot entry is incomplete")
         if not 0 < size <= MAX_SNAPSHOT_BYTES:
             raise CatalogError("The catalog snapshot is larger than allowed")
 
+        # Even a patch requires a usable full target.
+        _ = snapshot_url(url, path)
+        limit = snapshot.get(SNAPSHOT_UNCOMPRESSED_SIZE)
+        if (
+            SNAPSHOT_UNCOMPRESSED_SIZE in snapshot
+            and _bounded_int(limit, MAX_UNCOMPRESSED_BYTES) is None
+        ):
+            raise CatalogError("The catalog snapshot has an invalid expanded size")
         installed = sidecar.get("manifest")
         if isinstance(installed, dict) and os.path.isfile(self.catalog_path):
             current = cast(dict[str, object], installed).get(MANIFEST_SNAPSHOT)
@@ -862,9 +1068,104 @@ class CatalogClient:
                     if recorded == on_disk:
                         return False, manifest
 
+        candidate = {**sidecar, "manifest": manifest, "last_error": None}
+        expanded = limit if isinstance(limit, int) else None
         os.makedirs(self.data_dir, exist_ok=True)
+        patch = self._usable_patch(manifest, started, digest, size, limit)
+        patch_error = ""
+        if patch is not None:
+            try:
+                candidate[SIDECAR_LAST_DELIVERY] = {
+                    "method": "patch",
+                    "patch_error": None,
+                }
+                updated = self._install_patch(
+                    url,
+                    patch,
+                    started,
+                    candidate,
+                    allow_network_once=allow_network_once,
+                )
+            except (CatalogSuperseded, _CatalogDisabled):
+                raise
+            except CatalogError as exc:
+                if str(exc) == "Local only is enabled":
+                    raise
+                patch_error = str(exc) or type(exc).__name__
+            except (
+                OSError,
+                EOFError,
+                HTTPException,
+                CorePatchError,
+                lzma.LZMAError,
+                sqlite3.Error,
+            ) as exc:
+                patch_error = str(exc) or type(exc).__name__
+            else:
+                return updated, manifest
+            print(
+                f"[wLib] Catalog patch not used, downloading the full catalog: {patch_error}"
+            )
+            # One full transfer of the same target, only while still allowed.
+            if not self._enabled():
+                return False, manifest
+            if not self._may_dispatch(allow_network_once=allow_network_once):
+                raise CatalogError("Local only is enabled")
+            if _installed_state(self._read_sidecar(), self.catalog_path) != started:
+                raise CatalogSuperseded("Another catalog update finished first")
+        candidate[SIDECAR_LAST_DELIVERY] = {
+            "method": "full",
+            "patch_error": patch_error or None,
+        }
+        updated = self._install_full(
+            url,
+            path,
+            size,
+            digest,
+            expanded,
+            started,
+            candidate,
+            allow_network_once=allow_network_once,
+        )
+        return updated, manifest
+
+    def _usable_patch(
+        self,
+        manifest: Mapping[str, object],
+        started: tuple[str, str],
+        digest: str,
+        size: int,
+        expanded: object,
+    ) -> CorePatchDescriptor | None:
+        """A patch from the installed core to this manifest's core that is
+        smaller than the full snapshot, or None."""
+        installed_core, installed_db = started
+        if not installed_core or not installed_db:
+            return None
+        for patch in core_patch_descriptors(manifest):
+            if (
+                patch.target_core_sha256 == digest
+                and patch.base_core_sha256 == installed_core
+                and patch.base_sha256 == installed_db
+                and patch.size < size
+                and (not isinstance(expanded, int) or patch.target_size == expanded)
+            ):
+                return patch
+        return None
+
+    def _require_space(self, needed: int) -> None:
+        """Refuse an update the disk cannot hold, before any transfer."""
+        try:
+            free = shutil.disk_usage(self.data_dir).free
+        except OSError:
+            return
+        if free < needed + SPACE_MARGIN_BYTES:
+            raise CatalogError("Not enough free disk space to update the catalog")
+
+    def _staging_files(self, suffix: str) -> tuple[int, str, str]:
+        """A transfer file (open) and a database file (closed) beside the catalog."""
         xz_fd, xz_tmp = tempfile.mkstemp(
-            dir=self.data_dir, prefix=".catalog-", suffix=".xz"
+            dir=self.data_dir, prefix=".catalog-", suffix=suffix
         )
         try:
             db_fd, db_tmp = tempfile.mkstemp(
@@ -875,39 +1176,170 @@ class CatalogClient:
             _remove(xz_tmp)
             raise
         os.close(db_fd)
+        return xz_fd, xz_tmp, db_tmp
+
+    def _install_patch(
+        self,
+        url: str,
+        patch: CorePatchDescriptor,
+        started: tuple[str, str],
+        candidate: dict[str, object],
+        *,
+        allow_network_once: bool,
+    ) -> bool:
+        source = patch_url(url, patch.path)
+        self._require_space(patch.size + patch.target_size)
+        # Windows cannot remove or replace an open base. Release it for the
+        # network wait and check the reopened file before using any copies.
+        with open(self.catalog_path, "rb") as base:
+            verified = os.fstat(base.fileno())
+            if (
+                verified.st_size != patch.base_size
+                or _handle_sha256(base) != patch.base_sha256
+            ):
+                raise CatalogError("The installed catalog is not the patch base")
+        xz_fd, xz_tmp, db_tmp = self._staging_files(".patch")
         try:
             with os.fdopen(xz_fd, "wb") as target:
                 self._download(
-                    snapshot_url(url, path),
+                    source,
+                    target,
+                    patch.size,
+                    patch.sha256,
+                    allow_network_once=allow_network_once,
+                    what="patch",
+                )
+            with (
+                open(self.catalog_path, "rb") as base,
+                open(xz_tmp, "rb") as stream,
+                open(db_tmp, "wb") as writer,
+            ):
+                current = os.fstat(base.fileno())
+                if (
+                    not os.path.samestat(verified, current)
+                    or verified.st_size != current.st_size
+                    or verified.st_mtime_ns != current.st_mtime_ns
+                ):
+                    raise CatalogError(
+                        "The installed catalog changed during the patch download"
+                    )
+                db_digest = apply_core_patch(
+                    base,
+                    stream,
+                    writer,
+                    base_size=patch.base_size,
+                    base_sha256=patch.base_sha256,
+                    target_size=patch.target_size,
+                    target_sha256=patch.target_sha256,
+                    decoded_size=patch.uncompressed_size,
+                )
+                writer.flush()
+                os.fsync(writer.fileno())
+            self._verify(db_tmp)
+            candidate[SIDECAR_DB_SHA256] = db_digest
+            return self._activate(
+                db_tmp, started, candidate, allow_network_once=allow_network_once
+            )
+        finally:
+            _remove(xz_tmp)
+            _remove(db_tmp)
+
+    def _install_full(
+        self,
+        url: str,
+        path: str,
+        size: int,
+        digest: str,
+        expanded: int | None,
+        started: tuple[str, str],
+        candidate: dict[str, object],
+        *,
+        allow_network_once: bool,
+    ) -> bool:
+        source = snapshot_url(url, path)
+        limit = expanded if expanded is not None else MAX_UNCOMPRESSED_BYTES
+        self._require_space(size + limit)
+        xz_fd, xz_tmp, db_tmp = self._staging_files(".xz")
+        try:
+            with os.fdopen(xz_fd, "wb") as target:
+                self._download(
+                    source,
                     target,
                     size,
                     digest,
                     allow_network_once=allow_network_once,
                 )
-            limit = snapshot.get(SNAPSHOT_UNCOMPRESSED_SIZE)
-            db_digest = self._decompress(
-                xz_tmp,
-                db_tmp,
-                limit if isinstance(limit, int) else MAX_UNCOMPRESSED_BYTES,
-            )
+            db_digest = self._decompress(xz_tmp, db_tmp, limit)
+            if expanded is not None and os.path.getsize(db_tmp) != expanded:
+                raise CatalogError("The catalog snapshot expanded to the wrong size")
             self._verify(db_tmp)
-            if not self._enabled() or not self._may_dispatch(
-                allow_network_once=allow_network_once
-            ):
-                return False, manifest
-            _replace_retrying(db_tmp, self.catalog_path)
-            self._sync_dir()
-            if not self._enabled():
-                # The setting was turned off while this check was finishing.
-                # Do not leave a catalog we just installed behind.
-                _remove(self.catalog_path)
-                return False, manifest
+            candidate[SIDECAR_DB_SHA256] = db_digest
+            return self._activate(
+                db_tmp, started, candidate, allow_network_once=allow_network_once
+            )
         finally:
             _remove(xz_tmp)
             _remove(db_tmp)
-        sidecar["manifest"] = manifest
-        sidecar[SIDECAR_DB_SHA256] = db_digest
-        return True, manifest
+
+    def _activate(
+        self,
+        db_tmp: str,
+        started: tuple[str, str],
+        candidate: Mapping[str, object],
+        *,
+        allow_network_once: bool,
+    ) -> bool:
+        """Commit only while the original installation and permission hold."""
+
+        def guard() -> None:
+            if not self._enabled():
+                raise _CatalogDisabled
+            if not self._may_dispatch(allow_network_once=allow_network_once):
+                raise CatalogError("Local only is enabled")
+            if _installed_state(self._read_sidecar(), self.catalog_path) != started:
+                raise CatalogSuperseded("Another catalog update finished first")
+
+        with _CORE_COMMIT_LOCK:
+            guard()
+            # Keep the old bytes available until both renames succeed. A
+            # hard link costs no extra core copy on NTFS and Linux.
+            previous = db_tmp + ".previous"
+            had_core = os.path.isfile(self.catalog_path)
+            try:
+                if had_core:
+                    try:
+                        os.link(self.catalog_path, previous)
+                    except OSError:
+                        # Some removable drives cannot create hard links.
+                        self._require_space(os.path.getsize(self.catalog_path))
+                        with (
+                            open(self.catalog_path, "rb") as source,
+                            open(previous, "xb") as backup,
+                        ):
+                            shutil.copyfileobj(source, backup, _CHUNK)
+                _replace_retrying(db_tmp, self.catalog_path, before_attempt=guard)
+                self._sync_dir()
+                with self._files_lock:
+                    if not self._enabled():
+                        _remove_retrying(self.catalog_path)
+                        return False
+                    try:
+                        self._write_sidecar(candidate)
+                    except OSError:
+                        if had_core:
+                            _replace_retrying(previous, self.catalog_path)
+                        else:
+                            _remove_retrying(self.catalog_path)
+                        self._sync_dir()
+                        raise
+                return True
+            finally:
+                # A lingering reader must not turn a completed install into
+                # a failed update. Startup reclaims stale .catalog-* files.
+                try:
+                    _remove(previous)
+                except OSError as exc:
+                    print(f"[wLib] Could not remove the previous catalog: {exc}")
 
     def _download(
         self,
@@ -917,26 +1349,31 @@ class CatalogClient:
         digest: str,
         *,
         allow_network_once: bool = False,
+        what: str = "snapshot",
     ) -> None:
+        if not self._enabled():
+            raise _CatalogDisabled
         if not self._may_dispatch(allow_network_once=allow_network_once):
             raise CatalogError("Local only is enabled")
         hasher = hashlib.sha256()
         received = 0
         with closing(self._opener(url, self._headers())) as response:
             while chunk := response.read(_CHUNK):
+                if not self._enabled():
+                    raise _CatalogDisabled
                 if not self._may_dispatch(allow_network_once=allow_network_once):
                     raise CatalogError("Local only is enabled")
                 received += len(chunk)
                 if received > size or received > MAX_SNAPSHOT_BYTES:
                     raise CatalogError(
-                        "The catalog snapshot is larger than the manifest says"
+                        f"The catalog {what} is larger than the manifest says"
                     )
                 hasher.update(chunk)
                 _ = target.write(chunk)
         if received != size:
-            raise CatalogError("The catalog snapshot download was incomplete")
+            raise CatalogError(f"The catalog {what} download was incomplete")
         if hasher.hexdigest() != digest:
-            raise CatalogError("The catalog snapshot failed its checksum")
+            raise CatalogError(f"The catalog {what} failed its checksum")
 
     def _decompress(self, source: str, target: str, expected: int) -> str:
         """Decompress source into target; return the SHA-256 of target."""
@@ -996,8 +1433,8 @@ class CatalogClient:
         setting is turned off."""
         with self._files_lock:
             self._remove_packages_locked()
-            _remove(self.catalog_path)
-            _remove(self.sidecar_path)
+            _remove_retrying(self.catalog_path)
+            _remove_retrying(self.sidecar_path)
         self._gallery_changed()
 
     # Optional packages -------------------------------------------------

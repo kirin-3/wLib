@@ -39,6 +39,12 @@ network access, and checks:
    those values here without a duplicate game; the sync file holds no launch
    command; the baseline opens and edits that database without changing a
    launch mode; a mixed-version folder sync keeps the series here.
+8. catalog patch: this tree's builder publishes two cores and a core patch to
+   a local server (127.0.0.1, never the production bucket). The baseline
+   installs the second core from the full snapshot whether the manifest
+   advertises the patch or not; this tree installs the same bytes from the
+   patch, and falls back to the full snapshot once when the patch is damaged
+   or missing.
 
 Usage: python scripts/compat_check.py [--baseline v1.3.0] [--only NAME ...]
 """
@@ -1280,6 +1286,245 @@ def check_catalog(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     return problems
 
 
+class _DirStorage:
+    """A bucket in a local folder, for the builder's `publish()`."""
+
+    def __init__(self, root: Path) -> None:
+        self.root: Path = root
+
+    def _path(self, key: str) -> Path:
+        return self.root / key
+
+    def put_file(
+        self, key: str, path: str, content_type: str, cache_control: str
+    ) -> None:
+        self._path(key).parent.mkdir(parents=True, exist_ok=True)
+        _ = shutil.copyfile(path, self._path(key))
+
+    def put_bytes(
+        self, key: str, data: bytes, content_type: str, cache_control: str
+    ) -> None:
+        self._path(key).parent.mkdir(parents=True, exist_ok=True)
+        _ = self._path(key).write_bytes(data)
+
+    def list_keys(self, prefix: str) -> list[str]:
+        return sorted(
+            path.relative_to(self.root).as_posix()
+            for path in self.root.rglob("*")
+            if path.is_file()
+            and path.relative_to(self.root).as_posix().startswith(prefix)
+        )
+
+    def delete(self, key: str) -> None:
+        self._path(key).unlink()
+
+    def get_bytes(self, key: str) -> bytes | None:
+        path = self._path(key)
+        return path.read_bytes() if path.is_file() else None
+
+
+@dataclass
+class _CatalogHome(Home):
+    """A device whose catalog manifest is on the local test server."""
+
+    manifest_url: str = ""
+
+    def env(self) -> dict[str, str]:
+        env = super().env()
+        env["WLIB_CATALOG_MANIFEST_URL"] = self.manifest_url
+        # Only the local test server is reachable; everything else still
+        # goes to the dead proxy.
+        env["no_proxy"] = env["NO_PROXY"] = "127.0.0.1"
+        return env
+
+
+@dataclass
+class _PatchFixture:
+    first_manifest: bytes
+    second_manifest: bytes
+    second_db_sha256: str
+    snapshot_key: str
+    patch_key: str
+
+
+def _patch_fixture(scratch: Path, bucket: Path) -> _PatchFixture:
+    """Publish two cores and a patch between them with this tree's builder."""
+    root = str(Path(__file__).resolve().parent.parent)
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    from catalog_server.core_patch import build_core_patch, keep_base, load_base
+    from catalog_server.publish import publish, published_core
+    from catalog_server.snapshot import build_snapshot
+    from catalog_server.store import CatalogStore
+    from core.catalog_format import MANIFEST_KEY, SNAPSHOT_PREFIX
+
+    source = scratch / "patch-catalog.sqlite"
+    _fixture_catalog(source, new_sites=True)
+    store = CatalogStore(str(source))
+    out = scratch / "patch-out"
+    work = scratch / "patch-work"
+    storage = _DirStorage(bucket)
+    sources = {"f95": {"count": 2, "updated_at": CATALOG_BUILT_AT}}
+    try:
+        first = build_snapshot(store, str(out), "2026-12-10T00:00:00Z", keep_raw=True)
+        _ = publish(storage, first, sources)
+        keep_base(
+            str(work),
+            first.raw_path,
+            SNAPSHOT_PREFIX + first.name,
+            first.sha256,
+            first.db_sha256,
+        )
+        first_manifest = storage.get_bytes(MANIFEST_KEY) or b""
+        store.upsert(
+            "f95_threads",
+            "thread_id",
+            [{"thread_id": 3, "title": "Compat F95 Patched Game", "url": "f", "ts": 3}],
+            "2026-12-10T06:00:00Z",
+        )
+        second = build_snapshot(store, str(out), "2026-12-10T06:00:00Z", keep_raw=True)
+    finally:
+        store.close()
+    patch = build_core_patch(
+        load_base(str(work)),
+        published_core(storage),
+        target_path=second.raw_path,
+        target_core_sha256=second.sha256,
+        target_sha256=second.db_sha256,
+        full_size=second.size,
+        out_dir=str(scratch / "patch-files"),
+    )
+    if patch is None:
+        raise CheckFailed("catalog patch: the builder made no patch for the fixture")
+    manifest = publish(storage, second, sources, core_patch=patch)
+    patches = cast(list[dict[str, object]], manifest.get("core_patches") or [])
+    if not patches:
+        raise CheckFailed("catalog patch: the manifest does not advertise the patch")
+    return _PatchFixture(
+        first_manifest,
+        storage.get_bytes(MANIFEST_KEY) or b"",
+        second.db_sha256,
+        SNAPSHOT_PREFIX + second.name,
+        str(patches[0]["path"]),
+    )
+
+
+def _installed(home: Home) -> tuple[str, Mapping[str, object]]:
+    import hashlib
+
+    data = (home.data_dir / "catalog.db").read_bytes()
+    sidecar = json.loads((home.data_dir / "catalog.json").read_text(encoding="utf-8"))
+    return hashlib.sha256(data).hexdigest(), cast(Mapping[str, object], sidecar)
+
+
+def check_catalog_patch(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    """Baseline and this tree install the same core from a manifest with a
+    core patch; this tree recovers from a damaged or missing patch."""
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    bucket = scratch / "patch-bucket"
+    bucket.mkdir()
+    fixture = _patch_fixture(scratch, bucket)
+    manifest_file = bucket / "v1" / "manifest.json"
+    patch_file = bucket / fixture.patch_key
+    patch_bytes = patch_file.read_bytes()
+    requests: list[str] = []
+
+    class Handler(SimpleHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - http.server API
+            requests.append(self.path)
+            super().do_GET()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Handler, directory=str(bucket))
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1/manifest.json"
+    problems: list[str] = []
+
+    def update(
+        tree: Tree, name: str, second: bytes
+    ) -> tuple[list[str], str, Mapping[str, object]]:
+        base = new_home(scratch, name)
+        home = _CatalogHome(base.path, url)
+        _ = manifest_file.write_bytes(fixture.first_manifest)
+        first = cast(Mapping[str, object], probe_json(tree, home, "catalog-install"))
+        if cast(Mapping[str, object], first.get("check")).get("updated") is not True:
+            raise CheckFailed(
+                f"catalog patch: {tree.name} did not install the first core: {first}"
+            )
+        requests.clear()
+        _ = manifest_file.write_bytes(second)
+        result = cast(Mapping[str, object], probe_json(tree, home, "catalog-install"))
+        if cast(Mapping[str, object], result.get("check")).get("updated") is not True:
+            raise CheckFailed(f"catalog patch: {tree.name} did not update: {result}")
+        digest, sidecar = _installed(home)
+        return list(requests), digest, sidecar
+
+    plain = json.loads(fixture.second_manifest)
+    _ = plain.pop("core_patches", None)
+    without_patch = json.dumps(plain, indent=2).encode()
+    full = ["/v1/manifest.json", "/" + fixture.snapshot_key]
+    try:
+        for label, manifest in (
+            ("with", fixture.second_manifest),
+            ("without", without_patch),
+        ):
+            seen, digest, _ = update(baseline, f"patch-baseline-{label}", manifest)
+            if seen != full or digest != fixture.second_db_sha256:
+                problems.append(
+                    f"catalog patch: {baseline.name} {label} the patch requested {seen} "
+                    + f"and installed {digest[:12]}, not the full snapshot"
+                )
+        seen, digest, sidecar = update(
+            current, "patch-current", fixture.second_manifest
+        )
+        delivery = cast(Mapping[str, object], sidecar.get("last_delivery") or {})
+        if (
+            seen != ["/v1/manifest.json", "/" + fixture.patch_key]
+            or digest != fixture.second_db_sha256
+            or delivery.get("method") != "patch"
+        ):
+            problems.append(
+                f"catalog patch: this tree requested {seen}, delivery {dict(delivery)}"
+            )
+        damaged = bytearray(patch_bytes)
+        damaged[len(damaged) // 2] ^= 0xFF
+        for label, data in (("damaged", bytes(damaged)), ("missing", None)):
+            if data is None:
+                patch_file.unlink()
+            else:
+                _ = patch_file.write_bytes(data)
+            seen, digest, sidecar = update(
+                current, f"patch-{label}", fixture.second_manifest
+            )
+            delivery = cast(Mapping[str, object], sidecar.get("last_delivery") or {})
+            if (
+                seen
+                != [
+                    "/v1/manifest.json",
+                    "/" + fixture.patch_key,
+                    "/" + fixture.snapshot_key,
+                ]
+                or digest != fixture.second_db_sha256
+                or delivery.get("method") != "full"
+            ):
+                problems.append(
+                    f"catalog patch: a {label} patch requested {seen}, delivery {dict(delivery)}"
+                )
+            _ = patch_file.write_bytes(patch_bytes)
+    finally:
+        server.shutdown()
+        server.server_close()
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
@@ -1288,6 +1533,7 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "catalog": check_catalog,
     "link-sites": check_link_sites_round_trip,
     "library-features": check_library_features,
+    "catalog-patch": check_catalog_patch,
 }
 
 

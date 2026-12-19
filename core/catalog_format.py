@@ -5,8 +5,11 @@ Imported by both `catalog_server` and `core.catalog`, so it must not import
 anything else from the app.
 """
 
+import hashlib
+import lzma
 import re
-from typing import TypedDict, cast
+import struct
+from typing import Protocol, TypedDict, cast
 from urllib.parse import parse_qsl, unquote, urlsplit
 
 SCHEMA_VERSION = 1
@@ -388,3 +391,240 @@ class ListingRelation(TypedDict):
     evidence: str
     language: str | None
     edition: str | None
+
+
+# Core patches (support-incremental-catalog-updates) ---------------------
+#
+# The manifest's optional `core_patches` list (older apps ignore the key)
+# holds at most one descriptor today: how to rebuild the manifest's core
+# from the core published just before it. A patch never replaces the full
+# snapshot, which stays in the manifest for every client.
+#
+# Digests: `base_sha256` and `target_sha256` are SHA-256 of the
+# *decompressed* SQLite files (`catalog.db` on the client), `base_size` and
+# `target_size` their exact lengths. `base_core_sha256` and
+# `target_core_sha256` are the SHA-256 of the compressed snapshots (the
+# manifest's `snapshot.sha256`), so a descriptor is bound to one manifest
+# core. `size` and `sha256` describe the patch file as transferred;
+# `uncompressed_size` is the exact length of its decoded stream.
+MANIFEST_CORE_PATCHES = "core_patches"
+PATCH_PREFIX = "v1/patches/"
+PATCH_FORMAT = "format"
+PATCH_BASE_CORE_SHA256 = "base_core_sha256"
+PATCH_BASE_SHA256 = "base_sha256"
+PATCH_BASE_SIZE = "base_size"
+PATCH_TARGET_CORE_SHA256 = "target_core_sha256"
+PATCH_TARGET_SHA256 = "target_sha256"
+PATCH_TARGET_SIZE = "target_size"
+# A descriptor's path, size, sha256 and uncompressed_size use the SNAPSHOT_* keys.
+CORE_PATCH_FORMAT_VERSION = 1
+SUPPORTED_CORE_PATCH_FORMATS: frozenset[int] = frozenset({1})
+MAX_CORE_PATCHES = 2
+# Longest single copy or literal instruction. The encoder splits longer runs,
+# so a decoder never buffers more than this for one instruction.
+CORE_PATCH_MAX_OP = 16 * 1024 * 1024
+# Decoder memory for the xz stream (preset 6 needs about 9 MiB).
+CORE_PATCH_XZ_MEMLIMIT = 128 * 1024 * 1024
+
+# Decoded patch stream, all integers big-endian:
+#   magic  b"WLIBCP" + format (u16)
+#   header base_size (u64), target_size (u64), base sha256 (32 bytes),
+#          target sha256 (32 bytes)
+#   instructions, written in target order until END:
+#     b"C" offset (u64) length (u32): copy base[offset:offset + length]
+#     b"L" length (u32) + bytes:      literal target bytes
+#     b"E":                           end; nothing may follow
+# Every length is 1..CORE_PATCH_MAX_OP; copies stay inside the base; the
+# output is exactly target_size bytes.
+CORE_PATCH_MAGIC = b"WLIBCP"
+_PATCH_HEADER = struct.Struct(">6sHQQ32s32s")
+_PATCH_COPY = struct.Struct(">QI")
+_PATCH_LITERAL = struct.Struct(">I")
+PATCH_OP_COPY = b"C"
+PATCH_OP_LITERAL = b"L"
+PATCH_OP_END = b"E"
+
+
+def core_patch_name(sha256: str) -> str:
+    """Patch file name: named by its own digest, so it never changes."""
+    return f"core-{sha256}.patch.xz"
+
+
+class CorePatchError(ValueError):
+    """A patch that is malformed, oversized or for other bytes."""
+
+
+class _Readable(Protocol):
+    def read(self, size: int = -1, /) -> bytes: ...
+
+
+class _SeekableReadable(Protocol):
+    def read(self, size: int = -1, /) -> bytes: ...
+
+    def seek(self, offset: int, whence: int = 0, /) -> int: ...
+
+
+class _Sink(Protocol):
+    def write(self, data: bytes, /) -> int: ...
+
+
+def core_patch_header(
+    base_size: int, target_size: int, base_sha256: str, target_sha256: str
+) -> bytes:
+    return _PATCH_HEADER.pack(
+        CORE_PATCH_MAGIC,
+        CORE_PATCH_FORMAT_VERSION,
+        base_size,
+        target_size,
+        bytes.fromhex(base_sha256),
+        bytes.fromhex(target_sha256),
+    )
+
+
+def core_patch_copy(offset: int, length: int) -> bytes:
+    return PATCH_OP_COPY + _PATCH_COPY.pack(offset, length)
+
+
+def core_patch_literal(length: int) -> bytes:
+    """The instruction head; the `length` literal bytes follow it."""
+    return PATCH_OP_LITERAL + _PATCH_LITERAL.pack(length)
+
+
+class _BoundedXzReader:
+    """Decode an xz stream and refuse more than `limit` decoded bytes,
+    trailing data after the stream, or a second stream."""
+
+    def __init__(self, source: _Readable, limit: int) -> None:
+        self._source: _Readable = source
+        self._limit: int = limit
+        self._decoder: lzma.LZMADecompressor = lzma.LZMADecompressor(
+            format=lzma.FORMAT_XZ, memlimit=CORE_PATCH_XZ_MEMLIMIT
+        )
+        self._buffer: bytearray = bytearray()
+        self.decoded: int = 0
+
+    def _fill(self, wanted: int) -> None:
+        while len(self._buffer) < wanted:
+            if self._decoder.eof:
+                return
+            if self._decoder.needs_input:
+                data = self._source.read(_PATCH_READ)
+                if not data:
+                    raise CorePatchError("The patch stream ends early")
+            else:
+                data = b""
+            try:
+                out = self._decoder.decompress(data, max_length=_PATCH_READ)
+            except lzma.LZMAError as exc:
+                raise CorePatchError("The patch stream could not be decoded") from exc
+            self.decoded += len(out)
+            if self.decoded > self._limit:
+                raise CorePatchError("The patch stream is larger than declared")
+            self._buffer += out
+
+    def read_exact(self, size: int) -> bytes:
+        self._fill(size)
+        if len(self._buffer) < size:
+            raise CorePatchError("The patch stream ends early")
+        data = bytes(self._buffer[:size])
+        del self._buffer[:size]
+        return data
+
+    def finish(self) -> None:
+        """Nothing may follow END: no decoded bytes, no xz data."""
+        self._fill(1)
+        if self._buffer or not self._decoder.eof:
+            raise CorePatchError("The patch has data after its end")
+        if self._decoder.unused_data or self._source.read(1):
+            raise CorePatchError("The patch has data after its end")
+        if self.decoded != self._limit:
+            raise CorePatchError("The patch stream has the wrong length")
+
+
+_PATCH_READ = 256 * 1024
+
+
+def apply_core_patch(
+    base: _SeekableReadable,
+    patch: _Readable,
+    out: _Sink,
+    *,
+    base_size: int,
+    base_sha256: str,
+    target_size: int,
+    target_sha256: str,
+    decoded_size: int,
+) -> str:
+    """Rebuild the target from `base` (the verified old file, read only) and
+    the compressed `patch`; write it to `out` and return its SHA-256.
+
+    The caller checks the base digest first. This checks the header against
+    the expected sizes and digests, every instruction against its bounds,
+    the decoded length against `decoded_size`, and the result's digest.
+    """
+    reader = _BoundedXzReader(patch, decoded_size)
+    try:
+        header = _PATCH_HEADER.unpack(reader.read_exact(_PATCH_HEADER.size))
+    except struct.error as exc:
+        raise CorePatchError("The patch header is damaged") from exc
+    magic, version, p_base_size, p_target_size, p_base_sha, p_target_sha = cast(
+        tuple[bytes, int, int, int, bytes, bytes], header
+    )
+    if magic != CORE_PATCH_MAGIC or version not in SUPPORTED_CORE_PATCH_FORMATS:
+        raise CorePatchError("The patch format is not supported")
+    if (
+        p_base_size != base_size
+        or p_target_size != target_size
+        or p_base_sha.hex() != base_sha256
+        or p_target_sha.hex() != target_sha256
+    ):
+        raise CorePatchError("The patch is for other catalog files")
+    hasher = hashlib.sha256()
+    written = 0
+    while True:
+        op = reader.read_exact(1)
+        if op == PATCH_OP_END:
+            break
+        if op == PATCH_OP_COPY:
+            offset, length = cast(
+                tuple[int, int], _PATCH_COPY.unpack(reader.read_exact(_PATCH_COPY.size))
+            )
+            if (
+                not 0 < length <= CORE_PATCH_MAX_OP
+                or offset + length > base_size
+                or written + length > target_size
+            ):
+                raise CorePatchError("The patch copies outside its bounds")
+            _ = base.seek(offset)
+            left = length
+            while left:
+                data = base.read(min(left, _PATCH_READ))
+                if not data:
+                    raise CorePatchError("The base catalog is shorter than expected")
+                left -= len(data)
+                hasher.update(data)
+                _ = out.write(data)
+            written += length
+        elif op == PATCH_OP_LITERAL:
+            (length,) = cast(
+                tuple[int],
+                _PATCH_LITERAL.unpack(reader.read_exact(_PATCH_LITERAL.size)),
+            )
+            if not 0 < length <= CORE_PATCH_MAX_OP or written + length > target_size:
+                raise CorePatchError("The patch writes outside its bounds")
+            left = length
+            while left:
+                data = reader.read_exact(min(left, _PATCH_READ))
+                left -= len(data)
+                hasher.update(data)
+                _ = out.write(data)
+            written += length
+        else:
+            raise CorePatchError("The patch has an unknown instruction")
+    reader.finish()
+    if written != target_size:
+        raise CorePatchError("The patch rebuilt the wrong length")
+    digest = hasher.hexdigest()
+    if digest != target_sha256:
+        raise CorePatchError("The rebuilt catalog failed its checksum")
+    return digest

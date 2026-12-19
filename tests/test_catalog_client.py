@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 import hashlib
 import json
+import lzma
 import os
 import sqlite3
 import sys
 import threading
+from collections import namedtuple
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -20,6 +22,7 @@ class CatalogServer:
 
     def __init__(self):
         self.files = {}
+        self.redirects = {}
         self.requests = []
         server = self
 
@@ -28,6 +31,13 @@ class CatalogServer:
                 server.requests.append(
                     {"path": self.path, "headers": dict(self.headers)}
                 )
+                location = server.redirects.get(self.path)
+                if location is not None:
+                    self.send_response(302)
+                    self.send_header("Location", location)
+                    self.send_header("Content-Length", "0")
+                    self.end_headers()
+                    return
                 body = server.files.get(self.path)
                 if body is None:
                     self.send_response(404)
@@ -80,6 +90,59 @@ class CatalogServer:
         self.files["/v1/manifest.json"] = json.dumps(manifest).encode()
         return manifest
 
+    def publish_patch(self, tmp_path, base_manifest, target_manifest):
+        """Build a core patch from the base manifest's core to the target's
+        with the builder, serve it and advertise it in the live manifest."""
+        from catalog_server.core_patch import BaseCore, build_core_patch
+        from catalog_server.publish import patch_descriptor
+
+        raws = []
+        for manifest in (base_manifest, target_manifest):
+            data = lzma.decompress(self.files["/" + manifest["snapshot"]["path"]])
+            path = tmp_path / f"raw-{hashlib.sha256(data).hexdigest()[:12]}.sqlite"
+            path.write_bytes(data)
+            raws.append((str(path), hashlib.sha256(data).hexdigest(), len(data)))
+        (base_raw, base_sha, base_size), (target_raw, target_sha, _) = raws
+        snapshot = base_manifest["snapshot"]
+        base = BaseCore(
+            base_raw, snapshot["path"], snapshot["sha256"], base_sha, base_size
+        )
+        patch = build_core_patch(
+            base,
+            (snapshot["path"], snapshot["sha256"]),
+            target_path=target_raw,
+            target_core_sha256=target_manifest["snapshot"]["sha256"],
+            target_sha256=target_sha,
+            full_size=target_manifest["snapshot"]["size"],
+            out_dir=str(tmp_path / "patches"),
+        )
+        assert patch is not None
+        descriptor = patch_descriptor(patch)
+        with open(patch.path, "rb") as handle:
+            self.files["/" + descriptor["path"]] = handle.read()
+        target_manifest["core_patches"] = [descriptor]
+        self.files["/v1/manifest.json"] = json.dumps(target_manifest).encode()
+        return descriptor
+
+    def serve_patch(self, manifest, data, decoded_size=None):
+        """Advertise other patch bytes under a matching descriptor (a damaged
+        or hostile build whose digests are right)."""
+        descriptor = manifest["core_patches"][0]
+        digest = hashlib.sha256(data).hexdigest()
+        descriptor.update(
+            path=f"v1/patches/core-{digest}.patch.xz",
+            size=len(data),
+            sha256=digest,
+            uncompressed_size=decoded_size
+            if decoded_size is not None
+            else len(lzma.decompress(data)),
+        )
+        self.files["/" + descriptor["path"]] = data
+        self.files["/v1/manifest.json"] = json.dumps(manifest).encode()
+
+    def paths(self):
+        return [request["path"] for request in self.requests]
+
     def close(self):
         self.httpd.shutdown()
         self.httpd.server_close()
@@ -91,6 +154,9 @@ def server(monkeypatch):
     monkeypatch.setenv("WLIB_CATALOG_MANIFEST_URL", instance.base + "v1/manifest.json")
     yield instance
     instance.close()
+
+
+shutil_usage = namedtuple("shutil_usage", "total used free")
 
 
 class Clock:
@@ -119,6 +185,31 @@ def _titles(client):
         ]
     finally:
         conn.close()
+
+
+MANY = tuple(f"Game {index} with a reasonably long title" for index in range(300))
+
+
+def _installed_pair(tmp_path, server, *, extra=("New",), **client_args):
+    """Install A in full, then publish B with a patch from A."""
+    first = server.publish(tmp_path, "2026-10-27T05:00:00Z", titles=MANY)
+    client = CatalogClient(
+        str(tmp_path / "data"), app_version="9.9.9", clock=Clock(), **client_args
+    )
+    assert client.check() == {"success": True, "updated": True}
+    second = server.publish(tmp_path, "2026-10-28T05:00:00Z", titles=MANY + extra)
+    descriptor = server.publish_patch(tmp_path, first, second)
+    server.requests.clear()
+    return client, first, second, descriptor
+
+
+def _target_bytes(server, manifest):
+    return lzma.decompress(server.files["/" + manifest["snapshot"]["path"]])
+
+
+def _sidecar(client):
+    with open(client.sidecar_path, encoding="utf-8") as handle:
+        return json.load(handle)
 
 
 def _leftovers(client):
@@ -1201,6 +1292,7 @@ def test_local_only_blocks_package_requests(tmp_path, server):
     client._update = update_then_block
     result = client.check()
     assert result.get("skipped") == "local_only"
+    assert _db_state(client)[2] == hashlib.sha256(_db_state(client)[0]).hexdigest()
     assert _package_paths(server) == []
 
 
@@ -1316,3 +1408,529 @@ def test_rebinding_rechecks_permission(tmp_path, server, monkeypatch):
     monkeypatch.setattr(catalog_module, "_file_sha256", disable)
     assert client.check(force=True)["optional"].get("cancelled")
     assert not os.path.exists(client.packages_sidecar_path)
+
+
+# Core patches: fallback, activation and recovery --------------------------
+
+
+def _corrupt_patch(server, descriptor):
+    path = "/" + descriptor["path"]
+    data = bytearray(server.files[path])
+    data[len(data) // 2] ^= 0xFF
+    server.files[path] = bytes(data)
+
+
+def _db_state(client):
+    with open(client.catalog_path, "rb") as handle:
+        data = handle.read()
+    with open(client.sidecar_path, encoding="utf-8") as handle:
+        sidecar = json.load(handle)
+    return data, sidecar["manifest"], sidecar["catalog_sha256"]
+
+
+def test_patch_failure_falls_back_once_and_refreshes_once(tmp_path, server):
+    calls = []
+    client, _, second, descriptor = _installed_pair(
+        tmp_path, server, on_installed=lambda: calls.append(1)
+    )
+    _corrupt_patch(server, descriptor)
+    assert client.check(force=True) == {"success": True, "updated": True}
+    assert server.paths() == [
+        "/v1/manifest.json",
+        "/" + descriptor["path"],
+        "/" + second["snapshot"]["path"],
+    ]
+    # One install callback for the first full install, one for this update.
+    assert len(calls) == 2
+    assert _titles(client)[-1] == "New"
+
+
+def test_patch_success_refreshes_readers_once(tmp_path, server):
+    calls = []
+    client, _, _, _ = _installed_pair(
+        tmp_path, server, on_installed=lambda: calls.append(1)
+    )
+    calls.clear()
+    assert client.check(force=True)["updated"] is True
+    assert calls == [1]
+
+
+def test_patch_and_full_failure_keep_the_previous_catalog(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    _corrupt_patch(server, descriptor)
+    del server.files["/" + second["snapshot"]["path"]]
+
+    result = client.check(force=True)
+
+    assert result["success"] is False
+    assert _db_state(client) == before
+    assert _titles(client)[-1] == MANY[-1]
+    assert _leftovers(client) == []
+    # Exactly one patch and one full attempt; no retry loop.
+    assert len(server.requests) == 3
+    # The next check waits for the failed-check retry interval.
+    server.requests.clear()
+    assert client.check() == {"success": True, "skipped": "recent"}
+    assert server.requests == []
+
+
+def test_revoked_permission_stops_the_fallback(tmp_path, server):
+    allowed = {"on": True}
+    client, _, second, descriptor = _installed_pair(
+        tmp_path, server, network_allowed=lambda: allowed["on"]
+    )
+    before = _db_state(client)
+    _corrupt_patch(server, descriptor)
+    real = client._opener
+
+    def opener(url, headers):
+        response = real(url, headers)
+        if "/v1/patches/" in url:
+            allowed["on"] = False  # Local only came on during the patch
+        return response
+
+    client._opener = opener
+    assert client.check(force=True) == {"success": True, "skipped": "local_only"}
+    assert "/" + second["snapshot"]["path"] not in server.paths()
+    assert _db_state(client) == before
+
+
+def test_disabled_catalog_does_not_activate_a_staged_patch(tmp_path, server):
+    enabled = {"on": True}
+    client, _, _, _ = _installed_pair(tmp_path, server, enabled=lambda: enabled["on"])
+    before = _db_state(client)
+    real_verify = client._verify
+
+    def verify(path):
+        real_verify(path)
+        enabled["on"] = False  # turned off between verification and activation
+
+    client._verify = verify
+    assert client.check(force=True)["updated"] is False
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+def test_interrupted_patch_install_keeps_the_previous_catalog(
+    tmp_path, server, monkeypatch
+):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(catalog_module, "apply_core_patch", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        client.check(force=True)
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="reads /proc/self/fd")
+def test_patch_base_is_closed_before_replacement(tmp_path, server, monkeypatch):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    real_replace = os.replace
+    open_at_replace = []
+
+    def replace(source, target):
+        if target == client.catalog_path:
+            folder = "/proc/self/fd"
+            for name in os.listdir(folder):
+                try:
+                    if os.readlink(os.path.join(folder, name)) == target:
+                        open_at_replace.append(name)
+                except OSError:
+                    pass
+        real_replace(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    assert client.check(force=True)["updated"] is True
+    assert open_at_replace == []
+
+
+def test_patch_install_waits_out_a_windows_reader(tmp_path, server, monkeypatch):
+    client, _, second, _ = _installed_pair(tmp_path, server)
+    monkeypatch.setattr(catalog_module, "_ON_WINDOWS", True)
+    real_replace = os.replace
+    refusals = {"left": 3}
+
+    def replace(source, target):
+        if target == client.catalog_path and refusals["left"]:
+            refusals["left"] -= 1
+            raise PermissionError(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(catalog_module.os, "replace", replace)
+    assert client.check(force=True)["updated"] is True
+    assert refusals["left"] == 0
+    assert _db_state(client)[1] == second
+
+
+def test_locked_catalog_keeps_the_previous_install(tmp_path, server, monkeypatch):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    monkeypatch.setattr(catalog_module, "_ON_WINDOWS", True)
+    monkeypatch.setattr(catalog_module, "REPLACE_RETRY_SECONDS", 0.2)
+    real_replace = os.replace
+
+    def replace(source, target):
+        if target == client.catalog_path:
+            raise PermissionError(13, "The file is in use by another process")
+        real_replace(source, target)
+
+    monkeypatch.setattr(catalog_module.os, "replace", replace)
+    result = client.check(force=True)
+    assert result["success"] is False
+    # The patch failed to activate; the full fallback met the same lock.
+    assert len(server.requests) == 3
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+def test_unchanged_core_with_a_patch_needs_only_the_manifest(tmp_path, server):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    assert client.check(force=True)["updated"] is True
+    server.requests.clear()
+    assert client.check(force=True) == {"success": True, "updated": False}
+    assert server.paths() == ["/v1/manifest.json"]
+
+
+def test_legacy_manifest_installs_the_full_snapshot(tmp_path, server):
+    client, _, second, _ = _installed_pair(tmp_path, server)
+    del second["core_patches"]
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    assert client.check(force=True)["updated"] is True
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]
+
+
+def test_client_without_the_base_downloads_the_full_snapshot(tmp_path, server):
+    first = server.publish(tmp_path, "2026-10-26T05:00:00Z", titles=("Older",))
+    client = _client(tmp_path)
+    assert client.check()["updated"] is True  # installs an older core
+    middle = server.publish(tmp_path, "2026-10-27T05:00:00Z", titles=MANY)
+    second = server.publish(tmp_path, "2026-10-28T05:00:00Z", titles=MANY + ("N",))
+    descriptor = server.publish_patch(tmp_path, middle, second)
+    server.requests.clear()
+    assert client.check(force=True)["updated"] is True
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]
+    assert "/" + descriptor["path"] not in server.paths()
+    assert first != middle
+    # A fresh client has no base at all.
+    fresh = CatalogClient(str(tmp_path / "fresh"), app_version="9.9.9")
+    server.requests.clear()
+    assert fresh.check()["updated"] is True
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "v1/patches/../snapshots/core-{d}.patch.xz",
+        "https://other.test/v1/patches/core-{d}.patch.xz",
+        "//other.test/v1/patches/core-{d}.patch.xz",
+        "v1/patches/core-{d}.patch.xz?x=1",
+        "/v1/patches/core-{d}.patch.xz",
+        "v1/patches/core-{e}.patch.xz",  # names another digest
+    ],
+)
+def test_malformed_patch_path_is_never_requested(tmp_path, server, path):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    second["core_patches"][0]["path"] = path.format(d=descriptor["sha256"], e="0" * 64)
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    assert client.check(force=True)["updated"] is True
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]
+
+
+def test_patch_redirect_to_another_host_is_refused(tmp_path, server):
+    other = CatalogServer()
+    try:
+        client, _, second, descriptor = _installed_pair(tmp_path, server)
+        other.files["/" + descriptor["path"]] = server.files["/" + descriptor["path"]]
+        server.redirects["/" + descriptor["path"]] = other.base + descriptor["path"]
+        assert client.check(force=True)["updated"] is True
+        assert other.requests == []
+        assert server.paths() == [
+            "/v1/manifest.json",
+            "/" + descriptor["path"],
+            "/" + second["snapshot"]["path"],
+        ]
+        assert "another host" in _sidecar(client)["last_delivery"]["patch_error"]
+    finally:
+        other.close()
+
+
+def test_concurrent_install_wins_over_a_stale_patch(tmp_path, server):
+    client, first, second, descriptor = _installed_pair(tmp_path, server)
+    # Another check installs a newer catalog while this one downloads.
+    newer = server.publish(tmp_path, "2026-10-29T05:00:00Z", titles=("Newest",))
+    newer_bytes = lzma.decompress(server.files["/" + newer["snapshot"]["path"]])
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    real = client._opener
+
+    def opener(url, headers):
+        if "/v1/patches/" in url:
+            # Installed the way a check does it: a new file renamed over.
+            staged = client.catalog_path + ".other"
+            with open(staged, "wb") as handle:
+                handle.write(newer_bytes)
+            os.replace(staged, client.catalog_path)
+            with open(client.sidecar_path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "manifest": newer,
+                        "catalog_sha256": hashlib.sha256(newer_bytes).hexdigest(),
+                    },
+                    handle,
+                )
+        return real(url, headers)
+
+    client._opener = opener
+    result = client.check(force=True)
+    assert result == {
+        "success": False,
+        "error": "Another catalog update finished first",
+    }
+    # Reopening the base detects the replacement before replay.
+    assert "patch_error" not in str(result)
+    assert _titles(client) == ["Newest"]
+    assert _db_state(client)[1] == newer
+    # The stale check started no full download either.
+    assert "/" + second["snapshot"]["path"] not in server.paths()
+    assert _leftovers(client) == []
+
+
+def test_space_exhaustion_starts_no_transfer(tmp_path, server, monkeypatch):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    monkeypatch.setattr(
+        catalog_module.shutil,
+        "disk_usage",
+        lambda path: shutil_usage(total=10**9, used=10**9, free=1024),
+    )
+    result = client.check(force=True)
+    assert result == {
+        "success": False,
+        "error": "Not enough free disk space to update the catalog",
+    }
+    assert server.paths() == ["/v1/manifest.json"]
+    assert _db_state(client) == before
+
+
+def test_disk_full_while_writing_falls_back_once(tmp_path, server, monkeypatch):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    real_open = open
+    failures = {"left": 2}
+
+    def fake_open(path, mode="r", *args, **kwargs):
+        handle = real_open(path, mode, *args, **kwargs)
+        if (
+            "w" in mode
+            and os.path.basename(str(path)).startswith(".catalog-")
+            and str(path).endswith(".db")
+            and failures["left"]
+        ):
+            failures["left"] -= 1
+            handle.close()
+            raise OSError(28, "No space left on device")
+        return handle
+
+    monkeypatch.setattr("builtins.open", fake_open)
+    result = client.check(force=True)
+    monkeypatch.undo()
+    assert result["success"] is False
+    assert "No space left" in result["error"]
+    assert len(server.requests) == 3
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+def test_patch_install_invalidates_the_index_and_old_packages(tmp_path, server):
+    from core.catalog_discover import build_index, index_is_current
+
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    index = tmp_path / "index.db"
+    old_core = client.installed_sha256()
+    build_index(client.catalog_path, str(index), catalog_sha256=old_core)
+    assert index_is_current(index, old_core)
+    os.makedirs(client.packages_dir, exist_ok=True)
+    package = catalog_module._package_path(client.data_dir, "gallery", "a" * 64)
+    with open(package, "wb") as handle:
+        handle.write(b"x" * 10)
+    client._write_package_sidecar(
+        {
+            "installed": {
+                "gallery": {
+                    "sha256": "a" * 64,
+                    "core_sha256": old_core,
+                    "uncompressed_size": 10,
+                }
+            }
+        }
+    )
+    assert catalog_module.active_package_path(client.data_dir, "gallery") == package
+
+    assert client.check(force=True)["updated"] is True
+
+    new_core = client.installed_sha256()
+    assert new_core != old_core
+    assert not index_is_current(index, new_core)
+    # A package bound to the replaced core is never read for the new one.
+    assert catalog_module.active_package_path(client.data_dir, "gallery") == ""
+
+
+def test_overwritten_base_during_a_patch_starts_no_stale_fallback(tmp_path, server):
+    """A concurrent in-place write must not start a stale fallback."""
+    client, _, second, _ = _installed_pair(tmp_path, server)
+    newer = server.publish(tmp_path, "2026-10-29T05:00:00Z", titles=("Newest",))
+    newer_bytes = lzma.decompress(server.files["/" + newer["snapshot"]["path"]])
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    real = client._opener
+
+    def opener(url, headers):
+        if "/v1/patches/" in url:
+            with open(client.catalog_path, "wb") as handle:
+                handle.write(newer_bytes)
+            with open(client.sidecar_path, "w", encoding="utf-8") as handle:
+                json.dump(
+                    {
+                        "manifest": newer,
+                        "catalog_sha256": hashlib.sha256(newer_bytes).hexdigest(),
+                    },
+                    handle,
+                )
+        return real(url, headers)
+
+    client._opener = opener
+    assert client.check(force=True)["success"] is False
+    assert "/" + second["snapshot"]["path"] not in server.paths()
+    assert _titles(client) == ["Newest"]
+    assert _leftovers(client) == []
+
+
+def test_patch_http_interruption_uses_full_fallback(tmp_path, server):
+    from http.client import IncompleteRead
+
+    client, _, second, _ = _installed_pair(tmp_path, server)
+    real = client._opener
+
+    def opener(url, headers):
+        if "/patches/" in url:
+            raise IncompleteRead(b"")
+        return real(url, headers)
+
+    client._opener = opener
+    assert client.check(force=True)["updated"] is True
+    assert server.paths() == ["/v1/manifest.json", "/" + second["snapshot"]["path"]]
+    assert _db_state(client)[1] == second
+    assert _leftovers(client) == []
+
+
+def test_windows_retry_rechecks_local_only(tmp_path, server, monkeypatch):
+    allowed = {"on": True}
+    client, _, _, _ = _installed_pair(
+        tmp_path, server, network_allowed=lambda: allowed["on"]
+    )
+    before = _db_state(client)
+    real = os.replace
+    monkeypatch.setattr(catalog_module, "_ON_WINDOWS", True)
+
+    def replace(source, target):
+        if target == client.catalog_path and allowed["on"]:
+            allowed["on"] = False
+            raise PermissionError("reader in use")
+        real(source, target)
+
+    monkeypatch.setattr(os, "replace", replace)
+    assert client.check(force=True) == {"success": True, "skipped": "local_only"}
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+def test_failed_fallback_keeps_concurrent_install_sidecar(tmp_path, server):
+    client, _, _, descriptor = _installed_pair(tmp_path, server)
+    _corrupt_patch(server, descriptor)
+    real = client._opener
+    other = CatalogClient(client.data_dir, app_version="9.9.9")
+    winner = {}
+
+    def opener(url, headers):
+        if "/snapshots/" in url:
+            server.publish(tmp_path, "2026-10-29T05:00:00Z", titles=("Newest",))
+            assert other.check(force=True)["updated"]
+            winner.update(_sidecar(other))
+            raise OSError("interrupted")
+        return real(url, headers)
+
+    client._opener = opener
+    assert client.check(force=True)["success"] is False
+    assert _titles(client) == ["Newest"]
+    assert _sidecar(client) == winner
+    assert _leftovers(client) == []
+
+
+def test_disabled_during_base_hash_starts_no_download(tmp_path, server, monkeypatch):
+    enabled = {"on": True}
+    client, _, _, _ = _installed_pair(tmp_path, server, enabled=lambda: enabled["on"])
+    real = catalog_module._handle_sha256
+
+    def disable(handle):
+        enabled["on"] = False
+        return real(handle)
+
+    monkeypatch.setattr(catalog_module, "_handle_sha256", disable)
+    client.check(force=True)
+    assert server.paths() == ["/v1/manifest.json"]
+    assert _leftovers(client) == []
+
+
+def test_bad_full_path_rejects_the_entire_patch_target(tmp_path, server):
+    client, _, second, _ = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    second["snapshot"]["path"] = "../other.sqlite.xz"
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    assert client.check(force=True)["success"] is False
+    assert server.paths() == ["/v1/manifest.json"]
+    assert _db_state(client) == before
+
+
+def test_short_full_fallback_preserves_previous_install(tmp_path, server):
+    client, _, second, descriptor = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    _corrupt_patch(server, descriptor)
+    second["snapshot"]["uncompressed_size"] += 1
+    second["core_patches"][0]["target_size"] += 1
+    server.files["/v1/manifest.json"] = json.dumps(second).encode()
+    result = client.check(force=True)
+    assert result["success"] is False and "wrong size" in result["error"]
+    assert len(server.requests) == 3
+    assert _db_state(client) == before
+    assert _leftovers(client) == []
+
+
+@pytest.mark.parametrize("links", [True, False])
+def test_failed_sidecar_commit_rolls_back_core(tmp_path, server, monkeypatch, links):
+    client, _, _, _ = _installed_pair(tmp_path, server)
+    before = _db_state(client)
+    real_replace = os.replace
+    callbacks = []
+    client.on_installed = lambda: callbacks.append(True)
+
+    def replace(source, target):
+        if target == client.sidecar_path:
+            raise OSError("cannot save catalog sidecar")
+        real_replace(source, target)
+
+    def unsupported(*args):
+        raise OSError("no hard links")
+
+    if not links:
+        monkeypatch.setattr(os, "link", unsupported)
+    monkeypatch.setattr(os, "replace", replace)
+    result = client.check(force=True)
+    assert result["success"] is False
+    assert _db_state(client) == before
+    assert callbacks == []
+    assert _leftovers(client) == []
