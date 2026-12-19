@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type {
+  ListingObservations,
   ApiBasicResponse,
   GameRecord,
   GameSource,
@@ -239,6 +240,49 @@ const snapshotPrevious = (game: GameRecord): Record<string, unknown> => {
 
 const FORUM_SITES = new Set(["f95", "lc"]);
 
+const MOCK_OBSERVED_AT = "2026-12-02T00:00:00Z";
+
+/**
+ * Community evidence of a mock listing, shaped like `catalog_listing_observations`.
+ * Sites without evidence give {} (unknown, never "no").
+ */
+export const mockListingObservations = (site: string, externalId: string): ListingObservations => {
+  if (site === "f95") {
+    return {
+      platforms: ["windows", "linux", "mac"],
+      platform_text: "Windows, Linux, Mac",
+      release_date: "2025-08-07",
+      thread_updated: "2026-11-17",
+      censored: "no",
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
+  if (site === "lc") {
+    return {
+      platforms: ["windows"],
+      platform_text: "Windows",
+      release_date: "2025-05-25",
+      version_date: "2026-10-13",
+      translation: "fan",
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
+  if (site === "ryuugames") {
+    return { original_language: "Japanese", release_date: "2023-07-16", observed_at: MOCK_OBSERVED_AT };
+  }
+  if (site === "animesharing") {
+    const english = externalId.startsWith("20");
+    if (externalId.startsWith("19")) return {};
+    return {
+      upload_language: english ? "English" : "Japanese",
+      ...(english ? { title_languages: ["English"] } : {}),
+      version: "1.4",
+      observed_at: MOCK_OBSERVED_AT,
+    };
+  }
+  return {};
+};
+
 interface MockListing {
   site: string;
   external_id: string;
@@ -348,6 +392,7 @@ export const mockGetGameSourceListings = (gameId: number): GameSourceListingsRes
       default: shown.has(key),
       chosen: choices[listing.site] === listing.external_id,
       replace_key: FORUM_SITES.has(listing.site) && !own && !ignored && listing.relation !== "ambiguous" ? key : "",
+      observations: ignored ? {} : mockListingObservations(listing.site, listing.external_id),
     });
     bySite.set(listing.site, rows);
   }
@@ -461,6 +506,7 @@ export const mockGetGameSources = (gameId: number): GameSourcesResponse => {
     // VNDB is the status source; the mock VN is finished.
     dev_status: !ignored && entry.site === "vndb" ? "completed" : "",
     attachable: !ignored && entry.origin === "group" && !siteOff(entry),
+    observations: ignored || turnedOff(entry) ? {} : mockListingObservations(entry.site, entry.external_id),
   });
 
   return {

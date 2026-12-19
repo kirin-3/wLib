@@ -20,11 +20,16 @@ if TYPE_CHECKING:
 from core import database, f95zone, lewdcorner
 from core.catalog import CATALOG_FILE, CATALOG_OPTIONAL_SETTING
 from core.catalog_format import (
+    ryuu_cover_allowed,
+    LISTING_PREVIEW_COLUMNS,
+    LISTING_PREVIEWS_TABLE,
     LISTING_RELATION_COLUMNS,
     LISTING_RELATIONS_TABLE,
     META_BUILT_AT,
+    PREVIEW_VARIANTS,
     RELATION_ALTERNATIVE,
     RELATION_AMBIGUOUS,
+    preview_url_allowed,
 )
 from core.store_links import StoreLink, link_from_id, parse_store_link
 from core.tag_keys import tag_key
@@ -1512,7 +1517,13 @@ def source_catalog_values(
                     conn,
                     "ryuu_posts",
                     "post_id, title, developer, cover_url",
-                    ("original_title", "language", "description", "last_seen"),
+                    (
+                        "original_title",
+                        "language",
+                        "description",
+                        "featured_cover_url",
+                        "last_seen",
+                    ),
                 )
                 ids = _sqlite_ids([str(v) for v in external_ids])
                 for offset in range(0, len(ids), 500):
@@ -1530,7 +1541,11 @@ def source_catalog_values(
                         data = {key: cast(object, row[key]) for key in row.keys()}
                         title = _clean_text(data["title"])
                         developer = _clean_text(data["developer"])
-                        cover = _clean_text(data["cover_url"])
+                        # The body cover wins; the verified featured image
+                        # fills a post without one.
+                        cover = _clean_text(data["cover_url"]) or _ryuu_featured(
+                            data.get("featured_cover_url")
+                        )
                         original_title = _clean_text(data.get("original_title"))
                         language = _clean_text(data.get("language"))
                         overview = _clean_text(data.get("description"))
@@ -2250,3 +2265,335 @@ def catalog_source_versions(
     except (sqlite3.Error, OSError, ValueError):
         return {}
     return versions
+
+
+def _ryuu_featured(value: object) -> str:
+    """A featured cover the builder kept, checked again: Ryuugames' own upload path."""
+    text = _clean_text(value)
+    return text if ryuu_cover_allowed(text) else ""
+
+
+# --- Listing observations (enrich-community-provider-metadata) --------------
+#
+# Optional community evidence of one listing, read from the local catalog
+# only. Every value belongs to that listing (its scope), never to the work or
+# the game, and none takes part in field selection, version or update checks,
+# entitlement or download decisions. A value the catalog does not hold is
+# left out: absent means unknown, never "no".
+
+# Keys an observation may hold, and what they mean:
+OBSERVATION_KEYS: tuple[str, ...] = (
+    "platforms",  # known platform names (windows, linux, mac, android, ios, web)
+    "platform_text",  # the OS line as the listing writes it
+    "release_date",  # the release date the listing states (ISO date)
+    "thread_updated",  # F95's "Thread Updated" label (ISO date)
+    "edited_at",  # when the F95 first post was last edited (UTC)
+    "version_date",  # LC's "Latest Update" field (ISO date)
+    "censored",  # "yes" or "no", only when stated clearly
+    "translator",
+    "translation",  # "machine", "fan" or "official": a hint from the listing's text
+    "aliases",
+    "original_language",  # Ryuugames: the one language marked official
+    "official_languages",  # Ryuugames: several languages marked official
+    "upload_language",  # Anime-Sharing: the uploader's prefix label
+    "title_languages",  # Anime-Sharing: language words in the thread title
+    "version",  # Anime-Sharing: the number of an explicit version marker
+    "preview_url",  # a qualified list preview, only while remote images may load
+    "observed_at",  # when the catalog builder read these values
+)
+
+
+def _iso_text(value: object) -> str:
+    text = _clean_text(value)
+    return (
+        text if re.fullmatch(r"\d{4}-\d{2}-\d{2}(?:T\d{2}:\d{2}:\d{2}Z)?", text) else ""
+    )
+
+
+def _set_text(target: dict[str, object], key: str, value: object) -> None:
+    text = _clean_text(value)
+    if text:
+        target[key] = text
+
+
+def _set_list(target: dict[str, object], key: str, value: object) -> None:
+    items = [item.strip() for item in _strings(value) if item.strip()]
+    if items:
+        target[key] = list(dict.fromkeys(items))
+
+
+def _set_date(target: dict[str, object], key: str, value: object) -> None:
+    text = _iso_text(value)
+    if text:
+        target[key] = text
+
+
+_CENSORED = frozenset({"yes", "no"})
+_TRANSLATIONS = frozenset({"machine", "fan", "official"})
+
+
+def _forum_observations(
+    conn: sqlite3.Connection, site: str, ids: Sequence[str], lc_plus: bool
+) -> dict[str, dict[str, object]]:
+    detail_table = f"{site}_thread_details"
+    thread_table = f"{site}_threads"
+    tables = _catalog_tables(conn)
+    if detail_table not in tables or thread_table not in tables:
+        return {}
+    numbers = _sqlite_ids(list(ids))
+    if not numbers:
+        return {}
+    thread_columns = _table_columns(conn, thread_table)
+    if "removed_at" not in thread_columns:
+        return {}
+    tier = "t.tier AS tier, " if site == "lc" and "tier" in thread_columns else ""
+    detail_columns = _table_columns(conn, detail_table)
+    wanted = (
+        "platforms",
+        "os_text",
+        "os",
+        "released_at",
+        "thread_updated_at",
+        "edited_at",
+        "version_date",
+        "censored",
+        "translator",
+        "translation_hint",
+        "fetched_at",
+    )
+    select = ", ".join(f"d.{name}" for name in wanted if name in detail_columns)
+    if not select or "status" not in detail_columns:
+        return {}
+    results: dict[str, dict[str, object]] = {}
+    for offset in range(0, len(numbers), 500):
+        chunk = numbers[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT d.thread_id AS thread_id, {tier}{select} "
+                + f"FROM {detail_table} d JOIN {thread_table} t ON t.thread_id = d.thread_id "
+                + f"WHERE d.status = 'ok' AND t.removed_at IS NULL AND d.thread_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            if site == "lc" and data.get("tier") == "Premium" and not lc_plus:
+                # A Plus thread's details stay with devices that have LC Plus.
+                continue
+            observed: dict[str, object] = {}
+            _set_list(observed, "platforms", data.get("platforms"))
+            if site == "f95":
+                _set_text(observed, "platform_text", data.get("os_text"))
+            else:
+                names = [name for name in _strings(data.get("os")) if name.strip()]
+                if names:
+                    observed["platform_text"] = ", ".join(names)
+            _set_date(observed, "release_date", data.get("released_at"))
+            _set_date(observed, "thread_updated", data.get("thread_updated_at"))
+            _set_date(observed, "edited_at", data.get("edited_at"))
+            _set_date(observed, "version_date", data.get("version_date"))
+            if (censored := _clean_text(data.get("censored"))) in _CENSORED:
+                observed["censored"] = censored
+            _set_text(observed, "translator", data.get("translator"))
+            if (hint := _clean_text(data.get("translation_hint"))) in _TRANSLATIONS:
+                observed["translation"] = hint
+            if observed and (at := _clean_text(data.get("fetched_at"))):
+                observed["observed_at"] = at
+            if observed:
+                results[str(data["thread_id"])] = observed
+    return results
+
+
+def _ryuu_observations(
+    conn: sqlite3.Connection, ids: Sequence[str]
+) -> dict[str, dict[str, object]]:
+    if "ryuu_posts" not in _catalog_tables(conn):
+        return {}
+    numbers = _sqlite_ids(list(ids))
+    columns = _table_columns(conn, "ryuu_posts")
+    wanted = (
+        "aliases",
+        "released_at",
+        "original_language",
+        "official_languages",
+        "translation",
+        "last_seen",
+    )
+    select = ", ".join(name for name in wanted if name in columns)
+    if not numbers or "removed_at" not in columns or select in ("", "last_seen"):
+        return {}
+    results: dict[str, dict[str, object]] = {}
+    for offset in range(0, len(numbers), 500):
+        chunk = numbers[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT post_id, {select} FROM ryuu_posts "
+                + f"WHERE removed_at IS NULL AND post_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            observed: dict[str, object] = {}
+            _set_list(observed, "aliases", data.get("aliases"))
+            _set_date(observed, "release_date", data.get("released_at"))
+            _set_text(observed, "original_language", data.get("original_language"))
+            _set_list(observed, "official_languages", data.get("official_languages"))
+            if (hint := _clean_text(data.get("translation"))) in _TRANSLATIONS:
+                observed["translation"] = hint
+            if observed and (at := _clean_text(data.get("last_seen"))):
+                observed["observed_at"] = at
+            if observed:
+                results[str(data["post_id"])] = observed
+    return results
+
+
+def _listing_previews(
+    conn: sqlite3.Connection, site: str, ids: Sequence[str]
+) -> dict[str, str]:
+    """The first allowed preview reference per listing (preview before
+    thumbnail); {} without the optional table or an approved host."""
+    if LISTING_PREVIEWS_TABLE not in _catalog_tables(conn):
+        return {}
+    if not set(LISTING_PREVIEW_COLUMNS) <= _table_columns(conn, LISTING_PREVIEWS_TABLE):
+        return {}
+    found: dict[str, dict[str, str]] = {}
+    for offset in range(0, len(ids), 500):
+        chunk = list(ids[offset : offset + 500])
+        marks = ",".join("?" for _ in chunk)
+        for listing_id, variant, url in cast(
+            list[tuple[object, object, object]],
+            conn.execute(
+                f"SELECT id, variant, url FROM {LISTING_PREVIEWS_TABLE} "
+                + f"WHERE src = ? AND id IN ({marks})",
+                [site, *chunk],
+            ).fetchall(),
+        ):
+            if (
+                isinstance(variant, str)
+                and isinstance(url, str)
+                and variant in PREVIEW_VARIANTS
+                and preview_url_allowed(site, url)
+            ):
+                found.setdefault(str(listing_id), {})[variant] = url
+    return {
+        listing_id: next(
+            urls[variant] for variant in PREVIEW_VARIANTS if variant in urls
+        )
+        for listing_id, urls in found.items()
+    }
+
+
+def _animesharing_observations(
+    conn: sqlite3.Connection, ids: Sequence[str], previews_allowed: bool
+) -> dict[str, dict[str, object]]:
+    if "animesharing_threads" not in _catalog_tables(conn):
+        return {}
+    numbers = _sqlite_ids(list(ids))
+    columns = _table_columns(conn, "animesharing_threads")
+    if not numbers or "removed_at" not in columns:
+        return {}
+    wanted = ("language", "title_languages", "version", "last_seen")
+    select = "".join(f", {name}" for name in wanted if name in columns)
+    found: dict[str, dict[str, object]] = {}
+    seen: dict[str, str] = {}
+    for offset in range(0, len(numbers), 500):
+        chunk = numbers[offset : offset + 500]
+        marks = ",".join("?" for _ in chunk)
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                f"SELECT thread_id{select} FROM animesharing_threads "
+                + f"WHERE removed_at IS NULL AND thread_id IN ({marks})",
+                chunk,
+            ).fetchall(),
+        )
+        for row in rows:
+            data = {name: cast(object, row[name]) for name in row.keys()}
+            listing_id = str(data["thread_id"])
+            observed: dict[str, object] = {}
+            _set_text(observed, "upload_language", data.get("language"))
+            _set_list(observed, "title_languages", data.get("title_languages"))
+            _set_text(observed, "version", data.get("version"))
+            found[listing_id] = observed
+            seen[listing_id] = _clean_text(data.get("last_seen"))
+    if previews_allowed and found:
+        for listing_id, url in _listing_previews(
+            conn, "animesharing", list(found)
+        ).items():
+            found[listing_id]["preview_url"] = url
+    results: dict[str, dict[str, object]] = {}
+    for listing_id, observed in found.items():
+        if observed:
+            if seen.get(listing_id):
+                observed["observed_at"] = seen[listing_id]
+            results[listing_id] = observed
+    return results
+
+
+def catalog_listing_observations(
+    identities: Sequence[tuple[str, str]],
+    *,
+    lc_plus: bool | None = None,
+) -> dict[tuple[str, str], dict[str, object]]:
+    """Optional community observations per listing (`OBSERVATION_KEYS`).
+
+    F95 and LC first-post labels, Ryuugames INFO observations and
+    Anime-Sharing title evidence, read in batches from the local catalog.
+    Sites turned off give nothing, an LC Plus thread gives nothing without LC
+    Plus, and a preview reference is given only when it passes the approved
+    hosts again and remote images may load (not under Local only). Never
+    sends a request. Returns `{}` when the catalog is off, missing or
+    unreadable; an older snapshot without the columns gives `{}` for them.
+    """
+    from core.source_choices import current_policy
+
+    if not identities or database.get_setting("catalog_enabled") == "0":
+        return {}
+    path = Path(database.DB_PATH).parent / CATALOG_FILE
+    if not path.is_file():
+        return {}
+    policy = current_policy()
+    by_site: dict[str, list[str]] = {}
+    for site, external_id in identities:
+        key = str(site or "").strip().lower()
+        ext = str(external_id or "").strip()
+        if key and ext and policy.site_enabled(key):
+            _ = by_site.setdefault(key, [])
+            if ext not in by_site[key]:
+                by_site[key].append(ext)
+    if "lc" in by_site and not lewdcorner.setting_enabled(
+        database.get_setting("lc_enabled")
+    ):
+        del by_site["lc"]
+    if not by_site:
+        return {}
+    plus = (
+        database.lc_plus_effective()
+        if lc_plus is None and "lc" in by_site
+        else bool(lc_plus)
+    )
+    results: dict[tuple[str, str], dict[str, object]] = {}
+    try:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            conn.row_factory = sqlite3.Row
+            for site, ids in by_site.items():
+                if site in ("f95", "lc"):
+                    found = _forum_observations(conn, site, ids, plus)
+                elif site == "ryuugames":
+                    found = _ryuu_observations(conn, ids)
+                elif site == "animesharing":
+                    found = _animesharing_observations(
+                        conn, ids, policy.automatic_game_network_allowed
+                    )
+                else:
+                    continue
+                for listing_id, observed in found.items():
+                    results[(site, listing_id)] = observed
+    except (sqlite3.Error, OSError, ValueError):
+        return {}
+    return results

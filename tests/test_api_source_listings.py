@@ -342,3 +342,43 @@ def test_rating_origin_can_be_a_followed_listing_beside_an_own_link(api):
     assert api.get_games()[0]["rating_site"] == "dlsite"
     database.update_game(game_id, {"ignored_sources": ["dlsite:RJ01748604"]})
     assert api.get_games()[0]["rating_site"] == ""
+
+
+def test_listings_and_sources_carry_catalog_only_observations(api, tmp_path):
+    import sqlite3
+
+    conn = sqlite3.connect(tmp_path / CATALOG_FILE)
+    conn.execute(
+        "UPDATE animesharing_threads SET version = '1.4', "
+        + "title_languages = '[\"English\"]' WHERE thread_id = 2100000"
+    )
+    conn.execute(
+        "UPDATE f95_thread_details SET platforms = '[\"windows\"]', "
+        + "released_at = '2025-08-07', censored = 'no' WHERE thread_id = 7"
+    )
+    conn.commit()
+    conn.close()
+    game_id = _game()
+    before = database.get_game(game_id)
+    rows = _listings(api, game_id)
+    assert rows["animesharing:2100000"]["observations"] == {
+        "upload_language": "English",
+        "title_languages": ["English"],
+        "version": "1.4",
+        "observed_at": NOW,
+    }
+    assert rows["f95:7"]["observations"]["platforms"] == ["windows"]
+    # A listing without evidence shows a placeholder: an empty object.
+    assert rows["animesharing:1900000"]["observations"] == {}
+    sources = {row["site"]: row for row in api.get_game_sources(game_id)["sources"]}
+    assert sources["f95"]["observations"]["release_date"] == "2025-08-07"
+    assert sources["f95"]["observations"]["censored"] == "no"
+    # Ignored listings give no evidence.
+    assert api.set_game_source_ignored(game_id, "animesharing", "2100000", True)[
+        "success"
+    ]
+    assert _listings(api, game_id)["animesharing:2100000"]["observations"] == {}
+    # Observations never change the game: no version, update or entitlement.
+    after = database.get_game(game_id)
+    for column in ("version", "latest_version", "f95_version", "update_available"):
+        assert after.get(column) == before.get(column)

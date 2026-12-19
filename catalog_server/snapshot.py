@@ -7,7 +7,13 @@ import os
 import sqlite3
 from dataclasses import dataclass
 
-from core.catalog_format import META_BUILT_AT, META_SCHEMA_VERSION, SCHEMA_VERSION
+from core.catalog_format import (
+    META_BUILT_AT,
+    META_SCHEMA_VERSION,
+    SCHEMA_VERSION,
+    PREVIEW_VARIANTS,
+    preview_url_allowed,
+)
 
 from .config import XZ_PRESET
 from .store import CatalogStore
@@ -30,6 +36,34 @@ def snapshot_name(built_at: str) -> str:
     return f"catalog-{built_at.replace('-', '').replace(':', '')}.sqlite.xz"
 
 
+def _filter_previews(conn: sqlite3.Connection) -> None:
+    """Recheck the publication policy even if the collector has not run
+    since a qualification or host approval was withdrawn."""
+    if not conn.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='listing_previews'"
+    ).fetchone():
+        return
+    from .sources.animesharing import PREVIEW_QUALIFICATION, SITE, preview_hosts
+
+    hosts = preview_hosts(PREVIEW_QUALIFICATION)
+    _ = conn.execute("PRAGMA secure_delete=ON")
+    if not hosts:
+        _ = conn.execute("DELETE FROM listing_previews")
+        return
+
+    def permitted(site: str, variant: str, url: str) -> bool:
+        return (
+            site == SITE
+            and variant in PREVIEW_VARIANTS
+            and preview_url_allowed(site, url, hosts)
+        )
+
+    conn.create_function("permitted_preview", 3, permitted)
+    _ = conn.execute(
+        "DELETE FROM listing_previews WHERE NOT permitted_preview(src, variant, url)"
+    )
+
+
 def build_snapshot(catalog: CatalogStore, out_dir: str, built_at: str) -> Snapshot:
     os.makedirs(out_dir, exist_ok=True)
     raw_path = os.path.join(out_dir, "snapshot.tmp.sqlite")
@@ -44,6 +78,7 @@ def build_snapshot(catalog: CatalogStore, out_dir: str, built_at: str) -> Snapsh
     try:
         _ = conn.execute("PRAGMA journal_mode=DELETE")
         with conn:
+            _filter_previews(conn)
             _ = conn.executemany(
                 "INSERT INTO meta (key, value) VALUES (?, ?) "
                 + "ON CONFLICT(key) DO UPDATE SET value = excluded.value",

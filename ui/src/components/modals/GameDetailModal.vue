@@ -8,6 +8,7 @@ import { addLeaveGuard } from "../../utils/leaveGuard";
 import { useControllerActions } from "../../utils/controllerActions";
 import { startPoller, type Poller } from "../../utils/polling";
 import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
+import ListingPreview from "../ListingPreview.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
 import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Ref } from "vue";
 import { useEventListener } from "../../composables/useEventListener";
@@ -4303,6 +4304,14 @@ const removeAttachment = async (name: string) => {
                     Ignore
                   </button>
                 </div>
+                <p
+                  v-if="source.observations.length"
+                  class="source-observations"
+                  :title="source.observedFrom || undefined"
+                  data-source-observations
+                >
+                  {{ source.observations.join(" · ") }}
+                </p>
               </div>
             </div>
 
@@ -4437,6 +4446,19 @@ const removeAttachment = async (name: string) => {
                       >
                         {{ row.own ? "Turn on" : "Stop ignoring" }}
                       </button>
+                    </div>
+                    <div
+                      v-if="row.observations.length || row.previewUrl"
+                      class="source-observations"
+                      :title="row.observedFrom || undefined"
+                      data-listing-observations
+                    >
+                      <ListingPreview
+                        v-if="row.previewUrl"
+                        :url="row.previewUrl"
+                        class="source-observation-preview"
+                      />
+                      <span>{{ row.observations.join(" · ") }}</span>
                     </div>
                   </div>
                 </div>
@@ -7344,6 +7366,27 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 
 .source-row-ignored {
   opacity: 0.8;
+}
+
+.source-observations {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--text-muted);
+  overflow-wrap: anywhere;
+}
+
+.source-observation-preview {
+  width: 2.5rem;
+  height: 3.25rem;
+  flex-shrink: 0;
+  object-fit: cover;
+  border-radius: 0.25rem;
+  border: 1px solid var(--border);
 }
 
 .source-row-main {

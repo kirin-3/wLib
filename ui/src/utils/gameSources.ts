@@ -5,6 +5,7 @@ import { normalizeLcThreadUrl } from "./lewdcorner.ts";
 import { isInstalled } from "./ownership.ts";
 import { compareVersions } from "./versionOrder.ts";
 import { f95ThreadId } from "./addGameForm.ts";
+import { observationLabels, observationSource } from "./listingObservations.ts";
 
 export const PROVIDER_ORDER = ["f95", "lc", "dlsite", "vndb", "ryuugames", "steam", "itch", "animesharing"] as const;
 export const PROVIDER_SITES = new Set<string>(PROVIDER_ORDER);
@@ -104,6 +105,10 @@ export interface SourceRowViewModel {
   canTurnOff: boolean;
   /** A catalog partner the user can save to the game. */
   canAttach: boolean;
+  /** Short labels of the listing's community evidence (catalog only). */
+  observations: string[];
+  /** Where and when that evidence was read, for a tooltip; "" when unknown. */
+  observedFrom: string;
 }
 
 const DEV_STATUS_LABELS: Record<string, string> = {
@@ -229,6 +234,8 @@ export const buildSourceRows = (sources: GameSource[]): SourceRowViewModel[] => 
     canStopIgnoring: false,
     canTurnOff: item.origin === "own" && !item.site_off,
     canAttach: item.origin === "group" && !!item.attachable && !item.site_off,
+    observations: item.turned_off ? [] : observationLabels(item.observations),
+    observedFrom: item.turned_off ? "" : observationSource(item.observations),
   }));
 };
 
@@ -256,6 +263,8 @@ export const buildIgnoredSourceRows = (ignored: GameSource[]): SourceRowViewMode
       canStopIgnoring: true,
       canTurnOff: false,
       canAttach: false,
+      observations: [],
+      observedFrom: "",
     }));
 };
 

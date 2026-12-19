@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { SourceListing, SourceListingProvider, SourceListingRelation } from "../services/api";
+import { observationLabels, observationPreview, observationSource } from "./listingObservations.ts";
 
 /** Forum threads change only through Migrate; the other sites can be chosen. */
 const FORUM_SITES = new Set(["f95", "lc"]);
@@ -32,6 +33,11 @@ export interface ListingRowView {
   /** A forum thread that only Migrate can make the game's thread. */
   canReplace: boolean;
   replaceKey: string;
+  /** Short labels of the listing's community evidence, to compare listings. */
+  observations: string[];
+  observedFrom: string;
+  /** A qualified list preview image, or "". */
+  previewUrl: string;
 }
 
 export interface ListingGroupView {
@@ -66,6 +72,9 @@ const rowView = (listing: SourceListing): ListingRowView => {
     canRestore: !ownForum && listing.ignored,
     canReplace: forum && !listing.own && !listing.ignored && listing.relation !== "ambiguous" && Boolean(listing.replace_key),
     replaceKey: listing.replace_key,
+    observations: listing.ignored ? [] : observationLabels(listing.observations),
+    observedFrom: listing.ignored ? "" : observationSource(listing.observations),
+    previewUrl: listing.ignored ? "" : observationPreview(listing.observations),
   };
 };
 

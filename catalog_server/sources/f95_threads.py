@@ -1,7 +1,13 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Details from the first post of F95 threads: overview, original title,
-aliases, language (as written and as a list of names) and the developer's
-external IDs with their links.
+aliases, language (as written and as a list of names), the developer's
+external IDs with their links, and the optional labels: OS (as written and
+normalized), release date, thread update date, censorship, translator, a
+translation hint and the time of the post's last edit.
+
+The three dates stay apart: "Release Date" is what the post states,
+"Thread Updated" is the label the uploader sets, and the edit time is when
+the post was last changed. None of them is a version or a release event.
 
 Threads whose feed `ts` is newer than their stored details are read in the
 fresh check, newest first. Background steps then fill in threads that were
@@ -21,6 +27,14 @@ from core.f95_rating import extract_f95_review_count
 from ..net import RateLimited, Response
 from ..store import QUEUE_BACKFILL, QUEUE_CHANGED
 from .base import SourceContext
+from .forum_fields import (
+    censorship,
+    iso_date,
+    normalize_platforms,
+    split_platforms,
+    translation_hint,
+    utc_time,
+)
 from .post_ids import SECTION_LABELS, external_ids, parse_languages
 
 log = logging.getLogger(__name__)
@@ -57,6 +71,13 @@ _ALIAS_LABELS = frozenset(
     }
 )
 _LANGUAGE_LABELS = frozenset({"language", "languages"})
+_OS_LABELS = frozenset({"os", "platform", "platforms"})
+_CENSORED_LABELS = frozenset({"censored", "censorship"})
+_TRANSLATOR_LABELS = frozenset({"translator", "translators"})
+# The first post's own "Last edited" time (XenForo `message-lastEdit`).
+_LAST_EDIT_RE = re.compile(
+    r'<div class="message-lastEdit"[^>]*>.*?<time\b[^>]*\bdatetime="([^"]+)"', re.S
+)
 # Lines whose links belong to the game or its developer, not to a translator.
 _ID_LINK_LABELS = frozenset({"developer", "developers", "publisher", "store", "stores"})
 _ALIAS_SPLIT_RE = re.compile(r"\s*(?:,|;|\||\s/\s)\s*")
@@ -158,6 +179,7 @@ def parse_first_post(post_html: str) -> dict[str, object]:
     original_title: str | None = None
     aliases: list[str] = []
     language: str | None = None
+    labels: dict[str, str] = {}
     id_urls: list[str] = []
     seen: set[str] = set()
     for index, line in enumerate(lines):
@@ -181,9 +203,21 @@ def parse_first_post(post_html: str) -> dict[str, object]:
             aliases = [alias for alias in _ALIAS_SPLIT_RE.split(value) if alias]
         elif name in _LANGUAGE_LABELS and value and language is None:
             language = value
+        elif value:
+            for key, names in (
+                ("os", _OS_LABELS),
+                ("release", frozenset({"release date"})),
+                ("updated", frozenset({"thread updated"})),
+                ("censored", _CENSORED_LABELS),
+                ("translator", _TRANSLATOR_LABELS),
+            ):
+                if name in names:
+                    _ = labels.setdefault(key, value)
         if name in _ID_LINK_LABELS:
             id_urls.extend(links.get(index, []))
 
+    os_text = labels.get("os")
+    edited = _LAST_EDIT_RE.search(post_html)
     return {
         "overview": _tidy(overview) or None,
         "original_title": original_title,
@@ -191,6 +225,17 @@ def parse_first_post(post_html: str) -> dict[str, object]:
         "language": language,
         "languages": parse_languages(language),
         "external_ids": external_ids(id_urls),
+        "os_text": os_text,
+        "platforms": normalize_platforms(split_platforms(os_text)),
+        "release_text": labels.get("release"),
+        "released_at": iso_date(labels.get("release")),
+        "thread_updated_text": labels.get("updated"),
+        "thread_updated_at": iso_date(labels.get("updated")),
+        "edited_at": utc_time(edited.group(1)) if edited else None,
+        "censored_text": labels.get("censored"),
+        "censored": censorship(labels.get("censored")),
+        "translator": labels.get("translator"),
+        "translation_hint": translation_hint(language, labels.get("translator")),
     }
 
 

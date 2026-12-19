@@ -2649,6 +2649,42 @@ export interface ApplyOwnershipReviewResponse extends ApiBasicResponse {
   changed_game_ids?: number[];
 }
 
+/**
+ * Optional community evidence of one listing, from the local catalog only
+ * (`catalog_listing_observations`). Absent keys are unknown, never "no".
+ */
+export interface ListingObservations {
+  /** Known platform names: windows, linux, mac, android, ios, web. */
+  platforms?: string[];
+  /** The OS line as the listing writes it. */
+  platform_text?: string;
+  /** The release date the listing states (ISO date). */
+  release_date?: string;
+  /** F95's "Thread Updated" label (ISO date). */
+  thread_updated?: string;
+  /** When the F95 first post was last edited (UTC). */
+  edited_at?: string;
+  /** LC's "Latest Update" field (ISO date). */
+  version_date?: string;
+  censored?: "yes" | "no";
+  translator?: string;
+  /** A hint from the listing's own text, not a verified status. */
+  translation?: "machine" | "fan" | "official";
+  aliases?: string[];
+  original_language?: string;
+  official_languages?: string[];
+  /** Anime-Sharing: the uploader's prefix label. */
+  upload_language?: string;
+  /** Anime-Sharing: language words in the thread title. */
+  title_languages?: string[];
+  /** Anime-Sharing: the number of an explicit version marker. */
+  version?: string;
+  /** A qualified list preview; only given while remote images may load. */
+  preview_url?: string;
+  /** When the catalog builder read these values. */
+  observed_at?: string;
+}
+
 /** One Discover card: a catalog game group from the device-local index. */
 export interface GameSource {
   site: string;
@@ -2667,6 +2703,8 @@ export interface GameSource {
   dev_status?: "" | "completed" | "abandoned" | "ongoing";
   /** A catalog partner (`origin` "group") the user can save to the game. */
   attachable?: boolean;
+  /** Community evidence of this listing; {} when none or turned off. */
+  observations?: ListingObservations;
 }
 
 export interface GameSourcesResponse extends ApiBasicResponse {
@@ -2752,6 +2790,8 @@ export interface SourceListing {
   chosen: boolean;
   /** A forum thread that only Migrate can make the game's thread: its catalog match key. */
   replace_key: string;
+  /** Community evidence of this listing; {} when none or ignored. */
+  observations?: ListingObservations;
 }
 
 export interface SourceListingProvider {

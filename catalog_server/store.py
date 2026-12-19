@@ -37,6 +37,48 @@ _SEEN_COLUMNS = """
     origin TEXT
 """
 
+# Optional first-post labels (enrich-community-provider-metadata). Rows read
+# before they existed keep NULL ("unknown") until the thread's next normal
+# read; adding them sends no page back to the queue.
+F95_LABEL_COLUMNS: dict[str, str] = {
+    # OS line as written, and its known platform names (forum_fields.PLATFORMS).
+    "os_text": "TEXT",
+    "platforms": "TEXT NOT NULL DEFAULT '[]'",
+    # "Release Date" as written and as an ISO date: the release the post states.
+    "release_text": "TEXT",
+    "released_at": "TEXT",
+    # "Thread Updated" as written and as an ISO date: the uploader's label.
+    "thread_updated_text": "TEXT",
+    "thread_updated_at": "TEXT",
+    # When the first post was last edited (UTC), from its "Last edited" time.
+    "edited_at": "TEXT",
+    # "Censored" as written, and 'yes' / 'no' when the text is clear.
+    "censored_text": "TEXT",
+    "censored": "TEXT",
+    "translator": "TEXT",
+    # 'machine', 'fan' or 'official' from the language or translator text: a hint.
+    "translation_hint": "TEXT",
+}
+LC_LABEL_COLUMNS: dict[str, str] = {
+    "platforms": "TEXT NOT NULL DEFAULT '[]'",
+    # The "Latest Update" field (`dateversionrelease`) as shown and as an ISO date.
+    "version_date_text": "TEXT",
+    "version_date": "TEXT",
+    # The `warning` custom field: its label and value as shown. Fixtures label
+    # it "Allow others to update?", so it is not read as a content warning.
+    "warning_label": "TEXT",
+    "warning_text": "TEXT",
+    "translation_hint": "TEXT",
+}
+
+
+def _column_sql(columns: Mapping[str, str]) -> str:
+    return ",\n    ".join(f"{name} {kind}" for name, kind in columns.items())
+
+
+_F95_LABEL_COLUMNS = _column_sql(F95_LABEL_COLUMNS)
+_LC_LABEL_COLUMNS = _column_sql(LC_LABEL_COLUMNS)
+
 CATALOG_SCHEMA = f"""
 CREATE TABLE IF NOT EXISTS f95_threads (
     thread_id INTEGER PRIMARY KEY,
@@ -205,7 +247,8 @@ CREATE TABLE IF NOT EXISTS f95_thread_details (
     languages TEXT NOT NULL DEFAULT '[]',
     external_ids TEXT NOT NULL DEFAULT '{{}}',
     kept_after_failure INTEGER NOT NULL DEFAULT 0,
-    ids_version INTEGER NOT NULL DEFAULT 0
+    ids_version INTEGER NOT NULL DEFAULT 0,
+    {_F95_LABEL_COLUMNS}
 );
 -- LewdCorner threads from the latest-updates feed (or an Atlas import).
 -- `tier` is 'Premium' for a LewdCorner Plus thread and 'Free' otherwise.
@@ -255,7 +298,8 @@ CREATE TABLE IF NOT EXISTS lc_thread_details (
     origin TEXT,
     kept_after_failure INTEGER NOT NULL DEFAULT 0,
     ids_version INTEGER NOT NULL DEFAULT 0,
-    screens_version INTEGER NOT NULL DEFAULT 0
+    screens_version INTEGER NOT NULL DEFAULT 0,
+    {_LC_LABEL_COLUMNS}
 );
 -- One row per current catalog entry: the group of entries that are the
 -- same game across sites (see catalog_server/groups.py). Rebuilt each run.
@@ -281,6 +325,16 @@ CREATE TABLE IF NOT EXISTS listing_relations (
     PRIMARY KEY (src, id, alt_src, alt_id)
 );
 CREATE INDEX IF NOT EXISTS listing_relations_alt ON listing_relations (alt_src, alt_id);
+-- Qualified list preview references (see core/catalog_format.py). Empty
+-- while no provider is qualified; thread tables keep their URL-only rule.
+CREATE TABLE IF NOT EXISTS listing_previews (
+    src TEXT NOT NULL,
+    id TEXT NOT NULL,
+    variant TEXT NOT NULL,
+    url TEXT NOT NULL,
+    observed_at TEXT NOT NULL,
+    PRIMARY KEY (src, id, variant)
+);
 CREATE TABLE IF NOT EXISTS meta (
     key TEXT PRIMARY KEY,
     value TEXT NOT NULL
@@ -472,6 +526,23 @@ def _json(value: object) -> object:
     return json.dumps(value, ensure_ascii=False) if isinstance(value, list) else value
 
 
+def _label_values(
+    columns: Mapping[str, str], details: Mapping[str, object]
+) -> dict[str, object]:
+    """The optional label columns of one read; lists as JSON, a missing value
+    as NULL (a list column as `[]`)."""
+    values: dict[str, object] = {}
+    for name, kind in columns.items():
+        value = details.get(name)
+        if "DEFAULT '[]'" in kind:
+            values[name] = json.dumps(
+                value if isinstance(value, list) else [], ensure_ascii=False
+            )
+        else:
+            values[name] = value if isinstance(value, str) and value else None
+    return values
+
+
 def _rows(cursor: sqlite3.Cursor) -> list[tuple[object, ...]]:
     return cast(list[tuple[object, ...]], cursor.fetchall())
 
@@ -551,7 +622,27 @@ class CatalogStore:
                     + "rating_count_attempted INTEGER NOT NULL DEFAULT 0"
                 )
         self._add_source_metadata_columns()
+        self._add_columns(
+            (
+                ("f95_thread_details", F95_LABEL_COLUMNS),
+                ("lc_thread_details", LC_LABEL_COLUMNS),
+            )
+        )
         self.set_meta(META_SCHEMA_VERSION, str(SCHEMA_VERSION))
+
+    def _add_columns(self, tables: Iterable[tuple[str, Mapping[str, str]]]) -> None:
+        """Add the missing optional columns; existing rows keep NULL or the default."""
+        with self.conn:
+            for table, additions in tables:
+                columns = {
+                    str(row[1])
+                    for row in _rows(self.conn.execute(f"PRAGMA table_info({table})"))
+                }
+                for column, definition in additions.items():
+                    if column not in columns:
+                        _ = self.conn.execute(
+                            f"ALTER TABLE {table} ADD COLUMN {column} {definition}"
+                        )
 
     def _add_source_metadata_columns(self) -> None:
         with self.conn:
@@ -586,10 +677,32 @@ class CatalogStore:
                         "original_title": "TEXT",
                         "language": "TEXT",
                         "description": "TEXT",
+                        # Allowlisted INFO observations (see sources/ryuugames.py).
+                        "aliases": "TEXT NOT NULL DEFAULT '[]'",
+                        "release_text": "TEXT",
+                        "released_at": "TEXT",
+                        "original_language": "TEXT",
+                        "official_languages": "TEXT NOT NULL DEFAULT '[]'",
+                        "translation": "TEXT",
+                        "getchu_ids": "TEXT NOT NULL DEFAULT '[]'",
+                        # WordPress featured image: its media ID, the ID last
+                        # looked up, and the kept image when the body had none.
+                        "featured_media": "INTEGER",
+                        "featured_checked": "INTEGER",
+                        "featured_cover_url": "TEXT",
+                        "featured_checked_at": "TEXT",
                     },
                 ),
                 # The feed's `createDate`; never a release version.
                 ("itch_games", {"created_at": "TEXT"}),
+                # The explicit version number and the title's language words.
+                (
+                    "animesharing_threads",
+                    {
+                        "version": "TEXT",
+                        "title_languages": "TEXT NOT NULL DEFAULT '[]'",
+                    },
+                ),
             ):
                 columns = {
                     str(row[1])
@@ -645,8 +758,14 @@ class CatalogStore:
         columns = list(rows[0])
         names = ", ".join([*columns, "first_seen", "last_seen", "removed_at", "origin"])
         marks = ", ".join(["?"] * (len(columns) + 4))
+        # A partial post can omit its lead image. Preserve the existing cover
+        # until another verified lead image replaces it.
         updates = ", ".join(
-            f"{column} = excluded.{column}" for column in columns if column != key
+            "cover_url = COALESCE(excluded.cover_url, ryuu_posts.cover_url)"
+            if table == "ryuu_posts" and column == "cover_url"
+            else f"{column} = excluded.{column}"
+            for column in columns
+            if column != key
         )
         sql = (
             f"INSERT INTO {table} ({names}) VALUES ({marks}) "
@@ -753,6 +872,65 @@ class CatalogStore:
                 (description, now, product_id),
             ).rowcount
 
+    def replace_listing_previews(
+        self,
+        src: str,
+        listing_ids: Sequence[str],
+        rows: Sequence[Mapping[str, object]],
+        now: str,
+    ) -> int:
+        """Replace the preview references of the listed `listing_ids` with
+        `rows` (`id`, `variant`, `url`); a listing without rows loses its old
+        references. Returns how many rows were written."""
+        with self.conn:
+            for offset in range(0, len(listing_ids), 500):
+                chunk = list(listing_ids[offset : offset + 500])
+                marks = ", ".join(["?"] * len(chunk))
+                _ = self.conn.execute(
+                    f"DELETE FROM listing_previews WHERE src = ? AND id IN ({marks})",
+                    [src, *chunk],
+                )
+            _ = self.conn.executemany(
+                "INSERT OR REPLACE INTO listing_previews (src, id, variant, url, observed_at) "
+                + "VALUES (?, ?, ?, ?, ?)",
+                [(src, row["id"], row["variant"], row["url"], now) for row in rows],
+            )
+        return len(rows)
+
+    def ryuu_featured_queue(self, limit: int) -> list[tuple[int, int]]:
+        """Current posts without a body cover whose featured image was not
+        looked up for its present media ID, as (post ID, media ID), newest first."""
+        return cast(
+            list[tuple[int, int]],
+            self.conn.execute(
+                "SELECT post_id, featured_media FROM ryuu_posts "
+                + "WHERE removed_at IS NULL AND cover_url IS NULL "
+                + "AND featured_media > 0 "
+                + "AND (featured_checked IS NULL OR featured_checked != featured_media) "
+                + "ORDER BY post_id DESC LIMIT ?",
+                (limit,),
+            ).fetchall(),
+        )
+
+    def set_ryuu_featured_covers(
+        self, checked: Sequence[tuple[int, int]], urls: Mapping[int, str], now: str
+    ) -> int:
+        """Record the looked-up media IDs and keep the verified images. A post
+        whose image was not usable keeps its stored featured cover. Returns
+        how many covers were written."""
+        written = 0
+        with self.conn:
+            for post_id, media_id in checked:
+                url = urls.get(post_id)
+                cursor = self.conn.execute(
+                    "UPDATE ryuu_posts SET featured_checked = ?, featured_checked_at = ?, "
+                    + "featured_cover_url = COALESCE(?, featured_cover_url) "
+                    + "WHERE post_id = ? AND featured_media = ?",
+                    (media_id, now, url, post_id, media_id),
+                )
+                written += cursor.rowcount if url else 0
+        return written
+
     def f95_newest_ts(self) -> int | None:
         row = cast(
             tuple[int | None],
@@ -845,11 +1023,14 @@ class CatalogStore:
                 )
                 if kept.rowcount:
                     return 1
+            labels = _label_values(F95_LABEL_COLUMNS, details)
+            names = "".join(f", {name}" for name in labels)
+            marks = ", ?" * len(labels)
             _ = self.conn.execute(
                 "INSERT OR REPLACE INTO f95_thread_details (thread_id, thread_ts, fetched_at, "
                 + "status, overview, original_title, aliases, language, languages, external_ids, "
-                + "rating_count, rating_count_attempted, ids_version) "
-                + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)",
+                + f"rating_count, rating_count_attempted, ids_version{names}) "
+                + f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?{marks})",
                 (
                     thread_id,
                     thread_ts,
@@ -863,6 +1044,7 @@ class CatalogStore:
                     json.dumps(details.get("external_ids") or {}, ensure_ascii=False),
                     details.get("rating_count") if details["status"] == "ok" else None,
                     IDS_VERSION,
+                    *labels.values(),
                 ),
             )
         return 1
@@ -1044,11 +1226,14 @@ class CatalogStore:
             )
             if kept.rowcount:
                 return
+        labels = _label_values(LC_LABEL_COLUMNS, details)
+        names = "".join(f", {name}" for name in labels)
+        marks = ", ?" * len(labels)
         _ = self.conn.execute(
             "INSERT OR REPLACE INTO lc_thread_details (thread_id, thread_ts, fetched_at, "
             + "status, overview, developer, release_text, released_at, language, "
-            + "languages, os, external_ids, origin, ids_version) "
-            + "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?)",
+            + f"languages, os, external_ids, origin, ids_version{names}) "
+            + f"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?{marks})",
             (
                 thread_id,
                 thread_ts,
@@ -1063,6 +1248,7 @@ class CatalogStore:
                 json.dumps(details.get("os") or [], ensure_ascii=False),
                 json.dumps(details.get("external_ids") or {}, ensure_ascii=False),
                 IDS_VERSION,
+                *labels.values(),
             ),
         )
 

@@ -683,3 +683,161 @@ def test_changed_threads_come_before_the_count_re_read(tmp_path):
     since = F95ThreadsSource()._queue_since(ctx)
 
     assert ctx.catalog.f95_details_queue(since, 10) == [(3, 30), (1, 10)]
+
+
+# --- Optional first-post labels (enrich-community-provider-metadata) ---------
+
+
+def test_optional_labels_from_real_first_posts():
+    translated = _parse("f95_thread_323533.html")
+    assert translated["os_text"] == "Windows"
+    assert translated["platforms"] == ["windows"]
+    assert translated["release_text"] == "2025-08-07"
+    assert translated["released_at"] == "2025-08-07"
+    assert translated["thread_updated_at"] == "2026-11-17"
+    assert translated["censored_text"] == "Yes (Black Bars)"
+    assert translated["censored"] == "yes"
+    assert translated["translator"] == "baberuthless"
+    # "MTL" in the language line is a hint, not a verified status.
+    assert translated["translation_hint"] == "machine"
+    native = _parse("f95_thread_25332.html")
+    assert native["platforms"] == ["windows", "linux", "mac"]
+    assert native["censored"] == "no"
+    assert native["translator"] is None and native["translation_hint"] is None
+
+
+def test_missing_labels_stay_unknown():
+    details = parse_first_post('<div class="bbWrapper"><b>Overview</b>:<br>Text.<br>')
+    for key in (
+        "os_text",
+        "release_text",
+        "released_at",
+        "thread_updated_text",
+        "thread_updated_at",
+        "edited_at",
+        "censored_text",
+        "censored",
+        "translator",
+        "translation_hint",
+    ):
+        assert details[key] is None, key
+    assert details["platforms"] == []
+
+
+@pytest.mark.parametrize(
+    ("line", "raw", "censored"),
+    [
+        ("Censored: Not known", "Not known", None),
+        ("Censored: No information", "No information", None),
+        ("Censored: No", "No", "no"),
+        ("Censored: Yes (Mosaic)", "Yes (Mosaic)", "yes"),
+        ("Censorship: Mosaic", "Mosaic", "yes"),
+        ("Censored: Depends on the patch", "Depends on the patch", None),
+    ],
+)
+def test_censorship_keeps_the_text_and_only_clear_values(line, raw, censored):
+    details = parse_first_post(f'<div class="bbWrapper">{line}<br>')
+    assert (details["censored_text"], details["censored"]) == (raw, censored)
+
+
+def test_unknown_platforms_and_odd_dates_give_no_normalized_value():
+    details = parse_first_post(
+        '<div class="bbWrapper">OS: PS Vita, Win64, Mac OS<br>'
+        + "Release Date: Coming soon<br>Thread Updated: 2026-13-40<br>"
+    )
+    assert details["os_text"] == "PS Vita, Win64, Mac OS"
+    assert details["platforms"] == ["windows", "mac"]
+    assert details["release_text"] == "Coming soon" and details["released_at"] is None
+    assert details["thread_updated_at"] is None
+
+
+def test_an_edit_after_the_release_keeps_the_three_dates_apart():
+    post = (
+        '<div class="bbWrapper">Thread Updated: 2026-11-17<br>'
+        + "Release Date: 2026-11-16<br>Version: 0.5<br></div>"
+        + '<div class="message-lastEdit">Last edited: '
+        + '<time datetime="2026-12-01T21:15:00+0900">Dec 1</time></div>'
+    )
+    details = parse_first_post(post)
+    assert details["released_at"] == "2026-11-16"
+    assert details["thread_updated_at"] == "2026-11-17"
+    assert details["edited_at"] == "2026-12-01T12:15:00Z"
+    # No version or release event comes from the edit.
+    assert "version" not in details
+
+
+def test_labels_are_stored_without_more_requests_and_an_edit_reads_once(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/", _page())
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 100, views=5)])
+    source = F95ThreadsSource()
+    _read_queue(source, ctx)
+    assert len(transport.requests) == 1
+    stored = rows(
+        ctx.catalog,
+        "SELECT platforms, released_at, thread_updated_at, censored, translator, "
+        + "translation_hint FROM f95_thread_details WHERE thread_id = 1",
+    )
+    assert stored == [
+        ('["windows"]', "2025-08-07", "2026-11-17", "yes", "baberuthless", "machine")
+    ]
+    # An edit moves the feed `ts`: one normal read, no extra request.
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 200, views=5)])
+    _read_queue(source, ctx)
+    assert len(transport.requests) == 2
+    assert rows(ctx.catalog, "SELECT version FROM f95_threads WHERE thread_id = 1") == [
+        (None,)
+    ]
+
+
+def test_a_failed_read_keeps_the_stored_labels(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/", _page())
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 100)])
+    source = F95ThreadsSource()
+    _read_queue(source, ctx)
+    transport.routes.clear()
+    transport.route(
+        "/threads/", Response(404, b'<html data-logged-in="true">Not found</html>')
+    )
+    ctx.upsert("f95_threads", "thread_id", [_thread(1, 200)])
+    _read_queue(source, ctx)
+    assert rows(
+        ctx.catalog,
+        "SELECT status, kept_after_failure, censored FROM f95_thread_details",
+    ) == [("ok", 1, "yes")]
+
+
+def test_label_columns_join_an_old_catalog_without_a_backfill(tmp_path):
+    import sqlite3
+
+    from catalog_server.store import F95_LABEL_COLUMNS, IDS_VERSION, CatalogStore
+
+    path = tmp_path / "catalog.sqlite"
+    catalog = CatalogStore(str(path))
+    catalog.upsert(
+        "f95_threads", "thread_id", [_thread(1, 100)], "2026-01-01T00:00:00Z"
+    )
+    catalog.upsert_f95_details(
+        1, 100, "x", {"status": "ok", "languages": ["English"], "rating_count": 3}
+    )
+    catalog.close()
+    conn = sqlite3.connect(path)
+    for column in F95_LABEL_COLUMNS:
+        conn.execute(f"ALTER TABLE f95_thread_details DROP COLUMN {column}")
+    conn.commit()
+    conn.close()
+
+    catalog = CatalogStore(str(path))
+    try:
+        columns = {r[1] for r in rows(catalog, "PRAGMA table_info(f95_thread_details)")}
+        assert set(F95_LABEL_COLUMNS) <= columns
+        assert rows(
+            catalog, "SELECT ids_version, platforms, censored FROM f95_thread_details"
+        ) == [(IDS_VERSION, "[]", None)]
+        # Nothing goes back to the queue: the labels wait for a normal read.
+        assert catalog.f95_details_queue(since_ts=100, limit=10) == []
+    finally:
+        catalog.close()

@@ -5,8 +5,9 @@ Imported by both `catalog_server` and `core.catalog`, so it must not import
 anything else from the app.
 """
 
-from typing import TypedDict
-from urllib.parse import urlsplit
+import re
+from typing import TypedDict, cast
+from urllib.parse import parse_qsl, unquote, urlsplit
 
 SCHEMA_VERSION = 1
 SUPPORTED_SCHEMA_VERSIONS: frozenset[int] = frozenset({1})
@@ -123,6 +124,110 @@ def gallery_url_allowed(provider: str, url: str) -> bool:
         host == domain or host.endswith("." + domain)
         for domain in GALLERY_HOSTS.get(provider, ())
     )
+
+
+# Optional `listing_previews` table (enrich-community-provider-metadata).
+# A row is one list preview reference of a listing (`src`, `id`) that passed
+# the builder's documented qualification; thread tables keep their own
+# URL-only rule. Older snapshots lack the table, and an empty table means no
+# provider is qualified. `variant` tells a small list thumbnail from the
+# larger preview of the same image.
+LISTING_PREVIEWS_TABLE = "listing_previews"
+LISTING_PREVIEW_COLUMNS: tuple[str, ...] = (
+    "src",
+    "id",
+    "variant",
+    "url",
+    "observed_at",
+)
+PREVIEW_VARIANT_THUMBNAIL = "thumbnail"
+PREVIEW_VARIANT_PREVIEW = "preview"
+PREVIEW_VARIANTS: tuple[str, ...] = (PREVIEW_VARIANT_PREVIEW, PREVIEW_VARIANT_THUMBNAIL)
+# Hosts a preview reference, and every URL nested in it (an image proxy's
+# target), may point to, by provider. No host is approved yet: Anime-Sharing
+# previews go through a signed proxy to third-party image hosts (see
+# docs/catalog.md, "Anime-Sharing preview qualification"), so builder and app
+# both refuse every reference until a host is added here.
+PREVIEW_HOSTS: dict[str, tuple[str, ...]] = {"animesharing": ()}
+# Query keys that make a reference sensitive or short-lived on any hop.
+PREVIEW_SENSITIVE_KEYS: frozenset[str] = frozenset(
+    {"hash", "token", "sig", "signature", "key", "expires", "auth", "password"}
+)
+_NESTED_URL_RE = re.compile(r"https?://[^\s\"'<>]+", re.I)
+
+
+def _host_allowed(host: str, domains: tuple[str, ...]) -> bool:
+    return any(host == domain or host.endswith("." + domain) for domain in domains)
+
+
+def ryuu_cover_allowed(url: str) -> bool:
+    """Only direct first-party upload paths, in both builder and app."""
+    if (
+        not url.startswith("https://www.ryuugames.com/wp-content/uploads/")
+        or len(url) > 1024
+    ):
+        return False
+    path = unquote(url)
+    return (
+        not any(c.isspace() or ord(c) < 32 or c in "\\?#%" for c in path)
+        and ".." not in path.split("/")
+        and not path.endswith("/")
+    )
+
+
+def preview_url_allowed(
+    provider: str, url: str, hosts: tuple[str, ...] | None = None
+) -> bool:
+    """An https reference whose host and every nested hop's host are on the
+    provider's approved hosts (`PREVIEW_HOSTS`, or `hosts`), with no
+    credentials, port, whitespace, unusual length or sensitive query key on
+    any hop. Fails closed: an unknown provider or an empty host list refuses."""
+    domains = PREVIEW_HOSTS.get(provider, ()) if hosts is None else hosts
+    if not domains or not 0 < len(url) <= MAX_ASSET_URL_LENGTH:
+        return False
+    if any(c.isspace() for c in url):
+        return False
+    pending = [url]
+    seen: set[str] = set()
+    while pending:
+        hop = pending.pop()
+        if hop in seen:
+            continue
+        seen.add(hop)
+        if len(seen) > 8:
+            return False
+        try:
+            parts = urlsplit(hop)
+            host = (parts.hostname or "").lower().rstrip(".")
+            port = parts.port
+        except ValueError:
+            return False
+        if (
+            parts.scheme.lower() != "https"
+            or parts.username is not None
+            or parts.password is not None
+            or port is not None
+            or parts.fragment
+            or "\\" in hop
+            or any(ord(c) < 32 for c in hop)
+        ):
+            return False
+        if not _host_allowed(host, domains):
+            return False
+        for key, value in parse_qsl(parts.query, keep_blank_values=True):
+            if key.casefold() in PREVIEW_SENSITIVE_KEYS:
+                return False
+            pending.extend(_NESTED_URL_RE.findall(unquote(value)))
+        # Nested targets in the path, also percent-encoded more than once.
+        path = parts.path
+        for _ in range(3):
+            pending.extend(_NESTED_URL_RE.findall(path))
+            decoded = unquote(path)
+            if decoded == path:
+                break
+            path = decoded
+        pending.extend(cast(list[str], _NESTED_URL_RE.findall(unquote(parts.query))))
+    return True
 
 
 # Keys of the snapshot's `meta(key, value)` table.

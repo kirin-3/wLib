@@ -572,3 +572,122 @@ def test_never_read_plus_threads_join_the_reread_unless_they_are_new(tmp_path):
             [],
         )
     assert _queue_ids(catalog, QUEUE_CHANGED, since=1000) == []
+
+
+# --- Optional fields (enrich-community-provider-metadata) --------------------
+
+
+def _labels(catalog, thread_id):
+    return rows(
+        catalog,
+        "SELECT status, platforms, version_date, warning_label, warning_text, "
+        + f"translation_hint FROM lc_thread_details WHERE thread_id = {thread_id}",
+    )
+
+
+def test_optional_fields_from_free_and_plus_pages():
+    free = parse_first_post(first_post_html(fixture_bytes("lc_thread_6.html").decode()))
+    assert free["platforms"] == ["windows", "linux", "mac", "android"]
+    assert free["version_date_text"] == "Oct 21, 2020"
+    assert free["version_date"] == "2020-10-21"
+    # Released and updated stay apart.
+    assert free["released_at"] == "2019-04-27"
+    assert (free["warning_label"], free["warning_text"]) == (
+        "Allow others to update?",
+        "no",
+    )
+    assert free["translation_hint"] is None
+    plus = parse_first_post(
+        first_post_html(fixture_bytes("lc_thread_24724.html").decode())
+    )
+    assert plus["platforms"] == ["windows"]
+    assert plus["version_date"] == "2026-10-13"
+    assert plus["translation_hint"] == "fan"
+
+
+def test_a_partial_page_leaves_missing_fields_unknown():
+    page = fixture_bytes("lc_thread_172.html").decode()
+    details = parse_first_post(first_post_html(page))
+    assert details["platforms"] == []
+    for key in (
+        "version_date_text",
+        "version_date",
+        "warning_label",
+        "warning_text",
+        "translation_hint",
+    ):
+        assert details[key] is None, key
+
+
+def test_free_and_plus_reads_store_the_optional_fields(tmp_path):
+    transport = FakeTransport()
+    transport.route("/threads/6/", Response(200, fixture_bytes("lc_thread_6.html")))
+    transport.route(
+        "/threads/24724/", Response(200, fixture_bytes("lc_thread_24724.html"))
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.catalog.upsert(
+        "lc_threads", "thread_id", [_thread(6, 100), _premium(24724, 90)], NOW
+    )
+    _read_queue(LcThreadsSource(), ctx)
+    assert len(transport.requests) == 2
+    assert _labels(ctx.catalog, 6) == [
+        (
+            "ok",
+            '["windows", "linux", "mac", "android"]',
+            "2020-10-21",
+            "Allow others to update?",
+            "no",
+            None,
+        )
+    ]
+    assert _labels(ctx.catalog, 24724)[0][1:3] == ('["windows"]', "2026-10-13")
+
+
+def test_a_denied_plus_page_keeps_the_stored_fields(tmp_path):
+    transport = FakeTransport()
+    transport.route(
+        "/threads/24724/", Response(200, fixture_bytes("lc_thread_24724.html"))
+    )
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.catalog.upsert("lc_threads", "thread_id", [_premium(24724, 90)], NOW)
+    source = LcThreadsSource()
+    _read_queue(source, ctx)
+    denied = fixture_bytes("lc_no_permission.html").replace(
+        b'data-logged-in="true"', b'data-logged-in="false"'
+    )
+    transport.routes.clear()
+    transport.route("/threads/24724/", Response(403, denied))
+    ctx.catalog.upsert("lc_threads", "thread_id", [_premium(24724, 200)], NOW)
+    _read_queue(source, ctx)
+    assert _labels(ctx.catalog, 24724)[0][:3] == ("ok", '["windows"]', "2026-10-13")
+    assert rows(
+        ctx.catalog,
+        "SELECT kept_after_failure FROM lc_thread_details WHERE thread_id = 24724",
+    ) == [(1,)]
+
+
+def test_a_denied_page_never_read_has_unknown_fields(tmp_path):
+    denied = fixture_bytes("lc_no_permission.html").replace(
+        b'data-logged-in="true"', b'data-logged-in="false"'
+    )
+    transport = FakeTransport()
+    transport.route("/threads/7/", Response(403, denied))
+    ctx, _ = make_context(tmp_path, transport)
+    ctx.catalog.upsert("lc_threads", "thread_id", [_premium(7, 100)], NOW)
+    _read_queue(LcThreadsSource(), ctx)
+    # No warning value means unknown, never "no warning".
+    assert _labels(ctx.catalog, 7) == [("missing", "[]", None, None, None, None)]
+
+
+def test_imported_details_have_unknown_optional_fields(tmp_path):
+    catalog = CatalogStore(str(tmp_path / "catalog.sqlite"))
+    try:
+        catalog.upsert("lc_threads", "thread_id", [_thread(9, 100)], NOW)
+        added, _refreshed = catalog.import_lc_details(
+            {9: {"developer": "Dev", "os": ["Windows"], "language": "English"}}, NOW
+        )
+        assert added == 1
+        assert _labels(catalog, 9) == [("ok", "[]", None, None, None, None)]
+    finally:
+        catalog.close()

@@ -10,6 +10,23 @@ From each title: the codes, the maker (the bracket after the date), the
 date (`YYMMDD`), the version text and the clean title. The language comes
 from the thread's prefix labels. No post text, image or link is stored.
 
+Versions need an explicit marker: `(Ver1.4)`, `(Ver.1.3)`, `[v1.4 …]`,
+`【Ver.1.2】` or an unbracketed `Ver1.2`/`Ver.1.2`. The marker text stays in
+`version_text` and its number in `version`. A date or a bare number (`[261125]`,
+`Survive3`, `…勝てない！2`) is never a version, and edition words (`製品版`,
+`完全版`) are not either. Language words in the title (`[English ver.]`,
+`JP/CN/KR/EN`, `英語版`) are kept apart in `title_languages`: the uploader's
+prefix label stays `language`, and neither changes how threads are placed.
+
+List preview images stay off. `parse_list_page` sees each thread's list
+thumbnail and larger preview (deduplicated, by variant), but nothing is
+stored unless `PREVIEW_QUALIFICATION` holds a record that passed the
+documented check (docs/catalog.md, "Anime-Sharing preview qualification")
+and every hop of a reference is on an approved host
+(`core.catalog_format.PREVIEW_HOSTS`). Qualified references go to the
+separate `listing_previews` table, never to `animesharing_threads`. No
+preview image is ever requested by the builder.
+
 The builder does not solve or get around a Cloudflare challenge: a challenge
 page, 403, 429 or 503 pauses the source for 6 hours.
 
@@ -18,10 +35,20 @@ lane reads pages until it reaches threads whose last post is older than its
 last run. A thread missing from two complete sweeps is marked removed.
 """
 
+import hashlib
 import html
 import re
-from datetime import UTC, datetime, timedelta
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
 from typing import cast
+
+from core.catalog_format import (
+    PREVIEW_HOSTS,
+    PREVIEW_VARIANT_PREVIEW,
+    PREVIEW_VARIANT_THUMBNAIL,
+    preview_url_allowed,
+)
 
 from ..net import Response
 from .base import SourceContext, periodic_sweep_due
@@ -43,6 +70,194 @@ _LATEST_RE = re.compile(
     r'class="structItem-latestDate[^"]*"[^>]*data-timestamp="(\d+)"', re.S
 )
 _TAG_RE = re.compile(r"<[^>]*>")
+_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc="([^"]+)"', re.S)
+# The list thumbnail and the tooltip preview of the thread's image.
+_PREVIEW_VARIANT_RES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (PREVIEW_VARIANT_THUMBNAIL, re.compile(r"^https://[^/]+/_thumbnail/")),
+    (PREVIEW_VARIANT_PREVIEW, re.compile(r"^https://[^/]+/_preview/")),
+)
+
+# --- Preview qualification ----------------------------------------------------
+
+# The check needs a second look at the same sample this many days later.
+PREVIEW_REPEAT_DAYS = 30
+# Threads per age stratum, and the strata (age of the last post, in days).
+PREVIEW_SAMPLE_PER_STRATUM = 10
+PREVIEW_STRATA_DAYS: tuple[tuple[int, int | None], ...] = (
+    (0, 30),
+    (30, 365),
+    (365, 3 * 365),
+    (3 * 365, None),
+)
+
+
+@dataclass(frozen=True)
+class PreviewQualification:
+    """The recorded outcome of the documented preview check.
+
+    `first_check` and `repeat_check` are the dates of the two looks at one
+    age-stratified sample; the booleans are the reviewed results; `hosts` are
+    the hosts every hop of an accepted reference may use. A record is a
+    qualification only when every condition holds."""
+
+    first_check: date
+    repeat_check: date
+    sample_size: int
+    stable: bool
+    cover_role: bool
+    rights_reviewed: bool
+    hosts: tuple[str, ...]
+
+    def unmet(self) -> list[str]:
+        """The conditions this record does not meet (empty when qualified)."""
+        missing: list[str] = []
+        if (self.repeat_check - self.first_check).days < PREVIEW_REPEAT_DAYS:
+            missing.append(f"no repeat check {PREVIEW_REPEAT_DAYS} days later")
+        if self.sample_size < PREVIEW_SAMPLE_PER_STRATUM * len(PREVIEW_STRATA_DAYS):
+            missing.append("sample too small")
+        if not self.stable:
+            missing.append("references not stable")
+        if not self.cover_role:
+            missing.append("images not consistently the cover")
+        if not self.rights_reviewed:
+            missing.append("use not reviewed")
+        if not self.hosts:
+            missing.append("no approved host")
+        return missing
+
+
+# No record yet: the 2026-12-10 look found signed proxy URLs (`hash=`) whose
+# final hop is a third-party image host, and no repeat check exists, so
+# preview collection stays off. See docs/catalog.md.
+PREVIEW_QUALIFICATION: PreviewQualification | None = None
+
+
+def preview_hosts(qualification: PreviewQualification | None) -> tuple[str, ...]:
+    """The hosts previews may use under `qualification`: none unless the record
+    is qualified, and only hosts the app also approves (`PREVIEW_HOSTS`)."""
+    if qualification is None or qualification.unmet():
+        return ()
+    approved = PREVIEW_HOSTS.get(SITE, ())
+    return tuple(host for host in qualification.hosts if host in approved)
+
+
+def _thread_previews(block: str) -> list[dict[str, str]]:
+    """The list thumbnail and preview of one thread block: one entry per
+    variant (the first image of each), duplicates in the markup dropped."""
+    found: dict[str, str] = {}
+    for raw in cast(list[str], _IMG_SRC_RE.findall(block)):
+        url = html.unescape(raw)
+        for variant, pattern in _PREVIEW_VARIANT_RES:
+            if pattern.match(url) and variant not in found:
+                found[variant] = url
+    return [{"variant": variant, "url": url} for variant, url in found.items()]
+
+
+def preview_rows(
+    threads: Iterable[Mapping[str, object]],
+    stored: Iterable[int],
+    hosts: tuple[str, ...],
+) -> list[dict[str, object]]:
+    """Preview references of stored threads that pass `preview_url_allowed`
+    with `hosts`: (thread ID, variant, URL). Nothing without hosts."""
+    if not hosts:
+        return []
+    kept = set(stored)
+    rows: list[dict[str, object]] = []
+    seen: set[tuple[int, str]] = set()
+    for thread in threads:
+        thread_id = thread.get("thread_id")
+        previews = thread.get("previews")
+        if not isinstance(thread_id, int) or thread_id not in kept:
+            continue
+        if not isinstance(previews, list):
+            continue
+        for item in cast(list[object], previews):
+            if not isinstance(item, dict):
+                continue
+            entry = cast(dict[str, object], item)
+            variant, url = entry.get("variant"), entry.get("url")
+            if not isinstance(variant, str) or not isinstance(url, str):
+                continue
+            if (thread_id, variant) in seen:
+                continue
+            if preview_url_allowed(SITE, url, hosts):
+                seen.add((thread_id, variant))
+                rows.append({"id": str(thread_id), "variant": variant, "url": url})
+    return rows
+
+
+def _age_days(last_post_at: object, now: datetime) -> int | None:
+    if not isinstance(last_post_at, str):
+        return None
+    try:
+        when = datetime.strptime(last_post_at, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
+    except ValueError:
+        return None
+    return max(0, (now - when).days)
+
+
+def preview_sample(
+    threads: Iterable[Mapping[str, object]],
+    now: datetime,
+    *,
+    seed: str = "",
+    per_stratum: int = PREVIEW_SAMPLE_PER_STRATUM,
+) -> list[int]:
+    """A reproducible age-stratified sample of thread IDs: per stratum of
+    last-post age (`PREVIEW_STRATA_DAYS`), the `per_stratum` threads with the
+    lowest SHA-256 of `seed:thread_id`. The same input, seed and `now` give
+    the same sample."""
+    strata: list[list[int]] = [[] for _ in PREVIEW_STRATA_DAYS]
+    for thread in threads:
+        thread_id = thread.get("thread_id")
+        age = _age_days(thread.get("last_post_at"), now)
+        if not isinstance(thread_id, int) or age is None or thread.get("sticky"):
+            continue
+        for index, (low, high) in enumerate(PREVIEW_STRATA_DAYS):
+            if age >= low and (high is None or age < high):
+                strata[index].append(thread_id)
+                break
+
+    def rank(thread_id: int) -> str:
+        return hashlib.sha256(f"{seed}:{thread_id}".encode()).hexdigest()
+
+    sample: list[int] = []
+    for members in strata:
+        sample.extend(sorted(set(members), key=rank)[:per_stratum])
+    return sample
+
+
+def compare_preview_checks(
+    sample: Sequence[int],
+    first: Mapping[int, Sequence[Mapping[str, str]]],
+    second: Mapping[int, Sequence[Mapping[str, str]]],
+    hosts: tuple[str, ...],
+) -> dict[str, object]:
+    """The offline report of two looks at one sample: how many threads had
+    the same references both times (`stable`), had both variants (`paired`),
+    and had a reference refused by `preview_url_allowed` (`refused`, with the
+    thread IDs). Cover role and rights are reviewed by a person."""
+    stable = paired = 0
+    refused: list[int] = []
+    for thread_id in sample:
+        before = {item["variant"]: item["url"] for item in first.get(thread_id, ())}
+        after = {item["variant"]: item["url"] for item in second.get(thread_id, ())}
+        if before and before == after:
+            stable += 1
+        if {PREVIEW_VARIANT_PREVIEW, PREVIEW_VARIANT_THUMBNAIL} <= set(after):
+            paired += 1
+        urls = [*before.values(), *after.values()]
+        if any(not preview_url_allowed(SITE, url, hosts) for url in urls):
+            refused.append(thread_id)
+    return {
+        "sampled": len(sample),
+        "stable": stable,
+        "paired": paired,
+        "refused": len(refused),
+        "refused_ids": refused,
+    }
+
 
 _DLSITE_RE = re.compile(r"(?<![A-Za-z0-9])((?:RJ|VJ|BJ)\d{6,8})(?![0-9])")
 _FANZA_RE = re.compile(r"(?<![A-Za-z0-9])d[ _](\d{5,8})(?![0-9])")
@@ -51,7 +266,39 @@ _LEAD_RE = re.compile(rf"^[^\[]*?(?={_DATE})")
 _DATES_RE = re.compile(rf"^(?:\s*{_DATE})+")
 _BRACKET_RE = re.compile(r"^\s*\[([^\[\]]+)\]")
 _VERSION_RE = re.compile(
-    r"\((ver\s*[0-9][^()]*)\)|\[(v(?:er)?\s*[0-9][^\[\]]*)\]", re.I
+    r"\(\s*(ver\.?\s*[0-9][^()]*?)\s*\)"
+    + r"|\[\s*(v(?:er)?\.?\s*[0-9][^\[\]]*?)\s*\]"
+    + r"|【\s*(ver\.?\s*[0-9][^【】]*?)\s*】"
+    + r"|(?<![A-Za-z0-9])(ver\.?\s?[0-9]+(?:\.[0-9]+)*[a-z]?)(?![\w.])",
+    re.I,
+)
+_VERSION_NUMBER_RE = re.compile(r"[0-9]+(?:\.[0-9]+)*[a-z]?", re.I)
+# Language words in a title, apart from the uploader's prefix label.
+_TITLE_LANGUAGE_CODES = {
+    "JP": "Japanese",
+    "JPN": "Japanese",
+    "EN": "English",
+    "ENG": "English",
+    "CN": "Chinese",
+    "CHN": "Chinese",
+    "TW": "Chinese",
+    "KR": "Korean",
+    "KOR": "Korean",
+}
+_CODE_LIST_RE = re.compile(
+    r"(?<![A-Za-z])((?:JPN?|ENG?|CHN|CN|TW|KR|KOR)(?:\s*/\s*(?:JPN?|ENG?|CHN|CN|TW|KR|KOR))+)(?![A-Za-z])"
+)
+_LANGUAGE_WORD_RE = re.compile(
+    r"[\[(【]\s*(english|japanese|chinese|korean)(?:\s+(?:ver(?:sion)?\.?|edition|translation))?\s*[\])】]",
+    re.I,
+)
+_CJK_LANGUAGE_WORDS = (
+    ("英語", "English"),
+    ("日本語", "Japanese"),
+    ("中文", "Chinese"),
+    ("中国語", "Chinese"),
+    ("韓国語", "Korean"),
+    ("한국어", "Korean"),
 )
 _CODE_BRACKET_RE = re.compile(r"\[\s*(?:(?:RJ|VJ|BJ)\d{6,8}|d[ _]\d{5,8})\s*\]", re.I)
 _EDGE_BRACKET_RE = re.compile(
@@ -88,6 +335,30 @@ def _is_code(text: str) -> bool:
     return bool(_CODE_BRACKET_RE.fullmatch(f"[{text}]"))
 
 
+def title_languages(raw: str) -> list[str]:
+    """Languages a title names (`[English ver.]`, `JP/CN/KR/EN`, `英語版`),
+    in title order, each once."""
+    found: list[tuple[int, str]] = []
+    for match in _CODE_LIST_RE.finditer(raw):
+        offset = match.start()
+        for code in re.split(r"\s*/\s*", match.group(1)):
+            found.append((offset, _TITLE_LANGUAGE_CODES[code]))
+            offset += 1
+    for match in _LANGUAGE_WORD_RE.finditer(raw):
+        found.append((match.start(), match.group(1).capitalize()))
+    for word, name in _CJK_LANGUAGE_WORDS:
+        index = raw.find(word)
+        if index >= 0:
+            found.append((index, name))
+    return list(dict.fromkeys(name for _offset, name in sorted(found)))
+
+
+def version_number(text: str | None) -> str | None:
+    """`Ver.1.3` → `1.3`; `v1.4 JP/CN/KR/EN` → `1.4`."""
+    match = _VERSION_NUMBER_RE.search(text or "")
+    return match.group(0) if match else None
+
+
 def parse_title(raw: str, labels: list[str] | None = None) -> dict[str, object] | None:
     """The stored fields of a thread title; None without a DLsite or FANZA code."""
     raw = " ".join(raw.split())
@@ -112,6 +383,8 @@ def parse_title(raw: str, labels: list[str] | None = None) -> dict[str, object] 
         if _is_code(inner):
             rest = rest[bracket.end() :]
             continue
+        if _VERSION_RE.fullmatch(bracket.group(0).strip()):
+            break
         if maker is None and dates:
             maker = html.unescape(inner)
             rest = rest[bracket.end() :]
@@ -119,7 +392,7 @@ def parse_title(raw: str, labels: list[str] | None = None) -> dict[str, object] 
     version: str | None = None
     found = _VERSION_RE.search(rest)
     if found:
-        version = (found.group(1) or found.group(2)).strip()
+        version = next(group for group in found.groups() if group).strip()
         rest = rest[: found.start()] + " " + rest[found.end() :]
     rest = _CODE_BRACKET_RE.sub(" ", rest)
     rest = " ".join(rest.split())
@@ -144,6 +417,8 @@ def parse_title(raw: str, labels: list[str] | None = None) -> dict[str, object] 
         "dlsite_codes": dlsite,
         "fanza_codes": fanza,
         "version_text": version,
+        "version": version_number(version),
+        "title_languages": title_languages(raw),
     }
 
 
@@ -183,6 +458,7 @@ def parse_list_page(body: str) -> list[dict[str, object]]:
             {
                 "thread_id": thread_id,
                 "sticky": 0 <= start < normal_start,
+                "previews": _thread_previews(block),
                 "raw_title": _text(link.group(2)),
                 "labels": [
                     _text(match.group(1))
@@ -236,12 +512,26 @@ def page_url(page: int) -> str:
 class AnimeSharingSource:
     name: str = SITE
 
+    def __init__(
+        self, qualification: PreviewQualification | None = PREVIEW_QUALIFICATION
+    ) -> None:
+        self.preview_hosts: tuple[str, ...] = preview_hosts(qualification)
+
     def _page(self, ctx: SourceContext, page: int) -> list[dict[str, object]]:
         response = ctx.pacer.request(SITE, page_url(page), is_rate_limited=is_challenge)
         threads = parse_list_page(response.text())
         if not threads:
             raise ValueError(f"Anime-Sharing list page {page} has no threads")
-        ctx.upsert("animesharing_threads", "thread_id", thread_rows(threads))
+        rows = thread_rows(threads)
+        ctx.upsert("animesharing_threads", "thread_id", rows)
+        if self.preview_hosts:
+            stored = [cast(int, row["thread_id"]) for row in rows]
+            ctx.rows += ctx.catalog.replace_listing_previews(
+                SITE,
+                [str(thread_id) for thread_id in stored],
+                preview_rows(threads, stored, self.preview_hosts),
+                ctx.now(),
+            )
         return threads
 
     def incremental(self, ctx: SourceContext) -> None:

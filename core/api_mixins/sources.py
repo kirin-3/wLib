@@ -136,6 +136,12 @@ class SourcesMixin(ApiBase):
             if not source_in_use(game, ref, off=off)
         ]
         own_keys = {ref.key for ref in turned_off}
+        from core import game_lookup
+
+        # Optional community evidence of each active listing (catalog only).
+        observations = game_lookup.catalog_listing_observations(
+            [(ref.site, ref.external_id) for ref in active]
+        )
         for ref in sorted(
             [*active, *turned_off], key=lambda ref: provider_order(ref.site)
         ):
@@ -164,6 +170,9 @@ class SourcesMixin(ApiBase):
                     "attachable": ref.origin == "group"
                     and ref.site not in off
                     and not _attach_problem(game, ref),
+                    "observations": {}
+                    if ref in turned_off
+                    else observations.get((ref.site, ref.external_id), {}),
                 }
             )
 
@@ -491,6 +500,14 @@ class SourcesMixin(ApiBase):
             and not item.ignored
         ]
         replace_keys = game_lookup.catalog_group_keys(forum) if forum else {}
+        # Optional community evidence to compare listings; ignored ones give none.
+        observations = game_lookup.catalog_listing_observations(
+            [
+                (item.ref.site, item.ref.external_id)
+                for item in listings
+                if not item.ignored
+            ]
+        )
         # Keep the reset action reachable even if the catalog or the entire
         # provider disappears and there is no fallback listing.
         by_site: dict[str, list[SourceListing]] = {site: [] for site in choices}
@@ -520,6 +537,9 @@ class SourcesMixin(ApiBase):
                         "replace_key": replace_keys.get(
                             (ref.site, ref.external_id), ""
                         ),
+                        "observations": {}
+                        if item.ignored
+                        else observations.get((ref.site, ref.external_id), {}),
                     }
                 )
             providers.append(

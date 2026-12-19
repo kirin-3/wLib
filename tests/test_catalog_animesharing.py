@@ -374,3 +374,316 @@ def test_weekly_sweeps_leave_no_page_on_disk(tmp_path):
     for name in files:
         data = (tmp_path / name).read_bytes()
         assert b"structItem" not in data and b"<div" not in data, name
+
+
+# --- Versions and language words (enrich-community-provider-metadata) --------
+
+
+@pytest.mark.parametrize(
+    ("raw", "version_text", "version", "title"),
+    [
+        ("[261125][Ver.1.3] Game [RJ01776345]", "Ver.1.3", "1.3", "Game"),
+        ("[261125][X] Game (Ver.1.3) [RJ01776345]", "Ver.1.3", "1.3", "Game"),
+        ("[261125][X] Game Ver1.2 [RJ01776345]", "Ver1.2", "1.2", "Game"),
+        ("[261125][X] Game Ver.1.2 [RJ01776345]", "Ver.1.2", "1.2", "Game"),
+        ("[261125][X] Game 【Ver.1.2】 [RJ01776345]", "Ver.1.2", "1.2", "Game"),
+        ("[261125][X] Game [v1.4 JP/EN] [RJ01776345]", "v1.4 JP/EN", "1.4", "Game"),
+        (
+            "[261125][X] Game (Ver2026.11.27) [RJ01776345]",
+            "Ver2026.11.27",
+            "2026.11.27",
+            "Game",
+        ),
+    ],
+)
+def test_explicit_version_markers(raw, version_text, version, title):
+    parsed = parse_title(raw, ["[Japanese]"])
+    assert (parsed["version_text"], parsed["version"], parsed["title"]) == (
+        version_text,
+        version,
+        title,
+    )
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        # A date in the title, a sequel number, a number word, an edition word.
+        "[261125][X] Game (2026.11.27) [RJ01776345]",
+        "[261125][X] 転性魔王さまは勇者に勝てない！2 [RJ01776345]",
+        "[261125][X] Survive3～孤島～ [RJ01776345]",
+        "[261125][X] Game Two Cover 2 [RJ01776345]",
+        "[261125][X] Game 製品版 [RJ01776345]",
+        "[261125][X] Game Version Two [RJ01776345]",
+    ],
+)
+def test_dates_and_bare_numbers_are_not_versions(raw):
+    parsed = parse_title(raw, ["[English]"])
+    assert parsed["version_text"] is None and parsed["version"] is None
+    # No language marker in these titles: no translation claim either.
+    assert parsed["title_languages"] == []
+
+
+def test_multiple_codes_and_language_alternatives():
+    parsed = parse_title(
+        "[261125][X] Game [RJ01776345][RJ01776346] [English ver.] JP/CN/KR",
+        ["[English]"],
+    )
+    assert parsed["dlsite_codes"] == ["RJ01776345", "RJ01776346"]
+    assert parsed["language"] == "English"
+    assert parsed["title_languages"] == ["English", "Japanese", "Chinese", "Korean"]
+    alternative = parse_title(TITLES[2133123]["title"], TITLES[2133123]["labels"])
+    assert alternative["title_languages"] == [
+        "Japanese",
+        "Chinese",
+        "Korean",
+        "English",
+    ]
+    # The prefix labels stay the uploader's language.
+    assert alternative["language"] == "English, Japanese, Chinese, Other"
+    assert parse_title("[261125][X] ゲーム 英語版 [RJ01776345]")["title_languages"] == [
+        "English"
+    ]
+
+
+def test_new_fields_leave_canonical_placement_unchanged(tmp_path):
+    from catalog_server.groups import rebuild_groups
+
+    ctx, _ = make_context(tmp_path, _transport([PAGE1, PAGE2]))
+    _sweep(AnimeSharingSource(), ctx)
+    rebuild_links(ctx.catalog)
+    rebuild_groups(ctx.catalog)
+    query = "SELECT src, id, group_key FROM game_groups ORDER BY src, id"
+    relations = "SELECT * FROM listing_relations ORDER BY src, id, alt_src, alt_id"
+    placed, related = rows(ctx.catalog, query), rows(ctx.catalog, relations)
+    assert placed
+    ctx.catalog.conn.execute(
+        "UPDATE animesharing_threads SET version = NULL, title_languages = '[]'"
+    )
+    ctx.catalog.conn.commit()
+    rebuild_groups(ctx.catalog)
+    assert rows(ctx.catalog, query) == placed
+    assert rows(ctx.catalog, relations) == related
+
+
+# --- List previews -------------------------------------------------------------
+
+from datetime import UTC, date, datetime  # noqa: E402
+
+from catalog_server.sources.animesharing import (  # noqa: E402
+    PREVIEW_QUALIFICATION,
+    PreviewQualification,
+    compare_preview_checks,
+    preview_hosts,
+    preview_rows,
+    preview_sample,
+)
+from core import catalog_format  # noqa: E402
+
+GOOD_THUMB = "https://imgs.anime-sharing.com/_thumbnail/a/plain/https%3A%2F%2Fimages.anime-sharing.com%2Fcover.jpg"
+GOOD_PREVIEW = "https://imgs.anime-sharing.com/_preview/b/plain/https%3A%2F%2Fimages.anime-sharing.com%2Fcover.jpg"
+
+
+def _qualified(**changes):
+    record = {
+        "first_check": date(2026, 12, 10),
+        "repeat_check": date(2027, 1, 12),
+        "sample_size": 40,
+        "stable": True,
+        "cover_role": True,
+        "rights_reviewed": True,
+        "hosts": ("anime-sharing.com",),
+    }
+    record.update(changes)
+    return PreviewQualification(**record)
+
+
+def _block(thread_id, *images):
+    tags = "".join(f'<img src="{url}" />' for url in images)
+    return (
+        f'<div class="structItem structItem--thread js-threadListItem-{thread_id}">'
+        + tags
+        + '<div class="structItem-title">'
+        + f'<a href="/threads/x.{thread_id}/" data-tp-primary="on">'
+        + f"[261125][X] Game {thread_id} [RJ0177{thread_id:04d}]</a></div>"
+        + '<time class="structItem-latestDate" data-timestamp="1796815094"></time></div>'
+    )
+
+
+def _page(*blocks):
+    return (
+        '<div class="structItemContainer-group js-threadList">' + "".join(blocks)
+    ).encode()
+
+
+def test_previews_are_off_without_a_qualification():
+    assert PREVIEW_QUALIFICATION is None
+    assert preview_hosts(None) == ()
+    assert catalog_format.PREVIEW_HOSTS["animesharing"] == ()
+
+
+def test_real_list_pages_give_deduplicated_variants_that_are_refused():
+    threads = parse_list_page(PAGE2.decode("utf-8"))
+    previews = threads[0]["previews"]
+    assert [item["variant"] for item in previews] == ["thumbnail", "preview"]
+    # Signed proxy to a third-party image host: refused even with the forum's host.
+    for item in previews:
+        assert not catalog_format.preview_url_allowed(
+            "animesharing", item["url"], ("anime-sharing.com",)
+        )
+    assert (
+        preview_rows(threads, [threads[0]["thread_id"]], ("anime-sharing.com",)) == []
+    )
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        # The nested target leaves the approved hosts.
+        "https://imgs.anime-sharing.com/_preview/b/plain/https%3A%2F%2Fevil.example%2Fx.jpg",
+        # Twice encoded, through the forum's own proxy.
+        "https://imgs.anime-sharing.com/_preview/b/plain/https%3A%2F%2Fwww.anime-sharing.com%2Fproxy.php%3Fimage%3Dhttps%253A%252F%252Fevil.example%252Fx.jpg",
+        # A plain http hop, a signed hop, an unknown outer host, credentials.
+        "https://imgs.anime-sharing.com/_preview/b/plain/http%3A%2F%2Fimages.anime-sharing.com%2Fx.jpg",
+        "https://imgs.anime-sharing.com/x.jpg?token=abc",
+        "https://imgs.anime-sharing.com:0/x.jpg",
+        "https://evil.example\\@imgs.anime-sharing.com/x.jpg",
+        "https://cdn.example.com/_preview/x.jpg",
+        "https://user:pw@imgs.anime-sharing.com/x.jpg",
+    ],
+)
+def test_unapproved_hops_are_refused(url):
+    assert not catalog_format.preview_url_allowed(
+        "animesharing", url, ("anime-sharing.com",)
+    )
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"repeat_check": date(2026, 12, 20)},
+        {"sample_size": 5},
+        {"stable": False},
+        {"cover_role": False},
+        {"rights_reviewed": False},
+        {"hosts": ()},
+    ],
+)
+def test_an_unmet_condition_keeps_previews_off(changes, monkeypatch):
+    monkeypatch.setitem(
+        catalog_format.PREVIEW_HOSTS, "animesharing", ("anime-sharing.com",)
+    )
+    record = _qualified(**changes)
+    assert record.unmet()
+    assert preview_hosts(record) == ()
+
+
+def test_a_qualified_preview_seen_twice_is_one_candidate(tmp_path, monkeypatch):
+    import catalog_server.sources.animesharing as animesharing
+
+    monkeypatch.setitem(
+        catalog_format.PREVIEW_HOSTS, "animesharing", ("anime-sharing.com",)
+    )
+    monkeypatch.setattr(animesharing, "PREVIEW_HOSTS", catalog_format.PREVIEW_HOSTS)
+    page = _page(
+        _block(1, GOOD_THUMB, GOOD_PREVIEW, GOOD_PREVIEW),
+        _block(
+            2,
+            "https://imgs.anime-sharing.com/_preview/c/plain/https%3A%2F%2Fevil.example%2Fx.jpg",
+        ),
+    )
+    transport = _transport([page])
+    ctx, _ = make_context(tmp_path, transport)
+    source = AnimeSharingSource(_qualified())
+    assert source.preview_hosts == ("anime-sharing.com",)
+    _sweep(source, ctx)
+    assert rows(
+        ctx.catalog,
+        "SELECT src, id, variant, url FROM listing_previews ORDER BY variant",
+    ) == [
+        ("animesharing", "1", "preview", GOOD_PREVIEW),
+        ("animesharing", "1", "thumbnail", GOOD_THUMB),
+    ]
+    # Only list pages were asked for: no thread page and no image.
+    assert transport.requests
+    assert all("/forums/hentai-games.38/" in r.url for r in transport.requests)
+    # Thread rows keep only the thread URL.
+    for (url,) in rows(ctx.catalog, "SELECT url FROM animesharing_threads"):
+        assert url.startswith("https://www.anime-sharing.com/threads/")
+    assert not any(
+        "imgs." in str(value)
+        for row in rows(ctx.catalog, "SELECT * FROM animesharing_threads")
+        for value in row
+    )
+
+
+def test_without_a_qualification_nothing_is_stored(tmp_path):
+    ctx, _ = make_context(
+        tmp_path, _transport([_page(_block(1, GOOD_THUMB, GOOD_PREVIEW))])
+    )
+    _sweep(AnimeSharingSource(), ctx)
+    assert rows(ctx.catalog, "SELECT COUNT(*) FROM listing_previews") == [(0,)]
+
+
+def test_the_sample_is_age_stratified_and_reproducible():
+    now = datetime(2026, 12, 10, tzinfo=UTC)
+    days = ["2026-12-01", "2026-06-01", "2025-06-01", "2019-06-01"]
+    threads = [
+        {
+            "thread_id": n,
+            "sticky": False,
+            "last_post_at": f"{days[n // 30]}T00:00:00Z",
+        }
+        for n in range(120)
+    ]
+    sample = preview_sample(threads, now, seed="s")
+    assert len(sample) == 40
+    assert sample == preview_sample(list(reversed(threads)), now, seed="s")
+    assert sample != preview_sample(threads, now, seed="other")
+    for low in (0, 30, 60, 90):
+        assert len([n for n in sample if low <= n < low + 30]) == 10
+
+
+def test_the_comparison_reports_stability_pairs_and_refusals():
+    first = {
+        1: [
+            {"variant": "preview", "url": GOOD_PREVIEW},
+            {"variant": "thumbnail", "url": GOOD_THUMB},
+        ],
+        2: [{"variant": "preview", "url": GOOD_PREVIEW}],
+    }
+    second = {1: first[1], 2: [{"variant": "preview", "url": GOOD_PREVIEW + "x"}]}
+    report = compare_preview_checks([1, 2, 3], first, second, ("anime-sharing.com",))
+    assert report == {
+        "sampled": 3,
+        "stable": 1,
+        "paired": 1,
+        "refused": 0,
+        "refused_ids": [],
+    }
+    assert compare_preview_checks([1], first, second, ())["refused_ids"] == [1]
+
+
+def test_the_qualification_tool_reads_saved_pages_offline(tmp_path, capsys):
+    from catalog_server.tools import preview_qualification
+
+    for name in ("first", "second"):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "page2.html").write_bytes(PAGE2)
+    assert (
+        preview_qualification.main(
+            [
+                str(tmp_path / "first"),
+                str(tmp_path / "second"),
+                "--now",
+                "2026-12-10T00:00:00Z",
+                "--seed",
+                "x",
+            ]
+        )
+        == 0
+    )
+    report = json.loads(capsys.readouterr().out)
+    assert report["sampled"] > 0 and report["stable"] == report["sampled"]
+    # The real references are refused: no approved host.
+    assert report["refused"] == report["sampled"]

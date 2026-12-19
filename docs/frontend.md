@@ -672,6 +672,10 @@ missing), or when `localStorage["wlib-mock-locale-emulator"]` is `"installed"`;
 
 ## Game catalog
 
+The game dialog displays evidence for each active source and each alternative listing. `utils/listingObservations.ts` formats the labels and keeps release, version and thread dates distinct. Empty observations add no row. The read date appears on hover.
+
+Anime-Sharing previews are disabled pending qualification. For a qualified URL, `ListingPreview.vue` fetches the image with no credentials or referrer and rejects redirects. The host must allow the app to read the response through CORS. Only a supported image blob reaches the image element. Changing the listing or closing the view aborts the request and releases the local URL.
+
 Settings includes `CatalogSettings.vue` as the first group of Sources, at `/settings#catalog`.
 It reads `api.getCatalogStatus()` and shows the on/off toggle (saved right away
 with `saveSettings({catalog_enabled})`; turning it off asks for confirmation
