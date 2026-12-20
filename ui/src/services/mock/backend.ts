@@ -33,6 +33,7 @@ import { MockGameFiles } from "./gameFiles";
 import { MockDiscover, validateMockAddMatch } from "./discover";
 import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
+import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealthResponse, mockUpdateStatusForSourceHealth } from "./sourceHealth";
 import { isRecord, readMockGames } from "./games";
 import { nextMockLaunchTargetId, readMockLaunchTargets, sortMockLaunchTargets, writeMockLaunchTargets } from "./launchTargets";
 import { mockRpgmSaves } from "./rpgm";
@@ -1573,7 +1574,15 @@ export class MockBackend {
         const rendering = mockSettings.graphics_rendering === "software"
           ? { mode: "software", reason: fallback ? "fallback" : "setting", detail: fallback?.message ?? "", fallback_at: fallback?.at ?? "" }
           : { mode: "gpu", reason: "automatic", detail: "", fallback_at: "" };
-        return { success: true, basic: { ...MOCK_DIAGNOSTICS, rendering }, report_basic: MOCK_DIAGNOSTICS_REPORT };
+        const effectiveOff = mockSettings.sources_override_enabled
+          ? (mockSettings.sources_off_override ?? [])
+          : (mockSettings.sources_off ?? []);
+        const source_status = mockDiagnosticsSourceStatus(
+          readMockGames(),
+          effectiveOff,
+          mockSettings.local_only === true,
+        );
+        return { success: true, basic: { ...MOCK_DIAGNOSTICS, rendering, source_status }, report_basic: MOCK_DIAGNOSTICS_REPORT };
       }
       case "get_diagnostics_tools":
         return { success: true, tools: MOCK_DIAGNOSTICS_TOOLS };
@@ -2835,7 +2844,7 @@ export class MockBackend {
       case "take_abandoned_notices":
         return [];
       case "get_update_status":
-        return this._mockUpdateStatus || {
+        return this._mockUpdateStatus || mockUpdateStatusForSourceHealth(readMockGames()) || {
           running: false,
           cancelling: false,
           outcome: "idle",
@@ -2844,8 +2853,13 @@ export class MockBackend {
           checked: 0,
           current: "",
           results: [],
+          source_failures: [],
           delay_seconds: 2,
         };
+      case "get_source_health":
+        return mockSourceHealthResponse(readMockGames());
+      case "mark_source_health_seen":
+        return mockMarkSourceHealthSeen();
       case "get_auto_check_setting":
         try {
           return {

@@ -392,6 +392,29 @@ class LaunchTarget(TypedDict):
     updated_at: str
 
 
+class SourceHealthRow(TypedDict):
+    site: str
+    operation: str
+    state: str
+    code: str
+    first_failed_at: str
+    last_failed_at: str
+    last_success_at: str
+    retry_at: str
+    game_ids: list[int]
+    pending: bool
+
+
+class SourceHealthOutcome(TypedDict):
+    site: str
+    operation: str
+    state: str
+    code: str
+    retry_at: str
+    game_ids: list[int]
+    at: str
+
+
 def local_now_iso() -> str:
     """Local time with its UTC offset, so synced times read the same anywhere."""
     return datetime.now().astimezone().isoformat()
@@ -1963,6 +1986,24 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         CREATE TABLE IF NOT EXISTS dlsite_purchases (
             {", ".join(f"{name} {kind}" for name, kind in DLSITE_PURCHASE_COLUMNS)},
             PRIMARY KEY (workno)
+        )
+    """)
+
+    # Device-local record of provider update-check outcomes (core/sources/health.py).
+    # Additive, never exported or synced, and watched by no sync trigger; older wLib ignores it.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS source_health (
+            site TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            state TEXT NOT NULL DEFAULT '',
+            code TEXT NOT NULL DEFAULT '',
+            first_failed_at TEXT NOT NULL DEFAULT '',
+            last_failed_at TEXT NOT NULL DEFAULT '',
+            last_success_at TEXT NOT NULL DEFAULT '',
+            retry_at TEXT NOT NULL DEFAULT '',
+            game_ids TEXT NOT NULL DEFAULT '[]',
+            pending INTEGER NOT NULL DEFAULT 0,
+            PRIMARY KEY (site, operation)
         )
     """)
 
@@ -6531,6 +6572,233 @@ def delete_download_job(job_id: str) -> bool:
         cursor = conn.execute("DELETE FROM download_jobs WHERE id = ?", (job_id,))
         conn.commit()
         return cursor.rowcount > 0
+
+
+def _normalize_health_game_ids(values: Sequence[object]) -> list[int]:
+    seen: set[int] = set()
+    cleaned: list[int] = []
+    for raw in values:
+        if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0:
+            if raw not in seen:
+                seen.add(raw)
+                cleaned.append(raw)
+    return cleaned
+
+
+def _decode_health_game_ids(raw: object) -> list[int]:
+    if not isinstance(raw, str) or not raw.strip():
+        return []
+    try:
+        parsed = cast(object, json.loads(raw))
+    except ValueError:
+        return []
+    if not isinstance(parsed, list):
+        return []
+    return _normalize_health_game_ids(cast(list[object], parsed))
+
+
+def _read_source_health_conn(
+    conn: sqlite3.Connection, *, prune_missing_games: bool
+) -> list[SourceHealthRow]:
+    rows = cast(
+        list[tuple[str, str, str, str, str, str, str, str, str, int]],
+        conn.execute(
+            """
+            SELECT site, operation, state, code, first_failed_at, last_failed_at,
+                   last_success_at, retry_at, game_ids, pending
+            FROM source_health
+            ORDER BY site, operation
+            """
+        ).fetchall(),
+    )
+    existing_ids: set[int] | None = None
+    if prune_missing_games and rows:
+        existing_ids = {
+            int(row[0])
+            for row in cast(
+                list[tuple[int]], conn.execute("SELECT id FROM games").fetchall()
+            )
+        }
+    result: list[SourceHealthRow] = []
+    for (
+        site,
+        operation,
+        state,
+        code,
+        first_failed_at,
+        last_failed_at,
+        last_success_at,
+        retry_at,
+        game_ids_raw,
+        pending_int,
+    ) in rows:
+        game_ids = _decode_health_game_ids(game_ids_raw)
+        if existing_ids is not None:
+            game_ids = [gid for gid in game_ids if gid in existing_ids]
+        result.append(
+            {
+                "site": str(site),
+                "operation": str(operation),
+                "state": str(state),
+                "code": str(code),
+                "first_failed_at": str(first_failed_at),
+                "last_failed_at": str(last_failed_at),
+                "last_success_at": str(last_success_at),
+                "retry_at": str(retry_at),
+                "game_ids": game_ids,
+                "pending": bool(pending_int),
+            }
+        )
+    return result
+
+
+def get_source_health(
+    *,
+    connection: sqlite3.Connection | None = None,
+    prune_missing_games: bool = True,
+) -> list[SourceHealthRow]:
+    """Read all device-local source health rows, dropping deleted game IDs."""
+    if connection is not None:
+        return _read_source_health_conn(
+            connection, prune_missing_games=prune_missing_games
+        )
+    with closing(get_connection()) as conn:
+        return _read_source_health_conn(conn, prune_missing_games=prune_missing_games)
+
+
+def _write_source_health_conn(
+    conn: sqlite3.Connection,
+    outcomes: Sequence[SourceHealthOutcome],
+    *,
+    bulk: bool,
+) -> bool:
+    for outcome in outcomes:
+        site = outcome["site"].strip().lower()
+        operation = outcome["operation"].strip().lower()
+        if not site or not operation:
+            continue
+        state = outcome["state"].strip()
+        now = outcome["at"].strip() or utc_now_iso()
+        if not state:
+            _ = conn.execute(
+                """
+                INSERT INTO source_health (
+                    site, operation, state, code, first_failed_at,
+                    last_failed_at, last_success_at, retry_at, game_ids, pending
+                )
+                VALUES (?, ?, '', '', '', '', ?, '', '[]', 0)
+                ON CONFLICT(site, operation) DO UPDATE SET
+                    state = '',
+                    code = '',
+                    first_failed_at = '',
+                    last_failed_at = '',
+                    last_success_at = excluded.last_success_at,
+                    retry_at = '',
+                    game_ids = '[]',
+                    pending = 0
+                """,
+                (site, operation, now),
+            )
+            continue
+        existing = cast(
+            tuple[str, str, str, str, int] | None,
+            conn.execute(
+                """
+                SELECT state, first_failed_at, last_failed_at, last_success_at, pending
+                FROM source_health
+                WHERE site = ? AND operation = ?
+                """,
+                (site, operation),
+            ).fetchone(),
+        )
+        from core.sources.health import is_new_failure, next_pending
+
+        prev_state = str(existing[0]) if existing else ""
+        prev_first = str(existing[1]) if existing else ""
+        prev_last_failed = str(existing[2]) if existing else ""
+        prev_last_success = str(existing[3]) if existing else ""
+        prev_pending = bool(existing[4]) if existing else False
+        previous_row: dict[str, object] | None = (
+            {
+                "state": prev_state,
+                "last_failed_at": prev_last_failed,
+                "last_success_at": prev_last_success,
+                "pending": prev_pending,
+            }
+            if existing
+            else None
+        )
+        is_new = is_new_failure(prev_state, prev_last_failed, prev_last_success, state)
+        first_failed_at = now if (is_new or not prev_first) else prev_first
+        pending_int = 1 if next_pending(previous_row, state, bulk=bulk) else 0
+        game_ids_json = json.dumps(_normalize_health_game_ids(outcome["game_ids"]))
+        _ = conn.execute(
+            """
+            INSERT INTO source_health (
+                site, operation, state, code, first_failed_at,
+                last_failed_at, last_success_at, retry_at, game_ids, pending
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            ON CONFLICT(site, operation) DO UPDATE SET
+                state = excluded.state,
+                code = excluded.code,
+                first_failed_at = excluded.first_failed_at,
+                last_failed_at = excluded.last_failed_at,
+                last_success_at = excluded.last_success_at,
+                retry_at = excluded.retry_at,
+                game_ids = excluded.game_ids,
+                pending = excluded.pending
+            """,
+            (
+                site,
+                operation,
+                state,
+                outcome["code"].strip(),
+                first_failed_at,
+                now,
+                prev_last_success,
+                outcome["retry_at"].strip(),
+                game_ids_json,
+                pending_int,
+            ),
+        )
+    pending_row = cast(
+        tuple[int] | None,
+        conn.execute(
+            "SELECT 1 FROM source_health WHERE pending != 0 LIMIT 1"
+        ).fetchone(),
+    )
+    return pending_row is not None
+
+
+def write_source_health(
+    outcomes: Sequence[SourceHealthOutcome],
+    *,
+    bulk: bool = True,
+    connection: sqlite3.Connection | None = None,
+) -> bool:
+    """Write the outcomes of one update check in one transaction.
+
+    Returns whether any row in `source_health` is pending after the write.
+    """
+    if connection is not None:
+        return _write_source_health_conn(connection, outcomes, bulk=bulk)
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        return _write_source_health_conn(conn, outcomes, bulk=bulk)
+
+
+def mark_source_health_seen(*, connection: sqlite3.Connection | None = None) -> int:
+    """Clear `pending` on every `source_health` row; returns rows updated."""
+    if connection is not None:
+        cursor = connection.execute(
+            "UPDATE source_health SET pending = 0 WHERE pending != 0"
+        )
+        return cursor.rowcount
+    with closing(get_connection()) as conn, conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.execute("UPDATE source_health SET pending = 0 WHERE pending != 0")
+        return cursor.rowcount
 
 
 def repick_latest_for_sites(sites: Collection[str]) -> list[int]:

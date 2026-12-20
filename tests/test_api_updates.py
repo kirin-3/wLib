@@ -6495,3 +6495,145 @@ def test_a_bulk_check_with_a_vndb_only_game_completes(monkeypatch):
     assert (status["total"], status["checked"]) == (0, 0)
     assert (status["outcome"], status["error"]) == ("completed", "")
     assert status["results"] == []
+
+
+def test_source_health_bulk_cancel_single_and_skipped(monkeypatch, posted_events):
+    import time
+
+    from core import database, ryuugames, source_choices, vndb
+    from core.api_mixins.base import (
+        SOURCES_RESOLVED_ONCE_SETTING,
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+    )
+
+    database.init_db()
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+
+    api = Api()
+    api.window = object()  # type: ignore[assignment]
+    vn_id = add_game("VN Only", "")
+    assert vn_id is not None
+    database.replace_game_links(
+        vn_id,
+        "user",
+        [{"source": "vndb", "id": "v21", "url": "https://vndb.org/v21"}],
+    )
+    ryuu_id = add_game("Ryuu Only", "")
+    assert ryuu_id is not None
+    database.replace_game_links(
+        ryuu_id,
+        "user",
+        [{"source": "ryuugames", "id": "21", "url": "https://www.ryuugames.com/?p=21"}],
+    )
+
+    # 1. Local only skips all providers and records no failure.
+    database.update_setting("local_only", "true")
+    source_choices.forget_policy()
+    res_local = api.check_all_updates(automatic=True)
+    assert res_local["success"] is False
+    assert database.get_source_health() == []
+    database.update_setting("local_only", "false")
+    source_choices.forget_policy()
+
+    # 2. Turned-off VNDB records no VNDB failure.
+    database.update_setting("sources_off", '["vndb"]')
+    source_choices.forget_policy()
+    monkeypatch.setattr(
+        ryuugames,
+        "post_versions",
+        lambda ids: ryuugames.PostVersions(
+            found={pid: ryuugames.PostVersion("V1.0", "") for pid in ids}
+        ),
+    )
+    assert api.check_all_updates()["success"] is True
+    deadline = time.monotonic() + 10
+    while api.get_update_status()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    assert all(row["site"] != "vndb" for row in database.get_source_health())
+    database.update_setting("sources_off", "[]")
+    source_choices.forget_policy()
+
+    # 3. Bulk check records VNDB 429, exposes source_failures, posts wlib-source-health with pending=True.
+    posted_events.clear()
+    monkeypatch.setattr(
+        vndb,
+        "read_vns",
+        lambda ids, cancelled=None: vndb.VnReads(
+            failed=set(ids),
+            rate_limited=True,
+            http_status=429,
+            error_code="rate_limited",
+        ),
+    )
+    assert api.check_all_updates()["success"] is True
+    deadline = time.monotonic() + 10
+    while api.get_update_status()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    status = api.get_update_status()
+    assert any(
+        item["site"] == "vndb" and item["state"] == "cooldown"
+        for item in status["source_failures"]
+    )
+    health_events = [
+        detail for name, detail in posted_events if name == "wlib-source-health"
+    ]
+    assert health_events and health_events[-1] == {"pending": True}
+
+    # mark_source_health_seen clears pending and posts pending=False.
+    posted_events.clear()
+    seen_res = api.mark_source_health_seen()
+    assert seen_res["success"] is True
+    assert api.get_source_health()["pending"] is False
+    assert ("wlib-source-health", {"pending": False}) in posted_events
+
+    # 4. Single-game check records failure without setting pending and returns site + error_code.
+    database.update_setting("catalog_enabled", "0")
+    monkeypatch.setattr(
+        ryuugames,
+        "post_versions",
+        lambda ids: ryuugames.PostVersions(
+            failed=set(ids), error_code="ryuugames_unreachable"
+        ),
+    )
+    single_ryuu = api.check_game_for_updates(ryuu_id)
+    assert single_ryuu["success"] is False
+    assert single_ryuu["site"] == "ryuugames"
+    assert single_ryuu["error_code"] == "ryuugames_unreachable"
+    assert api.get_source_health()["pending"] is False
+
+    single_vn = api.check_game_for_updates(vn_id)
+    assert single_vn["success"] is False
+    assert single_vn["site"] == "vndb"
+    assert single_vn["error_code"] == "rate_limited"
+    assert api.get_source_health()["pending"] is False
+
+    # 5. Cancelled bulk check still writes outcomes seen before cancel.
+    f95_id = add_game("F95 Cancel", "")
+    assert f95_id is not None
+    database.update_game(f95_id, {"f95_url": "https://f95zone.to/threads/888/"})
+
+    def cancel_during_f95(urls, callback=None):  # noqa: ANN001
+        if callback and urls:
+            callback(
+                urls[0],
+                {
+                    "success": False,
+                    "code": "server_error",
+                    "http_status": 503,
+                    "error": "HTTP 503",
+                },
+            )
+        api.cancel_update_check()
+        return {}
+
+    monkeypatch.setattr(api.scraper, "check_versions", cancel_during_f95)
+    assert api.check_all_updates(game_ids=[f95_id])["success"] is True
+    deadline = time.monotonic() + 10
+    while api.get_update_status()["running"] and time.monotonic() < deadline:
+        time.sleep(0.01)
+    by_site = {
+        (row["site"], row["operation"]): row for row in api.get_source_health()["rows"]
+    }
+    assert by_site[("f95", "versions")]["state"] == "server_error"
+    assert by_site[("f95", "versions")]["pending"] is True

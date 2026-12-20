@@ -290,6 +290,7 @@ import { extensionGameId, readStoreLinks, gamePage } from "../utils/storeLinks";
 import { copyLink } from "../utils/copyLink";
 import { launchNoticeMessage } from "../utils/webPlayer";
 import { updateCheckRunning } from "../composables/useUpdateCheckState";
+import { updateCheckErrorText } from "../utils/updateCheck";
 import { useUpdateDownloads } from "../composables/useUpdateDownloads";
 import { awaitsSeedAnswer, gameDownloadStatus } from "../utils/downloadQueue";
 import { downloadReviewIds, openDownloadReview } from "../utils/downloadReview";
@@ -3487,7 +3488,8 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
       };
     }
 
-    const reason = result?.error || "Update check failed";
+    const { message, detail } = updateCheckErrorText(result ?? {});
+    const reason = `${message}${detail ? ` (${detail})` : ""}`;
     return {
       type: "error" as const,
       message: `${game.title}: ${reason}`,

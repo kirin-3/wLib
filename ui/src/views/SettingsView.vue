@@ -24,11 +24,12 @@ import { readPresetsForSave, type CollectionTabKind, type LibraryFilterPreset } 
 import { confirmAction } from "../utils/confirm";
 import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../utils/sourceSites";
 import { PROVIDER_ORDER } from "../utils/gameSources";
+import { siteHealthStatusLine } from "../utils/sourceHealth";
 import { setNetworkPolicy } from "../composables/useSitesOff";
 import { effectiveSourcesOff } from "../utils/networkPolicy";
 import { gamingMode, setTvPreference, tvModeActive, tvPreference } from "../utils/tvMode";
 import { formatLibraryFreeSpace } from "../utils/installArchive";
-import type { LibraryFolder } from "../services/api";
+import type { LibraryFolder, SourceHealthRow } from "../services/api";
 import { computed, reactive, ref, useTemplateRef, onMounted, onUnmounted, watch, nextTick, provide } from "vue";
 import { onBeforeRouteLeave, useRoute } from "vue-router";
 import { settingsDisclosures, settingsVisibleRows } from "../utils/settingsVisibility";
@@ -215,6 +216,22 @@ const overrideSiteRowStatus = (id: string) => overrideSiteStatus[id] ?? override
 const effectiveOff = computed(() =>
   effectiveSourcesOff(sitesOff.value, sourcesOverrideEnabled.value, sourcesOffOverride.value),
 );
+const sourceHealthRows = ref<SourceHealthRow[]>([]);
+const loadSourceHealth = async () => {
+  try {
+    const res = await api.getSourceHealth();
+    if (res && res.success !== false) {
+      sourceHealthRows.value = res.rows ?? [];
+    }
+  } catch (error) {
+    console.error("Failed to load source health", error);
+  }
+};
+useEventListener(window, "wlib-source-health", () => {
+  void loadSourceHealth();
+});
+const siteHealthLine = (siteId: string, off: boolean) =>
+  siteHealthStatusLine(siteId, sourceHealthRows.value, off);
 const lcSiteOn = computed(() => !effectiveOff.value.includes("lc"));
 const syncUiNetworkPolicy = () => {
   setNetworkPolicy({ sitesOff: effectiveOff.value, localOnly: localOnly.value });
@@ -1367,6 +1384,7 @@ const copyDepsCommand = () => {
 onMounted(() => {
   onWebviewReady(() => {
     loadSettings();
+    void loadSourceHealth();
   });
 });
 
@@ -3316,6 +3334,19 @@ const browseUrm = async () => {
               />
               <div class="ui-toggle"></div>
             </label>
+            <template v-if="siteHealthLine(site.id, effectiveOff.includes(site.id))" #after>
+              <p
+                class="text-xs"
+                style="color: var(--text-muted)"
+                :data-testid="`settings-site-health-${site.id}`"
+              >
+                {{ siteHealthLine(site.id, effectiveOff.includes(site.id))!.message }}
+                <span
+                  v-if="siteHealthLine(site.id, effectiveOff.includes(site.id))!.timeLabel"
+                  class="tabular-nums"
+                >({{ siteHealthLine(site.id, effectiveOff.includes(site.id))!.timeLabel }})</span>
+              </p>
+            </template>
           </SettingRow>
         </SettingsGroup>
 

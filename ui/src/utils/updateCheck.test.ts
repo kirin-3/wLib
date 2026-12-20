@@ -226,6 +226,39 @@ test("failed checks get plain words with what to do", () => {
   // Unknown text stays as it is; nothing at all gets a generic reason.
   assert.deepEqual(text("something odd happened"), { message: "Something odd happened.", detail: "" });
   assert.equal(text("").message, "The check failed. wLib got no reason. Try again.");
+
+  // Provider-specific wording when site is given: never name F95Zone for another provider.
+  const ryuuTimeout = updateCheckErrorText({
+    error: "Request timed out",
+    error_code: "timeout",
+    site: "ryuugames",
+  });
+  assert.match(ryuuTimeout.message, /Ryuugames/);
+  assert.doesNotMatch(ryuuTimeout.message, /F95Zone/);
+
+  const vndb429 = updateCheckErrorText({
+    error: "HTTP 429",
+    error_code: "rate_limited",
+    site: "vndb",
+  });
+  assert.match(vndb429.message, /VNDB/);
+  assert.match(vndb429.message, /kept its stored details/i);
+  assert.doesNotMatch(vndb429.message, /F95Zone/);
+
+  const steam403 = updateCheckErrorText({
+    error: "HTTP 403",
+    error_code: "blocked",
+    site: "steam",
+  });
+  assert.match(steam403.message, /Steam/);
+  assert.match(steam403.message, /kept its stored details/i);
+  assert.doesNotMatch(steam403.message, /F95Zone/);
+
+  // Missing site keeps today's F95 wording.
+  assert.equal(
+    updateCheckErrorText({ error: "timed out", error_code: "navigation_timeout" }).message,
+    "F95Zone did not answer in time. Try again later.",
+  );
 });
 
 test("the status card states the outcome of a check once", () => {

@@ -705,6 +705,49 @@ export interface UpdateCheckResponse extends ApiBasicResponse {
   browser_fallback?: "unavailable" | "failed" | "logged_out";
   // A VNDB-only game: VNDB was read, and it has no version to compare.
   no_version?: boolean;
+  site?: string;
+  source_state?: SourceHealthState;
+}
+
+export type SourceHealthState =
+  | "cooldown"
+  | "sign_in_required"
+  | "extension_required"
+  | "browser_check"
+  | "unreachable"
+  | "server_error";
+
+export interface SourceHealthRow {
+  site: string;
+  operation: string;
+  state: SourceHealthState | "";
+  code: string;
+  first_failed_at: string;
+  last_failed_at: string;
+  last_success_at: string;
+  retry_at: string;
+  game_ids: number[];
+  pending: boolean;
+}
+
+export interface CheckSourceFailure {
+  site: string;
+  operation: string;
+  state: SourceHealthState;
+  code: string;
+  game_ids: number[];
+  retry_at: string;
+  ended_failed: boolean;
+}
+
+export interface SourceHealthResponse extends ApiBasicResponse {
+  rows: SourceHealthRow[];
+  pending: boolean;
+}
+
+export interface MarkSourceHealthSeenResponse extends ApiBasicResponse {
+  updated?: number;
+  pending?: boolean;
 }
 
 export interface BulkUpdateStartResponse extends ApiBasicResponse {
@@ -728,6 +771,8 @@ export interface BulkUpdateResultItem {
   newly_abandoned?: boolean;
   error: string;
   error_code: string;
+  site?: string;
+  source_state?: SourceHealthState;
   browser_fallback?: "unavailable" | "failed" | "logged_out";
   // Present on "Refresh F95 info" runs only.
   info_changed?: boolean;
@@ -755,6 +800,7 @@ export interface UpdateStatusResponse extends ApiBasicResponse {
   checked: number;
   current: string;
   results: BulkUpdateResultItem[];
+  source_failures?: CheckSourceFailure[];
   delay_seconds: number;
   refresh_info?: boolean;
 }
@@ -3798,6 +3844,21 @@ export interface GamesByIdsResponse extends ApiBasicResponse {
   missing?: number[];
 }
 
+export interface DiagnosticsSourceStatus {
+  site: string;
+  display_name: string;
+  access: "on" | "off" | "local_only";
+  catalog_only: boolean;
+  /** False for a provider that update checks never read (DLsite). */
+  update_checked: boolean;
+  checked: boolean;
+  last_success_at: string;
+  state: SourceHealthState | "";
+  failed_at: string;
+  retry_at: string;
+  affected_games: number;
+}
+
 export interface DiagnosticsBasic {
   app_version: string;
   extension_version: string;
@@ -3815,6 +3876,7 @@ export interface DiagnosticsBasic {
   log_path: string;
   database_bytes: number;
   game_count: number;
+  source_status?: DiagnosticsSourceStatus[];
 }
 
 export interface DiagnosticsTools {
@@ -4312,6 +4374,14 @@ class ApiService {
 
   async getUpdateStatus(): Promise<UpdateStatusResponse> {
     return this.invoke<UpdateStatusResponse>("get_update_status");
+  }
+
+  async getSourceHealth(): Promise<SourceHealthResponse> {
+    return this.invoke<SourceHealthResponse>("get_source_health");
+  }
+
+  async markSourceHealthSeen(): Promise<MarkSourceHealthSeenResponse> {
+    return this.invoke<MarkSourceHealthSeenResponse>("mark_source_health_seen");
   }
 
   /** Games a catalog update found newly abandoned since the last call, once each. */

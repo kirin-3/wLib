@@ -449,6 +449,7 @@
   "get_sandbox_status": [],
   "get_series_names": [],
   "get_settings": [],
+  "get_source_health": [],
   "get_startup_extension_sync_status": [],
   "get_startup_launch_error": [],
   "get_steam_cover_conversions": [],
@@ -607,6 +608,7 @@
   "mark_game_mods_seen": [
     "game_id"
   ],
+  "mark_source_health_seen": [],
   "match_game_names": [
     "items"
   ],

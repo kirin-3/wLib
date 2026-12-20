@@ -49,9 +49,23 @@ _DEV_STATUS: dict[int, DevStatus] = {0: "completed", 1: "", 2: "abandoned"}
 class VndbError(Exception):
     """A request failed: timeout, network error, HTTP error or not JSON."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        code: str = "vndb_error",
+    ) -> None:
+        super().__init__(message)
+        self.http_status: int | None = http_status
+        self.code: str = code
+
 
 class VndbRateLimited(VndbError):
     """VNDB answered HTTP 429."""
+
+    def __init__(self, message: str = "HTTP 429") -> None:
+        super().__init__(message, http_status=429, code="rate_limited")
 
 
 @dataclass(frozen=True)
@@ -79,6 +93,9 @@ class VnReads:
     found: dict[str, VnRead] = field(default_factory=dict)
     failed: set[str] = field(default_factory=set)
     rate_limited: bool = False
+    http_status: int | None = None
+    error_code: str = ""
+    cancelled: bool = False
 
 
 class _Throttle:
@@ -112,7 +129,7 @@ def _post(query: Mapping[str, object]) -> object:
     try:
         assert_network_allowed(site="vndb", url=API_URL)
     except NetworkPolicyBlockedError as exc:
-        raise VndbError(exc.message) from exc
+        raise VndbError(exc.message, code=exc.code) from exc
     request = Request(
         API_URL,
         data=json.dumps(query).encode("utf-8"),
@@ -134,9 +151,18 @@ def _post(query: Mapping[str, object]) -> object:
             exc.close()
             if exc.code == 429:
                 raise VndbRateLimited("HTTP 429") from None
-            raise VndbError(f"HTTP {exc.code}") from None
+            code = "server_error" if 500 <= exc.code <= 599 else "vndb_error"
+            raise VndbError(
+                f"HTTP {exc.code}", http_status=exc.code, code=code
+            ) from None
         except (URLError, OSError, ssl.SSLError) as exc:
-            raise VndbError("network error") from exc
+            is_timeout = isinstance(exc, TimeoutError) or (
+                isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
+            )
+            raise VndbError(
+                "network error",
+                code="timeout" if is_timeout else "network_error",
+            ) from exc
         finally:
             _throttle.last = time.monotonic()
             _throttle.sent.append(_throttle.last)
@@ -228,6 +254,7 @@ def read_vns(
     for start in range(0, len(ids), BATCH_SIZE):
         batch = ids[start : start + BATCH_SIZE]
         if cancelled is not None and cancelled():
+            result.cancelled = True
             result.failed.update(ids[start:])
             break
         query = {
@@ -241,10 +268,14 @@ def read_vns(
             answer = _post(query)
         except VndbRateLimited:
             result.rate_limited = True
+            result.http_status = 429
+            result.error_code = "rate_limited"
             result.failed.update(ids[start:])
             break
-        except VndbError:
+        except VndbError as exc:
             result.failed.update(batch)
+            result.http_status = exc.http_status
+            result.error_code = exc.code or "vndb_error"
             continue
         items = (
             _dicts(cast(dict[str, object], answer).get("results"))
@@ -253,6 +284,7 @@ def read_vns(
         )
         if items is None:
             result.failed.update(batch)
+            result.error_code = "vndb_error"
             continue
         wanted = set(batch)
         for item in items:

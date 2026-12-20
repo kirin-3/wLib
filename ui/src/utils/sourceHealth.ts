@@ -1,0 +1,263 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+import type {
+  BulkUpdateResultItem,
+  CheckSourceFailure,
+  GameRecord,
+  SourceHealthRow,
+  SourceHealthState,
+} from "../services/api";
+import { PROVIDER_ORDER, siteLabel } from "./gameSources.ts";
+
+export interface SourceFailureLine {
+  site: string;
+  siteName: string;
+  operation: string;
+  state: SourceHealthState;
+  code: string;
+  message: string;
+  affectedCount: number;
+  gameIds: number[];
+  retryGameIds: number[];
+  retryAt: string;
+  failedAt: string;
+  endedFailed: boolean;
+  fromRecord: boolean;
+}
+
+export interface SiteHealthStatusLine {
+  site: string;
+  state: SourceHealthState;
+  message: string;
+  failedAt: string;
+  timeLabel: string;
+}
+
+const PROVIDER_INDEX = new Map<string, number>(
+  PROVIDER_ORDER.map((site, index) => [site, index]),
+);
+
+const siteRank = (site: string): number =>
+  PROVIDER_INDEX.get(site.toLowerCase()) ?? PROVIDER_ORDER.length;
+
+const parseIsoMs = (iso: string | null | undefined): number | null => {
+  const trimmed = (iso ?? "").trim();
+  if (!trimmed) return null;
+  const ms = Date.parse(trimmed);
+  return Number.isFinite(ms) ? ms : null;
+};
+
+export const formatWaitSeconds = (seconds: number): string => {
+  const clamped = Math.max(1, Math.ceil(seconds));
+  if (clamped < 60) {
+    return `${clamped} ${clamped === 1 ? "second" : "seconds"}`;
+  }
+  const minutes = Math.ceil(clamped / 60);
+  return `${minutes} ${minutes === 1 ? "minute" : "minutes"}`;
+};
+
+export const formatHealthTime = (iso: string | null | undefined): string => {
+  const ms = parseIsoMs(iso);
+  if (ms === null) return "";
+  const date = new Date(ms);
+  const hh = String(date.getHours()).padStart(2, "0");
+  const mm = String(date.getMinutes()).padStart(2, "0");
+  return `${hh}:${mm}`;
+};
+
+export const sourceStateText = (
+  site: string,
+  state: SourceHealthState,
+  retryAt?: string | null,
+  nowMs = Date.now(),
+): string => {
+  const name = siteLabel(site);
+  switch (state) {
+    case "cooldown": {
+      const retryMs = parseIsoMs(retryAt);
+      if (retryMs !== null && retryMs > nowMs) {
+        const wait = formatWaitSeconds((retryMs - nowMs) / 1000);
+        return `${name} limited requests. Try again in ${wait}.`;
+      }
+      return `${name} limited requests. Try again later.`;
+    }
+    case "sign_in_required":
+      return `Sign in to ${name} in the browser with the wLib extension and try again.`;
+    case "extension_required":
+      return `Connect the wLib browser extension to check ${name} and try again.`;
+    case "browser_check":
+      return `${name} showed a browser check. Open ${name} in your browser, complete the check, and try again.`;
+    case "unreachable":
+      return `${name} did not answer. Check your internet connection and try again later.`;
+    case "server_error":
+      return `${name} has a server problem. Try again later.`;
+  }
+};
+
+const uniqueIds = (ids: readonly number[]): number[] => {
+  const seen = new Set<number>();
+  const out: number[] = [];
+  for (const id of ids) {
+    if (Number.isInteger(id) && id > 0 && !seen.has(id)) {
+      seen.add(id);
+      out.push(id);
+    }
+  }
+  return out;
+};
+
+export const sourceFailureLines = (
+  checkSummary: readonly CheckSourceFailure[],
+  record: readonly SourceHealthRow[],
+  games: readonly Pick<GameRecord, "id">[],
+  nowMs = Date.now(),
+): SourceFailureLine[] => {
+  const libraryIds = new Set(games.map((g) => g.id));
+  const bySite = new Map<string, SourceFailureLine>();
+
+  // Group recorded rows per site so we know which sites currently have a failure
+  // and which were cleared by a later success.
+  const recordBySite = new Map<string, SourceHealthRow[]>();
+  for (const row of record) {
+    const site = row.site.trim().toLowerCase();
+    if (!site) continue;
+    const list = recordBySite.get(site) ?? [];
+    list.push(row);
+    recordBySite.set(site, list);
+  }
+
+  // 1. Add every failure from the current check (including recovered ones so
+  //    their failed rows stay folded under one provider line).
+  for (const item of checkSummary) {
+    const site = item.site.trim().toLowerCase();
+    if (!site) continue;
+    const siteRows = recordBySite.get(site) ?? [];
+    const matchingFailRow = siteRows.find((r) => r.state !== "");
+    const gameIds = uniqueIds(item.game_ids);
+    const retryGameIds =
+      libraryIds.size > 0 ? gameIds.filter((id) => libraryIds.has(id)) : gameIds;
+    const retryAt = item.retry_at || (item.ended_failed ? matchingFailRow?.retry_at || "" : "");
+    const failedAt = matchingFailRow?.last_failed_at || "";
+    const siteName = siteLabel(site);
+    bySite.set(site, {
+      site,
+      siteName,
+      operation: item.operation,
+      state: item.state,
+      code: item.code,
+      message: sourceStateText(site, item.state, retryAt, nowMs),
+      affectedCount: gameIds.length,
+      gameIds,
+      retryGameIds,
+      retryAt,
+      failedAt,
+      endedFailed: item.ended_failed,
+      fromRecord: false,
+    });
+  }
+
+  // 2. Merge recorded failures from earlier checks or before a restart.
+  //    A site whose recorded rows are all cleared (state === "") does not show.
+  for (const [site, rows] of recordBySite.entries()) {
+    if (bySite.has(site)) continue;
+    const failedRows = rows.filter((r): r is SourceHealthRow & { state: SourceHealthState } => r.state !== "");
+    if (failedRows.length === 0) continue;
+    // Prefer the most recently failed row (or versions over values on tie).
+    const primary = [...failedRows].sort((a, b) => {
+      const timeDiff = (parseIsoMs(b.last_failed_at) ?? 0) - (parseIsoMs(a.last_failed_at) ?? 0);
+      if (timeDiff !== 0) return timeDiff;
+      return a.operation === "versions" ? -1 : b.operation === "versions" ? 1 : 0;
+    })[0]!;
+    const mergedRawIds = uniqueIds(failedRows.flatMap((r) => r.game_ids));
+    const filteredIds =
+      libraryIds.size > 0 ? mergedRawIds.filter((id) => libraryIds.has(id)) : mergedRawIds;
+    const retryAt = failedRows.find((r) => r.retry_at)?.retry_at || "";
+    const siteName = siteLabel(site);
+    bySite.set(site, {
+      site,
+      siteName,
+      operation: primary.operation,
+      state: primary.state,
+      code: primary.code,
+      message: sourceStateText(site, primary.state, retryAt, nowMs),
+      affectedCount: filteredIds.length > 0 ? filteredIds.length : mergedRawIds.length,
+      gameIds: filteredIds,
+      retryGameIds: filteredIds,
+      retryAt,
+      failedAt: primary.last_failed_at,
+      endedFailed: true,
+      fromRecord: true,
+    });
+  }
+
+  return [...bySite.values()].sort(
+    (a, b) => siteRank(a.site) - siteRank(b.site) || a.site.localeCompare(b.site),
+  );
+};
+
+export const foldedResultIds = (
+  line: Pick<SourceFailureLine, "site">,
+  results: readonly BulkUpdateResultItem[],
+): number[] => {
+  const siteKey = line.site.trim().toLowerCase();
+  const ids: number[] = [];
+  for (const result of results) {
+    if (!result.error || !result.source_state) continue;
+    if ((result.site ?? "").trim().toLowerCase() !== siteKey) continue;
+    ids.push(result.id);
+  }
+  return ids;
+};
+
+export const isSilentProviderLine = (
+  line: Pick<SourceFailureLine, "site" | "operation">,
+  foldedCount: number,
+): boolean => {
+  if (foldedCount > 0) return false;
+  const site = line.site.trim().toLowerCase();
+  return site === "vndb" || site === "steam" || site === "ryuugames" || line.operation === "values";
+};
+
+export const retryDisabledReason = (
+  line: Pick<SourceFailureLine, "site" | "siteName" | "retryAt" | "retryGameIds">,
+  running: boolean,
+  nowMs = Date.now(),
+): string => {
+  if (running) {
+    return "An update check is already running.";
+  }
+  if (line.retryGameIds.length === 0) {
+    return "None of the affected games are in your library.";
+  }
+  const retryMs = parseIsoMs(line.retryAt);
+  if (retryMs !== null && retryMs > nowMs) {
+    const wait = formatWaitSeconds((retryMs - nowMs) / 1000);
+    return `${line.siteName} asked wLib to wait. Try again in ${wait}.`;
+  }
+  return "";
+};
+
+export const siteHealthStatusLine = (
+  site: string,
+  rows: readonly SourceHealthRow[],
+  siteOff: boolean,
+  nowMs = Date.now(),
+): SiteHealthStatusLine | null => {
+  if (siteOff) return null;
+  const siteKey = site.trim().toLowerCase();
+  const failedRows = rows.filter(
+    (row): row is SourceHealthRow & { state: SourceHealthState } =>
+      row.site.trim().toLowerCase() === siteKey && row.state !== "",
+  );
+  if (failedRows.length === 0) return null;
+  const primary = [...failedRows].sort(
+    (a, b) => (parseIsoMs(b.last_failed_at) ?? 0) - (parseIsoMs(a.last_failed_at) ?? 0),
+  )[0]!;
+  return {
+    site: siteKey,
+    state: primary.state,
+    message: sourceStateText(siteKey, primary.state, primary.retry_at, nowMs),
+    failedAt: primary.last_failed_at,
+    timeLabel: formatHealthTime(primary.last_failed_at),
+  };
+};

@@ -131,15 +131,34 @@ class _UpdateCheckProgress:
 class UpdateCheckSink:
     """`CheckSink` of `check_all_updates()`: progress, state and results."""
 
-    def __init__(self, api: ApiBase, progress: CheckProgress | None = None) -> None:
+    def __init__(
+        self,
+        api: ApiBase,
+        progress: CheckProgress | None = None,
+        *,
+        sync_bulk: bool = False,
+    ) -> None:
+        from core.sources.health import CheckHealth
+
         self._api: ApiBase = api
         self._progress: CheckProgress = (
             progress if progress is not None else _UpdateCheckProgress(api)
         )
+        self._sync_bulk: bool = sync_bulk
+        self.health: CheckHealth = CheckHealth()
 
     @property
     def progress(self) -> CheckProgress:
         return self._progress
+
+    def _publish_source_failures(self) -> None:
+        if not self._sync_bulk:
+            return
+        failures: list[dict[str, object]] = [
+            dict(item) for item in self.health.source_failures()
+        ]
+        with self._api._update_lock:  # pyright: ignore[reportPrivateUsage]
+            self._api._update_source_failures = failures  # pyright: ignore[reportPrivateUsage]
 
     def record_version(
         self,
@@ -204,18 +223,83 @@ class UpdateCheckSink:
     def report_error(
         self, game: Mapping[str, object], site: str, error: CheckError
     ) -> None:
-        _ = site
-        self.progress.append_result(
-            {
-                "id": game.get("id"),
-                "title": str(game.get("title") or ""),
-                "current_version": str(game.get("version") or ""),
-                "latest_version": "",
-                "has_update": False,
-                "error": error.message,
-                "error_code": error.code,
-            }
+        from datetime import UTC, datetime, timedelta
+
+        from core import scraper
+        from core.sources.health import classify_failure
+
+        state = classify_failure(
+            site,
+            error.code,
+            http_status=error.http_status,
+            browser_fallback=error.browser_fallback,
         )
+        entry: dict[str, object] = {
+            "id": game.get("id"),
+            "title": str(game.get("title") or ""),
+            "current_version": str(game.get("version") or ""),
+            "latest_version": "",
+            "has_update": False,
+            "error": error.message,
+            "error_code": error.code,
+            "site": site,
+        }
+        if state is not None:
+            entry["source_state"] = state
+            game_id = game.get("id")
+            ids = (
+                [game_id]
+                if isinstance(game_id, int) and not isinstance(game_id, bool)
+                else []
+            )
+            retry_at = ""
+            if site == "f95" and state == "cooldown":
+                remaining = scraper.f95_cooldown_remaining()
+                if remaining > 0:
+                    retry_at = (
+                        datetime.now(UTC) + timedelta(seconds=remaining)
+                    ).strftime("%Y-%m-%dT%H:%M:%SZ")
+            self.report_source_failure(
+                site,
+                "versions",
+                state,
+                ids,
+                code=error.code,
+                retry_at=retry_at,
+            )
+        self.progress.append_result(entry)
+
+    def report_source_failure(
+        self,
+        site: str,
+        operation: str,
+        state: str,
+        game_ids: Sequence[int] = (),
+        *,
+        code: str = "",
+        retry_at: str = "",
+    ) -> None:
+        from core.sources.health import HealthOperation, HealthState
+
+        self.health.record_failure(
+            site,
+            cast(HealthOperation, operation),
+            cast(HealthState, state),
+            game_ids,
+            code=code,
+            retry_at=retry_at,
+        )
+        self._publish_source_failures()
+
+    def report_source_success(
+        self,
+        site: str,
+        operation: str,
+    ) -> None:
+        from core.sources.health import HealthOperation
+
+        self.health.record_success(site, cast(HealthOperation, operation))
+        self._publish_source_failures()
 
 
 class ApiBase:
@@ -359,6 +443,7 @@ class ApiBase:
         self._update_checked: int = 0
         self._update_current: str = ""
         self._update_results: list[dict[str, object]] = []
+        self._update_source_failures: list[dict[str, object]] = []
         self._update_delay_seconds: int = self._get_bulk_check_delay_seconds()
         self._update_refresh_info: bool = False
         self._update_lock: threading.Lock = threading.Lock()
@@ -2187,6 +2272,7 @@ class ApiBase:
                 "Reading LewdCorner" if selected_by_site.get("lc") else first_f95_title
             )
             self._update_results = []
+            self._update_source_failures = []
             self._update_refresh_info = bool(refresh_info)
             self._update_delay_seconds = self._get_bulk_check_delay_seconds()
 
@@ -2198,9 +2284,9 @@ class ApiBase:
         def run_checks() -> None:
             outcome = "failed"
             error = "Update check interrupted before completion"
+            sink = UpdateCheckSink(self, sync_bulk=True)
             try:
                 baseline = check_baseline(all_games_raw)
-                sink = UpdateCheckSink(self)
                 options = CheckOptions(
                     game_ids=game_ids,
                     lc_enabled=lc_enabled,
@@ -2328,7 +2414,16 @@ class ApiBase:
             except Exception as e:
                 error = f"Update check failed: {e}"
             finally:
+                outcomes = sink.health.outcomes()
+                failures = [dict(item) for item in sink.health.source_failures()]
+                if outcomes:
+                    try:
+                        pending = database.write_source_health(outcomes, bulk=True)
+                        self._post_ui_event("wlib-source-health", {"pending": pending})
+                    except Exception as exc:
+                        print(f"[wLib] Failed to save source health: {exc}")
                 with self._update_lock:
+                    self._update_source_failures = failures
                     self._update_outcome = (
                         "cancelled" if self._update_cancelled else outcome
                     )

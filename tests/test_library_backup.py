@@ -5630,3 +5630,57 @@ def test_source_listings_undo_restores_never_chosen():
             ).fetchone()[0]
             == ""
         )
+
+
+def test_source_health_excluded_from_backup_and_preserved_on_restore():
+    from core.database import get_source_health, write_source_health
+
+    game_id = _listing_game()
+    write_source_health(
+        [
+            {
+                "site": "lc",
+                "operation": "versions",
+                "state": "sign_in_required",
+                "code": "lc_login_required",
+                "retry_at": "",
+                "game_ids": [game_id],
+                "at": "2026-12-20T14:02:00Z",
+            }
+        ],
+        bulk=True,
+    )
+    backup = build_library_backup(
+        {
+            "sections": [
+                SECTION_METADATA,
+                SECTION_USER_STATE,
+                SECTION_LAUNCH_CONFIG,
+                SECTION_SETTINGS_GENERAL,
+                SECTION_SETTINGS_PATHS,
+            ]
+        }
+    )
+    serialized = json.dumps(backup)
+    assert "source_health" not in serialized
+    assert "lc_login_required" not in serialized
+    assert "sign_in_required" not in serialized
+
+    before = get_source_health()
+    assert len(before) == 1
+    assert before[0]["site"] == "lc"
+
+    apply_library_backup(
+        backup,
+        {
+            "sections": [
+                SECTION_METADATA,
+                SECTION_USER_STATE,
+                SECTION_LAUNCH_CONFIG,
+                SECTION_SETTINGS_GENERAL,
+                SECTION_SETTINGS_PATHS,
+            ]
+        },
+    )
+    after = get_source_health()
+    assert after == before

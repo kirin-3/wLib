@@ -7,7 +7,11 @@
 async page => {
   const check = (value, message) => { if (!value) throw new Error(message); };
   const previousUrl = page.url();
-  const keys = ['wlib-mock-games', 'wlib-ui-motion', 'wlib-mock-platform', 'wlib-mock-update-errors'];
+  const keys = [
+    'wlib-mock-games', 'wlib-ui-motion', 'wlib-mock-platform', 'wlib-mock-update-errors',
+    'wlib-mock-source-health', 'wlib-mock-source-health-seen', 'wlib-mock-source-health-retry',
+    'wlib-theme', 'wlib-interface-scale',
+  ];
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   const errors = [];
   page.on('pageerror', error => errors.push(String(error)));
@@ -140,8 +144,86 @@ async page => {
     await page.evaluate(() => window.releaseLinks());
     await page.getByTestId('bulk-download-progress').waitFor({state: 'detached', timeout: 8000});
 
+    // --- Provider failure lines (explain-source-failures) ---
+    const openMockMode = async (mode, extra = {}) => {
+      await page.evaluate(({games, mode, extra}) => {
+        delete window.pywebview;
+        localStorage.setItem('wlib-ui-motion', 'off');
+        localStorage.setItem('wlib-mock-platform', 'linux');
+        localStorage.setItem('wlib-mock-games', JSON.stringify(games));
+        localStorage.setItem('wlib-mock-source-health', mode);
+        localStorage.removeItem('wlib-mock-source-health-seen');
+        if (extra.retry) localStorage.setItem('wlib-mock-source-health-retry', extra.retry);
+        else localStorage.removeItem('wlib-mock-source-health-retry');
+        if (extra.theme) localStorage.setItem('wlib-theme', extra.theme);
+        else localStorage.removeItem('wlib-theme');
+        if (extra.scale) localStorage.setItem('wlib-interface-scale', extra.scale);
+        else localStorage.removeItem('wlib-interface-scale');
+      }, {games, mode, extra});
+      await page.goto(new URL('/#/updates', previousUrl).toString());
+      await page.reload();
+      await page.getByTestId('source-failure-lines').waitFor({timeout: 8000});
+    };
+
+    // 1. Rate-limit case: 143 folded F95 rows under one line, deleted thread outside, cooldown disables retry.
+    await openMockMode('rate-limit', {retry: '45'});
+    const f95Line = page.getByTestId('source-failure-f95');
+    check(await f95Line.count() === 1, 'one F95Zone provider line');
+    const f95Text = await f95Line.innerText();
+    check(f95Text.includes('F95Zone') && f95Text.includes('143 games'), `F95 line count: ${f95Text}`);
+    check(await page.getByTestId('source-failure-games-f95').count() === 0, '143 rows folded by default');
+    // Only the deleted thread stays outside in failed-checks.
+    check(await page.getByTestId('failed-checks').getByTestId('failed-check').count() === 1, 'deleted thread stays outside F95 line');
+    // Cooldown disables Check these games again with reason.
+    const f95Retry = page.getByTestId('source-failure-retry-f95');
+    check(await f95Retry.getAttribute('aria-disabled') === 'true', 'retry disabled during cooldown');
+    const retryReason = await page.getByTestId('source-failure-retry-reason-f95').innerText();
+    check(retryReason.includes('F95Zone asked wLib to wait'), `retry reason: ${retryReason}`);
+    // Keyboard Enter opens the 143 folded rows.
+    const f95Toggle = page.getByTestId('source-failure-toggle-f95');
+    check(await f95Toggle.getAttribute('aria-expanded') === 'false', 'aria-expanded starts false');
+    await f95Toggle.focus();
+    await page.keyboard.press('Enter');
+    await page.getByTestId('source-failure-games-f95').waitFor();
+    check(await f95Toggle.getAttribute('aria-expanded') === 'true', 'Enter sets aria-expanded true');
+    check(await page.getByTestId('source-failure-games-f95').getByTestId('failed-check').count() === 143, '143 folded rows revealed');
+    // Controller A toggles closed again.
+    await f95Toggle.focus();
+    await page.evaluate(async () => {
+      const { dispatchController } = await import('/src/utils/controllerActions.ts');
+      dispatchController({ type: 'activate' }, () => {});
+    });
+    check(await f95Toggle.getAttribute('aria-expanded') === 'false', 'controller A closes disclosure');
+
+    // Light & dark themes at two interface scales (100% and 125%) have no horizontal overflow.
+    for (const [theme, scale] of [['light', '100'], ['dark', '125']]) {
+      await openMockMode('rate-limit', {retry: 'past', theme, scale});
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 2);
+      check(!overflow, `no horizontal overflow in ${theme} theme at ${scale}% scale`);
+      check(await page.getByTestId('source-failure-retry-f95').getAttribute('aria-disabled') === null, `retry enabled after cooldown (${theme}/${scale})`);
+    }
+
+    // 2. Recovered case: 40 folded F95 rows under one line.
+    await openMockMode('recovered');
+    check((await page.getByTestId('source-failure-f95').innerText()).includes('40 games'), 'recovered line shows 40 games');
+    await page.getByTestId('source-failure-toggle-f95').click();
+    check(await page.getByTestId('source-failure-games-f95').getByTestId('failed-check').count() === 40, '40 folded rows in recovered case');
+
+    // 3. VNDB note case: silent provider line with "kept their stored details", summary shows 0 failed checks.
+    await openMockMode('vndb-note');
+    const vndbLine = await page.getByTestId('source-failure-vndb').innerText();
+    check(vndbLine.includes('VNDB') && vndbLine.includes('34 games') && vndbLine.includes('kept their stored details'), `VNDB line: ${vndbLine}`);
+    check((await page.getByTestId('results-failed').innerText()).trim() === '0', 'VNDB failure does not add to failed checks');
+    check((await page.getByTestId('update-check-summary').innerText()).includes('4 of 4 games checked'), 'summary says all games checked');
+
+    // 4. Record-only case after restart: LC line shows even when results are empty.
+    await openMockMode('record-only');
+    const lcLine = await page.getByTestId('source-failure-lc').innerText();
+    check(lcLine.includes('LewdCorner') && lcLine.includes('Sign in to LewdCorner'), `record-only LC line: ${lcLine}`);
+    check(await page.getByTestId('source-failure-retry-lc').getAttribute('aria-disabled') === null, 'record-only retry is enabled');
+
     check(errors.length === 0, `page errors: ${errors.join('; ')}`);
-    return 'PASS: outcome statement, matching tiles and announcer, plain failed-check words, Re-check failed';
+    return 'PASS: outcome statement, provider failure lines (143 folded, recovered, VNDB note, record-only, keyboard/controller, light/dark scales)';
   } finally {
     await page.evaluate(previous => {
       delete window.pywebview;

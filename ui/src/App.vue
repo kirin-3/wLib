@@ -203,6 +203,55 @@ const downloadsNavTitle = computed(() => {
   if (warning) parts.push('a download needs you');
   return parts.join(', ');
 });
+const sourceHealthPending = ref(false);
+const updatesNavTitle = computed(() => {
+  const parts = ["Updates"];
+  if (availableUpdateCount.value > 0) parts.push(`${availableUpdateCount.value} available`);
+  if (sourceHealthPending.value) parts.push("a source check failed");
+  return parts.join(", ");
+});
+const markUpdatesHealthSeenIfOpen = async () => {
+  if (route.path !== "/updates") return;
+  sourceHealthPending.value = false;
+  try {
+    await api.markSourceHealthSeen();
+  } catch (error) {
+    console.error("Failed to mark source health seen", error);
+  }
+};
+const syncSourceHealth = async () => {
+  try {
+    const res = await api.getSourceHealth();
+    if (!res || res.success === false) return;
+    if (route.path === "/updates") {
+      if (res.pending) await markUpdatesHealthSeenIfOpen();
+      else sourceHealthPending.value = false;
+      return;
+    }
+    sourceHealthPending.value = !!res.pending;
+  } catch (error) {
+    console.error("Failed to read source health", error);
+  }
+};
+const handleSourceHealthEvent = (event: Event) => {
+  const detail = (event as CustomEvent<{ pending?: boolean }>).detail;
+  const pending = !!detail?.pending;
+  if (route.path === "/updates") {
+    sourceHealthPending.value = false;
+    if (pending) void markUpdatesHealthSeenIfOpen();
+    return;
+  }
+  sourceHealthPending.value = pending;
+};
+watch(
+  () => route.path,
+  (path) => {
+    if (path === "/updates") {
+      if (sourceHealthPending.value) void markUpdatesHealthSeenIfOpen();
+      else void syncSourceHealth();
+    }
+  },
+);
 const syncNavTitle = computed(() => {
   if (navCollapsed.value) return "Sync";
   if (syncAttention.value) return "Sync needs attention";
@@ -709,6 +758,7 @@ onMounted(() => {
     if (unmounted) return;
     startupGateOpen = true;
     void api.reportFirstLibraryLoad().catch(() => {});
+    void syncSourceHealth();
     updateDownloads.startPolling();
     void scanDownloadOffers();
     syncPoller = startPoller(pollSyncStatus, () => 15000);
@@ -756,6 +806,7 @@ useEventListener(window, "wlib-extension-add", handleExtensionAdd);
 useEventListener(window, "wlib-extension-open", handleExtensionOpen);
 useEventListener(window, EXTENSION_PAIRING_EVENT, handleExtensionPairing);
 useEventListener(window, "wlib-refresh-library", refreshUpdateCount);
+useEventListener(window, "wlib-source-health", handleSourceHealthEvent);
 useEventListener(window, INSTALL_ARCHIVE_EVENT, handleInstallArchiveRequest);
 
 onUnmounted(() => {
@@ -859,8 +910,8 @@ onUnmounted(() => {
 
           <router-link
             to="/updates"
-            :title="`Updates${availableUpdateCount ? ` (${availableUpdateCount} available)` : ''}`"
-            :aria-label="`Updates, ${availableUpdateCount} available`"
+            :title="updatesNavTitle"
+            :aria-label="updatesNavTitle"
             :class="[
               'nav-link relative flex items-center px-4 py-2.5 rounded-lg text-sm font-medium',
               navCollapsed ? 'justify-center' : 'gap-3',
@@ -882,6 +933,14 @@ onUnmounted(() => {
               aria-hidden="true"
               >{{ availableUpdateCount }}</span
             >
+            <span
+              v-if="sourceHealthPending"
+              class="rounded-full w-2 h-2"
+              :class="navCollapsed ? 'absolute top-1 left-1' : availableUpdateCount ? '' : 'ml-auto'"
+              style="background: #ef4444"
+              aria-hidden="true"
+              data-testid="updates-source-warning"
+            ></span>
           </router-link>
 
           <router-link

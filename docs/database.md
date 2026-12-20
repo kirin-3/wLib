@@ -377,6 +377,23 @@ The device-local cache of the signed-in DLsite account's purchases (design D2), 
 | `regist_date`, `sales_date`, `upgrade_date` | `TEXT` | DLsite dates; `upgrade_date` is stored for later update detection and not read yet. |
 | `read_at` | `TEXT` | UTC time of the read that wrote the row. |
 
+### Table: `source_health`
+
+Device-local record of the last provider update-check outcome per `(site, operation)` (`core/sources/health.py`). It is never exported, synced, or watched by sync triggers; older wLib versions ignore it. `write_source_health()` writes every outcome of one check in one `BEGIN IMMEDIATE` transaction when the check ends (also on cancel). A success sets `last_success_at` and clears `state`, `code`, `first_failed_at`, `last_failed_at`, `retry_at`, `game_ids`, and `pending`. `get_source_health()` drops `game_ids` that are no longer in `games`, and `mark_source_health_seen()` clears `pending` on every row.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `site` | `TEXT NOT NULL` | Provider id (`f95`, `lc`, `vndb`, `ryuugames`, `steam`, …). Composite primary key is `(site, operation)`. |
+| `operation` | `TEXT NOT NULL` | Check operation: `versions` (F95, LC, Ryuugames) or `values` (VNDB, Steam, F95 info refresh). |
+| `state` | `TEXT NOT NULL DEFAULT ''` | Provider failure state (`cooldown`, `sign_in_required`, `extension_required`, `browser_check`, `unreachable`, `server_error`), or `''` when the last outcome succeeded. |
+| `code` | `TEXT NOT NULL DEFAULT ''` | Error code or HTTP status code; holds no URLs or titles. |
+| `first_failed_at` | `TEXT NOT NULL DEFAULT ''` | UTC ISO timestamp when the current failure streak started, or `''`. |
+| `last_failed_at` | `TEXT NOT NULL DEFAULT ''` | UTC ISO timestamp of the latest recorded failure, or `''`. |
+| `last_success_at` | `TEXT NOT NULL DEFAULT ''` | UTC ISO timestamp of the latest recorded success, or `''`. |
+| `retry_at` | `TEXT NOT NULL DEFAULT ''` | UTC ISO timestamp when retry is allowed (for example F95 cooldown), or `''`. |
+| `game_ids` | `TEXT NOT NULL DEFAULT '[]'` | JSON list of affected `games.id` integers from the last failing check. |
+| `pending` | `INTEGER NOT NULL DEFAULT 0` | `1` when a bulk check recorded a new failure that the user has not seen on the Updates page yet, else `0`. |
+
 ### Table: `settings`
 A simple generic key-value store for application-wide persistence.
 

@@ -259,3 +259,85 @@ def test_basic_and_report_show_the_rendering_decision(monkeypatch):
     # The failure message is redacted like every other report line.
     assert "detail: Failed to create GBM buffer in ~/.cache/x" in report
     assert "/home/alice" not in report
+
+
+def test_diagnostics_source_status_registry_order_and_privacy(monkeypatch):
+    from core import source_choices
+    from core.sources.registry import PROVIDERS
+
+    database.init_db()
+    game_ids: list[int] = []
+    for idx in range(12):
+        gid = database.add_game(f"Secret Private Title {idx}", "")
+        assert gid is not None
+        database.update_game(
+            gid, {"lc_url": f"https://lewdcorner.com/threads/{9000 + idx}/"}
+        )
+        game_ids.append(gid)
+
+    database.write_source_health(
+        [
+            {
+                "site": "lc",
+                "operation": "versions",
+                "state": "sign_in_required",
+                "code": "lc_login_required",
+                "retry_at": "",
+                "game_ids": game_ids,
+                "at": "2026-12-20T14:02:00Z",
+            },
+            {
+                "site": "f95",
+                "operation": "versions",
+                "state": "",
+                "code": "",
+                "retry_at": "",
+                "game_ids": [],
+                "at": "2026-12-20T13:00:00Z",
+            },
+        ],
+        bulk=True,
+    )
+    database.update_setting("sources_off", '["steam"]')
+    source_choices.forget_policy()
+
+    # Ensure collecting diagnostics sends zero provider network requests.
+    def _no_network(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("Diagnostics must never send a network request")
+
+    monkeypatch.setattr("urllib.request.urlopen", _no_network)
+    monkeypatch.setattr("core.network_policy.open_game_request", _no_network)
+
+    basic = diagnostics.collect_basic("1.4.0", "1.4.0")
+    rows = basic["source_status"]
+    assert isinstance(rows, list)
+    assert [row["site"] for row in rows] == [p.id for p in PROVIDERS]
+
+    by_site = {row["site"]: row for row in rows}
+    assert by_site["itch"]["catalog_only"] is True
+    assert by_site["animesharing"]["catalog_only"] is True
+    # DLsite is read live (purchases, downloads), only not by update checks.
+    assert by_site["dlsite"]["catalog_only"] is False
+    assert by_site["dlsite"]["update_checked"] is False
+    assert by_site["f95"]["update_checked"] is True
+    assert by_site["vndb"]["checked"] is False
+    assert by_site["steam"]["access"] == "off"
+    assert by_site["f95"]["checked"] is True
+    assert by_site["f95"]["state"] == ""
+    assert by_site["f95"]["last_success_at"] == "2026-12-20T13:00:00Z"
+    assert by_site["lc"]["state"] == "sign_in_required"
+    assert by_site["lc"]["affected_games"] == 12
+    assert "game_ids" not in by_site["lc"]
+
+    report = diagnostics.build_report(basic)
+    assert "source_status:" in report
+    assert (
+        "LewdCorner: on, state=sign_in_required, failed_at=2026-12-20T14:02:00Z, 12 games"
+        in report
+    )
+    assert "itch.io: on, catalog only" in report
+    assert "Anime-Sharing: on, catalog only" in report
+    assert "VNDB: on, never checked" in report
+    assert "DLsite: on, not read by update checks" in report
+    assert "Secret Private Title" not in report
+    assert "lewdcorner.com/threads" not in report

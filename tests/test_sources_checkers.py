@@ -209,6 +209,18 @@ class _Sink:
     def record_values(self, *_args: object) -> None:
         pass
 
+    def record_status(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
+    def report_error(self, *_args: object) -> None:
+        pass
+
+    def report_source_failure(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
+    def report_source_success(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
 
 def _ryuu_games(count: int) -> list[dict[str, object]]:
     database.init_db()
@@ -450,6 +462,12 @@ class _LiveSink:
 
     def report_error(self, *_args: object) -> None:
         raise AssertionError("live checkers report no errors")
+
+    def report_source_failure(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
+    def report_source_success(self, *_args: object, **_kwargs: object) -> None:
+        pass
 
 
 def _vndb_game(title: str, vn_id: str, **columns: object) -> dict[str, object]:
@@ -846,3 +864,333 @@ def test_ryuugames_discards_a_result_for_a_replaced_link(monkeypatch):
     sink = _Sink()
     _ = RyuugamesVersionChecker().run(games, sink, _options(catalog=False))
     assert not sink.versions and not sink.progress.results
+
+
+def test_sink_and_checkers_report_site_and_source_state(monkeypatch):
+    from core import lewdcorner, lewdcorner_updates
+    from core.api import Api
+    from core.api_mixins.base import UpdateCheckSink
+    from core.sources.base import CheckError
+    from core.sources.checkers import F95VersionChecker, LcVersionChecker
+
+    database.init_db()
+    lc_id = database.add_game("LC Signin Game", "")
+    assert lc_id is not None
+    database.update_game(lc_id, {"lc_url": "https://lewdcorner.com/threads/501/"})
+    lc_game = database.get_game(lc_id)
+    assert lc_game is not None
+
+    monkeypatch.setattr(
+        "core.extension_bridge.is_available", lambda *, site="": site == "lc"
+    )
+    monkeypatch.setattr(
+        lewdcorner_updates,
+        "read_feed",
+        lambda *_args: (_ for _ in ()).throw(
+            lewdcorner.LcUpdateError("lc_login_required")
+        ),
+    )
+    monkeypatch.setattr(
+        lewdcorner_updates,
+        "check_thread",
+        lambda *_args, **_kwargs: lewdcorner_updates.CheckResult(
+            error=lewdcorner.LcUpdateError("lc_login_required")
+        ),
+    )
+
+    api = Api()
+    lc_progress = _Progress()
+    lc_sink = UpdateCheckSink(api, lc_progress)
+    _ = LcVersionChecker().run([lc_game], lc_sink, _options(catalog=False))
+    assert len(lc_progress.results) == 1
+    assert lc_progress.results[0]["site"] == "lc"
+    assert lc_progress.results[0]["source_state"] == "sign_in_required"
+    assert lc_sink.health.source_failures()[0]["state"] == "sign_in_required"
+
+    # F95 not-found is a game failure: site is f95, no source_state, no provider failure.
+    f95_progress = _Progress()
+    f95_sink = UpdateCheckSink(api, f95_progress)
+    f95_sink.report_error(
+        {"id": 99, "title": "Gone", "version": "1.0"},
+        "f95",
+        CheckError("Thread not found", "not_found"),
+    )
+    assert f95_progress.results[0]["site"] == "f95"
+    assert "source_state" not in f95_progress.results[0]
+    assert f95_sink.health.source_failures() == []
+
+    # F95 checker callback also tags not_found with site="f95" and no source_state.
+    f95_id = database.add_game("F95 Missing", "")
+    assert f95_id is not None
+    database.update_game(f95_id, {"f95_url": "https://f95zone.to/threads/999/"})
+    f95_game = database.get_game(f95_id)
+    assert f95_game is not None
+
+    class _NotFoundScraper:
+        def check_versions(self, urls, callback=None):  # noqa: ANN001
+            for url in urls:
+                if callback:
+                    callback(
+                        url,
+                        {
+                            "success": False,
+                            "code": "not_found",
+                            "error": "Thread not found",
+                        },
+                    )
+            return {}
+
+        def get_thread_metadata(self, url):  # noqa: ANN001
+            return {}
+
+        def get_thread_version(self, url, *, include_metadata=False):  # noqa: ANN001
+            return {}
+
+    f95_cb_progress = _Progress()
+    f95_cb_sink = UpdateCheckSink(api, f95_cb_progress)
+    f95_cb_progress.finish_game = lambda result, _next: f95_cb_progress.results.append(  # type: ignore[method-assign]
+        result
+    )
+    _ = F95VersionChecker(_NotFoundScraper(), api._f95_pages()).run(  # type: ignore[arg-type]
+        [f95_game], f95_cb_sink, _options(catalog=False)
+    )
+    assert len(f95_cb_progress.results) == 1
+    assert f95_cb_progress.results[0]["site"] == "f95"
+    assert "source_state" not in f95_cb_progress.results[0]
+    assert f95_cb_sink.health.source_failures() == []
+
+
+def test_f95_rate_limit_recovery_and_persistent_cooldown(monkeypatch):
+    from core import scraper
+    from core.api import Api
+    from core.api_mixins.base import UpdateCheckSink
+    from core.sources.checkers import F95VersionChecker
+
+    database.init_db()
+    games: list[dict[str, object]] = []
+    for idx in range(1, 43):
+        gid = database.add_game(f"F95 Game {idx}", "")
+        assert gid is not None
+        database.update_game(gid, {"f95_url": f"https://f95zone.to/threads/{idx}/"})
+        g = database.get_game(gid)
+        assert g is not None
+        games.append(g)
+
+    api = Api()
+    monkeypatch.setattr(scraper, "f95_cooldown_remaining", lambda: 55.0)
+
+    # Case 1: 40 games rate-limited, then 2 games succeed.
+    class _RecoveringScraper:
+        def check_versions(self, urls, callback=None):  # noqa: ANN001
+            for index, url in enumerate(urls):
+                if callback:
+                    if index < 40:
+                        callback(
+                            url,
+                            {
+                                "success": False,
+                                "code": "rate_limited",
+                                "http_status": 429,
+                                "error": "Rate limited by F95Zone",
+                            },
+                        )
+                    else:
+                        callback(url, {"success": True, "version": "1.2"})
+            return {}
+
+        def get_thread_metadata(self, url):  # noqa: ANN001
+            return {}
+
+        def get_thread_version(self, url, *, include_metadata=False):  # noqa: ANN001
+            return {}
+
+    progress1 = _Progress()
+    progress1.finish_game = lambda result, _next: progress1.results.append(result)  # type: ignore[method-assign]
+    sink1 = UpdateCheckSink(api, progress1)
+    _ = F95VersionChecker(_RecoveringScraper(), api._f95_pages()).run(  # type: ignore[arg-type]
+        games, sink1, _options(catalog=False)
+    )
+    summary1 = sink1.health.source_failures()
+    assert len(summary1) == 1
+    assert summary1[0]["site"] == "f95"
+    assert summary1[0]["state"] == "cooldown"
+    assert len(summary1[0]["game_ids"]) == 40
+    assert summary1[0]["ended_failed"] is False
+    assert summary1[0]["retry_at"] != ""
+    # Persisted record has no F95 failure (it recovered).
+    database.write_source_health(sink1.health.outcomes(), bulk=True)
+    rows = database.get_source_health()
+    assert len(rows) == 1
+    assert rows[0]["site"] == "f95"
+    assert rows[0]["state"] == ""
+
+    # Case 2: cooldown lasts to the end.
+    class _CooldownAllScraper:
+        def check_versions(self, urls, callback=None):  # noqa: ANN001
+            for url in urls:
+                if callback:
+                    callback(
+                        url,
+                        {
+                            "success": False,
+                            "code": "rate_limited",
+                            "http_status": 429,
+                            "error": "Rate limited by F95Zone",
+                        },
+                    )
+            return {}
+
+        def get_thread_metadata(self, url):  # noqa: ANN001
+            return {}
+
+        def get_thread_version(self, url, *, include_metadata=False):  # noqa: ANN001
+            return {}
+
+    progress2 = _Progress()
+    progress2.finish_game = lambda result, _next: progress2.results.append(result)  # type: ignore[method-assign]
+    sink2 = UpdateCheckSink(api, progress2)
+    _ = F95VersionChecker(
+        _CooldownAllScraper(), api._f95_pages()
+    ).run(  # type: ignore[arg-type]
+        games[:5], sink2, _options(catalog=False)
+    )
+    database.write_source_health(sink2.health.outcomes(), bulk=True)
+    rows2 = database.get_source_health()
+    assert rows2[0]["site"] == "f95"
+    assert rows2[0]["state"] == "cooldown"
+    assert rows2[0]["retry_at"].endswith("Z")
+    assert len(rows2[0]["game_ids"]) == 5
+
+
+def test_vndb_steam_ryuugames_provider_failures(monkeypatch):
+    from core import ryuugames, steam_store, vndb
+    from core.api import Api
+    from core.api_mixins.base import UpdateCheckSink
+    from core.sources.checkers import SteamChecker
+
+    database.init_db()
+    api = Api()
+
+    # 1. VNDB 429 for 34 games -> VNDB failure with 34 games, no failed game results, stored values kept.
+    vn_games = [_vndb_game(f"VN {i}", f"v{100 + i}") for i in range(34)]
+    first_id = cast(int, vn_games[0]["id"])
+    database.upsert_game_source_state(
+        first_id,
+        "vndb",
+        "v100",
+        "own",
+        field_values={"title": "Stored VN Title"},
+    )
+    monkeypatch.setattr(
+        vndb,
+        "read_vns",
+        lambda ids, cancelled=None: vndb.VnReads(
+            failed=set(ids),
+            rate_limited=True,
+            http_status=429,
+            error_code="rate_limited",
+        ),
+    )
+    vn_progress = _Progress()
+    vn_sink = UpdateCheckSink(api, vn_progress)
+    vn_checker = _vndb_checker()
+    _ = vn_checker.run(vn_checker.select(vn_games), vn_sink, _options(catalog=False))
+    assert vn_progress.results == []
+    vn_failures = vn_sink.health.source_failures()
+    assert len(vn_failures) == 1
+    assert vn_failures[0]["site"] == "vndb"
+    assert vn_failures[0]["state"] == "cooldown"
+    assert len(vn_failures[0]["game_ids"]) == 34
+    stored = database.get_game_source_states([first_id])[first_id]["vndb"]
+    assert stored["field_values"]["title"] == "Stored VN Title"
+
+    # 2. Steam 403 -> browser_check.
+    steam_id = database.add_game("Steam Game", "")
+    assert steam_id is not None
+    database.replace_game_links(
+        steam_id, "user", [{"url": "https://store.steampowered.com/app/555/"}]
+    )
+    steam_game = database.get_game(steam_id)
+    assert steam_game is not None
+    steam_game["links"] = database.get_game_links(steam_id)
+    monkeypatch.setattr(
+        steam_store,
+        "read_apps",
+        lambda ids, cancelled=None: steam_store.AppReads(
+            failed=set(ids), refused=True, http_status=403, error_code="refused"
+        ),
+    )
+    steam_sink = UpdateCheckSink(api, _Progress())
+    steam_checker = SteamChecker()
+    _ = steam_checker.run(
+        steam_checker.select([steam_game]), steam_sink, _options(catalog=False)
+    )
+    steam_failures = steam_sink.health.source_failures()
+    assert len(steam_failures) == 1
+    assert steam_failures[0]["site"] == "steam"
+    assert steam_failures[0]["state"] == "browser_check"
+    assert steam_failures[0]["game_ids"] == [steam_id]
+
+    # 3. Ryuugames failure with catalog on still stores catalog version and records provider failure.
+    ryuu_games = _ryuu_games(1)
+    monkeypatch.setattr(
+        ryuugames,
+        "post_versions",
+        lambda ids: ryuugames.PostVersions(
+            failed=set(ids), error_code="ryuugames_unreachable"
+        ),
+    )
+    monkeypatch.setattr(
+        game_lookup,
+        "resolve_page",
+        lambda _url: {"catalog_entry": {"version": "V3.0"}},
+    )
+    ryuu_progress = _Progress()
+    ryuu_sink = UpdateCheckSink(api, ryuu_progress)
+    _ = RyuugamesVersionChecker().run(ryuu_games, ryuu_sink, _options(catalog=True))
+    ryuu_failures = ryuu_sink.health.source_failures()
+    assert len(ryuu_failures) == 1
+    assert ryuu_failures[0]["site"] == "ryuugames"
+    assert ryuu_failures[0]["state"] == "unreachable"
+    assert ryuu_progress.results[0]["latest_version"] == "V3.0"
+    assert ryuu_progress.results[0]["error"] == ""
+
+
+def test_automatic_check_records_no_failure_for_a_missing_lc_extension(monkeypatch):
+    """An automatic check hides a missing extension, so it lights no dot either."""
+    from dataclasses import replace
+
+    from core import lewdcorner, lewdcorner_updates
+    from core.api import Api
+    from core.api_mixins.base import UpdateCheckSink
+    from core.sources.checkers import LcVersionChecker
+
+    database.init_db()
+    lc_id = database.add_game("LC Plus Game", "")
+    assert lc_id is not None
+    database.update_game(lc_id, {"lc_url": "https://lewdcorner.com/threads/502/"})
+    lc_game = database.get_game(lc_id)
+    assert lc_game is not None
+
+    monkeypatch.setattr("core.extension_bridge.is_available", lambda *, site="": False)
+    monkeypatch.setattr(
+        lewdcorner_updates,
+        "check_thread",
+        lambda *_args, **_kwargs: lewdcorner_updates.CheckResult(
+            error=lewdcorner.LcUpdateError("lc_extension_unavailable")
+        ),
+    )
+
+    api = Api()
+    automatic_sink = UpdateCheckSink(api, _Progress())
+    _ = LcVersionChecker().run(
+        [lc_game], automatic_sink, replace(_options(catalog=False), automatic=True)
+    )
+    assert automatic_sink.health.source_failures() == []
+    assert automatic_sink.health.outcomes() == []
+
+    manual_sink = UpdateCheckSink(api, _Progress())
+    _ = LcVersionChecker().run([lc_game], manual_sink, _options(catalog=False))
+    assert [item["state"] for item in manual_sink.health.source_failures()] == [
+        "extension_required"
+    ]

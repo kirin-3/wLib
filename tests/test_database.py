@@ -3508,3 +3508,122 @@ def test_filter_presets_convert_legacy_wishlist_and_round_trip_ownership():
     assert modern["filterOwnership"] == "owned"
     assert modern["filterInstallState"] == "not_installed"
     assert modern["filterSources"] == ["dlsite"]
+
+
+def test_source_health_table_migration_write_success_and_mark_seen():
+    from core.database import (
+        add_game,
+        delete_game,
+        get_setting,
+        get_source_health,
+        init_db,
+        mark_source_health_seen,
+        update_setting,
+        write_source_health,
+    )
+
+    # Migration is safe to run again.
+    init_db()
+    init_db()
+    assert get_source_health() == []
+
+    g1 = add_game("Health Game 1", "")
+    g2 = add_game("Health Game 2", "")
+    update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
+
+    pending = write_source_health(
+        [
+            {
+                "site": "f95",
+                "operation": "versions",
+                "state": "cooldown",
+                "code": "rate_limited",
+                "retry_at": "2026-12-20T21:00:00Z",
+                "game_ids": [g1, g2, g1],
+                "at": "2026-12-20T20:55:00Z",
+            },
+            {
+                "site": "vndb",
+                "operation": "values",
+                "state": "unreachable",
+                "code": "network_error",
+                "retry_at": "",
+                "game_ids": [g1],
+                "at": "2026-12-20T20:55:00Z",
+            },
+        ],
+        bulk=True,
+    )
+    assert pending is True
+    # Device-local table must never bump sync_local_modified_at.
+    assert get_setting("sync_local_modified_at") == "2000-01-01T00:00:00Z"
+
+    rows = get_source_health()
+    assert len(rows) == 2
+    by_key = {(row["site"], row["operation"]): row for row in rows}
+    f95 = by_key[("f95", "versions")]
+    assert f95["state"] == "cooldown"
+    assert f95["code"] == "rate_limited"
+    assert f95["first_failed_at"] == "2026-12-20T20:55:00Z"
+    assert f95["last_failed_at"] == "2026-12-20T20:55:00Z"
+    assert f95["last_success_at"] == ""
+    assert f95["retry_at"] == "2026-12-20T21:00:00Z"
+    assert f95["game_ids"] == [g1, g2]
+    assert f95["pending"] is True
+
+    # Deleted games are dropped by readers.
+    delete_game(g2)
+    by_key = {(row["site"], row["operation"]): row for row in get_source_health()}
+    assert by_key[("f95", "versions")]["game_ids"] == [g1]
+
+    # Mark seen clears pending on all rows.
+    updated = mark_source_health_seen()
+    assert updated == 2
+    assert all(not row["pending"] for row in get_source_health())
+
+    # Repeating the same failure keeps first_failed_at and does not re-mark pending.
+    pending_again = write_source_health(
+        [
+            {
+                "site": "f95",
+                "operation": "versions",
+                "state": "cooldown",
+                "code": "rate_limited",
+                "retry_at": "2026-12-20T21:10:00Z",
+                "game_ids": [g1],
+                "at": "2026-12-20T21:05:00Z",
+            }
+        ],
+        bulk=True,
+    )
+    assert pending_again is False
+    by_key = {(row["site"], row["operation"]): row for row in get_source_health()}
+    assert by_key[("f95", "versions")]["first_failed_at"] == "2026-12-20T20:55:00Z"
+    assert by_key[("f95", "versions")]["last_failed_at"] == "2026-12-20T21:05:00Z"
+    assert by_key[("f95", "versions")]["pending"] is False
+
+    # A success clears all failure fields and records last_success_at.
+    write_source_health(
+        [
+            {
+                "site": "f95",
+                "operation": "versions",
+                "state": "",
+                "code": "",
+                "retry_at": "",
+                "game_ids": [],
+                "at": "2026-12-20T21:20:00Z",
+            }
+        ],
+        bulk=True,
+    )
+    by_key = {(row["site"], row["operation"]): row for row in get_source_health()}
+    f95 = by_key[("f95", "versions")]
+    assert f95["state"] == ""
+    assert f95["code"] == ""
+    assert f95["first_failed_at"] == ""
+    assert f95["last_failed_at"] == ""
+    assert f95["last_success_at"] == "2026-12-20T21:20:00Z"
+    assert f95["retry_at"] == ""
+    assert f95["game_ids"] == []
+    assert f95["pending"] is False

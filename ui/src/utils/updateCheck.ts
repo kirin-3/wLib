@@ -8,6 +8,7 @@ import type {
   TrackingRoleResult,
 } from "../services/api";
 import { formatRelativeAge } from "./storage.ts";
+import { siteLabel } from "./gameSources.ts";
 
 // Shared rules for reading the bulk update-check status in the Updates view and
 // the global poll in App.vue. The backend reports `outcome` as a free string;
@@ -131,6 +132,8 @@ export interface UpdateCheckErrorInput {
   error?: string | null | undefined;
   error_code?: string | null | undefined;
   browser_fallback?: string | null | undefined;
+  site?: string | null | undefined;
+  source_state?: string | null | undefined;
 }
 
 export interface UpdateCheckErrorText {
@@ -153,16 +156,60 @@ export const updateCheckErrorText = ({
   error,
   error_code,
   browser_fallback,
+  site,
 }: UpdateCheckErrorInput): UpdateCheckErrorText => {
   const raw = (error ?? "").trim();
   const code = (error_code ?? "").trim();
+  const siteKey = (site ?? "").trim().toLowerCase();
   const status = Number(raw.match(/\bHTTP(?: Error)? (\d{3})\b/i)?.[1] ?? 0);
   const plain = (message: string): UpdateCheckErrorText => ({ message, detail: "" });
   const technical = (message: string): UpdateCheckErrorText => ({ message, detail: raw });
 
   if (!raw && !code) return plain("The check failed. wLib got no reason. Try again.");
   // LewdCorner messages are already plain and say what to do.
-  if (code.startsWith("lc_") || /lewdcorner/i.test(raw)) return plain(sentence(raw) || "The LewdCorner check failed. Try again.");
+  if (siteKey === "lc" || code.startsWith("lc_") || /lewdcorner/i.test(raw)) {
+    return plain(sentence(raw) || "The LewdCorner check failed. Try again.");
+  }
+
+  // Non-F95, non-LC providers (Ryuugames, VNDB, Steam, etc.) use provider-neutral
+  // wording that names the provider and never mentions F95Zone.
+  if (siteKey && siteKey !== "f95") {
+    const name = siteLabel(siteKey);
+    const keptSuffix =
+      siteKey === "vndb" || siteKey === "steam"
+        ? " This game kept its stored details."
+        : "";
+    if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
+      const message = `${name} limited requests. Try again later.${keptSuffix}`;
+      return status ? technical(message) : plain(message);
+    }
+    if (code === "blocked" || status === 403) {
+      const message = `${name} refused the request. Try again later.${keptSuffix}`;
+      return status ? technical(message) : plain(message);
+    }
+    if (code === "server_error" || status >= 500) {
+      const message = `${name} has a server problem. Try again later.${keptSuffix}`;
+      return status ? technical(message) : plain(message);
+    }
+    if (code === "navigation_timeout" || code === "timeout" || /timed out|timeout/i.test(raw)) {
+      return plain(`${name} did not answer in time. Try again later.${keptSuffix}`);
+    }
+    if (
+      code === "ryuugames_unreachable" ||
+      code === "vndb_unreachable" ||
+      code === "vndb_error" ||
+      code === "steam_error" ||
+      code === "network_error" ||
+      code === "scraper_error" ||
+      NETWORK_ERROR.test(raw) ||
+      /could not be reached|did not answer/i.test(raw)
+    ) {
+      return NETWORK_ERROR.test(raw)
+        ? technical(`${name} did not answer. Try again later.${keptSuffix}`)
+        : plain(`${name} did not answer. Try again later.${keptSuffix}`);
+    }
+    return plain(sentence(raw) || `${name} check failed. Try again later.${keptSuffix}`);
+  }
 
   if (code === "rate_limited" || status === 429 || /rate limit|too many requests/i.test(raw)) {
     const wait = raw.match(/try again in (\d+) seconds?/i)?.[1];

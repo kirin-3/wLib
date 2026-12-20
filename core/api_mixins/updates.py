@@ -48,7 +48,7 @@ class UpdatesMixin(ApiBase):
         from core.sources.base import CheckOptions, CheckServices
         from core.sources.game_sources import sources_for_checks
         from core.sources.identity import has_check_source
-        from core.sources.registry import checkers
+        from core.sources.registry import checkers, get_provider
 
         gid = self._coerce_db_id(game_id)
         if gid is None:
@@ -111,20 +111,55 @@ class UpdatesMixin(ApiBase):
                     _run_all()
             else:
                 _run_all()
+            outcomes = sink.health.outcomes()
+            if outcomes:
+                try:
+                    pending = database.write_source_health(outcomes, bulk=False)
+                    self._post_ui_event("wlib-source-health", {"pending": pending})
+                except Exception as exc:
+                    print(f"[wLib] Failed to save source health: {exc}")
             result = progress.result
             if result:
                 # The tracked version of an explicit policy.
                 _ = finalize_check_results([result], baseline)
             if result.get("error"):
                 return {"success": False, **result}
+            ended_failures = [
+                item for item in sink.health.source_failures() if item["ended_failed"]
+            ]
             version = str(result.get("latest_version") or "")
             if not version and any(ref.site == "vndb" for ref in sources):
                 # VNDB gives values and a status, never a version.
                 if not earlier.get("vndb"):
+                    vndb_failure = next(
+                        (item for item in ended_failures if item["site"] == "vndb"),
+                        None,
+                    )
+                    if vndb_failure is not None:
+                        state = vndb_failure["state"]
+                        err_code = (
+                            "vndb_unreachable"
+                            if state == "unreachable"
+                            else (vndb_failure["code"] or state)
+                        )
+                        err_msg = (
+                            "VNDB limited requests. Try again later; stored details were kept."
+                            if state == "cooldown"
+                            else "VNDB could not be reached. Try again later."
+                        )
+                        return {
+                            "success": False,
+                            "error": err_msg,
+                            "error_code": err_code,
+                            "site": "vndb",
+                            "source_state": state,
+                        }
                     return {
                         "success": False,
                         "error": "VNDB could not be reached. Try again later.",
                         "error_code": "vndb_unreachable",
+                        "site": "vndb",
+                        "source_state": "unreachable",
                     }
                 self.source_resolver.enqueue([gid])
                 return {
@@ -136,6 +171,26 @@ class UpdatesMixin(ApiBase):
                     "changed_game_ids": [gid],
                 }
             if not version:
+                if ended_failures:
+                    failure = ended_failures[0]
+                    site = failure["site"]
+                    state = failure["state"]
+                    err_code = failure["code"] or (
+                        "ryuugames_unreachable"
+                        if site == "ryuugames" and state == "unreachable"
+                        else state
+                    )
+                    provider = get_provider(site)
+                    name = provider.display_name if provider is not None else site
+                    return {
+                        "success": False,
+                        "error": f"{name} could not be reached. Try again later."
+                        if state == "unreachable"
+                        else f"The {name} check failed. Try again later.",
+                        "error_code": err_code,
+                        "site": site,
+                        "source_state": state,
+                    }
                 return {
                     "success": False,
                     "error": "Could not find an update version",
@@ -177,9 +232,31 @@ class UpdatesMixin(ApiBase):
                 "checked": getattr(self, "_update_checked", 0),
                 "current": getattr(self, "_update_current", ""),
                 "results": list(getattr(self, "_update_results", [])),
+                "source_failures": list(getattr(self, "_update_source_failures", [])),
                 "delay_seconds": getattr(self, "_update_delay_seconds", 2),
                 "refresh_info": getattr(self, "_update_refresh_info", False),
             }
+
+    def get_source_health(self) -> dict[str, object]:
+        """Read the device-local provider outcome record and pending dot state."""
+        try:
+            rows = database.get_source_health()
+            return {
+                "success": True,
+                "rows": rows,
+                "pending": any(row["pending"] for row in rows),
+            }
+        except Exception as exc:
+            return {"success": False, "error": str(exc), "rows": [], "pending": False}
+
+    def mark_source_health_seen(self) -> dict[str, object]:
+        """Clear `pending` on all recorded provider failures and notify the UI."""
+        try:
+            updated = database.mark_source_health_seen()
+            self._post_ui_event("wlib-source-health", {"pending": False})
+            return {"success": True, "updated": updated, "pending": False}
+        except Exception as exc:
+            return {"success": False, "error": str(exc)}
 
     def take_abandoned_notices(self) -> list[dict[str, object]]:
         """Games a catalog fill found newly abandoned since the last call, once each."""

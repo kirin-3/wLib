@@ -267,6 +267,8 @@ class CheckError:
 
     message: str
     code: str = ""
+    http_status: int | None = None
+    browser_fallback: str | None = None
 
 
 class CheckSink(Protocol):
@@ -308,6 +310,23 @@ class CheckSink(Protocol):
 
     def report_error(
         self, game: Mapping[str, object], site: str, error: CheckError
+    ) -> None: ...
+
+    def report_source_failure(
+        self,
+        site: str,
+        operation: str,
+        state: str,
+        game_ids: Sequence[int] = (),
+        *,
+        code: str = "",
+        retry_at: str = "",
+    ) -> None: ...
+
+    def report_source_success(
+        self,
+        site: str,
+        operation: str,
     ) -> None: ...
 
 

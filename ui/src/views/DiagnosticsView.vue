@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, useTemplateRef } from "vue";
-import { IconAlertTriangle, IconAppWindow, IconArrowLeft, IconClipboardText, IconCopy, IconCpu, IconDatabase, IconFolderOpen, IconLoader2, IconPuzzle, IconRefresh, IconStethoscope, IconTools } from "@tabler/icons-vue";
-import { api, onWebviewReady, type DiagnosticsBasic, type DiagnosticsTools } from "../services/api";
+import { IconAlertTriangle, IconAppWindow, IconArrowLeft, IconClipboardText, IconCopy, IconCpu, IconDatabase, IconFolderOpen, IconLoader2, IconPuzzle, IconRefresh, IconStethoscope, IconTools, IconWorld } from "@tabler/icons-vue";
+import { api, onWebviewReady, type DiagnosticsBasic, type DiagnosticsSourceStatus, type DiagnosticsTools } from "../services/api";
 import { copyText } from "../utils/copyText";
 import { renderingRows } from "../utils/renderingMode";
+import { formatHealthTime, sourceStateText } from "../utils/sourceHealth";
 import { notify, notifyError } from "../utils/toast";
 
 const basic = ref<DiagnosticsBasic | null>(null);
@@ -48,6 +49,33 @@ const toolRows = computed(() => {
 });
 
 const seconds = (value: number | null | undefined): string => value == null ? "Never" : `${value.toLocaleString()} s`;
+const sourceAccessLabel = (access: DiagnosticsSourceStatus["access"]): string =>
+  access === "off" ? "Off" : access === "local_only" ? "Local only" : "On";
+const formatDiagTimestamp = (iso: string): string => {
+  if (!iso) return "—";
+  const parsed = new Date(iso);
+  return Number.isFinite(parsed.getTime()) ? parsed.toLocaleString() : iso;
+};
+const sourceStatusSummary = (row: DiagnosticsSourceStatus): string => {
+  if (row.catalog_only) return "Read only from the catalog";
+  if (!row.update_checked) return "Not read by update checks";
+  if (row.state) {
+    const base = sourceStateText(row.site, row.state, row.retry_at);
+    const parts = [base];
+    if (row.affected_games > 0) {
+      parts.push(`${row.affected_games} ${row.affected_games === 1 ? "game" : "games"}`);
+    }
+    if (row.failed_at) {
+      parts.push(`at ${formatHealthTime(row.failed_at) || row.failed_at}`);
+    }
+    if (row.retry_at) {
+      parts.push(`retry ${formatHealthTime(row.retry_at) || row.retry_at}`);
+    }
+    return parts.join(" · ");
+  }
+  if (row.checked || row.last_success_at) return "OK";
+  return "Never checked";
+};
 const bridgeRows = computed(() => {
   if (toolsLoading.value) return [["Browser extension", "Checking…"]] as [string, string][];
   const bridge = tools.value?.extension.bridge;
@@ -166,6 +194,29 @@ onBeforeUnmount(() => { request++; });
             <div><dt>Games</dt><dd>{{ basic.game_count }}</dd></div>
           </dl>
         </section>
+        <section v-if="basic.source_status?.length" class="diag-card rounded-xl p-6" aria-labelledby="diagnostics-sources" data-testid="diagnostics-sources">
+          <h3 id="diagnostics-sources" class="ui-section-heading text-lg font-semibold"><IconWorld class="ui-section-icon" />Sources</h3>
+          <div class="source-table-wrap mt-4">
+            <table class="source-table">
+              <thead>
+                <tr>
+                  <th scope="col">Source</th>
+                  <th scope="col">Access</th>
+                  <th scope="col">Last check</th>
+                  <th scope="col">Last success</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr v-for="row in basic.source_status" :key="row.site" :data-testid="`diagnostics-source-${row.site}`">
+                  <td class="font-medium">{{ row.display_name }}</td>
+                  <td>{{ sourceAccessLabel(row.access) }}</td>
+                  <td :style="row.state ? { color: 'var(--danger-text)' } : undefined">{{ sourceStatusSummary(row) }}</td>
+                  <td class="tabular-nums">{{ row.catalog_only || !row.update_checked ? "—" : (row.last_success_at ? formatDiagTimestamp(row.last_success_at) : "Never") }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
       </template>
       <section class="diag-card rounded-xl p-6" aria-labelledby="diagnostics-extension">
         <h3 id="diagnostics-extension" class="ui-section-heading text-lg font-semibold"><IconPuzzle class="ui-section-icon" />Extension</h3>
@@ -207,6 +258,11 @@ dt { color: var(--text-muted); }
 dd { min-width: 0; overflow-wrap: anywhere; white-space: pre-wrap; color: var(--text-primary); }
 dd.mono { font-family: ui-monospace, monospace; font-size: 0.75rem; }
 textarea { width: 100%; margin-top: 1rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 0.5rem; background: var(--bg-inset); color: var(--text-primary); font-family: ui-monospace, monospace; font-size: 0.75rem; overflow-wrap: anywhere; }
+.source-table-wrap { overflow-x: auto; border-radius: 0.5rem; border: 1px solid var(--border); background: var(--bg-raised); }
+.source-table { width: 100%; border-collapse: collapse; font-size: 0.8125rem; text-align: left; }
+.source-table th, .source-table td { padding: 0.6rem 0.85rem; vertical-align: top; }
+.source-table th { color: var(--text-muted); font-weight: 600; border-bottom: 1px solid var(--border); white-space: nowrap; }
+.source-table tbody tr + tr td { border-top: 1px solid var(--border); }
 @media (min-width: 40rem) { dl > div { grid-template-columns: minmax(12rem, 35%) minmax(0, 1fr); gap: 1rem; } }
 @media (max-width: 640px) { .diagnostics-page { padding: 1rem; } }
 </style>

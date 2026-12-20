@@ -62,9 +62,23 @@ _DATA_REQUEST: dict[str, object] = {
 class SteamError(Exception):
     """A request failed: timeout, network error, HTTP error or not JSON."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        code: str = "steam_error",
+    ) -> None:
+        super().__init__(message)
+        self.http_status: int | None = http_status
+        self.code: str = code
+
 
 class SteamRefused(SteamError):
     """Steam answered HTTP 429 or 403."""
+
+    def __init__(self, message: str, *, http_status: int | None = None) -> None:
+        super().__init__(message, http_status=http_status, code="refused")
 
 
 @dataclass(frozen=True)
@@ -88,6 +102,9 @@ class AppReads:
     found: dict[str, AppRead] = field(default_factory=dict)
     failed: set[str] = field(default_factory=set)
     refused: bool = False
+    http_status: int | None = None
+    error_code: str = ""
+    cancelled: bool = False
 
 
 class _Throttle:
@@ -131,7 +148,7 @@ def _get(url: str) -> object:
     try:
         assert_network_allowed(site="steam", url=url)
     except NetworkPolicyBlockedError as exc:
-        raise SteamError(exc.message) from exc
+        raise SteamError(exc.message, code=exc.code) from exc
     request = Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
     )
@@ -145,10 +162,19 @@ def _get(url: str) -> object:
         except HTTPError as exc:
             exc.close()
             if exc.code in (403, 429):
-                raise SteamRefused(f"HTTP {exc.code}") from None
-            raise SteamError(f"HTTP {exc.code}") from None
+                raise SteamRefused(f"HTTP {exc.code}", http_status=exc.code) from None
+            code = "server_error" if 500 <= exc.code <= 599 else "steam_error"
+            raise SteamError(
+                f"HTTP {exc.code}", http_status=exc.code, code=code
+            ) from None
         except (URLError, OSError, ssl.SSLError) as exc:
-            raise SteamError("network error") from exc
+            is_timeout = isinstance(exc, TimeoutError) or (
+                isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
+            )
+            raise SteamError(
+                "network error",
+                code="timeout" if is_timeout else "network_error",
+            ) from exc
         finally:
             _throttle.last = time.monotonic()
             _throttle.sent.append(_throttle.last)
@@ -269,21 +295,27 @@ def read_apps(
     for index, batch in enumerate(batches):
         rest = [app_id for later in batches[index:] for app_id in later]
         if cancelled is not None and cancelled():
+            result.cancelled = True
             result.failed.update(rest)
             break
         try:
             answer = _get(request_url(batch))
-        except SteamRefused:
+        except SteamRefused as exc:
             result.refused = True
+            result.http_status = exc.http_status
+            result.error_code = "refused"
             result.failed.update(rest)
             break
-        except SteamError:
+        except SteamError as exc:
             result.failed.update(batch)
+            result.http_status = exc.http_status
+            result.error_code = exc.code or "steam_error"
             continue
         response = _dict(_dict(answer).get("response"))
         items: object = response.get("store_items")
         if not isinstance(items, list):
             result.failed.update(batch)
+            result.error_code = "steam_error"
             continue
         wanted = set(batch)
         for item in _dicts(cast(object, items)):

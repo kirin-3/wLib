@@ -81,6 +81,17 @@ _CLOUD_HOST = "cloud.ryuugames.com"
 class RyuugamesError(Exception):
     """A request failed: timeout, HTTP error, a challenge page or not JSON."""
 
+    def __init__(
+        self,
+        message: str,
+        *,
+        http_status: int | None = None,
+        code: str = "ryuugames_unreachable",
+    ) -> None:
+        super().__init__(message)
+        self.http_status: int | None = http_status
+        self.code: str = code
+
 
 @dataclass(frozen=True)
 class PostVersion:
@@ -97,6 +108,8 @@ class PostVersions:
 
     found: dict[str, PostVersion] = field(default_factory=dict)
     failed: set[str] = field(default_factory=set)
+    http_status: int | None = None
+    error_code: str = ""
 
 
 @dataclass(frozen=True)
@@ -130,7 +143,7 @@ def _get_json(url: str) -> object:
     try:
         assert_network_allowed(site="ryuugames", url=url)
     except NetworkPolicyBlockedError as exc:
-        raise RyuugamesError(exc.message) from exc
+        raise RyuugamesError(exc.message, code=exc.code) from exc
     request = Request(
         url, headers={"User-Agent": USER_AGENT, "Accept": "application/json"}
     )
@@ -146,9 +159,23 @@ def _get_json(url: str) -> object:
                 body = answer.read(MAX_ANSWER_BYTES + 1)
         except HTTPError as exc:
             exc.close()
-            raise RyuugamesError(f"HTTP {exc.code}") from None
+            if exc.code == 429:
+                code = "rate_limited"
+            elif 500 <= exc.code <= 599:
+                code = "server_error"
+            else:
+                code = "ryuugames_unreachable"
+            raise RyuugamesError(
+                f"HTTP {exc.code}", http_status=exc.code, code=code
+            ) from None
         except (URLError, OSError, ssl.SSLError) as exc:
-            raise RyuugamesError("network error") from exc
+            is_timeout = isinstance(exc, TimeoutError) or (
+                isinstance(exc, URLError) and isinstance(exc.reason, TimeoutError)
+            )
+            raise RyuugamesError(
+                "network error",
+                code="timeout" if is_timeout else "ryuugames_unreachable",
+            ) from exc
         finally:
             _pacer.last = time.monotonic()
     if "json" not in kind or len(body) > MAX_ANSWER_BYTES:
@@ -183,11 +210,14 @@ def post_versions(post_ids: list[str]) -> PostVersions:
         )
         try:
             answer = _get_json(url)
-        except RyuugamesError:
+        except RyuugamesError as exc:
             result.failed.update(batch)
+            result.http_status = exc.http_status
+            result.error_code = exc.code or "ryuugames_unreachable"
             continue
         if not isinstance(answer, list):
             result.failed.update(batch)
+            result.error_code = "ryuugames_unreachable"
             continue
         wanted = set(batch)
         for item in cast(list[object], answer):
