@@ -27,7 +27,9 @@ named games to the sweep. A game missing from two complete sweeps is marked
 removed.
 """
 
+import hashlib
 import html
+import json
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping, Sequence
@@ -62,6 +64,8 @@ _IMAGE_RE = re.compile(r"^https://img\.itch\.zone/[A-Za-z0-9%=+/._~-]{1,500}$")
 # Sweep paths and the outcomes `sweep_outcomes` keeps for each game.
 PATH_FEED = "feed"
 PATH_NAMED = "named"
+# State key: staged galleries were moved to `asset_revision` once.
+GALLERY_BACKFILL_KEY = "gallery_revision_backfill"
 OUTCOME_LISTED = "listed"  # on a stored feed page; details not read yet
 OUTCOME_UNCHANGED = "unchanged"  # same update date: no data.json read
 OUTCOME_OK = "ok"  # data.json read and stored
@@ -241,9 +245,27 @@ def parse_data(payload: object) -> dict[str, object] | None:
     }
 
 
+def gallery_revision(urls: Sequence[str]) -> str:
+    """A digest of a game's screenshot links: the revision its optional
+    gallery is bound to. The same links in the same order give the same value.
+
+    The feed's `updated_at` cannot be the revision: a game that only a forum
+    post names is read without the feed and has none."""
+    payload = json.dumps(list(urls), ensure_ascii=False)
+    return hashlib.sha256(payload.encode()).hexdigest()[:16]
+
+
+def _screenshot_list(data: Mapping[str, object]) -> list[str]:
+    shots = data.get("screenshots")
+    if not isinstance(shots, list):
+        return []
+    return [str(url) for url in cast(list[object], shots)]
+
+
 def _detail_fields(data: Mapping[str, object]) -> dict[str, object]:
-    """The `itch_games` columns a data.json read sets. A missing ID or cover
-    and empty author and tag lists keep what is stored."""
+    """The `itch_games` columns a data.json read sets. A missing ID or cover,
+    empty author and tag lists and a read without screenshots keep what is
+    stored."""
     fields: dict[str, object] = {"title": data["title"]}
     for key in ("itch_id", "cover_url"):
         if data.get(key) is not None:
@@ -251,6 +273,8 @@ def _detail_fields(data: Mapping[str, object]) -> dict[str, object]:
     for key in ("developers", "tag_slugs"):
         if data.get(key):
             fields[key] = data[key]
+    if shots := _screenshot_list(data):
+        fields["asset_revision"] = gallery_revision(shots)
     return fields
 
 
@@ -307,23 +331,49 @@ class ItchSource:
             raise
 
     def _keep_gallery(
-        self,
-        ctx: SourceContext,
-        identity: str,
-        data: Mapping[str, object],
-        revision: object,
+        self, ctx: SourceContext, identity: str, data: Mapping[str, object]
     ) -> None:
-        """Stage the read's screenshot links; a read without any keeps the old ones."""
-        shots = data.get("screenshots")
-        if not isinstance(shots, list) or not shots:
+        """Stage the read's screenshot links under their digest (the core
+        row's `asset_revision`); a read without any keeps the old ones."""
+        shots = _screenshot_list(data)
+        if not shots:
             return
-        now = ctx.now()
-        ctx.state.put_itch_gallery(
-            identity,
-            revision if isinstance(revision, str) and revision else now,
-            [str(url) for url in cast(list[object], shots)],
-            now,
+        ctx.state.put_itch_gallery(identity, gallery_revision(shots), shots, ctx.now())
+
+    def _backfill_gallery_revisions(self, ctx: SourceContext) -> None:
+        """Once: bind galleries staged under the feed's `updated_at` (before
+        `asset_revision` existed) to their digest, when the core row still has
+        that `updated_at`. Other staged galleries wait for the next read."""
+        if ctx.state.get(SITE, GALLERY_BACKFILL_KEY) == "1":
+            return
+        staged = ctx.state.itch_gallery()
+        rows = cast(
+            list[tuple[str, object, object]],
+            ctx.catalog.conn.execute(
+                "SELECT id, updated_at, asset_revision FROM itch_games "
+                + "WHERE removed_at IS NULL"
+            ).fetchall(),
         )
+        now = ctx.now()
+        moved: dict[str, str] = {}
+        for identity, updated_at, asset_revision in rows:
+            found = staged.get(str(identity))
+            if found is None or asset_revision is not None:
+                continue
+            revision, urls = found
+            if not urls:
+                continue
+            digest = gallery_revision(urls)
+            # A rerun after a stop between the two writes finds the digest staged.
+            if revision != digest and (
+                not isinstance(updated_at, str) or revision != updated_at
+            ):
+                continue
+            if revision != digest:
+                ctx.state.put_itch_gallery(str(identity), digest, urls, now)
+            moved[str(identity)] = digest
+        ctx.catalog.set_itch_asset_revisions(moved)
+        ctx.state.put(SITE, GALLERY_BACKFILL_KEY, "1")
 
     def _store_page(
         self,
@@ -381,7 +431,7 @@ class ItchSource:
             data = self._data(ctx, identity, tally)
             if data is not None:
                 fields = {**_detail_fields(data), **fields}
-                self._keep_gallery(ctx, identity, data, fields.get("updated_at"))
+                self._keep_gallery(ctx, identity, data)
             ctx.upsert("itch_games", "id", [fields])
             outcome = OUTCOME_OK if data is not None else OUTCOME_MISSING
             self._outcome(ctx, generation, PATH_FEED, identity, outcome)
@@ -426,8 +476,7 @@ class ItchSource:
                         }
                     ],
                 )
-                revision = _stored_updates(ctx.catalog, [identity]).get(identity)
-                self._keep_gallery(ctx, identity, data, revision)
+                self._keep_gallery(ctx, identity, data)
             outcome = OUTCOME_OK if data is not None else OUTCOME_MISSING
             self._outcome(ctx, generation, PATH_NAMED, identity, outcome)
             if tally is not None:
@@ -485,6 +534,7 @@ class ItchSource:
     def incremental(self, ctx: SourceContext) -> None:
         # Fresh checks can run between two weekly steps. Share successful
         # reads and misses so neither path spends the budget on them again.
+        self._backfill_gallery_revisions(ctx)
         started_at = ctx.state.get(SITE, "sweep_started_at")
         generation = started_at if isinstance(started_at, str) else None
         self._fresh_named(ctx, generation)
@@ -534,6 +584,7 @@ class ItchSource:
         }
 
     def sweep_step(self, ctx: SourceContext) -> bool:
+        self._backfill_gallery_revisions(ctx)
         generation = self._generation(ctx)
         stats = self._stats(ctx, generation)
         feed = cast(Tally, stats[PATH_FEED])

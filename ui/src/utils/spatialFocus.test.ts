@@ -27,6 +27,36 @@ test("a wide adjacent input wins over a diagonally closer button", () => {
   assert.equal(pickNext(browse, [cancel, input], "left"), input);
 });
 
+test("an opened wide row of options wins over the next section toggle below", () => {
+  // Game details (real layout): a narrow section toggle, the opened section's
+  // full-width mode row and the next section's toggle further down.
+  const toggle = { left: 217, right: 425, top: 362, bottom: 398 };
+  const modes = { left: 217, right: 1063, top: 464, bottom: 501 };
+  const nextToggle = { left: 217, right: 471, top: 836, bottom: 872 };
+  assert.equal(pickNext(toggle, [nextToggle, modes], "down"), modes);
+  const tracking = { left: 217, right: 471, top: 422, bottom: 458 };
+  const version = { left: 217, right: 1063, top: 546, bottom: 582 };
+  const downloads = { left: 217, right: 416, top: 856, bottom: 892 };
+  assert.equal(pickNext(tracking, [downloads, version], "down"), version);
+  // Within one row the control in line still wins.
+  const below = { left: 0, right: 200, top: 140, bottom: 170 };
+  const beside = { left: 600, right: 800, top: 140, bottom: 170 };
+  assert.equal(pickNext({ left: 0, right: 200, top: 0, bottom: 30 }, [beside, below], "down"), below);
+});
+test("a full-width field below wins over a nearer button off to the side", () => {
+  // Add game: Ownership, the sticky footer's Cancel button (overlapping, off
+  // center) and the next full-width field below.
+  const ownership = { left: 409, right: 871, top: 604, bottom: 641 };
+  const cancel = { left: 667, right: 742, top: 635, bottom: 671 };
+  const developer = { left: 409, right: 871, top: 711, bottom: 749 };
+  assert.equal(pickNext(ownership, [cancel, developer], "down"), developer);
+  // The lookup field: two half-width bookmark fields, then the title field.
+  const lookup = { left: 409, right: 871, top: 212, bottom: 250 };
+  const url = { left: 409, right: 636, top: 344, bottom: 382 };
+  const label = { left: 644, right: 805, top: 344, bottom: 382 };
+  const title = { left: 409, right: 871, top: 428, bottom: 466 };
+  assert.equal(pickNext(lookup, [url, label, title], "down"), title);
+});
 
 test("visible toast controls are directional focus candidates", () => {
   const button = { getClientRects: () => [1], matches: () => false, closest: () => null };

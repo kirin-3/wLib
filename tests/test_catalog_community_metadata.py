@@ -88,7 +88,7 @@ def _build(tmp_path: Path, bucket: str, stamp: str, *, legacy: bool = False) -> 
                 "title": "First",
                 "developers": ["Alpha"],
                 "url": "https://alpha.itch.io/first",
-                "updated_at": gallery["revision"],
+                "asset_revision": gallery["revision"],
             }
         ],
         stamp,

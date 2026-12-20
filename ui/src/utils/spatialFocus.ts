@@ -16,7 +16,12 @@ export function pickNext<T extends Rect>(current: Rect, candidates: readonly T[]
     const other = horizontal ? center(candidate.top, candidate.bottom) : center(candidate.left, candidate.right);
     const overlap = horizontal ? candidate.bottom > current.top && candidate.top < current.bottom : candidate.right > current.left && candidate.left < current.right;
     const nearEdge = horizontal ? (positive ? candidate.left : candidate.right) : (positive ? candidate.top : candidate.bottom);
-    const score = Math.max(0, positive ? nearEdge - edge : edge - nearEdge) + 2 * Math.abs(other - cross) - (overlap ? 1 : 0);
+    // Moving up or down, a row that spans the whole current control (a wide
+    // row of options below a narrow section toggle) is straight ahead and pays
+    // nothing for its offset center; otherwise it would lose to the next
+    // toggle further down.
+    const spans = !horizontal && candidate.left <= current.left && current.right <= candidate.right;
+    const score = Math.max(0, positive ? nearEdge - edge : edge - nearEdge) + (spans ? 0 : 2 * Math.abs(other - cross)) - (overlap ? 1 : 0);
     if (score < bestScore) { best = candidate; bestScore = score; }
   }
   return best;
@@ -41,14 +46,33 @@ export function directionalCandidates<T extends { contains(other: T): boolean }>
   return candidates.filter(candidate => candidate !== active && !candidate.contains(active));
 }
 export function moveFocus(direction: Direction): HTMLElement | null {
-  const root = scopeRoot(), candidates = focusCandidates(root);
+  const root = scopeRoot();
+  const panels = root.hasAttribute("data-controller-panels");
+  // A tab panel is a keyboard stop. Its bounding box spans the entire
+  // scrollable page and would swallow directional moves into its controls.
+  const candidates = focusCandidates(root).filter(el => !panels || !el.matches('[role="tabpanel"]'));
   const active = document.activeElement;
   let target: HTMLElement | null;
   if (!(active instanceof HTMLElement) || !candidates.includes(active)) {
     target = primaryCandidate(candidates.map(element => ({ element, primary: element.hasAttribute("data-controller-primary") })))?.element ?? null;
   } else {
     const boxes = directionalCandidates(active, candidates).map(element => ({ element, ...focusRect(element) }));
-    target = pickNext(focusRect(active), boxes, direction)?.element ?? null;
+    const current = focusRect(active);
+    const vertical = direction === "down" || direction === "up";
+    if (panels && vertical && (active.closest('[role="tabpanel"]') ||
+        (direction === "down" && active.matches('[role="tab"]')) ||
+        (direction === "up" && active.closest("[data-controller-footer]")))) {
+      // Sticky tabs and footer overlap offscreen rows. Search in the
+      // scrolling panel first, crossing its boundary only at the ends.
+      const content = boxes.filter(box => box.element.closest('[role="tabpanel"]'));
+      const fromPanel = !!active.closest('[role="tabpanel"]');
+      const next = fromPanel ? pickNext(current, content, direction)
+        : direction === "down" ? content[0] : content.at(-1);
+      const boundary = direction === "down" ? "[data-controller-footer]" : '[role="tab"][aria-selected="true"]';
+      target = next?.element ?? boxes.find(box => box.element.closest(boundary))?.element ?? null;
+    } else {
+      target = pickNext(current, boxes, direction)?.element ?? null;
+    }
   }
   if (target) {
     target.focus({ preventScroll: true });

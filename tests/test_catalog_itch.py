@@ -14,10 +14,12 @@ from catalog_server.runner import background_step, fresh_step
 from catalog_server.sources import STEPS, get_sources
 from catalog_server.sources.itch import (
     FRESH_MAX_NAMED,
+    GALLERY_BACKFILL_KEY,
     MAX_SCREENSHOTS,
     NAMED_STEP,
     ItchSource,
     data_url,
+    gallery_revision,
     game_id,
     named_game_ids,
     parse_data,
@@ -715,12 +717,12 @@ def test_a_sweep_stores_dates_and_stages_screenshots_outside_the_catalog(tmp_pat
             "https://img.itch.zone/c/a.png",
         )
     ]
-    assert ctx.state.itch_gallery() == {
-        game: (
-            "2026-12-09T22:11:02Z",
-            [f"https://img.itch.zone/s/a-{n}.png" for n in range(3)],
-        )
-    }
+    shots = [f"https://img.itch.zone/s/a-{n}.png" for n in range(3)]
+    # The gallery binds to the digest of its links, stored on the core row.
+    assert ctx.state.itch_gallery() == {game: (gallery_revision(shots), shots)}
+    assert rows(ctx.catalog, "SELECT asset_revision FROM itch_games") == [
+        (gallery_revision(shots),)
+    ]
     columns = {r[1] for r in rows(ctx.catalog, "PRAGMA table_info(itch_games)")}
     assert "created_at" in columns
     assert not any("screenshot" in c or "version" in c for c in columns)
@@ -828,9 +830,13 @@ def test_the_staged_screenshot_fixture_matches_the_builder(tmp_path):
     by_id = {game["game_id"]: game for game in staged["games"]}
     # No screenshots, nothing staged; an update without any keeps the old ones.
     assert "alpha/no-shots" not in by_id
-    assert by_id["beta/emptied"]["revision"] == "2026-12-01T13:00:00Z"
-    assert by_id["beta/updated"]["revision"] == "2026-12-09T09:00:00Z"
+    for game in staged["games"]:
+        assert game["revision"] == gallery_revision(game["screenshots"])
     assert by_id["beta/updated"]["screenshots"][0].endswith("updated-v2-0.png")
+    # A game that only a forum post names (no feed date) binds too.
+    assert by_id["gamma/named"]["revision"] == gallery_revision(
+        by_id["gamma/named"]["screenshots"]
+    )
 
 
 def test_the_published_snapshot_keeps_dates_and_leaves_staged_state_out(tmp_path):
@@ -1209,3 +1215,44 @@ def test_itch_json_reaches_lookup_through_the_optional_package(tmp_path, monkeyp
     # after the builder's sweep.
     assert all(url.startswith("https://cdn.test/v1/") for url in app_requests)
     assert len(transport.requests) == builder_requests
+
+
+def test_galleries_staged_under_the_feed_date_move_to_the_digest_once(tmp_path):
+    ctx, _ = make_context(tmp_path, FakeTransport())
+    ctx.catalog.upsert(
+        "itch_games",
+        "id",
+        [
+            {"id": f"studio/{name}", "title": name, "url": "u", "updated_at": day}
+            for name, day in (
+                ("current", "2026-12-01T00:00:00Z"),
+                ("moved", "2026-12-05T00:00:00Z"),
+            )
+        ],
+        "2026-12-10T00:00:00Z",
+    )
+    shots = ["https://img.itch.zone/s/one.png", "https://img.itch.zone/s/two.png"]
+    # Staged by an older builder: revision = the feed date at the read.
+    ctx.state.put_itch_gallery(
+        "studio/current", "2026-12-01T00:00:00Z", shots, "2026-12-10T00:00:00Z"
+    )
+    ctx.state.put_itch_gallery(
+        "studio/moved", "2026-12-02T00:00:00Z", shots, "2026-12-10T00:00:00Z"
+    )
+    source = ItchSource()
+    source._backfill_gallery_revisions(ctx)  # pyright: ignore[reportPrivateUsage]
+    digest = gallery_revision(shots)
+    assert rows(
+        ctx.catalog, "SELECT id, asset_revision FROM itch_games ORDER BY id"
+    ) == [("studio/current", digest), ("studio/moved", None)]
+    staged = ctx.state.itch_gallery()
+    assert staged["studio/current"] == (digest, shots)
+    # The core moved on since that read: it waits for the next read.
+    assert staged["studio/moved"][0] == "2026-12-02T00:00:00Z"
+    assert ctx.state.get("itch", GALLERY_BACKFILL_KEY) == "1"
+    # Once only: a later run changes nothing.
+    ctx.state.put_itch_gallery(
+        "studio/moved", "2026-12-05T00:00:00Z", shots, "2026-12-11T00:00:00Z"
+    )
+    source._backfill_gallery_revisions(ctx)  # pyright: ignore[reportPrivateUsage]
+    assert ctx.state.itch_gallery()["studio/moved"][0] == "2026-12-05T00:00:00Z"

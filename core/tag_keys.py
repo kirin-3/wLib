@@ -8,6 +8,7 @@ apostrophes or punctuation. `tag_key` also removes spaces, so the F95 tag
 
 import re
 import unicodedata
+from functools import lru_cache
 
 from core import f95zone
 
@@ -32,4 +33,14 @@ def normalize_text(value: object) -> str:
 
 def tag_key(name: object) -> str:
     """One key for an F95 tag name and an LC tag slug ("big tits", "big-tits")."""
-    return f95zone.normalize_prefix_label(normalize_text(name))
+    text = str(name or "")
+    # A small vocabulary repeats across listings and resolution passes. Avoid
+    # retaining arbitrarily large imported strings in the process cache.
+    if len(text) <= 128:
+        return _short_tag_key(text)
+    return f95zone.normalize_prefix_label(normalize_text(text))
+
+
+@lru_cache(maxsize=4096)
+def _short_tag_key(text: str) -> str:
+    return f95zone.normalize_prefix_label(normalize_text(text))

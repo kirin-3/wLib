@@ -1,17 +1,28 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Time the Discover index build and first-page queries on a real catalog.
+"""Time the Discover index build and first-page queries on a catalog.
 
 Copies the catalog into a temporary folder (the original is never opened for
 writing), builds the index there, and times each sort and a few searches and
 filters. Exits 1 when a query takes longer than the target.
 
+`--generate N` measures the deterministic source-rich catalog of
+`scripts/bench_dataset.py` (N library games and their listings plus
+`CATALOG_EXTRA` threads per game, `--seed`, default `DATASET_SEED`) instead
+of a real one, so two machines or two trees measure the same input.
+`--runs K` repeats the whole measurement K times and reports the median and
+range of each time (verify-multisource-metadata-integration).
+
     python scripts/bench_discover.py [catalog.db] [--library wlib.db]
+    python scripts/bench_discover.py --generate 1000 --runs 5 --json out.json
 """
 
 from __future__ import annotations
 
 import argparse
+import json
+import lzma
 import shutil
+import statistics
 import sqlite3
 import sys
 import tempfile
@@ -50,6 +61,56 @@ QUERIES: list[tuple[str, dict[str, object]]] = [
 class Args(argparse.Namespace):
     catalog: str = str(DEFAULT_CATALOG)
     library: str = str(DEFAULT_LIBRARY)
+    generate: int = 0
+    seed: int = 1
+    runs: int = 1
+    json: str = ""
+
+
+def generated_catalog(folder: Path, games: int, seed: int) -> Path:
+    """The published core of the deterministic source-rich dataset."""
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from bench_dataset import make_bucket, rich_games
+
+    bucket = make_bucket(folder / "dataset", rich_games(games, seed), seed)
+    snapshot = next((bucket / "v1" / "snapshots").glob("*.xz"))
+    target = folder / "generated-catalog.db"
+    _ = target.write_bytes(lzma.decompress(snapshot.read_bytes()))
+    return target
+
+
+def measure(catalog: Path, library: str, folder: Path) -> tuple[dict[str, float], int]:
+    """One pass: index build, every query and the filters, in ms; slow count."""
+    index = folder / catalog_discover.INDEX_FILE
+    if index.exists():
+        index.unlink()
+    result = catalog_discover.build_index(catalog, index, catalog_sha256="bench")
+    print(
+        f"build: {result.games} games from {result.entries} entries, "
+        + f"{result.seconds:.2f} s, {result.size / 1024 / 1024:.1f} MiB"
+    )
+    times: dict[str, float] = {"build": result.seconds * 1000}
+    identities: list[catalog_discover.LibraryIdentity] = []
+    if Path(library).is_file():
+        uri = Path(library).as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(uri, uri=True)) as conn:
+            identities = catalog_discover.library_identities(conn)
+    print(f"library identities: {len(identities)}")
+    slow = 0
+    for name, params in QUERIES:
+        query = catalog_discover.parse_query(params)
+        started = time.perf_counter()
+        page = catalog_discover.search(index, query, identities)
+        elapsed = (time.perf_counter() - started) * 1000
+        times[name] = elapsed
+        slow += elapsed > TARGET_MS
+        flag = "  SLOW" if elapsed > TARGET_MS else ""
+        print(f"{elapsed:8.1f} ms  {name:26} total {page['total']}{flag}")
+    started = time.perf_counter()
+    _ = catalog_discover.filters(index)
+    times["filters"] = (time.perf_counter() - started) * 1000
+    print(f"{times['filters']:8.1f} ms  filters")
+    return times, slow
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -58,34 +119,67 @@ def main(argv: list[str] | None = None) -> int:
     )
     _ = parser.add_argument("catalog", nargs="?", default=str(DEFAULT_CATALOG))
     _ = parser.add_argument("--library", default=str(DEFAULT_LIBRARY))
+    _ = parser.add_argument(
+        "--generate",
+        type=int,
+        default=0,
+        metavar="N",
+        help="measure the generated source-rich catalog of N library games",
+    )
+    _ = parser.add_argument("--seed", type=int, default=1)
+    _ = parser.add_argument("--runs", type=int, default=1)
+    _ = parser.add_argument("--json", default="")
     args = parser.parse_args(argv, namespace=Args())
-    with tempfile.TemporaryDirectory(prefix="wlib-bench-discover-") as folder:
-        catalog = Path(folder) / "catalog.db"
-        _ = shutil.copyfile(args.catalog, catalog)
-        index = Path(folder) / catalog_discover.INDEX_FILE
-        result = catalog_discover.build_index(catalog, index, catalog_sha256="bench")
-        print(
-            f"build: {result.games} games from {result.entries} entries, "
-            + f"{result.seconds:.2f} s, {result.size / 1024 / 1024:.1f} MiB"
-        )
-        identities: list[catalog_discover.LibraryIdentity] = []
-        if Path(args.library).is_file():
-            uri = Path(args.library).as_uri() + "?mode=ro"
-            with closing(sqlite3.connect(uri, uri=True)) as library:
-                identities = catalog_discover.library_identities(library)
-        print(f"library identities: {len(identities)}")
+    if args.runs < 1:
+        parser.error("--runs must be 1 or more")
+    with tempfile.TemporaryDirectory(prefix="wlib-bench-discover-") as raw:
+        folder = Path(raw)
+        catalog = folder / "catalog.db"
+        if args.generate:
+            source = generated_catalog(folder, args.generate, args.seed)
+            library = ""
+        else:
+            source = Path(args.catalog)
+            library = args.library
+        _ = shutil.copyfile(source, catalog)
+        passes: list[dict[str, float]] = []
         slow = 0
-        for name, params in QUERIES:
-            query = catalog_discover.parse_query(params)
-            started = time.perf_counter()
-            page = catalog_discover.search(index, query, identities)
-            elapsed = (time.perf_counter() - started) * 1000
-            slow += elapsed > TARGET_MS
-            flag = "  SLOW" if elapsed > TARGET_MS else ""
-            print(f"{elapsed:8.1f} ms  {name:26} total {page['total']}{flag}")
-        started = time.perf_counter()
-        _ = catalog_discover.filters(index)
-        print(f"{(time.perf_counter() - started) * 1000:8.1f} ms  filters")
+        for run in range(args.runs):
+            if args.runs > 1:
+                print(f"--- run {run + 1}/{args.runs}")
+            times, run_slow = measure(catalog, library, folder)
+            passes.append(times)
+            slow += run_slow
+    summary = {
+        name: {
+            "median_ms": round(statistics.median(p[name] for p in passes), 1),
+            "min_ms": round(min(p[name] for p in passes), 1),
+            "max_ms": round(max(p[name] for p in passes), 1),
+        }
+        for name in passes[0]
+    }
+    if args.runs > 1:
+        print(f"\nmedian and range over {args.runs} runs:")
+        for name, value in summary.items():
+            print(
+                f"{value['median_ms']:8.1f} ms  {name:26} "
+                + f"({value['min_ms']:.1f}-{value['max_ms']:.1f})"
+            )
+    if args.json:
+        _ = Path(args.json).write_text(
+            json.dumps(
+                {
+                    "catalog": "generated" if args.generate else "given",
+                    "games": args.generate or None,
+                    "seed": args.seed if args.generate else None,
+                    "runs": args.runs,
+                    "results": summary,
+                },
+                indent=1,
+            )
+            + "\n",
+            encoding="utf-8",
+        )
     return 1 if slow else 0
 
 

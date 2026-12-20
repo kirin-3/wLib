@@ -102,6 +102,8 @@ def _itch_stores(tmp_path):
             "developers": ["Studio"],
             "url": f"https://studio.itch.io/{name}",
             "updated_at": f"2026-12-0{day}T00:00:00Z",
+            # The revision staged screenshots bind to (opaque to the join).
+            "asset_revision": f"2026-12-0{day}T00:00:00Z",
         }
         for name, day in (("alpha", 1), ("beta", 2), ("gamma", 3), ("gone", 4))
     ]

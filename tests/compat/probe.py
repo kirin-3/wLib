@@ -12,7 +12,10 @@ Commands (each writes JSON to the path it gets):
 - ``seed`` adds the fixed compatibility library (``--link-sites-game``: only
   the game with Anime-Sharing and itch.io links; ``--library-features``:
   only the games with series, launch commands and an EasyRPG choice, plus
-  a series filter preset and global launch commands).
+  a series filter preset and global launch commands; ``--source-rich``: only
+  the source-rich library with every per-game preference column, protected
+  blanks, two DLsite editions, an offline local game and device-local account
+  data).
 - ``export BACKUP SYNC`` writes a full backup and a sync file.
 - ``import FILE --mode backup|sync`` applies a backup or sync file.
 - ``dump OUT`` writes every game row (with links) and the settings.
@@ -30,7 +33,13 @@ Commands (each writes JSON to the path it gets):
   Ryuugames browser row, and writes their ids.
 - ``queue OUT [--remove ID ...]`` starts the backend, lists the queue,
   removes the given downloads and lists it again.
-- ``catalog-install OUT`` installs the catalog from ``WLIB_CATALOG_MANIFEST_URL``.
+- ``catalog-install OUT [--optional]`` installs the catalog from
+  ``WLIB_CATALOG_MANIFEST_URL`` (``--optional``: with optional data on, and
+  writes the installed packages and the fixture's gallery).
+- ``catalog-remove-packages OUT`` removes the optional packages.
+- ``account OUT`` writes where the device-local account marker is.
+- ``where OUT`` writes the data folder the tree's backend uses (before it
+  opens the database).
 - ``catalog-view OUT`` writes the Discover cards, identities and tags built
   from the installed ``catalog.db``, and the catalog values of the five sites.
 
@@ -819,6 +828,187 @@ def seed_library_features() -> dict[str, int]:
     return ids
 
 
+# The source-rich library (verify-multisource-metadata-integration): every
+# per-game preference column of the multisource milestone in its stored form,
+# protected blanks ('' is never written, '{}' / '[]' is an explicit clear),
+# two DLsite editions of one game with the second one chosen, and a local game
+# whose only source is turned off (offline). Columns a tree does not have are
+# skipped, so the baseline seeds the legacy part of the same library.
+RICH_COLUMNS = (
+    "source_listings",
+    "metadata_field_choices",
+    "metadata_personal_fields",
+    "tag_policy",
+    "tag_edits",
+    "gallery_choice",
+    "tracking_policy",
+    "download_policy",
+    "metadata_locked",
+    "locked_fields",
+)
+_RICH_CLEARED = {
+    "source_listings": "{}",
+    "metadata_field_choices": "{}",
+    "metadata_personal_fields": "[]",
+    "tag_policy": "{}",
+    "tag_edits": '{"removed":[],"added":[]}',
+    "gallery_choice": "{}",
+    "tracking_policy": "{}",
+    "download_policy": "{}",
+}
+SOURCE_RICH_GAMES: list[dict[str, Any]] = [
+    {
+        "key": "rich_choices",
+        "title": "Compat Rich Choices",
+        "developer": "Dev Rich",
+        "f95_url": "https://f95zone.to/threads/compat-rich.100201/",
+        "exe_path": "/games/rich/game.exe",
+        "version": "1.0",
+        "links": [
+            {
+                "source": "dlsite",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000201.html",
+            },
+            {
+                # The alternative edition the game follows.
+                "source": "dlsite",
+                "url": "https://www.dlsite.com/maniax/work/=/product_id/RJ01000202.html",
+            },
+            {"source": "vndb", "url": "https://vndb.org/v4201"},
+        ],
+        "columns": {
+            "lc_url": "https://lewdcorner.com/threads/200201/",
+            "lc_mode": "on",
+            "f95_latest_version": "1.0",
+            "f95_latest_at": FIXED_TIME,
+            "lc_latest_version": "1.1",
+            "lc_latest_at": FIXED_TIME,
+            "latest_version": "1.1",
+            "latest_site": "lc",
+            "source_listings": '{"dlsite":"RJ01000202"}',
+            "metadata_field_choices": '{"title":"f95","developer":"dlsite:RJ01000202"}',
+            "metadata_personal_fields": '["overview"]',
+            "overview": "A personal overview.",
+            "tag_policy": '{"mode":"selected","sources":["f95","dlsite"]}',
+            "tag_edits": '{"removed":["compat-removed"],"added":["compat-added"]}',
+            "gallery_choice": '{"mode":"combine","sources":["f95","dlsite"]}',
+            "tracking_policy": '{"version":{"mode":"preferred","sources":["lc","f95"]}}',
+            "download_policy": '{"order":["dlsite","f95"],"prefer_purchases":true}',
+            "metadata_locked": 0,
+            "locked_fields": '["title","tags"]',
+        },
+    },
+    {
+        "key": "rich_cleared",
+        "title": "Compat Rich Cleared",
+        "f95_url": "https://f95zone.to/threads/compat-rich-cleared.100202/",
+        "exe_path": "/games/rich-cleared/game.sh",
+        "version": "2.0",
+        "columns": {
+            "latest_version": "2.0",
+            "f95_latest_version": "2.0",
+            "f95_latest_at": FIXED_TIME,
+            "latest_site": "f95",
+            **_RICH_CLEARED,
+            "metadata_locked": 1,
+        },
+    },
+    {
+        "key": "rich_never_written",
+        "title": "Compat Rich Never Written",
+        "f95_url": "https://f95zone.to/threads/compat-rich-blank.100203/",
+        "exe_path": "/games/rich-blank/game.sh",
+        "version": "0.3",
+        "columns": {name: "" for name in _RICH_CLEARED},
+    },
+    {
+        "key": "rich_offline_local",
+        "title": "Compat Rich Offline Local",
+        "exe_path": "/games/rich-local/game.exe",
+        "version": "1.0",
+        "links": [{"source": "vndb", "url": "https://vndb.org/v4202"}],
+        "columns": {
+            # The only source is turned off in Settings (`sources_off`).
+            "tracking_policy": '{"status":{"mode":"preferred","sources":["vndb"]}}',
+            "gallery_choice": '{"mode":"provider","sources":["stored"]}',
+        },
+    },
+]
+SOURCE_RICH_SETTINGS: dict[str, str] = {
+    "metadata_field_order": '{"title":["dlsite","f95"]}',
+    "game_tracking_policy": '{"status":{"mode":"multiple","sources":["f95","vndb"]}}',
+    "download_policy": '{"order":["f95","dlsite"]}',
+    "sources_off": json.dumps(SOURCES_OFF),
+}
+# Device-local account data. The marker must never reach a backup or sync
+# file, and must stay on this device after any round trip.
+ACCOUNT_MARKER = "compat-account-secret-7f3a"
+ACCOUNT_SETTINGS: dict[str, str] = {
+    "dlsite_session": json.dumps(
+        {"cookies": [{"name": "compat", "value": ACCOUNT_MARKER}], "ua": "compat"}
+    ),
+    "dlsite_session_state": "connected",
+    "pixeldrain_api_key": ACCOUNT_MARKER,
+}
+ACCOUNT_PURCHASE_WORKNO = "RJ01000202"
+
+
+def seed_source_rich() -> dict[str, int]:
+    """Seed the source-rich library, its settings and device-local account data."""
+    ids = seed(SOURCE_RICH_GAMES)
+    database = _database()
+    with closing(database.get_connection()) as conn:
+        conn.executemany(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            [*SOURCE_RICH_SETTINGS.items(), *ACCOUNT_SETTINGS.items()],
+        )
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "dlsite_purchases" in tables:
+            cols = set(_columns(conn, "dlsite_purchases"))
+            values = {
+                "workno": ACCOUNT_PURCHASE_WORKNO,
+                "maker_name": ACCOUNT_MARKER,
+                "name_en": "Compat Purchase",
+            }
+            names = [name for name in values if name in cols]
+            conn.execute(
+                f"INSERT OR REPLACE INTO dlsite_purchases ({', '.join(names)}) "
+                + f"VALUES ({', '.join('?' for _ in names)})",
+                [values[name] for name in names],
+            )
+        conn.commit()
+    return ids
+
+
+def account_state() -> dict[str, object]:
+    """Where the device-local account marker is on this device."""
+    data = dump()
+    settings = data["settings"]
+    assert isinstance(settings, dict)
+    keys = sorted(
+        str(key) for key, value in settings.items() if ACCOUNT_MARKER in str(value)
+    )
+    purchases = 0
+    database = _database()
+    with closing(database.get_connection()) as conn:
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "dlsite_purchases" in tables:
+            purchases = int(
+                conn.execute("SELECT COUNT(*) FROM dlsite_purchases").fetchone()[0]
+            )
+    return {"settings": keys, "purchases": purchases}
+
+
 def seed_lc_writer() -> None:
     database = _init()
     game_id = database.add_game(
@@ -1249,6 +1439,14 @@ def catalog_view() -> dict[str, object]:
 
     _ = catalog_discover.build_index(path, target)
     view: dict[str, object] = {}
+    with closing(sqlite3.connect(path)) as conn:
+        view["indexes"] = [
+            list(row)
+            for row in conn.execute(
+                "SELECT name, tbl_name FROM sqlite_master WHERE type = 'index' "
+                + "ORDER BY name"
+            )
+        ]
     with closing(sqlite3.connect(target)) as conn:
         conn.row_factory = sqlite3.Row
         view["cards"] = [
@@ -1276,14 +1474,51 @@ def catalog_view() -> dict[str, object]:
     return view
 
 
-def catalog_install() -> dict[str, object]:
-    """Install the catalog from `WLIB_CATALOG_MANIFEST_URL` the way the app does."""
+def catalog_install(*, optional: bool = False) -> dict[str, object]:
+    """Install the catalog from `WLIB_CATALOG_MANIFEST_URL` the way the app does.
+
+    `optional` turns optional catalog data on (this tree only) and also
+    writes the installed packages and the gallery of the fixture's listings.
+    """
     database = _init()
     from core.catalog import CatalogClient
 
-    client = CatalogClient(os.path.dirname(database.DB_PATH), app_version="compat")
+    data_dir = os.path.dirname(database.DB_PATH)
+    if not optional:
+        client = CatalogClient(data_dir, app_version="compat")
+        result = client.check(force=True)
+        return {"check": result, "status": client.status()}
+    from core import catalog, catalog_packages
+
+    client = CatalogClient(
+        data_dir, app_version="compat", optional_enabled=lambda: True
+    )
     result = client.check(force=True)
-    return {"check": result, "status": client.status()}
+    return {
+        "check": result,
+        "status": client.status(),
+        "packages": catalog.installed_packages(data_dir),
+        "gallery": catalog_packages.gallery_references(
+            data_dir, "itch", ["studio/compat", "other/game"]
+        ),
+    }
+
+
+def catalog_remove_packages() -> dict[str, object]:
+    """Remove the optional packages the way Settings does (this tree only)."""
+    database = _init()
+    from core import catalog, catalog_packages
+    from core.catalog import CatalogClient
+
+    data_dir = os.path.dirname(database.DB_PATH)
+    CatalogClient(data_dir, app_version="compat").remove_packages()
+    return {
+        "packages": catalog.installed_packages(data_dir),
+        "files": catalog.package_data_files(data_dir),
+        "gallery": catalog_packages.gallery_references(
+            data_dir, "itch", ["studio/compat"]
+        ),
+    }
 
 
 def _write(path: str, data: object) -> None:
@@ -1301,6 +1536,7 @@ def main(argv: list[str]) -> int:
     seed_cmd.add_argument("--update-check-games", action="store_true")
     seed_cmd.add_argument("--link-sites-game", action="store_true")
     seed_cmd.add_argument("--library-features", action="store_true")
+    seed_cmd.add_argument("--source-rich", action="store_true")
     _ = commands.add_parser("seed-lc-writer")
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("backup")
@@ -1342,18 +1578,30 @@ def main(argv: list[str]) -> int:
     catalog_cmd.add_argument("out")
     install_cmd = commands.add_parser("catalog-install")
     install_cmd.add_argument("out")
+    install_cmd.add_argument("--optional", action="store_true")
+    remove_packages_cmd = commands.add_parser("catalog-remove-packages")
+    remove_packages_cmd.add_argument("out")
     queue_cmd = commands.add_parser("queue")
     queue_cmd.add_argument("--remove", action="append", default=[])
     queue_cmd.add_argument("out")
     presets_cmd = commands.add_parser("presets")
     presets_cmd.add_argument("out")
+    account_cmd = commands.add_parser("account")
+    account_cmd.add_argument("out")
+    where_cmd = commands.add_parser("where")
+    where_cmd.add_argument("out")
     args = parser.parse_args(argv)
 
     if args.command == "seed":
         games = [*SEED_GAMES, *UPDATE_CHECK_GAMES] if args.update_check_games else None
         if args.link_sites_game:
             games = [LINK_SITES_GAME]
-        ids = seed_library_features() if args.library_features else seed(games)
+        if args.source_rich:
+            ids = seed_source_rich()
+        elif args.library_features:
+            ids = seed_library_features()
+        else:
+            ids = seed(games)
         if args.out:
             _write(args.out, ids)
     elif args.command == "seed-lc-writer":
@@ -1390,9 +1638,22 @@ def main(argv: list[str]) -> int:
     elif args.command == "catalog-view":
         _write(args.out, catalog_view())
     elif args.command == "catalog-install":
-        _write(args.out, catalog_install())
+        _write(args.out, catalog_install(optional=args.optional))
+    elif args.command == "catalog-remove-packages":
+        _write(args.out, catalog_remove_packages())
     elif args.command == "presets":
         _write(args.out, presets_list())
+    elif args.command == "account":
+        _write(args.out, account_state())
+    elif args.command == "where":
+        database = _database()
+        _write(
+            args.out,
+            {
+                "data_dir": os.path.dirname(os.path.abspath(database.DB_PATH)),
+                "home": os.path.expanduser("~"),
+            },
+        )
     elif args.command == "queue":
         _write(args.out, queue(list(args.remove)))
         # Api() leaves worker threads; end without waiting for them.

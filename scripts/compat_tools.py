@@ -25,9 +25,18 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 PROBE = ROOT_DIR / "tests" / "compat" / "probe.py"
 FIXTURES_DIR = ROOT_DIR / "tests" / "compat" / "fixtures"
 EXPECTED_DIR = ROOT_DIR / "tests" / "compat" / "expected"
-# The newest stable release. Move it at each release.
+# Three references, kept apart (verify-multisource-metadata-integration):
+# - BASELINE_TAG: the newest stable release. Compatibility checks run against
+#   it. Move it at each release.
+# - PRE_MILESTONE_REF: the source revision measured before the multisource
+#   metadata milestone. Benchmarks compare candidates against it. It is not a
+#   release, and a compatibility check never uses it.
+# - DATASET_SEED: the seed of every generated benchmark library and catalog,
+#   so baseline and candidate runs measure identical inputs.
 BASELINE_TAG = "v1.3.0"
 OLDEST_TAG = "v0.4.0"
+PRE_MILESTONE_REF = "df961a554039e2dca36ccb56d4316ebba7b1ce8e"
+DATASET_SEED = 1
 
 _STABLE_TAG = re.compile(r"^v(\d+)\.(\d+)\.(\d+)$")
 
@@ -200,6 +209,24 @@ def new_home(scratch: Path, name: str) -> Home:
     (path / "home").mkdir()
     (path / "data").mkdir()
     return Home(path)
+
+
+class NotIsolated(RuntimeError):
+    """A tree's backend would use a data folder outside its temporary home."""
+
+
+def check_isolated(tree: Tree, home: Home) -> None:
+    """Fail unless `tree` puts its database inside `home`'s data folder."""
+    where = probe_json(tree, home, "where")
+    if not isinstance(where, dict):
+        raise NotIsolated(f"{tree.name} gave no data folder")
+    data_dir = Path(str(where.get("data_dir") or "")).resolve()
+    expected = home.data_dir.resolve()
+    if data_dir != expected:
+        raise NotIsolated(
+            f"{tree.name} uses the data folder {data_dir}, not its temporary "
+            + f"folder {expected}"
+        )
 
 
 def probe(tree: Tree, home: Home, *args: str, timeout: float = 600) -> str:

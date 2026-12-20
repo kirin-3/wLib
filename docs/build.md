@@ -48,6 +48,25 @@ Backend changes are validated through `.github/workflows/python-checks.yml`, whi
 - The Windows job creates `.venv` with `uv sync --locked` and runs those tools directly in PowerShell; the Bash wrappers assume Linux virtual-environment paths.
 - The Windows job also runs frontend unit tests, typecheck, and production build with Python 3.12 and Node 22. For local development, use Node 22.12+ to meet both Vite and unit-test requirements.
 
+### Compatibility suite
+
+`tests/compat` (in the normal `pytest` run) and `scripts/compat_check.py` (the `compat` CI job) keep this tree compatible with older wLib releases. Every run uses temporary data folders and a dead HTTP proxy, so it never reads a real library or sends a request.
+
+- `tests/compat/fixtures/backup-<tag>.json` and `sync-<tag>.json` were exported by each stable release from v0.4.0 on. `python scripts/compat_make_fixtures.py` writes them again (one temporary worktree and venv per tag).
+- `tests/compat/probe.py` drives the backend of any tree. `seed --source-rich` writes the source-rich library: every per-game preference column of the multisource milestone (`source_listings`, `metadata_field_choices`, `metadata_personal_fields`, `tag_policy`, `tag_edits`, `gallery_choice`, `tracking_policy`, `download_policy`, metadata locks), the three portable preference settings, protected blanks (blank means never written, `{}` / `[]` is an explicit clear), two DLsite editions of one game with the second chosen, a local game whose only source is turned off, and device-local account data (a DLsite session, a file-host key and a purchase row) with a marker string. A tree without a column skips it, so the baseline seeds the legacy part of the same library.
+- `pytest tests/compat/test_source_rich.py` is the smoke test of that fixture on this tree: its own round trip, an older file without the newer keys (the newer choices stay, the legacy edit arrives), explicit clears, and no account data in any file.
+- `python scripts/compat_check.py --only source-rich` crosses the same library with the baseline: new files into the baseline, the baseline's legacy edit back by backup, sync file, database downgrade and re-upgrade and mixed folder sync, the baseline's own files of the library into this tree, latest sites, and the account marker on every device and in the sync folder.
+
+To reproduce one result, run the named check alone (`--only NAME`, see the script header for the list). A baseline that cannot be checked out or built fails the run; it never counts as a pass. Before any check runs, each tree's backend must report a data folder inside its temporary home (`probe.py where`); otherwise the run fails.
+
+`scripts/compat_tools.py` keeps three references apart:
+
+- `BASELINE_TAG`: the newest stable release, used by every compatibility check. Move it at each release.
+- `PRE_MILESTONE_REF`: the source revision measured before the multisource metadata milestone (`df961a55`). Benchmarks compare candidates against it. It is not a release and no compatibility check uses it.
+- `DATASET_SEED`: the seed of every generated benchmark library and catalog, so baseline and candidate runs measure the same input.
+
+`tests/test_compat_references.py` checks that the three stay separate and resolvable, and that a missing baseline or a data folder outside the temporary home fails the run.
+
 ## Release Automation
 
 `.github/workflows/release.yml` first runs `python-checks.yml` as a reusable workflow, then validates the browser extension, signing the Firefox XPI for tagged releases and producing an unsigned XPI for manual branch builds. Tagged signing uses the `JWT_USER` and `JWT_SECRET` repository secrets for the add-on developer account. Linux (`ubuntu-22.04`) and Windows (`windows-2022`) then build in parallel using the same extension artifact. The Windows job runs both the frozen smoke check and MSI lifecycle validation before uploading its ZIP, MSI, and checksums; the Linux job runs `--smoke-test` against the extracted tarball and the AppImage. Release jobs use Node from `.nvmrc` and read-only repository access; only the publish job can write.
@@ -191,6 +210,25 @@ playwright-cli -s=bench close
 ```
 
 The query options are `benchGames` (default 1000), `benchSeed` (default 1) and `benchCommit`. Use the production build: Vue dev mode (`npm run dev`) is several times slower. Each time includes the two frames after the change, so at 60 Hz no time is lower than about 17–33 ms. The search time also includes the 150 ms pause that the search box waits after typing. Headless Chromium is not the QtWebEngine that wLib uses, so use these numbers to compare runs. To check the real app, use the backend benchmark's `--keep` library.
+
+### Source-rich benchmarks
+
+The multisource milestone has its own deterministic dataset (`scripts/bench_dataset.py`). One `--games` count and `--seed` (default `DATASET_SEED` in `scripts/compat_tools.py`) always give the same input:
+
+- a catalog built and published with this tree's builder to a local bucket folder: one F95 thread per library game, `CATALOG_EXTRA` (4) more threads per game for Discover, LC threads (30 % of games), DLsite works (40 %, a quarter of them with a second edition), VNDB (25 %), Steam (15 %) and itch.io games (15 %), their links and groups, and an itch.io gallery package;
+- a library that uses those listings, with per-game preferences and a locked title on 20 % of the games, and F95 and LC version rows.
+
+`bench_library_scale.py --profile source-rich` seeds the library and installs the catalog in one process (`--stage prepare`), then measures in a fresh process (`--stage measure`): backend start (`init_db` + `Api()`), the game list, batched source resolution (cold: the first pass fills values; warm: a pass with nothing to change), the Discover index build and searches, eight game detail calls on up to 50 games, peak memory, catalog transfer, and disk. The library timer starts with the first call and records `--repeat` warm reads. Resolution records the first pass and at least one warm pass (one third of `--repeat`, rounded down). Each detail call reports the first result, median and maximum across sampled games. `--optional` enables optional data and verifies that the installed gallery is readable. The run uses a temporary home and a dead HTTP proxy, so it never reads your library or sends a request.
+
+```bash
+.venv/bin/python scripts/bench_library_scale.py --profile source-rich --games 1000 --json /tmp/rich.json
+.venv/bin/python scripts/bench_discover.py --generate 1000 --runs 5 --json /tmp/discover.json
+.venv/bin/python scripts/bench_compare.py --games 1000 --samples 5 --repeat 10 --json /tmp/compare.json
+```
+
+`scripts/bench_compare.py` runs the same dataset on the pre-milestone reference (`PRE_MILESTONE_REF`, a temporary worktree with its own venv) and on this tree with optional data off and on. Each sample is a fresh data folder and fresh processes; the variants alternate order (ABBA). It reports every metric's median and range over the samples and a disposition: `regression` (the candidate's best sample is worse than the baseline's worst and the medians differ by more than `--tolerance`, default 10 %, and `--floor`, default 2), `improvement`, `within noise`, or `unverified` when the baseline has no value (a call it lacks). An unverified row is not a pass. `--accept FILE` (`{"metric": "reason"}`) marks an explained regression as accepted. The script exits 1 when the reference cannot be built or a run fails, and 2 when an unexplained regression remains. The report records both revisions, the dataset counts, the sample and repeat counts, the OS, CPU model, CPU count, RAM and Python version. Compare numbers only from the same machine. The comparison needs at least two samples. Both the reference comparison and the optional-data comparison contribute to the exit status. Blank reasons cannot accept regressions. The comparison process samples peak disk use about every 50 ms during preparation and measurement, including SQLite journals and the separate index. Shorter peaks may go unseen. Use a fresh workspace for staged measurements. Preparation refuses a populated data directory, and measurement checks the fixture marker and parameters before opening the library. Building the dataset twice with the same `--games` and `--seed` gives byte-identical files.
+
+`bench_discover.py --generate N` measures the generated catalog instead of the real one; `--runs K` repeats the whole pass and prints the median and range.
 
 ### Startup benchmark
 

@@ -150,7 +150,7 @@ META_PACKAGE_FORMAT = "package_format"
 
 # `gallery_assets` holds each image reference once (by provider, role and
 # URL). `gallery_listings` gives every listing its own ordered references and
-# the listing revision (itch.io: the game's `updated_at`) they were read at,
+# the listing revision (itch.io: the core's `asset_revision` digest) they were read at,
 # so a reader can reject references a newer core no longer describes.
 GALLERY_PACKAGE_SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);

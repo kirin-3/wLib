@@ -410,7 +410,17 @@ const handleWindowActivated = () => {
 let stopActivationRefresh: (() => void) | null = null;
 let stopBusyReport: (() => void) | null = null;
 
+// During reload Qt can deliver the outgoing document's focus callback
+// after its bridge has gone away. A normal minimize still reports visibility.
+let pageHidden = false;
+useEventListener(window, "pagehide", () => { pageHidden = true; });
+useEventListener(window, "pageshow", () => {
+  if (!pageHidden) return;
+  pageHidden = false;
+  void reportWindowFocus();
+});
 const reportWindowFocus = async () => {
+  if (pageHidden) return;
   try {
     await api.setWindowFocused(document.visibilityState === "visible" && document.hasFocus(), isUiBusy());
   } catch (error) {

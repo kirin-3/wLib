@@ -95,6 +95,40 @@ async page => {
       await dialog.waitFor({ state: 'hidden', timeout: 5000 });
       results[`${theme}-${scale}`] = path.length;
     }
+    // At high scale, the sticky footer must not intercept offscreen rows.
+    await page.evaluate(() => localStorage.setItem('wlib-interface-scale', '150'));
+    await page.reload();
+    await page.locator('[data-game-id="91"]').click();
+    const info = page.getByRole('tab', { name: 'Info', exact: true });
+    await info.click();
+    await info.focus();
+    for (const direction of ['down', 'up']) {
+      let crossed = false;
+      let arrived = false;
+      for (let i = 0; i < 70; i++) {
+        await dispatch({ type: 'move', direction });
+        await page.evaluate(() => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))));
+        const position = await page.evaluate(() => {
+          const el = document.activeElement;
+          if (!el.closest('[role="dialog"]')) return 'outside';
+          if (el.closest('.detail-footer')) return 'end';
+          if (el.matches('[role="tab"]')) return 'start';
+          return el.closest('[role="tabpanel"]') ? 'panel' : 'header';
+        });
+        check(position !== 'outside', 'Focus escaped the game dialog');
+        crossed ||= position === 'panel';
+        if (position === (direction === 'down' ? 'end' : 'start')) {
+          arrived = true;
+          break;
+        }
+      }
+      check(crossed && arrived, direction + ' crosses the Info controls at 150%');
+    }
+    for (let i = 0; i < 8; i++) {
+      await dispatch({ type: 'move', direction: 'up' });
+      await page.waitForTimeout(65);
+      check(await page.evaluate(() => !!document.activeElement.closest('[role="dialog"]')), 'Header collapse lost focus');
+    }
   } finally {
     await page.evaluate(([keys, old]) => keys.forEach((key, index) => {
       if (old[index] === null) localStorage.removeItem(key);

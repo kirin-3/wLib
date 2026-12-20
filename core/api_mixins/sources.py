@@ -182,6 +182,10 @@ class SourcesMixin(ApiBase):
         ]
 
     def get_game_sources(self, game_id: object) -> dict[str, object]:
+        with database.settings_snapshot():
+            return self._get_game_sources_snapshot(game_id)
+
+    def _get_game_sources_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -295,6 +299,10 @@ class SourcesMixin(ApiBase):
         chosen site is off or restricted on this device the reason is only
         `policy`, so a hidden provider is never named.
         """
+        with database.settings_snapshot():
+            return self._get_game_source_summary_snapshot(game_id)
+
+    def _get_game_source_summary_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -428,6 +436,12 @@ class SourcesMixin(ApiBase):
         cannot use (sites turned off, ignored or restricted sources give no
         candidate).
         """
+        with database.settings_snapshot():
+            return self._get_game_field_explanations_snapshot(game_id)
+
+    def _get_game_field_explanations_snapshot(
+        self, game_id: object
+    ) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}
@@ -750,6 +764,10 @@ class SourcesMixin(ApiBase):
         than the game's own carry `replace_key`, the catalog match that
         replaces the thread through Migrate; they are only compared here.
         """
+        with database.settings_snapshot():
+            return self._get_game_source_listings_snapshot(game_id)
+
+    def _get_game_source_listings_snapshot(self, game_id: object) -> dict[str, object]:
         gid = self._coerce_db_id(game_id)
         if gid is None:
             return {"success": False, "error": "Invalid game id"}

@@ -1045,6 +1045,8 @@ def _itch_catalog(tmp_path, server_dir, stamp, updated_at, *, gallery_revision=N
                 "developers": ["Studio"],
                 "url": f"https://studio.itch.io/{game_id.split('/')[1]}",
                 "updated_at": updated_at,
+                # The builder's screenshot digest; any value works for the join.
+                "asset_revision": updated_at,
             }
             for game_id in ("studio/game", "studio/sibling")
         ],
@@ -1304,7 +1306,7 @@ def test_older_core_without_revisions_reads_no_gallery(itch_setup, tmp_path):
     assert game_lookup.itch_gallery("studio/game")
     # An older snapshot schema has no itch.io revision to match against.
     with closing(sqlite3.connect(client.catalog_path)) as conn:
-        conn.execute("ALTER TABLE itch_games DROP COLUMN updated_at")
+        conn.execute("ALTER TABLE itch_games DROP COLUMN asset_revision")
         conn.commit()
     assert game_lookup.itch_gallery("studio/game") is None
 

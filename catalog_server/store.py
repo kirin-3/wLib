@@ -817,8 +817,10 @@ class CatalogStore:
                     },
                 ),
                 ("steam_apps", STEAM_FACT_COLUMNS),
-                # The feed's `createDate`; never a release version.
-                ("itch_games", {"created_at": "TEXT"}),
+                # The feed's `createDate`; never a release version. The
+                # digest of the screenshots read with data.json: the revision
+                # the optional gallery is bound to.
+                ("itch_games", {"created_at": "TEXT", "asset_revision": "TEXT"}),
                 # The explicit version number and the title's language words.
                 (
                     "animesharing_threads",
@@ -1142,6 +1144,16 @@ class CatalogStore:
                 )
                 written += cursor.rowcount if url else 0
         return written
+
+    def set_itch_asset_revisions(self, revisions: Mapping[str, str]) -> None:
+        """Set `asset_revision` on stored itch.io games; other columns and the
+        seen markers stay as they are."""
+        with self.conn:
+            for game_id, revision in revisions.items():
+                _ = self.conn.execute(
+                    "UPDATE itch_games SET asset_revision = ? WHERE id = ?",
+                    (revision, game_id),
+                )
 
     def f95_newest_ts(self) -> int | None:
         row = cast(

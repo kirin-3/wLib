@@ -45,6 +45,19 @@ network access, and checks:
    advertises the patch or not; this tree installs the same bytes from the
    patch, and falls back to the full snapshot once when the patch is damaged
    or missing.
+9. source rich: a library with every per-game preference column of the
+   multisource milestone, protected blanks, two DLsite editions, an offline
+   local game and device-local account data. The baseline reads new backup
+   and sync files; its legacy edit comes back by file, database downgrade and
+   re-upgrade and mixed folder sync without losing a newer choice; this tree
+   reads the baseline's files of the same library; latest sites stay ones the
+   baseline knows; account data never leaves its device.
+10. catalog delivery: core-only, enriched (gallery package), stale package,
+   damaged package, interrupted patch and a new device without a base. Every
+   device ends on the same core; the baseline never asks for optional data and
+   finds the patched game; this tree shows the same Discover cards,
+   identities, tags, values and indexes in every case, and removing the
+   packages leaves the core and no gallery reference.
 
 Usage: python scripts/compat_check.py [--baseline v1.3.0] [--only NAME ...]
 """
@@ -67,9 +80,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from compat_tools import (  # noqa: E402
     BASELINE_TAG,
+    PROBE,
     Home,
+    NotIsolated,
     Tree,
     TreeBuildError,
+    check_isolated,
     current_tree,
     new_home,
     probe,
@@ -1191,6 +1207,9 @@ def _fixture_catalog(path: Path, *, new_sites: bool) -> None:
                     "platforms": ["windows", "linux"],
                     "updated_at": "2026-12-09T22:11:02Z",
                     "created_at": "2026-12-02T00:46:23Z",
+                    # The revision the gallery package binds to (an opaque
+                    # value; the builder writes a screenshot digest).
+                    "asset_revision": GALLERY_REVISION,
                 },
                 {
                     "id": "other/game",
@@ -1200,6 +1219,7 @@ def _fixture_catalog(path: Path, *, new_sites: bool) -> None:
                     "platforms": [],
                     "updated_at": None,
                     "created_at": None,
+                    "asset_revision": None,
                 },
             ],
             now,
@@ -1338,6 +1358,13 @@ class _CatalogHome(Home):
         return env
 
 
+GALLERY_REVISION = "compat-gallery-1"
+GALLERY_URLS = (
+    "https://img.itch.zone/compat/screenshot-1.png",
+    "https://img.itch.zone/compat/screenshot-2.png",
+)
+
+
 @dataclass
 class _PatchFixture:
     first_manifest: bytes
@@ -1347,8 +1374,16 @@ class _PatchFixture:
     patch_key: str
 
 
-def _patch_fixture(scratch: Path, bucket: Path) -> _PatchFixture:
-    """Publish two cores and a patch between them with this tree's builder."""
+def _patch_fixture(
+    scratch: Path, bucket: Path, *, gallery: bool = False
+) -> _PatchFixture:
+    """Publish two cores and a patch between them with this tree's builder.
+
+    `gallery` also publishes an optional gallery package for the second core
+    with two itch.io screenshots of `studio/compat`.
+    """
+    # Builder files of one fixture; a run may build several.
+    scratch = Path(tempfile.mkdtemp(prefix="patch-fixture-", dir=scratch))
     root = str(Path(__file__).resolve().parent.parent)
     if root not in sys.path:
         sys.path.insert(0, root)
@@ -1396,7 +1431,25 @@ def _patch_fixture(scratch: Path, bucket: Path) -> _PatchFixture:
     )
     if patch is None:
         raise CheckFailed("catalog patch: the builder made no patch for the fixture")
-    manifest = publish(storage, second, sources, core_patch=patch)
+    packages = []
+    if gallery:
+        from catalog_server.packages import GalleryListing, build_gallery_package
+
+        package = build_gallery_package(
+            [
+                GalleryListing(
+                    "itch",
+                    "studio/compat",
+                    GALLERY_REVISION,
+                    GALLERY_URLS,
+                )
+            ],
+            str(scratch / "package-files"),
+        )
+        if package is None:
+            raise CheckFailed("catalog delivery: the builder made no gallery package")
+        packages.append(package)
+    manifest = publish(storage, second, sources, packages=packages, core_patch=patch)
     patches = cast(list[dict[str, object]], manifest.get("core_patches") or [])
     if not patches:
         raise CheckFailed("catalog patch: the manifest does not advertise the patch")
@@ -1525,6 +1578,462 @@ def check_catalog_patch(scratch: Path, baseline: Tree, current: Tree) -> list[st
     return problems
 
 
+VIEW_PARTS = ("cards", "entry_ids", "tags", "values", "indexes")
+PATCHED_TITLE = "Compat F95 Patched Game"
+
+
+def check_catalog_delivery(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    """Core-only, enriched, stale and corrupt publications and an interrupted
+    patch (verify-multisource-metadata-integration).
+
+    Every device ends on the same core bytes. The baseline never asks for
+    optional data and finds the patched game in Discover. This tree asks for
+    the gallery package only while optional data is on, never for a package
+    built for another core or a patch whose base it lacks, rejects a damaged
+    package without touching the core, falls back to the full snapshot once
+    when a patch download breaks off, and shows the same Discover cards,
+    identities, tags, catalog values and indexes in every case.
+    """
+    import functools
+    import threading
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+
+    bucket = scratch / "delivery-bucket"
+    bucket.mkdir()
+    fixture = _patch_fixture(scratch, bucket, gallery=True)
+    manifest_file = bucket / "v1" / "manifest.json"
+    enriched = cast(dict[str, object], json.loads(fixture.second_manifest))
+    descriptors = cast(list[dict[str, object]], enriched.get("packages") or [])
+    if len(descriptors) != 1:
+        return [f"catalog delivery: the manifest advertises {descriptors}"]
+    package_key = str(descriptors[0]["path"])
+    package_file = bucket / package_key
+    package_bytes = package_file.read_bytes()
+    requests: list[str] = []
+    interrupt: dict[str, bool] = {"patch": False}
+
+    class Handler(SimpleHTTPRequestHandler):
+        def do_GET(self) -> None:  # noqa: N802 - http.server API
+            requests.append(self.path)
+            if interrupt["patch"] and self.path == "/" + fixture.patch_key:
+                # Half the body, then the connection drops.
+                data = (bucket / fixture.patch_key).read_bytes()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(data)))
+                self.end_headers()
+                _ = self.wfile.write(data[: len(data) // 2])
+                self.wfile.flush()
+                self.close_connection = True
+                return
+            super().do_GET()
+
+        def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+            pass
+
+    server = ThreadingHTTPServer(
+        ("127.0.0.1", 0), functools.partial(Handler, directory=str(bucket))
+    )
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    url = f"http://127.0.0.1:{server.server_address[1]}/v1/manifest.json"
+    problems: list[str] = []
+
+    def install(
+        tree: Tree,
+        name: str,
+        second: bytes,
+        *,
+        optional: bool = False,
+        first: bool = True,
+    ) -> tuple[list[str], Home, Mapping[str, object]]:
+        home = _CatalogHome(new_home(scratch, name).path, url)
+        args = ("--optional",) if optional else ()
+        if first:
+            _ = manifest_file.write_bytes(fixture.first_manifest)
+            _ = probe_json(tree, home, "catalog-install", *args)
+        requests.clear()
+        _ = manifest_file.write_bytes(second)
+        result = cast(
+            Mapping[str, object], probe_json(tree, home, "catalog-install", *args)
+        )
+        digest, _sidecar = _installed(home)
+        if digest != fixture.second_db_sha256:
+            problems.append(
+                f"catalog delivery: {name} installed {digest[:12]}, not the second core"
+            )
+        return list(requests), home, result
+
+    def view(tree: Tree, home: Home) -> Mapping[str, object]:
+        return cast(Mapping[str, object], probe_json(tree, home, "catalog-view"))
+
+    def same_view(
+        name: str, want: Mapping[str, object], got: Mapping[str, object]
+    ) -> None:
+        for part in VIEW_PARTS:
+            if want.get(part) != got.get(part):
+                problems.append(f"catalog delivery: {name}: {part} differs")
+
+    def gallery_urls(result: Mapping[str, object]) -> list[str]:
+        refs = cast(
+            Mapping[str, list[Mapping[str, object]]], result.get("gallery") or {}
+        )
+        return [str(ref.get("url")) for ref in refs.get("studio/compat", [])]
+
+    patch_path = "/" + fixture.patch_key
+    snapshot_path = "/" + fixture.snapshot_key
+    package_path = "/" + package_key
+    try:
+        # The baseline: enriched publication, core only, legacy lookups work.
+        seen, home, _ = install(baseline, "delivery-baseline", fixture.second_manifest)
+        if package_path in seen or patch_path in seen:
+            problems.append(f"catalog delivery: {baseline.name} requested {seen}")
+        titles = {
+            str(card.get("title"))
+            for card in cast(list[Mapping[str, object]], view(baseline, home)["cards"])
+        }
+        if PATCHED_TITLE not in titles:
+            problems.append(
+                f"catalog delivery: {baseline.name} Discover lacks {PATCHED_TITLE!r}"
+            )
+
+        # This tree with optional data off: core patch only.
+        seen, home, result = install(current, "delivery-core", fixture.second_manifest)
+        if seen != ["/v1/manifest.json", patch_path]:
+            problems.append(f"catalog delivery: core only requested {seen}")
+        reference = view(current, home)
+
+        # Optional data on: the gallery package arrives for this core.
+        seen, home, result = install(
+            current, "delivery-enriched", fixture.second_manifest, optional=True
+        )
+        if package_path not in seen:
+            problems.append(f"catalog delivery: enriched requested {seen}")
+        if gallery_urls(result) != list(GALLERY_URLS):
+            problems.append(
+                f"catalog delivery: enriched gallery {result.get('gallery')}"
+            )
+        same_view("enriched", reference, view(current, home))
+        removed = cast(
+            Mapping[str, object], probe_json(current, home, "catalog-remove-packages")
+        )
+        if removed.get("packages") or removed.get("files") or removed.get("gallery"):
+            problems.append(f"catalog delivery: package removal left {removed}")
+        if _installed(home)[0] != fixture.second_db_sha256:
+            problems.append("catalog delivery: package removal changed the core")
+        same_view("after package removal", reference, view(current, home))
+
+        # A package built for another core is never requested or used.
+        stale = json.loads(fixture.second_manifest)
+        stale["packages"][0]["core_sha256"] = "0" * 64
+        seen, home, result = install(
+            current, "delivery-stale", json.dumps(stale).encode(), optional=True
+        )
+        if package_path in seen or result.get("packages") or gallery_urls(result):
+            problems.append(
+                f"catalog delivery: a stale package was used: {seen} {result.get('packages')}"
+            )
+        same_view("stale package", reference, view(current, home))
+
+        # A damaged package is rejected; the core stays.
+        damaged = bytearray(package_bytes)
+        damaged[len(damaged) // 2] ^= 0xFF
+        _ = package_file.write_bytes(bytes(damaged))
+        seen, home, result = install(
+            current, "delivery-corrupt", fixture.second_manifest, optional=True
+        )
+        _ = package_file.write_bytes(package_bytes)
+        if result.get("packages") or gallery_urls(result):
+            problems.append(
+                f"catalog delivery: a damaged package was activated: {result.get('packages')}"
+            )
+        same_view("damaged package", reference, view(current, home))
+
+        # The patch download breaks off: one full snapshot, same core.
+        interrupt["patch"] = True
+        try:
+            seen, home, _ = install(
+                current, "delivery-interrupted", fixture.second_manifest
+            )
+        finally:
+            interrupt["patch"] = False
+        if seen != ["/v1/manifest.json", patch_path, snapshot_path]:
+            problems.append(f"catalog delivery: an interrupted patch requested {seen}")
+        delivery = cast(
+            Mapping[str, object], _installed(home)[1].get("last_delivery") or {}
+        )
+        if delivery.get("method") != "full":
+            problems.append(f"catalog delivery: interrupted delivery {dict(delivery)}")
+        same_view("interrupted patch", reference, view(current, home))
+
+        # No base: a new device never asks for the patch.
+        seen, home, _ = install(
+            current, "delivery-new-device", fixture.second_manifest, first=False
+        )
+        if seen != ["/v1/manifest.json", snapshot_path]:
+            problems.append(f"catalog delivery: a new device requested {seen}")
+        same_view("new device", reference, view(current, home))
+    except (CheckFailed, RuntimeError) as exc:
+        problems.append(f"catalog delivery: {exc}")
+    finally:
+        server.shutdown()
+        server.server_close()
+    return problems
+
+
+def _probe_constants() -> Mapping[str, object]:
+    """The source-rich fixture constants of `tests/compat/probe.py`."""
+    namespace: dict[str, object] = {"__name__": "compat_probe_constants"}
+    source = PROBE.read_text(encoding="utf-8").split("\ndef main(", 1)[0]
+    exec(compile(source, str(PROBE), "exec"), namespace)  # noqa: S102
+    return namespace
+
+
+_PROBE = _probe_constants()
+RICH_COLUMNS = tuple(cast(Sequence[str], _PROBE["RICH_COLUMNS"]))
+RICH_TITLES = tuple(
+    str(game["title"])
+    for game in cast(Sequence[Mapping[str, object]], _PROBE["SOURCE_RICH_GAMES"])
+)
+RICH_SETTINGS = ("metadata_field_order", "game_tracking_policy", "download_policy")
+RICH_GAME = "Compat Rich Choices"
+RICH_THREAD = "100201"
+ACCOUNT_MARKER = str(_PROBE["ACCOUNT_MARKER"])
+SEEDED_ACCOUNT = {"settings": ["dlsite_session", "pixeldrain_api_key"], "purchases": 1}
+NO_ACCOUNT = {"settings": [], "purchases": 0}
+
+
+def _decoded(raw: object) -> object:
+    """A stored value in comparable form; blank stays apart from `{}`."""
+    if isinstance(raw, str) and raw.strip()[:1] in ("{", "["):
+        try:
+            return cast(object, json.loads(raw))
+        except ValueError:
+            return raw
+    return raw
+
+
+def _rich_state(dump: object) -> dict[str, object]:
+    """Rich columns per game and the rich settings; fails on a duplicate title."""
+    games = _by([g for g in _games(dump) if g.get("title") in RICH_TITLES], "title")
+    settings = dump.get("settings") if isinstance(dump, Mapping) else None
+    settings = settings if isinstance(settings, Mapping) else {}
+    return {
+        "games": {
+            title: {col: _decoded(game.get(col)) for col in RICH_COLUMNS}
+            for title, game in games.items()
+        },
+        "settings": {key: _decoded(settings.get(key)) for key in RICH_SETTINGS},
+    }
+
+
+def _rich_problems(
+    name: str, want: Mapping[str, object], dump: object, *, play_status: str = ""
+) -> list[str]:
+    try:
+        got = _rich_state(dump)
+    except CheckFailed as exc:
+        return [f"{name}: {exc}"]
+    problems: list[str] = []
+    want_games = cast(Mapping[str, Mapping[str, object]], want["games"])
+    got_games = cast(Mapping[str, Mapping[str, object]], got["games"])
+    for title, columns in want_games.items():
+        game = got_games.get(title)
+        if game is None:
+            problems.append(f"{name}: {title!r} is missing")
+            continue
+        for column, value in columns.items():
+            if game.get(column) != value:
+                problems.append(
+                    f"{name}: {title}: {column} {game.get(column)!r}, expected {value!r}"
+                )
+    if got["settings"] != want["settings"]:
+        problems.append(
+            f"{name}: settings {got['settings']!r}, expected {want['settings']!r}"
+        )
+    if play_status:
+        game = _by(_games(dump), "title").get(RICH_GAME) or {}
+        if game.get("play_status") != play_status:
+            problems.append(
+                f"{name}: the older device's play status did not arrive: "
+                + repr(game.get("play_status"))
+            )
+    return problems
+
+
+def _account_problems(name: str, tree: Tree, home: Home, want: object) -> list[str]:
+    state = probe_json(tree, home, "account")
+    if state != want:
+        return [f"{name}: account data on {tree.name} is {state!r}, expected {want!r}"]
+    return []
+
+
+def _baseline_edit(baseline: Tree, home: Home) -> None:
+    """The older device marks the rich game completed (a legacy-only edit)."""
+    _ = probe(
+        baseline,
+        home,
+        "edit",
+        "--thread",
+        RICH_THREAD,
+        "--title",
+        RICH_GAME,
+        "--finished",
+        "1.1",
+        "--latest",
+        "1.1",
+        "--play-status",
+        "Completed",
+    )
+
+
+def check_source_rich(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    """Source-rich library across versions (verify-multisource-metadata-integration).
+
+    Every per-game preference column of the multisource milestone, protected
+    blanks, two DLsite editions, an offline local game and device-local
+    account data: the baseline reads new files, an older device's legacy edit
+    comes back without losing a newer choice (backup, sync file, database
+    downgrade and re-upgrade, mixed folder sync), every latest site stays one
+    the baseline knows, and account data never leaves its device.
+    """
+    here = new_home(scratch, "rich")
+    _ = probe(current, here, "seed", "--source-rich")
+    original = _rich_state(probe_json(current, here, "dump"))
+    if set(cast(Mapping[str, object], original["games"])) != set(RICH_TITLES):
+        return [f"source rich: seeded games are {sorted(original['games'])}"]
+    problems = _account_problems("source rich: seed", current, here, SEEDED_ACCOUNT)
+    backup = here.path / "rich-backup.json"
+    sync = here.path / "rich-sync.json"
+    _ = probe(current, here, "export", str(backup), str(sync))
+    for path in (backup, sync):
+        if ACCOUNT_MARKER in path.read_text(encoding="utf-8"):
+            problems.append(f"source rich: {path.name} holds device-local account data")
+    problems += [
+        f"source rich: {problem}"
+        for problem in _latest_site_problems(scratch, baseline, (backup, sync))
+    ]
+    fields = [
+        *_field_names(baseline, new_home(scratch, "rich-fields"), ("metadata",)),
+        "links",
+    ]
+    new_games = _games(probe_json(current, here, "dump"))
+
+    # New files into the baseline, its legacy edit back into this library.
+    for kind, path in (("backup", backup), ("sync", sync)):
+        there = new_home(scratch, f"rich-{kind}")
+        try:
+            _ = probe(baseline, there, "import", str(path), "--mode", kind)
+            old_games = _games(probe_json(baseline, there, "dump"))
+            problems += _compare(
+                f"source rich: {kind} into {baseline.name}",
+                [g for g in new_games if g.get("title") in RICH_TITLES],
+                [g for g in old_games if g.get("title") in RICH_TITLES],
+                fields,
+            )
+            problems += _account_problems(
+                f"source rich: {kind} into {baseline.name}", baseline, there, NO_ACCOUNT
+            )
+            _baseline_edit(baseline, there)
+            back, back_sync = there.path / "back.json", there.path / "back-sync.json"
+            _ = probe(baseline, there, "export", str(back), str(back_sync))
+            back_home = new_home(scratch, f"rich-{kind}-back")
+            _ = shutil.copytree(here.data_dir, back_home.data_dir, dirs_exist_ok=True)
+            _ = probe(
+                current,
+                back_home,
+                "import",
+                str(back if kind == "backup" else back_sync),
+                "--mode",
+                kind,
+            )
+            dump = probe_json(current, back_home, "dump")
+        except (RuntimeError, CheckFailed) as exc:
+            problems.append(f"source rich: {kind} round trip: {exc}")
+            continue
+        problems += _rich_problems(
+            f"source rich: {kind} back", original, dump, play_status="Completed"
+        )
+        problems += _account_problems(
+            f"source rich: {kind} back", current, back_home, SEEDED_ACCOUNT
+        )
+
+    # Old files: the baseline seeds the legacy part of the same library; this
+    # tree imports them into an empty library with the same legacy values.
+    old = new_home(scratch, "rich-old")
+    try:
+        _ = probe(baseline, old, "seed", "--source-rich")
+        old_backup, old_sync = old.path / "old.json", old.path / "old-sync.json"
+        _ = probe(baseline, old, "export", str(old_backup), str(old_sync))
+        old_games = _games(probe_json(baseline, old, "dump"))
+        for kind, path in (("backup", old_backup), ("sync", old_sync)):
+            fresh = new_home(scratch, f"rich-old-{kind}")
+            _ = probe(current, fresh, "import", str(path), "--mode", kind)
+            problems += _compare(
+                f"source rich: {baseline.name} {kind} into {current.name}",
+                [g for g in old_games if g.get("title") in RICH_TITLES],
+                [
+                    g
+                    for g in _games(probe_json(current, fresh, "dump"))
+                    if g.get("title") in RICH_TITLES
+                ],
+                fields,
+            )
+    except (RuntimeError, CheckFailed) as exc:
+        problems.append(f"source rich: old files: {exc}")
+
+    # Database downgrade and re-upgrade.
+    down = new_home(scratch, "rich-downgrade")
+    shutil.rmtree(down.data_dir)
+    _ = shutil.copytree(here.data_dir, down.data_dir)
+    # Two cycles: the second downgrade opens a database this tree upgraded again.
+    for cycle in (1, 2):
+        name = f"source rich: downgrade {cycle}"
+        try:
+            _baseline_edit(baseline, down)
+            dump = probe_json(current, down, "dump")
+        except (RuntimeError, CheckFailed) as exc:
+            problems.append(f"{name}: {exc}")
+            break
+        problems += _rich_problems(name, original, dump, play_status="Completed")
+        problems += _account_problems(name, current, down, SEEDED_ACCOUNT)
+
+    problems += _rich_sync_problems(scratch, baseline, current, original)
+    return problems
+
+
+def _rich_sync_problems(
+    scratch: Path, baseline: Tree, current: Tree, original: Mapping[str, object]
+) -> list[str]:
+    """A baseline device edits a legacy field; the newer choices stay here."""
+    folder = scratch / "rich-sync-folder"
+    folder.mkdir(exist_ok=True)
+    new = new_home(scratch, "rich-sync-current")
+    old = new_home(scratch, "rich-sync-baseline")
+    _ = probe(current, new, "seed", "--source-rich")
+    _ = probe(baseline, old, "dump", str(old.path / "init.json"))
+    try:
+        _sync(current, new, folder)
+        _sync(baseline, old, folder)
+        _baseline_edit(baseline, old)
+        _sync(baseline, old, folder)
+        _sync(current, new, folder)
+        _sync(baseline, old, folder)
+        dump = probe_json(current, new, "dump")
+    except (CheckFailed, RuntimeError) as exc:
+        return [f"source rich: mixed sync: {exc}"]
+    problems = _rich_problems(
+        "source rich: mixed sync", original, dump, play_status="Completed"
+    )
+    problems += _account_problems("source rich: mixed sync", baseline, old, NO_ACCOUNT)
+    problems += _account_problems(
+        "source rich: mixed sync", current, new, SEEDED_ACCOUNT
+    )
+    for path in folder.rglob("*"):
+        if path.is_file() and ACCOUNT_MARKER.encode() in path.read_bytes():
+            problems.append(f"source rich: mixed sync: {path.name} holds account data")
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
@@ -1534,6 +2043,8 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "link-sites": check_link_sites_round_trip,
     "library-features": check_library_features,
     "catalog-patch": check_catalog_patch,
+    "source-rich": check_source_rich,
+    "catalog-delivery": check_catalog_delivery,
 }
 
 
@@ -1549,6 +2060,10 @@ def main(argv: list[str]) -> int:
         try:
             with release_tree(str(args.baseline), scratch) as baseline:
                 current = current_tree()
+                # No check runs unless both trees stay in their temporary
+                # data folders.
+                for tree in (baseline, current):
+                    check_isolated(tree, new_home(scratch, f"where-{tree.name}"))
                 for name in names:
                     print(f"==> {name}", flush=True)
                     try:
@@ -1561,7 +2076,11 @@ def main(argv: list[str]) -> int:
                     if not problems:
                         print("ok", flush=True)
         except TreeBuildError as exc:
+            # A missing baseline never counts as a pass.
             print(f"FAIL could not build {args.baseline}: {exc}", file=sys.stderr)
+            return 1
+        except NotIsolated as exc:
+            print(f"FAIL {exc}", file=sys.stderr)
             return 1
     print("Compatibility check failed." if failed else "Compatibility check passed.")
     return 1 if failed else 0

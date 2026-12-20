@@ -3,7 +3,7 @@
   "games": [
     {
       "game_id": "alpha/first",
-      "revision": "2026-12-01T10:00:00Z",
+      "revision": "7abbb2a158023aeb",
       "screenshots": [
         "https://img.itch.zone/s/first-0.png",
         "https://img.itch.zone/s/first-1.png",
@@ -12,14 +12,14 @@
     },
     {
       "game_id": "beta/emptied",
-      "revision": "2026-12-01T13:00:00Z",
+      "revision": "a89e0ae9826463d2",
       "screenshots": [
         "https://img.itch.zone/s/emptied-0.png"
       ]
     },
     {
       "game_id": "beta/updated",
-      "revision": "2026-12-09T09:00:00Z",
+      "revision": "edf39ccccfc80c83",
       "screenshots": [
         "https://img.itch.zone/s/updated-v2-0.png",
         "https://img.itch.zone/s/updated-v2-1.png"
@@ -27,7 +27,7 @@
     },
     {
       "game_id": "gamma/named",
-      "revision": "2027-01-23T08:00:36Z",
+      "revision": "1c320dcfed8a1ee9",
       "screenshots": [
         "https://img.itch.zone/s/named-0.png",
         "https://img.itch.zone/s/named-1.png"

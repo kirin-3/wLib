@@ -648,6 +648,10 @@ class LibraryMixin(ApiBase):
         images get a 127.0.0.1:8183/artwork/ address that checks every
         request and redirect. Local data only.
         """
+        with database.settings_snapshot():
+            return self._get_game_screenshots_snapshot(game_id)
+
+    def _get_game_screenshots_snapshot(self, game_id: int) -> dict[str, object]:
         from core.database import get_game
         from core.game_covers import LC_IMAGE_ADDRESS
         from core.game_lookup import screenshot_urls

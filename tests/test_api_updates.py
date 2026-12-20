@@ -6293,8 +6293,10 @@ def test_bulk_notification_counts_newly_abandoned_game(monkeypatch):
 def test_lc_page_states_never_decide_for_a_game_with_an_f95_thread(monkeypatch):
     update_setting("lc_enabled", "true")
     api = Api()
+    # add_game starts a metadata fetch thread; it would outlive the test and
+    # contact the real F95 site.
     monkeypatch.setattr(
-        api, "_fetch_metadata_after_add", lambda *_args, **_kwargs: None, raising=False
+        api, "_fetch_added_game_metadata", lambda *_args, **_kwargs: None
     )
     monkeypatch.setattr("core.game_lookup.f95_for_lc", lambda _lc_id: None)
     f95_entry = {

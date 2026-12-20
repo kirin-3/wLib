@@ -9,6 +9,10 @@ async (page) => {
   const keys = ["wlib-mock-games", "wlib-mock-settings", "wlib-mock-store-gallery", "wlib-mock-gallery-choice", "wlib-mock-cover-candidates", "wlib-theme", "wlib-tv-mode", "wlib-interface-scale", "wlib-ui-motion"];
   const previous = await page.evaluate((keys) => keys.map((key) => [key, localStorage.getItem(key)]), keys);
   const previousUrl = page.url();
+  // Serve the synthetic forum screenshot without contacting an image host.
+  await page.route("https://attachments.f95zone.to/2026/01/one.png", route => route.fulfill({
+    contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10"/>',
+  }));
   const pageErrors = [];
   const onError = (error) => pageErrors.push(error.message);
   page.on("pageerror", onError);

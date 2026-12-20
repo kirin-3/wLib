@@ -53,7 +53,9 @@ class GalleryReference(TypedDict):
 # listing ID is written there. A reference counts only while the core row has
 # the revision it was read at.
 _REVISIONS: dict[str, tuple[str, str, str]] = {
-    "itch": ("itch_games", "id", "updated_at"),
+    # itch.io: the digest of the screenshots (not the feed date, which a game
+    # read only from a forum post lacks).
+    "itch": ("itch_games", "id", "asset_revision"),
     "dlsite": ("dlsite_works", "product_id", "details_checked_at"),
     "steam": ("steam_apps", "app_id", "asset_revision"),
     "vndb": ("vndb_vns", "vn_id", "asset_revision"),

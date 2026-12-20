@@ -393,6 +393,11 @@ def test_be6_mono_installed_hides_uud(tmp_path: Path, network: list[str]) -> Non
 def test_cancelled_scan_is_not_kept(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    def offline(_url: str) -> object:
+        raise OSError("Network is unreachable")
+
+    # The state call reads pack releases; keep it off the real GitHub API.
+    monkeypatch.setattr(unity_tools, "fetch_json", offline)
     folder, game_id = mono_game(tmp_path, ["MosaicField"])
     for index in range(1, 4):
         (folder / "Game_Data" / f"level{index}").write_bytes(

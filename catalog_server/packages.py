@@ -82,8 +82,8 @@ def _current_itch_revisions(catalog: CatalogStore) -> dict[str, str]:
     rows = cast(
         list[tuple[str, str]],
         catalog.conn.execute(
-            "SELECT id, updated_at FROM itch_games "
-            + "WHERE removed_at IS NULL AND updated_at IS NOT NULL"
+            "SELECT id, asset_revision FROM itch_games "
+            + "WHERE removed_at IS NULL AND asset_revision IS NOT NULL"
         ).fetchall(),
     )
     return {str(game_id): str(updated_at) for game_id, updated_at in rows}
@@ -93,7 +93,8 @@ def gallery_listings(catalog: CatalogStore, state: StateStore) -> list[GalleryLi
     """The staged itch.io screenshots that still describe the core's listing.
 
     A staged entry joins only the live core row with the same ID and the same
-    revision (the game's `updated_at` when it was read). Orphaned, removed and
+    revision (the core's `asset_revision`: the digest of the screenshots the
+    last data.json read found). Orphaned, removed and
     changed games are left out, so their references wait for the next read.
     Only https links on itch.io image hosts go out, each once per listing, in
     page order, at most MAX_GALLERY_IMAGES.

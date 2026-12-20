@@ -21,10 +21,10 @@ async page => {
   // that delete have danger text, and Uninstall never takes the first focus.
   const menu = dialog.getByRole('menu', {name:'Game actions'});
   const items = (await menu.getByRole('menuitem').allInnerTexts()).map(text => text.trim());
-  check(JSON.stringify(items) === JSON.stringify(['Move…', 'Uninstall…', 'Remove from library']), `More menu order: ${items}`);
-  check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === 'Move…', 'Move, not Uninstall, must take the first focus');
+  check(JSON.stringify(items) === JSON.stringify(['Open folder', 'Move…', 'Uninstall…', 'Remove from library']), `More menu order: ${items}`);
+  check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === 'Open folder', 'Open folder must take the first focus');
   const danger = await menu.getByRole('menuitem').evaluateAll(els => els.map(el => el.classList.contains('popover-item--danger')));
-  check(JSON.stringify(danger) === JSON.stringify([false, true, true]), `Danger items: ${danger}`);
+  check(JSON.stringify(danger) === JSON.stringify([false, false, true, true]), `Danger items: ${danger}`);
   await page.keyboard.press('Escape');
   check(await dialog.isVisible() && await more.getAttribute('aria-expanded') === 'false', 'Escape must close only the menu');
   await more.click();

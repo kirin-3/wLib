@@ -16,7 +16,7 @@ async (page) => {
       primary_source: "lc",
     }]));
   });
-  await page.goto("http://127.0.0.1:5173/");
+  await page.goto(new URL("/", page.url()).href);
   const title = page.getByRole("button", { name: "Two threads", exact: true });
   await title.click();
   // Turn on/off are in the source controls (redesign-game-source-management).
@@ -34,7 +34,7 @@ async (page) => {
   await ownLc.getByText("Primary", { exact: true }).waitFor();
   const stored = await page.evaluate(() => JSON.parse(localStorage.getItem("wlib-mock-games"))[0]);
   if (stored.lc_mode !== "on" || !stored.lc_url.endsWith("/200/")) throw new Error("The LC choice did not persist");
-  await page.goto("http://127.0.0.1:5173/#/settings");
+  await page.goto(new URL("/#/settings", page.url()).href);
   const discovery = page.getByText("Find LewdCorner threads", { exact: true });
   for (const colorScheme of ["light", "dark"]) {
     await page.emulateMedia({ colorScheme });

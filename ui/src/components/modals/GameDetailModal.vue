@@ -3059,6 +3059,9 @@ const onDetailScroll = () => {
   if (scrollTop !== lastScrollTop) scrollDirection = scrollTop > lastScrollTop ? 1 : -1;
   lastScrollTop = scrollTop;
   const compact = isHeaderCompact(scrollTop);
+  if (!compact && headerCompact.value && compactBar.value?.contains(document.activeElement)) {
+    detailHeader.value?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
+  }
   if (compact !== headerCompact.value) headerCompact.value = compact;
   scheduleHeaderSettle();
 };
@@ -4078,6 +4081,7 @@ const removeAttachment = async (name: string) => {
       role="dialog"
       aria-modal="true"
       aria-labelledby="game-detail-title"
+      data-controller-panels
       tabindex="-1"
       @keydown="onDialogKeydown"
       class="modal-content relative flex h-[min(calc(var(--app-vh)*0.9),52rem)] w-full max-w-[56rem] flex-col overflow-hidden rounded-xl"
@@ -4128,7 +4132,7 @@ const removeAttachment = async (name: string) => {
 
       <div ref="scrollBody" class="modal-scroll-body detail-scroller min-h-0 flex-1 overflow-y-auto" data-controller-scroll @scroll.passive="onDetailScroll" @pointerdown="scrollPointerHeld = true">
       <!-- Compact header: shows when the tab content scrolls down. The full header scrolls under it. -->
-      <div ref="compactBar" class="detail-compact-bar" :class="{ 'is-visible': headerCompact }" data-testid="game-detail-compact-bar">
+      <div ref="compactBar" class="detail-compact-bar" :class="{ 'is-visible': headerCompact }" :inert="!headerCompact" data-testid="game-detail-compact-bar">
         <button type="button" class="compact-identity" :aria-label="`Show the full header of ${title || game.title || 'this game'}`" title="Back to top" @click="scrollDetailToTop">
           <span class="compact-cover" aria-hidden="true">
             <img v-if="hasCoverImage" :src="displayedCover" alt="" />
@@ -6869,6 +6873,7 @@ const removeAttachment = async (name: string) => {
       </div>
 
       <div
+        data-controller-footer
         class="detail-footer px-6 py-4"
         style="border-top: 1px solid var(--border); background: var(--bg-inset)"
       >

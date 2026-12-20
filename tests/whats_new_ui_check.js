@@ -63,10 +63,10 @@ async (page) => {
       await entries().first().waitFor();
       await page.getByTestId("whats-new-not-installed").nth(1).waitFor();
       const versions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-      check(versions.slice(0, 3).join() === "1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
+      check(versions.slice(0, 5).join() === "1.4.0,1.3.0,1.2.0,1.1.0,1.0.0", `Order: ${versions.join()}`);
       check(versions.includes("0.4.0") && !versions.includes("0.4.1") && !versions.includes("0.4.3"), `Hotfixes must not show: ${versions.join()}`);
-      check(await page.getByTestId("whats-new-not-installed").count() === 2, "Two newer entries must be not installed");
-      check(await page.getByTestId("whats-new-open-updates").count() === 2, "Newer entries need Open Updates");
+      check(await page.getByTestId("whats-new-not-installed").count() === 4, "Four newer entries must be not installed");
+      check(await page.getByTestId("whats-new-open-updates").count() === 4, "Newer entries need Open Updates");
       const installed = await page.getByTestId("whats-new-installed").evaluate((el) => el.closest("article")?.dataset.version);
       check(installed === "1.0.0", `Installed entry: ${installed}`);
       const open = await page.locator("details[data-testid=whats-new-fixes]").evaluateAll((els) => els.filter((d) => d.open).length);
@@ -78,9 +78,10 @@ async (page) => {
         return c !== getComputedStyle(el.closest("article")).backgroundColor;
       });
       check(contrast, "Heading color must differ from card background");
-      await page.locator(".release-notes-md a", { hasText: "user guide" }).first().click();
+      await entries().filter({ hasText: "Issue #90" }).locator("summary").first().click();
+      await page.locator(".release-notes-md a", { hasText: "Issue #90" }).first().click();
       const opened = await page.evaluate(() => window.__opened);
-      check(opened.length === 1 && opened[0] === "https://github.com/kirin-3/wLib/wiki", `Link must open externally: ${opened}`);
+      check(opened.length === 1 && opened[0] === "https://github.com/kirin-3/wLib/issues/90", `Link must open externally: ${opened}`);
       check(page.url().includes("#/whats-new"), "Link click must not navigate the app");
     }
 
@@ -95,12 +96,12 @@ async (page) => {
       order.push(await page.evaluate(() => document.activeElement?.tagName + (document.activeElement?.closest("article")?.dataset.version ? `@${document.activeElement.closest("article").dataset.version}` : "")));
       if (order.at(-1).startsWith("SUMMARY")) break;
     }
-    check(order.at(-1) === "SUMMARY@1.2.0", `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
+    check(order.at(-1) === "SUMMARY@1.4.0", `Tab must reach the first Fixes toggle: ${order.join(" > ")}`);
     await page.keyboard.press("Enter");
     check(await page.locator("details[data-testid=whats-new-fixes]").first().evaluate((d) => d.open), "Enter must open Fixes");
     await page.keyboard.press("Tab");
     const afterFixes = await page.evaluate(() => document.activeElement?.closest("article")?.dataset.version);
-    check(afterFixes === "1.1.0", `Tab after Fixes must reach the next entry: ${afterFixes}`);
+    check(afterFixes === "1.3.0", `Tab after Fixes must reach the next entry: ${afterFixes}`);
 
     // 3. Controller: moves reach the Fixes toggle, A opens it.
     phase = "controller";
@@ -123,8 +124,8 @@ async (page) => {
     await entries().first().waitFor();
     await page.waitForTimeout(300);
     const offlineVersions = await entries().evaluateAll((els) => els.map((el) => el.dataset.version));
-    check(offlineVersions[0] === "1.0.0", `Offline first entry: ${offlineVersions[0]}`);
-    check(!(await page.getByTestId("whats-new-not-installed").count()), "Offline page must not list newer releases");
+    check(offlineVersions[0] === "1.4.0" && offlineVersions.includes("1.0.0"), `Offline first entry: ${offlineVersions[0]}`);
+    check(await page.getByTestId("whats-new-not-installed").count() === 4, "Offline page identifies newer bundled notes");
     check(!(await page.getByRole("alert").count()), "Offline page must not show an error");
 
     // 5. Updates card: notes only, See what's new opens the page.
