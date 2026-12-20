@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 import threading
 from collections.abc import Callable, Mapping
-from typing import TypedDict
+from typing import TypedDict, cast
 
 from core import display_server, gamescope, steam_env
 from core.database import normalize_launch_mode
@@ -23,6 +23,49 @@ class _OptionalLaunchOptions(TypedDict, total=False):
     display_mode: DisplayMode
     display_mode_skip: str
     easyrpg_mode: str
+
+
+def _session_launch_version(
+    stored_game: Mapping[str, object], target_path: str, game_id: int | None
+) -> tuple[str, bool]:
+    """(session_version, other_version) for a tracked launch.
+
+    `other_version` is True for a version target whose version differs from
+    the installed one: its sessions must not move the last played version.
+    """
+    default_version = str(stored_game.get("version") or "")
+    if game_id is None or not target_path:
+        return default_version, False
+    normalized_target = _normalize_compare_path(target_path)
+    canonical = _normalize_compare_path(stored_game.get("exe_path"))
+    if canonical and normalized_target == canonical:
+        return default_version, False
+    from core.database import is_version_launch_target, list_game_launch_targets
+
+    raw_targets = stored_game.get("launch_targets")
+    targets: list[Mapping[str, object]]
+    if isinstance(raw_targets, list):
+        targets = [
+            cast(Mapping[str, object], t)
+            for t in cast(list[object], raw_targets)
+            if isinstance(t, Mapping)
+        ]
+    else:
+        targets = [
+            cast(Mapping[str, object], t) for t in list_game_launch_targets(game_id)
+        ]
+    for target in targets:
+        if not is_version_launch_target(target):
+            continue
+        if _normalize_compare_path(target.get("exe_path")) == normalized_target:
+            from core.versions import normalize_version
+
+            target_version = str(target.get("version") or "")
+            other = normalize_version(target_version) != normalize_version(
+                default_version
+            )
+            return target_version, other
+    return default_version, False
 
 
 def _normalize_compare_path(value: object) -> str:
@@ -133,7 +176,11 @@ def launch_tracked(
         # When nothing else exists either, pass the request through so the
         # launcher reports the missing file (and mocked launchers in tests
         # still see the requested path).
-        from core.database import get_all_games, list_game_launch_targets
+        from core.database import (
+            get_all_games,
+            is_version_launch_target,
+            list_game_launch_targets,
+        )
 
         canonical_path = next(
             (
@@ -148,6 +195,7 @@ def launch_tracked(
             *[
                 os.path.expanduser(str(t.get("exe_path") or "").strip())
                 for t in list_game_launch_targets(game_id)
+                if not is_version_launch_target(t)
             ],
         ]
         existing = [
@@ -310,7 +358,9 @@ def launch_tracked(
             os.close(lock_fd)
             lock_fd = None
 
-    launch_version = str(stored_game.get("version") or "")
+    launch_version, other_version = _session_launch_version(
+        stored_game, target_path, game_id
+    )
     session_id: int | None = None
     session_failed = False
     session_lock = threading.Lock()
@@ -324,6 +374,10 @@ def launch_tracked(
             if session_id is None:
                 # No journal row could be created; still count the playtime.
                 update_playtime(game_id, delta)
+            elif other_version:
+                last_played_version = record_play_tick(
+                    game_id, session_id, delta, is_final, update_last_played=False
+                )
             else:
                 last_played_version = record_play_tick(
                     game_id, session_id, delta, is_final

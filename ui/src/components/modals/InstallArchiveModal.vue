@@ -14,7 +14,7 @@ import { turnedOffText, updateModLines } from "../../utils/gameMods";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, type InstallArchiveSeed } from "../../utils/installArchive";
-import { defaultTargetLabel, isInstalled } from "../../utils/libraryGames";
+import { defaultTargetLabel, getOrdinaryLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import PathStatus from "../PathStatus.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
@@ -74,6 +74,7 @@ const libraryFolder = ref("");
 const libraryFolders = ref<LibraryFolder[]>([]);
 const folderEdited = ref(false);
 const targetId = ref<number | null>(null);
+const updatableTargets = computed(() => getOrdinaryLaunchTargets(target.value?.launch_targets));
 const ownTargetsInside = ref<string[]>([]);
 const libraryFolderMissing = ref(false);
 // The game being updated lies outside every listed library folder.
@@ -780,11 +781,11 @@ watch(phase, (next, prev) => {
           <p v-if="addLibraryFolderError" style="color: var(--error-text)">{{ addLibraryFolderError }}</p>
           </div>
         </div>
-        <div v-if="target?.launch_targets?.length" class="space-y-2">
+        <div v-if="updatableTargets.length" class="space-y-2">
           <label for="install-part" class="text-sm">Part to update</label>
           <select id="install-part" v-model="targetId" @change="inspect()" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
             <option :value="null">{{ defaultTargetLabel(target) }}</option>
-            <option v-for="part in target.launch_targets" :key="part.id" :value="part.id">{{ part.label }}</option>
+            <option v-for="part in updatableTargets" :key="part.id" :value="part.id">{{ part.label }}</option>
           </select>
         </div>
         <p v-if="ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>

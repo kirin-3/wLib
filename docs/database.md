@@ -288,15 +288,18 @@ and Steam account settings are not exported or synced. See [Steam shortcuts and 
 for how shortcut files are updated.
 
 ### Table: `game_launch_targets`
-Stores additional executable targets for games that ship with multiple playable parts. The canonical default executable remains `games.exe_path`; this table only contains extra named targets.
+Stores additional executable targets for games that ship with multiple playable parts or hold extra installed versions. The canonical default executable remains `games.exe_path`; this table only contains extra named targets.
 
 | Column | Type | Description |
 |--------|------|-------------|
 | `id` | `INTEGER` | Primary Key. |
 | `game_id` | `INTEGER` | Parent `games.id`. Deleted automatically with the parent game. |
-| `label` | `TEXT` | User-facing target name, such as `Part 2` or `Bonus`. |
+| `label` | `TEXT` | User-facing target name, such as `Part 2`, `Bonus`, or `v0.8.2`. |
 | `exe_path` | `TEXT` | Absolute path to the additional executable. |
-| `sort_order` | `INTEGER` | Display order after the canonical default target. |
+| `sort_order` | `INTEGER` | Display order after the canonical default target (for ordinary targets). |
+| `version` | `TEXT NOT NULL DEFAULT ''` | Version string of a version target, or empty for ordinary targets (or kept versions whose version text was unknown). Added additively by `_migrate_schema()`. |
+| `install_root` | `TEXT NOT NULL DEFAULT ''` | Install folder of a version target when known (`''` means detect when needed). Checked against the host on backup import like executable paths. Added additively by `_migrate_schema()`. |
+| `version_kind` | `TEXT NOT NULL DEFAULT ''` | `''` for an ordinary target, `kept` for a version kept by an update, or `installed` for a version installed or manually marked by the user. Any non-empty kind makes the row a version target even when `version` is empty; unknown non-empty kinds written by a newer wLib read as `installed`. Added additively by `_migrate_schema()`. |
 | `created_at` | `TIMESTAMP` | ISO timestamp when the target was created. |
 | `updated_at` | `TIMESTAMP` | ISO timestamp when the target was last changed. |
 

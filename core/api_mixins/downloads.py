@@ -1042,7 +1042,11 @@ class DownloadsMixin(ApiBase):
                 archive_stem(archive_path)
             )
 
-        from core.database import get_library_folders, list_game_launch_targets
+        from core.database import (
+            get_library_folders,
+            is_version_launch_target,
+            list_game_launch_targets,
+        )
         from core.game_saves import is_within
 
         folders, default = get_library_folders()
@@ -1094,6 +1098,11 @@ class DownloadsMixin(ApiBase):
                 return {
                     "success": False,
                     "error": "The launch target does not belong to this game.",
+                }
+            if is_version_launch_target(chosen):
+                return {
+                    "success": False,
+                    "error": "Version targets cannot be replaced by an update.",
                 }
             old_exe = os.path.abspath(os.path.expanduser(str(chosen["exe_path"])))
             old_folder = os.path.dirname(old_exe)

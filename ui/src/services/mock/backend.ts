@@ -35,7 +35,14 @@ import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealthResponse, mockUpdateStatusForSourceHealth } from "./sourceHealth";
 import { isRecord, readMockGames } from "./games";
-import { nextMockLaunchTargetId, readMockLaunchTargets, sortMockLaunchTargets, writeMockLaunchTargets } from "./launchTargets";
+import {
+  detectMockLaunchTargetRoot,
+  formatMockVersionTargetLabel,
+  nextMockLaunchTargetId,
+  readMockLaunchTargets,
+  sortMockLaunchTargets,
+  writeMockLaunchTargets,
+} from "./launchTargets";
 import { mockRpgmSaves } from "./rpgm";
 import { MockRpgmPlugins } from "./rpgmPlugins";
 import { MockWebMedia } from "./webMedia";
@@ -2577,6 +2584,7 @@ export class MockBackend {
         const gameTargets = readMockLaunchTargets().filter((t) => t.game_id === gameId);
         const chosen = gameTargets.find((t) => t.id === targetId);
         if (targetId !== null && !chosen) return { success: false, error: "The launch target does not belong to this game." };
+        if (targetId !== null && chosen?.version_kind) return { success: false, error: "Version targets cannot be replaced by an update." };
         const oldFolder = (chosen?.exe_path || game?.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
         const matches = settings.library_folders.filter((p) => oldFolder === p || oldFolder.startsWith(`${p.replace(/[/\\]+$/, "")}/`)).sort((a, b) => b.length - a.length);
         const folder = typeof args[3] === "string" && args[3] ? args[3] : matches[0] || settings.library_folder;
@@ -3286,10 +3294,27 @@ export class MockBackend {
         const gameId = Number(args[0]);
         return sortMockLaunchTargets(readMockLaunchTargets().filter((target) => target.game_id === gameId));
       }
+      case "detect_launch_target_root": {
+        const gameId = Number(args[0]);
+        if (!Number.isInteger(gameId) || gameId < 1 || !readMockGames().some((game) => game.id === gameId)) {
+          return {
+            success: false,
+            mock: true,
+            error: "Parent game was not found",
+            error_code: "game_not_found",
+          };
+        }
+        const exePath = typeof args[1] === "string" ? args[1].trim() : "";
+        const detected = detectMockLaunchTargetRoot(exePath);
+        return { success: true, mock: true, ...detected };
+      }
       case "create_launch_target": {
         const gameId = Number(args[0]);
-        const label = typeof args[1] === "string" ? args[1].trim() : "";
+        let label = typeof args[1] === "string" ? args[1].trim() : "";
         const exePath = typeof args[2] === "string" ? args[2].trim() : "";
+        const rawVersion = args[4];
+        const rawKind = args[5];
+        const rawRoot = args[6];
         // game_launch_targets has a FOREIGN KEY on games(id), so the backend
         // reports a missing parent game instead of creating an orphan target.
         if (!Number.isInteger(gameId) || gameId < 1 || !readMockGames().some((game) => game.id === gameId)) {
@@ -3299,6 +3324,32 @@ export class MockBackend {
             error: "Parent game was not found",
             error_code: "game_not_found",
           };
+        }
+        let version = typeof rawVersion === "string" ? rawVersion.trim() : "";
+        const kindText = typeof rawKind === "string" ? rawKind.trim() : "";
+        if (kindText !== "" && kindText !== "kept" && kindText !== "installed") {
+          return {
+            success: false,
+            mock: true,
+            error: "Launch target version kind must be empty, 'kept', or 'installed'",
+            error_code: "invalid_target",
+          };
+        }
+        let versionKind: "" | "kept" | "installed" = kindText;
+        let installRoot = typeof rawRoot === "string" ? rawRoot.trim() : "";
+        if (version && !versionKind) {
+          versionKind = "installed";
+        }
+        if (!versionKind) {
+          version = "";
+          installRoot = "";
+        } else {
+          if (!label) {
+            label = formatMockVersionTargetLabel(version);
+          }
+          if (versionKind === "installed" && !installRoot && exePath) {
+            installRoot = detectMockLaunchTargetRoot(exePath).install_root;
+          }
         }
         if (!label || !exePath) {
           return {
@@ -3320,6 +3371,9 @@ export class MockBackend {
           label,
           exe_path: exePath,
           sort_order: Number.isFinite(requestedOrder) ? Math.max(0, Math.trunc(requestedOrder)) : fallbackOrder,
+          version,
+          install_root: installRoot,
+          version_kind: versionKind,
           created_at: now,
           updated_at: now,
         };
@@ -3368,6 +3422,65 @@ export class MockBackend {
         if (Object.prototype.hasOwnProperty.call(fields, "sort_order")) {
           const sortOrder = Number(fields.sort_order);
           nextTarget.sort_order = Number.isFinite(sortOrder) ? Math.max(0, Math.trunc(sortOrder)) : nextTarget.sort_order;
+        }
+        const hasVersion = Object.prototype.hasOwnProperty.call(fields, "version");
+        const hasKind = Object.prototype.hasOwnProperty.call(fields, "version_kind");
+        const hasRoot = Object.prototype.hasOwnProperty.call(fields, "install_root");
+        const notAVersion = fields.not_a_version === true;
+        const cleanVersion = hasVersion
+          ? (typeof fields.version === "string" ? fields.version.trim() : "")
+          : (existingTarget.version ?? "");
+        const cleanRoot = hasRoot
+          ? (typeof fields.install_root === "string" ? fields.install_root.trim() : "")
+          : (existingTarget.install_root ?? "");
+        const curKind = existingTarget.version_kind ?? "";
+        if (notAVersion) {
+          nextTarget.version = "";
+          nextTarget.version_kind = "";
+          nextTarget.install_root = "";
+        } else if (hasKind) {
+          const rawKind = typeof fields.version_kind === "string" ? fields.version_kind.trim() : "";
+          if (rawKind !== "" && rawKind !== "kept" && rawKind !== "installed") {
+            return { success: false, mock: true, error: "Launch target version kind must be empty, 'kept', or 'installed'", error_code: "invalid_target" };
+          }
+          if (!rawKind) {
+            nextTarget.version = "";
+            nextTarget.version_kind = "";
+            nextTarget.install_root = "";
+          } else {
+            nextTarget.version_kind = rawKind;
+            nextTarget.version = cleanVersion;
+            nextTarget.install_root = hasRoot
+              ? cleanRoot
+              : rawKind === "installed"
+                ? detectMockLaunchTargetRoot(nextTarget.exe_path).install_root
+                : (existingTarget.install_root ?? "");
+          }
+        } else if (hasVersion) {
+          if (!curKind) {
+            if (cleanVersion) {
+              nextTarget.version = cleanVersion;
+              nextTarget.version_kind = "installed";
+              nextTarget.install_root = hasRoot
+                ? cleanRoot
+                : detectMockLaunchTargetRoot(nextTarget.exe_path).install_root;
+            } else {
+              nextTarget.version = "";
+              nextTarget.version_kind = "";
+              nextTarget.install_root = "";
+            }
+          } else {
+            nextTarget.version = cleanVersion;
+            nextTarget.install_root = hasRoot
+              ? cleanRoot
+              : curKind === "installed" || !existingTarget.install_root || nextTarget.exe_path !== existingTarget.exe_path
+                ? detectMockLaunchTargetRoot(nextTarget.exe_path).install_root
+                : (existingTarget.install_root ?? "");
+          }
+        } else if (hasRoot) {
+          nextTarget.install_root = curKind ? cleanRoot : "";
+        } else if (nextTarget.exe_path !== existingTarget.exe_path && curKind === "installed") {
+          nextTarget.install_root = detectMockLaunchTargetRoot(nextTarget.exe_path).install_root;
         }
         nextTarget.updated_at = new Date().toISOString();
         targets[index] = nextTarget;

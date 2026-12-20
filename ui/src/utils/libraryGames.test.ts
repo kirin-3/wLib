@@ -8,8 +8,11 @@ import {
   formatLibrarySummary,
   formatPlaytime,
   defaultTargetLabel,
+  formatVersionTargetLabel,
   getEffectiveLaunchTargets,
+  getOrdinaryLaunchTargets,
   hasAdditionalLaunchTargets,
+  isVersionLaunchTarget,
   compareLibraryGames,
   recentActivityTime,
   naturalCompare,
@@ -515,6 +518,79 @@ test("getEffectiveLaunchTargets names the default entry", () => {
   });
   assert.equal(targets[0]?.label, "Season 1");
   assert.equal(targets[0]?.isDefault, true);
+});
+
+test("version targets format default labels and order versions newest first before ordinary targets", () => {
+  assert.equal(formatVersionTargetLabel("0.8.2"), "v0.8.2");
+  assert.equal(formatVersionTargetLabel("v0.8.2"), "v0.8.2");
+  assert.equal(formatVersionTargetLabel(""), "Previous version");
+
+  const targets = getEffectiveLaunchTargets({
+    id: 10,
+    exe_path: "/g/0.9/Game.sh",
+    version: "0.9",
+    default_target_label: "",
+    launch_targets: [
+      { id: 1, game_id: 10, label: "Config", exe_path: "/g/0.9/Config.sh", sort_order: 0 },
+      { id: 2, game_id: 10, label: "v0.7", exe_path: "/g/0.7/Game.sh", sort_order: 1, version: "0.7", version_kind: "kept", created_at: "2026-01-01T00:00:00Z" },
+      { id: 3, game_id: 10, label: "v0.8", exe_path: "/g/0.8/Game.sh", sort_order: 2, version: "0.8", version_kind: "installed", created_at: "2026-01-02T00:00:00Z" },
+    ],
+  });
+  assert.deepEqual(
+    targets.map((t) => ({ label: t.label, isVersion: t.isVersion, sep: t.separatorBefore })),
+    [
+      { label: "v0.9 (default)", isVersion: undefined, sep: undefined },
+      { label: "v0.8", isVersion: true, sep: undefined },
+      { label: "v0.7", isVersion: true, sep: undefined },
+      { label: "Config", isVersion: false, sep: true },
+    ],
+  );
+  assert.deepEqual(
+    getOrdinaryLaunchTargets([
+      { id: 1, game_id: 10, label: "Config", exe_path: "/g/Config.sh", sort_order: 0 },
+      { id: 2, game_id: 10, label: "v0.8", exe_path: "/g/0.8/Game.sh", sort_order: 1, version: "0.8", version_kind: "kept" },
+    ]).map((t) => t.label),
+    ["Config"],
+  );
+});
+
+test("version targets fall back to newest created first when version order is unknown", () => {
+  const targets = getEffectiveLaunchTargets({
+    id: 11,
+    exe_path: "/g/cur/Game.sh",
+    version: "",
+    default_target_label: "",
+    launch_targets: [
+      { id: 1, game_id: 11, label: "Alpha", exe_path: "/g/a/Game.sh", sort_order: 0, version: "Alpha", version_kind: "installed", created_at: "2026-01-01T10:00:00Z" },
+      { id: 2, game_id: 11, label: "Japanese", exe_path: "/g/jp/Game.sh", sort_order: 1, version: "0.8", version_kind: "installed", created_at: "2026-01-03T10:00:00Z" },
+      { id: 3, game_id: 11, label: "Previous version", exe_path: "/g/old/Game.sh", sort_order: 2, version: "", version_kind: "kept", created_at: "2026-01-02T10:00:00Z" },
+    ],
+  });
+  assert.deepEqual(
+    targets.map((t) => t.label),
+    ["Default", "Japanese", "Previous version", "Alpha"],
+  );
+  assert.equal(targets.some((t) => t.separatorBefore), false);
+});
+
+test("games without version targets keep Default label and exact sort_order without separators", () => {
+  const targets = getEffectiveLaunchTargets({
+    id: 12,
+    exe_path: "/g/Game.sh",
+    version: "0.9",
+    default_target_label: "",
+    launch_targets: [
+      { id: 2, game_id: 12, label: "Ep2", exe_path: "/g/Ep2.sh", sort_order: 1 },
+      { id: 1, game_id: 12, label: "Config", exe_path: "/g/Config.sh", sort_order: 0 },
+    ],
+  });
+  assert.deepEqual(
+    targets.map((t) => t.label),
+    ["Default", "Config", "Ep2"],
+  );
+  assert.equal(targets.some((t) => t.separatorBefore), false);
+  assert.equal(isVersionLaunchTarget({ version_kind: "" }), false);
+  assert.equal(isVersionLaunchTarget({ version_kind: "kept" }), true);
 });
 
 test("automatic developer and language tags filter and search without being stored", () => {

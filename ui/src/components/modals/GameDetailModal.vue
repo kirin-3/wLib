@@ -130,7 +130,7 @@ import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
-import { defaultTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, weightedRating, type GameOwnership } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, isVersionLaunchTarget, launchTargetDisplayLabel, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, weightedRating, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
   DEVELOPMENT_STATUS_LABELS,
@@ -1524,15 +1524,46 @@ const executableModifiedRequestId = ref(0);
 const launchTargets = ref<LaunchTarget[]>([]);
 const newTargetLabel = ref("");
 const newTargetPath = ref("");
+const newTargetVersion = ref("");
+const newTargetDetectedRoot = ref("");
 const showAddLaunchTarget = ref(false);
 const editingTargetId = ref<number | null>(null);
 const editTargetLabel = ref("");
 const editTargetPath = ref("");
+const editTargetVersion = ref("");
+const editTargetDetectedRoot = ref("");
 const loadingLaunchTargets = ref(false);
 const savingTargetId = ref<number | null>(null);
 const deletingTargetId = ref<number | null>(null);
 const addingLaunchTarget = ref(false);
 const reorderingLaunchTargets = ref(false);
+let newRootDetectSeq = 0;
+let editRootDetectSeq = 0;
+
+const groupedLaunchTargets = computed(() => splitLaunchTargets(launchTargets.value));
+const orderedLaunchTargets = computed(() => [
+  ...groupedLaunchTargets.value.versions,
+  ...groupedLaunchTargets.value.ordinary,
+]);
+const defaultTargetDisplayLabel = computed(() =>
+  defaultTargetLabel({
+    default_target_label: defaultLabel.value,
+    version: version.value,
+    launch_targets: launchTargets.value,
+  }),
+);
+const editingTarget = computed(
+  () => launchTargets.value.find((item) => item.id === editingTargetId.value) ?? null,
+);
+const showNewDetectedFolder = computed(
+  () => Boolean(newTargetVersion.value.trim() && newTargetPath.value.trim() && newTargetDetectedRoot.value),
+);
+const showEditDetectedFolder = computed(() => {
+  const target = editingTarget.value;
+  if (!target) return false;
+  const isVer = Boolean(editTargetVersion.value.trim()) || isVersionLaunchTarget(target);
+  return isVer && Boolean(editTargetPath.value.trim() && editTargetDetectedRoot.value);
+});
 // Collections: each chip saves the membership at once.
 const collectionOptions = ref<string[]>([]);
 const collectionMembership = ref<string[]>([]);
@@ -3414,10 +3445,72 @@ const saveDefaultTargetLabel = async () => {
   }
 };
 
+const refreshNewTargetDetectedRoot = async () => {
+  const seq = ++newRootDetectSeq;
+  const gameId = props.game?.id;
+  const exe = newTargetPath.value.trim();
+  const ver = newTargetVersion.value.trim();
+  if (!showAddLaunchTarget.value || typeof gameId !== "number" || !exe || !ver) {
+    newTargetDetectedRoot.value = "";
+    return;
+  }
+  try {
+    const res = await api.detectLaunchTargetRoot(gameId, exe, ver);
+    if (seq !== newRootDetectSeq) return;
+    newTargetDetectedRoot.value = res.success && res.install_root ? res.install_root : "";
+  } catch {
+    if (seq === newRootDetectSeq) newTargetDetectedRoot.value = "";
+  }
+};
+
+const refreshEditTargetDetectedRoot = async () => {
+  const seq = ++editRootDetectSeq;
+  const gameId = props.game?.id;
+  const target = editingTarget.value;
+  const exe = editTargetPath.value.trim();
+  const ver = editTargetVersion.value.trim();
+  if (!target || typeof gameId !== "number" || !exe) {
+    editTargetDetectedRoot.value = "";
+    return;
+  }
+  const isVer = Boolean(ver) || isVersionLaunchTarget(target);
+  if (!isVer) {
+    editTargetDetectedRoot.value = "";
+    return;
+  }
+  if (
+    target.version_kind === "kept" &&
+    target.install_root &&
+    exe === target.exe_path
+  ) {
+    editTargetDetectedRoot.value = target.install_root;
+    return;
+  }
+  try {
+    const res = await api.detectLaunchTargetRoot(gameId, exe, ver);
+    if (seq !== editRootDetectSeq) return;
+    editTargetDetectedRoot.value = res.success && res.install_root ? res.install_root : "";
+  } catch {
+    if (seq === editRootDetectSeq) editTargetDetectedRoot.value = "";
+  }
+};
+
+watch([showAddLaunchTarget, newTargetPath, newTargetVersion], () => {
+  void refreshNewTargetDetectedRoot();
+});
+
+watch([editingTargetId, editTargetPath, editTargetVersion], () => {
+  void refreshEditTargetDetectedRoot();
+});
+
 const startAddLaunchTarget = () => {
   editingTargetId.value = null;
   editTargetLabel.value = "";
   editTargetPath.value = "";
+  editTargetVersion.value = "";
+  editTargetDetectedRoot.value = "";
+  newTargetVersion.value = "";
+  newTargetDetectedRoot.value = "";
   showAddLaunchTarget.value = true;
 };
 
@@ -3425,6 +3518,8 @@ const cancelAddLaunchTarget = () => {
   showAddLaunchTarget.value = false;
   newTargetLabel.value = "";
   newTargetPath.value = "";
+  newTargetVersion.value = "";
+  newTargetDetectedRoot.value = "";
 };
 
 const startEditLaunchTarget = (target: LaunchTarget) => {
@@ -3432,19 +3527,24 @@ const startEditLaunchTarget = (target: LaunchTarget) => {
   editingTargetId.value = target.id;
   editTargetLabel.value = target.label;
   editTargetPath.value = target.exe_path;
+  editTargetVersion.value = target.version ?? "";
+  editTargetDetectedRoot.value = target.install_root ?? "";
 };
 
 const cancelEditLaunchTarget = () => {
   editingTargetId.value = null;
   editTargetLabel.value = "";
   editTargetPath.value = "";
+  editTargetVersion.value = "";
+  editTargetDetectedRoot.value = "";
 };
 
 const addLaunchTarget = async () => {
   if (addingLaunchTarget.value) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
-  const label = newTargetLabel.value.trim();
+  const targetVersion = newTargetVersion.value.trim();
+  const label = newTargetLabel.value.trim() || (targetVersion ? formatVersionTargetLabel(targetVersion) : "");
   const path = newTargetPath.value.trim();
   if (!label || !path) {
     notifyError("Launch target label and executable path are required.");
@@ -3458,6 +3558,7 @@ const addLaunchTarget = async () => {
       label,
       path,
       launchTargets.value.length,
+      targetVersion,
     );
     if (res && res.success === false) {
       notifyError("Failed to add launch target: " + (res.error || "Unknown error"));
@@ -3480,7 +3581,10 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
   if (savingTargetId.value !== null) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
-  const label = editTargetLabel.value.trim();
+  const targetVersion = editTargetVersion.value.trim();
+  const label =
+    editTargetLabel.value.trim() ||
+    (targetVersion || isVersionLaunchTarget(target) ? formatVersionTargetLabel(targetVersion) : "");
   const path = editTargetPath.value.trim();
   if (!label || !path) {
     notifyError("Launch target label and executable path are required.");
@@ -3493,6 +3597,7 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
       label,
       exe_path: path,
       sort_order: target.sort_order,
+      version: targetVersion,
     });
     if (res && res.success === false) {
       notifyError("Failed to save launch target: " + (res.error || "Unknown error"));
@@ -3508,6 +3613,32 @@ const saveLaunchTarget = async (target: LaunchTarget) => {
   } catch (e) {
     console.error("Failed to save launch target", e);
     notifyError("Error saving launch target: " + String(e));
+  } finally {
+    savingTargetId.value = null;
+  }
+};
+
+const unmarkLaunchTargetVersion = async (target: LaunchTarget) => {
+  if (savingTargetId.value !== null) return;
+  if (!props.game || typeof props.game.id !== "number") return;
+  const gameId = props.game.id;
+  savingTargetId.value = target.id;
+  try {
+    const res = await api.updateLaunchTarget(target.id, { not_a_version: true });
+    if (res && res.success === false) {
+      notifyError("Failed to update launch target: " + (res.error || "Unknown error"));
+      return;
+    }
+    if (res.target && isCurrentGame(gameId)) {
+      launchTargets.value = sortLaunchTargets(
+        launchTargets.value.map((item) => (item.id === res.target?.id ? res.target : item)),
+      );
+      cancelEditLaunchTarget();
+    }
+    emit("targets-changed");
+  } catch (e) {
+    console.error("Failed to unmark version target", e);
+    notifyError("Error updating launch target: " + String(e));
   } finally {
     savingTargetId.value = null;
   }
@@ -3540,18 +3671,19 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
   }
 };
 
-const moveLaunchTarget = async (index: number, direction: -1 | 1) => {
+const moveOrdinaryLaunchTarget = async (ordinaryIndex: number, direction: -1 | 1) => {
   if (reorderingLaunchTargets.value) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
-  const nextIndex = index + direction;
-  if (nextIndex < 0 || nextIndex >= launchTargets.value.length) return;
+  const ordinary = [...groupedLaunchTargets.value.ordinary];
+  const nextIndex = ordinaryIndex + direction;
+  if (nextIndex < 0 || nextIndex >= ordinary.length) return;
 
-  const reordered = [...launchTargets.value];
-  const [target] = reordered.splice(index, 1);
+  const [target] = ordinary.splice(ordinaryIndex, 1);
   if (!target) return;
-  reordered.splice(nextIndex, 0, target);
-  launchTargets.value = reordered.map((item, sortOrder) => ({
+  ordinary.splice(nextIndex, 0, target);
+  const fullOrder = [...groupedLaunchTargets.value.versions, ...ordinary];
+  launchTargets.value = fullOrder.map((item, sortOrder) => ({
     ...item,
     sort_order: sortOrder,
   }));
@@ -3560,7 +3692,7 @@ const moveLaunchTarget = async (index: number, direction: -1 | 1) => {
   try {
     const res = await api.reorderLaunchTargets(
       gameId,
-      launchTargets.value.map((item) => item.id),
+      fullOrder.map((item) => item.id),
     );
     if (res && res.success === false) {
       notifyError("Failed to reorder launch targets: " + (res.error || "Unknown error"));
@@ -5166,7 +5298,7 @@ const removeAttachment = async (name: string) => {
                         </button>
                       </div>
                     </div>
-                    <div v-else class="launch-target-name">{{ defaultTargetLabel({ default_target_label: defaultLabel }) }}</div>
+                    <div v-else class="launch-target-name" data-testid="default-target-label">{{ defaultTargetDisplayLabel }}</div>
                     <div class="launch-target-path" :title="exePath">
                       {{ exePath || "No executable selected" }}
                     </div>
@@ -5184,96 +5316,150 @@ const removeAttachment = async (name: string) => {
                   Loading launch targets…
                 </div>
 
-                <div
-                  v-for="(target, index) in launchTargets"
+                <template
+                  v-for="(target, index) in orderedLaunchTargets"
                   :key="target.id"
-                  class="launch-target-card"
                 >
-                  <div v-if="editingTargetId === target.id" class="launch-target-form">
-                    <label class="launch-target-field">
-                      <span class="launch-target-field-label">Label</span>
-                      <input
-                        v-model="editTargetLabel"
-                        type="text"
-                        class="modal-input w-full"
-                        placeholder="Part 2"
-                      />
-                    </label>
-                    <div class="launch-target-field launch-target-field-path">
-                      <span class="launch-target-field-label">Path</span>
-                      <div class="launch-target-path-input">
+                  <div
+                    v-if="
+                      groupedLaunchTargets.versions.length > 0 &&
+                      index === groupedLaunchTargets.versions.length
+                    "
+                    class="launch-target-separator"
+                    role="separator"
+                  ></div>
+                  <div
+                    class="launch-target-card"
+                    :data-target-id="target.id"
+                    :data-target-kind="target.version_kind || 'ordinary'"
+                  >
+                    <div v-if="editingTargetId === target.id" class="launch-target-form">
+                      <label class="launch-target-field">
+                        <span class="launch-target-field-label">Label</span>
                         <input
-                          v-model="editTargetPath"
+                          v-model="editTargetLabel"
                           type="text"
-                          class="modal-input flex-1 min-w-0 font-mono"
-                          placeholder="/path/to/part2.exe"
+                          class="modal-input w-full"
+                          :placeholder="editTargetVersion.trim() ? formatVersionTargetLabel(editTargetVersion) : 'Part 2'"
                         />
-                        <button @click="browseEditTargetPath" class="modal-btn">
-                          Browse
+                      </label>
+                      <div class="launch-target-field launch-target-field-path">
+                        <span class="launch-target-field-label">Path</span>
+                        <div class="launch-target-path-input">
+                          <input
+                            v-model="editTargetPath"
+                            type="text"
+                            class="modal-input flex-1 min-w-0 font-mono"
+                            placeholder="/path/to/part2.exe"
+                          />
+                          <button @click="browseEditTargetPath" class="modal-btn">
+                            Browse
+                          </button>
+                        </div>
+                        <PathStatus :path="editTargetPath" kind="file" />
+                      </div>
+                      <label class="launch-target-field">
+                        <span class="launch-target-field-label">Version (optional)</span>
+                        <input
+                          v-model="editTargetVersion"
+                          type="text"
+                          class="modal-input w-full"
+                          placeholder="0.8.2"
+                          data-testid="edit-target-version"
+                        />
+                      </label>
+                      <div
+                        v-if="showEditDetectedFolder"
+                        class="launch-target-field launch-target-detected-root"
+                        data-testid="edit-target-detected-root"
+                      >
+                        <span class="launch-target-field-label">Install folder</span>
+                        <div class="launch-target-path" :title="editTargetDetectedRoot">
+                          {{ editTargetDetectedRoot }}
+                        </div>
+                      </div>
+                      <div class="launch-target-form-actions">
+                        <button
+                          v-if="isVersionLaunchTarget(target)"
+                          type="button"
+                          @click="unmarkLaunchTargetVersion(target)"
+                          :disabled="savingTargetId === target.id"
+                          class="modal-btn mr-auto"
+                          data-testid="not-a-version-btn"
+                        >
+                          Not a version
+                        </button>
+                        <button @click="cancelEditLaunchTarget" class="modal-btn">
+                          Cancel
+                        </button>
+                        <button
+                          @click="saveLaunchTarget(target)"
+                          :disabled="savingTargetId === target.id"
+                          class="modal-btn ui-action-btn"
+                        >
+                          {{ savingTargetId === target.id ? "Saving…" : "Save target" }}
                         </button>
                       </div>
-                      <PathStatus :path="editTargetPath" kind="file" />
                     </div>
-                    <div class="launch-target-form-actions">
-                      <button @click="cancelEditLaunchTarget" class="modal-btn">
-                        Cancel
-                      </button>
-                      <button
-                        @click="saveLaunchTarget(target)"
-                        :disabled="savingTargetId === target.id"
-                        class="modal-btn ui-action-btn"
-                      >
-                        {{ savingTargetId === target.id ? "Saving…" : "Save target" }}
-                      </button>
-                    </div>
-                  </div>
 
-                  <div v-else class="launch-target-row">
-                    <div class="launch-target-main">
-                      <div class="launch-target-name">{{ target.label }}</div>
-                      <div class="launch-target-path" :title="target.exe_path">
-                        {{ target.exe_path }}
+                    <div v-else class="launch-target-row">
+                      <div class="launch-target-main">
+                        <div class="launch-target-name-row">
+                          <span class="launch-target-name">{{ launchTargetDisplayLabel(target) }}</span>
+                          <span
+                            v-if="isVersionLaunchTarget(target)"
+                            class="launch-target-version-badge"
+                          >
+                            {{ target.version ? `v${target.version.replace(/^v(?=\d)/i, "")}` : "Version" }}
+                          </span>
+                        </div>
+                        <div class="launch-target-path" :title="target.exe_path">
+                          {{ target.exe_path }}
+                        </div>
                       </div>
-                    </div>
-                    <div class="launch-target-actions">
-                      <div class="launch-target-order-actions">
-                        <button
-                          @click="moveLaunchTarget(index, -1)"
-                          :disabled="index === 0 || reorderingLaunchTargets"
-                          class="launch-target-order-btn"
-                          :aria-label="`Move ${target.label} up`"
-                          title="Move up"
+                      <div class="launch-target-actions">
+                        <div
+                          v-if="!isVersionLaunchTarget(target)"
+                          class="launch-target-order-actions"
                         >
-                          <IconChevronUp class="ui-action-icon" />
+                          <button
+                            @click="moveOrdinaryLaunchTarget(index - groupedLaunchTargets.versions.length, -1)"
+                            :disabled="index === groupedLaunchTargets.versions.length || reorderingLaunchTargets"
+                            class="launch-target-order-btn"
+                            :aria-label="`Move ${target.label} up`"
+                            title="Move up"
+                          >
+                            <IconChevronUp class="ui-action-icon" />
+                          </button>
+                          <button
+                            @click="moveOrdinaryLaunchTarget(index - groupedLaunchTargets.versions.length, 1)"
+                            :disabled="index === orderedLaunchTargets.length - 1 || reorderingLaunchTargets"
+                            class="launch-target-order-btn"
+                            :aria-label="`Move ${target.label} down`"
+                            title="Move down"
+                          >
+                            <IconChevronDown class="ui-action-icon" />
+                          </button>
+                        </div>
+                        <button v-if="!isRunning && game && target.exe_path.trim()" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
+                          <IconPlayerPlayFilled class="ui-action-icon" />
+                          Play
+                        </button>
+                        <button @click="startEditLaunchTarget(target)" class="launch-target-action">
+                          Edit
                         </button>
                         <button
-                          @click="moveLaunchTarget(index, 1)"
-                          :disabled="index === launchTargets.length - 1 || reorderingLaunchTargets"
-                          class="launch-target-order-btn"
-                          :aria-label="`Move ${target.label} down`"
-                          title="Move down"
+                          @click="deleteLaunchTarget(target)"
+                          :disabled="deletingTargetId === target.id"
+                          class="launch-target-action"
+                          style="color: var(--danger-text)"
                         >
-                          <IconChevronDown class="ui-action-icon" />
+                          {{ deletingTargetId === target.id ? "Removing…" : "Remove" }}
                         </button>
                       </div>
-                      <button v-if="!isRunning && game && target.exe_path.trim()" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
-                        <IconPlayerPlayFilled class="ui-action-icon" />
-                        Play
-                      </button>
-                      <button @click="startEditLaunchTarget(target)" class="launch-target-action">
-                        Edit
-                      </button>
-                      <button
-                        @click="deleteLaunchTarget(target)"
-                        :disabled="deletingTargetId === target.id"
-                        class="launch-target-action"
-                        style="color: var(--danger-text)"
-                      >
-                        {{ deletingTargetId === target.id ? "Removing…" : "Remove" }}
-                      </button>
                     </div>
                   </div>
-                </div>
+                </template>
 
                 <div v-if="showAddLaunchTarget" class="launch-target-card">
                   <div class="launch-target-form">
@@ -5283,7 +5469,7 @@ const removeAttachment = async (name: string) => {
                         v-model="newTargetLabel"
                         type="text"
                         class="modal-input w-full"
-                        placeholder="Part 2"
+                        :placeholder="newTargetVersion.trim() ? formatVersionTargetLabel(newTargetVersion) : 'Part 2'"
                       />
                     </label>
                     <div class="launch-target-field launch-target-field-path">
@@ -5300,6 +5486,26 @@ const removeAttachment = async (name: string) => {
                         </button>
                       </div>
                       <PathStatus :path="newTargetPath" kind="file" />
+                    </div>
+                    <label class="launch-target-field">
+                      <span class="launch-target-field-label">Version (optional)</span>
+                      <input
+                        v-model="newTargetVersion"
+                        type="text"
+                        class="modal-input w-full"
+                        placeholder="0.8.2"
+                        data-testid="new-target-version"
+                      />
+                    </label>
+                    <div
+                      v-if="showNewDetectedFolder"
+                      class="launch-target-field launch-target-detected-root"
+                      data-testid="new-target-detected-root"
+                    >
+                      <span class="launch-target-field-label">Install folder</span>
+                      <div class="launch-target-path" :title="newTargetDetectedRoot">
+                        {{ newTargetDetectedRoot }}
+                      </div>
                     </div>
                     <div class="launch-target-form-actions">
                       <button @click="cancelAddLaunchTarget" class="modal-btn">
@@ -8210,6 +8416,13 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   gap: 0.4rem;
 }
 
+.launch-target-name-row {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-width: 0;
+}
+
 .launch-target-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -8217,6 +8430,28 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   font-size: 0.8rem;
   font-weight: 600;
   color: var(--text-primary);
+}
+
+.launch-target-version-badge {
+  flex-shrink: 0;
+  padding: 0.1rem 0.4rem;
+  border-radius: 0.35rem;
+  border: 1px solid var(--border);
+  background: var(--bg-surface);
+  color: var(--text-secondary);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.68rem;
+  line-height: 1.3;
+}
+
+.launch-target-separator {
+  height: 1px;
+  margin: 0.1rem 0.25rem;
+  background: var(--border);
+}
+
+.launch-target-detected-root {
+  justify-content: center;
 }
 
 .launch-target-path,

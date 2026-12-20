@@ -2509,6 +2509,52 @@ def test_install_rejects_target_owned_by_another_game(tmp_path, monkeypatch):
     assert not (tmp_path / "lib").exists()
 
 
+def test_install_and_inspect_reject_version_target_as_update_destination(
+    tmp_path, monkeypatch
+):
+    from core.api import Api
+    from core.archive_install import install_archive
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    old_v09 = tmp_path / "lib" / "Title" / "0.9"
+    old_v08 = tmp_path / "lib" / "Title" / "0.8"
+    old_v09.mkdir(parents=True)
+    old_v08.mkdir(parents=True)
+    exe_09 = old_v09 / "Game.exe"
+    exe_08 = old_v08 / "Game.exe"
+    exe_09.write_bytes(b"0.9")
+    exe_08.write_bytes(b"0.8")
+
+    gid = db.add_game("Title", str(exe_09), version="0.9")
+    ver_target = db.add_game_launch_target(
+        gid,
+        "v0.8",
+        str(exe_08),
+        version="0.8",
+        install_root=str(old_v08),
+        version_kind="kept",
+    )
+    archive = tmp_path / "Title-1.0.zip"
+    _write_game_zip(archive, {"Game.exe": b"1.0"})
+
+    with pytest.raises(ArchiveInstallError, match="Version targets"):
+        install_archive(
+            str(archive),
+            library_folder=str(tmp_path / "lib"),
+            pattern="{title}/{version}",
+            title="Title",
+            version="1.0",
+            game_id=gid,
+            target_id=ver_target["id"],
+        )
+
+    api = Api()
+    inspected = api.inspect_archive(str(archive), gid, ver_target["id"])
+    assert inspected["success"] is False
+    assert "Version targets" in str(inspected["error"])
+    assert exe_08.read_bytes() == b"0.8"
+
+
 def _install_nested(tmp_path, pattern, version, game_id=None, name="Game-1.0.zip"):
     from core.archive_install import install_archive
 

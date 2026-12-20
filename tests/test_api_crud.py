@@ -1298,3 +1298,84 @@ def test_lc_add_saves_hand_entered_links_and_derives_catalog_links(monkeypatch):
     assert made["success"], made
     stored = {link["source"] for link in database.get_game_links(made["id"])}
     assert stored == {"vndb"}
+
+
+def test_launch_target_version_marking_root_detection_and_unmarking(tmp_path):
+    """Manual version marking detects the install root, keeps kind on edit, unmarks cleanly, and touches no files."""
+    import json
+    import os
+    from core.database import update_setting
+
+    lib_root = tmp_path / "Library"
+    v09_dir = lib_root / "Dev" / "Story" / "0.9"
+    v07_root = lib_root / "Dev" / "Story" / "0.7"
+    v07_bin = v07_root / "bin"
+    v09_dir.mkdir(parents=True)
+    v07_bin.mkdir(parents=True)
+    v09_exe = v09_dir / "Game.sh"
+    v07_exe = v07_bin / "Game.sh"
+    v09_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    v07_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    update_setting("library_folder", str(lib_root))
+    update_setting("library_folders", json.dumps([str(lib_root)]))
+    update_setting("library_folder_pattern", "{creator}/{title}/{version}")
+
+    api = Api()
+    game_id = add_game("Story", str(v09_exe), developer="Dev", version="0.9")
+    assert game_id is not None
+
+    # Preview root detection before saving matches pattern root, not bin/ subfolder.
+    preview = api.detect_launch_target_root(game_id, str(v07_exe), "0.7")
+    assert preview["success"] is True
+    assert os.path.normpath(str(preview["install_root"])) == os.path.normpath(
+        str(v07_root)
+    )
+    assert preview["root_source"] == "pattern"
+
+    # Creating a target with version promotes it to kind 'installed' and detects root.
+    created = api.create_launch_target(game_id, "", str(v07_exe), version="0.7")
+    assert created["success"] is True
+    target = created["target"]
+    assert target["label"] == "v0.7"
+    assert target["version"] == "0.7"
+    assert target["version_kind"] == "installed"
+    assert os.path.normpath(target["install_root"]) == os.path.normpath(str(v07_root))
+
+    # Unmarking with not_a_version clears version, kind, and install_root without moving files.
+    unmarked = api.update_launch_target(target["id"], {"not_a_version": True})
+    assert unmarked["success"] is True
+    assert unmarked["target"]["version"] == ""
+    assert unmarked["target"]["version_kind"] == ""
+    assert unmarked["target"]["install_root"] == ""
+    assert v07_exe.exists()
+
+    # Marking an ordinary target again sets kind 'installed' and detects root.
+    marked = api.update_launch_target(target["id"], {"version": "0.7"})
+    assert marked["success"] is True
+    assert marked["target"]["version"] == "0.7"
+    assert marked["target"]["version_kind"] == "installed"
+    assert os.path.normpath(marked["target"]["install_root"]) == os.path.normpath(
+        str(v07_root)
+    )
+
+    # Editing the version of a 'kept' version target keeps kind 'kept' and explicit root.
+    kept_res = api.create_launch_target(
+        game_id,
+        "v0.8",
+        str(v07_exe),
+        version="0.8",
+        version_kind="kept",
+        install_root=str(v07_root),
+    )
+    assert kept_res["success"] is True
+    kept_id = kept_res["target"]["id"]
+    edited = api.update_launch_target(kept_id, {"version": "0.8.1"})
+    assert edited["success"] is True
+    assert edited["target"]["version"] == "0.8.1"
+    assert edited["target"]["version_kind"] == "kept"
+    assert os.path.normpath(edited["target"]["install_root"]) == os.path.normpath(
+        str(v07_root)
+    )
+    assert v07_exe.exists()
+    assert v09_exe.exists()

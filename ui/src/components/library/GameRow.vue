@@ -267,13 +267,12 @@ const onUpdateClick = (event: MouseEvent) => {
             @change="emit('target-select', game, $event)"
           >
             <option value="">▾</option>
-            <option
-              v-for="target in effectiveTargets"
-              :key="target.id"
-              :value="target.id"
-            >
-              {{ target.label }}
-            </option>
+            <template v-for="target in effectiveTargets" :key="target.id">
+              <option v-if="target.separatorBefore" value="" disabled role="separator">────────</option>
+              <option :value="target.id">
+                {{ target.label }}
+              </option>
+            </template>
           </select>
         </div>
       </td>

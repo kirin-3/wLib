@@ -1,8 +1,33 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { LaunchTarget } from "../api";
+import type { LaunchTarget, LaunchTargetVersionKind } from "../api";
 import { isRecord } from "./games";
 
 const MOCK_LAUNCH_TARGETS_STORAGE_KEY = "wlib-mock-launch-targets";
+
+export const normalizeMockLaunchTargetVersionKind = (
+  value: unknown,
+): LaunchTargetVersionKind => {
+  const text = typeof value === "string" ? value.trim() : "";
+  if (!text) return "";
+  if (text === "kept" || text === "installed") return text;
+  return "installed";
+};
+
+export const formatMockVersionTargetLabel = (version: string): string => {
+  const text = version.trim();
+  if (!text) return "Previous version";
+  if (/^v(?=\d)/i.test(text)) return `v${text.slice(1)}`;
+  return `v${text}`;
+};
+
+export const detectMockLaunchTargetRoot = (exePath: string): { install_root: string; root_source: string } => {
+  const trimmed = exePath.trim().replace(/[\\/]+$/, "");
+  if (!trimmed) return { install_root: "", root_source: "" };
+  const sep = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+  if (sep < 0) return { install_root: "", root_source: "" };
+  const dir = sep === 0 ? trimmed.slice(0, 1) : trimmed.slice(0, sep);
+  return { install_root: dir, root_source: "exe_dir" };
+};
 
 const normalizeMockLaunchTarget = (value: unknown): LaunchTarget | null => {
   if (!isRecord(value)) return null;
@@ -20,6 +45,9 @@ const normalizeMockLaunchTarget = (value: unknown): LaunchTarget | null => {
     label,
     exe_path: exePath,
     sort_order: Number.isFinite(sortOrder) ? Math.max(0, Math.trunc(sortOrder)) : 0,
+    version: typeof value.version === "string" ? value.version.trim() : "",
+    install_root: typeof value.install_root === "string" ? value.install_root.trim() : "",
+    version_kind: normalizeMockLaunchTargetVersionKind(value.version_kind),
     created_at: typeof value.created_at === "string" ? value.created_at : "",
     updated_at: typeof value.updated_at === "string" ? value.updated_at : "",
   };

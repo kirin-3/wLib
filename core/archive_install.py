@@ -3925,6 +3925,7 @@ def install_archive(
     )
     from core.database import (
         get_all_games,
+        is_version_launch_target,
         list_game_launch_targets,
         update_game_launch_target,
     )
@@ -4006,6 +4007,10 @@ def install_archive(
             if chosen is None:
                 raise ArchiveInstallError(
                     "The launch target does not belong to this game."
+                )
+            if is_version_launch_target(chosen):
+                raise ArchiveInstallError(
+                    "Version targets cannot be replaced by an update."
                 )
             old_exe = _absolute_game_path(chosen["exe_path"])
             old_target_exe = str(chosen["exe_path"] or "")

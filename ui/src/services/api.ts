@@ -1372,14 +1372,25 @@ export interface DownloadOffersResponse extends ApiBasicResponse {
   offers?: DownloadOffer[];
 }
 
+export type LaunchTargetVersionKind = "" | "kept" | "installed";
+
 export interface LaunchTarget {
   id: number;
   game_id: number;
   label: string;
   exe_path: string;
   sort_order: number;
+  version?: string;
+  install_root?: string;
+  version_kind?: LaunchTargetVersionKind;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface LaunchTargetRootResponse extends ApiBasicResponse {
+  success: boolean;
+  install_root?: string;
+  root_source?: string;
 }
 
 export interface LaunchTargetResponse extends ApiBasicResponse {
@@ -4733,11 +4744,27 @@ class ApiService {
     return this.invoke<LaunchTarget[]>("get_launch_targets", game_id);
   }
 
+  async detectLaunchTargetRoot(
+    game_id: number,
+    exe_path: string,
+    version = "",
+  ): Promise<LaunchTargetRootResponse> {
+    return this.invoke<LaunchTargetRootResponse>(
+      "detect_launch_target_root",
+      game_id,
+      exe_path,
+      version,
+    );
+  }
+
   async createLaunchTarget(
     game_id: number,
     label: string,
     exe_path: string,
-    sort_order: number | null = null
+    sort_order: number | null = null,
+    version = "",
+    version_kind: LaunchTargetVersionKind = "",
+    install_root = "",
   ): Promise<LaunchTargetResponse> {
     return this.invoke<LaunchTargetResponse>(
       "create_launch_target",
@@ -4745,12 +4772,20 @@ class ApiService {
       label,
       exe_path,
       sort_order,
+      version,
+      version_kind,
+      install_root,
     );
   }
 
   async updateLaunchTarget(
     target_id: number,
-    fields: Partial<Pick<LaunchTarget, "label" | "exe_path" | "sort_order">>
+    fields: Partial<
+      Pick<
+        LaunchTarget,
+        "label" | "exe_path" | "sort_order" | "version" | "version_kind" | "install_root"
+      >
+    > & { not_a_version?: boolean },
   ): Promise<LaunchTargetResponse> {
     return this.invoke<LaunchTargetResponse>("update_launch_target", target_id, fields);
   }

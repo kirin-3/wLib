@@ -51,18 +51,24 @@
     "exe_path": "/games/alpha/config",
     "game_id": 1,
     "id": 2,
+    "install_root": "",
     "label": "Config",
     "sort_order": 0,
-    "updated_at": "<time>"
+    "updated_at": "<time>",
+    "version": "",
+    "version_kind": ""
    },
    {
     "created_at": "<time>",
     "exe_path": "/games/alpha/part2",
     "game_id": 1,
     "id": 1,
+    "install_root": "",
     "label": "Part two",
     "sort_order": 1,
-    "updated_at": "<time>"
+    "updated_at": "<time>",
+    "version": "",
+    "version_kind": ""
    }
   ],
   "lc_dismissed": "",

@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { compareBySeries } from "./series.ts";
-import type { GameRecord, LaunchTarget } from "../services/api.ts";
+import type { GameRecord, LaunchTarget, LaunchTargetVersionKind } from "../services/api.ts";
 import type { CollectionTabKind, FilterCollection, FilterMinRating, SortDir, SortField, ThreadStateFilter } from "./libraryViewState.ts";
 import { getPlayStatusMeta, normalizePlayStatus } from "./playStatus.ts";
 import { ratingSiteName } from "./gameSources.ts";
 import { automaticTags } from "./threadDetails.ts";
-import { hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
+import { compareVersions, hasNewerVersion, normalizeVersion } from "./versionOrder.ts";
 import {
   gameOwnership,
   isInstalled,
@@ -669,6 +669,12 @@ export interface EffectiveLaunchTarget {
   label: string;
   exe_path: string;
   isDefault: boolean;
+  isVersion?: boolean;
+  version?: string;
+  versionKind?: LaunchTargetVersionKind;
+  installRoot?: string;
+  /** True on the first ordinary target when version targets precede it. */
+  separatorBefore?: boolean;
 }
 
 export const formatPlaytime = (seconds: number | null | undefined): string => {
@@ -723,25 +729,119 @@ export const formatLastPlayed = (value?: string | null): string => {
 export const getGamePlayStatusMeta = (game: Pick<GameRecord, "play_status" | "status">) =>
   getPlayStatusMeta(game.play_status, game.status);
 
-const sortLaunchTargets = (targets: LaunchTarget[]): LaunchTarget[] =>
+const sortLaunchTargets = (targets: readonly LaunchTarget[]): LaunchTarget[] =>
   [...targets].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
 
-/** Name of the canonical default launch target; empty shows "Default". */
+export const isVersionLaunchTarget = (
+  target: Pick<LaunchTarget, "version_kind"> | null | undefined,
+): boolean => Boolean(target?.version_kind?.trim());
+
+export const formatVersionTargetLabel = (version: string | null | undefined): string => {
+  const text = String(version ?? "").trim();
+  if (!text) return "Previous version";
+  if (/^v(?=\d)/i.test(text)) return `v${text.slice(1)}`;
+  return `v${text}`;
+};
+
+export const launchTargetDisplayLabel = (
+  target: Pick<LaunchTarget, "label" | "version" | "version_kind">,
+): string => {
+  const label = target.label?.trim();
+  if (label) return label;
+  return isVersionLaunchTarget(target) ? formatVersionTargetLabel(target.version) : "";
+};
+
+const createdTimestamp = (target: Pick<LaunchTarget, "created_at">): number => {
+  const parsed = Date.parse(target.created_at || "");
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+const compareCreatedDesc = (a: LaunchTarget, b: LaunchTarget): number =>
+  createdTimestamp(b) - createdTimestamp(a) || b.id - a.id;
+
+export const sortVersionLaunchTargets = (targets: readonly LaunchTarget[]): LaunchTarget[] => {
+  const list = [...targets];
+  if (list.length <= 1) return list;
+  const allHaveOrder =
+    list.every((target) => Boolean(normalizeVersion(target.version))) &&
+    list.every((left, i) =>
+      list.slice(i + 1).every((right) => compareVersions(left.version, right.version) !== null),
+    );
+  if (!allHaveOrder) {
+    return list.sort(compareCreatedDesc);
+  }
+  return list.sort(
+    (a, b) => (compareVersions(b.version, a.version) ?? 0) || compareCreatedDesc(a, b),
+  );
+};
+
+export const splitLaunchTargets = (
+  targets: readonly LaunchTarget[] | null | undefined,
+): { versions: LaunchTarget[]; ordinary: LaunchTarget[] } => {
+  const versions: LaunchTarget[] = [];
+  const ordinary: LaunchTarget[] = [];
+  for (const target of targets ?? []) {
+    if (isVersionLaunchTarget(target)) versions.push(target);
+    else ordinary.push(target);
+  }
+  return {
+    versions: sortVersionLaunchTargets(versions),
+    ordinary: sortLaunchTargets(ordinary),
+  };
+};
+
+export const getOrdinaryLaunchTargets = (
+  targets: readonly LaunchTarget[] | null | undefined,
+): LaunchTarget[] => splitLaunchTargets(targets).ordinary;
+
+/** Name of the canonical default launch target.
+ * When unnamed and the game has version targets, shows `v<version> (default)`, else "Default". */
 export const defaultTargetLabel = (
-  game: Pick<GameRecord, "default_target_label"> | null | undefined,
-): string => game?.default_target_label?.trim() || "Default";
+  game: Partial<Pick<GameRecord, "default_target_label" | "version" | "launch_targets">> | null | undefined,
+): string => {
+  const custom = game?.default_target_label?.trim();
+  if (custom) return custom;
+  const hasVersions = (game?.launch_targets ?? []).some(isVersionLaunchTarget);
+  const installedVersion = game?.version?.trim() ?? "";
+  if (hasVersions && installedVersion) {
+    return `${formatVersionTargetLabel(installedVersion)} (default)`;
+  }
+  return "Default";
+};
 
 export const getEffectiveLaunchTargets = (
-  game: Pick<GameRecord, "id" | "exe_path" | "launch_targets" | "default_target_label">,
-): EffectiveLaunchTarget[] => [
-  { id: `default-${game.id}`, label: defaultTargetLabel(game), exe_path: game.exe_path, isDefault: true },
-  ...sortLaunchTargets(game.launch_targets || []).map((target) => ({
-    id: `target-${target.id}`,
-    label: target.label,
-    exe_path: target.exe_path,
-    isDefault: false,
-  })),
-];
+  game: Pick<GameRecord, "id" | "exe_path" | "launch_targets" | "default_target_label"> &
+    Partial<Pick<GameRecord, "version">>,
+): EffectiveLaunchTarget[] => {
+  const { versions, ordinary } = splitLaunchTargets(game.launch_targets);
+  const hasVersions = versions.length > 0;
+  return [
+    {
+      id: `default-${game.id}`,
+      label: defaultTargetLabel(game),
+      exe_path: game.exe_path,
+      isDefault: true,
+    },
+    ...versions.map((target) => ({
+      id: `target-${target.id}`,
+      label: launchTargetDisplayLabel(target),
+      exe_path: target.exe_path,
+      isDefault: false,
+      isVersion: true,
+      version: target.version ?? "",
+      versionKind: target.version_kind ?? "",
+      installRoot: target.install_root ?? "",
+    })),
+    ...ordinary.map((target, index) => ({
+      id: `target-${target.id}`,
+      label: target.label,
+      exe_path: target.exe_path,
+      isDefault: false,
+      isVersion: false,
+      ...(hasVersions && index === 0 ? { separatorBefore: true } : {}),
+    })),
+  ];
+};
 
 export const hasAdditionalLaunchTargets = (
   game: Pick<GameRecord, "exe_path" | "launch_targets">,

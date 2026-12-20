@@ -436,6 +436,26 @@ def test_session_ticks_sum_normalized_versions_and_finalize():
     assert get_all_games()[0]["playtime_seconds"] == 900
 
 
+def test_version_target_session_does_not_change_last_played_version():
+    """Playing an older version target for 10 minutes adds playtime without changing last_played_version."""
+    game_id = add_game("Journal", "/games/0.9/game.sh", version="0.9")
+    assert game_id is not None
+    # First reach 5 minutes on installed version 0.9 so last_played_version becomes 0.9.
+    current_session = start_play_session(game_id, "0.9")
+    assert record_play_tick(game_id, current_session, 300, True) == "0.9"
+    # Playing an older version target (0.8) for 10 minutes must not overwrite last_played_version.
+    older_session = start_play_session(game_id, "0.8")
+    assert (
+        record_play_tick(game_id, older_session, 600, True, update_last_played=False)
+        == "0.9"
+    )
+    game = get_all_games()[0]
+    assert game["last_played_version"] == "0.9"
+    assert game["playtime_seconds"] == 900
+    sessions = get_play_sessions(game_id)
+    assert {s["version"] for s in sessions} == {"0.9", "0.8"}
+
+
 def test_tick_for_replaced_session_still_counts_playtime():
     game_id = add_game("Journal", "/game", version="0.8")
     session = start_play_session(game_id, "0.8")
@@ -624,6 +644,9 @@ def test_database_initialization():
     assert "label" in target_columns
     assert "exe_path" in target_columns
     assert "sort_order" in target_columns
+    assert "version" in target_columns
+    assert "install_root" in target_columns
+    assert "version_kind" in target_columns
 
     cursor.execute("PRAGMA foreign_keys")
     assert cursor.fetchone()[0] == 1
@@ -3627,3 +3650,133 @@ def test_source_health_table_migration_write_success_and_mark_seen():
     assert f95["retry_at"] == ""
     assert f95["game_ids"] == []
     assert f95["pending"] is False
+
+
+def test_launch_target_version_columns_migrate_from_old_db_and_rerun(
+    tmp_path, monkeypatch
+):
+    """Old databases without version columns migrate cleanly and rerun idempotently."""
+    import sqlite3
+    import core.database as database
+
+    db_path = tmp_path / "old_targets.db"
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        """
+        CREATE TABLE games (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            title TEXT NOT NULL,
+            f95_url TEXT,
+            exe_path TEXT NOT NULL,
+            version TEXT,
+            progress TEXT DEFAULT '',
+            developer TEXT DEFAULT '',
+            last_played TIMESTAMP,
+            cover_image_path TEXT
+        )
+        """
+    )
+    conn.execute(
+        """
+        CREATE TABLE game_launch_targets (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            game_id INTEGER NOT NULL,
+            label TEXT NOT NULL,
+            exe_path TEXT NOT NULL,
+            sort_order INTEGER NOT NULL DEFAULT 0,
+            created_at TIMESTAMP,
+            updated_at TIMESTAMP
+        )
+        """
+    )
+    conn.execute(
+        "INSERT INTO games (id, title, exe_path) VALUES (1, 'Legacy Game', '/games/main.exe')"
+    )
+    conn.execute(
+        "INSERT INTO game_launch_targets (id, game_id, label, exe_path, sort_order) VALUES (1, 1, 'Config', '/games/config.exe', 0)"
+    )
+    conn.commit()
+    conn.close()
+
+    monkeypatch.setattr(database, "DB_PATH", str(db_path))
+    database.init_db()
+    database.init_db()
+
+    targets = database.list_game_launch_targets(1)
+    assert len(targets) == 1
+    assert targets[0]["label"] == "Config"
+    assert targets[0]["version"] == ""
+    assert targets[0]["install_root"] == ""
+    assert targets[0]["version_kind"] == ""
+    assert database.is_version_launch_target(targets[0]) is False
+
+
+def test_launch_target_version_helpers_and_unknown_kind_read():
+    """Add/update store version fields, validate kinds on write, and normalize unknown kinds on read."""
+    import core.database as database
+
+    game_id = add_game(title="Multi Version", exe_path="/games/dev/mv/0.9/Game.sh")
+    assert game_id is not None
+
+    kept = add_game_launch_target(
+        game_id,
+        "v0.8.2",
+        "/games/dev/mv/0.8.2/Game.sh",
+        version="0.8.2",
+        install_root="/games/dev/mv/0.8.2",
+        version_kind="kept",
+    )
+    assert kept["version"] == "0.8.2"
+    assert kept["install_root"] == "/games/dev/mv/0.8.2"
+    assert kept["version_kind"] == "kept"
+    assert database.is_version_launch_target(kept) is True
+
+    empty_ver_kept = add_game_launch_target(
+        game_id,
+        "Previous version",
+        "/games/dev/mv/old/Game.sh",
+        version="",
+        install_root="/games/dev/mv/old",
+        version_kind="kept",
+    )
+    assert empty_ver_kept["version"] == ""
+    assert empty_ver_kept["version_kind"] == "kept"
+    assert database.is_version_launch_target(empty_ver_kept) is True
+
+    updated = update_game_launch_target(
+        kept["id"],
+        {
+            "version": "0.8.3",
+            "install_root": "/games/dev/mv/0.8.3",
+            "version_kind": "installed",
+        },
+    )
+    assert updated is not None
+    assert updated["version"] == "0.8.3"
+    assert updated["install_root"] == "/games/dev/mv/0.8.3"
+    assert updated["version_kind"] == "installed"
+
+    assert_raises_value_error(
+        "version kind",
+        lambda: add_game_launch_target(
+            game_id, "Bad", "/games/bad.sh", version_kind="future_kind"
+        ),
+    )
+    assert_raises_value_error(
+        "version kind",
+        lambda: update_game_launch_target(kept["id"], {"version_kind": "bad"}),
+    )
+
+    # Unknown kind written by a newer wLib reads as 'installed' so it stays a version target.
+    conn = get_connection()
+    conn.execute(
+        "UPDATE game_launch_targets SET version_kind = 'branch' WHERE id = ?",
+        (kept["id"],),
+    )
+    conn.commit()
+    conn.close()
+
+    reloaded = database.get_game_launch_target(kept["id"])
+    assert reloaded is not None
+    assert reloaded["version_kind"] == "installed"
+    assert database.is_version_launch_target(reloaded) is True

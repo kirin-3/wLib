@@ -240,7 +240,16 @@ LAUNCH_CONFIG_FIELDS = (
 )
 COMMAND_FIELDS = ("pre_launch_command", "post_exit_command")
 EXECUTABLE_PATH_FIELDS = ("exe_path",)
-LAUNCH_TARGET_FIELDS = ("label", "exe_path", "sort_order", "created_at", "updated_at")
+LAUNCH_TARGET_FIELDS = (
+    "label",
+    "exe_path",
+    "sort_order",
+    "version",
+    "install_root",
+    "version_kind",
+    "created_at",
+    "updated_at",
+)
 PLAY_SESSION_FIELDS = ("version", "started_at", "ended_at", "duration_seconds")
 PATH_SETTINGS_KEYS = (
     "proton_path",
@@ -1599,13 +1608,35 @@ def _build_backup_warnings(backup: Mapping[str, object]) -> list[dict[str, objec
         for raw_target in _coerce_sequence(game.get(SECTION_LAUNCH_TARGETS)):
             target = _coerce_mapping(raw_target)
             target_label = _coerce_text(target.get("label")).strip()
+            target_title = f"{title}: {target_label}" if target_label else title
             _path_warning(
                 warnings,
                 scope="launch_target",
                 field="exe_path",
                 path=target.get("exe_path"),
-                title=f"{title}: {target_label}" if target_label else title,
+                title=target_title,
             )
+            install_root_text = _coerce_text(target.get("install_root")).strip()
+            if install_root_text:
+                if not _is_host_path_setting(install_root_text):
+                    warnings.append(
+                        {
+                            "type": "foreign_path",
+                            "scope": "launch_target",
+                            "field": "install_root",
+                            "title": target_title,
+                            "path": install_root_text,
+                            "message": f"install_root is not a valid path on this system and will not be imported: {install_root_text}",
+                        }
+                    )
+                else:
+                    _path_warning(
+                        warnings,
+                        scope="launch_target",
+                        field="install_root",
+                        path=install_root_text,
+                        title=target_title,
+                    )
 
     settings = _coerce_mapping(backup.get("settings"))
     path_settings = _coerce_mapping(settings.get("paths"))
@@ -2126,10 +2157,37 @@ def _normalize_launch_target(raw_target: object) -> dict[str, object] | None:
     exe_path = _coerce_text(target.get("exe_path")).strip()
     if not label or not exe_path:
         return None
+    for optional_key in ("version", "install_root", "version_kind"):
+        if (
+            optional_key in target
+            and target[optional_key] is not None
+            and not isinstance(target[optional_key], str)
+        ):
+            return None
+    has_version = "version" in target and target["version"] is not None
+    has_install_root = "install_root" in target and target["install_root"] is not None
+    has_version_kind = "version_kind" in target and target["version_kind"] is not None
+    version = _coerce_text(target.get("version")).strip() if has_version else ""
+    install_root = (
+        _coerce_text(target.get("install_root")).strip() if has_install_root else ""
+    )
+    if install_root and not _is_host_path_setting(install_root):
+        install_root = ""
+    version_kind = (
+        database.normalize_launch_target_version_kind(target.get("version_kind"))
+        if has_version_kind
+        else ""
+    )
     return {
         "label": label,
         "exe_path": exe_path,
         "sort_order": _coerce_non_negative_int(target.get("sort_order")),
+        "version": version,
+        "install_root": install_root,
+        "version_kind": version_kind,
+        "_has_version": has_version,
+        "_has_install_root": has_install_root,
+        "_has_version_kind": has_version_kind,
         "created_at": _coerce_text(target.get("created_at")).strip()
         or database.local_now_iso(),
         "updated_at": _coerce_text(target.get("updated_at")).strip()
@@ -2148,17 +2206,53 @@ def _replace_launch_targets(
     ]
     if any(target is None for target in targets):
         raise BackupValidationError("Invalid launch targets.")
+    existing_rows = cast(
+        list[sqlite3.Row],
+        cursor.execute(
+            "SELECT exe_path, version, install_root, version_kind FROM game_launch_targets WHERE game_id = ?",
+            (game_id,),
+        ).fetchall(),
+    )
+    existing_by_exe: dict[str, tuple[str, str, str]] = {}
+    for row in existing_rows:
+        exe = str(cast(object, row[0]) or "").strip()
+        if exe and exe not in existing_by_exe:
+            existing_by_exe[exe] = (
+                str(cast(object, row[1]) or ""),
+                str(cast(object, row[2]) or ""),
+                database.normalize_launch_target_version_kind(cast(object, row[3])),
+            )
     _ = cursor.execute("DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,))
     for target in targets:
         if target is None:
             continue
+        exe_key = str(target["exe_path"])
+        local = existing_by_exe.get(exe_key)
+        version = (
+            str(target["version"])
+            if target["_has_version"]
+            else (local[0] if local is not None else "")
+        )
+        install_root = (
+            str(target["install_root"])
+            if target["_has_install_root"]
+            else (local[1] if local is not None else "")
+        )
+        version_kind = (
+            str(target["version_kind"])
+            if target["_has_version_kind"]
+            else (local[2] if local is not None else "")
+        )
         _ = cursor.execute(
-            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 game_id,
                 target["label"],
                 target["exe_path"],
                 target["sort_order"],
+                version,
+                install_root,
+                version_kind,
                 target["created_at"],
                 target["updated_at"],
             ),

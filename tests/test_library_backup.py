@@ -5684,3 +5684,159 @@ def test_source_health_excluded_from_backup_and_preserved_on_restore():
     )
     after = get_source_health()
     assert after == before
+
+
+def test_version_targets_backup_round_trip_old_backup_unknown_kind_and_host_path(
+    tmp_path, monkeypatch
+):
+    """Version target fields round-trip in backups, stay out of sync, check host paths, and handle old/future backups."""
+    v08_dir = tmp_path / "Game" / "0.8"
+    v08_dir.mkdir(parents=True)
+    v08_exe = v08_dir / "Game.sh"
+    v08_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = add_game(
+        "Versioned Game",
+        str(tmp_path / "Game" / "0.9" / "Game.sh"),
+        version="0.9",
+        f95_url="https://f95zone.to/threads/ver-backup.888/",
+    )
+    assert game_id is not None
+    add_game_launch_target(
+        game_id,
+        "v0.8",
+        str(v08_exe),
+        version="0.8",
+        install_root=str(v08_dir),
+        version_kind="kept",
+    )
+    add_game_launch_target(game_id, "Config", str(tmp_path / "Game" / "Config.sh"))
+
+    # Library sync never carries launch targets or their version data.
+    sync_payload = json.dumps(build_sync_backup("2026-12-20T00:00:00Z", "dev-a"))
+    assert "version_kind" not in sync_payload
+    assert "install_root" not in sync_payload
+
+    # Round-trip export and import into a clean DB.
+    api = Api()
+    export_res = api.export_library_backup(
+        {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}, str(tmp_path / "out")
+    )
+    assert export_res["success"] is True
+
+    delete_game(game_id)
+    assert get_all_games() == []
+
+    applied = api.import_library_backup(
+        str(export_res["path"]),
+        {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]},
+    )
+    assert applied["success"] is True
+    imported_id = get_all_games()[0]["id"]
+    restored = list_game_launch_targets(imported_id)
+    assert len(restored) == 2
+    by_label = {t["label"]: t for t in restored}
+    assert by_label["v0.8"]["version"] == "0.8"
+    assert by_label["v0.8"]["install_root"] == str(v08_dir)
+    assert by_label["v0.8"]["version_kind"] == "kept"
+    assert by_label["Config"]["version"] == ""
+    assert by_label["Config"]["install_root"] == ""
+    assert by_label["Config"]["version_kind"] == ""
+
+    # Merging an old backup (missing version keys) keeps local version data on matched target.
+    from core.library_backup import BACKUP_FORMAT
+
+    old_backup = {
+        "format": BACKUP_FORMAT,
+        "format_version": 1,
+        "selected_sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS],
+        "games": [
+            {
+                "metadata": {
+                    "title": "Versioned Game",
+                    "f95_url": "https://f95zone.to/threads/ver-backup.888/",
+                },
+                SECTION_LAUNCH_TARGETS: [
+                    {"label": "v0.8", "exe_path": str(v08_exe), "sort_order": 0},
+                ],
+            }
+        ],
+    }
+    _ = apply_library_backup(
+        old_backup, {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    merged = list_game_launch_targets(imported_id)
+    assert len(merged) == 1
+    assert merged[0]["version"] == "0.8"
+    assert merged[0]["install_root"] == str(v08_dir)
+    assert merged[0]["version_kind"] == "kept"
+
+    # Importing an old backup into a new game creates ordinary targets with empty version fields.
+    delete_game(imported_id)
+    _ = apply_library_backup(
+        old_backup, {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    fresh_id = get_all_games()[0]["id"]
+    fresh_targets = list_game_launch_targets(fresh_id)
+    assert fresh_targets[0]["version"] == ""
+    assert fresh_targets[0]["install_root"] == ""
+    assert fresh_targets[0]["version_kind"] == ""
+
+    # Unknown version_kind from a newer wLib normalizes to 'installed', and foreign/missing install_root is checked.
+    foreign_root = "/linux/only/root" if os.name == "nt" else r"C:\Games\Foreign\0.7"
+    missing_root = str(tmp_path / "missing_06")
+    future_backup = {
+        "format": BACKUP_FORMAT,
+        "format_version": 1,
+        "selected_sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS],
+        "games": [
+            {
+                "metadata": {
+                    "title": "Versioned Game",
+                    "f95_url": "https://f95zone.to/threads/ver-backup.888/",
+                },
+                SECTION_LAUNCH_TARGETS: [
+                    {
+                        "label": "v0.7",
+                        "exe_path": str(v08_exe),
+                        "sort_order": 0,
+                        "version": "0.7",
+                        "install_root": foreign_root,
+                        "version_kind": "branch",
+                    },
+                    {
+                        "label": "v0.6",
+                        "exe_path": str(v08_exe),
+                        "sort_order": 1,
+                        "version": "0.6",
+                        "install_root": missing_root,
+                        "version_kind": "kept",
+                    },
+                ],
+            }
+        ],
+    }
+    future_path = tmp_path / "future.json"
+    future_path.write_text(json.dumps(future_backup), encoding="utf-8")
+    inspected = api.inspect_library_backup(str(future_path))
+    warnings = cast(list[dict[str, object]], inspected["warnings"])
+    assert any(
+        w["type"] == "foreign_path"
+        and w["scope"] == "launch_target"
+        and w["field"] == "install_root"
+        for w in warnings
+    )
+    assert any(
+        w["type"] == "missing_path"
+        and w["scope"] == "launch_target"
+        and w["field"] == "install_root"
+        for w in warnings
+    )
+    _ = apply_library_backup(
+        future_backup, {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    imported_future = {t["label"]: t for t in list_game_launch_targets(fresh_id)}
+    assert imported_future["v0.7"]["version_kind"] == "installed"
+    assert imported_future["v0.7"]["install_root"] == ""
+    assert imported_future["v0.6"]["version_kind"] == "kept"
+    assert imported_future["v0.6"]["install_root"] == missing_root

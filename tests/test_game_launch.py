@@ -198,3 +198,120 @@ def test_final_tick_still_arrives_when_saving_fails(monkeypatch):
             "sessionId": 42,
         }
     ]
+
+
+def test_launch_tracked_records_version_target_and_ordinary_target_sessions(tmp_path):
+    """Launching a version target records its version; ordinary target records the game's installed version."""
+    from core.database import (
+        add_game,
+        add_game_launch_target,
+        get_all_games,
+        get_play_sessions,
+    )
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    tool = tmp_path / "0.9" / "Config.sh"
+    for path in (v09, v08, tool):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = add_game("MultiVer", str(v09), version="0.9")
+    assert game_id is not None
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+    add_game_launch_target(game_id, "Config", str(tool))
+
+    def run_once(exe_path: str, seconds: int) -> None:
+        launcher = MagicMock()
+
+        def fake_launch(*args, **kwargs):
+            kwargs["on_exit_callback"](seconds, True)
+            return {"success": True}
+
+        launcher.launch.side_effect = fake_launch
+        res = launch_tracked(launcher, game_id, {"exe_path": exe_path})
+        assert res["success"] is True
+
+    # Play default 0.9 past 5 minutes -> last_played_version becomes 0.9.
+    run_once(str(v09), 300)
+    assert get_all_games()[0]["last_played_version"] == "0.9"
+
+    # Play version target v0.8 for 10 minutes -> session records "0.8", last_played_version stays "0.9".
+    run_once(str(v08), 600)
+    assert get_all_games()[0]["last_played_version"] == "0.9"
+
+    # Play ordinary target Config -> session records installed version "0.9".
+    run_once(str(tool), 60)
+
+    sessions = get_play_sessions(game_id)
+    assert [(s["version"], s["duration_seconds"]) for s in sessions] == [
+        ("0.9", 60),
+        ("0.8", 600),
+        ("0.9", 300),
+    ]
+    assert get_all_games()[0]["playtime_seconds"] == 960
+
+
+def test_missing_default_does_not_fall_back_to_version_target(tmp_path):
+    """Missing default exe skips version targets and still falls back to ordinary targets."""
+    from core.database import add_game, add_game_launch_target
+
+    missing_default = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    v08.parent.mkdir(parents=True)
+    v08.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = add_game("FallbackTest", str(missing_default), version="0.9")
+    assert game_id is not None
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+
+    launcher = MagicMock()
+    launcher.launch.return_value = {"success": False, "error": "Executable not found"}
+    res = launch_tracked(launcher, game_id, {"exe_path": str(missing_default)})
+    assert res["success"] is False
+    # Must pass the missing default path through (not fall back to v0.8).
+    assert launcher.launch.call_args.args[0] == str(missing_default)
+
+    # Adding an ordinary target allows fallback to that ordinary target.
+    ep2 = tmp_path / "ep2" / "Game.sh"
+    ep2.parent.mkdir(parents=True)
+    ep2.write_text("#!/bin/sh\n", encoding="utf-8")
+    add_game_launch_target(game_id, "Ep2", str(ep2))
+
+    launcher2 = MagicMock()
+    launcher2.launch.return_value = {"success": True, "tracks_playtime": False}
+    res2 = launch_tracked(launcher2, game_id, {"exe_path": str(missing_default)})
+    assert res2["success"] is True
+    assert launcher2.launch.call_args.args[0] == str(ep2)
+
+
+def test_same_version_target_moves_last_played_version(tmp_path):
+    """A version target with the installed version counts toward the last played version."""
+    from core.database import add_game, add_game_launch_target, get_all_games
+
+    english = tmp_path / "en" / "Game.sh"
+    japanese = tmp_path / "jp" / "Game.sh"
+    for path in (english, japanese):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = add_game("SameVer", str(english), version="0.9")
+    assert game_id is not None
+    add_game_launch_target(
+        game_id, "Japanese", str(japanese), version="0.9", version_kind="installed"
+    )
+
+    launcher = MagicMock()
+
+    def fake_launch(*args, **kwargs):
+        kwargs["on_exit_callback"](360, True)
+        return {"success": True}
+
+    launcher.launch.side_effect = fake_launch
+    res = launch_tracked(launcher, game_id, {"exe_path": str(japanese)})
+    assert res["success"] is True
+    assert get_all_games()[0]["last_played_version"] == "0.9"

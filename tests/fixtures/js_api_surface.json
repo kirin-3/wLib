@@ -217,7 +217,10 @@
     "game_id",
     "label",
     "exe_path",
-    "sort_order"
+    "sort_order",
+    "version",
+    "version_kind",
+    "install_root"
   ],
   "decrypt_rpgm_assets": [
     "game_id"
@@ -239,6 +242,11 @@
   ],
   "detect_external_library": [
     "source"
+  ],
+  "detect_launch_target_root": [
+    "game_id",
+    "exe_path",
+    "version"
   ],
   "discard_discover_game": [
     "game_id"

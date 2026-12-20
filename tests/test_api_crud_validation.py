@@ -405,3 +405,54 @@ def test_save_settings_does_not_touch_the_catalog_when_the_save_fails(api, monke
     assert result["success"] is False
     assert removed == []
     assert database.get_setting("catalog_enabled") == "1"
+
+
+def test_launch_target_version_validation(api):
+    gid = add_game("Version Validation", "/games/main.exe")
+    assert gid is not None
+
+    # Invalid version_kind, version, or install_root on create.
+    for bad_kind in ("branch", "old", 123, ["kept"], {"kind": "kept"}):
+        res = api.create_launch_target(
+            gid, "v0.7", "/games/v07.exe", version_kind=bad_kind
+        )
+        assert res["success"] is False
+        assert res["error_code"] == "invalid_target"
+    for bad_text in (123, ["0.7"], {"v": "0.7"}):
+        res = api.create_launch_target(gid, "v0.7", "/games/v07.exe", version=bad_text)
+        assert res["success"] is False
+        assert res["error_code"] == "invalid_target"
+        res2 = api.create_launch_target(
+            gid, "v0.7", "/games/v07.exe", install_root=bad_text
+        )
+        assert res2["success"] is False
+        assert res2["error_code"] == "invalid_target"
+
+    created = api.create_launch_target(gid, "Tool", "/games/tool.exe")
+    assert created["success"] is True
+    tid = created["target"]["id"]
+
+    # Invalid update payloads for version fields and not_a_version.
+    for bad_fields in (
+        {"version_kind": "unknown"},
+        {"version_kind": 42},
+        {"version": 123},
+        {"install_root": ["path"]},
+        {"not_a_version": "yes"},
+        {"version_kind": "", "version": "0.8"},
+    ):
+        res = api.update_launch_target(tid, bad_fields)
+        assert res["success"] is False
+        assert res["error_code"] == "invalid_target"
+
+    # detect_launch_target_root validates game_id and text arguments.
+    for bad_id in (None, "bad", -1, [1], 10**30):
+        res = api.detect_launch_target_root(bad_id, "/games/v07.exe", "0.7")
+        assert res["success"] is False
+        assert res["error_code"] == "game_not_found"
+    res = api.detect_launch_target_root(gid, 123, "0.7")
+    assert res["success"] is False
+    assert res["error_code"] == "invalid_target"
+    res = api.detect_launch_target_root(gid, "/games/v07.exe", ["0.7"])
+    assert res["success"] is False
+    assert res["error_code"] == "invalid_target"

@@ -324,14 +324,19 @@ const onUpdateClick = (event: MouseEvent) => {
             :aria-label="`Launch targets for ${game.title}`"
             @click.stop
           >
-            <button
-              v-for="target in effectiveTargets"
-              :key="target.id"
-              class="launch-target-menu-item"
-              @click.stop="emit('launch-target', game, target)"
-            >
-              {{ target.label }}
-            </button>
+            <template v-for="target in effectiveTargets" :key="target.id">
+              <div
+                v-if="target.separatorBefore"
+                class="launch-target-menu-separator"
+                role="separator"
+              ></div>
+              <button
+                class="launch-target-menu-item"
+                @click.stop="emit('launch-target', game, target)"
+              >
+                {{ target.label }}
+              </button>
+            </template>
           </div>
         </div>
       </div>
@@ -426,14 +431,19 @@ const onUpdateClick = (event: MouseEvent) => {
             :aria-label="`Launch targets for ${game.title}`"
             @click.stop
           >
-            <button
-              v-for="target in effectiveTargets"
-              :key="target.id"
-              class="launch-target-menu-item"
-              @click.stop="emit('launch-target', game, target)"
-            >
-              {{ target.label }}
-            </button>
+            <template v-for="target in effectiveTargets" :key="target.id">
+              <div
+                v-if="target.separatorBefore"
+                class="launch-target-menu-separator"
+                role="separator"
+              ></div>
+              <button
+                class="launch-target-menu-item"
+                @click.stop="emit('launch-target', game, target)"
+              >
+                {{ target.label }}
+              </button>
+            </template>
           </div>
         </div>
       </div>
@@ -826,6 +836,18 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 
 .launch-target-menu-item:hover {
   background: var(--bg-raised);
+}
+
+.launch-target-menu-item:focus-visible {
+  background: var(--bg-raised);
+  outline: 2px solid var(--brand);
+  outline-offset: -2px;
+}
+
+.launch-target-menu-separator {
+  height: 1px;
+  margin: 0.25rem 0.4rem;
+  background: var(--border);
 }
 
 .compact-image-overlay {

@@ -382,12 +382,19 @@ _LEGACY_RECOVERABLE_PLAY_STATUSES = {
 _CANONICAL_LAUNCH_MODE_SET = set(CANONICAL_LAUNCH_MODES)
 
 
+LAUNCH_TARGET_VERSION_COLUMNS = ("version", "install_root", "version_kind")
+LAUNCH_TARGET_VERSION_KINDS = ("", "kept", "installed")
+
+
 class LaunchTarget(TypedDict):
     id: int
     game_id: int
     label: str
     exe_path: str
     sort_order: int
+    version: str
+    install_root: str
+    version_kind: str
     created_at: str
     updated_at: str
 
@@ -685,13 +692,76 @@ def find_matching_game_row(
     return None
 
 
+def normalize_launch_target_version_kind(value: object) -> str:
+    """Normalize a stored launch target version_kind on read.
+
+    Unknown non-empty kinds read as 'installed' so a value written by a newer
+    wLib never turns a version target into an ordinary tool target.
+    """
+    normalized = str(value or "").strip()
+    if not normalized:
+        return ""
+    if normalized in ("kept", "installed"):
+        return normalized
+    return "installed"
+
+
+def validate_launch_target_version_kind(value: object) -> str:
+    """Validate a launch target version_kind being written."""
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError("Launch target version kind must be text")
+    normalized = value.strip()
+    if normalized not in LAUNCH_TARGET_VERSION_KINDS:
+        raise ValueError(
+            "Launch target version kind must be empty, 'kept', or 'installed'"
+        )
+    return normalized
+
+
+def is_version_launch_target(target: Mapping[str, object]) -> bool:
+    """Whether a launch target represents an installed or kept game version."""
+    return bool(normalize_launch_target_version_kind(target.get("version_kind")))
+
+
+def format_version_target_label(version: object) -> str:
+    """Default visible label for a version target: 'v<version>' or 'Previous version'."""
+    text = str(version or "").strip()
+    if not text:
+        return "Previous version"
+    if len(text) >= 2 and text[0] in ("v", "V") and text[1].isdigit():
+        return f"v{text[1:]}"
+    return f"v{text}"
+
+
+def _normalize_launch_target_optional_text(value: object, field_name: str) -> str:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise ValueError(f"Launch target {field_name} must be text")
+    return value.strip()
+
+
 def _row_to_launch_target(row: sqlite3.Row) -> LaunchTarget:
+    keys = row.keys()
     return {
         "id": int(str(cast(object, row["id"]))),
         "game_id": int(str(cast(object, row["game_id"]))),
         "label": str(cast(object, row["label"])),
         "exe_path": str(cast(object, row["exe_path"])),
         "sort_order": int(str(cast(object, row["sort_order"]))),
+        "version": str(cast(object, row["version"] or "")) if "version" in keys else "",
+        "install_root": (
+            str(cast(object, row["install_root"] or ""))
+            if "install_root" in keys
+            else ""
+        ),
+        "version_kind": (
+            normalize_launch_target_version_kind(cast(object, row["version_kind"]))
+            if "version_kind" in keys
+            else ""
+        ),
         "created_at": str(cast(object, row["created_at"] or "")),
         "updated_at": str(cast(object, row["updated_at"] or "")),
     }
@@ -1852,6 +1922,20 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_game_launch_targets_game_order ON game_launch_targets(game_id, sort_order, id)"
     )
+    # Version target fields (track-launch-target-versions). Additive; older wLib
+    # ignores these columns and treats version targets as ordinary targets.
+    launch_target_columns = {
+        str(row[1])
+        for row in cast(
+            list[tuple[object, ...]],
+            cursor.execute("PRAGMA table_info(game_launch_targets)").fetchall(),
+        )
+    }
+    for column in LAUNCH_TARGET_VERSION_COLUMNS:
+        if column not in launch_target_columns:
+            _ = cursor.execute(
+                f"ALTER TABLE game_launch_targets ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
+            )
     _ = cursor.execute("""
         CREATE TABLE IF NOT EXISTS game_links (
             id INTEGER PRIMARY KEY,
@@ -2911,9 +2995,18 @@ def add_game_launch_target(
     label: object,
     exe_path: object,
     sort_order: object | None = None,
+    *,
+    version: object = "",
+    install_root: object = "",
+    version_kind: object = "",
 ) -> LaunchTarget:
     target_label = _normalize_launch_target_label(label)
     target_path = _normalize_launch_target_path(exe_path)
+    target_version = _normalize_launch_target_optional_text(version, "version")
+    target_install_root = _normalize_launch_target_optional_text(
+        install_root, "install folder"
+    )
+    target_version_kind = validate_launch_target_version_kind(version_kind)
     now_iso = local_now_iso()
 
     with closing(get_connection()) as conn:
@@ -2930,8 +3023,18 @@ def add_game_launch_target(
             target_order = _coerce_sort_order(sort_order)
 
         _ = cursor.execute(
-            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
-            (game_id, target_label, target_path, target_order, now_iso, now_iso),
+            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                game_id,
+                target_label,
+                target_path,
+                target_order,
+                target_version,
+                target_install_root,
+                target_version_kind,
+                now_iso,
+                now_iso,
+            ),
         )
         target_id = cursor.lastrowid
         _ = cursor.execute(
@@ -2953,6 +3056,18 @@ def update_game_launch_target(
         safe_fields["exe_path"] = _normalize_launch_target_path(fields["exe_path"])
     if "sort_order" in fields:
         safe_fields["sort_order"] = _coerce_sort_order(fields["sort_order"])
+    if "version" in fields:
+        safe_fields["version"] = _normalize_launch_target_optional_text(
+            fields["version"], "version"
+        )
+    if "install_root" in fields:
+        safe_fields["install_root"] = _normalize_launch_target_optional_text(
+            fields["install_root"], "install folder"
+        )
+    if "version_kind" in fields:
+        safe_fields["version_kind"] = validate_launch_target_version_kind(
+            fields["version_kind"]
+        )
 
     if not safe_fields:
         return get_game_launch_target(target_id)
@@ -5322,7 +5437,14 @@ def start_play_session(game_id: int, version: str) -> int:
         return session_id
 
 
-def record_play_tick(game_id: int, session_id: int, delta: int, is_final: bool) -> str:
+def record_play_tick(
+    game_id: int,
+    session_id: int,
+    delta: int,
+    is_final: bool,
+    *,
+    update_last_played: bool = True,
+) -> str:
     clamped_delta = max(0, int(delta))
     with closing(get_connection()) as conn, conn:
         conn.row_factory = sqlite3.Row
@@ -5356,7 +5478,7 @@ def record_play_tick(game_id: int, session_id: int, delta: int, is_final: bool) 
                 (clamped_delta, now if is_final else None, session_id),
             )
             version = normalize_version(cast(object, session["version"]))
-            if version:
+            if update_last_played and version:
                 rows = cast(
                     list[sqlite3.Row],
                     conn.execute(
