@@ -1925,6 +1925,27 @@ def move_mods_folder(src_root: str, dst_root: str) -> None:
     delete_tree(src)
 
 
+def copy_mods_folder(src_root: str, dst_root: str) -> None:
+    """Copy `.wlib-mods` from one game folder to another, leaving the source intact.
+
+    Copies to a temporary name then renames into place. A failed copy leaves
+    the source untouched and removes the partial destination.
+    """
+    src = mods_dir(src_root)
+    dst = mods_dir(dst_root)
+    if os.path.lexists(dst):
+        raise ModError(f"{dst} already exists.", dst)
+    partial = f"{dst}-partial"
+    try:
+        if os.path.lexists(partial):
+            delete_tree(partial)
+        _ = shutil.copytree(src, partial, symlinks=True)
+        _rename(partial, dst)
+    except OSError as exc:
+        delete_tree(partial)
+        raise ModError(_describe(exc, src), src) from exc
+
+
 def finish_update(
     root: str, carry: UpdateCarry, *, from_version: str, to_version: str
 ) -> ModState:

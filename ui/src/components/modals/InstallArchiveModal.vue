@@ -8,12 +8,14 @@ import {
   type GameRecord,
   type LibraryFolder,
   type InstallDestinationOptions,
+  type OldVersionChoice,
+  type PruneVersionPreview,
 } from "../../services/api";
 import { notify, notifyError } from "../../utils/toast";
 import { turnedOffText, updateModLines } from "../../utils/gameMods";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
-import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, type InstallArchiveSeed } from "../../utils/installArchive";
+import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed } from "../../utils/installArchive";
 import { defaultTargetLabel, getOrdinaryLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import PathStatus from "../PathStatus.vue";
 
@@ -58,12 +60,33 @@ const toolError = ref("");
 const oldFolder = ref("");
 const removable = ref(false);
 const removeReason = ref("");
-// The user's choice; the old folder is removed only while it is also removable.
+const canKeepOldVersion = ref(false);
+const pruneVersions = ref<PruneVersionPreview[]>([]);
+// Choice when keep is offered ("remove" preselected); checkbox fallback otherwise.
+// A folder that cannot be removed stays on disk ("leave") unless the user picks keep,
+// so a keep (and its pruning of older versions) is never chosen for the user.
+const oldVersionChoice = ref<"remove" | "keep">("remove");
 const removeOld = ref(true);
+const effectiveRadioChoice = computed<OldVersionChoice>(() =>
+  resolveOldVersionChoice({
+    canKeep: true,
+    choice: oldVersionChoice.value,
+    removable: removable.value,
+    removeOld: removeOld.value,
+  }),
+);
 const removeOldChecked = computed(() => removable.value && removeOld.value);
 const onRemoveOldChange = (event: Event) => {
   if (event.target instanceof HTMLInputElement) removeOld.value = event.target.checked;
 };
+const effectiveOldVersion = computed<OldVersionChoice>(() =>
+  resolveOldVersionChoice({
+    canKeep: canKeepOldVersion.value,
+    choice: oldVersionChoice.value,
+    removable: removable.value,
+    removeOld: removeOld.value,
+  }),
+);
 const deleteArchive = ref(false);
 // Set by the preview: a folder from a finished torrent, and whether its torrent still shares the files.
 const sourceKind = ref<'archive' | 'folder'>('archive');
@@ -215,6 +238,9 @@ const reset = () => {
   oldFolder.value = "";
   removable.value = false;
   removeReason.value = "";
+  canKeepOldVersion.value = false;
+  pruneVersions.value = [];
+  oldVersionChoice.value = "remove";
   removeOld.value = true;
   deleteArchive.value = false;
   sourceKind.value = 'archive';
@@ -248,6 +274,9 @@ const preview = createInstallPreview(
   (info) => {
     destination.value = info.destination;
     enginePending.value = info.engine_pending;
+    if (typeof info.can_keep_old_version === "boolean") {
+      canKeepOldVersion.value = info.can_keep_old_version;
+    }
     previewError.value = "";
   },
   () => {
@@ -258,8 +287,14 @@ const preview = createInstallPreview(
 const updatePreview = () => {
   if (!isOpen.value || phase.value === "installing" || phase.value === "done") return;
   preview.schedule({
-    title: title.value, version: version.value, creator: creator.value,
-    engine: engine.value, game_id: target.value?.id, library_folder: libraryFolder.value,
+    title: title.value,
+    version: version.value,
+    creator: creator.value,
+    engine: engine.value,
+    game_id: target.value?.id,
+    target_id: targetId.value,
+    old_folder: oldFolder.value,
+    library_folder: libraryFolder.value,
   });
 };
 watch([title, version, creator, engine, libraryFolder], updatePreview);
@@ -364,12 +399,19 @@ const inspect = async () => {
     // Defaults apply only to a new source; a re-inspection keeps the user's choices.
     // Torrent files are removed with the torrent, never by the install checkbox.
     const choices = choicesAfterInspect(
-      path === inspectedArchive ? { removeOld: removeOld.value, deleteArchive: deleteArchive.value } : null,
+      path === inspectedArchive
+        ? {
+            removeOld: removeOld.value,
+            oldVersionChoice: oldVersionChoice.value,
+            deleteArchive: deleteArchive.value,
+          }
+        : null,
       info.downloaded_by_wlib,
       torrentSource.value,
     );
     inspectedArchive = path;
     removeOld.value = choices.removeOld;
+    oldVersionChoice.value = choices.oldVersionChoice;
     deleteArchive.value = !browserFile.value && choices.deleteArchive;
     // A guess from a previously picked archive is replaced; thread, seed and typed values are kept.
     const replaceable = (field: "title" | "version", value: string) =>
@@ -394,6 +436,8 @@ const inspect = async () => {
     oldFolder.value = info.old_folder || "";
     removable.value = !!info.removable;
     removeReason.value = info.remove_reason || "";
+    canKeepOldVersion.value = !!info.can_keep_old_version;
+    pruneVersions.value = Array.isArray(info.prune_versions) ? info.prune_versions : [];
     phase.value = "ready";
     updatePreview();
   } catch (e) {
@@ -570,7 +614,8 @@ const install = async (exeRelpath = "") => {
       personal_bookmarks: target.value ? undefined : requestSeed.value?.personalBookmarks,
       library_folder: libraryFolder.value || undefined,
       target_id: targetId.value,
-      remove_old: removeOldChecked.value,
+      old_version: effectiveOldVersion.value,
+      remove_old: effectiveOldVersion.value === "remove",
       delete_archive: !torrentSource.value && !browserFile.value && deleteArchive.value,
       source_kind: sourceKind.value,
       exe_relpath: exeRelpath || undefined,
@@ -861,7 +906,83 @@ watch(phase, (next, prev) => {
         </p>
 
         <div v-if="isUpdate && oldFolder" class="space-y-2">
-          <label class="flex items-start gap-2 text-sm" :class="{ 'opacity-60': !removable }" style="color: var(--text-primary)">
+          <fieldset
+            v-if="canKeepOldVersion"
+            class="space-y-2"
+            data-testid="old-version-radios"
+          >
+            <legend class="sr-only">Previous version</legend>
+            <label
+              class="flex items-start gap-2 text-sm cursor-pointer"
+              :class="{ 'opacity-60 cursor-not-allowed': !removable }"
+              style="color: var(--text-primary)"
+            >
+              <input
+                type="radio"
+                name="install-old-version"
+                value="remove"
+                data-testid="old-version-remove"
+                :checked="effectiveRadioChoice === 'remove'"
+                :disabled="!removable || phase === 'installing'"
+                class="mt-1"
+                @change="oldVersionChoice = 'remove'"
+              />
+              <span>
+                Remove old version
+                <span class="block text-xs font-mono break-all" style="color: var(--text-muted)">{{ oldFolder }}</span>
+                <span v-if="!removable && removeReason" class="block text-xs" style="color: var(--warning-text)">
+                  Kept automatically: {{ removeReason }}
+                </span>
+              </span>
+            </label>
+            <label
+              class="flex items-start gap-2 text-sm cursor-pointer"
+              style="color: var(--text-primary)"
+            >
+              <input
+                type="radio"
+                name="install-old-version"
+                value="keep"
+                data-testid="old-version-keep"
+                :checked="effectiveRadioChoice === 'keep'"
+                :disabled="phase === 'installing'"
+                class="mt-1"
+                @change="oldVersionChoice = 'keep'"
+              />
+              <span>
+                Keep as previous version
+                <span class="block text-xs" style="color: var(--text-muted)">
+                  Stays in your library as a launchable version target.
+                </span>
+              </span>
+            </label>
+            <div
+              v-if="effectiveRadioChoice === 'keep' && pruneVersions.length"
+              class="install-warning"
+              data-testid="prune-versions-warning"
+            >
+              <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+              <div class="min-w-0 space-y-1">
+                <p>
+                  Keeping this version goes over your previous versions limit. After the update succeeds, wLib will delete
+                  {{ pruneVersions.length === 1 ? "this older kept version and all files inside it, saves included:" : "these older kept versions and all files inside them, saves included:" }}
+                </p>
+                <ul class="list-disc ml-5 space-y-0.5 text-xs">
+                  <li v-for="item in pruneVersions" :key="item.id">
+                    <span class="font-semibold">{{ item.label || item.version || "Previous version" }}</span>
+                    — <span class="font-mono break-all">{{ item.install_root }}</span>
+                  </li>
+                </ul>
+              </div>
+            </div>
+          </fieldset>
+          <label
+            v-else
+            class="flex items-start gap-2 text-sm"
+            :class="{ 'opacity-60': !removable }"
+            style="color: var(--text-primary)"
+            data-testid="old-version-checkbox"
+          >
             <input :checked="removeOldChecked" type="checkbox" :disabled="!removable || phase === 'installing'" class="mt-1" @change="onRemoveOldChange" />
             <span>
               Remove old version
@@ -957,6 +1078,20 @@ watch(phase, (next, prev) => {
             </template>
           </div>
           <p v-for="line in updateModLines(result)" :key="line" class="text-xs" data-install-mods>{{ line }}</p>
+          <p v-if="result.kept_version_target" class="text-xs" data-testid="kept-version-result">
+            Previous version kept as {{ result.kept_version_target.label }}.
+          </p>
+          <div v-if="Array.isArray(result.pruned_versions) && result.pruned_versions.length" class="text-xs" data-testid="pruned-versions-result">
+            <p>Removed older kept {{ result.pruned_versions.length === 1 ? "version" : "versions" }}:</p>
+            <ul class="list-disc ml-5">
+              <li v-for="item in result.pruned_versions" :key="item.id">
+                {{ item.label || item.version || "Previous version" }} — <span class="font-mono break-all">{{ item.install_root }}</span>
+              </li>
+            </ul>
+          </div>
+          <ul v-if="Array.isArray(result.prune_notes) && result.prune_notes.length" class="text-xs list-disc ml-5" style="color: var(--warning-text)" data-testid="prune-notes-result">
+            <li v-for="(note, index) in result.prune_notes" :key="index">{{ note }}</li>
+          </ul>
           <p v-if="result.kept_old_folder_reason" class="text-xs">
             Old folder kept: {{ String(result.kept_old_folder_reason) }}
           </p>

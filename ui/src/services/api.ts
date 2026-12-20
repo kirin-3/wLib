@@ -1063,6 +1063,16 @@ export interface StartMoveResponse extends ApiBasicResponse {
   queued?: number[];
 }
 
+export type OldVersionChoice = "remove" | "keep" | "leave";
+
+export interface PruneVersionPreview {
+  id: number;
+  label: string;
+  version: string;
+  exe_path: string;
+  install_root: string;
+}
+
 export interface InstallDestinationOptions {
   library_folder?: string | undefined;
   title: string;
@@ -1070,11 +1080,14 @@ export interface InstallDestinationOptions {
   creator: string;
   engine: string;
   game_id?: number | undefined;
+  target_id?: number | null | undefined;
+  old_folder?: string | undefined;
 }
 
 export interface InstallDestinationResponse {
   destination: string;
   engine_pending: boolean;
+  can_keep_old_version?: boolean;
 }
 
 export interface ArchiveInspectResponse extends ApiBasicResponse {
@@ -1089,6 +1102,8 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   old_folder?: string;
   removable?: boolean;
   remove_reason?: string;
+  can_keep_old_version?: boolean;
+  prune_versions?: PruneVersionPreview[];
   library_folder?: string;
   own_targets_inside?: string[];
   /** The game being updated lies outside every listed library folder. */
@@ -1319,6 +1334,7 @@ export interface ArchiveInstallOptions {
   library_folder?: string | undefined;
   pattern?: string | undefined;
   remove_old?: boolean | undefined;
+  old_version?: OldVersionChoice | undefined;
   delete_archive?: boolean | undefined;
   /** "folder" installs a game folder from a finished torrent; archive_path then names that folder. */
   source_kind?: "archive" | "folder" | undefined;
@@ -1338,6 +1354,10 @@ export interface ArchiveInstallResponse extends ApiBasicResponse {
   destination?: string;
   unmoved_targets?: Array<Record<string, unknown>>;
   kept_old_folder_reason?: string;
+  kept_version_target?: LaunchTarget | null;
+  kept_mods_restore_error?: string;
+  pruned_versions?: PruneVersionPreview[];
+  prune_notes?: string[];
   removed_old?: boolean;
   old_folder?: string;
   needs_executable?: boolean;
@@ -1401,6 +1421,14 @@ export interface LaunchTargetResponse extends ApiBasicResponse {
 export interface LaunchTargetsResponse extends ApiBasicResponse {
   success: boolean;
   targets: LaunchTarget[];
+}
+
+export interface MakeVersionDefaultResponse extends ApiBasicResponse {
+  success: boolean;
+  game?: GameRecord;
+  target?: LaunchTarget;
+  targets?: LaunchTarget[];
+  relocated_targets?: number;
 }
 
 export interface GameAttachment {
@@ -2255,6 +2283,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   download_detection_enabled?: boolean;
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
+  /** Device-local: how many kept previous versions to retain per game ("all" or 1-99). */
+  previous_versions_keep?: SaveBackupKeep;
   catalog_enabled?: boolean;
   /** Device-local: download optional catalog packages (gallery references). */
   catalog_optional_data?: boolean;
@@ -2578,6 +2608,8 @@ export interface SettingsResponse extends GamescopeSettings {
   download_detection_enabled: boolean;
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
+  /** Device-local: how many kept previous versions to retain per game ("all" or 1-99, default 1). */
+  previous_versions_keep: SaveBackupKeep;
   providers: SourceProvider[];
   catalog_enabled: boolean;
   catalog_optional_data: boolean;
@@ -4802,6 +4834,17 @@ class ApiService {
       "reorder_launch_targets",
       game_id,
       target_ids,
+    );
+  }
+
+  async makeVersionDefault(
+    game_id: number,
+    target_id: number,
+  ): Promise<MakeVersionDefaultResponse> {
+    return this.invokeLibraryChange<MakeVersionDefaultResponse>(
+      "make_version_default",
+      game_id,
+      target_id,
     );
   }
 

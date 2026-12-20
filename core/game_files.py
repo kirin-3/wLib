@@ -828,6 +828,183 @@ def finish_removal(staged: StagedRemoval) -> str:
     return "recorded"
 
 
+def plan_kept_versions_to_prune(
+    targets: Sequence[Mapping[str, object]],
+    limit: int | None,
+    *,
+    adding: int = 1,
+) -> list[dict[str, object]]:
+    """Oldest `kept` version targets that exceed `limit` (ordered oldest first).
+
+    Never includes `installed` or ordinary targets. Returns `[]` when `limit`
+    is None ("Keep all") or the total stays within `limit`.
+    """
+    if limit is None:
+        return []
+    kept = [
+        target
+        for target in targets
+        if str(target.get("version_kind") or "").strip() == "kept"
+    ]
+    kept.sort(
+        key=lambda t: (
+            str(t.get("created_at") or ""),
+            int(str(t.get("id") or 0)),
+        )
+    )
+    overflow = len(kept) + adding - limit
+    if overflow <= 0:
+        return []
+    planned: list[dict[str, object]] = []
+    for target in kept[:overflow]:
+        exe = absolute_game_path(target.get("exe_path"))
+        root = absolute_game_path(target.get("install_root")) or (
+            os.path.dirname(exe) if exe else ""
+        )
+        planned.append(
+            {
+                "id": int(str(target.get("id") or 0)),
+                "label": str(target.get("label") or ""),
+                "version": str(target.get("version") or ""),
+                "exe_path": str(target.get("exe_path") or ""),
+                "install_root": root,
+            }
+        )
+    return planned
+
+
+def prune_kept_versions(
+    game_id: int,
+    limit: int | None,
+    *,
+    exclude_target_id: int | None = None,
+    ctx: FilesContext | None = None,
+) -> tuple[list[dict[str, object]], list[str]]:
+    """Remove the oldest `kept` version targets beyond `limit` through the trash flow.
+
+    Checks all existing folder-removal guards, refuses symlinks and folders in
+    use by a running process, never removes `installed` or ordinary targets, and
+    returns `(pruned, notes)`.
+    """
+    if limit is None:
+        return [], []
+
+    from core.database import (
+        delete_game_launch_target,
+        get_game,
+        list_game_launch_targets,
+    )
+
+    context = ctx or load_context()
+    game = get_game(game_id)
+    if game is None:
+        return [], []
+
+    targets = list_game_launch_targets(game_id)
+    candidates = [
+        item
+        for item in plan_kept_versions_to_prune(targets, limit, adding=0)
+        if exclude_target_id is None or item["id"] != exclude_target_id
+    ]
+    if not candidates:
+        return [], []
+
+    other_games = other_game_paths(game_id)
+    pruned: list[dict[str, object]] = []
+    notes: list[str] = []
+
+    for cand in candidates:
+        tid = int(str(cand["id"]))
+        label = str(cand.get("label") or "Previous version")
+        exe = absolute_game_path(cand.get("exe_path"))
+        root = absolute_game_path(cand.get("install_root")) or (
+            os.path.dirname(exe) if exe else ""
+        )
+        if not root:
+            notes.append(f"Kept {label}: the version folder is unknown.")
+            continue
+
+        current_targets = list_game_launch_targets(game_id)
+        protected: list[str] = list(other_games)
+        for column in ("exe_path", "save_path_override", "custom_prefix"):
+            val = str(game.get(column) or "").strip()
+            if val:
+                protected.append(val)
+        for other in current_targets:
+            if other["id"] == tid:
+                continue
+            if other["exe_path"]:
+                protected.append(other["exe_path"])
+            if other["install_root"]:
+                protected.append(other["install_root"])
+
+        guard = can_remove_old_folder(
+            root,
+            "",
+            context.library_folders,
+            context.downloads_folder,
+            protected,
+            exe,
+        )
+        if not guard.get("removable"):
+            reason = str(guard.get("reason") or "This folder cannot be removed.")
+            notes.append(f"Kept {label} ({root}): {reason}")
+            continue
+
+        if os.path.islink(root.rstrip(os.sep)):
+            notes.append(
+                f"Kept {label} ({root}): this folder is a link to {real_path(root)}."
+            )
+            continue
+
+        users = folder_users(root)
+        if users:
+            reason = folder_in_use_reason([user.name for user in users])
+            notes.append(f"Kept {label} ({root}): {reason}")
+            continue
+
+        staged = stage_removal(root, context.library_folders)
+        if not staged.staged:
+            notes.append(
+                f"Kept {label} ({root}): could not move folder to the trash ({staged.error})."
+            )
+            continue
+
+        try:
+            _ = delete_game_launch_target(tid)
+        except Exception as exc:
+            _log.exception(
+                "Pruning version target %s of game %s failed to update the library",
+                tid,
+                game_id,
+            )
+            kept_err = undo_removal(staged)
+            detail = str(exc) or type(exc).__name__
+            suffix = f" {kept_err}" if kept_err else ""
+            notes.append(
+                f"Kept {label} ({root}): the library could not be updated ({detail}).{suffix}"
+            )
+            continue
+
+        try:
+            _ = finish_removal(staged)
+        except Exception as exc:
+            _log.exception(
+                "Pruning version target %s of game %s could not start deleting %s",
+                tid,
+                game_id,
+                staged.staged or staged.root,
+            )
+            detail = str(exc) or type(exc).__name__
+            notes.append(
+                f"Removed {label} from the library, but its files could not be deleted ({detail}). "
+                + f"They were kept in {staged.staged or staged.root}."
+            )
+        pruned.append(cand)
+
+    return pruned, notes
+
+
 def sweep_leftovers(library_folders: Sequence[str]) -> int:
     """Restart deletes of trash and move folders left by a crash or a quit.
 

@@ -5840,3 +5840,65 @@ def test_version_targets_backup_round_trip_old_backup_unknown_kind_and_host_path
     assert imported_future["v0.7"]["install_root"] == ""
     assert imported_future["v0.6"]["version_kind"] == "kept"
     assert imported_future["v0.6"]["install_root"] == missing_root
+
+
+def test_previous_versions_keep_setting_is_device_local_and_validates(tmp_path):
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        PREVIOUS_VERSIONS_KEEP_SETTING,
+        get_previous_versions_keep,
+        update_setting,
+    )
+    from core.library_backup import (
+        SECTION_SETTINGS_GENERAL,
+        SECTION_SETTINGS_PATHS,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    # Default is 1.
+    assert get_previous_versions_keep() == 1
+    assert api.get_settings()["previous_versions_keep"] == 1
+
+    # Valid saves: 1..99 and "all".
+    assert api.save_settings({"previous_versions_keep": 3})["success"] is True
+    assert get_previous_versions_keep() == 3
+    assert api.get_settings()["previous_versions_keep"] == 3
+
+    assert api.save_settings({"previous_versions_keep": "all"})["success"] is True
+    assert get_previous_versions_keep() is None
+    assert api.get_settings()["previous_versions_keep"] == "all"
+
+    # Invalid inputs rejected by save_settings.
+    for bad in (0, -1, 100, "0", "100", "abc", True, False, None, "9" * 5000):
+        res = api.save_settings({"previous_versions_keep": bad})
+        assert res["success"] is False, f"expected failure for {bad!r}"
+
+    # Invalid stored values read as 1.
+    for bad_stored in ("", "0", "-2", "100", "invalid", "ALL", "9" * 5000):
+        update_setting(PREVIOUS_VERSIONS_KEEP_SETTING, bad_stored)
+        assert get_previous_versions_keep() == 1
+        assert api.get_settings()["previous_versions_keep"] == 1
+
+    # Device-local: absent from library backup exports and sync payloads.
+    update_setting(PREVIOUS_VERSIONS_KEEP_SETTING, "5")
+    exported = build_library_backup(
+        {"sections": [SECTION_SETTINGS_GENERAL, SECTION_SETTINGS_PATHS]}
+    )
+    settings_section = cast(dict[str, object], exported.get("settings", {}))
+    general = cast(dict[str, object], settings_section.get("general", {}))
+    paths = cast(dict[str, object], settings_section.get("paths", {}))
+    assert PREVIOUS_VERSIONS_KEEP_SETTING not in general
+    assert PREVIOUS_VERSIONS_KEEP_SETTING not in paths
+
+    sync_payload = build_sync_backup("2026-12-21T00:00:00Z", "dev-a")
+    sync_settings = cast(dict[str, object], sync_payload.get("settings", {}))
+    sync_general = cast(dict[str, object], sync_settings.get("general", {}))
+    assert PREVIOUS_VERSIONS_KEEP_SETTING not in sync_general

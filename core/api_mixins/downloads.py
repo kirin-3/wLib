@@ -72,7 +72,7 @@ class DownloadsMixin(ApiBase):
         self, options: Mapping[str, object] | None = None
     ) -> dict[str, object]:
         """Recompute the install path without touching the filesystem."""
-        from core.archive_install import build_destination
+        from core.archive_install import build_destination, can_keep_old_version
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
 
         payload = dict(options or {})
@@ -84,8 +84,8 @@ class DownloadsMixin(ApiBase):
         )
         engine = str(payload.get("engine") or "").strip()
         title = str(payload.get("title") or "").strip()
-        return {
-            "destination": build_destination(
+        destination = (
+            build_destination(
                 folder,
                 pattern,
                 str(payload.get("creator") or ""),
@@ -94,9 +94,25 @@ class DownloadsMixin(ApiBase):
                 engine,
             )
             if folder.strip() and title
-            else "",
+            else ""
+        )
+        target_id_raw = payload.get("target_id")
+        target_id: int | None = None
+        if target_id_raw is not None and target_id_raw != "":
+            try:
+                target_id = int(str(target_id_raw))
+            except ValueError:
+                target_id = None
+        old_folder = str(payload.get("old_folder") or "").strip()
+        result: dict[str, object] = {
+            "destination": destination,
             "engine_pending": "{engine}" in pattern and not engine,
         }
+        if "old_folder" in payload:
+            result["can_keep_old_version"] = can_keep_old_version(
+                target_id, old_folder, destination
+            )
+        return result
 
     def get_update_download_links(
         self, game_id: int, site: object = "", allow_network_once: object = False
@@ -971,8 +987,10 @@ class DownloadsMixin(ApiBase):
             archive_format,
             archive_stem,
             build_destination,
+            can_keep_old_version,
             can_remove_old_folder,
             detect_archive_tool,
+            old_install_root,
         )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
         from core.game_scan import guess_title_and_version
@@ -1044,9 +1062,11 @@ class DownloadsMixin(ApiBase):
 
         from core.database import (
             get_library_folders,
+            get_previous_versions_keep,
             is_version_launch_target,
             list_game_launch_targets,
         )
+        from core.game_files import plan_kept_versions_to_prune
         from core.game_saves import is_within
 
         folders, default = get_library_folders()
@@ -1063,6 +1083,7 @@ class DownloadsMixin(ApiBase):
         old_folder = ""
         old_exe = ""
         old_title = old_version = ""
+        old_game: dict[str, object] = {}
         if game_id is not None:
             from core.database import get_all_games
 
@@ -1072,6 +1093,7 @@ class DownloadsMixin(ApiBase):
                         continue
                 except (TypeError, ValueError):
                     continue
+                old_game = game
                 old_exe = str(game.get("exe_path") or "").strip()
                 if old_exe:
                     old_exe = os.path.abspath(os.path.expanduser(old_exe))
@@ -1089,7 +1111,15 @@ class DownloadsMixin(ApiBase):
                 old_version = str(game.get("version") or "")
                 break
             if old_exe:
-                old_folder = os.path.dirname(os.path.abspath(old_exe))
+                old_folder = old_install_root(
+                    old_exe,
+                    old_game,
+                    folders,
+                    pattern,
+                    [(creator, title)],
+                    engine,
+                    game_id,
+                )
 
         targets = list_game_launch_targets(game_id) if game_id is not None else []
         if target_id is not None:
@@ -1200,6 +1230,12 @@ class DownloadsMixin(ApiBase):
                 engine,
                 str(get_setting_fn("downloads_folder") or ""),
             )
+        can_keep = can_keep_old_version(target_id, old_folder, destination)
+        prune_versions = (
+            plan_kept_versions_to_prune(targets, get_previous_versions_keep(), adding=1)
+            if game_id is not None and target_id is None
+            else []
+        )
         return {
             "success": True,
             "source_kind": "folder" if folder_source else "archive",
@@ -1222,6 +1258,8 @@ class DownloadsMixin(ApiBase):
             "own_targets_inside": own_inside,
             "removable": guard.get("removable", False),
             "remove_reason": guard.get("reason", ""),
+            "can_keep_old_version": can_keep,
+            "prune_versions": prune_versions,
         }
 
     def release_download_archive(self, path: str) -> dict[str, object]:
@@ -1487,6 +1525,12 @@ class DownloadsMixin(ApiBase):
         remove_old = (
             remove_old_raw is True or str(remove_old_raw).strip().lower() == "true"
         )
+        old_version_raw = payload.get("old_version", payload.get("oldVersion"))
+        old_version_choice: str | None = (
+            str(old_version_raw).strip()
+            if old_version_raw is not None and str(old_version_raw).strip() != ""
+            else None
+        )
         delete_raw = payload.get("delete_archive", payload.get("deleteArchive", False))
         delete_archive = (
             delete_raw is True or str(delete_raw).strip().lower() == "true"
@@ -1564,6 +1608,7 @@ class DownloadsMixin(ApiBase):
                 game_id=game_id,
                 target_id=target_id,
                 remove_old=remove_old,
+                old_version=old_version_choice,
                 delete_archive=delete_archive,
                 progress_cb=_on_stage,
                 bytes_cb=_on_bytes,

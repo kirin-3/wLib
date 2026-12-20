@@ -52,6 +52,13 @@ def _busy_code(reason: str) -> str:
     return "web_media_converting" if reason == WEB_MEDIA_BUSY else "game_busy"
 
 
+def _is_auto_version_label(label: str, version: str) -> bool:
+    from core.database import format_version_target_label
+
+    clean = label.strip()
+    return clean in (format_version_target_label(version), "Previous version")
+
+
 class LaunchMixin(ApiBase):
     def open_steam_keyboard(self) -> dict[str, object]:
         from core import steam_env
@@ -726,6 +733,185 @@ class LaunchMixin(ApiBase):
 
         self._schedule_steam_sync()
         return {"success": True, "targets": targets}
+
+    def make_version_default(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
+        import sqlite3
+
+        from core.archive_install import (
+            absolute_game_path,
+            real_path,
+            relocate_launch_targets,
+        )
+        from core.database import (
+            format_version_target_label,
+            get_game,
+            get_game_launch_target,
+            is_version_launch_target,
+            list_game_launch_targets,
+            swap_default_with_launch_target,
+        )
+
+        coerced_game_id = self._coerce_db_id(game_id)
+        if coerced_game_id is None:
+            return {
+                "success": False,
+                "error": "Parent game was not found",
+                "error_code": "game_not_found",
+            }
+        coerced_target_id = self._coerce_db_id(target_id)
+        if coerced_target_id is None:
+            return {
+                "success": False,
+                "error": "Launch target was not found",
+                "error_code": "target_not_found",
+            }
+
+        with self._status_lock:
+            if coerced_game_id in self.launcher.get_running_games():
+                return {
+                    "success": False,
+                    "error": "Close the game before changing its default version.",
+                    "error_code": "game_running",
+                }
+            busy = self._game_busy_reason(coerced_game_id)
+            if busy:
+                return {
+                    "success": False,
+                    "error": busy,
+                    "error_code": _busy_code(busy),
+                }
+
+            game = get_game(coerced_game_id)
+            if game is None:
+                return {
+                    "success": False,
+                    "error": "Parent game was not found",
+                    "error_code": "game_not_found",
+                }
+            target = get_game_launch_target(coerced_target_id)
+            if target is None or target["game_id"] != coerced_game_id:
+                return {
+                    "success": False,
+                    "error": "Launch target was not found",
+                    "error_code": "target_not_found",
+                }
+            if not is_version_launch_target(target):
+                return {
+                    "success": False,
+                    "error": "Only version targets can be made the default.",
+                    "error_code": "not_a_version_target",
+                }
+
+            old_exe = str(game.get("exe_path") or "").strip()
+            if not old_exe:
+                return {
+                    "success": False,
+                    "error": "This game has no default executable to swap with.",
+                    "error_code": "not_installed",
+                }
+            old_version = str(game.get("version") or "").strip()
+            old_default_label = str(game.get("default_target_label") or "").strip()
+
+            target_exe = str(target["exe_path"] or "").strip()
+            target_version = str(target["version"] or "").strip()
+            target_label = str(target["label"] or "").strip()
+            target_kind = str(target["version_kind"] or "")
+
+            new_default_label = (
+                ""
+                if _is_auto_version_label(target_label, target_version)
+                else target_label
+            )
+            new_target_label = (
+                old_default_label
+                if old_default_label
+                else format_version_target_label(old_version)
+            )
+            old_default_root, _source = _detect_launch_target_root(
+                game, old_exe, old_version
+            )
+            new_default_root = (
+                str(target["install_root"] or "").strip()
+                or (_detect_launch_target_root(game, target_exe, target_version)[0])
+            )
+
+            all_targets = list_game_launch_targets(coerced_game_id)
+            ordinary: list[dict[str, object]] = [
+                {"id": t["id"], "label": t["label"], "exe_path": t["exe_path"]}
+                for t in all_targets
+                if t["id"] != coerced_target_id and not is_version_launch_target(t)
+            ]
+            old_exe_dir = os.path.dirname(absolute_game_path(old_exe))
+            new_exe_dir = os.path.dirname(absolute_game_path(target_exe))
+            relocated_map: dict[int, str] = {}
+            if ordinary and old_exe_dir and new_exe_dir:
+                updated_ord, _unmoved = relocate_launch_targets(
+                    old_exe_dir, new_exe_dir, ordinary
+                )
+                for before, after in zip(ordinary, updated_ord, strict=True):
+                    if before["exe_path"] != after["exe_path"]:
+                        relocated_map[int(str(before["id"]))] = str(after["exe_path"])
+            if (
+                ordinary
+                and old_default_root
+                and new_default_root
+                and real_path(old_default_root) != real_path(old_exe_dir)
+                and real_path(new_default_root) != real_path(new_exe_dir)
+            ):
+                remaining_ord = [
+                    item
+                    for item in ordinary
+                    if int(str(item["id"])) not in relocated_map
+                ]
+                if remaining_ord:
+                    updated_root, _unmoved2 = relocate_launch_targets(
+                        old_default_root, new_default_root, remaining_ord
+                    )
+                    for before, after in zip(remaining_ord, updated_root, strict=True):
+                        if before["exe_path"] != after["exe_path"]:
+                            relocated_map[int(str(before["id"]))] = str(
+                                after["exe_path"]
+                            )
+
+            try:
+                updated_game, updated_target = swap_default_with_launch_target(
+                    coerced_game_id,
+                    coerced_target_id,
+                    new_default_exe=target_exe,
+                    new_default_version=target_version,
+                    new_default_label=new_default_label,
+                    new_target_label=new_target_label,
+                    new_target_exe=old_exe,
+                    new_target_version=old_version,
+                    new_target_install_root=old_default_root,
+                    new_target_version_kind=target_kind,
+                    relocated_targets=list(relocated_map.items()),
+                )
+            except (ValueError, sqlite3.Error, TypeError, OverflowError) as exc:
+                return {
+                    "success": False,
+                    "error": str(exc) or "Could not switch default version",
+                    "error_code": "invalid_target",
+                }
+            if updated_game is None or updated_target is None:
+                return {
+                    "success": False,
+                    "error": "Launch target was not found",
+                    "error_code": "target_not_found",
+                }
+            updated_targets = list_game_launch_targets(coerced_game_id)
+
+        self._schedule_steam_sync()
+        self._post_ui_event("wlib-refresh-library", {"game_id": coerced_game_id})
+        return {
+            "success": True,
+            "game": updated_game,
+            "target": updated_target,
+            "targets": updated_targets,
+            "relocated_targets": len(relocated_map),
+        }
 
     def get_performance_tools(self, refresh: bool = False) -> dict[str, bool]:
         if self._performance_tools is None or refresh:

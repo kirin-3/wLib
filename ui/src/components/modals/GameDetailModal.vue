@@ -28,6 +28,7 @@ import type { HtmlPlayerChoice } from "../../utils/webPlayer";
 import type {
   GameSourceSummaryResponse,
   LocaleEmulatorStatus,
+  MakeVersionDefaultResponse,
   SandboxStatus,
   SourceListingProvider,
 } from "../../services/api";
@@ -1535,6 +1536,7 @@ const editTargetDetectedRoot = ref("");
 const loadingLaunchTargets = ref(false);
 const savingTargetId = ref<number | null>(null);
 const deletingTargetId = ref<number | null>(null);
+const makingDefaultTargetId = ref<number | null>(null);
 const addingLaunchTarget = ref(false);
 const reorderingLaunchTargets = ref(false);
 let newRootDetectSeq = 0;
@@ -3644,6 +3646,72 @@ const unmarkLaunchTargetVersion = async (target: LaunchTarget) => {
   }
 };
 
+const applyVersionDefaultResult = (
+  gameId: number,
+  res: MakeVersionDefaultResponse,
+) => {
+  const nextTargets = sortLaunchTargets(res.targets || []);
+  const nextExe = res.game?.exe_path;
+  const nextVersion = res.game?.version;
+  const nextDefaultLabel = res.game?.default_target_label;
+  if (isCurrentGame(gameId)) {
+    if (typeof nextExe === "string") {
+      exePath.value = nextExe;
+      setBaseline("exe_path", nextExe);
+    }
+    if (typeof nextVersion === "string") {
+      version.value = nextVersion;
+      setBaseline("version", nextVersion);
+    }
+    if (typeof nextDefaultLabel === "string") {
+      defaultLabel.value = nextDefaultLabel;
+    }
+    launchTargets.value = nextTargets;
+    cancelEditLaunchTarget();
+  }
+  gamesStore.patch(gameId, {
+    ...(typeof nextExe === "string" ? { exe_path: nextExe } : {}),
+    ...(typeof nextVersion === "string" ? { version: nextVersion } : {}),
+    ...(typeof nextDefaultLabel === "string" ? { default_target_label: nextDefaultLabel } : {}),
+    launch_targets: nextTargets,
+  });
+  emit("targets-changed");
+};
+
+const makeVersionTargetDefault = async (target: LaunchTarget) => {
+  if (makingDefaultTargetId.value !== null) return;
+  if (!props.game || typeof props.game.id !== "number") return;
+  const gameId = props.game.id;
+  const targetId = target.id;
+  const targetDisplay = launchTargetDisplayLabel(target);
+  makingDefaultTargetId.value = targetId;
+  try {
+    const res = await api.makeVersionDefault(gameId, targetId);
+    if (!res || res.success === false) {
+      notifyError(res?.error || "Could not change the default version.");
+      return;
+    }
+    applyVersionDefaultResult(gameId, res);
+    notifyUndo(`Default version switched to ${targetDisplay}.`, async () => {
+      try {
+        const undoRes = await api.makeVersionDefault(gameId, targetId);
+        if (!undoRes || undoRes.success === false) {
+          notifyError(undoRes?.error || "Could not undo default version change.");
+          return;
+        }
+        applyVersionDefaultResult(gameId, undoRes);
+      } catch (undoErr) {
+        notifyError("Could not undo default version change: " + String(undoErr));
+      }
+    });
+  } catch (e) {
+    console.error("Failed to switch default version", e);
+    notifyError("Error changing default version: " + String(e));
+  } finally {
+    makingDefaultTargetId.value = null;
+  }
+};
+
 const deleteLaunchTarget = async (target: LaunchTarget) => {
   if (deletingTargetId.value !== null) return;
   if (!props.game || typeof props.game.id !== "number") return;
@@ -5444,6 +5512,16 @@ const removeAttachment = async (name: string) => {
                         <button v-if="!isRunning && game && target.exe_path.trim()" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
                           <IconPlayerPlayFilled class="ui-action-icon" />
                           Play
+                        </button>
+                        <button
+                          v-if="isVersionLaunchTarget(target)"
+                          type="button"
+                          @click="makeVersionTargetDefault(target)"
+                          :disabled="makingDefaultTargetId !== null || deletingTargetId === target.id"
+                          class="launch-target-action"
+                          data-testid="make-default-btn"
+                        >
+                          {{ makingDefaultTargetId === target.id ? "Switching…" : "Make default" }}
                         </button>
                         <button @click="startEditLaunchTarget(target)" class="launch-target-action">
                           Edit

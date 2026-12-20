@@ -1874,6 +1874,9 @@ export class MockBackend {
         if (Object.prototype.hasOwnProperty.call(payload, "save_backup_keep") && !isSaveBackupKeep(payload.save_backup_keep)) {
           return { success: false, error: "Save backups to keep must be 'all' or 1–99" };
         }
+        if (Object.prototype.hasOwnProperty.call(payload, "previous_versions_keep") && !isSaveBackupKeep(payload.previous_versions_keep)) {
+          return { success: false, error: "Previous versions to keep must be 'all' or 1–99" };
+        }
         // graphics_fallback is read-only for the UI; choosing Automatic clears it.
         delete payload.graphics_fallback;
         if (Object.prototype.hasOwnProperty.call(payload, "graphics_rendering")) {
@@ -2461,10 +2464,15 @@ export class MockBackend {
           return part.replace(/\{[^{}]*\}/g, "").replace(/[<>:"|?*\x00-\x1f]/g, "_").trim();
         }).filter(Boolean);
         const folder = String(options.library_folder || settings.library_folder);
+        const destination = folder && String(options.title || "").trim()
+          ? `${folder.replace(/[/\\]+$/, "")}/${(segments.length ? segments : [String(options.title || "game")]).join("/")}` : "";
+        const oldFolder = String(options.old_folder || "").replace(/[/\\]+$/, "");
+        const targetId = typeof options.target_id === "number" ? options.target_id : null;
+        const canKeep = targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
         return {
-          destination: folder && String(options.title || "").trim()
-            ? `${folder.replace(/[/\\]+$/, "")}/${(segments.length ? segments : [String(options.title || "game")]).join("/")}` : "",
+          destination,
           engine_pending: pattern.includes("{engine}") && !String(options.engine || "").trim(),
+          can_keep_old_version: canKeep,
         };
       }
       case "get_update_download_links": {
@@ -2618,6 +2626,26 @@ export class MockBackend {
           : archiveFormat === "rar"
             ? "Install 7-Zip (7z), bsdtar, or unrar to extract .rar archives."
             : "";
+        const canKeepOldVersion =
+          targetId === null &&
+          !!oldFolder &&
+          !!destination &&
+          destination.replace(/[/\\]+$/, "") !== oldFolder.replace(/[/\\]+$/, "");
+        const prevKeepLimit = settings.previous_versions_keep;
+        const keptTargetsSorted = gameTargets
+          .filter((t) => t.version_kind === "kept")
+          .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "") || a.id - b.id);
+        const pruneCount =
+          gameId !== null && targetId === null && typeof prevKeepLimit === "number"
+            ? Math.max(0, keptTargetsSorted.length + 1 - prevKeepLimit)
+            : 0;
+        const pruneVersions = keptTargetsSorted.slice(0, pruneCount).map((t) => ({
+          id: t.id,
+          label: t.label,
+          version: t.version || "",
+          exe_path: t.exe_path,
+          install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
+        }));
         return {
           success: true,
           mock: true,
@@ -2637,6 +2665,8 @@ export class MockBackend {
           suggested_library_folder: oldFolder && matches.length === 0 ? oldFolder.split("/").slice(0, -1).join("/") : "",
           removable: !!game,
           remove_reason: game ? "" : "No previous install.",
+          can_keep_old_version: canKeepOldVersion,
+          prune_versions: pruneVersions,
         };
       }
       case "cancel_archive_install":
@@ -2689,6 +2719,57 @@ export class MockBackend {
               }]));
               coverError = saveMockDraftCover(options.dropped_cover_stage, gameId, false);
             }
+            const oldVersionChoice =
+              typeof options.old_version === "string" && options.old_version
+                ? options.old_version
+                : options.remove_old === true
+                  ? "remove"
+                  : "leave";
+            let keptVersionTarget: LaunchTarget | null = null;
+            let prunedVersions: Array<{ id: number; label: string; version: string; exe_path: string; install_root: string }> = [];
+            if (typeof options.game_id === "number" && oldVersionChoice === "keep" && options.target_id == null) {
+              const games = readMockGames();
+              const existingGame = games.find((entry) => entry.id === options.game_id);
+              if (existingGame && existingGame.exe_path) {
+                const allTargets = readMockLaunchTargets();
+                const nextId = Math.max(100, ...allTargets.map((item) => item.id)) + 1;
+                const oldVer = (existingGame.version || "").trim();
+                const oldDir = existingGame.exe_path.split(/[/\\]/).slice(0, -1).join("/");
+                const nowIso = new Date().toISOString();
+                keptVersionTarget = {
+                  id: nextId,
+                  game_id: existingGame.id,
+                  label: oldVer ? (oldVer.startsWith("v") || oldVer.startsWith("V") ? `v${oldVer.slice(1)}` : `v${oldVer}`) : "Previous version",
+                  exe_path: existingGame.exe_path,
+                  sort_order: allTargets.filter((item) => item.game_id === existingGame.id).length,
+                  version: oldVer,
+                  install_root: oldDir,
+                  version_kind: "kept",
+                  created_at: nowIso,
+                  updated_at: nowIso,
+                };
+                const updatedAll = [...allTargets, keptVersionTarget];
+                const keepLimit = readMockSettings().previous_versions_keep;
+                if (typeof keepLimit === "number") {
+                  const keptForGame = updatedAll
+                    .filter((t) => t.game_id === existingGame.id && t.version_kind === "kept")
+                    .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "") || a.id - b.id);
+                  const overflow = Math.max(0, keptForGame.length - keepLimit);
+                  const toPrune = keptForGame.slice(0, overflow).filter((t) => t.id !== keptVersionTarget?.id);
+                  const pruneIds = new Set(toPrune.map((t) => t.id));
+                  prunedVersions = toPrune.map((t) => ({
+                    id: t.id,
+                    label: t.label,
+                    version: t.version || "",
+                    exe_path: t.exe_path,
+                    install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
+                  }));
+                  writeMockLaunchTargets(updatedAll.filter((t) => !pruneIds.has(t.id)));
+                } else {
+                  writeMockLaunchTargets(updatedAll);
+                }
+              }
+            }
             window.dispatchEvent(new Event("wlib-refresh-library"));
             resolve({
               success: true,
@@ -2699,7 +2780,11 @@ export class MockBackend {
               destination: "",
               unmoved_targets: [],
               kept_old_folder_reason: "",
-              removed_old: typeof options.game_id === "number" && options.remove_old === true,
+              kept_version_target: keptVersionTarget,
+              kept_mods_restore_error: "",
+              pruned_versions: prunedVersions,
+              prune_notes: [],
+              removed_old: typeof options.game_id === "number" && oldVersionChoice === "remove",
               old_folder: "",
               // "wlib-mock-install-mods" = "N": the update moved 3 mods and turned N off.
               ...(typeof options.game_id === "number" && installMods
@@ -3501,6 +3586,90 @@ export class MockBackend {
         }
         writeMockLaunchTargets(nextTargets);
         return { success: true, mock: true };
+      }
+      case "make_version_default": {
+        const gameId = Number(args[0]);
+        const targetId = Number(args[1]);
+        if (this._mockRunningGames.has(gameId)) {
+          return {
+            success: false,
+            mock: true,
+            error: "Close the game before changing its default version.",
+            error_code: "game_running",
+          };
+        }
+        const games = readMockGames();
+        const gameIndex = games.findIndex((item) => item.id === gameId);
+        if (gameIndex === -1) {
+          return { success: false, mock: true, error: "Parent game was not found", error_code: "game_not_found" };
+        }
+        const game = games[gameIndex]!;
+        const targets = readMockLaunchTargets();
+        const targetIndex = targets.findIndex((item) => item.id === targetId && item.game_id === gameId);
+        if (targetIndex === -1) {
+          return { success: false, mock: true, error: "Launch target was not found", error_code: "target_not_found" };
+        }
+        const target = targets[targetIndex]!;
+        if (!target.version_kind) {
+          return { success: false, mock: true, error: "Only version targets can be made the default.", error_code: "not_a_version_target" };
+        }
+        const oldExe = (game.exe_path || "").trim();
+        if (!oldExe) {
+          return { success: false, mock: true, error: "This game has no default executable to swap with.", error_code: "not_installed" };
+        }
+        const oldVer = (game.version || "").trim();
+        const oldDefaultLabel = (game.default_target_label || "").trim();
+        const targetExe = (target.exe_path || "").trim();
+        const targetVer = (target.version || "").trim();
+        const targetLabel = (target.label || "").trim();
+        const formatAuto = (ver: string): string => {
+          const clean = ver.trim();
+          if (!clean) return "Previous version";
+          return /^v\d/i.test(clean) ? `v${clean.slice(1)}` : `v${clean}`;
+        };
+        const isAuto = targetLabel === formatAuto(targetVer) || targetLabel === "Previous version";
+        const newDefaultLabel = isAuto ? "" : targetLabel;
+        const newTargetLabel = oldDefaultLabel || formatAuto(oldVer);
+        const oldDir = oldExe.split(/[/\\]/).slice(0, -1).join("/");
+        const newDir = targetExe.split(/[/\\]/).slice(0, -1).join("/");
+        const nowIso = new Date().toISOString();
+
+        const updatedGame: GameRecord = {
+          ...game,
+          exe_path: targetExe,
+          version: targetVer,
+          default_target_label: newDefaultLabel,
+        };
+        const updatedTarget: LaunchTarget = {
+          ...target,
+          label: newTargetLabel,
+          exe_path: oldExe,
+          version: oldVer,
+          install_root: oldDir,
+          version_kind: target.version_kind,
+          updated_at: nowIso,
+        };
+        let relocated = 0;
+        const nextTargets = targets.map((item) => {
+          if (item.id === targetId) return updatedTarget;
+          if (item.game_id === gameId && !item.version_kind && oldDir && newDir && item.exe_path.startsWith(`${oldDir}/`)) {
+            relocated += 1;
+            return { ...item, exe_path: `${newDir}${item.exe_path.slice(oldDir.length)}`, updated_at: nowIso };
+          }
+          return item;
+        });
+        const nextGames = games.map((item, idx) => (idx === gameIndex ? updatedGame : item));
+        localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
+        writeMockLaunchTargets(nextTargets);
+        const gameTargets = nextTargets.filter((item) => item.game_id === gameId);
+        return {
+          success: true,
+          mock: true,
+          game: updatedGame,
+          target: updatedTarget,
+          targets: gameTargets,
+          relocated_targets: relocated,
+        };
       }
       case "reorder_launch_targets": {
         const gameId = Number(args[0]);

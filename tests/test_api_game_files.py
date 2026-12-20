@@ -353,3 +353,116 @@ def test_uninstall_retains_owned_journal_and_notes_and_handles_partial_batches(
     assert removed["success"] is True and removed["uninstalled"] == 1
     assert database.get_game(remove_id) is None
     assert not (library / "RemoveGame").exists()
+
+
+def test_prune_kept_versions_safety_in_use_and_crash_recovery(
+    env, tmp_path, monkeypatch
+):
+    import os
+    import time
+    import zipfile
+
+    import core.archive_install as ai
+    import core.game_files as gf
+    from core import database
+
+    _api, library, _backups = env
+    database.update_setting("library_folder_pattern", "{title}/{version}")
+    database.update_setting("previous_versions_keep", "1")
+
+    def make_build(folder_name, text):
+        root = library / "PruneGame" / folder_name
+        root.mkdir(parents=True, exist_ok=True)
+        exe = root / "Game.exe"
+        exe.write_text(text, encoding="utf-8")
+        return root, exe
+
+    v06_root, v06_exe = make_build("0.6", "0.6")
+    v07_root, v07_exe = make_build("0.7", "0.7")
+    v08_root, v08_exe = make_build("0.8", "0.8")
+    jp_root, jp_exe = make_build("jp", "jp")
+
+    gid = database.add_game("PruneGame", str(v08_exe), version="0.8")
+    assert gid is not None
+    t06 = database.add_game_launch_target(
+        gid,
+        "v0.6",
+        str(v06_exe),
+        version="0.6",
+        install_root=str(v06_root),
+        version_kind="kept",
+    )
+    t07 = database.add_game_launch_target(
+        gid,
+        "v0.7",
+        str(v07_exe),
+        version="0.7",
+        install_root=str(v07_root),
+        version_kind="kept",
+    )
+    t_jp = database.add_game_launch_target(
+        gid,
+        "Japanese",
+        str(jp_exe),
+        version="0.8-jp",
+        install_root=str(jp_root),
+        version_kind="installed",
+    )
+
+    # 1) Folder in use (v0.6) is kept with a note; v0.7 is pruned through the trash flow;
+    #    installed version (Japanese) is never pruned.
+    #    Simulate a crash during background trash delete by blocking _start_trash_delete!
+    started_trash: list[str] = []
+    real_start_trash = ai._start_trash_delete
+
+    def fake_start_trash(trash_path):
+        started_trash.append(trash_path)
+
+    def fake_folder_users(root):
+        if gf.real_path(root) == gf.real_path(str(v06_root)):
+            return [gf.FolderUser(pid=4242, name="Game.exe", game=True)]
+        return []
+
+    archive = tmp_path / "PruneGame-0.9.zip"
+    with zipfile.ZipFile(archive, "w") as zf:
+        zf.writestr("Game.exe", b"0.9")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(gf, "folder_users", fake_folder_users)
+        mp.setattr(ai, "_start_trash_delete", fake_start_trash)
+        res = ai.install_archive(
+            str(archive),
+            library_folder=str(library),
+            pattern="{title}/{version}",
+            title="PruneGame",
+            version="0.9",
+            game_id=gid,
+            old_version="keep",
+        )
+
+    assert res["success"] is True
+    # v0.8 was kept, v0.7 was pruned, v0.6 was in use (kept with note), Japanese untouched.
+    targets_after = {t["label"]: t for t in database.list_game_launch_targets(gid)}
+    assert "v0.8" in targets_after and targets_after["v0.8"]["version_kind"] == "kept"
+    assert "v0.6" in targets_after and targets_after["v0.6"]["id"] == t06["id"]
+    assert "Japanese" in targets_after and targets_after["Japanese"]["id"] == t_jp["id"]
+    assert "v0.7" not in targets_after
+    assert v06_root.is_dir()
+    assert jp_root.is_dir()
+    assert not v07_root.exists()
+    assert any("v0.6" in note and "Game.exe" in note for note in res["prune_notes"])
+    assert [p["id"] for p in res["pruned_versions"]] == [t07["id"]]
+
+    # Simulated crash: trash folder from v0.7 is still sitting in library root.
+    assert len(started_trash) == 1
+    leftover_trash = started_trash[0]
+    assert os.path.isdir(leftover_trash)
+
+    # 2) Next start sweeps the crashed removal cleanly.
+    monkeypatch.setattr(ai, "_start_trash_delete", real_start_trash)
+    swept = gf.sweep_leftovers([str(library)])
+    assert swept >= 1
+    deadline = time.monotonic() + 5.0
+    while os.path.exists(leftover_trash) and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert not os.path.exists(leftover_trash)

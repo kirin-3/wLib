@@ -459,6 +459,17 @@ const keepCancel = useTemplateRef<HTMLButtonElement>("keepCancel");
 const keepSelect = useTemplateRef<HTMLSelectElement>("keepSelect");
 const savingKeep = ref(false);
 const keepStatus = useSaveStatus();
+// Previous versions to keep per game (device-local): a preset, or "custom" with its own number.
+const PREV_VERSIONS_PRESETS = [1, 2, 3, 5, 10];
+const prevKeepChoice = ref("1");
+const savedPrevKeep = ref<SaveBackupKeep>(1);
+const prevKeepCustom = ref("");
+const prevKeepInvalid = ref(false);
+const prevKeepInput = useTemplateRef<HTMLInputElement>("prevKeepInput");
+const prevKeepCancel = useTemplateRef<HTMLButtonElement>("prevKeepCancel");
+const prevKeepSelect = useTemplateRef<HTMLSelectElement>("prevKeepSelect");
+const savingPrevKeep = ref(false);
+const prevKeepStatus = useSaveStatus();
 const savingLogging = ref(false);
 const loggingStatus = useSaveStatus();
 const protonDownload = ref<ProtonDownloadStatus | null>(null);
@@ -779,6 +790,54 @@ const onKeepCustom = (event: Event) => {
   if (value !== null) void persistKeep(value);
 };
 
+const resetPrevKeep = () => {
+  const keep = savedPrevKeep.value;
+  const custom = typeof keep === "number" && !PREV_VERSIONS_PRESETS.includes(keep);
+  prevKeepChoice.value = custom ? "custom" : String(keep);
+  prevKeepCustom.value = custom ? String(keep) : "";
+  prevKeepInvalid.value = false;
+};
+
+const cancelPrevKeep = () => {
+  resetPrevKeep();
+  prevKeepStatus.clear();
+  prevKeepSelect.value?.focus();
+};
+
+const persistPrevKeep = async (value: SaveBackupKeep) => {
+  if (savingPrevKeep.value) return;
+  if (value !== savedPrevKeep.value) {
+    savingPrevKeep.value = true;
+    const saved = await saveNow(prevKeepStatus, { previous_versions_keep: value });
+    savingPrevKeep.value = false;
+    if (saved) {
+      savedPrevKeep.value = value;
+      persistedGeneration++;
+    } else if (prevKeepChoice.value === "custom") return;
+  }
+  resetPrevKeep();
+};
+
+const onPrevKeepChoice = (event: Event) => {
+  prevKeepStatus.clear();
+  prevKeepInvalid.value = false;
+  prevKeepChoice.value = (event.target as HTMLSelectElement).value;
+  if (prevKeepChoice.value === "custom") {
+    prevKeepCustom.value = "";
+    void nextTick(() => prevKeepInput.value?.focus());
+    return;
+  }
+  void persistPrevKeep(prevKeepChoice.value === "all" ? "all" : Number(prevKeepChoice.value));
+};
+
+const onPrevKeepCustom = (event: Event) => {
+  if (event instanceof FocusEvent && prevKeepCancel.value && event.relatedTarget === prevKeepCancel.value) return;
+  if (savingPrevKeep.value || prevKeepChoice.value !== "custom") return;
+  const value = parseBackupLimit(prevKeepCustom.value);
+  prevKeepInvalid.value = value === null;
+  if (value !== null) void persistPrevKeep(value);
+};
+
 const applySettings = (data: SettingsResponse) => {
   siteProviders.value = [...(data.providers || [])];
   if (!siteSaving.value) {
@@ -835,6 +894,12 @@ const applySettings = (data: SettingsResponse) => {
       (savedKeep.value === "all" || keepCustom.value !== String(savedKeep.value) || keepInput.value === document.activeElement);
     savedKeep.value = data.save_backup_keep ?? "all";
     if (!editing) resetKeep();
+  }
+  if (!savingPrevKeep.value) {
+    const editing = prevKeepChoice.value === "custom" &&
+      (savedPrevKeep.value === "all" || prevKeepCustom.value !== String(savedPrevKeep.value) || prevKeepInput.value === document.activeElement);
+    savedPrevKeep.value = data.previous_versions_keep ?? 1;
+    if (!editing) resetPrevKeep();
   }
   savedValues.value = formValues();
 };
@@ -2439,6 +2504,64 @@ const browseUrm = async () => {
           <template v-if="keepInvalid" #after>
             <p id="keep-error" data-save-error role="alert" class="save-status-error">
               Enter a whole number from 1 to 99. {{ savedKeep === 'all' ? 'All backups are still kept.' : `The limit is still ${savedKeep}.` }}
+            </p>
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          data-settings-row="general-previous-versions-keep"
+          data-settings-bound
+          data-keywords="previous versions keep limit rollback update disk space"
+          v-show="settingsRowVisible('general-previous-versions-keep')"
+          label="Previous versions to keep per game"
+          control-id="previous-versions-keep"
+          help="After keeping a previous version during an update, wLib removes the oldest kept versions beyond this limit. Stored on this device only."
+          :save-state="prevKeepStatus.state.value"
+          :save-error="prevKeepStatus.error.value"
+        >
+          <select
+            id="previous-versions-keep"
+            ref="prevKeepSelect"
+            :value="prevKeepChoice"
+            :disabled="savingPrevKeep"
+            @change="onPrevKeepChoice"
+            class="settings-input"
+          >
+            <option value="all">Keep all</option>
+            <option v-for="count in PREV_VERSIONS_PRESETS" :key="count" :value="String(count)">
+              {{ count }}
+            </option>
+            <option value="custom">Custom…</option>
+          </select>
+          <input
+            v-if="prevKeepChoice === 'custom'"
+            ref="prevKeepInput"
+            v-model="prevKeepCustom"
+            type="text"
+            inputmode="numeric"
+            placeholder="1–99"
+            :disabled="savingPrevKeep"
+            :aria-invalid="prevKeepInvalid"
+            :aria-describedby="prevKeepInvalid ? 'prev-keep-error' : undefined"
+            @input="prevKeepInvalid = false; prevKeepStatus.clear()"
+            @blur="onPrevKeepCustom"
+            @keydown.enter.prevent="onPrevKeepCustom"
+            @keydown.esc.stop.prevent="cancelPrevKeep"
+            class="settings-input w-20"
+            aria-label="Number of previous versions to keep"
+          />
+          <button
+            v-if="prevKeepInvalid || (prevKeepChoice === 'custom' && prevKeepStatus.state.value === 'error')"
+            type="button"
+            ref="prevKeepCancel"
+            class="ui-card-btn"
+            @click="cancelPrevKeep"
+          >
+            Cancel
+          </button>
+          <template v-if="prevKeepInvalid" #after>
+            <p id="prev-keep-error" data-save-error role="alert" class="save-status-error">
+              Enter a whole number from 1 to 99. {{ savedPrevKeep === 'all' ? 'All previous versions are still kept.' : `The limit is still ${savedPrevKeep}.` }}
             </p>
           </template>
         </SettingRow>

@@ -613,6 +613,10 @@
     "game_id",
     "options"
   ],
+  "make_version_default": [
+    "game_id",
+    "target_id"
+  ],
   "mark_game_mods_seen": [
     "game_id"
   ],

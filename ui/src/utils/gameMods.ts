@@ -142,13 +142,26 @@ export function turnedOffText(count: number): string {
   return count === 1 ? "1 mod was turned off" : `${mods(count)} were turned off`;
 }
 
-/** The install dialog's lines after an update moved the game's mods. */
-export function updateModLines(result: { mods_moved?: number | undefined; mods_turned_off?: number | undefined; removed_old?: boolean | undefined }): string[] {
+/** The install dialog's lines after an update moved or copied the game's mods. */
+export function updateModLines(result: {
+  mods_moved?: number | undefined;
+  mods_turned_off?: number | undefined;
+  removed_old?: boolean | undefined;
+  kept_version_target?: object | null | undefined;
+  kept_mods_restore_error?: string | undefined;
+}): string[] {
   const moved = result.mods_moved ?? 0;
-  if (!moved) return [];
+  const restoreError = (result.kept_mods_restore_error || "").trim();
+  if (!moved && !restoreError) return [];
   const off = result.mods_turned_off ?? 0;
   const lines: string[] = [];
   if (off) lines.push(`${turnedOffText(off)}. Turn them on again in the Mods tab.`);
-  if (!result.removed_old) lines.push("The mods moved to the new version. The old version that was kept has no mods.");
+  if (restoreError) {
+    lines.push(restoreError);
+  } else if (result.kept_version_target) {
+    if (moved) lines.push("The previous version kept its mods.");
+  } else if (!result.removed_old && moved) {
+    lines.push("The mods moved to the new version. The old version that was kept has no mods.");
+  }
   return lines;
 }

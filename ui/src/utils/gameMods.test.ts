@@ -112,4 +112,24 @@ test("updateModLines says how many mods were turned off and where they went", ()
   assert.deepEqual(updateModLines({ mods_moved: 1, mods_turned_off: 0, removed_old: false }), [
     "The mods moved to the new version. The old version that was kept has no mods.",
   ]);
+  assert.deepEqual(
+    updateModLines({ mods_moved: 2, mods_turned_off: 2, removed_old: false, kept_version_target: { id: 1 } }),
+    [
+      "2 mods were turned off. Turn them on again in the Mods tab.",
+      "The previous version kept its mods.",
+    ],
+  );
+  assert.deepEqual(
+    updateModLines({
+      mods_moved: 2,
+      mods_turned_off: 1,
+      removed_old: false,
+      kept_version_target: { id: 1 },
+      kept_mods_restore_error: "Could not turn the mods back on in the kept version: busy",
+    }),
+    [
+      "1 mod was turned off. Turn them on again in the Mods tab.",
+      "Could not turn the mods back on in the kept version: busy",
+    ],
+  );
 });

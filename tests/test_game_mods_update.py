@@ -423,3 +423,90 @@ def test_mods_go_back_on_when_the_new_folder_cannot_be_read(
     assert result["removed_old"] is False
     assert _read(old, "game/script.rpy") == "modded"
     assert [(m.id, m.enabled) for m in gm.read_state(old).mods] == [(mod_id, True)]
+
+
+def test_keep_previous_version_restores_mods_in_order_and_copies_off_to_new(
+    tmp_path, library
+):
+    game_id, old = _installed(library)
+    # Two enabled mods sharing game/script.rpy: lower mod (ModB) wins in order.
+    mod_a = _add_mod(
+        tmp_path,
+        old,
+        game_id,
+        {"game/script.rpy": "from A", "game/only_a.rpy": "a"},
+        name="ModA",
+    )
+    mod_b = _add_mod(
+        tmp_path,
+        old,
+        game_id,
+        {"game/script.rpy": "from B", "game/only_b.rpy": "b"},
+        name="ModB",
+    )
+    idle_mod = _add_mod(
+        tmp_path,
+        old,
+        game_id,
+        {"game/idle.rpy": "idle"},
+        name="Idle",
+        enable=False,
+    )
+    assert _read(old, "game/script.rpy") == "from B"
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, old_version="keep"
+    )
+
+    assert result["success"] is True
+    assert result["kept_mods_restore_error"] == ""
+    assert result["mods_moved"] == 3
+    assert result["mods_turned_off"] == 2
+    assert result["kept_version_target"] is not None
+
+    # Kept folder has both mods back on in the exact original order (ModB wins).
+    old_state = gm.read_state(old)
+    assert [(m.id, m.enabled) for m in old_state.mods] == [
+        (mod_a, True),
+        (mod_b, True),
+        (idle_mod, False),
+    ]
+    assert _read(old, "game/script.rpy") == "from B"
+    assert _read(old, "game/only_a.rpy") == "a"
+    assert _read(old, "game/only_b.rpy") == "b"
+
+    # New folder starts with mods off, copied independently, with notes and restore_set.
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    assert _read(new, "game/script.rpy") == "script 0.6"
+    assert not os.path.exists(os.path.join(new, "game", "only_a.rpy"))
+    new_state = gm.read_state(new)
+    assert [(m.id, m.enabled) for m in new_state.mods] == [
+        (mod_a, False),
+        (mod_b, False),
+        (idle_mod, False),
+    ]
+    assert new_state.restore_set == [mod_a, mod_b]
+    assert new_state.badge is True
+
+
+def test_keep_previous_version_reports_mod_restore_failure_without_failing_update(
+    tmp_path, library, monkeypatch
+):
+    game_id, old = _installed(library)
+    _ = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"}, name="ModA")
+
+    def fail_undo(*_args, **_kwargs):
+        raise gm.ModError("disk read-only")
+
+    monkeypatch.setattr(gm, "undo_update", fail_undo)
+
+    result = _update(
+        library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, old_version="keep"
+    )
+
+    assert result["success"] is True
+    assert result["kept_version_target"] is not None
+    assert "disk read-only" in str(result["kept_mods_restore_error"])
+    new = os.path.dirname(str(get_game(game_id)["exe_path"]))
+    assert new == str(library / "Game" / "0.6")
+    assert gm.read_state(new).mods[0].enabled is False

@@ -360,6 +360,14 @@ test("browser mock game saves keep the desktop payload shape", async () => {
     assert.equal((await api.saveSettings({ save_backup_keep: 100 })).success, false);
     assert.equal((await api.saveSettings({ save_backup_keep: 5 })).success, true);
     assert.equal((await api.getGameSaves(gameId)).keep, 5);
+
+    assert.equal((await api.getSettings()).previous_versions_keep, 1);
+    assert.equal((await api.saveSettings({ previous_versions_keep: 0 })).success, false);
+    assert.equal((await api.saveSettings({ previous_versions_keep: 100 })).success, false);
+    assert.equal((await api.saveSettings({ previous_versions_keep: 3 })).success, true);
+    assert.equal((await api.getSettings()).previous_versions_keep, 3);
+    assert.equal((await api.saveSettings({ previous_versions_keep: "all" })).success, true);
+    assert.equal((await api.getSettings()).previous_versions_keep, "all");
   } finally {
     await server.close();
     delete globalThis.window;

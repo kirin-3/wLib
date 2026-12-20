@@ -3856,16 +3856,52 @@ def extract_archive(
     _remove_staging_junk(staging)
 
 
-def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> None:
-    """An update stopped: turn the same mods on again in the previous install."""
+OLD_VERSION_CHOICES = frozenset({"remove", "keep", "leave"})
+
+
+def resolve_old_version_choice(
+    old_version: str | None = None, remove_old: bool = True
+) -> str:
+    """Normalize the old-version choice; falls back to `remove_old` when omitted."""
+    if old_version is not None and str(old_version).strip() != "":
+        choice = str(old_version).strip().lower()
+        if choice not in OLD_VERSION_CHOICES:
+            raise ArchiveInstallError(
+                "Invalid old version choice. Use 'remove', 'keep', or 'leave'."
+            )
+        return choice
+    return "remove" if remove_old else "leave"
+
+
+def can_keep_old_version(
+    target_id: int | None, old_root: str, new_destination: str
+) -> bool:
+    """True when an update can keep the previous folder as a kept version target.
+
+    Only replacing the default target into a different folder (by real path) can
+    keep the old version. In-place updates and ordinary additional targets cannot.
+    """
+    if target_id is not None:
+        return False
+    if not (old_root and old_root.strip()) or not (
+        new_destination and new_destination.strip()
+    ):
+        return False
+    return _real(new_destination) != _real(old_root)
+
+
+def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
+    """Turn the same mods on again in the previous install. Returns error or ""."""
     if carry is None or not root or not os.path.isdir(root):
-        return
+        return ""
     try:
         from core.game_mods import undo_update
 
         undo_update(carry, root)
+        return ""
     except Exception as exc:
         _log.error("Could not turn the mods on again in %s: %s", root, exc)
+        return str(exc) or "Could not restore mods"
 
 
 def install_archive(
@@ -3887,6 +3923,7 @@ def install_archive(
     game_id: int | None = None,
     target_id: int | None = None,
     remove_old: bool = True,
+    old_version: str | None = None,
     delete_archive: bool = False,
     progress_cb: Callable[[str], None] | None = None,
     bytes_cb: Callable[[int, int], None] | None = None,
@@ -3918,17 +3955,22 @@ def install_archive(
     from core.game_mods import (
         ModError,
         changed_mod_files,
+        copy_mods_folder,
         finish_update,
         has_mod_state,
         move_mods_folder,
         turn_off_for_update,
     )
     from core.database import (
+        LaunchTarget,
         get_all_games,
         is_version_launch_target,
         list_game_launch_targets,
         update_game_launch_target,
     )
+
+    old_version_choice = resolve_old_version_choice(old_version, remove_old)
+    removing_old = old_version_choice == "remove"
 
     def _progress(stage: str) -> None:
         if progress_cb is not None:
@@ -4544,7 +4586,7 @@ def install_archive(
             else:
                 cleanup_staging_dir(staging)
                 remove_moved_record(staging)
-        _undo_mod_carry(mod_carry, old_root)
+        _ = _undo_mod_carry(mod_carry, old_root)
         long_path = _windows_long_path_error(exc)
         if long_path:
             raise ArchiveInstallError(long_path) from exc
@@ -4552,13 +4594,21 @@ def install_archive(
 
     # Destination is in place from here on; failures below keep the update.
     kept_reason = ""
+    kept_mods_restore_error = ""
+    kept_version_target: LaunchTarget | None = None
+    keeping_old = (
+        old_version_choice == "keep"
+        and game_id is not None
+        and bool(old_exe)
+        and can_keep_old_version(target_id, old_install, destination)
+    )
     mods_moved = 0
     mods_turned_off = 0
     mods_handled = mod_carry is None
 
     def _carry_mods() -> str:
-        """Move the mods into the new version. Returns why the old folder stays, or ""."""
-        nonlocal mods_moved, mods_turned_off, mods_handled
+        """Move or copy the mods into the new version. Returns why the old folder stays, or ""."""
+        nonlocal mods_moved, mods_turned_off, mods_handled, kept_mods_restore_error
         if mod_carry is None or mods_handled:
             return ""
         mods_handled = True
@@ -4576,20 +4626,50 @@ def install_archive(
         except Exception as exc:
             # Nothing moved yet: the mods go back on where they are.
             _log.error("Could not find the new version's folder for the mods: %s", exc)
-            _undo_mod_carry(mod_carry, old_mods_root)
+            restore_err = _undo_mod_carry(mod_carry, old_mods_root)
+            if keeping_old and restore_err:
+                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
             return (
                 f"Could not move the mods to the new version: {exc} "
                 + "The previous version was kept with its mods."
             )
         if not new_mods_root or _real(new_mods_root) == _real(old_mods_root):
             # The game still runs from the previous folder.
-            _undo_mod_carry(mod_carry, old_mods_root)
+            restore_err = _undo_mod_carry(mod_carry, old_mods_root)
+            if keeping_old and restore_err:
+                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
             return ""
         _progress("moving mods")
+        if keeping_old:
+            try:
+                copy_mods_folder(old_mods_root, new_mods_root)
+            except ModError as exc:
+                restore_err = _undo_mod_carry(mod_carry, old_mods_root)
+                if restore_err:
+                    kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
+                return (
+                    f"Could not copy the mods to the new version: {exc} "
+                    + "The previous version was kept with its mods."
+                )
+            try:
+                _ = finish_update(
+                    new_mods_root,
+                    mod_carry,
+                    from_version=str(old_game.get("version") or ""),
+                    to_version=version.strip(),
+                )
+            except (ModError, OSError) as exc:
+                _log.error("Could not save the mod list after the update: %s", exc)
+            mods_moved = mod_carry.mod_count
+            mods_turned_off = len(mod_carry.enabled)
+            restore_err = _undo_mod_carry(mod_carry, old_mods_root)
+            if restore_err:
+                kept_mods_restore_error = f"Could not turn the mods back on in the kept version: {restore_err}"
+            return ""
         try:
             move_mods_folder(old_mods_root, new_mods_root)
         except ModError as exc:
-            _undo_mod_carry(mod_carry, old_mods_root)
+            _ = _undo_mod_carry(mod_carry, old_mods_root)
             return (
                 f"Could not move the mods to the new version: {exc} "
                 + "The previous version was kept with its mods."
@@ -4700,7 +4780,26 @@ def install_archive(
                 )
                 if new_override != os.path.normpath(old_override):
                     fields["save_path_override"] = new_override
-            _ = _db.update_game(int(game_id), fields, respect_locks=True)
+            kept_target_spec: dict[str, object] | None = None
+            if keeping_old:
+                old_version_text = str(old_game.get("version") or "").strip()
+                kept_target_spec = {
+                    "label": _db.format_version_target_label(old_version_text),
+                    "exe_path": old_exe,
+                    "version": old_version_text,
+                    "install_root": old_install,
+                    "version_kind": "kept",
+                }
+            kept_targets_created: list[LaunchTarget] = []
+            _ = _db.update_game(
+                int(game_id),
+                fields,
+                respect_locks=True,
+                kept_version_target=kept_target_spec,
+                kept_target_out=kept_targets_created,
+            )
+            if kept_targets_created:
+                kept_version_target = kept_targets_created[0]
             library_updated = True
             if old_root_for_targets and os.path.isdir(destination):
                 try:
@@ -4710,7 +4809,17 @@ def install_archive(
                 target_dicts: list[dict[str, object]] = [
                     {"label": t["label"], "exe_path": t["exe_path"], "id": t["id"]}
                     for t in targets
+                    if t["id"] != target_id and not is_version_launch_target(t)
+                ]
+                version_targets_other: list[dict[str, object]] = [
+                    {"label": t["label"], "exe_path": t["exe_path"], "id": t["id"]}
+                    for t in targets
                     if t["id"] != target_id
+                    and is_version_launch_target(t)
+                    and (
+                        kept_version_target is None
+                        or t["id"] != kept_version_target["id"]
+                    )
                 ]
                 if target_id is not None and default_exe:
                     target_dicts.append(
@@ -4755,7 +4864,7 @@ def install_archive(
                         if not os.path.isfile(str(t.get("exe_path") or ""))
                     ]
                     if old_backup
-                    else updated_targets + unmoved
+                    else updated_targets + unmoved + version_targets_other
                 )
 
                 def _target_inside(t: dict[str, object], root: str) -> bool:
@@ -4780,12 +4889,37 @@ def install_archive(
         mods_reason: str = _carry_mods()
         if mods_reason:
             guard = {"removable": False, "reason": mods_reason}
-            if not remove_old:
+            if not removing_old:
                 kept_reason = mods_reason
 
         _progress("cleaning up")
         removed_old = False
-        if game_id is not None and old_root and remove_old:
+        pruned_versions: list[dict[str, object]] = []
+        prune_notes: list[str] = []
+        if keeping_old and game_id is not None and kept_version_target is not None:
+            game_files_mod = importlib.import_module("core.game_files")
+            ctx_cls = cast(
+                Callable[..., object], getattr(game_files_mod, "FilesContext")
+            )
+            files_ctx: object = ctx_cls(
+                library_folders=list(library_folders),
+                downloads_folder=downloads_folder,
+                pattern=pattern,
+            )
+            prune_fn = cast(
+                Callable[
+                    ...,
+                    tuple[list[dict[str, object]], list[str]],
+                ],
+                getattr(game_files_mod, "prune_kept_versions"),
+            )
+            pruned_versions, prune_notes = prune_fn(
+                int(game_id),
+                _db.get_previous_versions_keep(),
+                exclude_target_id=kept_version_target["id"],
+                ctx=files_ctx,
+            )
+        if game_id is not None and old_root and removing_old:
             if guard.get("removable"):
                 cleanup_root = old_backup or old_install
                 if _real(cleanup_root) != dest_real:
@@ -4851,6 +4985,10 @@ def install_archive(
             "destination": destination,
             "unmoved_targets": unmoved,
             "kept_old_folder_reason": kept_reason,
+            "kept_version_target": kept_version_target,
+            "kept_mods_restore_error": kept_mods_restore_error,
+            "pruned_versions": pruned_versions,
+            "prune_notes": prune_notes,
             "removed_old": removed_old,
             "old_folder": old_install,
             "needs_executable": needs_executable,
@@ -4891,14 +5029,14 @@ def install_archive(
                     pass
                 raise
             _restore_target()
-            _undo_mod_carry(mod_carry, old_root)
+            _ = _undo_mod_carry(mod_carry, old_root)
             raise ArchiveInstallError(
                 f"{str(exc) or 'The update could not be completed.'} The extracted folder was kept at {kept_new} and the previous version was restored."
             ) from exc
         if not library_updated:
             # The previous folder was left as it was, so the target goes back to it.
             _restore_target()
-            _undo_mod_carry(mod_carry, old_root)
+            _ = _undo_mod_carry(mod_carry, old_root)
         else:
             # The library points at the new version: the mods go with it.
             with contextlib.suppress(Exception):

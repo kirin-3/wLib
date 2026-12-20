@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, PersonalBookmark, StoreLink } from "../services/api";
+import type { GameOwnership, OldVersionChoice, PersonalBookmark, StoreLink } from "../services/api";
 
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
@@ -77,9 +77,10 @@ export const openInstallArchive = (request: InstallArchiveRequest = {}): void =>
 /** Select deletion only for archives staged by wLib. */
 export const defaultDeleteArchive = (downloadedByWlib: boolean | undefined): boolean => downloadedByWlib === true;
 
-/** The "Remove old version" and "Delete archive after install" choices. */
+/** The "Remove old version", "Keep as previous version" and "Delete archive after install" choices. */
 export interface ArchiveInstallChoices {
   removeOld: boolean;
+  oldVersionChoice: "remove" | "keep";
   deleteArchive: boolean;
 }
 
@@ -96,7 +97,27 @@ export const choicesAfterInspect = (
 ): ArchiveInstallChoices =>
   previous
     ? { ...previous }
-    : { removeOld: true, deleteArchive: torrentSource ? false : defaultDeleteArchive(downloadedByWlib) };
+    : {
+        removeOld: true,
+        oldVersionChoice: "remove",
+        deleteArchive: torrentSource ? false : defaultDeleteArchive(downloadedByWlib),
+      };
+
+/**
+ * The `old_version` an update sends. With keep offered, "keep" only on the user's pick;
+ * otherwise a folder that cannot be removed stays on disk ("leave").
+ */
+export const resolveOldVersionChoice = (state: {
+  canKeep: boolean;
+  choice: "remove" | "keep";
+  removable: boolean;
+  removeOld: boolean;
+}): OldVersionChoice => {
+  if (state.canKeep && state.choice === "keep") return "keep";
+  if (!state.removable) return "leave";
+  if (state.canKeep) return "remove";
+  return state.removeOld ? "remove" : "leave";
+};
 
 /** Apply automatic fills only to fields the user has left untouched. */
 export function mergeArchiveFields<T extends Record<string, string>>(

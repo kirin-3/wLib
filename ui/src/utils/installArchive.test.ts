@@ -8,6 +8,7 @@ import {
   formatInstallError,
   defaultDeleteArchive,
   choicesAfterInspect,
+  resolveOldVersionChoice,
   mergeArchiveFields,
   preselectLibraryFolder,
   formatLibraryFreeSpace,
@@ -134,19 +135,20 @@ test("only staged archives default to deletion", () => {
 });
 
 test("a first inspection applies the default choices", () => {
-  assert.deepEqual(choicesAfterInspect(null, true, false), { removeOld: true, deleteArchive: true });
-  assert.deepEqual(choicesAfterInspect(null, false, false), { removeOld: true, deleteArchive: false });
-  assert.deepEqual(choicesAfterInspect(null, true, true), { removeOld: true, deleteArchive: false });
+  assert.deepEqual(choicesAfterInspect(null, true, false), { removeOld: true, oldVersionChoice: "remove", deleteArchive: true });
+  assert.deepEqual(choicesAfterInspect(null, false, false), { removeOld: true, oldVersionChoice: "remove", deleteArchive: false });
+  assert.deepEqual(choicesAfterInspect(null, true, true), { removeOld: true, oldVersionChoice: "remove", deleteArchive: false });
 });
 
 test("re-inspecting the same source keeps the user's choices", () => {
-  // The user unchecked both boxes, then changed the library folder or launch target.
-  const kept = { removeOld: false, deleteArchive: false };
+  // The user unchecked both boxes or chose keep, then changed the library folder or launch target.
+  const kept = { removeOld: false, oldVersionChoice: "keep" as const, deleteArchive: false };
   assert.deepEqual(choicesAfterInspect(kept, true, false), kept);
   assert.notEqual(choicesAfterInspect(kept, true, false), kept);
   // A user who checked deletion of a non-staged archive keeps it too.
-  assert.deepEqual(choicesAfterInspect({ removeOld: true, deleteArchive: true }, false, false), {
+  assert.deepEqual(choicesAfterInspect({ removeOld: true, oldVersionChoice: "remove", deleteArchive: true }, false, false), {
     removeOld: true,
+    oldVersionChoice: "remove",
     deleteArchive: true,
   });
 });
@@ -174,4 +176,19 @@ test("a queued download's version wins over the game's newer latest version", ()
   assert.equal(knownInstallVersion(undefined, " 3.0 "), "3.0");
   assert.equal(knownInstallVersion("  ", "3.0"), "3.0");
   assert.equal(knownInstallVersion("", ""), "");
+});
+
+test("the old version choice never keeps a version the user did not pick", () => {
+  const base = { canKeep: true, choice: "remove" as const, removable: true, removeOld: true };
+  assert.equal(resolveOldVersionChoice(base), "remove");
+  assert.equal(resolveOldVersionChoice({ ...base, choice: "keep" }), "keep");
+  // A folder that cannot be removed stays on disk; it becomes a version only on the user's pick.
+  assert.equal(resolveOldVersionChoice({ ...base, removable: false }), "leave");
+  assert.equal(resolveOldVersionChoice({ ...base, removable: false, choice: "keep" }), "keep");
+  // Without keep (in place, ordinary target) the checkbox decides.
+  const box = { ...base, canKeep: false };
+  assert.equal(resolveOldVersionChoice(box), "remove");
+  assert.equal(resolveOldVersionChoice({ ...box, removeOld: false }), "leave");
+  assert.equal(resolveOldVersionChoice({ ...box, removable: false }), "leave");
+  assert.equal(resolveOldVersionChoice({ ...box, choice: "keep" }), "remove");
 });

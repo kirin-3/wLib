@@ -240,6 +240,11 @@ LEGACY_ONBOARDING_STEPS: dict[str, str] = {
 # Never exported or synced (not in GENERAL_SETTINGS_KEYS).
 ONBOARDING_INTRO_SETTING = "onboarding_intro"
 SAVE_BACKUP_KEEP_MAX = 99
+# Device-local: how many kept previous versions to retain per game ("all" or
+# "1"-"99", default 1). Never exported or synced (not in GENERAL_SETTINGS_KEYS).
+PREVIOUS_VERSIONS_KEEP_SETTING = "previous_versions_keep"
+PREVIOUS_VERSIONS_KEEP_MAX = 99
+PREVIOUS_VERSIONS_KEEP_DEFAULT = 1
 TAG_COLOR_SWATCHES = (
     "red",
     "orange",
@@ -2990,7 +2995,8 @@ def list_launch_targets_for_games(
         return _list_launch_targets_for_games(conn, game_ids)
 
 
-def add_game_launch_target(
+def _insert_game_launch_target(
+    conn: sqlite3.Connection,
     game_id: int,
     label: object,
     exe_path: object,
@@ -3009,39 +3015,61 @@ def add_game_launch_target(
     target_version_kind = validate_launch_target_version_kind(version_kind)
     now_iso = local_now_iso()
 
-    with closing(get_connection()) as conn:
-        conn.row_factory = sqlite3.Row
-        cursor = conn.cursor()
-        if sort_order is None:
-            _ = cursor.execute(
-                "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM game_launch_targets WHERE game_id = ?",
-                (game_id,),
-            )
-            row = cast(tuple[object, ...] | None, cursor.fetchone())
-            target_order = int(str(row[0] if row is not None else 0))
-        else:
-            target_order = _coerce_sort_order(sort_order)
+    conn.row_factory = sqlite3.Row
+    cursor = conn.cursor()
+    if sort_order is None:
+        _ = cursor.execute(
+            "SELECT COALESCE(MAX(sort_order) + 1, 0) FROM game_launch_targets WHERE game_id = ?",
+            (game_id,),
+        )
+        row = cast(tuple[object, ...] | None, cursor.fetchone())
+        target_order = int(str(row[0] if row is not None else 0))
+    else:
+        target_order = _coerce_sort_order(sort_order)
 
-        _ = cursor.execute(
-            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-            (
-                game_id,
-                target_label,
-                target_path,
-                target_order,
-                target_version,
-                target_install_root,
-                target_version_kind,
-                now_iso,
-                now_iso,
-            ),
+    _ = cursor.execute(
+        "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        (
+            game_id,
+            target_label,
+            target_path,
+            target_order,
+            target_version,
+            target_install_root,
+            target_version_kind,
+            now_iso,
+            now_iso,
+        ),
+    )
+    target_id = cursor.lastrowid
+    _ = cursor.execute(
+        "SELECT * FROM game_launch_targets WHERE id = ?",
+        (target_id,),
+    )
+    return _row_to_launch_target(cast(sqlite3.Row, cursor.fetchone()))
+
+
+def add_game_launch_target(
+    game_id: int,
+    label: object,
+    exe_path: object,
+    sort_order: object | None = None,
+    *,
+    version: object = "",
+    install_root: object = "",
+    version_kind: object = "",
+) -> LaunchTarget:
+    with closing(get_connection()) as conn:
+        target = _insert_game_launch_target(
+            conn,
+            game_id,
+            label,
+            exe_path,
+            sort_order,
+            version=version,
+            install_root=install_root,
+            version_kind=version_kind,
         )
-        target_id = cursor.lastrowid
-        _ = cursor.execute(
-            "SELECT * FROM game_launch_targets WHERE id = ?",
-            (target_id,),
-        )
-        target = _row_to_launch_target(cast(sqlite3.Row, cursor.fetchone()))
         conn.commit()
     return target
 
@@ -3101,6 +3129,81 @@ def delete_game_launch_target(target_id: int) -> bool:
         deleted = cursor.rowcount > 0
         conn.commit()
     return deleted
+
+
+def swap_default_with_launch_target(
+    game_id: int,
+    target_id: int,
+    *,
+    new_default_exe: object,
+    new_default_version: object,
+    new_default_label: object,
+    new_target_label: object,
+    new_target_exe: object,
+    new_target_version: object,
+    new_target_install_root: object,
+    new_target_version_kind: object,
+    relocated_targets: Sequence[tuple[int, str]] = (),
+) -> tuple[dict[str, object] | None, LaunchTarget | None]:
+    """Atomically swap a game's default executable/version/label with a version target.
+
+    Leaves latest_version, skipped_version, and finished_version untouched.
+    """
+    default_exe = _normalize_launch_target_path(new_default_exe)
+    default_version = _normalize_launch_target_optional_text(
+        new_default_version, "version"
+    )
+    default_label = _normalize_launch_target_optional_text(
+        new_default_label, "default label"
+    )
+    target_label = _normalize_launch_target_label(new_target_label)
+    target_exe = _normalize_launch_target_path(new_target_exe)
+    target_version = _normalize_launch_target_optional_text(
+        new_target_version, "version"
+    )
+    target_install_root = _normalize_launch_target_optional_text(
+        new_target_install_root, "install folder"
+    )
+    target_version_kind = validate_launch_target_version_kind(new_target_version_kind)
+    relocated = [
+        (int(tid), _normalize_launch_target_path(path))
+        for tid, path in relocated_targets
+    ]
+    now_iso = local_now_iso()
+
+    with closing(get_connection()) as conn:
+        cursor = conn.cursor()
+        _ = cursor.execute(
+            "UPDATE games SET exe_path = ?, version = ?, default_target_label = ? WHERE id = ?",
+            (default_exe, default_version, default_label, game_id),
+        )
+        if cursor.rowcount == 0:
+            conn.rollback()
+            return None, None
+        _ = cursor.execute(
+            "UPDATE game_launch_targets SET label = ?, exe_path = ?, version = ?, install_root = ?, version_kind = ?, updated_at = ? WHERE id = ? AND game_id = ?",
+            (
+                target_label,
+                target_exe,
+                target_version,
+                target_install_root,
+                target_version_kind,
+                now_iso,
+                target_id,
+                game_id,
+            ),
+        )
+        if cursor.rowcount == 0:
+            conn.rollback()
+            return None, None
+        for rel_id, rel_path in relocated:
+            _ = cursor.execute(
+                "UPDATE game_launch_targets SET exe_path = ?, updated_at = ? WHERE id = ? AND game_id = ?",
+                (rel_path, now_iso, rel_id, game_id),
+            )
+        conn.commit()
+
+    return get_game(game_id), get_game_launch_target(target_id)
 
 
 def reorder_game_launch_targets(
@@ -4607,6 +4710,8 @@ def update_game(
     user_links: Sequence[Mapping[str, object]] | None = None,
     respect_locks: bool = False,
     snapshot_screenshots: Sequence[str] | None = None,
+    kept_version_target: Mapping[str, object] | None = None,
+    kept_target_out: list[LaunchTarget] | None = None,
 ) -> dict[str, object]:
     """Update arbitrary fields on a game row. `fields` is a dict of column->value.
 
@@ -5257,6 +5362,18 @@ def update_game(
                 safe_fields.update(
                     resolve_latest(game_id, connection=conn, lc_choice_changed=True)
                 )
+            if kept_version_target is not None:
+                created_target = _insert_game_launch_target(
+                    conn,
+                    game_id,
+                    kept_version_target.get("label"),
+                    kept_version_target.get("exe_path"),
+                    version=kept_version_target.get("version", ""),
+                    install_root=kept_version_target.get("install_root", ""),
+                    version_kind=kept_version_target.get("version_kind", "kept"),
+                )
+                if kept_target_out is not None:
+                    kept_target_out.append(created_target)
         conn.commit()
     # Callers see the same shapes as get_all_games: lists, no merge state.
     _ = safe_fields.pop(BASELINE_COLUMN, None)
@@ -5810,6 +5927,24 @@ def get_save_backup_keep() -> int | None:
         # Imported/synced settings can hold an arbitrarily long digit string.
         return None
     return keep if 1 <= keep <= SAVE_BACKUP_KEEP_MAX else None
+
+
+def get_previous_versions_keep() -> int | None:
+    """How many kept previous versions to retain per game; None keeps all.
+
+    Missing or invalid stored values default to 1.
+    """
+    raw = str(get_setting(PREVIOUS_VERSIONS_KEEP_SETTING) or "").strip()
+    if raw == "all":
+        return None
+    if raw.isascii() and raw.isdigit():
+        try:
+            keep = int(raw)
+        except (ValueError, OverflowError):
+            return PREVIOUS_VERSIONS_KEEP_DEFAULT
+        if 1 <= keep <= PREVIOUS_VERSIONS_KEEP_MAX:
+            return keep
+    return PREVIOUS_VERSIONS_KEEP_DEFAULT
 
 
 def _validated_custom_play_statuses(raw: object) -> list[str]:

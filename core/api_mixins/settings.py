@@ -142,6 +142,7 @@ class SettingsMixin(ApiBase):
             get_custom_play_statuses,
             get_library_filter_presets,
             get_library_folders,
+            get_previous_versions_keep,
             get_save_backup_keep,
             get_setting,
             get_tag_colors,
@@ -162,6 +163,7 @@ class SettingsMixin(ApiBase):
                 {key: get_setting_fn(key) for key in ALL_POLICY_SETTINGS}
             )
 
+            previous_versions_keep = get_previous_versions_keep()
             return {
                 "proton_path": str(get_setting_fn("proton_path") or ""),
                 "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
@@ -170,6 +172,9 @@ class SettingsMixin(ApiBase):
                 "library_filter_presets": get_library_filter_presets(),
                 "tag_colors": get_tag_colors(),
                 "save_backup_keep": get_save_backup_keep() or "all",
+                "previous_versions_keep": (
+                    "all" if previous_versions_keep is None else previous_versions_keep
+                ),
                 "urm_rpa_path": str(get_setting_fn("urm_rpa_path") or ""),
                 "enable_logging": get_setting_fn("enable_logging") == "true",
                 "sandbox_new_games": get_setting_fn("sandbox_new_games") == "true",
@@ -453,6 +458,8 @@ class SettingsMixin(ApiBase):
         from core.database import (
             CANONICAL_PLAY_STATUSES,
             DEFAULT_LIBRARY_FOLDER_PATTERN,
+            PREVIOUS_VERSIONS_KEEP_MAX,
+            PREVIOUS_VERSIONS_KEEP_SETTING,
             SAVE_BACKUP_KEEP_MAX,
             get_setting,
             normalize_play_status,
@@ -715,6 +722,28 @@ class SettingsMixin(ApiBase):
                     "error": f"Save backups to keep must be 'all' or 1–{SAVE_BACKUP_KEEP_MAX}",
                 }
 
+        previous_versions_keep: str | None = None
+        if PREVIOUS_VERSIONS_KEEP_SETTING in settings_map:
+            raw_prev_keep = settings_map[PREVIOUS_VERSIONS_KEEP_SETTING]
+            if isinstance(raw_prev_keep, bool):
+                raw_prev_keep = None
+            if isinstance(raw_prev_keep, (int, str)):
+                candidate = str(raw_prev_keep).strip()
+                if candidate == "all":
+                    previous_versions_keep = candidate
+                elif candidate.isascii() and candidate.isdigit():
+                    try:
+                        parsed_prev_keep = int(candidate)
+                    except (ValueError, OverflowError):
+                        parsed_prev_keep = 0
+                    if 1 <= parsed_prev_keep <= PREVIOUS_VERSIONS_KEEP_MAX:
+                        previous_versions_keep = str(parsed_prev_keep)
+            if previous_versions_keep is None:
+                return {
+                    "success": False,
+                    "error": f"Previous versions to keep must be 'all' or 1–{PREVIOUS_VERSIONS_KEEP_MAX}",
+                }
+
         for key in (
             "proton_path",
             "wine_prefix_path",
@@ -951,6 +980,10 @@ class SettingsMixin(ApiBase):
                 source_tags_changed = now_on != was_on
             if save_backup_keep is not None:
                 update_setting_fn("save_backup_keep", save_backup_keep)
+            if previous_versions_keep is not None:
+                update_setting_fn(
+                    PREVIOUS_VERSIONS_KEEP_SETTING, previous_versions_keep
+                )
             policy_before = current_policy()
             if sources_off is not None:
                 pending[SOURCES_OFF_SETTING] = json.dumps(sources_off)
