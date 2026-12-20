@@ -10,11 +10,13 @@ from __future__ import annotations
 import os
 import re
 import secrets
+import time
 from contextlib import suppress
 from urllib.parse import quote
 
 from core.downloads.bencode import parse_torrent, trackers
 
+_ON_WINDOWS: bool = os.name == "nt"
 _MAX_NAME_BYTES = 150
 _SUFFIX = ".torrent"
 _UNSAFE = re.compile(r'[/\\:*?"<>|\x00-\x1f\x7f]')
@@ -79,7 +81,18 @@ def write_torrent(folder: str, file_name: str, data: bytes) -> str:
             _ = handle.write(data)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(part, final)
+        # Windows can briefly deny replacement while another export finishes
+        # or the watch-folder client has the target open. Never delete the
+        # previous torrent to work around a sharing violation.
+        delays = (0.02, 0.04, 0.08, 0.16) if _ON_WINDOWS else ()
+        for attempt in range(len(delays) + 1):
+            try:
+                os.replace(part, final)
+                break
+            except PermissionError:
+                if attempt == len(delays):
+                    raise
+                time.sleep(delays[attempt])
     except BaseException:
         with suppress(OSError):
             os.remove(part)

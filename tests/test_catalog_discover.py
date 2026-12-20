@@ -134,7 +134,12 @@ def test_weighted_rating_and_dates(index: Path) -> None:
 
 
 def test_search_text_holds_titles_aliases_and_developers(index: Path) -> None:
-    text = str(_games(index)["f95:100"]["search_text"])
+    game = _games(index)["f95:100"]
+    text = str(game["search_text"])
+    titles = str(game["match_titles"]).splitlines()
+    assert "echo park" in titles
+    assert "echodev" not in titles
+    assert len(titles) == len(set(titles))
     for word in ("echo park", "エコーパーク", "echo town", "echodev", "echo park lc"):
         assert word in text.split("\n")
     dlsite = str(_games(index)["dlsite:RJ01234567"]["search_text"]).split("\n")

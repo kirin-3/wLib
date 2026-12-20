@@ -379,7 +379,8 @@ class F95VersionChecker:
                         metadata = self._thread_metadata(url)
                         thread_metadata = metadata
                         if metadata and metadata.get("success"):
-                            _ = self.pages.record_page_values(url, metadata)
+                            if not options.refresh_info:
+                                _ = self.pages.record_page_values(url, metadata)
                             finished_ids = update_thread_edit_metadata(
                                 url, metadata, abandoned_ids
                             )
@@ -398,7 +399,13 @@ class F95VersionChecker:
             # A page fallback may have read the thread even when its
             # version could not be used: keep the Completed flag,
             # screenshots, links and edit metadata it found.
-            if any(
+            # A refresh records the reused page while collecting Undo. Publishing
+            # it here would let the rating or background pass apply its cover.
+            reuse_page = (
+                "cover_image" in result_dict
+                and "thread_main_post_checked_at" in result_dict
+            )
+            if not (options.refresh_info and reuse_page) and any(
                 key in result_dict
                 for key in (
                     "thread_main_post_checked_at",
@@ -432,9 +439,7 @@ class F95VersionChecker:
             if options.refresh_info and not progress.is_cancelled():
                 try:
                     if thread_metadata is None:
-                        if "cover_image" in result_dict and (
-                            "thread_main_post_checked_at" in result_dict
-                        ):
+                        if reuse_page:
                             # The page fallback already read the thread.
                             thread_metadata = dict(result_dict)
                             thread_metadata["success"] = True

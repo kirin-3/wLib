@@ -129,3 +129,44 @@ def test_run_loaded_services_starts_after_limit_without_report():
     assert log[0][1] - started_at < 0.05
     assert log[1][1] - log[0][1] >= 0.08
     assert main_module.COVER_SERVICES_START_LIMIT_SECONDS == 5.0
+
+
+def test_catalog_waits_for_renderer_after_first_list(monkeypatch):
+    api = _make_api()
+    monkeypatch.setattr(api, "window", object())
+    api.get_games()
+    assert not api._catalog_start_ready.is_set()
+    api.report_first_library_load()
+    assert api._catalog_start_ready.is_set()
+
+
+def test_headless_first_list_releases_catalog_only():
+    api = _make_api()
+    assert not api._catalog_start_ready.is_set()
+    api.get_games()
+    assert api._catalog_start_ready.is_set()
+    assert not api.wait_for_first_library_load(0)
+
+
+def test_offline_index_waits_for_render_without_starting_a_check(monkeypatch):
+    api = _make_api()
+    entered = threading.Event()
+    indexed = threading.Event()
+    monkeypatch.setattr(api, "_catalog_held", False)
+    monkeypatch.setattr(api, "_catalog_enabled", lambda: True)
+    monkeypatch.setattr("core.source_choices.automatic_network_allowed", lambda: False)
+    monkeypatch.setattr(api.catalog, "installed_sha256", lambda: "cached")
+    monkeypatch.setattr(api.discover_index, "is_current", lambda sha: False)
+    monkeypatch.setattr(api.discover_index, "ensure", lambda path, sha: indexed.set())
+    wait = api.catalog.wait_for_startup
+
+    def waiting():
+        entered.set()
+        wait()
+
+    monkeypatch.setattr(api.catalog, "wait_for_startup", waiting)
+    assert not api._start_catalog()
+    assert entered.wait(1)
+    assert not indexed.is_set()
+    api.report_first_library_load()
+    assert indexed.wait(1)

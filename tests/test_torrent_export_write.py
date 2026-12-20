@@ -4,11 +4,48 @@
 import os
 import sys
 import threading
+from types import SimpleNamespace
 
 import pytest
 
 from core.downloads import torrent_export
 from core.downloads.torrent_export import write_torrent
+
+
+def _patch_export_os(monkeypatch, **changes):
+    # Keep the barriers and failures local to the writer under test.
+    monkeypatch.setattr(
+        torrent_export, "os", SimpleNamespace(**{**vars(os), **changes})
+    )
+
+
+@pytest.mark.parametrize("release", [True, False])
+def test_windows_replace_waits_for_a_busy_target(tmp_path, monkeypatch, release):
+    target = tmp_path / "game.torrent"
+    target.write_bytes(b"old")
+    attempts = []
+
+    def replace(src, dst):
+        attempts.append(src)
+        assert target.read_bytes() == b"old"
+        if not release or len(attempts) == 1:
+            raise PermissionError("busy")
+        os.replace(src, dst)
+
+    monkeypatch.setattr(torrent_export, "_ON_WINDOWS", True)
+    _patch_export_os(monkeypatch, replace=replace)
+    monkeypatch.setattr(torrent_export, "time", SimpleNamespace(sleep=lambda _: None))
+    if release:
+        write_torrent(str(tmp_path), target.name, b"new")
+        assert target.read_bytes() == b"new"
+        assert len(attempts) == 2
+    else:
+        with pytest.raises(PermissionError):
+            write_torrent(str(tmp_path), target.name, b"new")
+        assert target.read_bytes() == b"old"
+        assert len(attempts) == 5
+    assert len(set(attempts)) == 1
+    assert list(tmp_path.iterdir()) == [target]
 
 
 def test_overlapping_exports_of_one_name_do_not_share_a_part_file(
@@ -27,7 +64,7 @@ def test_overlapping_exports_of_one_name_do_not_share_a_part_file(
         )  # Both writers hold their temporary file before either renames it.
         real_fsync(fd)
 
-    monkeypatch.setattr(torrent_export.os, "fsync", fsync)
+    _patch_export_os(monkeypatch, fsync=fsync)
     errors: list[BaseException] = []
 
     def run(data: bytes) -> None:
@@ -54,7 +91,7 @@ def test_failed_write_removes_its_part_file(tmp_path, monkeypatch):
     def fail(_fd: int) -> None:
         raise OSError("disk full")
 
-    monkeypatch.setattr(torrent_export.os, "fsync", fail)
+    _patch_export_os(monkeypatch, fsync=fail)
     with pytest.raises(OSError):
         _ = write_torrent(str(tmp_path), "game.torrent", b"data")
     assert list(tmp_path.iterdir()) == []
@@ -80,8 +117,7 @@ def test_export_opens_its_part_file_in_binary_mode(tmp_path, monkeypatch):
         flags_seen.append(flags)
         return real_open(path, flags & ~o_binary, mode, *args, **kwargs)
 
-    monkeypatch.setattr(os, "O_BINARY", o_binary, raising=False)
-    monkeypatch.setattr(torrent_export.os, "open", fake_open)
+    _patch_export_os(monkeypatch, O_BINARY=o_binary, open=fake_open)
     path = write_torrent(str(tmp_path), "game.torrent", b"d4:info\n\ne")
     assert flags_seen and all(flags & o_binary for flags in flags_seen)
     assert open(path, "rb").read() == b"d4:info\n\ne"

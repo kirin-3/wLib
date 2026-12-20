@@ -2057,14 +2057,14 @@ def resolve_default_wine_prefix() -> str:
 
 
 def notify_storage_game_starting(owner: object) -> None:
-    """Stop any active storage scan on `owner.storage` when present."""
-    service = getattr(owner, "storage", None)
+    """Stop any active storage scan on `owner._storage` when present."""
+    service = getattr(owner, "_storage", None)
     if isinstance(service, StorageScanService):
         service.on_game_starting()
 
 
 def notify_storage_game_changed(owner: object, game_id: int, kind: ChangeKind) -> None:
-    """Forward a game change event to `owner.storage` when present."""
-    service = getattr(owner, "storage", None)
+    """Forward a game change event to `owner._storage` when present."""
+    service = getattr(owner, "_storage", None)
     if isinstance(service, StorageScanService):
         _ = service.game_changed(game_id, kind)

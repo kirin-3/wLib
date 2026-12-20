@@ -43,7 +43,6 @@ from core.host_platform import (
 )
 from core.game_tools import game_tool_folder
 from core.bridge_exposure import hide_from_js, python_only
-from core.recipe_apply import StagedPiece
 from core.launcher import (
     Launcher,
     launch_env_overrides,
@@ -70,13 +69,15 @@ if TYPE_CHECKING:
     from webview import Window
 
     from core.match_review import ScanItem
+    from core.recipe_apply import StagedPiece
 
-    from core.game_files import GameHooks, MoveJob, MoveOutcome
+    from core.game_files import GameHooks, MoveJob, MoveOutcome, MoveQueue
     from core.dlsite_purchases import PurchaseRead
     from core.sources.base import CheckError, CheckProgress, DevStatus, SourceValues
     from core.sources.f95_checks import F95PageStore
     from core.sources.service import SourceResolveService
-    from core.storage_cleanup import CleanupContext
+    from core.storage_cleanup import CleanupContext, StorageCleanupService
+    from core.storage_usage import StorageScanService
     from core.unity_decensor_scan import ScanResult
     from core.web_video import Converter
     from core.downloads.manager import DownloadManager
@@ -238,12 +239,14 @@ class ApiBase:
 
         # Read-only game catalog next to the library database; the startup
         # check runs on its own thread and never blocks or raises.
+        self._catalog_start_ready: threading.Event = threading.Event()
         self.catalog: CatalogClient = hide_from_js(
             CatalogClient(
                 get_data_dir(),
                 app_version=APP_VERSION,
                 enabled=self._catalog_enabled,
                 on_installed=self._on_catalog_installed,
+                startup_ready=self._catalog_start_ready,
                 optional_enabled=self._catalog_optional_enabled,
                 on_gallery_changed=lambda: self._post_ui_event(
                     "wlib-catalog-gallery-changed"
@@ -484,13 +487,16 @@ class ApiBase:
         self._uninstalling: set[int] = set()
         # Games that "Remove from library" deletes now; guarded by _status_lock.
         self._removing: set[int] = set()
-        from core.game_files import MoveQueue
-
-        # Background game moves, one at a time; polled by get_move_status().
-        self._game_moves: MoveQueue = MoveQueue(self._run_move_job)
+        # The bridge may receive concurrent first requests for these services.
+        # Keep the properties private so PyWebView discovery won't invoke them.
+        self._move_queue_lock: threading.Lock = threading.Lock()
+        self._move_queue: MoveQueue | None = None
+        self._storage_lock: threading.Lock = threading.Lock()
+        self._storage_pair: tuple[StorageScanService, StorageCleanupService] | None = (
+            None
+        )
         import atexit
 
-        _ = atexit.register(self._game_moves.shutdown)
         _ = atexit.register(self.source_resolver.shutdown)
         # Video conversion for the built-in player, one game at a time.
         # _web_media_jobs holds the running job; guarded by _status_lock.
@@ -564,23 +570,49 @@ class ApiBase:
         self._match_review_undo_store: OrderedDict[
             str, tuple[MigrateUndoSnapshot, ...]
         ] = OrderedDict()
-        from core.storage_cleanup import (
-            StorageCleanupService,
-            measure_all_actions,
-        )
-        from core.storage_usage import StorageScanService
-
-        self.storage: StorageScanService = hide_from_js(
-            StorageScanService(running_games=self.get_running_games)
-        )
-        self.storage_cleanup: StorageCleanupService = hide_from_js(
-            StorageCleanupService(self.storage, self._storage_cleanup_context)
-        )
-        self.storage.set_action_measurer(
-            lambda budget: measure_all_actions(self._storage_cleanup_context(), budget)
-        )
         if not self._catalog_held:
             self._start_startup_catalog_work()
+
+    @property
+    def _game_moves(self) -> MoveQueue:
+        with self._move_queue_lock:
+            if self._move_queue is None:
+                import atexit
+                from core.game_files import MoveQueue
+
+                self._move_queue = MoveQueue(self._run_move_job)
+                _ = atexit.register(self._move_queue.shutdown)
+            return self._move_queue
+
+    def _storage_services(self) -> tuple[StorageScanService, StorageCleanupService]:
+        """Share one saved report and task lock across scans, cleanup and game changes."""
+        with self._storage_lock:
+            if self._storage_pair is None:
+                from core.storage_cleanup import (
+                    StorageCleanupService,
+                    measure_all_actions,
+                )
+                from core.storage_usage import StorageScanService
+
+                scan = StorageScanService(
+                    running_games=self.get_running_games,
+                    measure_actions=lambda budget: measure_all_actions(
+                        self._storage_cleanup_context(), budget
+                    ),
+                )
+                self._storage_pair = (
+                    scan,
+                    StorageCleanupService(scan, self._storage_cleanup_context),
+                )
+            return self._storage_pair
+
+    @property
+    def _storage(self) -> StorageScanService:
+        return self._storage_services()[0]
+
+    @property
+    def _storage_cleanup(self) -> StorageCleanupService:
+        return self._storage_services()[1]
 
     def _field_orders_changed(self) -> None:
         """Apply saved orders: Discover cards and every unprotected game field."""
@@ -1892,6 +1924,11 @@ class ApiBase:
             lc_entries = lc_thread_entries(lc_ids)
             # Every F95 game: its catalog prefixes give the thread states.
             f95_entries = f95_thread_entries([f95 for f95 in f95_ids if f95])
+            # All rows share one policy while this transaction holds the
+            # write lock. Avoid opening the settings database per LC pair.
+            from core.metadata_preferences import read_field_orders
+
+            field_orders = read_field_orders() if lc_entries else {}
             for game, f95_id, lc_id in zip(games, f95_ids, lc_ids, strict=True):
                 f95 = details.get(int(f95_id)) if f95_id.isdigit() else None
                 f95_entry = f95_entries.get(f95_id, {})
@@ -1903,7 +1940,9 @@ class ApiBase:
                 lc_entry = lc_entries.get(lc_id)
                 game_id = int(str(game["id"]))
                 if lc_entry:
-                    entry = combined_thread_entry(f95_entry, lc_entry)
+                    entry = combined_thread_entry(
+                        f95_entry, lc_entry, field_orders=field_orders
+                    )
                     for key in non_resolver_detail_fields:
                         if not combined.get(key) and entry.get(key):
                             combined[key] = entry[key]
@@ -2649,6 +2688,12 @@ class ApiBase:
 
     def _recover_mod_changes(self) -> None:
         """At start: undo each mod change that a crash or power loss stopped."""
+        from core.host_platform import MOD_CHANGES_FILE, get_data_dir
+
+        # Every mod change is registered before the first rename. A device
+        # with no registry has nothing to recover and needs no mod engine.
+        if not os.path.isfile(os.path.join(get_data_dir(), MOD_CHANGES_FILE)):
+            return
         from core.database import get_game
         from core.game_mods import RecoveredChange, recover_pending_changes
 
@@ -2888,9 +2933,20 @@ class ApiBase:
             # any manifest request.
             sha256 = self.catalog.installed_sha256()
             if sha256 and not self.discover_index.is_current(sha256):
+
+                def index_offline() -> None:
+                    if not force:
+                        self.catalog.wait_for_startup()
+                    if (
+                        self._catalog_enabled()
+                        and self.catalog.installed_sha256() == sha256
+                    ):
+                        _ = self.discover_index.ensure(
+                            self.catalog.catalog_path, sha256
+                        )
+
                 threading.Thread(
-                    target=self.discover_index.ensure,
-                    args=(self.catalog.catalog_path, sha256),
+                    target=index_offline,
                     name="wlib-discover-index",
                     daemon=True,
                 ).start()

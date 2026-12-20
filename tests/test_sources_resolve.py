@@ -554,3 +554,21 @@ def test_paired_rating_follows_its_order():
         SelectionInputs(candidates, field_orders={"rating": ["steam"]})
     )
     assert (decided["rating"].value, decided["rating"].rating_count) == ("90%", 1200)
+
+
+def test_catalog_text_matches_full_decisions_with_one_listing():
+    from core.sources.selection import catalog_values
+
+    fields = ("title", "cover_image_path", "developer", "engine")
+    orders = {"title": ["steam", "vndb"], "developer": ["itch"]}
+    candidates = [
+        Candidate(
+            "vndb", "v10", {"title": "  Title  ", "developer": None, "engine": " "}
+        )
+    ]
+    decisions = select_fields(
+        SelectionInputs(candidates, fields=fields, field_orders=orders)
+    )
+    assert catalog_values(candidates, fields, orders) == {
+        name: decisions[name].value for name in fields
+    }

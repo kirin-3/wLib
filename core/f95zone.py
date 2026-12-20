@@ -5,6 +5,11 @@ from typing import NamedTuple
 from urllib.parse import urlparse, urlunparse
 
 
+# Only the canonical stored form can skip URL parsing on library reads
+# and schema upgrades. Other slugs, hosts and paths use the full parser.
+_STORED_THREAD_URL = re.compile(
+    r"https://f95zone\.to/threads/(?:[a-zA-Z0-9_-]+\.)?([0-9]+)/"
+)
 THREAD_PATH_RE = re.compile(
     r"^/threads/(?:(?P<slug>.+)\.)?(?P<thread_id>\d+)(?:/.*)?$", re.IGNORECASE
 )
@@ -66,6 +71,8 @@ def _normalize_path(path: str) -> str:
 
 
 def extract_thread_id(url: object) -> str:
+    if isinstance(url, str) and (match := _STORED_THREAD_URL.fullmatch(url)):
+        return match[1]
     normalized = _coerce_url(url)
     if not normalized:
         return ""
@@ -84,6 +91,8 @@ def extract_thread_id(url: object) -> str:
 
 
 def normalize_thread_url(url: object) -> str:
+    if isinstance(url, str) and _STORED_THREAD_URL.fullmatch(url):
+        return url
     normalized = _coerce_url(url)
     if not normalized:
         return ""

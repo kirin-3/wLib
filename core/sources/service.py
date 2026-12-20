@@ -6,7 +6,7 @@ from __future__ import annotations
 import json
 import sqlite3
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -21,7 +21,6 @@ from core.source_choices import sites_off
 from core.sources.base import RESOLVED_FIELDS, SourceRef, SourceValues
 from core.sources.evidence import Observation, observations_from_values
 from core.sources.evidence_storage import (
-    has_evidence,
     prune_evidence,
     read_evidence,
     record_observations,
@@ -38,7 +37,6 @@ from core.sources.fields import AcquisitionPath
 from core.sources.game_sources import sources_for_games, sources_for_games_detailed
 from core.sources.selection import FieldEvidence, chosen_values
 from core.sources.identity import (
-    game_identities,
     has_identity,
     own_listings,
     source_in_use,
@@ -49,6 +47,7 @@ from core.sources.resolve import (
     apply_choice_detailed,
     decide,
     merge_source_values,
+    resolution_write_lock,
 )
 from core.source_tags import (
     OTHER_SITES,
@@ -110,43 +109,40 @@ def _load_target_ids(game_ids: Sequence[int] | None) -> list[int]:
     return [gid for (gid,) in rows]
 
 
+def _game_rows(
+    conn: sqlite3.Connection, ids: Sequence[int], *, eligibility_only: bool = False
+) -> dict[int, dict[str, object]]:
+    """Materialize wide game rows without a linear name lookup per column."""
+    marks = ",".join("?" for _ in ids)
+    columns = ", ".join(("id", *_ELIGIBILITY_COLUMNS)) if eligibility_only else "*"
+    cursor = conn.execute(
+        f"SELECT {columns} FROM games WHERE id IN ({marks}) ORDER BY id", ids
+    )
+    names = [column[0] for column in cursor.description]
+    games: dict[int, dict[str, object]] = {}
+    for row in cast(Iterable[tuple[object, ...]], cursor):
+        game = dict(zip(names, row, strict=True))
+        games[int(str(game["id"]))] = game
+    return games
+
+
 def _load_games_with_links(
     ids: Sequence[int],
+    *,
+    eligibility_only: bool = False,
 ) -> list[dict[str, object]]:
     if not ids:
         return []
-    marks = ",".join("?" for _ in ids)
     with closing(database.get_connection()) as conn:
-        conn.row_factory = sqlite3.Row
         _ = conn.execute("BEGIN")
         try:
-            game_rows = cast(
-                list[sqlite3.Row],
-                conn.execute(
-                    f"SELECT * FROM games WHERE id IN ({marks}) ORDER BY id", ids
-                ).fetchall(),
-            )
-            link_rows = cast(
-                list[tuple[int, str, str, str]],
-                conn.execute(
-                    f"SELECT game_id, source, external_id, url FROM game_links WHERE game_id IN ({marks}) ORDER BY id",
-                    ids,
-                ).fetchall(),
-            )
+            games = _game_rows(conn, ids, eligibility_only=eligibility_only)
+            links = _links_in(conn, ids)
         finally:
             conn.rollback()
-    links_by_game: dict[int, list[StoreLink]] = {}
-    for gid, source, external_id, url in link_rows:
-        links_by_game.setdefault(gid, []).append(
-            {"source": source, "id": external_id, "url": url}
-        )
-    games: list[dict[str, object]] = []
-    for row in game_rows:
-        entry = {str(key): cast(object, row[key]) for key in row.keys()}
-        gid = int(str(entry["id"]))
-        entry["links"] = links_by_game.get(gid, [])
-        games.append(entry)
-    return games
+    for gid, game in games.items():
+        game["links"] = links.get(gid, [])
+    return list(games.values())
 
 
 def merge_game_tags(
@@ -185,7 +181,7 @@ def merge_game_tags(
             or (site == "lc" and has_identity(row, "lc") and not uses_source(row, "lc"))
         ):
             answers[site] = []
-    return reconcile_row(row, answers, others_enabled=tags_enabled)
+    return reconcile_row(row, answers, others_enabled=tags_enabled, last=last)
 
 
 def _links_in(
@@ -251,12 +247,15 @@ class _Eligibility:
         )
 
 
-def _catalog_observations(ref: SourceRef, values: SourceValues) -> list[Observation]:
+def _catalog_observations(
+    ref: SourceRef, values: SourceValues, *, include_missing: bool = True
+) -> list[Observation]:
     return observations_from_values(
         ref.site,
         ref.external_id,
         cast(Mapping[str, object], values),
         AcquisitionPath.CATALOG,
+        include_missing=include_missing,
     )
 
 
@@ -288,77 +287,66 @@ def resolve_games(
 
     for offset in range(0, len(target_ids), chunk_size):
         chunk_ids = target_ids[offset : offset + chunk_size]
-        chunk_games = _load_games_with_links(chunk_ids)
+        # A reset also needs the original values to detect concurrent edits.
+        chunk_games = _load_games_with_links(
+            chunk_ids, eligibility_only=not force_fields
+        )
         if not chunk_games:
             continue
 
-        details_by_game = sources_for_games_detailed(
-            chunk_games, lc_enabled=before.lc_enabled, lc_plus=before.lc_plus
-        )
-        sources_by_game = {
-            game_id: detail.sources for game_id, detail in details_by_game.items()
-        }
-        loaded_by_id: dict[int, Mapping[str, object]] = {
-            int(str(game["id"])): game for game in chunk_games
-        }
-
-        # Fetch catalog values once per provider for the whole chunk, outside
-        # any write transaction on wlib.db.
-        refs_by_site: dict[str, list[SourceRef]] = {}
-        for refs in sources_by_game.values():
-            for ref in refs:
-                refs_by_site.setdefault(ref.site, []).append(ref)
-
-        catalog_by_site: dict[str, dict[str, SourceValues]] = {}
-        withdrawn: set[tuple[str, str]] = set()
-        if catalog_on:
-            for site, refs in refs_by_site.items():
-                provider = get_provider(site)
-                if provider is not None:
-                    catalog_by_site[site] = provider.catalog_values(refs)
-
-        marks = ",".join("?" for _ in chunk_ids)
-        with closing(database.get_connection()) as conn, conn:
-            conn.row_factory = sqlite3.Row
-            _ = conn.execute("BEGIN IMMEDIATE")
-            fresh_rows = {
-                int(str(cast(object, row["id"]))): {
-                    str(key): cast(object, row[key]) for key in row.keys()
-                }
-                for row in cast(
-                    list[sqlite3.Row],
-                    conn.execute(
-                        f"SELECT * FROM games WHERE id IN ({marks})", chunk_ids
-                    ).fetchall(),
-                )
+        with database.settings_snapshot(), game_lookup.catalog_read_batch():
+            details_by_game = sources_for_games_detailed(
+                chunk_games, lc_enabled=before.lc_enabled, lc_plus=before.lc_plus
+            )
+            sources_by_game = {
+                game_id: detail.sources for game_id, detail in details_by_game.items()
             }
+            loaded_by_id: dict[int, Mapping[str, object]] = {
+                int(str(game["id"])): game for game in chunk_games
+            }
+
+            # Fetch catalog values once per provider for the whole chunk, outside
+            # any write transaction on wlib.db.
+            refs_by_site: dict[str, list[SourceRef]] = {}
+            for refs in sources_by_game.values():
+                for ref in refs:
+                    refs_by_site.setdefault(ref.site, []).append(ref)
+
+            catalog_by_site: dict[str, dict[str, SourceValues]] = {}
+            withdrawn: set[tuple[str, str]] = set()
+            if catalog_on:
+                for site, refs in refs_by_site.items():
+                    provider = get_provider(site)
+                    if provider is not None:
+                        catalog_by_site[site] = provider.catalog_values(refs)
+
+        with resolution_write_lock, closing(database.get_connection()) as conn, conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            fresh_rows = _game_rows(conn, chunk_ids)
             fresh_links = _links_in(conn, list(fresh_rows))
             existing_states = database.get_game_source_states(
                 list(fresh_rows), connection=conn
             )
             stored_evidence = read_evidence(list(fresh_rows), connection=conn)
             # Settings changed while the catalog was read: decide again.
-            now = _Eligibility.now()
-            # The global field orders as they are at commit time.
-            order_row = cast(
-                tuple[object] | None,
-                conn.execute(
-                    "SELECT value FROM settings WHERE key = ?", (FIELD_ORDER_SETTING,)
-                ).fetchone(),
-            )
-            orders = normalize_field_orders(order_row[0] if order_row else "")
-            if catalog_on != _catalog_available():
-                # A catalog toggle invalidates the batch, including group links.
-                continue
-            owned = _owned_dlsite_worknos()
-            if catalog_on:
-                withdrawn = game_lookup.unavailable_metadata_sources(
-                    [
-                        (ref.site, ref.external_id)
-                        for refs in refs_by_site.values()
-                        for ref in refs
-                    ]
+            with database.settings_snapshot():
+                now = _Eligibility.now()
+                # The global field orders as they are at commit time.
+                orders = normalize_field_orders(
+                    database.get_setting(FIELD_ORDER_SETTING)
                 )
+                if catalog_on != _catalog_available():
+                    # A catalog toggle invalidates the batch, including group links.
+                    continue
+                owned = _owned_dlsite_worknos()
+                if catalog_on:
+                    withdrawn = game_lookup.unavailable_metadata_sources(
+                        [
+                            (ref.site, ref.external_id)
+                            for refs in refs_by_site.values()
+                            for ref in refs
+                        ]
+                    )
 
             for gid, fresh_row in fresh_rows.items():
                 linked: dict[str, object] = {
@@ -385,7 +373,13 @@ def resolve_games(
                 for ref in active_refs:
                     if (ref.site, ref.external_id) in withdrawn:
                         continue
-                    evidence_written = False
+                    # The batch was read under BEGIN IMMEDIATE. Keep this
+                    # listing current as seed and catalog writes succeed.
+                    listing = {
+                        (obs.scope, obs.field): obs
+                        for obs in stored_evidence.get(gid, ())
+                        if obs.site == ref.site and obs.external_id == ref.external_id
+                    }
                     cat_vals: SourceValues | None = None
                     existing = game_states.get(ref.site)
                     same_id = (
@@ -439,30 +433,23 @@ def resolve_games(
                             # First evidence for this listing: keep what the
                             # projection row knew, so a catalog copy cannot
                             # replace a fresher page read stored before.
-                            if stored_vals and not has_evidence(
-                                gid, ref.site, ref.external_id, connection=conn
-                            ):
-                                evidence_written = (
-                                    record_observations(
-                                        gid,
-                                        seed_observations(
-                                            ref,
-                                            stored_vals,
-                                            stored_at,
-                                            own_reads=own_reads,
-                                        ),
-                                        connection=conn,
-                                    )
-                                    > 0
-                                ) or evidence_written
-                            evidence_written = (
-                                record_observations(
+                            if stored_vals and not listing:
+                                _ = record_observations(
                                     gid,
-                                    _catalog_observations(ref, cat_vals),
+                                    seed_observations(
+                                        ref, stored_vals, stored_at, own_reads=own_reads
+                                    ),
                                     connection=conn,
+                                    listing=listing,
                                 )
-                                > 0
-                            ) or evidence_written
+                            _ = record_observations(
+                                gid,
+                                _catalog_observations(
+                                    ref, cat_vals, include_missing=False
+                                ),
+                                connection=conn,
+                                listing=listing,
+                            )
                             base = cast(
                                 SourceValues,
                                 cast(object, {**merged, "values_at": merged_at}),
@@ -486,20 +473,7 @@ def resolve_games(
                         row=state_row,
                         withdrawn=(ref.site, ref.external_id) in withdrawn,
                     )
-                    observations = [
-                        obs
-                        for obs in stored_evidence.get(gid, [])
-                        if obs.site == ref.site and obs.external_id == ref.external_id
-                    ]
-                    if evidence_written:
-                        observations = [
-                            obs
-                            for obs in read_evidence([gid], connection=conn).get(
-                                gid, []
-                            )
-                            if obs.site == ref.site
-                            and obs.external_id == ref.external_id
-                        ]
+                    observations = list(listing.values())
                     # A purchase may be newer than the public listing but
                     # no longer accessible. Keep the eligible catalog fallback.
                     if cat_vals and any(obs.path not in paths for obs in observations):
@@ -515,25 +489,28 @@ def resolve_games(
                     # Rows of every identity stay, active or not (an LC
                     # thread keeps its version while LC is off for it).
                     # A turned-off own link keeps its row too (design D7).
-                    identities = [*active_refs, *game_identities(linked)]
-                    kept_sites = [ref.site for ref in identities]
-                    if set(game_states) - set(kept_sites):
-                        database.prune_game_source_states(
-                            gid, kept_sites, connection=conn
+                    active_keys = {(ref.site, ref.external_id) for ref in active_refs}
+                    active_sites = {ref.site for ref in active_refs}
+                    if game_states.keys() - active_sites or any(
+                        (obs.site, obs.external_id) not in active_keys
+                        for obs in stored_evidence.get(gid, ())
+                    ):
+                        own = own_listings(linked)
+                        kept_sites = active_sites.union(ref.site for ref in own)
+                        if game_states.keys() - kept_sites:
+                            database.prune_game_source_states(
+                                gid, list(kept_sites), connection=conn
+                            )
+                        # Include inactive own listings and catalog fallbacks.
+                        detail = details_by_game.get(gid)
+                        kept = active_keys.union(
+                            (ref.site, ref.external_id) for ref in own
                         )
-                    # Every listing the game holds or may fall back to keeps
-                    # its own evidence, so switching listings moves nothing.
-                    detail = details_by_game.get(gid)
-                    kept_listings = [
-                        *identities,
-                        *own_listings(linked),
-                        *(detail.fallback if detail is not None else ()),
-                    ]
-                    prune_evidence(
-                        gid,
-                        [(ref.site, ref.external_id) for ref in kept_listings],
-                        connection=conn,
-                    )
+                        if detail is not None:
+                            kept.update(
+                                (ref.site, ref.external_id) for ref in detail.fallback
+                            )
+                        prune_evidence(gid, kept, connection=conn)
 
                 tag_updates = merge_game_tags(
                     fresh_row,

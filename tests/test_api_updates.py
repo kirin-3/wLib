@@ -5115,7 +5115,8 @@ def test_normal_update_check_never_overwrites_cover(monkeypatch):
     assert "info_changed" not in entry and "previous" not in entry
 
 
-def test_refresh_info_records_previous_values_for_a_mixed_run(monkeypatch):
+@pytest.mark.parametrize("reuse_page", [False, True])
+def test_refresh_info_records_previous_values_for_a_mixed_run(monkeypatch, reuse_page):
     api = Api()
     urls = {
         "all": "https://f95zone.to/threads/all.11/",
@@ -5161,7 +5162,12 @@ def test_refresh_info_records_previous_values_for_a_mixed_run(monkeypatch):
 
     def batch(batch_urls, callback):
         for url in batch_urls:
-            callback(url, {"success": True, "version": "1.0"})
+            result = {"success": True, "version": "1.0"}
+            if reuse_page and url == urls["all"]:
+                result.update(
+                    pages[url], thread_main_post_checked_at="2026-02-01T00:00:00Z"
+                )
+            callback(url, result)
         return {}
 
     monkeypatch.setattr(api.scraper, "check_versions", batch)

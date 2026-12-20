@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+import threading
 from collections.abc import Mapping, Sequence
 from contextlib import closing
 from typing import cast
@@ -40,6 +41,12 @@ from core.thread_details import (
     THREAD_DETAIL_FIELDS,
     normalize_detail,
 )
+
+# A page refresh publishes evidence and then resolves it for Undo. Other
+# batches can still read the catalog, but must not apply that evidence first.
+# The refresh itself re-enters this lock when it runs its synchronous batch.
+resolution_write_lock = threading.RLock()
+
 
 _RATING_NUM_RE = re.compile(r"\d+(?:\.\d+)?")
 # The tag list a source offers (SourceValues["tags"]); not a chosen field.

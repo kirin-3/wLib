@@ -128,10 +128,13 @@ def game_identities(game: Mapping[str, object]) -> list[SourceRef]:
     it is not ignored for the game, else the first one not ignored, else the
     first. Other links of the site stay listings (`own_listings()`).
     """
+    listings = own_listings(game)
+    if len(listings) == len({ref.site for ref in listings}):
+        return listings
     ignored = _ignored_keys(game)
     choices = listing_choices(game)
     by_site: dict[str, list[SourceRef]] = {}
-    for ref in own_listings(game):
+    for ref in listings:
         by_site.setdefault(ref.site, []).append(ref)
     chosen: list[SourceRef] = []
     for site, refs in by_site.items():
@@ -156,7 +159,10 @@ def has_identity(game: Mapping[str, object], site: str) -> bool:
 
 
 def _ignored_keys(game: Mapping[str, object]) -> set[str]:
-    return set(normalize_ignored_sources(game.get("ignored_sources")))
+    raw = game.get("ignored_sources")
+    if not raw or raw == "[]":
+        return set()
+    return set(normalize_ignored_sources(raw))
 
 
 def source_in_use(

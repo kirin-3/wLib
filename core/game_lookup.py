@@ -7,8 +7,9 @@ import json
 import re
 import sqlite3
 import threading
-from collections.abc import Iterable, Mapping, Sequence
-from contextlib import closing
+from collections.abc import Generator, Iterable, Mapping, Sequence
+from contextlib import closing, contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, TypedDict, cast
@@ -40,6 +41,44 @@ from core.catalog_format import (
 )
 from core.store_links import StoreLink, link_from_id, parse_store_link
 from core.tag_keys import tag_key
+
+
+# One local operation can make many related lookups. Share the read-only
+# handle only until that operation finishes, never between requests.
+_readers: ContextVar[dict[Path, sqlite3.Connection] | None] = ContextVar(
+    "catalog_readers", default=None
+)
+
+
+@contextmanager
+def catalog_read_batch() -> Generator[None]:
+    readers: dict[Path, sqlite3.Connection] = {}
+    token = _readers.set(readers)
+    try:
+        yield
+    finally:
+        _readers.reset(token)
+        for conn in readers.values():
+            conn.close()
+
+
+@contextmanager
+def _catalog_reader(path: Path) -> Generator[sqlite3.Connection]:
+    readers = _readers.get()
+    if readers is None:
+        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+            yield conn
+        return
+    conn = readers.get(path)
+    if conn is None:
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)
+        readers[path] = conn
+    previous = conn.row_factory
+    conn.row_factory = None
+    try:
+        yield conn
+    finally:
+        conn.row_factory = previous
 
 
 class PageResolution(TypedDict):
@@ -139,7 +178,7 @@ def _catalog_page(
     extra: list[StoreLink] = []
     stated: list[StoreLink] = []
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             conn.row_factory = sqlite3.Row
             # WordPress permalinks do not contain the post ID. Use the ID the
             # live page read from its DOM; a permalink can be reused by a newer
@@ -300,7 +339,7 @@ def lc_partners() -> list[tuple[str, str, str]]:
         return []
     path = Path(database.DB_PATH).parent / CATALOG_FILE
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             return cast(
                 list[tuple[str, str, str]], conn.execute(_LC_PARTNERS_SQL).fetchall()
             )
@@ -316,7 +355,7 @@ def catalog_installed() -> bool:
     if not path.is_file():
         return False
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             return (
                 conn.execute("SELECT 1 FROM lc_threads LIMIT 1").fetchone() is not None
             )
@@ -332,7 +371,7 @@ def catalog_readable() -> bool:
     if not path.is_file():
         return False
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             _ = cast(
                 object, conn.execute("SELECT 1 FROM game_groups LIMIT 1").fetchone()
             )
@@ -353,7 +392,7 @@ def premium_lc_threads(limit: int = 3) -> list[str]:
         return []
     path = Path(database.DB_PATH).parent / CATALOG_FILE
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             rows = cast(
                 list[tuple[object]],
                 conn.execute(
@@ -410,7 +449,7 @@ def _catalog_thread_entries(
     path = Path(database.DB_PATH).parent / CATALOG_FILE
     results: dict[str, dict[str, object]] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             conn.row_factory = sqlite3.Row
             tables = {
                 name
@@ -571,7 +610,7 @@ def lc_thread_tiers(thread_ids: Sequence[str]) -> dict[str, str]:
     path = Path(database.DB_PATH).parent / CATALOG_FILE
     tiers: dict[str, str] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             for offset in range(0, len(ids), 500):
                 chunk = ids[offset : offset + 500]
                 rows = cast(
@@ -748,7 +787,7 @@ def f95_thread_cover(thread_id: str) -> str:
     try:
         if database.get_setting("catalog_enabled") == "0":
             return ""
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             row = cast(
                 tuple[object] | None,
                 conn.execute(
@@ -772,7 +811,7 @@ def _thread_screenshots(table: str, thread_ids: Sequence[str]) -> dict[str, list
     try:
         if database.get_setting("catalog_enabled") == "0":
             return {}
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             for offset in range(0, len(ids), 500):
                 chunk = ids[offset : offset + 500]
                 rows = cast(
@@ -856,7 +895,7 @@ def f95_thread_ratings(
     try:
         if database.get_setting("catalog_enabled") == "0" or not path.is_file():
             return "", {}
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             row = cast(
                 tuple[object] | None,
                 conn.execute(
@@ -958,7 +997,7 @@ def f95_thread_details(thread_ids: Sequence[int]) -> dict[int, dict[str, object]
     try:
         if database.get_setting("catalog_enabled") == "0" or not path.is_file():
             return {}
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             has_table = cast(
                 tuple[int] | None,
                 conn.execute(
@@ -1296,7 +1335,7 @@ def source_catalog_values(
     results: dict[str, SourceValues] = {}
     tag_names = catalog_tag_names(path)
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             conn.row_factory = sqlite3.Row
             tables = _catalog_tables(conn)
             built_at = _catalog_built_at(conn)
@@ -1804,7 +1843,7 @@ def catalog_group_keys(
         by_src.setdefault(src, []).append(ext_id)
     keys: dict[tuple[str, str], str] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             if "game_groups" not in _catalog_tables(conn):
                 return {}
             for src, ids in by_src.items():
@@ -1850,7 +1889,7 @@ def catalog_group_partners(
         return {}
 
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             if "game_groups" not in _catalog_tables(conn):
                 return {}
             identity_to_group: dict[tuple[str, str], str] = {}
@@ -2079,7 +2118,7 @@ def catalog_related_listings(
     if not wanted:
         return {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             if LISTING_RELATIONS_TABLE not in _catalog_tables(conn):
                 return {}
             columns = _table_columns(conn, LISTING_RELATIONS_TABLE)
@@ -2167,7 +2206,7 @@ def vndb_dev_statuses(vn_ids: Sequence[str]) -> dict[str, int]:
         return {}
     statuses: dict[str, int] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             if "vndb_vns" not in _catalog_tables(conn) or "devstatus" not in (
                 _table_columns(conn, "vndb_vns")
             ):
@@ -2240,7 +2279,7 @@ def removed_catalog_sources(
 
     removed: set[tuple[str, str]] = set()
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             tables = _catalog_tables(conn)
             for site, raw_ids in by_site.items():
                 table, key = _REMOVED_SOURCE_TABLES[site]
@@ -2282,7 +2321,7 @@ def catalog_source_versions(
         return {}
     versions: dict[tuple[str, str], str] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             tables = _catalog_tables(conn)
             for site, (table, key) in _REMOVED_SOURCE_TABLES.items():
                 ids = _sqlite_ids([value for kind, value in identities if kind == site])
@@ -3259,7 +3298,7 @@ def catalog_listing_observations(
     )
     results: dict[tuple[str, str], dict[str, object]] = {}
     try:
-        with closing(sqlite3.connect(path.as_uri() + "?mode=ro", uri=True)) as conn:
+        with _catalog_reader(path) as conn:
             conn.row_factory = sqlite3.Row
             for site, ids in by_site.items():
                 if site in ("f95", "lc"):

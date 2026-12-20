@@ -356,9 +356,19 @@ def test_first_start_waits_for_first_catalog_install(tmp_path, monkeypatch):
     assert database.get_game(game_id)["developer"] == "F95 Dev"
 
 
+def _api_after_initial_resolution() -> Api:
+    from core.api_mixins.base import (
+        SOURCES_RESOLVED_ONCE_SETTING,
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+    )
+
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    return Api()
+
+
 def _following_f95_game(api: Api) -> int:
     """An F95 game whose cover and rating follow the catalog."""
-    database.update_setting("sources_resolved_once", "1")
     game_id = database.add_game("Follow", "", "https://f95zone.to/threads/100/")
     assert game_id is not None
     _ = api.source_resolver.resolve_now([game_id])
@@ -389,7 +399,7 @@ def test_f95_rating_store_keeps_the_rating_following_its_sources(
     env_with_catalog, monkeypatch
 ):
     conn, _path = env_with_catalog
-    api = Api()
+    api = _api_after_initial_resolution()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     game_id = _following_f95_game(api)
     url = "https://f95zone.to/threads/100/"
@@ -407,9 +417,8 @@ def test_f95_rating_store_keeps_the_rating_following_its_sources(
 
 def test_f95_rating_is_never_frozen_as_a_user_value(env_with_catalog, monkeypatch):
     conn, _path = env_with_catalog
-    api = Api()
+    api = _api_after_initial_resolution()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
-    database.update_setting("sources_resolved_once", "1")
     # An older wLib stored another rating and no baseline.
     game_id = database.add_game("Old", "", "https://f95zone.to/threads/100/")
     assert game_id is not None
@@ -419,7 +428,7 @@ def test_f95_rating_is_never_frozen_as_a_user_value(env_with_catalog, monkeypatc
 
 
 def test_backfill_does_not_refill_a_cleared_cover(env_with_catalog, monkeypatch):
-    api = Api()
+    api = _api_after_initial_resolution()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     game_id = _following_f95_game(api)
     database.update_game(game_id, {"cover_image_path": "", "developer": ""})
@@ -434,11 +443,41 @@ def test_backfill_does_not_refill_a_cleared_cover(env_with_catalog, monkeypatch)
     assert game["developer"] == ""
 
 
+@pytest.mark.parametrize("rating_only", [False, True])
+def test_background_resolve_cannot_consume_f95_undo(
+    env_with_catalog, monkeypatch, rating_only
+):
+    api = _api_after_initial_resolution()
+    game_id = _following_f95_game(api)
+    pages = api._f95_pages()
+    record = pages.record_page_values
+
+    def race(*args, **kwargs):
+        ids = record(*args, **kwargs)
+        # Start a second pass after the page read but before the Undo snapshot.
+        api.source_resolver.enqueue(ids)
+        api.source_resolver.wait_idle(timeout=0.3)
+        return ids
+
+    monkeypatch.setattr(pages, "record_page_values", race)
+    url = "https://f95zone.to/threads/100/"
+    try:
+        if rating_only:
+            previous = pages.store_rating(url, {"rating": 4.8})
+            assert str(previous[game_id]["rating"]).startswith("4.5/5")
+        else:
+            previous = pages.refresh_info(url, {"cover_image": "https://f95/new.jpg"})
+            assert previous[game_id]["cover_image_path"] == "https://f95/cover.jpg"
+        assert api.source_resolver.wait_idle()
+    finally:
+        api.source_resolver.shutdown()
+
+
 def test_refresh_f95_info_cover_follows_sources_and_undo_sticks(
     env_with_catalog, monkeypatch
 ):
     conn, _path = env_with_catalog
-    api = Api()
+    api = _api_after_initial_resolution()
     monkeypatch.setattr(api, "_refresh_synced_library", lambda: None)
     game_id = _following_f95_game(api)
     url = "https://f95zone.to/threads/100/"
@@ -975,3 +1014,45 @@ def test_disabling_catalog_during_read_prevents_write(env_with_catalog, monkeypa
     assert database.get_setting("catalog_enabled") == "0"
     assert not database.get_game(gid)["developer"]
     assert not database.get_field_origins([gid])[gid]
+
+
+def test_resolution_reads_evidence_once_per_batch(env_with_catalog, monkeypatch):
+    """Both first-time writes and repeat reads use the transaction's snapshot."""
+    ids = []
+    for title in ("First", "Second", "Third"):
+        gid = database.add_game(title, "")
+        assert gid is not None
+        database.replace_game_links(
+            gid,
+            "user",
+            [
+                {"url": "https://vndb.org/v77"},
+                {"url": "https://www.ryuugames.com/?p=55"},
+            ],
+        )
+        ids.append(gid)
+
+    reads = []
+    connect = database.get_connection
+
+    def trace(sql):
+        if sql.startswith("SELECT") and "FROM source_field_evidence " in sql:
+            reads.append(sql)
+
+    def traced_connection():
+        conn = connect()
+        conn.set_trace_callback(trace)
+        return conn
+
+    monkeypatch.setattr(database, "get_connection", traced_connection)
+    first = resolve_games(ids, batch_size=2)
+    assert first.changed_ids == ids
+    assert len(reads) == 2
+    stored = database.get_field_evidence(ids)
+    for gid in ids:
+        assert {obs.site for obs in stored[gid]} == {"vndb", "ryuugames"}
+        assert _origins(gid)["developer"].site in {"vndb", "ryuugames"}
+    reads.clear()
+    assert not resolve_games(ids, batch_size=2).visible_changed_ids
+    assert len(reads) == 2
+    assert database.get_field_evidence(ids) == stored

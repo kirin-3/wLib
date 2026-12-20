@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import re
 import sqlite3
-from collections.abc import Mapping, Sequence
+from collections.abc import Generator, Mapping, Sequence
+from contextlib import closing
 
 from core import f95zone, lewdcorner
 from core.source_choices import sites_off
@@ -184,21 +185,29 @@ def _site_state(
 def read_games(
     connection: sqlite3.Connection, game_ids: Sequence[int] | None
 ) -> list[dict[str, object]]:
+    return list(_iter_games(connection, game_ids))
+
+
+def _iter_games(
+    connection: sqlite3.Connection, game_ids: Sequence[int] | None
+) -> Generator[dict[str, object]]:
     columns = ", ".join(_GAME_COLUMNS)
-    raw: list[Sequence[object]] = []
     if game_ids is None:
-        raw = connection.execute(f"SELECT {columns} FROM games").fetchall()
+        with closing(connection.execute(f"SELECT {columns} FROM games")) as cursor:
+            batch: list[Sequence[object]]
+            while batch := cursor.fetchmany(256):
+                for row in batch:
+                    yield dict(zip(_GAME_COLUMNS, tuple(row), strict=True))
     else:
         unique = sorted({int(game_id) for game_id in game_ids})
         for offset in range(0, len(unique), 500):
             chunk = unique[offset : offset + 500]
             marks = ",".join("?" for _ in chunk)
-            raw.extend(
-                connection.execute(
-                    f"SELECT {columns} FROM games WHERE id IN ({marks})", chunk
-                ).fetchall()
-            )
-    return [dict(zip(_GAME_COLUMNS, tuple(row), strict=True)) for row in raw]
+            raw: list[Sequence[object]] = connection.execute(
+                f"SELECT {columns} FROM games WHERE id IN ({marks})", chunk
+            ).fetchall()
+            for row in raw:
+                yield dict(zip(_GAME_COLUMNS, tuple(row), strict=True))
 
 
 def _read_rows(
@@ -226,11 +235,47 @@ def _read_rows(
                 ).fetchall()
             )
     rows: dict[tuple[int, str], dict[str, str]] = {}
-    for game_id, source, *values in raw:
-        rows[(int(str(game_id)), text(source))] = dict(
-            zip(("external_id", *_STATE_KEYS), (text(v) for v in values), strict=True)
-        )
+    for game_id, source, external_id, version, latest_at, status, status_at in raw:
+        rows[(int(str(game_id)), text(source))] = {
+            "external_id": text(external_id),
+            "latest_version": text(version),
+            "latest_at": text(latest_at),
+            "dev_status": text(status),
+            "status_at": text(status_at),
+        }
     return rows
+
+
+def needs_legacy_reconcile(
+    game_ids: Sequence[int] | None, connection: sqlite3.Connection
+) -> bool:
+    """Stop the read-only startup probe as soon as a write is needed."""
+    with closing(_pending_states(game_ids, connection)) as pending:
+        return next(pending, None) is not None
+
+
+def _pending_states(
+    game_ids: Sequence[int] | None, connection: sqlite3.Connection
+) -> Generator[tuple[object, ...]]:
+    rows = _read_rows(connection, game_ids, tuple(THREAD_COLUMNS))
+    off = sites_off()
+    for game in _iter_games(connection, game_ids):
+        game_id = int(str(game["id"]))
+        f95_id = thread_id(game, "f95")
+        f95_on = _uses_f95(game, f95_id, off)
+        for site in THREAD_COLUMNS:
+            external_id = f95_id if site == "f95" else thread_id(game, site)
+            if not external_id:
+                continue
+            row = rows.get((game_id, site))
+            wanted = _site_state(game, site, external_id, row, f95_on, off)
+            if row != wanted:
+                yield (
+                    game_id,
+                    site,
+                    wanted["external_id"],
+                    *(wanted[key] for key in _STATE_KEYS),
+                )
 
 
 def reconcile_legacy_state(
@@ -247,40 +292,7 @@ def reconcile_legacy_state(
     nothing). Without `game_ids` it checks every game. The caller's
     transaction holds the writes.
     """
-    games = read_games(connection, game_ids)
-    if not games:
-        return 0
-    rows = _read_rows(
-        connection,
-        None if game_ids is None else [int(str(game["id"])) for game in games],
-        tuple(THREAD_COLUMNS),
-    )
-    writes: list[tuple[object, ...]] = []
-    # Read the same device policy for the entire transaction. Both rows
-    # depend on the same per-game F95 decision, including ignored links.
-    off = sites_off()
-    for game in games:
-        game_id = int(str(game["id"]))
-        f95_id = thread_id(game, "f95")
-        f95_on = _uses_f95(game, f95_id, off)
-        for site in THREAD_COLUMNS:
-            external_id = f95_id if site == "f95" else thread_id(game, site)
-            if not external_id:
-                continue
-            row = rows.get((game_id, site))
-            wanted = _site_state(game, site, external_id, row, f95_on, off)
-            if row is not None and all(
-                row.get(key) == wanted[key] for key in ("external_id", *_STATE_KEYS)
-            ):
-                continue
-            writes.append(
-                (
-                    game_id,
-                    site,
-                    wanted["external_id"],
-                    *(wanted[key] for key in _STATE_KEYS),
-                )
-            )
+    writes = list(_pending_states(game_ids, connection))
     if not writes or dry_run:
         return len(writes)
     # A new external id starts from empty values, as upsert_game_source_state does.

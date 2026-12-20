@@ -105,27 +105,11 @@ def _text(value: object) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
-def _ordered(inputs: SelectionInputs, name: str) -> list[tuple[Candidate, Reason]]:
-    """Candidates of field `name` in priority order with the reason a win gets.
-
-    Sorted first, so the input order never matters: built-in provider order,
-    then site and listing id. The explicit primary comes before the field's
-    global order; a calculated default primary is never passed in.
-    """
-    by_builtin = sorted(
-        inputs.candidates,
-        key=lambda item: (
-            builtin_provider_order(item.site),
-            item.site,
-            item.external_id,
-        ),
-    )
-    primary = database.normalize_primary_source(inputs.explicit_primary)
-    user_order = [
-        str(site).strip().lower()
-        for site in inputs.field_orders.get(name, ())
-        if str(site).strip()
-    ]
+def _ordered(
+    by_builtin: Sequence[Candidate], primary: str, order: Sequence[str]
+) -> list[tuple[Candidate, Reason]]:
+    """Apply the explicit primary, then this field's global provider order."""
+    user_order = [str(site).strip().lower() for site in order if str(site).strip()]
     preferred: list[tuple[str, Reason]] = [
         *([(primary, "inherited")] if primary else []),
         *((site, "ordered") for site in user_order),
@@ -156,21 +140,40 @@ def choice_matches(item: Candidate, choice: str) -> bool:
 def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
     """Decide every field in `inputs.fields`; deterministic for equal inputs."""
     decisions: dict[str, FieldDecision] = {}
+    unknown = FieldEvidence()
+    # Every field has the same deterministic tie-break and most share
+    # the default order. A field override never mutates that shared order.
+    by_builtin = sorted(
+        inputs.candidates,
+        key=lambda item: (
+            builtin_provider_order(item.site),
+            item.site,
+            item.external_id,
+        ),
+    )
+    primary = database.normalize_primary_source(inputs.explicit_primary)
+    default = _ordered(by_builtin, primary, ())
     for name in inputs.fields:
-        ordered = _ordered(inputs, name)
+        order = inputs.field_orders.get(name)
+        slots: list[tuple[Candidate, Reason]] = (
+            _ordered(by_builtin, primary, order) if order else default
+        )
         winner: tuple[Candidate, Reason] | None = None
-        # An artwork role picks the asset value before selection (`decide`).
-        raw_choice = str(inputs.field_choice.get(name) or "").strip().partition("@")[0]
-        site_part, sep, id_part = raw_choice.partition(":")
-        choice = f"{site_part.lower()}{sep}{id_part}"
-        slots: list[tuple[Candidate, Reason]] = [
-            *(
-                (item, "selected")
-                for item, _ in ordered
-                if choice and choice_matches(item, choice)
-            ),
-            *ordered,
-        ]
+        choice = ""
+        raw = inputs.field_choice.get(name)
+        if raw:
+            # An artwork role picks the asset value before selection.
+            site, sep, ext = str(raw).strip().partition("@")[0].partition(":")
+            choice = f"{site.lower()}{sep}{ext}"
+            if choice:
+                slots = [
+                    *(
+                        (item, "selected")
+                        for item, _ in slots
+                        if choice_matches(item, choice)
+                    ),
+                    *slots,
+                ]
         for item, reason in slots:
             if (item.site, name) in inputs.restricted:
                 continue
@@ -197,7 +200,7 @@ def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
             if name == "rating"
             else None
         )
-        evidence = item.evidence.get(name, FieldEvidence())
+        evidence = item.evidence.get(name, unknown)
         protected = name in inputs.protected
         decisions[name] = FieldDecision(
             name,
@@ -212,6 +215,23 @@ def select_fields(inputs: SelectionInputs) -> dict[str, FieldDecision]:
             dormant,
         )
     return decisions
+
+
+def catalog_values(
+    candidates: Sequence[Candidate],
+    fields: Sequence[str],
+    orders: Mapping[str, Sequence[str]],
+) -> dict[str, str]:
+    """Values only, for catalog cards with no overrides, locks or current row."""
+    if len(candidates) == 1:
+        # No competing provider, even with a global order. Skip building
+        # explanations for fields the index stores only as text.
+        values = candidates[0].values
+        return {name: _text(values.get(name)) for name in fields}
+    decisions = select_fields(
+        SelectionInputs(candidates, field_orders=orders, fields=fields)
+    )
+    return {name: decisions[name].value for name in fields}
 
 
 def chosen_values(

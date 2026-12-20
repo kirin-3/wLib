@@ -108,9 +108,12 @@ def record_observations(
     observations: Iterable[Observation],
     *,
     connection: sqlite3.Connection,
+    listing: dict[tuple[str, str], Observation] | None = None,
 ) -> int:
     """Keep each usable observation that is fresher than the stored one.
 
+    When supplied, listing is the complete (scope, field) index for this
+    one game and listing, loaded in this write transaction. Keep it in sync.
     Missing, unsupported or failed reads never erase a stored observation.
     Returns the number of rows written (0 when nothing changed).
     """
@@ -118,15 +121,31 @@ def record_observations(
     for obs in observations:
         if not obs.usable:
             continue
-        stored = cast(
-            tuple[str, str, str, str] | None,
-            connection.execute(
-                f"SELECT path, observed_at, value, availability FROM {EVIDENCE_TABLE} "
-                + "WHERE game_id = ? AND source = ? AND external_id = ? "
-                + "AND scope = ? AND field = ?",
-                (game_id, obs.site, obs.external_id, obs.scope, obs.field),
-            ).fetchone(),
-        )
+        key = (obs.scope, obs.field)
+        if listing is not None:
+            previous = listing.get(key)
+            if previous == obs:
+                continue
+            stored = (
+                None
+                if previous is None
+                else (
+                    str(previous.path),
+                    previous.observed_at,
+                    previous.encoded_value(),
+                    str(previous.availability),
+                )
+            )
+        else:
+            stored = cast(
+                tuple[str, str, str, str] | None,
+                connection.execute(
+                    f"SELECT path, observed_at, value, availability FROM {EVIDENCE_TABLE} "
+                    + "WHERE game_id = ? AND source = ? AND external_id = ? "
+                    + "AND scope = ? AND field = ?",
+                    (game_id, obs.site, obs.external_id, obs.scope, obs.field),
+                ).fetchone(),
+            )
         encoded = obs.encoded_value()
         if stored is not None:
             path, at, value, availability = stored
@@ -168,6 +187,8 @@ def record_observations(
                 str(obs.availability),
             ),
         )
+        if listing is not None:
+            listing[key] = obs
         written += 1
     return written
 
@@ -184,20 +205,6 @@ def _same_rating_without_count(obs: Observation, stored_value: str) -> bool:
         and new_tenths is not None
         and new_tenths == rating_tenths(stored_rating)
     )
-
-
-def has_evidence(
-    game_id: int, site: str, external_id: str, *, connection: sqlite3.Connection
-) -> bool:
-    row = cast(
-        tuple[int] | None,
-        connection.execute(
-            f"SELECT 1 FROM {EVIDENCE_TABLE} WHERE game_id = ? AND source = ? "
-            + "AND external_id = ? LIMIT 1",
-            (game_id, site, external_id),
-        ).fetchone(),
-    )
-    return row is not None
 
 
 def prune_evidence(

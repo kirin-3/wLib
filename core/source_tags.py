@@ -629,6 +629,16 @@ def reconcile_tags(
         tag for tag in merged if tag_key(tag) in added and tag_key(tag) in listed_after
     ]
     new_edits = TagEdits(tuple(removed.values()), tuple(added.values()), tuple(merged))
+    # An old backup can omit both the F95 list and the kept-tag field.
+    # A background pass with no new lists must leave the local marker
+    # alone. The first actual list still follows the legacy edit rules.
+    if (
+        not answers
+        and seen == current_keys
+        and stored["f95"] is None
+        and edits.visible is None
+    ):
+        new_kept = clean_tags(kept)
     return ReconcileResult(merged, after, new_kept, new_edits)
 
 
@@ -640,6 +650,7 @@ def reconcile_row(
     policy: TagPolicy | None = None,
     edits: TagEdits | None = None,
     force_edits: bool = False,
+    last: TagLists | None = None,
 ) -> dict[str, object]:
     """Column updates that reconcile one game row's tags; {} when none change.
 
@@ -649,7 +660,8 @@ def reconcile_row(
     its `tag_edits` only when its tags change (or with ``force_edits`` or
     ``edits``), so a pass that changes nothing writes nothing.
     """
-    last = last_lists(row.get("f95_tags"), row.get(SOURCE_TAGS_COLUMN))
+    if last is None:
+        last = last_lists(row.get("f95_tags"), row.get(SOURCE_TAGS_COLUMN))
     stored_tags = split_tags(row.get("tags")) or []
     stored_kept = split_tags(row.get("user_f95_tags")) or []
     stored_edits = normalize_tag_edits(row.get(TAG_EDITS_COLUMN))

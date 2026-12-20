@@ -281,14 +281,14 @@ def test_cancel_after_mods_were_turned_off_turns_them_on_again(
     game_id, old = _installed(library)
     _ = _add_mod(tmp_path, old, game_id, {"game/script.rpy": "modded"})
     cancel = threading.Event()
-    real_changed = ai.changed_mod_files
+    real_changed = gm.changed_mod_files
 
     def then_cancel(*args, **kwargs):
         result = real_changed(*args, **kwargs)
         cancel.set()
         return result
 
-    monkeypatch.setattr(ai, "changed_mod_files", then_cancel)
+    monkeypatch.setattr(gm, "changed_mod_files", then_cancel)
 
     with pytest.raises(ai.InstallCancelled):
         _update(library, _zip(tmp_path / "u.zip", NEW_FILES), game_id, cancel=cancel)

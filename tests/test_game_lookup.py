@@ -1524,3 +1524,41 @@ def test_an_old_snapshot_gives_no_observations_and_keeps_its_values(catalog):
     assert _observe(("f95", "5"), ("animesharing", "9"), ("ryuugames", "42")) == {}
     values = source_catalog_values("f95", ["5"])["5"]
     assert values["title"] == "Old" and values["overview"] == "Old overview"
+
+
+def test_catalog_read_batch_reuses_and_closes_reader_even_on_error(
+    catalog, monkeypatch
+):
+    from core import game_lookup
+
+    opened = []
+    connect = sqlite3.connect
+
+    def tracked(path, *args, **kwargs):
+        conn = connect(path, *args, **kwargs)
+        if str(path).endswith("catalog.db?mode=ro"):
+            opened.append(conn)
+        return conn
+
+    # The tag dictionary has its own cache keyed by catalog file metadata.
+    game_lookup.catalog_tag_names()
+    monkeypatch.setattr(sqlite3, "connect", tracked)
+    with pytest.raises(RuntimeError, match="stop"):
+        with game_lookup.catalog_read_batch():
+            assert (
+                game_lookup.source_catalog_values("vndb", ["v1"])["v1"]["title"]
+                == "Novel"
+            )
+            assert not game_lookup.removed_catalog_sources([("vndb", "v1")])
+            assert len(opened) == 1
+            assert opened[0].row_factory is None
+            raise RuntimeError("stop")
+    with pytest.raises(sqlite3.ProgrammingError):
+        opened[0].execute("SELECT 1")
+    catalog.execute("UPDATE vndb_vns SET title = 'Changed' WHERE vn_id = 'v1'")
+    catalog.commit()
+    with game_lookup.catalog_read_batch():
+        assert (
+            game_lookup.source_catalog_values("vndb", ["v1"])["v1"]["title"]
+            == "Changed"
+        )

@@ -417,12 +417,15 @@ class F95PageStore:
             or not 0 < raw_rating <= 5
         ):
             return {}
-        game_ids = self.record_page_values(
-            normalized_url,
-            {"rating": raw_rating, "rating_count": metadata.get("rating_count")},
-            enqueue=False,
-        )
-        return self.resolve_for_undo(game_ids)
+        from core.sources.resolve import resolution_write_lock
+
+        with resolution_write_lock:
+            game_ids = self.record_page_values(
+                normalized_url,
+                {"rating": raw_rating, "rating_count": metadata.get("rating_count")},
+                enqueue=False,
+            )
+            return self.resolve_for_undo(game_ids)
 
     def resolve_for_undo(
         self, game_ids: Sequence[int], force_fields: frozenset[str] | None = None
@@ -467,6 +470,14 @@ class F95PageStore:
         normalized_url = normalize_thread_url(url)
         if not normalized_url:
             return {}
+        from core.sources.resolve import resolution_write_lock
+
+        with resolution_write_lock:
+            return self._refresh_info_locked(normalized_url, metadata)
+
+    def _refresh_info_locked(
+        self, normalized_url: str, metadata: Mapping[str, object]
+    ) -> dict[int, dict[str, object]]:
         recorded_ids = self.record_page_values(normalized_url, metadata, enqueue=False)
         f95_tags = split_tags(normalize_tags_csv(metadata.get("tags"))) or []
 

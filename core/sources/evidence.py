@@ -146,6 +146,8 @@ def freshest(observations: Iterable[Observation]) -> Observation | None:
     usable = [obs for obs in observations if obs.usable]
     if not usable:
         return None
+    if len(usable) == 1:
+        return usable[0]
     return max(usable, key=cmp_to_key(_fresher))
 
 
@@ -156,6 +158,7 @@ def observations_from_values(
     path: AcquisitionPath,
     *,
     observed_at: str = "",
+    include_missing: bool = True,
 ) -> list[Observation]:
     """Normalize one read of one listing into per-field observations.
 
@@ -170,13 +173,15 @@ def observations_from_values(
     )
     found: list[Observation] = []
     for name in EVIDENCE_FIELDS:
+        raw = values.get(name)
+        text = raw.strip() if isinstance(raw, str) else ""
+        if not include_missing and not text:
+            continue
         contract = field_contract(site, name)
         if contract is None or (
             path is not AcquisitionPath.UNKNOWN and path not in contract.paths
         ):
             continue
-        raw = values.get(name)
-        text = raw.strip() if isinstance(raw, str) else ""
         at = str(times.get(name) or observed_at or "").strip()
         if not text:
             found.append(

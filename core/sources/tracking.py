@@ -503,13 +503,21 @@ def tracking_for_games(
     global_policy: Mapping[str, RolePolicy] | None = None,
     rows: Mapping[int, Mapping[str, StateRow]] | None = None,
     all_rows: bool = False,
+    explicit_only: bool = False,
 ) -> dict[int, Tracking]:
     """The results of games with links; rows are read only for explicit ones.
 
     With `all_rows` every game's rows are read (attribution of automatic
-    results too).
+    results too). With `explicit_only`, omit games whose automatic results
+    are already present on their library records.
     """
     policy = read_global_policy() if global_policy is None else global_policy
+    # Automatic results leave the stored columns untouched. Library reads
+    # need only the explicit overrides, not one Tracking object per game.
+    if explicit_only and not policy:
+        games = [game for game in games if game.get(TRACKING_POLICY_COLUMN)]
+        if not games:
+            return {}
     off = sites_off()
     wanted = [
         int(str(game["id"]))
@@ -526,6 +534,10 @@ def tracking_for_games(
     for game in games:
         raw_id = game.get("id")
         if not isinstance(raw_id, int):
+            continue
+        if explicit_only and (
+            raw_id not in wanted_set or (all_rows and not needs_rows(game, policy))
+        ):
             continue
         results[raw_id] = (
             derive_tracking(game, states.get(raw_id, {}), policy, off=off)

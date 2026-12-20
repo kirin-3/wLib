@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 from types import ModuleType
+from unittest.mock import Mock
 
 import pytest
 
@@ -50,6 +51,27 @@ def test_pywebview_still_starts_bridge_calls_through_util_thread() -> None:
     source = inspect.getsource(webview_util.js_bridge_call)
     assert "Thread(target=_call)" in source
     assert "window.evaluate_js(" in source
+    assert (
+        'window.pywebview._returnValuesCallbacks["{func_name}"]["{value_id}"]('
+        in source
+    )
+
+
+def test_only_bridge_replies_skip_the_evaluation_wrapper() -> None:
+    window = Mock()
+    evaluate = window.evaluate_js
+    webview_threads.guard_bridge_replies(window)
+    payload = r"""({value: '{"name":"a\\b\'s"}'})"""
+    window.evaluate_js(
+        'window.pywebview._returnValuesCallbacks["get_games"]["123"]' + payload
+    )
+    window.run_js.assert_called_once_with(
+        'window.pywebview?._returnValuesCallbacks?.["get_games"]?.["123"]?.' + payload
+    )
+    evaluate.assert_not_called()
+    # Diagnostics and other scripts still expect a return value.
+    assert window.evaluate_js("probe()") is evaluate.return_value
+    evaluate.assert_called_once_with("probe()")
 
 
 _SCRIPT = """

@@ -17,6 +17,9 @@ LC_HOSTS = frozenset({"lewdcorner.com", "www.lewdcorner.com"})
 _THREAD_PATH = re.compile(r"^/threads/(?:[^/]+\.)?([0-9]+)(?:/.*)?$", re.IGNORECASE)
 # SQLite stores thread IDs as signed 64-bit integers; a larger ID is no real thread.
 MAX_THREAD_ID = 2**63 - 1
+# Canonical IDs up to 18 digits are always in range. Longer IDs and
+# noncanonical URLs still need the full host, path and range checks.
+_STORED_THREAD_URL = re.compile(r"https://lewdcorner\.com/threads/([1-9][0-9]{0,17})/")
 LC_ENGINE_PREFIXES = (
     "Flash",
     "HTML",
@@ -102,6 +105,8 @@ def fetchable_image_url(url: str) -> bool:
 def extract_thread_id(url: object) -> str:
     if not isinstance(url, str):
         return ""
+    if match := _STORED_THREAD_URL.fullmatch(url):
+        return match[1]
     value = url.strip()
     if value.lower().startswith(("lewdcorner.com/", "www.lewdcorner.com/")):
         value = "https://" + value

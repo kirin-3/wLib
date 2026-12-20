@@ -216,6 +216,8 @@ def _epoch(value: object) -> int:
 
 
 def _json(raw: object, default: object) -> object:
+    if raw == "[]" or raw == "{}":
+        return default
     try:
         return cast(object, json.loads(str(raw))) if raw else default
     except ValueError:
@@ -747,10 +749,6 @@ def _first(values: Iterable[str]) -> str:
     return next((value for value in values if value), "")
 
 
-def _sort_title(title: str) -> str:
-    return normalize_text(title) or title.casefold()
-
-
 # The card fields the shared selector decides (`core/sources/selection.py`).
 CARD_FIELDS: tuple[str, ...] = ("title", "developer", "cover_image_path", "engine")
 
@@ -766,7 +764,7 @@ def card_fields(
     it gives no candidate). With the same inputs the library and Add Game
     choose the same values.
     """
-    from core.sources.selection import Candidate, SelectionInputs, select_fields
+    from core.sources.selection import Candidate, catalog_values
 
     candidates = [
         Candidate(
@@ -781,21 +779,18 @@ def card_fields(
         )
         for entry in entries
     ]
-    decisions = select_fields(
-        SelectionInputs(candidates, field_orders=orders or {}, fields=CARD_FIELDS)
-    )
-    return {name: decisions[name].value for name in CARD_FIELDS}
+    return catalog_values(candidates, CARD_FIELDS, orders or {})
 
 
 def _card(
     key: str,
     members: list[Entry],
     steam: Mapping[Node, list[str]],
+    today: str,
     orders: Mapping[str, Sequence[str]] | None = None,
 ) -> tuple[tuple[object, ...], dict[str, tuple[str, bool]], set[tuple[str, str]]]:
     """The `games` row of a group, its tags (key -> name) and its identities."""
     by_site = {entry.site: entry for entry in members}
-    today = datetime.now(UTC).strftime("%Y-%m-%d")
     ordered = [by_site[site] for site in SITE_ORDER if site in by_site]
     f95, lc = by_site.get("f95"), by_site.get("lc")
     shown = card_fields(ordered, orders)
@@ -841,18 +836,23 @@ def _card(
     weighted = weighted_rating(rating, count)
     # Keep title evidence separate. A secondary creator can be absent from
     # the displayed developer field, or be another game's valid alias.
-    match_titles = dict.fromkeys(
-        text
-        for entry in ordered
-        for value in entry.titles
-        if (text := normalize_text(value))
-    )
-    search = dict.fromkeys(
-        text
-        for entry in ordered
-        for value in (*entry.titles, *entry.developers)
-        if (text := normalize_text(value))
-    )
+    # Normalize each title once for search, matching and sorting. Keep
+    # search order interleaved by entry, including its developers.
+    match_titles: dict[str, None] = {}
+    search: dict[str, None] = {}
+    sort_title: str | None = None
+    for entry in ordered:
+        for value in entry.titles:
+            text = normalize_text(value)
+            if value == title:
+                sort_title = text
+            if text:
+                match_titles[text] = search[text] = None
+        for value in entry.developers:
+            if text := normalize_text(value):
+                search[text] = None
+    if sort_title is None:
+        sort_title = normalize_text(title)
     identities: set[tuple[str, str]] = set()
     for entry in ordered:
         identities.add((entry.site, entry.id))
@@ -864,7 +864,7 @@ def _card(
     row = (
         key,
         title,
-        _sort_title(title),
+        sort_title or title.casefold(),
         developer,
         version,
         version_site,
@@ -978,12 +978,13 @@ def build_index(
             identities: list[tuple[str, str, str]] = []
             hidden: list[tuple[str, str, str]] = []
             carded: set[str] = set()
+            today = datetime.now(UTC).date().isoformat()
             for key, members in groups.items():
                 enabled = [entry for entry in members if entry.site not in off]
                 if not enabled:
                     continue
                 carded.add(key)
-                row, tags, ids = _card(key, enabled, steam, orders)
+                row, tags, ids = _card(key, enabled, steam, today, orders)
                 rows.append(row)
                 for tag, name in tags.items():
                     tag_counts[tag] += 1

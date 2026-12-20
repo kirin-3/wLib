@@ -306,6 +306,36 @@ def test_reconcile_leaves_sync_time_alone(both_sites: int):
     assert _sync_time() == before
 
 
+def test_startup_probe_stops_at_first_difference_and_rechecks_before_writing(
+    both_sites: int, monkeypatch
+):
+    from core.sources import legacy_state
+
+    with closing(database.get_connection()) as conn:
+        conn.execute("DELETE FROM game_source_state")
+        conn.commit()
+        original = legacy_state._site_state
+        calls = []
+
+        def counted(*args):
+            calls.append(args[1])
+            return original(*args)
+
+        monkeypatch.setattr(legacy_state, "_site_state", counted)
+        assert legacy_state.needs_legacy_reconcile(None, conn)
+        assert len(calls) == 1
+        assert not conn.in_transaction
+        assert state.reconcile_legacy_state(connection=conn, dry_run=True) == 2
+        assert not conn.in_transaction
+        conn.execute(
+            "UPDATE games SET f95_latest_version = 'later' WHERE id = ?", (both_sites,)
+        )
+        conn.commit()
+    assert database.reconcile_source_state() == 2
+    assert _rows(both_sites)["f95"]["latest_version"] == "later"
+    assert database.reconcile_source_state() == 0
+
+
 def test_reconcile_of_ten_thousand_games_is_fast():
     database.init_db()
     with closing(database.get_connection()) as conn:

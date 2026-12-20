@@ -14,12 +14,6 @@ from typing import NamedTuple, cast, final
 from collections.abc import Callable, Mapping, Sequence
 
 from core import database, extension_bridge, game_lookup, lewdcorner, scraper
-from core.download_links import (
-    IN_APP_HOSTS,
-    Build,
-    host_of_domain,
-    masked_download_site,
-)
 from core.download_policy import (
     DOWNLOAD_POLICY_COLUMN,
     DOWNLOAD_POLICY_SETTING,
@@ -299,6 +293,8 @@ def _in_app(host: str, url: str) -> bool:
     must be a single file; the adapters do not download folders. A masked link
     stays eligible until the browser resolves it.
     """
+    from core.download_links import IN_APP_HOSTS, host_of_domain, masked_download_site
+
     if host not in IN_APP_HOSTS:
         return False
     if host == "dlsite":
@@ -457,6 +453,8 @@ class UpdateDownloads:
             (ref.external_id for ref in game_identities(game) if ref.site == selected),
             "",
         )
+        from core.download_links import Build
+
         builds = cast(list[Build], result["builds"])
         archive_password = result["archive_password"]
         output: list[dict[str, object]] = []
@@ -607,6 +605,8 @@ class UpdateDownloads:
 
     @staticmethod
     def _resolver(url: str, host: str) -> Resolve:
+        from core.download_links import masked_download_site
+
         def resolve(
             progress: Callable[[str], None], cancel: threading.Event
         ) -> dict[str, object]:
@@ -722,6 +722,8 @@ class UpdateDownloads:
             resolve = _dlsite_resolver(*work)
         if mod:
             source["purpose"] = MOD_PURPOSE
+        from core.download_links import masked_download_site
+
         if masked_download_site(url) == "f95":
             source["f95_handoff"] = True
         return self.queue.add(
@@ -766,6 +768,8 @@ class UpdateDownloads:
             )
         ):
             raise DownloadError(failures.MSG_NEEDS_BROWSER)
+        from core.download_links import masked_download_site
+
         chosen = self._find_saved_mirror(job)
         if masked_download_site(chosen.url) == "f95":
             if not user_action:
@@ -900,6 +904,8 @@ class UpdateDownloads:
     def _open_browser_url(
         url: str, open_url: Callable[[str], Mapping[str, object]]
     ) -> tuple[dict[str, object], str | None]:
+        from core.download_links import masked_download_site
+
         if masked_download_site(url) == "f95":
             open_id = extension_bridge.open_download(url)
             if open_id:

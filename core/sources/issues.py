@@ -314,6 +314,7 @@ def source_issue_report(
     lc_plus: bool | None = None,
     off: Collection[str] | None = None,
     library_thread_keys: Collection[tuple[str, str]] | None = None,
+    all_games: bool = False,
     dlsite_owned_ids: Collection[int] | None = None,
 ) -> SourceIssueReport:
     """Source issues and partner suggestions for a batch of library games.
@@ -325,12 +326,14 @@ def source_issue_report(
     """
     if not games:
         return SourceIssueReport({}, {})
+    off_set = sites_off() if off is None else frozenset(off)
+    if not off_set and database.get_setting("catalog_enabled") == "0":
+        return SourceIssueReport({}, {})
 
     if lc_enabled is None:
         lc_enabled = lewdcorner.setting_enabled(database.get_setting("lc_enabled"))
     if lc_plus is None:
         lc_plus = database.lc_plus_effective()
-    off_set = sites_off() if off is None else frozenset(off)
     owned_build_ids = set(dlsite_owned_ids or ())
 
     own_by_game: dict[int, list[SourceRef]] = {}
@@ -345,7 +348,9 @@ def source_issue_report(
         game_id = int(str(raw_id))
         own = game_identities(game)
         own_by_game[game_id] = own
-        in_use_by_game[game_id] = sources_in_use(game, off=off_set)
+        in_use_by_game[game_id] = [
+            ref for ref in own if source_in_use(game, ref, off=off_set)
+        ]
         game_by_id[game_id] = game
         # Retained IDs (a site turned off, a source turned off) still find
         # the game's catalog group; they are never used as sources here.
@@ -409,11 +414,13 @@ def source_issue_report(
     claimed_threads: set[tuple[str, str]] = set()
     claimed_links: set[tuple[str, str]] = set()
     if raw_candidates:
-        claimed_threads = (
-            set(library_thread_keys)
-            if library_thread_keys is not None
-            else database.get_library_thread_keys()
-        )
+        if all_games:
+            # The full library already supplied every own thread in lookup.
+            claimed_threads = {key for key in lookup if key[0] in THREAD_COLUMNS}
+        elif library_thread_keys is not None:
+            claimed_threads = set(library_thread_keys)
+        else:
+            claimed_threads = database.get_library_thread_keys()
         claimed_links = database.get_claimed_game_link_keys(link_keys)
 
     # Catalog values only for partners the game does not show yet.

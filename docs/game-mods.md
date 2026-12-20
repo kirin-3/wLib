@@ -70,7 +70,7 @@ Reordering is the same plan with the new order.
 4. `state.json` is written last, with `change` set to the plan's id. Then the journal, the list entry and the trash go.
 5. On an error, the done steps are undone in reverse order and `ModError` names the path. A Windows lock (winerror 5, 32, 33) says the file is in use.
 
-At start, `ApiBase._recover_mod_changes()` runs `recover_pending_changes()` for each listed game. When `state.json` already carries the journal's change id, the change finished and only the journal is removed. Otherwise the done renames are undone (a step whose source is gone and whose target exists was done). A drive that is not mounted keeps its record. Each repaired game becomes a notice; `take_mod_notices()` hands them to `App.vue`, which shows a toast with **Review mods**.
+At start, `ApiBase._recover_mod_changes()` checks for `mod-changes.json`. If present, it loads the mod engine and runs `recover_pending_changes()` for the listed games before the API is ready. Archive installation loads the same engine when an install starts. When `state.json` already carries the journal's change id, the change finished and only the journal is removed. Otherwise the done renames are undone (a step whose source is gone and whose target exists was done). A drive that is not mounted keeps its record. Each repaired game becomes a notice; `take_mod_notices()` hands them to `App.vue`, which shows a toast with **Review mods**.
 
 `get_game_mods()` and every change also repair a leftover journal first.
 

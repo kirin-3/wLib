@@ -353,3 +353,19 @@ def test_get_games_by_ids_has_a_limit(fixture_api):
     api, _ids, _data_dir = fixture_api
     assert api.get_games_by_ids(list(range(1, 502)))["success"] is False
     assert api.get_games_by_ids(list(range(1, 501)))["success"] is True
+
+
+def test_empty_lists_are_independent_between_games_and_fields(fixture_api):
+    api, _ids, _data_dir = fixture_api
+    games = api.get_games()
+    empty = [
+        game
+        for game in games
+        if game["personal_bookmarks"] == game["user_screenshots"] == []
+    ]
+    assert len(empty) >= 2
+    bookmarks = empty[0]["personal_bookmarks"]
+    assert isinstance(bookmarks, list)
+    bookmarks.append("test")
+    assert empty[0]["user_screenshots"] == []
+    assert empty[1]["personal_bookmarks"] == []

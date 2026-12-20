@@ -2003,12 +2003,20 @@ def test_old_export_without_user_f95_tags_keeps_local_value(tmp_path):
             ]
         ),
     )
-    assert Api().import_library_backup(str(path), {"sections": [SECTION_METADATA]})[
+    api = Api()
+    assert api.import_library_backup(str(path), {"sections": [SECTION_METADATA]})[
         "success"
     ]
+    assert api.source_resolver.wait_idle()
     games = {g["title"]: g for g in get_all_games()}
     assert games["Kept"]["user_f95_tags"] == "sandbox"
     assert games["New Game"]["user_f95_tags"] == ""
+
+    # The first actual list still replaces the unedited legacy baseline.
+    api._refresh_f95_info_for_url(url, {"tags": ["3dcg"]})
+    games = {g["title"]: g for g in get_all_games()}
+    assert games["Kept"]["tags"] == "3dcg"
+    assert games["Kept"]["user_f95_tags"] == ""
 
 
 def test_import_new_game_uses_metadata_without_metadata_section(tmp_path):

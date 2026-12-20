@@ -47,16 +47,6 @@ from core.drive_names import (
     path_needs_drive_mapping,
     windows_safe_link_target,
 )
-from core.game_mods import (
-    ModError,
-    UpdateCarry,
-    changed_mod_files,
-    finish_update,
-    has_mod_state,
-    move_mods_folder,
-    turn_off_for_update,
-    undo_update,
-)
 from core.game_saves import (
     INFOLDER_SAVE_DIRS as INFOLDER_SAVE_DIRS,
     LOOSE_SAVE_PATTERNS as LOOSE_SAVE_PATTERNS,
@@ -74,6 +64,7 @@ from core.host_platform import (
 from core.versions import compare_versions, has_update
 
 if TYPE_CHECKING:
+    from core.game_mods import UpdateCarry
     from core.downloads.queue import QueueJob
 
 _INVALID_SEGMENT_CHARS_RE = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
@@ -3870,6 +3861,8 @@ def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> None:
     if carry is None or not root or not os.path.isdir(root):
         return
     try:
+        from core.game_mods import undo_update
+
         undo_update(carry, root)
     except Exception as exc:
         _log.error("Could not turn the mods on again in %s: %s", root, exc)
@@ -3922,6 +3915,14 @@ def install_archive(
     """
     import time
 
+    from core.game_mods import (
+        ModError,
+        changed_mod_files,
+        finish_update,
+        has_mod_state,
+        move_mods_folder,
+        turn_off_for_update,
+    )
     from core.database import (
         get_all_games,
         list_game_launch_targets,

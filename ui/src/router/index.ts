@@ -3,16 +3,18 @@ import { confirmLeave } from "../utils/leaveGuard";
 import { createRouter, createWebHashHistory } from "vue-router";
 import type { RouteRecordRaw } from "vue-router";
 import LibraryView from "../views/LibraryView.vue";
-import DiscoverView from "../views/DiscoverView.vue";
-import SettingsView from "../views/SettingsView.vue";
-import ExtensionView from "../views/ExtensionView.vue";
-import UpdatesView from "../views/UpdatesView.vue";
-import DownloadsView from "../views/DownloadsView.vue";
-import StorageView from "../views/StorageView.vue";
-import LibraryBackupView from "../views/LibraryBackupView.vue";
-import SyncView from "../views/SyncView.vue";
-import DiagnosticsView from "../views/DiagnosticsView.vue";
-import WhatsNewView from "../views/WhatsNewView.vue";
+
+// Keep the launch route eager. Load each other page on its first visit.
+const DiscoverView = () => import("../views/DiscoverView.vue");
+const SettingsView = () => import("../views/SettingsView.vue");
+const ExtensionView = () => import("../views/ExtensionView.vue");
+const UpdatesView = () => import("../views/UpdatesView.vue");
+const DownloadsView = () => import("../views/DownloadsView.vue");
+const StorageView = () => import("../views/StorageView.vue");
+const LibraryBackupView = () => import("../views/LibraryBackupView.vue");
+const SyncView = () => import("../views/SyncView.vue");
+const DiagnosticsView = () => import("../views/DiagnosticsView.vue");
+const WhatsNewView = () => import("../views/WhatsNewView.vue");
 
 const routes: RouteRecordRaw[] = [
   { path: "/diagnostics", name: "diagnostics", component: DiagnosticsView },

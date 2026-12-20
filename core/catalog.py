@@ -616,6 +616,7 @@ class CatalogClient:
         opener: Opener = _urllib_open,
         clock: Callable[[], float] = time.time,
         on_installed: Callable[[], object] | None = None,
+        startup_ready: threading.Event | None = None,
         optional_enabled: Callable[[], bool] = lambda: False,
         on_gallery_changed: Callable[[], object] | None = None,
     ) -> None:
@@ -626,6 +627,7 @@ class CatalogClient:
         # Runs on the checking thread after a new snapshot installs.
         self.on_installed: Callable[[], object] | None = on_installed
         self._startup_callback_done: bool = False
+        self._startup_ready: threading.Event | None = startup_ready
         self._app_version: str = app_version
         self._enabled: Callable[[], bool] = enabled
         self._network_allowed: Callable[[], bool] = network_allowed
@@ -828,13 +830,26 @@ class CatalogClient:
             return False
         return True
 
+    def wait_for_startup(self) -> None:
+        """Yield to the initial library render, with a fallback for a missing report."""
+        if self._startup_ready is not None:
+            _ = self._startup_ready.wait(timeout=3.0)
+
     def _run_check(self, force: bool, allow_network_once: bool = False) -> None:
         if not self._startup_callback_done:
             # Once per start, the callback also sees a snapshot that an
             # earlier run installed; the callback decides if it has work.
             self._startup_callback_done = True
-            if self.installed_sha256():
-                self._call_on_installed()
+            try:
+                # Wait outside the locks. The snapshot and settings may
+                # change before the renderer reports, so check both again.
+                if not force and not allow_network_once and self.installed_sha256():
+                    self.wait_for_startup()
+                if self._enabled() and self.installed_sha256():
+                    self._call_on_installed()
+            except Exception as exc:
+                # Continue into check(), which releases the checking flag.
+                print(f"[wLib] Catalog startup failed: {exc}")
         try:
             _ = self.check(
                 force=force,

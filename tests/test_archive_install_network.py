@@ -12,6 +12,7 @@ import stat
 import sys
 import time
 import zipfile
+from types import SimpleNamespace
 
 import pytest
 
@@ -253,18 +254,20 @@ def test_extract_zip_opens_files_in_binary_mode(tmp_path, monkeypatch):
     # Windows os.open() is text mode without O_BINARY, which rewrites "\n".
     sentinel = os.O_CLOEXEC
     monkeypatch.setattr(ai, "_O_BINARY", sentinel)
-    real_open = os.open
     flags_seen = []
 
     def spy(path, flags, *args, **kwargs):
         flags_seen.append(flags)
-        return real_open(path, flags, *args, **kwargs)
+        return os.open(path, flags, *args, **kwargs)
 
-    monkeypatch.setattr(ai.os, "open", spy)
+    # Patching os.open globally also records writes from unrelated workers.
+    monkeypatch.setattr(ai, "os", SimpleNamespace(**{**vars(os), "open": spy}))
     archive = tmp_path / "g.zip"
     _mixed_zip(archive)
     extract_zip(str(archive), str(tmp_path / "out"), workers=4)
-    assert flags_seen and all(f & sentinel for f in flags_seen)
+    with zipfile.ZipFile(archive) as zf:
+        assert len(flags_seen) == sum(not info.is_dir() for info in zf.infolist())
+    assert all(f & sentinel for f in flags_seen)
 
 
 def _isolated_db(tmp_path, monkeypatch):

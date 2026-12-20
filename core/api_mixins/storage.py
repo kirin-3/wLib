@@ -6,26 +6,18 @@ from __future__ import annotations
 import os
 
 from core.api_mixins.base import ApiBase
-from core.archive_install import absolute_game_path
 from core.host_platform import get_data_dir, get_default_wine_prefix, get_proton_dir
-from core.storage_usage import (
-    build_root_context,
-    clear_picked_root,
-    load_picked_roots,
-    save_picked_roots,
-    validate_picked_folder,
-)
 
 
 class StorageMixin(ApiBase):
     def get_storage_state(self) -> dict[str, object]:
         try:
-            state = self.storage.state()
-            report = self.storage.get_report()
+            state = self._storage.state()
+            report = self._storage.get_report()
             return {
                 "success": True,
                 **state,
-                "actions": self.storage_cleanup.action_statuses(report),
+                "actions": self._storage_cleanup.action_statuses(report),
             }
         except Exception as exc:
             return {
@@ -35,7 +27,7 @@ class StorageMixin(ApiBase):
 
     def start_storage_scan(self) -> dict[str, object]:
         try:
-            return self.storage.start_scan()
+            return self._storage.start_scan()
         except Exception as exc:
             return {
                 "success": False,
@@ -44,7 +36,7 @@ class StorageMixin(ApiBase):
 
     def stop_storage_scan(self) -> dict[str, object]:
         try:
-            return self.storage.stop_scan(reason="user")
+            return self._storage.stop_scan(reason="user")
         except Exception as exc:
             return {
                 "success": False,
@@ -55,7 +47,7 @@ class StorageMixin(ApiBase):
         if not isinstance(action, str) or not action.strip():
             return {"success": False, "error": "Choose a cleanup action."}
         try:
-            return self.storage_cleanup.preview(action.strip())
+            return self._storage_cleanup.preview(action.strip())
         except Exception as exc:
             return {
                 "success": False,
@@ -66,13 +58,19 @@ class StorageMixin(ApiBase):
         if not isinstance(preview_id, str) or not preview_id.strip():
             return {"success": False, "error": "Cleanup preview token is missing."}
         try:
-            return self.storage_cleanup.run(preview_id.strip())
+            return self._storage_cleanup.run(preview_id.strip())
         except Exception as exc:
             return {"success": False, "error": str(exc) or "Cleanup failed"}
 
     def set_storage_game_folder(
         self, game_id: object = None, path: object = ""
     ) -> dict[str, object]:
+        from core.storage_usage import (
+            build_root_context,
+            load_picked_roots,
+            save_picked_roots,
+            validate_picked_folder,
+        )
         from core.database import (
             DEFAULT_LIBRARY_FOLDER_PATTERN,
             get_all_games,
@@ -113,7 +111,7 @@ class StorageMixin(ApiBase):
             picked[coerced_id] = normalized
             save_picked_roots(picked, data_dir=data_dir)
 
-            report = self.storage.get_report()
+            report = self._storage.get_report()
             if report is not None:
                 row = report["games"].get(str(coerced_id))
                 if row is not None:
@@ -125,13 +123,14 @@ class StorageMixin(ApiBase):
                     row["unsafe_reason"] = ""
                     row["unavailable"] = False
                     row["changed"] = True
-                    self.storage.replace_report(report)
+                    self._storage.replace_report(report)
             return {"success": True, "root": normalized}
         except Exception as exc:
             return {"success": False, "error": str(exc) or "Could not save game folder"}
 
     def clear_storage_game_folder(self, game_id: object = None) -> dict[str, object]:
         from core.database import get_game
+        from core.storage_usage import clear_picked_root
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None or get_game(coerced_id) is None:
@@ -142,13 +141,13 @@ class StorageMixin(ApiBase):
             }
         try:
             cleared = clear_picked_root(coerced_id, data_dir=get_data_dir())
-            report = self.storage.get_report()
+            report = self._storage.get_report()
             if report is not None:
                 row = report["games"].get(str(coerced_id))
                 if row is not None and row.get("picked"):
                     row["picked"] = False
                     row["changed"] = True
-                    self.storage.replace_report(report)
+                    self._storage.replace_report(report)
             return {"success": True, "cleared": cleared}
         except Exception as exc:
             return {
@@ -157,6 +156,7 @@ class StorageMixin(ApiBase):
             }
 
     def open_storage_location(self, target: object = "") -> dict[str, object]:
+        from core.archive_install import absolute_game_path
         from core.database import get_game, get_setting
 
         if not isinstance(target, str) or not target.strip():
@@ -171,7 +171,7 @@ class StorageMixin(ApiBase):
             game = get_game(gid)
             if game is None:
                 return {"success": False, "error": "Game was not found"}
-            report = self.storage.get_report()
+            report = self._storage.get_report()
             if report is not None:
                 row = report["games"].get(str(gid))
                 if row is not None and row.get("root"):

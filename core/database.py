@@ -19,7 +19,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from contextlib import closing, contextmanager, suppress
+from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, NamedTuple, Protocol, TypedDict, cast
@@ -1664,12 +1664,10 @@ LEGACY_STATE_COLUMNS = frozenset(
 def _reconcile_source_state(
     game_ids: Sequence[int] | None,
     connection: sqlite3.Connection,
-    *,
-    dry_run: bool = False,
 ) -> int:
     from core.sources.legacy_state import reconcile_legacy_state
 
-    return reconcile_legacy_state(game_ids, connection=connection, dry_run=dry_run)
+    return reconcile_legacy_state(game_ids, connection=connection)
 
 
 def reconcile_source_state_in(
@@ -1688,9 +1686,12 @@ def reconcile_source_state(game_ids: Sequence[int] | None = None) -> int:
     Runs at start and after a sync merge or a backup import: an older wLib
     or a peer may have changed the columns. Never writes the columns.
     """
+    from core.sources.legacy_state import needs_legacy_reconcile
+
     with closing(get_connection()) as conn:
-        # Read first: most starts find nothing to change and take no write lock.
-        if not _reconcile_source_state(game_ids, conn, dry_run=True):
+        # Probe only to the first difference. Re-read under the write lock
+        # because another instance may have changed the library meanwhile.
+        if not needs_legacy_reconcile(game_ids, conn):
             return 0
         with conn:
             _ = conn.execute("BEGIN IMMEDIATE")
@@ -2599,9 +2600,15 @@ def seed_tag_colors_once(
     return True
 
 
-def get_game_links(game_id: int) -> list[StoreLink]:
+def get_game_links(
+    game_id: int, *, connection: sqlite3.Connection | None = None
+) -> list[StoreLink]:
     """Return portable link metadata in stable insertion order."""
-    with closing(get_connection()) as conn:
+    with (
+        nullcontext(connection)
+        if connection is not None
+        else closing(get_connection()) as conn
+    ):
         rows = cast(
             list[tuple[str, str, str]],
             conn.execute(
@@ -3101,6 +3108,18 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         links_by_game.setdefault(game_id, []).append(
             {"source": source, "id": identity, "url": url}
         )
+    # Most games store the literal SQL default '[]' in every list column.
+    # Allocate a fresh list per field without decoding that JSON thousands
+    # of times. All other input, including older formats, uses its decoder.
+    list_decoders: dict[str, Callable[[object], object]] = {
+        "note_links": normalize_note_links,
+        "screenshots": _decode_game_screenshots,
+        "user_screenshots": decode_user_screenshots,
+        "personal_bookmarks": decode_personal_bookmarks,
+        LOCKED_FIELDS_COLUMN: normalize_locked_fields,
+        "ignored_sources": normalize_ignored_sources,
+        MATCH_REJECTIONS_COLUMN: normalize_match_rejections,
+    }
     result: list[dict[str, object]] = []
     for row in game_rows:
         game_dict: dict[str, object] = dict(zip(names, row, strict=True))
@@ -3108,26 +3127,21 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             game_dict.get("ownership"), game_dict.get("exe_path")
         )
         game_dict["launch_mode"] = normalize_launch_mode(game_dict.get("launch_mode"))
-        game_dict["collections"] = [
-            canonical_collections[name.casefold()]
-            for name in _decode_game_collections(game_dict.get("collections"))
-            if name.casefold() in canonical_collections
-        ]
-        game_dict["note_links"] = normalize_note_links(game_dict.get("note_links"))
-        game_dict["screenshots"] = _decode_game_screenshots(
-            game_dict.get("screenshots")
+        collections = game_dict.get("collections")
+        game_dict["collections"] = (
+            []
+            if collections == "[]"
+            else [
+                canonical_collections[name.casefold()]
+                for name in _decode_game_collections(collections)
+                if name.casefold() in canonical_collections
+            ]
         )
-        game_dict["user_screenshots"] = decode_user_screenshots(
-            game_dict.get("user_screenshots")
-        )
-        game_dict["personal_bookmarks"] = decode_personal_bookmarks(
-            game_dict.get("personal_bookmarks")
-        )
+        for key, decode in list_decoders.items():
+            raw = game_dict.get(key)
+            game_dict[key] = [] if raw == "[]" else decode(raw)
         game_dict[METADATA_LOCKED_COLUMN] = int(
             coerce_metadata_locked(game_dict.get(METADATA_LOCKED_COLUMN))
-        )
-        game_dict[LOCKED_FIELDS_COLUMN] = normalize_locked_fields(
-            game_dict.get(LOCKED_FIELDS_COLUMN)
         )
         for text_field in (
             "publisher",
@@ -3137,12 +3151,10 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         ):
             game_dict[text_field] = str(game_dict.get(text_field) or "")
         for field in LIST_FIELDS:
-            game_dict[field] = normalize_detail(field, game_dict.get(field))
+            raw = game_dict.get(field)
+            game_dict[field] = [] if raw == "[]" else normalize_detail(field, raw)
         game_dict["primary_source"] = normalize_primary_source(
             game_dict.get("primary_source")
-        )
-        game_dict["ignored_sources"] = normalize_ignored_sources(
-            game_dict.get("ignored_sources")
         )
         # None: never chosen (an export then carries no choice to clear).
         game_dict[SOURCE_LISTINGS_COLUMN] = (
@@ -3195,9 +3207,6 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         game_dict[MATCH_EXCLUDED_COLUMN] = bool(
             _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
         )
-        game_dict[MATCH_REJECTIONS_COLUMN] = normalize_match_rejections(
-            game_dict.get(MATCH_REJECTIONS_COLUMN)
-        )
         game_id = int(cast(int, row[id_index]))
         game_dict["launch_targets"] = targets_by_game.get(game_id, [])
         game_dict["links"] = links_by_game.get(game_id, [])
@@ -3205,17 +3214,33 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
     return result
 
 
-def get_game(game_id: int) -> dict[str, object] | None:
+def get_game(
+    game_id: int, *, connection: sqlite3.Connection | None = None
+) -> dict[str, object] | None:
     """The raw games row for one id, or None."""
+    with (
+        nullcontext(connection)
+        if connection is not None
+        else closing(get_connection()) as conn
+    ):
+        cursor = conn.execute("SELECT * FROM games WHERE id = ?", (game_id,))
+        row = cast(tuple[object, ...] | None, cursor.fetchone())
+        if row is None:
+            return None
+        return dict(zip((column[0] for column in cursor.description), row, strict=True))
+
+
+@contextmanager
+def game_with_settings(game_id: int) -> Generator[dict[str, object] | None]:
+    """Read one raw game, its links and settings from one library snapshot."""
     with closing(get_connection()) as conn:
-        conn.row_factory = sqlite3.Row
-        row = cast(
-            sqlite3.Row | None,
-            conn.execute("SELECT * FROM games WHERE id = ?", (game_id,)).fetchone(),
-        )
-    if row is None:
-        return None
-    return {str(key): cast(object, row[key]) for key in row.keys()}
+        _ = conn.execute("BEGIN")
+        with settings_snapshot(connection=conn):
+            game = get_game(game_id, connection=conn)
+            if game is not None:
+                game["links"] = get_game_links(game_id, connection=conn)
+            conn.rollback()
+            yield game
 
 
 def get_game_ownership(game_id: int) -> Ownership | None:
@@ -5476,13 +5501,19 @@ _settings_snapshot: ContextVar[dict[str, str] | None] = ContextVar(
 
 
 @contextmanager
-def settings_snapshot() -> Generator[dict[str, str]]:
+def settings_snapshot(
+    *, connection: sqlite3.Connection | None = None
+) -> Generator[dict[str, str]]:
     """Read the settings table once for get_setting() calls in this context.
 
     Writes via update_setting() or update_settings() clear the active snapshot
     so later reads inside the block see the database directly.
     """
-    with closing(get_connection()) as conn:
+    with (
+        nullcontext(connection)
+        if connection is not None
+        else closing(get_connection()) as conn
+    ):
         rows = cast(
             list[tuple[object, object]],
             conn.execute("SELECT key, value FROM settings").fetchall(),
@@ -5514,16 +5545,18 @@ def update_setting(key: str, value: str) -> None:
 
 def lc_plus_effective() -> bool:
     """The effective LC Plus state: Yes, or Auto with Plus detected on this device."""
-    with closing(get_connection()) as conn:
-        rows = dict(
-            cast(
-                list[tuple[str, str]],
-                conn.execute(
-                    "SELECT key, value FROM settings WHERE key IN (?, ?)",
-                    (lewdcorner.LC_PLUS_MODE, lewdcorner.LC_PLUS_DETECTED),
-                ).fetchall(),
+    rows = _settings_snapshot.get()
+    if rows is None:
+        with closing(get_connection()) as conn:
+            rows = dict(
+                cast(
+                    list[tuple[str, str]],
+                    conn.execute(
+                        "SELECT key, value FROM settings WHERE key IN (?, ?)",
+                        (lewdcorner.LC_PLUS_MODE, lewdcorner.LC_PLUS_DETECTED),
+                    ).fetchall(),
+                )
             )
-        )
     return lewdcorner.plus_effective(
         rows.get(lewdcorner.LC_PLUS_MODE), rows.get(lewdcorner.LC_PLUS_DETECTED)
     )

@@ -4,6 +4,7 @@
 import json
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import Mock
 
 import pytest
@@ -195,7 +196,17 @@ def timers(monkeypatch: pytest.MonkeyPatch) -> _Timers:
 def _supervisor(
     monkeypatch: pytest.MonkeyPatch, popen: _Popen, clock: object = None
 ) -> TorrentSupervisor:
-    monkeypatch.setattr(torrents.subprocess, "Popen", popen)
+    # Patching subprocess.Popen itself lets unrelated background threads
+    # consume the simulated first failure or add a spurious helper process.
+    monkeypatch.setattr(
+        torrents,
+        "subprocess",
+        SimpleNamespace(
+            Popen=popen,
+            PIPE=torrents.subprocess.PIPE,
+            TimeoutExpired=torrents.subprocess.TimeoutExpired,
+        ),
+    )
     kwargs: dict[str, object] = {}
     if clock is not None:
         kwargs["clock"] = clock

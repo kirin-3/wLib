@@ -177,3 +177,47 @@ def test_older_wlib_schema_ignores_the_new_tables():
             row[1] for row in conn.execute("PRAGMA table_info(game_source_state)")
         }
     assert "field_values" in columns and "values_at" in columns
+
+
+def test_batch_keeps_rating_count_and_separate_edition_while_seeding():
+    from core.sources.evidence_storage import record_observations
+
+    gid = database.add_game("G", "", "https://f95zone.to/threads/100/")
+    assert gid is not None
+    seed = Observation(
+        "f95", "100", "rating", AcquisitionPath.UNKNOWN, "2026-11-01", "4.5", 23
+    )
+    missing_count = Observation(
+        "f95", "100", "rating", AcquisitionPath.CATALOG, "2026-11-02", "4.5"
+    )
+    edition = Observation(
+        "f95",
+        "100",
+        "rating",
+        AcquisitionPath.CATALOG,
+        "2026-11-02",
+        "3.5",
+        10,
+        scope="release:2",
+    )
+    older = _observation("Old", "2026-11-01")
+    newer = _observation("New", "2026-11-02")
+    with closing(database.get_connection()) as conn, conn:
+        conn.execute("BEGIN IMMEDIATE")
+        listing = {}
+        assert (
+            record_observations(gid, [seed, newer], connection=conn, listing=listing)
+            == 2
+        )
+        assert (
+            record_observations(
+                gid, [missing_count, edition, older], connection=conn, listing=listing
+            )
+            == 1
+        )
+        assert listing == {
+            ("", "rating"): seed,
+            ("release:2", "rating"): edition,
+            ("", "overview"): newer,
+        }
+    assert set(database.get_field_evidence([gid])[gid]) == set(listing.values())

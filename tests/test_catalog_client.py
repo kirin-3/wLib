@@ -1934,3 +1934,57 @@ def test_failed_sidecar_commit_rolls_back_core(tmp_path, server, monkeypatch, li
     assert _db_state(client) == before
     assert callbacks == []
     assert _leftovers(client) == []
+
+
+@pytest.mark.parametrize("disable_during_wait", [False, True])
+def test_cached_catalog_waits_once_and_rechecks_enabled(
+    tmp_path, monkeypatch, disable_during_wait
+):
+    ready = threading.Event()
+    enabled = True
+    events = []
+
+    def wait(timeout):
+        nonlocal enabled
+        events.append(("wait", timeout))
+        enabled = not disable_during_wait
+        return False  # The bounded wait expired without a renderer report.
+
+    client = CatalogClient(
+        str(tmp_path),
+        app_version="1.3.0",
+        startup_ready=ready,
+        enabled=lambda: enabled,
+        on_installed=lambda: events.append("installed"),
+    )
+    monkeypatch.setattr(ready, "wait", wait)
+    monkeypatch.setattr(client, "installed_sha256", lambda: "cached")
+    monkeypatch.setattr(client, "check", lambda **kwargs: events.append("check"))
+    client._run_check(False)
+    client._run_check(False)
+    expected = [("wait", 3.0)]
+    if not disable_during_wait:
+        expected.append("installed")
+    assert events == [*expected, "check", "check"]
+
+
+@pytest.mark.parametrize(
+    "force,once,cached",
+    [(True, False, True), (False, True, True), (False, False, False)],
+)
+def test_manual_or_missing_catalog_does_not_wait(
+    tmp_path, monkeypatch, force, once, cached
+):
+    ready = threading.Event()
+    events = []
+    client = CatalogClient(
+        str(tmp_path),
+        app_version="1.3.0",
+        startup_ready=ready,
+        on_installed=lambda: events.append("installed"),
+    )
+    monkeypatch.setattr(ready, "wait", lambda **kwargs: events.append("wait"))
+    monkeypatch.setattr(client, "installed_sha256", lambda: "cached" if cached else "")
+    monkeypatch.setattr(client, "check", lambda **kwargs: events.append("check"))
+    client._run_check(force, once)
+    assert events == (["installed", "check"] if cached else ["check"])

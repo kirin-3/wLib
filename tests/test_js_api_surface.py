@@ -215,3 +215,35 @@ def test_duplicate_check_finds_an_override():
     duplicates = duplicate_class_names(_Shadow)
     assert [entry.split(":", 1)[0] for entry in duplicates] == ["get_games"]
     assert "_Shadow" in duplicates[0]
+
+
+def test_cold_bridge_discovery_skips_unneeded_feature_imports(tmp_path):
+    """Use a clean interpreter since pytest collection already imported the features."""
+    import subprocess
+    import sys
+
+    script = """
+import sys
+from core.api import Api
+
+api = Api()
+# PyWebView reads even non-serializable attributes before filtering them.
+for name in dir(api):
+    if not name.startswith('_'):
+        getattr(api, name)
+assert api.get_games() == []
+deferred = {
+    'core.game_mods', 'core.recipe_apply', 'core.storage_usage',
+    'core.storage_cleanup', 'core.game_files', 'core.download_links',
+    'core.archive_install',
+}
+assert not deferred.intersection(sys.modules), sorted(deferred.intersection(sys.modules))
+"""
+    home = str(tmp_path / "profile")
+    subprocess.run(
+        [sys.executable, "-c", script],
+        cwd=Path(__file__).resolve().parents[1],
+        env={**os.environ, "WLIB_DATA_DIR": home, "HOME": home, "USERPROFILE": home},
+        check=True,
+        timeout=30,
+    )

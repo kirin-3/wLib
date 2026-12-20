@@ -10,6 +10,8 @@ from collections.abc import Mapping, MutableMapping, Sequence
 from typing import Literal, TypedDict, cast, final
 
 
+MOD_CHANGES_FILE = "mod-changes.json"
+
 HostName = Literal["linux", "windows", "unsupported"]
 
 

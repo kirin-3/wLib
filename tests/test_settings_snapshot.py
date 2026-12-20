@@ -194,3 +194,31 @@ def test_get_settings_matches_without_snapshot_with_stored_settings(
     assert payload["downloads_folder_exists"] is True
     assert payload["lc_plus"] is True
     assert connections <= 10
+
+
+def test_gallery_game_links_and_settings_share_one_read(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    database.update_setting("alpha", "first")
+    gid = database.add_game("G", "")
+    assert gid is not None
+    database.replace_game_links(gid, "user", [{"url": "https://vndb.org/v77"}])
+    links = database.get_game_links(gid)
+    assert links
+    connect = database.get_connection
+    opened = []
+
+    def track_connection():
+        conn = connect()
+        opened.append(conn)
+        return conn
+
+    monkeypatch.setattr(database, "get_connection", track_connection)
+    with database.game_with_settings(gid) as game:
+        assert game and game["links"] == links and game["title"] == "G"
+        assert database.get_setting("alpha") == "first"
+        assert len(opened) == 1
+        assert not opened[0].in_transaction
+    database.update_setting("alpha", "next")
+    with database.game_with_settings(gid):
+        assert database.get_setting("alpha") == "next"

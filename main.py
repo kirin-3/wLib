@@ -108,7 +108,7 @@ from core.diagnostics import record_renderer_stage  # noqa: E402
 from core import exit_watchdog  # noqa: E402
 from core.page_server import install_page_server_adapter  # noqa: E402
 from core import render_mode  # noqa: E402
-from core.webview_threads import install_daemon_bridge_threads  # noqa: E402
+from core.webview_threads import guard_bridge_replies, install_daemon_bridge_threads  # noqa: E402
 from core.webview_permissions import install_qt_feature_permission_handler  # noqa: E402
 from core.renderer_network_guard import install_renderer_network_guard  # noqa: E402
 from core import extension_server as extension_server_module  # noqa: E402
@@ -1983,6 +1983,7 @@ def start_desktop(ssl_summary: str | None) -> Callable[[], None] | None:
             min_size=MIN_WINDOW_SIZE,
             background_color="#101014",
         )
+        guard_bridge_replies(window)
         window_ref = window
         extension_server_module.window_ref = window
         _ = install_shutdown_signals(

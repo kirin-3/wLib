@@ -32,12 +32,13 @@ from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Protocol, cast
 
+from core.host_platform import MOD_CHANGES_FILE as CHANGES_FILE
+
 _log = logging.getLogger(__name__)
 
 MODS_DIR = ".wlib-mods"
 STATE_FILE = "state.json"
 JOURNAL_FILE = "journal.json"
-CHANGES_FILE = "mod-changes.json"
 STATE_FORMAT = 1
 
 # Ren'Py source extension -> the extension of the file the game compiles from it.

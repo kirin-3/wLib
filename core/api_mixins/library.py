@@ -506,7 +506,14 @@ class LibraryMixin(ApiBase):
     def get_games(self) -> list[dict[str, object]]:
         from core.database import get_all_games
 
-        return self._build_game_records(get_all_games(), all_games=True)
+        try:
+            games = get_all_games()
+            with database.settings_snapshot(), game_lookup.catalog_read_batch():
+                return self._build_game_records(games, all_games=True)
+        finally:
+            # Without a window there is no renderer to report the first paint.
+            if self.window is None:
+                self._catalog_start_ready.set()
 
     def get_games_by_ids(self, game_ids: object = None) -> dict[str, object]:
         """The library records of some games, for a partial refresh (design D8).
@@ -530,7 +537,9 @@ class LibraryMixin(ApiBase):
                 "success": False,
                 "error": f"At most {GAMES_BY_IDS_MAX} games at once",
             }
-        games = self._build_game_records(get_games_by_ids(unique))
+        records = get_games_by_ids(unique)
+        with database.settings_snapshot(), game_lookup.catalog_read_batch():
+            games = self._build_game_records(records)
         found = {int(str(game["id"])) for game in games}
         return {
             "success": True,
@@ -541,6 +550,7 @@ class LibraryMixin(ApiBase):
     def report_first_library_load(self) -> dict[str, object]:
         """Record that the UI finished its first game list load."""
         self._first_library_loaded.set()
+        self._catalog_start_ready.set()
         return {"success": True}
 
     def _build_game_records(
@@ -569,7 +579,12 @@ class LibraryMixin(ApiBase):
             ]
         )
         blocked = unavailable_origins(field_origins)
-        lc_ids = [lewdcorner.extract_thread_id(game.get("lc_url")) for game in games]
+        lc_ids = [
+            ref.external_id
+            if (ref := thread_identity("lc", game.get("lc_url")))
+            else ""
+            for game in games
+        ]
         lc_tiers = game_lookup.lc_thread_tiers(
             [thread_id for thread_id in lc_ids if thread_id]
         )
@@ -579,19 +594,10 @@ class LibraryMixin(ApiBase):
         # The build picker offers DLsite for these games (design D4).
         dlsite_owned = owned_game_ids(games)
         off = sites_off()
-        library_thread_keys: set[tuple[str, str]] | None = None
-        if all_games:
-            keys: set[tuple[str, str]] = set()
-            for game in games:
-                if f95_ref := thread_identity("f95", game.get("f95_url")):
-                    keys.add(("f95", f95_ref.external_id))
-                if lc_ref := thread_identity("lc", game.get("lc_url")):
-                    keys.add(("lc", lc_ref.external_id))
-            library_thread_keys = keys
         report = source_issue_report(
             games,
             off=off,
-            library_thread_keys=library_thread_keys,
+            all_games=all_games,
             dlsite_owned_ids=dlsite_owned,
         )
         issues_by_game = report.issues
@@ -607,7 +613,7 @@ class LibraryMixin(ApiBase):
         )
         # Explicit version and status policies change what current wLib shows
         # and acts on; the stored legacy columns keep the automatic values.
-        tracked = tracking_for_games(games)
+        tracked = tracking_for_games(games, explicit_only=True)
         for game, lc_id in zip(games, lc_ids, strict=True):
             game_id = int(str(game["id"]))
             if (tracking := tracked.get(game_id)) is not None:
@@ -648,24 +654,26 @@ class LibraryMixin(ApiBase):
         images get a 127.0.0.1:8183/artwork/ address that checks every
         request and redirect. Local data only.
         """
-        with database.settings_snapshot():
-            return self._get_game_screenshots_snapshot(game_id)
+        with (
+            database.game_with_settings(game_id) as game,
+            game_lookup.catalog_read_batch(),
+        ):
+            if game is None:
+                return {"success": False, "error": "Game was not found"}
+            return self._get_game_screenshots_snapshot(game)
 
-    def _get_game_screenshots_snapshot(self, game_id: int) -> dict[str, object]:
-        from core.database import get_game
+    def _get_game_screenshots_snapshot(
+        self, game: Mapping[str, object]
+    ) -> dict[str, object]:
         from core.game_covers import LC_IMAGE_ADDRESS
         from core.game_lookup import screenshot_urls
         from core.source_choices import sites_off
 
-        game = get_game(game_id)
-        if game is None:
-            return {"success": False, "error": "Game was not found"}
         off = set(sites_off())
         # Stored or locked provider URLs can survive a source switch.
         # Honor the choice without removing the saved gallery.
-        linked = {**game, "links": database.get_game_links(game_id)}
-        stores = _store_gallery_ids(linked)
-        refs = game_identities(linked)
+        stores = _store_gallery_ids(game)
+        refs = game_identities(game)
         blocked = game_lookup.unavailable_metadata_sources(
             [(ref.site, ref.external_id) for ref in refs]
         )
@@ -678,7 +686,7 @@ class LibraryMixin(ApiBase):
         screenshots_locked = is_field_locked(game, "screenshots")
         library = _stored_screenshots(game)
         choice = normalize_gallery_choice(game.get(GALLERY_CHOICE_COLUMN))
-        available, in_catalog = _gallery_sources(linked, stores=stores, stored=library)
+        available, in_catalog = _gallery_sources(game, stores=stores, stored=library)
         known = {
             asset_key(image["url"]): image["content"]
             for image in merge_images(
