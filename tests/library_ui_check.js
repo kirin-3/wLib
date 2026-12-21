@@ -17,10 +17,13 @@ async (page) => {
   const previous = await page.evaluate(() => ({
     games: localStorage.getItem("wlib-mock-games"),
     state: localStorage.getItem("wlib-library-view-state"),
+    health: localStorage.getItem("wlib-mock-source-health"),
   }));
   try {
     await page.evaluate(() => {
       delete window.pywebview;
+      // No source failure, so the Updates link names only the update count.
+      localStorage.removeItem("wlib-mock-source-health");
       localStorage.setItem("wlib-mock-games", JSON.stringify([
         { id: 1, title: "Alpha", exe_path: "/games/alpha/game.exe", version: "1.0", latest_version: "2.0", engine: "Unity", last_played: "2026-10-01", launch_targets: [
           { id: 1, game_id: 1, label: "Alternate", exe_path: "/games/alpha/alt.exe", sort_order: 0 },
@@ -102,10 +105,10 @@ async (page) => {
     await deferRefresh();
     await page.getByRole("button", { name: "More update actions", exact: true }).click();
     await page.getByRole("menuitem", { name: "Mark updated", exact: true }).click();
-    await page.getByRole("link", { name: "Updates, 0 available", exact: true }).waitFor();
+    await page.getByRole("link", { name: "Updates", exact: true }).waitFor();
     await releaseRefresh();
     check(await page.getByRole("heading", { name: /^Updates available/ }).count() === 0, "An old response must not restore the Updates list");
-    check(await page.getByRole("link", { name: "Updates, 0 available", exact: true }).count() === 1, "The zero update count must remain current");
+    check(await page.getByRole("link", { name: "Updates", exact: true }).count() === 1, "The zero update count must remain current");
     // Selection, bulk undo and delayed removal use a fresh browser mock fixture.
     await page.evaluate(() => {
       delete window.pywebview;
@@ -152,7 +155,7 @@ async (page) => {
     await page.evaluate(() => window.dispatchEvent(new Event('wlib-refresh-library')));
     await page.waitForTimeout(200);
     check(await cards.count() === 0, 'Refresh must not restore pending removals');
-    await page.getByRole('link', {name: 'Updates, 0 available'}).click();
+    await page.getByRole('link', {name: 'Updates', exact: true}).click();
     check(await page.getByRole('heading', {name: /^Updates available/}).count() === 0, 'Pending games must leave Updates');
     await page.getByRole('link', {name: 'Library', exact: true}).click();
     await page.getByRole('button', {name: 'Undo', exact: true}).last().click();
@@ -171,10 +174,10 @@ async (page) => {
     return "PASS: saved sorting, launch menus, and delayed refreshes in Library, Updates and navigation";
   } finally {
     page.off("dialog", onDialog);
-    await page.evaluate(({ games, state }) => {
+    await page.evaluate(({ games, state, health }) => {
       delete window.pywebview;
       delete window.pendingRefresh;
-      for (const [key, value] of [["wlib-mock-games", games], ["wlib-library-view-state", state]]) {
+      for (const [key, value] of [["wlib-mock-games", games], ["wlib-library-view-state", state], ["wlib-mock-source-health", health]]) {
         if (value === null) localStorage.removeItem(key);
         else localStorage.setItem(key, value);
       }

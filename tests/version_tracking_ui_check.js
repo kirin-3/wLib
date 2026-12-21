@@ -4,7 +4,7 @@ async (page) => {
   const check = (ok, message) => { if (!ok) throw new Error(message); };
   const previousUrl = page.url();
   const viewport = page.viewportSize();
-  const keys = ["wlib-mock-games", "wlib-mock-play-sessions", "wlib-mock-platform", "wlib-mock-settings", "wlib-mock-tracking-policy", "wlib-mock-field-orders", "wlib-interface-scale", "wlib-tv-mode", "wlib-library-view-state", "wlib-theme", "wlib-ui-motion"];
+  const keys = ["wlib-mock-games", "wlib-mock-play-sessions", "wlib-mock-platform", "wlib-mock-settings", "wlib-mock-tracking-policy", "wlib-mock-field-orders", "wlib-interface-scale", "wlib-tv-mode", "wlib-library-view-state", "wlib-theme", "wlib-ui-motion", "wlib-mock-source-health"];
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   const errors = [];
   const onError = error => errors.push(String(error));
@@ -46,6 +46,8 @@ async (page) => {
         localStorage.setItem("wlib-ui-motion", "off");
         localStorage.setItem("wlib-mock-platform", "linux");
         localStorage.removeItem("wlib-library-view-state");
+        // No source failure, so the Updates link names only the update count.
+        localStorage.removeItem("wlib-mock-source-health");
         localStorage.setItem("wlib-mock-games", JSON.stringify([
           { id: 71, title: "Journal fixture", exe_path: "/fixture/game.sh", version: "0.8", latest_version: "0.9", last_played_version: "0.7", f95_url: "https://f95zone.to/threads/71/", playtime_seconds: 600 },
           { id: 72, title: "Never played fixture", exe_path: "/fixture/new.sh", version: "0.8", latest_version: "0.8" },
@@ -86,8 +88,8 @@ async (page) => {
       check(await dialog.locator(".update-badge").filter({ hasText: "0.9" }).count() === 0, "Skipped state replaces the modal update badge");
       await close();
       check(await updatePills().count() === 0, "Skipping clears the library update indicator");
-      check(await page.getByRole("link", { name: "Updates, 0 available", exact: true }).count() === 1, "Skipping clears the navigation count");
-      await page.getByRole("link", { name: "Updates, 0 available", exact: true }).click();
+      check(await page.getByRole("link", { name: "Updates", exact: true }).count() === 1, "Skipping clears the navigation count");
+      await page.getByRole("link", { name: "Updates", exact: true }).click();
       check(await page.getByTitle("Open Journal fixture", { exact: true }).count() === 0, "Skipped game leaves the Updates view");
       await page.getByRole("link", { name: "Library", exact: true }).click();
       await page.getByRole("button", { name: "Updates available", exact: false }).click();
