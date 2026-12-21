@@ -252,7 +252,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   remove: [game: GameRecord];
-  uninstall: [game: GameRecord];
+  uninstall: [game: GameRecord, targetId?: number];
   move: [game: GameRecord];
   launch: [payload: GameRecord];
   "check-updates": [gameId: number];
@@ -1524,6 +1524,15 @@ const loadingExecutableModifiedAt = ref(false);
 const executableModifiedKnown = ref(false);
 const executableModifiedRequestId = ref(0);
 const launchTargets = ref<LaunchTarget[]>([]);
+const versionWarnings = ref<Record<number, string>>({});
+watch(launchTargets, async (targets, _, onCleanup) => {
+  let stale = false;
+  onCleanup(() => { stale = true; });
+  versionWarnings.value = {};
+  if (!props.game || !targets.some(isVersionLaunchTarget)) return;
+  const plan = await api.planGameUninstall([props.game.id]);
+  if (!stale) versionWarnings.value = Object.fromEntries((plan.games?.[0]?.versions ?? []).map(v => [v.target_id, v.nested || ""]));
+});
 const newTargetLabel = ref("");
 const newTargetPath = ref("");
 const newTargetVersion = ref("");
@@ -3852,12 +3861,12 @@ const deleteGame = async () => {
 // Uninstall and Move open their dialog above this one. Focus moves to More
 // first, so it comes back there when that dialog closes. The library closes
 // this window after a confirmed uninstall; after a move it stays open.
-const fileAction = (kind: "uninstall" | "move") => {
+const fileAction = (kind: "uninstall" | "move", targetId?: number) => {
   if (!props.game || deleting.value) return;
   const game = props.game;
   actionsOpen.value = false;
   actionsButton.value?.focus();
-  if (kind === "uninstall") emit("uninstall", game);
+  if (kind === "uninstall") emit("uninstall", game, targetId);
   else emit("move", game);
 };
 
@@ -5485,6 +5494,10 @@ const removeAttachment = async (name: string) => {
                         >
                           {{ makingDefaultTargetId === target.id ? "Switching…" : "Make default" }}
                         </button>
+                        <template v-if="isVersionLaunchTarget(target)">
+                          <span v-if="versionWarnings[target.id]" class="text-xs">{{ versionWarnings[target.id] }}</span>
+                          <button v-else class="launch-target-action" @click="fileAction('uninstall', target.id)">Uninstall this version</button>
+                        </template>
                         <button @click="startEditLaunchTarget(target)" class="launch-target-action">
                           Edit
                         </button>
@@ -7110,6 +7123,7 @@ const removeAttachment = async (name: string) => {
           tabindex="0"
         >
           <GameModsTab
+            :versions="groupedLaunchTargets.versions"
             :game-id="game.id"
             :game-version="game.version || ''"
             :open="isOpen"

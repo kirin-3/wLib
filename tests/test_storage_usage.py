@@ -1084,3 +1084,54 @@ def test_optional_catalog_data_is_its_own_category(tmp_path: Path):
     assert by_category["catalog_optional"] == ["gallery.db"]
     assert sorted(by_category["catalog"]) == ["catalog.db", "discover-index.db"]
     assert by_category["cover_cache"] == ["cache"]
+
+
+def test_version_storage(tmp_path):
+    from core.database import init_db
+
+    from core.storage_usage import PlanInput, StorageScanService
+
+    init_db()
+    lib = tmp_path / "library"
+    current = lib / "Game" / "current"
+    old = current.parent / "old"
+    for folder in (old, current):
+        folder.mkdir(parents=True)
+        (folder / "game.exe").write_bytes(b"x" * 8192)
+    games = [
+        {
+            "id": 1,
+            "title": "Game",
+            "version": "current",
+            "exe_path": str(current / "game.exe"),
+            "launch_targets": [
+                {
+                    "id": 7,
+                    "label": "v1",
+                    "version": "1",
+                    "version_kind": "kept",
+                    "exe_path": str(old / "game.exe"),
+                    "install_root": str(old),
+                }
+            ],
+        },
+        {"id": 2, "title": "Other", "exe_path": str(lib / "other" / "game.exe")},
+    ]
+    data = str(tmp_path / "data")
+    service = StorageScanService(
+        load_plan_input=lambda: PlanInput(
+            games, [str(lib)], "{title}/{version}", "", data, {}
+        ),
+        data_dir=lambda: data,
+    )
+    assert service.start_scan()["success"] and service.wait_idle(timeout=5)
+    rows = service.get_report()["games"]
+    assert rows["1"]["versions"][0]["bytes"] == measure(old).bytes
+    assert rows["1"]["total_bytes"] == measure(old).bytes + measure(current).bytes
+    assert "versions" not in rows["2"]
+    old_size = measure(old).bytes
+    os.link(current / "game.exe", old / "shared.bin")
+    assert service.start_scan()["success"] and service.wait_idle(timeout=5)
+    row = service.get_report()["games"]["1"]
+    assert row["versions"][0]["bytes"] == old_size
+    assert row["total_bytes"] == old_size + measure(current).bytes

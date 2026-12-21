@@ -56,13 +56,13 @@ def _wait(api, game_id, timeout=5.0):
     raise AssertionError("mod job did not finish")
 
 
-def _add(api, game_id, tmp_path, files, *, enable=False, name="Mod"):
+def _add(api, game_id, tmp_path, files, *, enable=False, name="Mod", target_id=None):
     source = tmp_path / f"src-{name}"
     for rel, text in files.items():
         _write(str(source), rel, text)
-    assert api.inspect_mod_source(game_id, {"kind": "folder", "path": str(source)})[
-        "success"
-    ]
+    assert api.inspect_mod_source(
+        game_id, {"kind": "folder", "path": str(source)}, target_id
+    )["success"]
     inspected = _wait(api, game_id)
     assert inspected["success"], inspected
     preview = inspected["preview"]
@@ -76,6 +76,7 @@ def _add(api, game_id, tmp_path, files, *, enable=False, name="Mod"):
             "made_for": inspected["made_for"],
             "enable": enable,
         },
+        target_id,
     )
     assert started["success"], started
     result = _wait(api, game_id)
@@ -594,3 +595,30 @@ def test_recipe_and_hash_round_trip_in_state():
     back = gm.state_from_json(data)
     assert back.mods[0].source_sha256 == "ab" * 32
     assert back.mods[0].recipe == gm.RecipeRef("r-1", "English 1.2")
+
+
+def test_mod_version(env, tmp_path):
+    from core.database import add_game_launch_target
+
+    api, library, _ = env
+    gid, main = _install(library)
+    other, _ = _install(library, "other")
+    old = str(library / "old")
+    _write(old, "game/script.rpy")
+    _write(old, "renpy/x.py")
+    _write(old, "Game.sh")
+    tid = add_game_launch_target(
+        gid, "old", os.path.join(old, "Game.sh"), version_kind="kept", version="0.4"
+    )["id"]
+    ordinary = add_game_launch_target(gid, "extra", os.path.join(main, "extra.exe"))[
+        "id"
+    ]
+    for game, target in [(gid, ordinary), (other, tid), (gid, True)]:
+        assert not api.get_game_mods(game, target)["success"]
+        assert not api.get_game_tools(game, target)["success"]
+        assert not api.apply_recipe(game, "id", {"step": "cancel"}, target)["success"]
+    _add(api, gid, tmp_path, {"game/mod.rpy": "mod"}, enable=True, target_id=tid)
+    assert os.path.isfile(os.path.join(old, "game", "mod.rpy"))
+    assert not os.path.exists(os.path.join(main, "game", "mod.rpy"))
+    assert len(api.get_game_mods(gid, tid)["mods"]) == 1
+    assert not api.get_game_mods(gid)["mods"]

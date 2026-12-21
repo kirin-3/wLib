@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type {
+  LaunchTarget,
   StorageCategoryReport,
   StorageCleanupAction,
   StorageCleanupActionId,
@@ -100,7 +101,7 @@ export interface MockOptionalCatalog {
 
 const OPTIONAL_CATALOG_OFF: MockOptionalCatalog = { on: () => false, turnOff: () => {} };
 
-export function buildMockStorageReport(optionalBytes = 0): StorageReport {
+export function buildMockStorageReport(optionalBytes = 0, targets: LaunchTarget[] = []): StorageReport {
   const nowEpoch = Math.floor(Date.now() / 1000) - 3600 * 3;
   const games: Record<string, StorageGameRow> = {
     "1": {
@@ -171,9 +172,18 @@ export function buildMockStorageReport(optionalBytes = 0): StorageReport {
     },
   };
 
+  for (const t of targets) {
+    const row = games[String(t.game_id)];
+    if (!row || !t.version_kind) continue;
+    const bytes = GB;
+    (row.versions ??= []).push({ target_id: t.id, label: t.label, root: t.install_root || t.exe_path.replace(/[/\\][^/\\]*$/, ""), nested: "", bytes });
+    row.parts.game += bytes;
+    row.total_bytes += bytes;
+  }
+
   // Only while optional catalog data is on: no reclaimable space otherwise.
   const categories: StorageCategoryReport[] = [
-    { id: "games", label: "Games", bytes: Math.round(19.3 * GB), files: 28410, percent: 0 },
+    { id: "games", label: "Games", bytes: Math.round(19.3 * GB) + Object.values(games).reduce((sum, row) => sum + (row.versions?.length ?? 0) * GB, 0), files: 28410, percent: 0 },
     { id: "download_archives", label: "Download archives", bytes: Math.round(3.1 * GB), files: 4, percent: 0 },
     { id: "torrent_data", label: "Torrent data", bytes: Math.round(4.1 * GB), files: 12, percent: 0 },
     { id: "proton_builds", label: "Proton builds", bytes: Math.round(2.4 * GB), files: 9120, percent: 0 },
@@ -288,15 +298,17 @@ export class MockStorage {
   private previews = new Map<string, MockPreview>();
   private gameRunning: () => boolean;
   private optionalCatalog: MockOptionalCatalog;
+  private targets: () => LaunchTarget[];
 
-  constructor(gameRunning: () => boolean, optionalCatalog: MockOptionalCatalog = OPTIONAL_CATALOG_OFF) {
+  constructor(gameRunning: () => boolean, optionalCatalog: MockOptionalCatalog = OPTIONAL_CATALOG_OFF, targets: () => LaunchTarget[] = () => []) {
+    this.targets = targets;
     this.gameRunning = gameRunning;
     this.optionalCatalog = optionalCatalog;
     // Allow browser preview URLs or tests to pre-seed a finished report via localStorage.
     try {
       const mode = localStorage.getItem("wlib-mock-storage-mode");
       if (mode === "report") {
-        this.report = buildMockStorageReport(this.optionalBytes());
+        this.report = buildMockStorageReport(this.optionalBytes(), this.targets());
       }
     } catch {
       // Ignore storage access errors in headless contexts.
@@ -339,7 +351,7 @@ export class MockStorage {
       this.scanStep += 1;
       if (this.scanStep >= this.scanTotalSteps) {
         this.task = "idle";
-        this.report = buildMockStorageReport(this.optionalBytes());
+        this.report = buildMockStorageReport(this.optionalBytes(), this.targets());
         this.stoppedReason = "";
       }
     }

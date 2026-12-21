@@ -2,6 +2,8 @@
 <!-- The Mods tab of Game Detail: the game's mods in their order, adding a mod
      from a file or a folder with a preview, and the state after an update. -->
 <script setup lang="ts">
+import { defaultTargetLabel, launchTargetDisplayLabel } from "../utils/libraryGames";
+import type { LaunchTarget } from "../services/api";
 import { computed, onBeforeUnmount, ref, watch } from "vue";
 import { IconFileZip, IconFolderPlus, IconLoader2, IconPlayerPlay, IconWorldDownload } from "@tabler/icons-vue";
 import {
@@ -32,6 +34,7 @@ export interface ModSeed {
 
 const props = defineProps<{
   gameId: number;
+  versions: LaunchTarget[];
   gameVersion: string;
   /** Game Detail is open: the list loads for the tab label and badge. */
   open: boolean;
@@ -58,6 +61,8 @@ type JobContext =
   | { kind: "list" }
   | { kind: "recipe"; onDone: (result: GameModJobResult) => void; onFail: (message: string) => void };
 
+const targetId = ref<number>();
+const selectedVersion = computed(() => props.versions.find(t => t.id === targetId.value));
 const mods = ref<GameMod[]>([]);
 const badge = ref(false);
 const restoreSet = ref<string[]>([]);
@@ -97,7 +102,7 @@ const load = async (gameId: number, keepVisible = false) => {
   loading.value = !keepVisible;
   loadError.value = "";
   try {
-    const result = await api.getGameMods(gameId);
+    const result = await api.getGameMods(gameId, targetId.value);
     if (request !== requestId || props.gameId !== gameId) return;
     if (result.success === false) {
       loadError.value = result.error || "Could not load the mods.";
@@ -123,7 +128,7 @@ const load = async (gameId: number, keepVisible = false) => {
 };
 
 const markSeen = async (gameId: number) => {
-  const result = await api.markGameModsSeen(gameId).catch(() => null);
+  const result = await api.markGameModsSeen(gameId, targetId.value).catch(() => null);
   if (result?.success && props.gameId === gameId) {
     badge.value = false;
     emit("summary", mods.value.length, false);
@@ -176,7 +181,7 @@ const startPolling = (gameId: number) => {
   // Slows while the window is inactive (utils/polling.ts).
   poller = startPoller(async () => {
     try {
-      const next = await api.getGameModStatus(gameId);
+      const next = await api.getGameModStatus(gameId, targetId.value);
       if (props.gameId !== gameId || poller === null) return;
       status.value = next;
       if (!next.running) {
@@ -227,14 +232,22 @@ const runRecipeJob: RecipeJobRunner = async (call, onDone) => {
   return started ? "" : failed || "Wait for the running mod change to finish.";
 };
 
+watch(() => [props.gameId, props.open], () => { targetId.value = undefined; });
+watch(selectedVersion, (version) => {
+  if (!version) targetId.value = undefined;
+  loadedFor = null;
+});
 watch(
-  () => [props.gameId, props.open, props.active] as const,
+  () => [props.gameId, props.open, props.active, targetId.value] as const,
   ([gameId, open, active]) => {
     if (loadedFor !== gameId) {
       requestId++;
       stopPolling();
       context = null;
       mods.value = [];
+      badge.value = false;
+      restoreSet.value = [];
+      restoreChanged.value = [];
       status.value = null;
       rowErrors.value = {};
       listError.value = "";
@@ -269,7 +282,7 @@ const inspect = (kind: "file" | "folder", path: string, seed: ModSeed | null = n
       path,
       ...(archivePassword ? { password: archivePassword } : {}),
       ...(seed?.jobId ? { job_id: seed.jobId } : {}),
-    }),
+    }, targetId.value),
   );
 
 const addFromFile = async () => {
@@ -314,23 +327,23 @@ const cancelPreview = () => {
   addError.value = "";
   if (inspectSeed.value) emit("seed-used");
   inspectSeed.value = null;
-  if (result?.staged_id) void api.discardModSource(props.gameId, result.staged_id).catch(() => null);
+  if (result?.staged_id) void api.discardModSource(props.gameId, result.staged_id, targetId.value).catch(() => null);
 };
 
 const addMod = (options: { root: string; target: string; name: string; made_for: string; enable: boolean }) => {
   const stagedId = inspectResult.value?.staged_id;
   if (!stagedId) return;
   addError.value = "";
-  void startJob({ kind: "add" }, () => api.addGameMod(props.gameId, stagedId, options));
+  void startJob({ kind: "add" }, () => api.addGameMod(props.gameId, stagedId, options, targetId.value));
 };
 
 const toggle = (mod: GameMod, enabled: boolean) => {
-  void startJob({ kind: "row", modId: mod.id }, () => api.setGameModEnabled(props.gameId, mod.id, enabled));
+  void startJob({ kind: "row", modId: mod.id }, () => api.setGameModEnabled(props.gameId, mod.id, enabled, targetId.value));
 };
 
 const setOrder = (order: string[] | null, modId: string) => {
   if (!order) return;
-  void startJob({ kind: "row", modId }, () => api.setGameModOrder(props.gameId, order));
+  void startJob({ kind: "row", modId }, () => api.setGameModOrder(props.gameId, order, targetId.value));
 };
 
 const move = (mod: GameMod, step: -1 | 1) => setOrder(moveInOrder(mods.value.map((m) => m.id), mod.id, step), mod.id);
@@ -350,7 +363,7 @@ const remove = async (mod: GameMod) => {
     confirmLabel: "Remove",
     danger: true,
   });
-  if (confirmed) void startJob({ kind: "row", modId: mod.id }, () => api.removeGameMod(props.gameId, mod.id));
+  if (confirmed) void startJob({ kind: "row", modId: mod.id }, () => api.removeGameMod(props.gameId, mod.id, targetId.value));
 };
 
 const edited = (mod: GameMod, fields: { name: string; made_for: string }) => {
@@ -368,13 +381,13 @@ const restore = async () => {
     if (!confirmed) return;
   }
   void startJob({ kind: "list" }, async () => {
-    const result = await api.restoreModsAfterUpdate(props.gameId, true);
+    const result = await api.restoreModsAfterUpdate(props.gameId, true, targetId.value);
     return result;
   });
 };
 
 const cancelJob = () => {
-  void api.cancelGameModJob(props.gameId).catch(() => null);
+  void api.cancelGameModJob(props.gameId, targetId.value).catch(() => null);
 };
 </script>
 
@@ -382,6 +395,13 @@ const cancelJob = () => {
   <div class="mods-tab space-y-4" :aria-busy="running || loading">
     <div class="flex flex-wrap items-center justify-between gap-2">
       <h3 class="detail-group-heading !mb-0">Mods</h3>
+      <label v-if="versions.length" class="flex items-center gap-2 text-sm">
+        Version
+        <select v-model="targetId" class="settings-input" aria-label="Mod version" @keydown.down.stop @keydown.up.stop :disabled="running || !!inspectResult">
+          <option :value="undefined">{{ defaultTargetLabel({version: gameVersion, launch_targets: versions}) }}</option>
+          <option v-for="version in versions" :key="version.id" :value="version.id">{{ launchTargetDisplayLabel(version) }}</option>
+        </select>
+      </label>
       <div class="flex flex-wrap gap-2">
         <button
           type="button"
@@ -463,8 +483,8 @@ const cancelJob = () => {
       <GameModRow
         v-for="(mod, index) in mods"
         :key="mod.id"
-        :game-id="gameId"
-        :game-version="gameVersion"
+        :target-id="targetId" :game-id="gameId"
+        :game-version="selectedVersion?.version ?? gameVersion"
         :mod="mod"
         :index="index"
         :count="mods.length"
@@ -480,8 +500,8 @@ const cancelJob = () => {
       />
     </ol>
 
-    <GameRecipes
-      :game-id="gameId"
+    <GameRecipes :key="targetId ?? 0"
+      :target-id="targetId" :game-id="gameId"
       :mods="mods"
       :restore-set="restoreSet"
       :running="running"
@@ -491,7 +511,7 @@ const cancelJob = () => {
 
     <ModPreviewDialog
       v-if="inspectResult"
-      :game-id="gameId"
+      :target-id="targetId" :game-id="gameId"
       :result="inspectResult"
       :made-for="inspectSeed?.madeFor || undefined"
       :adding="running && status?.action !== 'inspect'"

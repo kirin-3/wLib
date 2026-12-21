@@ -466,3 +466,45 @@ def test_prune_kept_versions_safety_in_use_and_crash_recovery(
     while os.path.exists(leftover_trash) and time.monotonic() < deadline:
         time.sleep(0.05)
     assert not os.path.exists(leftover_trash)
+
+
+def test_version_uninstall(env):
+    from core.database import add_game_launch_target, list_game_launch_targets
+
+    api, library, backups = env
+    old = library / "old"
+    saves = old / "saves"
+    saves.mkdir(parents=True)
+    (saves / "slot").write_bytes(b"save")
+    exe = old / "old.exe"
+    exe.touch()
+    gid = _install(library / "new", save_path_override=str(saves))
+    tid = add_game_launch_target(gid, "old", str(exe), version_kind="kept")["id"]
+    assert api.plan_game_uninstall([gid], {}, tid)["games"][0]["saves_inside_root"]
+    assert not api.uninstall_games([gid], {"target_id": True})["success"]
+    assert api.uninstall_games([gid], {"target_id": tid, "backup_saves": True})[
+        "success"
+    ]
+    assert backups.exists() and not old.exists()
+    assert get_game(gid)["exe_path"] == str(library / "new" / "Game.exe")
+    assert not list_game_launch_targets(gid)
+
+
+def test_version_bulk(env):
+    from core.database import add_game_launch_target
+
+    api, library, _ = env
+    ids = []
+    for i in range(2):
+        gid = _install(library / f"game{i}", title=f"game{i}")
+        ids.append(gid)
+        exe = library / f"old{i}" / "game.exe"
+        exe.parent.mkdir()
+        if i == 0:
+            exe.touch()
+        add_game_launch_target(gid, "old", str(exe), version_kind="installed")
+    assert all(row["versions"] for row in api.plan_game_uninstall(ids)["games"])
+    assert api.uninstall_games(ids)["failed"] == 1
+    for name in ("game", "old"):
+        assert not (library / f"{name}0").exists()
+        assert (library / f"{name}1").exists()

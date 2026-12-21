@@ -26,7 +26,7 @@ export class MockGameFiles {
   summary: MoveSummary | null = null;
   constructor(private readonly isRunning: (id: number) => boolean) {}
 
-  plan(ids: number[], overrides: Record<string, string>, dest: string | null): GameFilePlanEntry[] {
+  plan(ids: number[], overrides: Record<string, string>, dest: string | null, targetId?: number): GameFilePlanEntry[] {
     const games = readMockGames();
     const folderInUse = localStorage.getItem("wlib-mock-folder-in-use");
     return ids.map((id, index) => {
@@ -35,13 +35,25 @@ export class MockGameFiles {
       if (!game) return { ...entry, blocked_reason: "Game was not found" };
       if (!game.exe_path.trim()) return { ...entry, blocked_reason: "This game is not installed." };
       const override = overrides[String(id)];
-      const root = override || dirname(game.exe_path);
+      const versions = readMockLaunchTargets().filter(t => t.game_id === id && t.version_kind);
+      const selected = versions.find(t => t.id === targetId);
+      if (targetId && !selected) return { ...entry, blocked_reason: "Version not found." };
+      const root = override || selected?.install_root || dirname(selected?.exe_path || game.exe_path);
+      if (selected) {
+        entry.title += " · " + selected.label;
+        entry.target_id = selected.id;
+        if (within(game.exe_path, root)) entry.nested = "This folder holds the default version.";
+        else if (within(root, dirname(game.exe_path))) entry.nested = "This folder overlaps another version.";
+        entry.blocked_reason = entry.nested || "";
+      } else {
+        entry.versions = versions.flatMap(t => this.plan([id], {}, dest, t.id).map(v => ({ ...v, label: t.label })));
+      }
       entry.root = root;
       entry.root_source = override ? "override" : "exe_dir";
       const libraryFolders = readMockSettings().library_folders;
       if (libraryFolders.includes(root)) entry.reason = "Refusing to remove the library folder.";
       else if (root === "/" || root === "") entry.reason = "Refusing to remove a drive root.";
-      else if (!within(game.exe_path, root)) entry.reason = "The old folder no longer contains the game's executable.";
+      else if (!within(selected?.exe_path || game.exe_path, root)) entry.reason = "The old folder no longer contains the game's executable.";
       else if (games.some((other) => other.id !== id && other.exe_path && within(other.exe_path, root))) entry.reason = "The folder contains another library game.";
       entry.removable = !entry.reason;
       if (/rpg/i.test(game.engine ?? "")) { entry.saves_folder = `${root}/www/save`; entry.saves_inside_root = true; }
@@ -64,22 +76,27 @@ export class MockGameFiles {
         else if (games.some((other) => other.exe_path && within(other.exe_path, target))) entry.move_reason = "The target folder already exists.";
         else entry.move_reason = "";
       }
+      for (const version of entry.versions ?? []) {
+        entry.blocked_reason ||= version.blocked_reason || version.reason || version.move_reason || "";
+        if (dest && version.target === entry.target) entry.move_reason = "The target folder already exists.";
+        if (entry.size_bytes) entry.size_bytes += version.size_bytes ?? 0;
+      }
       return entry;
     });
   }
 
   uninstall(ids: number[], options: Partial<UninstallOptions>): { success: boolean; mock: true; results: UninstallResult[]; uninstalled: number; failed: number; error?: string } {
-    const plan = this.plan(ids, options.root_overrides ?? {}, null);
+    const plan = this.plan(ids, options.root_overrides ?? {}, null, options.target_id);
     const results: UninstallResult[] = plan.map((entry) => {
       const error = entry.blocked_reason || (entry.removable ? "" : entry.reason);
       return { game_id: entry.game_id, success: !error, error };
     });
     const done = new Set(results.filter((r) => r.success).map((r) => r.game_id));
     const games = readMockGames();
-    writeMockGames(options.remove_from_library
+    if (!options.target_id) writeMockGames(options.remove_from_library
       ? games.filter((g) => !done.has(g.id))
       : games.map((g) => (done.has(g.id) ? { ...g, exe_path: "", ownership: "owned" as const } : g)));
-    writeMockLaunchTargets(readMockLaunchTargets().filter((t) => !done.has(t.game_id)));
+    writeMockLaunchTargets(readMockLaunchTargets().filter((t) => !done.has(t.game_id) || (!!options.target_id && t.id !== options.target_id)));
     const failed = results.filter((r) => !r.success);
     return { success: !failed.length, mock: true, results, uninstalled: done.size, failed: failed.length, ...(failed.length ? { error: failed[0]!.error } : {}) };
   }
@@ -118,7 +135,14 @@ export class MockGameFiles {
         const job = this.current;
         const target = `${job.dest.replace(/\/+$/, "")}/${basename(job.root)}`;
         writeMockGames(readMockGames().map((g) => (g.id === job.gameId && within(g.exe_path, job.root) ? { ...g, exe_path: target + g.exe_path.slice(job.root.length) } : g)));
-        writeMockLaunchTargets(readMockLaunchTargets().map((t) => (t.game_id === job.gameId && within(t.exe_path, job.root) ? { ...t, exe_path: target + t.exe_path.slice(job.root.length) } : t)));
+        const targets = readMockLaunchTargets();
+        const roots = [job.root, ...targets.filter(t => t.game_id === job.gameId && t.version_kind).map(t => t.install_root || dirname(t.exe_path))];
+        writeMockLaunchTargets(targets.map(t => {
+          const root = roots.find(folder => within(t.exe_path, folder));
+          if (t.game_id !== job.gameId || !root) return t;
+          const nextRoot = `${job.dest.replace(/\/+$/, "")}/${basename(root)}`;
+          return { ...t, exe_path: nextRoot + t.exe_path.slice(root.length), install_root: t.version_kind ? nextRoot : "" };
+        }));
         this.finish("moved");
         this.current = null;
         if (typeof window !== "undefined") window.dispatchEvent(new Event("wlib-refresh-library"));
@@ -169,7 +193,7 @@ export class MockGameFiles {
     const ids = Array.isArray(args[0]) ? args[0].map(Number).filter(Number.isInteger) : [];
     switch (method) {
       case "plan_game_uninstall":
-        return { success: true, mock: true, games: this.plan(ids, isRecord(args[1]) ? (args[1] as Record<string, string>) : {}, null) };
+        return { success: true, mock: true, games: this.plan(ids, isRecord(args[1]) ? (args[1] as Record<string, string>) : {}, null, Number(args[2]) || undefined) };
       case "uninstall_games":
         return this.uninstall(ids, isRecord(args[1]) ? (args[1] as Partial<UninstallOptions>) : {});
       case "plan_game_move":

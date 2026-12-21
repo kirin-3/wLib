@@ -358,7 +358,7 @@ export class MockBackend {
   _mockStorage = new MockStorage(() => this._mockRunningGames.size > 0, {
     on: () => readMockSettings().catalog_optional_data,
     turnOff: () => writeMockSettings({ ...readMockSettings(), catalog_optional_data: false }),
-  });
+  }, readMockLaunchTargets);
   _mockWebPlayerExports = new Map<number, number>();
   _mockDownloads = new MockDownloads(() => this._mockRunningGames.size > 0, () => {
     const settings = readMockSettings();

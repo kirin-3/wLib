@@ -1925,6 +1925,7 @@ const bulkBusy = ref(false);
 const bulkChecking = updateCheckRunning;
 const bulkSavesBusy = ref(false);
 const bulkWineOpen = ref(false);
+const uninstallVersion = ref<number>();
 const uninstallOpen = ref(false);
 const uninstallTargets = ref<GameRecord[]>([]);
 const uninstallHiddenIds = ref<ReadonlySet<number>>(new Set());
@@ -1940,7 +1941,8 @@ const webMediaInfo = ref<WebMediaInfo | null>(null);
 const webMediaCode = ref("");
 const webMediaDialog = ref<InstanceType<typeof WebMediaDialog> | null>(null);
 const webMediaJobs = useWebMediaConversion();
-const openUninstall = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set()) => {
+const openUninstall = (targets: GameRecord[], hiddenIds: ReadonlySet<number> = new Set(), targetId?: number) => {
+  uninstallVersion.value = targetId;
   const installed = targets.filter((game) => isInstalled(game));
   if (!installed.length) { notifyError("No selected game is installed."); return; }
   uninstallTargets.value = installed;
@@ -6492,7 +6494,7 @@ onUnmounted(() => {
         :entries="findLinksReviewEntries"
         @apply="applyFindLinksReview"
       />
-      <UninstallDialog v-model="uninstallOpen" :games="uninstallTargets" :hidden-ids="uninstallHiddenIds" @confirm="confirmUninstall" />
+      <UninstallDialog :target-id="uninstallVersion" v-model="uninstallOpen" :games="uninstallTargets" :hidden-ids="uninstallHiddenIds" @confirm="confirmUninstall" />
       <MoveGameDialog v-model="moveOpen" :games="moveTargets" :hidden-ids="moveHiddenIds" @started="moveStarted" />
       <WebMediaDialog
         ref="webMediaDialog"
@@ -6549,7 +6551,7 @@ onUnmounted(() => {
         :update-check-state="shownModalUpdateState"
         :moving="!!selectedGame && !!gameMoves.moveStateFor(selectedGame.id).state"
         @remove="scheduleRemoval([$event])"
-        @uninstall="openUninstall([$event])"
+        @uninstall="(game, id) => openUninstall([game], undefined, id)"
         @move="openMove([$event])"
         @launch="launchGameFast"
         @stop="stopGame"

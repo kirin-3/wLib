@@ -342,8 +342,8 @@ function restoreGameFocus(row: Pick<StorageGameRow, "game_id">) {
   );
 }
 
-async function handleOpenGameFolder(row: StorageGameRow) {
-  await handleOpenLocation(`game:${row.game_id}`);
+async function handleOpenGameFolder(row: StorageGameRow, targetId?: number) {
+  await handleOpenLocation(targetId ? `version:${row.game_id}:${targetId}` : `game:${row.game_id}`);
 }
 
 async function handlePickGameFolder(row: StorageGameRow) {
@@ -387,7 +387,9 @@ async function handleClearGameFolder(row: StorageGameRow) {
   }
 }
 
-async function handleUninstallGame(row: StorageGameRow) {
+const uninstallVersion = ref<number>();
+async function handleUninstallGame(row: StorageGameRow, targetId?: number) {
+  uninstallVersion.value = targetId;
   const loaded = await gamesStore.refresh();
   const match = gamesStore.games.value.find((g) => g.id === row.game_id);
   // A saved report can name a game that has left the library since the scan.
@@ -659,6 +661,7 @@ onBeforeUnmount(() => {
     <UninstallDialog
       v-model="uninstallOpen"
       :games="uninstallTargets"
+      :target-id="uninstallVersion"
       @confirm="confirmUninstall"
     />
   </div>

@@ -993,7 +993,11 @@ export interface GameFilePlanEntry {
   title: string;
   /** The folder that is deleted or moved. */
   root: string;
-  root_source: "pattern" | "exe_dir" | "override" | "";
+  versions?: GameFilePlanEntry[];
+  target_id?: number | null;
+  nested?: string;
+  label?: string;
+  root_source: "stored" | "pattern" | "exe_dir" | "override" | "";
   /** The unsafe-folder guard result for `root`. */
   removable: boolean;
   reason: string;
@@ -1015,6 +1019,7 @@ export interface GameFilePlanResponse extends ApiBasicResponse {
   games?: GameFilePlanEntry[];
 }
 export interface UninstallOptions {
+  target_id?: number;
   backup_saves: boolean;
   remove_from_library: boolean;
   /** Folder chosen by the user for a game, keyed by game id. The backend checks it again. */
@@ -2686,6 +2691,7 @@ export interface StorageGameParts {
 }
 
 export interface StorageGameRow {
+  versions?: { target_id: number; label: string; root: string; nested: string; bytes: number }[];
   game_id: number;
   title: string;
   root: string;
@@ -4513,80 +4519,80 @@ class ApiService {
     return this.invoke<number[]>("get_running_games");
   }
 
-  async getUrmStatus(gameId: number): Promise<UrmStatusResponse> {
-    return this.invoke<UrmStatusResponse>("get_urm_status", gameId);
+  async getUrmStatus(gameId: number, targetId?: number): Promise<UrmStatusResponse> {
+    return this.invoke<UrmStatusResponse>("get_urm_status", gameId, targetId ?? null);
   }
 
-  async setUrmInstalled(gameId: number, installed: boolean): Promise<UrmStatusResponse> {
-    return this.invoke<UrmStatusResponse>("set_urm_installed", gameId, installed);
+  async setUrmInstalled(gameId: number, installed: boolean, targetId?: number): Promise<UrmStatusResponse> {
+    return this.invoke<UrmStatusResponse>("set_urm_installed", gameId, installed, targetId ?? null);
   }
 
   async browseUrmFile(startPath = ""): Promise<string> {
     return this.invoke<string>("browse_urm_file", startPath);
   }
 
-  async getGameToolSupport(gameId: number): Promise<GameToolSupportResponse> {
-    return this.invoke<GameToolSupportResponse>("get_game_tool_support", gameId);
+  async getGameToolSupport(gameId: number, targetId?: number): Promise<GameToolSupportResponse> {
+    return this.invoke<GameToolSupportResponse>("get_game_tool_support", gameId, targetId ?? null);
   }
 
-  async getGameTools(gameId: number): Promise<GameToolsResponse> {
-    return this.invoke<GameToolsResponse>("get_game_tools", gameId);
+  async getGameTools(gameId: number, targetId?: number): Promise<GameToolsResponse> {
+    return this.invoke<GameToolsResponse>("get_game_tools", gameId, targetId ?? null);
   }
 
-  async listBepinexVersions(gameId: number): Promise<BepInExVersions> {
-    return this.invoke<BepInExVersions>("list_bepinex_versions", gameId);
+  async listBepinexVersions(gameId: number, targetId?: number): Promise<BepInExVersions> {
+    return this.invoke<BepInExVersions>("list_bepinex_versions", gameId, targetId ?? null);
   }
-  async installBepinex(gameId: number, buildId: string): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("install_bepinex", gameId, { build_id: buildId });
+  async installBepinex(gameId: number, buildId: string, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("install_bepinex", gameId, { build_id: buildId }, targetId ?? null);
   }
-  async uninstallBepinex(gameId: number, removeUserData: boolean): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("uninstall_bepinex", gameId, { remove_user_data: removeUserData });
+  async uninstallBepinex(gameId: number, removeUserData: boolean, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("uninstall_bepinex", gameId, { remove_user_data: removeUserData }, targetId ?? null);
   }
-  async restoreBepinex(gameId: number): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("restore_bepinex", gameId);
+  async restoreBepinex(gameId: number, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("restore_bepinex", gameId, targetId ?? null);
   }
-  async getUnityDecensorState(gameId: number): Promise<UnityDecensorState> {
-    return this.invoke<UnityDecensorState>("get_unity_decensor_state", gameId);
+  async getUnityDecensorState(gameId: number, targetId?: number): Promise<UnityDecensorState> {
+    return this.invoke<UnityDecensorState>("get_unity_decensor_state", gameId, targetId ?? null);
   }
-  async scanUnityDecensor(gameId: number): Promise<DecensorScanResult> {
-    return this.invoke<DecensorScanResult>("scan_unity_decensor", gameId);
+  async scanUnityDecensor(gameId: number, targetId?: number): Promise<DecensorScanResult> {
+    return this.invoke<DecensorScanResult>("scan_unity_decensor", gameId, targetId ?? null);
   }
-  async installUnityDecensor(gameId: number, pack: DecensorPackId): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("install_unity_decensor", gameId, { pack });
+  async installUnityDecensor(gameId: number, pack: DecensorPackId, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("install_unity_decensor", gameId, { pack }, targetId ?? null);
   }
-  async nextUnityDecensorOption(gameId: number): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("next_unity_decensor_option", gameId);
+  async nextUnityDecensorOption(gameId: number, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("next_unity_decensor_option", gameId, targetId ?? null);
   }
-  async removeUnityDecensor(gameId: number): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("remove_unity_decensor", gameId);
-  }
-
-  async setRenpyConsole(gameId: number, enabled: boolean, developer: boolean): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("set_renpy_console", gameId, enabled, developer);
+  async removeUnityDecensor(gameId: number, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("remove_unity_decensor", gameId, targetId ?? null);
   }
 
-  async extractRenpyArchives(gameId: number, options: RenpyExtractOptions): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("extract_renpy_archives", gameId, options);
+  async setRenpyConsole(gameId: number, enabled: boolean, developer: boolean, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("set_renpy_console", gameId, enabled, developer, targetId ?? null);
   }
 
-  async decryptRpgmAssets(gameId: number): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("decrypt_rpgm_assets", gameId);
+  async extractRenpyArchives(gameId: number, options: RenpyExtractOptions, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("extract_renpy_archives", gameId, options, targetId ?? null);
   }
 
-  async setRpgmUseDecrypted(gameId: number, enabled: boolean): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("set_rpgm_use_decrypted", gameId, enabled);
+  async decryptRpgmAssets(gameId: number, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("decrypt_rpgm_assets", gameId, targetId ?? null);
   }
 
-  async extractRgssArchives(gameId: number, options: RgssExtractOptions): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("extract_rgss_archives", gameId, options);
+  async setRpgmUseDecrypted(gameId: number, enabled: boolean, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("set_rpgm_use_decrypted", gameId, enabled, targetId ?? null);
   }
 
-  async setRgssUseExtracted(gameId: number, enabled: boolean): Promise<GameToolResult> {
-    return this.invoke<GameToolResult>("set_rgss_use_extracted", gameId, enabled);
+  async extractRgssArchives(gameId: number, options: RgssExtractOptions, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("extract_rgss_archives", gameId, options, targetId ?? null);
   }
 
-  async getRpgmPlugins(gameId: number): Promise<RpgmPluginsState> {
-    return this.invoke<RpgmPluginsState>("get_rpgm_plugins", gameId);
+  async setRgssUseExtracted(gameId: number, enabled: boolean, targetId?: number): Promise<GameToolResult> {
+    return this.invoke<GameToolResult>("set_rgss_use_extracted", gameId, enabled, targetId ?? null);
+  }
+
+  async getRpgmPlugins(gameId: number, targetId?: number): Promise<RpgmPluginsState> {
+    return this.invoke<RpgmPluginsState>("get_rpgm_plugins", gameId, targetId ?? null);
   }
 
   // `code: "stale"` means the file changed after `revision` was loaded.
@@ -4595,37 +4601,38 @@ class ApiService {
     index: number,
     enabled: boolean,
     revision: string,
+    targetId?: number,
   ): Promise<RpgmPluginsState> {
-    return this.invoke<RpgmPluginsState>("set_rpgm_plugin_enabled", gameId, index, enabled, revision);
+    return this.invoke<RpgmPluginsState>("set_rpgm_plugin_enabled", gameId, index, enabled, revision, targetId ?? null);
   }
 
-  async restoreRpgmPlugins(gameId: number, revision: string, replaceChanged: boolean): Promise<RpgmPluginsState> {
-    return this.invoke<RpgmPluginsState>("restore_rpgm_plugins", gameId, revision, replaceChanged);
+  async restoreRpgmPlugins(gameId: number, revision: string, replaceChanged: boolean, targetId?: number): Promise<RpgmPluginsState> {
+    return this.invoke<RpgmPluginsState>("restore_rpgm_plugins", gameId, revision, replaceChanged, targetId ?? null);
   }
 
-  async getGameToolStatus(gameId: number): Promise<GameToolStatus> {
-    return this.invoke<GameToolStatus>("get_game_tool_status", gameId);
+  async getGameToolStatus(gameId: number, targetId?: number): Promise<GameToolStatus> {
+    return this.invoke<GameToolStatus>("get_game_tool_status", gameId, targetId ?? null);
   }
 
-  async cancelGameTool(gameId: number): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("cancel_game_tool", gameId);
+  async cancelGameTool(gameId: number, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_game_tool", gameId, targetId ?? null);
   }
 
   /** The game's mods; repairs an unfinished mod change first. */
-  async getGameMods(gameId: number): Promise<GameModsResponse> {
-    return this.invoke<GameModsResponse>("get_game_mods", gameId);
+  async getGameMods(gameId: number, targetId?: number): Promise<GameModsResponse> {
+    return this.invoke<GameModsResponse>("get_game_mods", gameId, targetId ?? null);
   }
 
-  async markGameModsSeen(gameId: number): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("mark_game_mods_seen", gameId);
+  async markGameModsSeen(gameId: number, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("mark_game_mods_seen", gameId, targetId ?? null);
   }
 
-  async getGameModStatus(gameId: number): Promise<GameModStatus> {
-    return this.invoke<GameModStatus>("get_game_mod_status", gameId);
+  async getGameModStatus(gameId: number, targetId?: number): Promise<GameModStatus> {
+    return this.invoke<GameModStatus>("get_game_mod_status", gameId, targetId ?? null);
   }
 
-  async cancelGameModJob(gameId: number): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("cancel_game_mod_job", gameId);
+  async cancelGameModJob(gameId: number, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_game_mod_job", gameId, targetId ?? null);
   }
 
   /** Extracts or copies a mod in the background; the preview comes in the job result. */
@@ -4633,52 +4640,56 @@ class ApiService {
     gameId: number,
     /** job_id: the download queue job the archive came from ("Add as mod"). */
     options: { kind: "file" | "folder"; path: string; password?: string; job_id?: string },
+    targetId?: number,
   ): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("inspect_mod_source", gameId, options);
+    return this.invoke<ApiBasicResponse>("inspect_mod_source", gameId, options, targetId ?? null);
   }
 
   async getModPreview(
     gameId: number,
     stagedId: string,
     choice: { root: string; target: string },
+    targetId?: number,
   ): Promise<ApiBasicResponse & { preview?: GameModPreview }> {
-    return this.invoke<ApiBasicResponse & { preview?: GameModPreview }>("get_mod_preview", gameId, stagedId, choice);
+    return this.invoke<ApiBasicResponse & { preview?: GameModPreview }>("get_mod_preview", gameId, stagedId, choice, targetId ?? null);
   }
 
-  async discardModSource(gameId: number, stagedId: string): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("discard_mod_source", gameId, stagedId);
+  async discardModSource(gameId: number, stagedId: string, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("discard_mod_source", gameId, stagedId, targetId ?? null);
   }
 
   async addGameMod(
     gameId: number,
     stagedId: string,
     options: { root: string; target: string; name: string; made_for: string; enable: boolean },
+    targetId?: number,
   ): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("add_game_mod", gameId, stagedId, options);
+    return this.invoke<ApiBasicResponse>("add_game_mod", gameId, stagedId, options, targetId ?? null);
   }
 
-  async setGameModEnabled(gameId: number, modId: string, enabled: boolean): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("set_game_mod_enabled", gameId, modId, enabled);
+  async setGameModEnabled(gameId: number, modId: string, enabled: boolean, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("set_game_mod_enabled", gameId, modId, enabled, targetId ?? null);
   }
 
-  async setGameModOrder(gameId: number, order: string[]): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("set_game_mod_order", gameId, order);
+  async setGameModOrder(gameId: number, order: string[], targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("set_game_mod_order", gameId, order, targetId ?? null);
   }
 
   async updateGameMod(
     gameId: number,
     modId: string,
     fields: { name?: string; made_for?: string },
+    targetId?: number,
   ): Promise<ApiBasicResponse & { name?: string; made_for?: string }> {
-    return this.invoke<ApiBasicResponse & { name?: string; made_for?: string }>("update_game_mod", gameId, modId, fields);
+    return this.invoke<ApiBasicResponse & { name?: string; made_for?: string }>("update_game_mod", gameId, modId, fields, targetId ?? null);
   }
 
-  async removeGameMod(gameId: number, modId: string): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("remove_game_mod", gameId, modId);
+  async removeGameMod(gameId: number, modId: string, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("remove_game_mod", gameId, modId, targetId ?? null);
   }
 
-  async restoreModsAfterUpdate(gameId: number, confirmed = false): Promise<GameModRestoreResponse> {
-    return this.invoke<GameModRestoreResponse>("restore_mods_after_update", gameId, confirmed);
+  async restoreModsAfterUpdate(gameId: number, confirmed = false, targetId?: number): Promise<GameModRestoreResponse> {
+    return this.invoke<GameModRestoreResponse>("restore_mods_after_update", gameId, confirmed, targetId ?? null);
   }
 
   async listRecipes(): Promise<ApiBasicResponse & { recipes?: InstallRecipe[] }> {
@@ -4702,13 +4713,14 @@ class ApiService {
   async makeRecipeFromMods(
     gameId: number,
     options: { mod_ids: string[]; name: string; notes: string; require_replaced: boolean },
+    targetId?: number,
   ): Promise<ApiBasicResponse & { recipe?: InstallRecipe; unhashed?: string[] }> {
-    return this.invoke<ApiBasicResponse & { recipe?: InstallRecipe; unhashed?: string[] }>("make_recipe_from_mods", gameId, options);
+    return this.invoke<ApiBasicResponse & { recipe?: InstallRecipe; unhashed?: string[] }>("make_recipe_from_mods", gameId, options, targetId ?? null);
   }
 
   /** Starts the recipe check on the game's mod job; the result comes with getRecipeApplyStatus. */
-  async checkRecipe(gameId: number, recipeId: string): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("check_recipe", gameId, recipeId);
+  async checkRecipe(gameId: number, recipeId: string, targetId?: number): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("check_recipe", gameId, recipeId, targetId ?? null);
   }
 
   /** "preview" stages the pieces, "apply" adds them as mods, "cancel" drops the staged pieces. */
@@ -4719,12 +4731,13 @@ class ApiService {
       | { step: "preview"; files: string[]; accept_warnings: boolean }
       | { step: "apply"; launch: { run_japanese_locale?: boolean; launch_target?: boolean } }
       | { step: "cancel" },
+    targetId?: number,
   ): Promise<ApiBasicResponse> {
-    return this.invoke<ApiBasicResponse>("apply_recipe", gameId, recipeId, choices);
+    return this.invoke<ApiBasicResponse>("apply_recipe", gameId, recipeId, choices, targetId ?? null);
   }
 
-  async getRecipeApplyStatus(gameId: number): Promise<GameModStatus> {
-    return this.invoke<GameModStatus>("get_recipe_apply_status", gameId);
+  async getRecipeApplyStatus(gameId: number, targetId?: number): Promise<GameModStatus> {
+    return this.invoke<GameModStatus>("get_recipe_apply_status", gameId, targetId ?? null);
   }
 
   async browseRecipeFile(startPath = ""): Promise<string> {
@@ -5290,8 +5303,8 @@ class ApiService {
     return this.invoke<LibraryFolder[]>("list_library_folders");
   }
 
-  async planGameUninstall(gameIds: number[], rootOverrides: Record<string, string> = {}): Promise<GameFilePlanResponse> {
-    return this.invoke<GameFilePlanResponse>("plan_game_uninstall", gameIds, rootOverrides);
+  async planGameUninstall(gameIds: number[], rootOverrides: Record<string, string> = {}, targetId?: number): Promise<GameFilePlanResponse> {
+    return this.invoke<GameFilePlanResponse>("plan_game_uninstall", gameIds, rootOverrides, targetId ?? null);
   }
 
   async uninstallGames(gameIds: number[], options: UninstallOptions): Promise<UninstallGamesResponse> {

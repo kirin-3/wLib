@@ -2008,7 +2008,10 @@ class LibraryMixin(ApiBase):
         return ids
 
     def plan_game_uninstall(
-        self, game_ids: object = None, root_overrides: object = None
+        self,
+        game_ids: object = None,
+        root_overrides: object = None,
+        target_id: object = None,
     ) -> dict[str, object]:
         """Each game's root, guard result, saves folder and blocked reason."""
         from core.game_files import coerce_overrides, plan_uninstall
@@ -2016,9 +2019,15 @@ class LibraryMixin(ApiBase):
         ids = self._coerce_id_list(game_ids)
         if ids is None:
             return {"success": False, "error": "Choose the games to uninstall."}
+        target = self._coerce_db_id(target_id)
+        if target_id is not None and (not target or len(ids) != 1):
+            return {"success": False, "error": "Choose one game version."}
         try:
             games = plan_uninstall(
-                ids, coerce_overrides(root_overrides), self._game_file_hooks()
+                ids,
+                coerce_overrides(root_overrides),
+                self._game_file_hooks(),
+                target_id=target,
             )
         except Exception as exc:
             return {
@@ -2065,7 +2074,7 @@ class LibraryMixin(ApiBase):
         return None
 
     def _backup_save_files_before_uninstall(
-        self, game_id: int, folder: str, files: Sequence[str]
+        self, game_id: int, folder: str, files: Sequence[str] | None = None
     ) -> str | None:
         from core.database import get_save_backup_keep
         from core.game_saves import GameSavesError, NothingToBackUpError, backup_saves
@@ -2105,8 +2114,15 @@ class LibraryMixin(ApiBase):
         opts: Mapping[str, object] = (
             cast(Mapping[str, object], options) if isinstance(options, Mapping) else {}
         )
+        target = self._coerce_db_id(opts.get("target_id"))
+        if opts.get("target_id") is not None and (
+            not target or len(ids) != 1 or opts.get("remove_from_library")
+        ):
+            return {"success": False, "error": "Choose one game version."}
         base = self._game_file_hooks()
         hooks = UninstallHooks(
+            version_saves=base.version_saves,
+            backup_version=self._backup_save_files_before_uninstall,
             running=base.running,
             busy=base.busy,
             saves_folder=base.saves_folder,
@@ -2119,6 +2135,7 @@ class LibraryMixin(ApiBase):
         results = run_uninstall(
             ids,
             coerce_overrides(opts.get("root_overrides")),
+            target_id=target,
             backup=bool(opts.get("backup_saves")),
             remove_from_library=bool(opts.get("remove_from_library")),
             hooks=hooks,
@@ -2135,7 +2152,11 @@ class LibraryMixin(ApiBase):
                         notify_storage_game_changed(
                             self,
                             res_gid,
-                            "remove" if removed_from_lib else "uninstall",
+                            "update"
+                            if target
+                            else "remove"
+                            if removed_from_lib
+                            else "uninstall",
                         )
                     except Exception as exc:
                         print(

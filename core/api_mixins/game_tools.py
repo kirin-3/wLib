@@ -9,7 +9,7 @@ from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, cast
 
-from core.game_tools import CancelFn, ProgressFn, game_tool_folder
+from core.game_tools import CancelFn, ProgressFn
 from core.api_mixins.base import ApiBase
 
 if TYPE_CHECKING:
@@ -19,21 +19,24 @@ if TYPE_CHECKING:
 
 
 class GameToolsMixin(ApiBase):
-    def _get_urm_game_dir(self, game_id: int) -> str:
-        from core.database import get_all_games
-
-        game = next((game for game in get_all_games() if game["id"] == game_id), None)
-        if game is None:
+    def _get_urm_game_dir(self, game_id: int, target_id: object = None) -> str:
+        game = self._tool_game(game_id, target_id)
+        if not game or not game[1]:
             raise ValueError("Game not found")
-        return game_tool_folder(game)
+        return game[1]
 
-    def get_urm_status(self, game_id: int) -> dict[str, object]:
+    def get_urm_status(
+        self, game_id: object, target_id: object = None
+    ) -> dict[str, object]:
         import sqlite3
 
         from core.database import get_setting
 
         try:
-            folder = self._get_urm_game_dir(game_id)
+            gid = self._coerce_db_id(game_id)
+            if gid is None:
+                return {"success": False, "error": "Game not found"}
+            folder = self._get_urm_game_dir(gid, target_id=target_id)
             raw_source = str(get_setting("urm_rpa_path") or "").strip()
             source = os.path.expanduser(raw_source) if raw_source else ""
             renpy = all(
@@ -50,7 +53,9 @@ class GameToolsMixin(ApiBase):
         except (ValueError, OSError, sqlite3.Error) as exc:
             return {"success": False, "error": str(exc)}
 
-    def set_urm_installed(self, game_id: int, installed: object) -> dict[str, object]:
+    def set_urm_installed(
+        self, game_id: object, installed: object, target_id: object = None
+    ) -> dict[str, object]:
         import shutil
         import sqlite3
         import tempfile
@@ -60,7 +65,10 @@ class GameToolsMixin(ApiBase):
 
         if not isinstance(installed, bool):
             return {"success": False, "error": "Installed must be a boolean"}
-        status = self.get_urm_status(game_id)
+        game_id = self._coerce_db_id(game_id)
+        if game_id is None:
+            return {"success": False, "error": "Game not found"}
+        status = self.get_urm_status(game_id, target_id=target_id)
         if not status.get("success"):
             return status
         if not status.get("renpy"):
@@ -76,7 +84,9 @@ class GameToolsMixin(ApiBase):
             # updated, moved or uninstalled, or another tool is busy with it.
             with self._tool_run(game_id, "urm"):
                 target = os.path.join(
-                    self._get_urm_game_dir(game_id), "game", "0x52_URM.rpa"
+                    self._get_urm_game_dir(game_id, target_id=target_id),
+                    "game",
+                    "0x52_URM.rpa",
                 )
                 if installed:
                     with tempfile.NamedTemporaryFile(
@@ -90,7 +100,7 @@ class GameToolsMixin(ApiBase):
                     os.replace(temporary, target)
                 elif os.path.lexists(target):
                     os.remove(target)
-            return self.get_urm_status(game_id)
+            return self.get_urm_status(game_id, target_id=target_id)
         except (GameToolError, ValueError, OSError, sqlite3.Error) as exc:
             return {"success": False, "error": str(exc)}
         finally:
@@ -152,7 +162,11 @@ class GameToolsMixin(ApiBase):
 
         return check
 
-    def get_game_tool_status(self, game_id: object = None) -> dict[str, object]:
+    def get_game_tool_status(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
+        if target_id is not None and self._tool_game(game_id, target_id) is None:
+            return {"success": False, "error": "Version not found."}
         coerced_id = self._coerce_db_id(game_id)
         with self._tool_lock:
             status = self._tool_status.get(coerced_id) if coerced_id else None
@@ -168,7 +182,11 @@ class GameToolsMixin(ApiBase):
                 }
             return {"success": True, **status}
 
-    def cancel_game_tool(self, game_id: object = None) -> dict[str, object]:
+    def cancel_game_tool(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
+        if target_id is not None and self._tool_game(game_id, target_id) is None:
+            return {"success": False, "error": "Version not found."}
         coerced_id = self._coerce_db_id(game_id)
         with self._tool_lock:
             status = self._tool_status.get(coerced_id) if coerced_id else None
@@ -177,18 +195,22 @@ class GameToolsMixin(ApiBase):
             status["cancel"] = True
         return {"success": True}
 
-    def get_game_tool_support(self, game_id: object = None) -> dict[str, object]:
+    def get_game_tool_support(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         from core.game_tools import detect_engine
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found", "engine": ""}
         return {"success": True, "engine": detect_engine(game[1], game[2])}
 
-    def _renpy_tools_state(self, game_id: int, folder: str) -> dict[str, object]:
+    def _renpy_tools_state(
+        self, game_id: int, folder: str, target_id: object = None
+    ) -> dict[str, object]:
         from core.renpy_tools import console_state, list_archives
 
-        urm = self.get_urm_status(game_id)
+        urm = self.get_urm_status(game_id, target_id=target_id)
         return {
             "console": console_state(folder),
             "archives": [
@@ -215,7 +237,9 @@ class GameToolsMixin(ApiBase):
             "backup": rpgm_tools.has_backup(root),
         }
 
-    def get_game_tools(self, game_id: object = None) -> dict[str, object]:
+    def get_game_tools(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         from core.game_tools import (
             ENGINE_RENPY,
             ENGINE_RGSS,
@@ -225,7 +249,7 @@ class GameToolsMixin(ApiBase):
             rpgm_data_root,
         )
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id, folder, exe_path = game
@@ -266,7 +290,9 @@ class GameToolsMixin(ApiBase):
                 return {
                     "success": True,
                     "engine": engine,
-                    "renpy": self._renpy_tools_state(coerced_id, folder),
+                    "renpy": self._renpy_tools_state(
+                        coerced_id, folder, target_id=target_id
+                    ),
                 }
             if engine == ENGINE_RGSS:
                 from core import rgss_tools
@@ -293,6 +319,7 @@ class GameToolsMixin(ApiBase):
         engine: str,
         action: str,
         body: Callable[[str, ProgressFn, CancelFn], dict[str, object]],
+        target_id: object = None,
     ) -> dict[str, object]:
         """Shared guard for every tool action: resolve, check engine, run once."""
         import sqlite3
@@ -302,7 +329,7 @@ class GameToolsMixin(ApiBase):
         from zipfile import BadZipFile
         from http.client import HTTPException
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id, folder, exe_path = game
@@ -333,11 +360,13 @@ class GameToolsMixin(ApiBase):
             return {"success": False, "error": str(exc)}
         return {"success": True, **result}
 
-    def list_bepinex_versions(self, game_id: object = None) -> dict[str, object]:
+    def list_bepinex_versions(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         import time
         from core import unity_tools
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         unity = unity_tools.detect_unity(game[1], game[2])
@@ -369,6 +398,7 @@ class GameToolsMixin(ApiBase):
         build_id: str | None,
         progress: ProgressFn,
         cancelled: CancelFn,
+        target_id: object = None,
     ) -> dict[str, object]:
         """Install a BepInEx build inside a tool run that the caller holds.
 
@@ -383,7 +413,7 @@ class GameToolsMixin(ApiBase):
             raise GameToolError("BepInEx is not supported for Linux-native Unity games")
         if not unity.arch or not unity.backend:
             raise GameToolError("Unity backend and architecture must be known")
-        versions = self.list_bepinex_versions(game_id)
+        versions = self.list_bepinex_versions(game_id, target_id=target_id)
         builds_value = versions.get("builds")
         if not isinstance(builds_value, list):
             raise GameToolError(str(versions.get("error") or "No builds available"))
@@ -440,7 +470,7 @@ class GameToolsMixin(ApiBase):
         return result
 
     def install_bepinex(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         if not isinstance(options, dict):
             return {"success": False, "error": "A build ID is required"}
@@ -448,7 +478,7 @@ class GameToolsMixin(ApiBase):
         build_id = options_map.get("build_id")
         if not isinstance(build_id, str):
             return {"success": False, "error": "A build ID is required"}
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
 
@@ -456,13 +486,21 @@ class GameToolsMixin(ApiBase):
             folder: str, progress: ProgressFn, cancelled: CancelFn
         ) -> dict[str, object]:
             return self._install_bepinex_build(
-                game_id, folder, game[2], build_id, progress, cancelled
+                game_id,
+                folder,
+                game[2],
+                build_id,
+                progress,
+                cancelled,
+                target_id=target_id,
             )
 
-        return self._run_game_tool(game_id, "unity", "bepinex_install", body)
+        return self._run_game_tool(
+            game_id, "unity", "bepinex_install", body, target_id=target_id
+        )
 
     def uninstall_bepinex(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import unity_tools
         from core.game_tools import GameToolError
@@ -472,7 +510,7 @@ class GameToolsMixin(ApiBase):
         options_map = cast(dict[str, object], options)
         if not isinstance(options_map.get("remove_user_data", False), bool):
             return {"success": False, "error": "Invalid uninstall options"}
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
 
@@ -488,13 +526,17 @@ class GameToolsMixin(ApiBase):
                 folder, bool(options_map.get("remove_user_data", False))
             )
 
-        return self._run_game_tool(game_id, "unity", "bepinex_uninstall", body)
+        return self._run_game_tool(
+            game_id, "unity", "bepinex_uninstall", body, target_id=target_id
+        )
 
-    def restore_bepinex(self, game_id: object = None) -> dict[str, object]:
+    def restore_bepinex(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         from core import unity_tools
         from core.game_tools import GameToolError
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
 
@@ -508,7 +550,9 @@ class GameToolsMixin(ApiBase):
                 )
             return unity_tools.restore(folder)
 
-        return self._run_game_tool(game_id, "unity", "bepinex_restore", body)
+        return self._run_game_tool(
+            game_id, "unity", "bepinex_restore", body, target_id=target_id
+        )
 
     # ── Unity decensor (best effort) ──
 
@@ -526,12 +570,18 @@ class GameToolsMixin(ApiBase):
             raise GameToolError("The Unity backend must be known")
         return unity
 
-    def _decensor_scan(self, game_id: int) -> ScanResult | None:
+    def _scan_key(self, game_id: int, target_id: object) -> int | tuple[int, int]:
+        tid = self._coerce_db_id(target_id)
+        return (game_id, tid) if tid else game_id
+
+    def _decensor_scan(
+        self, game_id: int, target_id: object = None
+    ) -> ScanResult | None:
         with self._tool_lock:
-            return self._decensor_scans.get(game_id)
+            return self._decensor_scans.get(self._scan_key(game_id, target_id))
 
     def _decensor_other(
-        self, game_id: int, pack: str, target: str
+        self, game_id: int, pack: str, target: str, target_id: object = None
     ) -> unity_decensor.OtherPack | None:
         """The pack "Didn't work" moves to after the last option of `pack`."""
         from core import unity_decensor
@@ -541,7 +591,9 @@ class GameToolsMixin(ApiBase):
         if build is None:
             return None
         start = (
-            unity_decensor.uud_start(self._decensor_scan(game_id), target)
+            unity_decensor.uud_start(
+                self._decensor_scan(game_id, target_id=target_id), target
+            )
             if other == "uud"
             else 0
         )
@@ -590,6 +642,7 @@ class GameToolsMixin(ApiBase):
         tried: list[tuple[str, int]] | None,
         progress: ProgressFn,
         cancelled: CancelFn,
+        target_id: object = None,
     ) -> dict[str, object]:
         """Download a pack, install BepInEx first when needed, then the pack."""
         from core import unity_decensor, unity_tools
@@ -607,7 +660,13 @@ class GameToolsMixin(ApiBase):
         warning = ""
         if target.needs_bepinex:
             result = self._install_bepinex_build(
-                game_id, folder, exe_path, None, progress, cancelled
+                game_id,
+                folder,
+                exe_path,
+                None,
+                progress,
+                cancelled,
+                target_id=target_id,
             )
             warning = str(result.get("warning") or "")
             installed = unity_tools.detect_installed(folder)
@@ -621,7 +680,9 @@ class GameToolsMixin(ApiBase):
                 )
         if start is None:
             start = (
-                unity_decensor.uud_start(self._decensor_scan(game_id), target.id)
+                unity_decensor.uud_start(
+                    self._decensor_scan(game_id, target_id=target_id), target.id
+                )
                 if pack == "uud"
                 else 0
             )
@@ -630,12 +691,14 @@ class GameToolsMixin(ApiBase):
         )
         return {**result, "warning": warning}
 
-    def scan_unity_decensor(self, game_id: object = None) -> dict[str, object]:
+    def scan_unity_decensor(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         """Read-only pre-scan of the game files; the result is kept in memory."""
         from core import unity_decensor_scan
         from core.game_tools import GameToolError
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id = game[0]
@@ -649,19 +712,25 @@ class GameToolsMixin(ApiBase):
             result = unity_decensor_scan.scan(unity.data_folder, progress, cancelled)
             with self._tool_lock:
                 if result.cancelled:
-                    _ = self._decensor_scans.pop(coerced_id, None)
+                    _ = self._decensor_scans.pop(
+                        self._scan_key(coerced_id, target_id), None
+                    )
                 else:
-                    self._decensor_scans[coerced_id] = result
+                    self._decensor_scans[self._scan_key(coerced_id, target_id)] = result
             return {"scan": result.to_dict(), "cancelled": result.cancelled}
 
-        return self._run_game_tool(game_id, "unity", "decensor_scan", body)
+        return self._run_game_tool(
+            game_id, "unity", "decensor_scan", body, target_id=target_id
+        )
 
-    def get_unity_decensor_state(self, game_id: object = None) -> dict[str, object]:
+    def get_unity_decensor_state(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         """Scan result, packs, recommendation, installed pack and log summary."""
         from core import unity_decensor, unity_tools
         from core.game_tools import ENGINE_UNITY, detect_engine
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id, folder, exe_path = game
@@ -679,7 +748,7 @@ class GameToolsMixin(ApiBase):
                 else {}
             )
             packs = unity_decensor.pack_rows(target, releases)
-            scan = self._decensor_scan(coerced_id)
+            scan = self._decensor_scan(coerced_id, target_id=target_id)
             recommendation = (
                 unity_decensor.recommend(scan, unity.backend, installed)
                 if scan is not None
@@ -696,7 +765,9 @@ class GameToolsMixin(ApiBase):
             installed_state: dict[str, object] | None = None
             if manifest is not None:
                 other = (
-                    self._decensor_other(coerced_id, manifest.pack, target.id)
+                    self._decensor_other(
+                        coerced_id, manifest.pack, target.id, target_id=target_id
+                    )
                     if target is not None
                     else None
                 )
@@ -738,7 +809,7 @@ class GameToolsMixin(ApiBase):
             return {"success": False, "error": str(exc)}
 
     def install_unity_decensor(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import unity_decensor
 
@@ -747,7 +818,7 @@ class GameToolsMixin(ApiBase):
         pack = cast(dict[str, object], options).get("pack")
         if not isinstance(pack, str) or pack not in unity_decensor.PACKS:
             return {"success": False, "error": "Unknown decensor pack"}
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id = game[0]
@@ -756,7 +827,15 @@ class GameToolsMixin(ApiBase):
             folder: str, progress: ProgressFn, cancelled: CancelFn
         ) -> dict[str, object]:
             result = self._decensor_install(
-                coerced_id, folder, game[2], pack, None, None, progress, cancelled
+                coerced_id,
+                folder,
+                game[2],
+                pack,
+                None,
+                None,
+                progress,
+                cancelled,
+                target_id=target_id,
             )
             name = unity_decensor.PACKS[pack].name
             return {
@@ -764,14 +843,18 @@ class GameToolsMixin(ApiBase):
                 "message": f"{name} is installed. Start the game to try it.",
             }
 
-        return self._run_game_tool(game_id, "unity", "decensor_install", body)
+        return self._run_game_tool(
+            game_id, "unity", "decensor_install", body, target_id=target_id
+        )
 
-    def next_unity_decensor_option(self, game_id: object = None) -> dict[str, object]:
+    def next_unity_decensor_option(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         """ "Didn't work": turn on the next option, or move to the other pack."""
         from core import unity_decensor, unity_tools
         from core.game_tools import GameToolError
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         coerced_id = game[0]
@@ -789,7 +872,9 @@ class GameToolsMixin(ApiBase):
                 unity.backend, unity_tools.detect_installed(folder)
             )
             other = (
-                self._decensor_other(coerced_id, manifest.pack, target.id)
+                self._decensor_other(
+                    coerced_id, manifest.pack, target.id, target_id=target_id
+                )
                 if target is not None
                 else None
             )
@@ -816,19 +901,24 @@ class GameToolsMixin(ApiBase):
                 manifest.tried,
                 progress,
                 cancelled,
+                target_id=target_id,
             )
             name = unity_decensor.PACKS[pack].name
             return {**result, "message": f"Moved to {name}, option {index + 1}."}
 
-        result = self._run_game_tool(game_id, "unity", "decensor_next", body)
+        result = self._run_game_tool(
+            game_id, "unity", "decensor_next", body, target_id=target_id
+        )
         if exhausted:
             result["error_code"] = "decensor_exhausted"
         return result
 
-    def remove_unity_decensor(self, game_id: object = None) -> dict[str, object]:
+    def remove_unity_decensor(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         from core import unity_decensor
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
 
@@ -839,10 +929,16 @@ class GameToolsMixin(ApiBase):
             result = unity_decensor.remove(folder)
             return {**result, "message": "The decensor pack is removed."}
 
-        return self._run_game_tool(game_id, "unity", "decensor_remove", body)
+        return self._run_game_tool(
+            game_id, "unity", "decensor_remove", body, target_id=target_id
+        )
 
     def set_renpy_console(
-        self, game_id: object = None, enabled: object = None, developer: object = False
+        self,
+        game_id: object = None,
+        enabled: object = None,
+        developer: object = False,
+        target_id: object = None,
     ) -> dict[str, object]:
         from core import renpy_tools
 
@@ -852,10 +948,12 @@ class GameToolsMixin(ApiBase):
         def body(folder: str, _p: ProgressFn, _c: CancelFn) -> dict[str, object]:
             return {"state": renpy_tools.set_console(folder, enabled, developer)}
 
-        return self._run_game_tool(game_id, "renpy", "console", body)
+        return self._run_game_tool(
+            game_id, "renpy", "console", body, target_id=target_id
+        )
 
     def extract_renpy_archives(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import renpy_tools
         from core.game_tools import format_bytes
@@ -885,9 +983,13 @@ class GameToolsMixin(ApiBase):
                 parts.append("cancelled")
             return {**result, "message": "; ".join(parts)}
 
-        return self._run_game_tool(game_id, "renpy", "extract", body)
+        return self._run_game_tool(
+            game_id, "renpy", "extract", body, target_id=target_id
+        )
 
-    def decrypt_rpgm_assets(self, game_id: object = None) -> dict[str, object]:
+    def decrypt_rpgm_assets(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         from core import rpgm_tools
         from core.game_tools import GameToolError, rpgm_data_root
 
@@ -909,10 +1011,12 @@ class GameToolsMixin(ApiBase):
                 message += "; cancelled"
             return {**result, "message": message}
 
-        return self._run_game_tool(game_id, "rpgm", "decrypt", body)
+        return self._run_game_tool(
+            game_id, "rpgm", "decrypt", body, target_id=target_id
+        )
 
     def set_rpgm_use_decrypted(
-        self, game_id: object = None, enabled: object = None
+        self, game_id: object = None, enabled: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import rpgm_tools
         from core.game_tools import GameToolError, rpgm_data_root
@@ -927,14 +1031,16 @@ class GameToolsMixin(ApiBase):
             rpgm_tools.set_use_decrypted(root, enabled)
             return {"use_decrypted": rpgm_tools.read_use_decrypted(root)}
 
-        return self._run_game_tool(game_id, "rpgm", "switch", body)
+        return self._run_game_tool(game_id, "rpgm", "switch", body, target_id=target_id)
 
-    def get_rpgm_plugins(self, game_id: object = None) -> dict[str, object]:
+    def get_rpgm_plugins(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         """The plugin list of an RPG Maker MV/MZ game; read only."""
         from core import rpgm_plugins
         from core.game_tools import ENGINE_RPGM, detect_engine, rpgm_data_root
 
-        game = self._tool_game(game_id)
+        game = self._tool_game(game_id, target_id=target_id)
         if game is None:
             return {"success": False, "error": "Game not found"}
         _coerced_id, folder, exe_path = game
@@ -957,6 +1063,7 @@ class GameToolsMixin(ApiBase):
         self,
         game_id: object,
         write: Callable[[str], dict[str, object]],
+        target_id: object = None,
     ) -> dict[str, object]:
         """Run a plugin list write under the tool guard; a stale list gets a code."""
         from core.game_tools import GameToolError, rpgm_data_root
@@ -975,7 +1082,9 @@ class GameToolsMixin(ApiBase):
                 stale = True
                 raise
 
-        result = self._run_game_tool(game_id, "rpgm", "plugins", body)
+        result = self._run_game_tool(
+            game_id, "rpgm", "plugins", body, target_id=target_id
+        )
         if stale:
             result["code"] = "stale"
         return result
@@ -986,6 +1095,7 @@ class GameToolsMixin(ApiBase):
         index: object = None,
         enabled: object = None,
         revision: object = None,
+        target_id: object = None,
     ) -> dict[str, object]:
         from core import rpgm_plugins
 
@@ -1000,6 +1110,7 @@ class GameToolsMixin(ApiBase):
             lambda root: rpgm_plugins.set_plugin_enabled(
                 root, index, enabled, revision
             ),
+            target_id=target_id,
         )
 
     def restore_rpgm_plugins(
@@ -1007,6 +1118,7 @@ class GameToolsMixin(ApiBase):
         game_id: object = None,
         revision: object = None,
         replace_changed: object = False,
+        target_id: object = None,
     ) -> dict[str, object]:
         from core import rpgm_plugins
 
@@ -1017,10 +1129,11 @@ class GameToolsMixin(ApiBase):
         return self._run_plugin_write(
             game_id,
             lambda root: rpgm_plugins.restore_plugins(root, revision, replace_changed),
+            target_id=target_id,
         )
 
     def extract_rgss_archives(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import rgss_tools
         from core.game_tools import format_bytes
@@ -1050,10 +1163,12 @@ class GameToolsMixin(ApiBase):
                 parts.append("cancelled")
             return {**result, "message": "; ".join(parts)}
 
-        return self._run_game_tool(game_id, "rgss", "extract", body)
+        return self._run_game_tool(
+            game_id, "rgss", "extract", body, target_id=target_id
+        )
 
     def set_rgss_use_extracted(
-        self, game_id: object = None, enabled: object = None
+        self, game_id: object = None, enabled: object = None, target_id: object = None
     ) -> dict[str, object]:
         from core import rgss_tools
 
@@ -1063,7 +1178,7 @@ class GameToolsMixin(ApiBase):
         def body(folder: str, _p: ProgressFn, _c: CancelFn) -> dict[str, object]:
             return {"use_extracted": rgss_tools.set_use_extracted(folder, enabled)}
 
-        return self._run_game_tool(game_id, "rgss", "switch", body)
+        return self._run_game_tool(game_id, "rgss", "switch", body, target_id=target_id)
 
     def browse_urm_file(self, start_path: str = "") -> str:
         # pywebview validates every filter label against [\w ]+, so the label

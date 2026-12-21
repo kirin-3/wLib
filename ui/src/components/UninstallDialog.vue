@@ -9,7 +9,7 @@ import PathText from "./PathText.vue";
 import { useModalKeyboard } from "../utils/modalKeyboard";
 
 const isOpen = defineModel<boolean>({ required: true });
-const props = defineProps<{ games: GameRecord[]; hiddenIds?: ReadonlySet<number> | undefined }>();
+const props = defineProps<{ games: GameRecord[]; targetId?: number | undefined; hiddenIds?: ReadonlySet<number> | undefined }>();
 const emit = defineEmits<{
   (event: "confirm", games: GameRecord[], options: UninstallOptions): void;
 }>();
@@ -45,7 +45,7 @@ const plan = async () => {
   loadError.value = "";
   loading.value = true;
   try {
-    const res = await api.planGameUninstall(props.games.map((game) => game.id), overrides.value);
+    const res = await api.planGameUninstall(props.games.map((game) => game.id), overrides.value, props.targetId);
     if (current !== request || !isOpen.value) return;
     if (!res.success) loadError.value = res.error || "Could not check the game folders.";
     const hadBackupOption = backupVisible.value;
@@ -82,6 +82,7 @@ const confirm = () => {
   const going = new Set(actionableEntries(entries.value).map((entry) => entry.game_id));
   const rootOverrides = Object.fromEntries(Object.entries(overrides.value).filter(([id]) => going.has(Number(id))));
   emit("confirm", props.games.filter((game) => going.has(game.id)), {
+    ...(props.targetId ? { target_id: props.targetId } : {}),
     backup_saves: backupVisible.value && backup.value,
     remove_from_library: removeFromLibrary.value,
     root_overrides: rootOverrides,
@@ -100,7 +101,7 @@ const confirm = () => {
             <span class="files-icon" aria-hidden="true"><IconAlertTriangle class="w-5 h-5" /></span>
             <div class="min-w-0 pt-1">
               <h3 id="uninstall-title" class="text-lg font-bold" style="color: var(--text-primary)">{{ single ? `Uninstall ${entries[0]?.title || games[0]?.title || ""}?` : !loading && goingCount && goingCount < entries.length ? `Uninstall ${goingCount} of ${entries.length} games?` : `Uninstall ${games.length} games?` }}</h3>
-              <p class="mt-1 text-sm" style="color: var(--text-secondary)">wLib deletes the folder shown for each game. You can undo for a few seconds after you confirm.</p>
+              <p class="mt-1 text-sm" style="color: var(--text-secondary)">wLib deletes the folders shown below. You can undo for a few seconds after you confirm.</p>
               <p v-if="hiddenNote" class="mt-1 text-xs font-medium" style="color: var(--text-secondary)">{{ hiddenNote }}</p>
             </div>
           </div>
@@ -116,6 +117,10 @@ const confirm = () => {
                     <span v-if="planProblem(entry)" class="files-skip-badge shrink-0">Skipped</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
+                  <div v-for="version in entry.versions" :key="version.target_id ?? version.root" class="files-path mt-1 text-xs">
+                    {{ version.label }} · <PathText :path="version.root" />
+                    <span v-if="version.saves_inside_root">Saves are inside this folder.</span>
+                  </div>
                   <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
                   <div v-if="entry.root && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">
                     <template v-if="entry.saves_inside_root">Saves are inside this folder.</template>
@@ -134,11 +139,12 @@ const confirm = () => {
               <input v-model="backup" type="checkbox" />
               Back up saves first
             </label>
-            <label class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
+            <label v-if="!targetId" class="flex items-center gap-2 text-sm" style="color: var(--text-primary)">
               <input v-model="removeFromLibrary" type="checkbox" />
               Also remove from library
             </label>
-            <p class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Owned, with its playtime, notes and status." }}</p>
+            <p v-if="targetId" class="text-xs">The default version stays installed.</p>
+            <p v-else class="text-xs" style="color: var(--text-muted)">{{ removeFromLibrary ? "The game leaves the library. Save backups stay." : "The game stays in the library as Owned, with its playtime, notes and status." }}</p>
           </div>
         </div>
         <div class="px-6 py-4 flex flex-wrap items-center justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">

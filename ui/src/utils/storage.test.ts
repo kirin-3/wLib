@@ -27,6 +27,7 @@ import {
   gameRowFlags,
   gameRowHint,
   gameRowParts,
+  otherVersionBytes,
   groupStorageCategories,
   isCleanupActionAvailable,
   labelInSentence,
@@ -115,6 +116,11 @@ test("gameRowFlags, gameRowParts and sortedStorageGames cover all flags and orde
     total_bytes: 1500,
     ...overrides,
   });
+
+  const withVersion = baseRow({ versions: [{ target_id: 8, label: "v1", root: "/games/v1", nested: "", bytes: 400 }] });
+  assert.equal(otherVersionBytes(withVersion), 400);
+  assert.equal(gameRowParts(withVersion)[0]?.bytes, 600);
+  assert.equal(otherVersionBytes(baseRow({})), 0);
 
   const flagged = baseRow({
     unsafe: true,

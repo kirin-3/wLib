@@ -9,7 +9,7 @@ import {
   formatStorageBytes,
   gameRowFlags,
   gameRowHint,
-  gameRowParts,
+  gameRowParts, otherVersionBytes,
   sortedStorageGames,
   splitLargestGames,
 } from "../../utils/storage";
@@ -20,8 +20,8 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  (event: "open-folder", game: StorageGameRow): void;
-  (event: "uninstall", game: StorageGameRow): void;
+  (event: "open-folder", game: StorageGameRow, targetId?: number): void;
+  (event: "uninstall", game: StorageGameRow, targetId?: number): void;
   (event: "pick-folder", game: StorageGameRow): void;
   (event: "clear-folder", game: StorageGameRow): void;
 }>();
@@ -196,6 +196,16 @@ function onMenuSelect(row: StorageGameRow, id: string) {
                 (not in the game total; wLib deletes it once the game is installed and seeding has stopped)
               </span>
             </div>
+            <details v-if="row.versions?.length" class="text-xs">
+              <summary class="cursor-pointer py-1" data-controller-focusable>Other versions · {{ formatStorageBytes(otherVersionBytes(row)) }}</summary>
+              <div v-for="version in row.versions" :key="version.target_id" class="flex flex-wrap items-center gap-2 py-1">
+                <strong>{{ version.label }}</strong>
+                {{ formatStorageBytes(version.bytes) }}
+                <button class="ui-card-btn" type="button" @click="emit('open-folder', row, version.target_id)">Open folder</button>
+                <span v-if="version.nested">{{ version.nested }}</span>
+                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this version</button>
+              </div>
+            </details>
           </div>
 
           <div class="game-row-side">

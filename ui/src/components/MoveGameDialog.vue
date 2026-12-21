@@ -165,6 +165,10 @@ const start = async () => {
                     <span v-if="entry.size_bytes !== null && entry.size_bytes !== undefined" class="text-xs shrink-0" style="color: var(--text-muted)">{{ formatBytes(entry.size_bytes) }}</span>
                   </div>
                   <div v-if="entry.root" class="files-path font-mono text-xs"><PathText :path="entry.root" /></div>
+                  <div v-for="version in entry.versions" :key="version.target_id ?? version.root" class="files-path mt-1 text-xs">
+                    {{ version.label }} · <PathText :path="version.root" />
+                    <span v-if="version.saves_inside_root">Saves are inside this folder.</span>
+                  </div>
                   <div v-if="entry.in_use_warning" class="mt-1 text-xs" style="color: var(--warning-text)" role="note">{{ entry.in_use_warning }}</div>
                   <div v-if="entry.target && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">To <PathText :path="entry.target" />{{ entry.same_device ? " (same drive)" : " (copied to another drive)" }}</div>
                   <div v-if="planProblem(entry)" class="files-reason mt-1 text-xs" role="note">{{ planProblem(entry) }}</div>

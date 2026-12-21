@@ -11,6 +11,7 @@ import FieldSaveFeedback from "./FieldSaveFeedback.vue";
 
 const props = defineProps<{
   gameId: number;
+  targetId?: number | undefined;
   gameVersion: string;
   mod: GameMod;
   index: number;
@@ -35,7 +36,7 @@ const name = ref(props.mod.name);
 const madeFor = ref(props.mod.made_for);
 
 const saveField = async (fields: { name?: string; made_for?: string }) => {
-  const result = await api.updateGameMod(props.gameId, props.mod.id, fields);
+  const result = await api.updateGameMod(props.gameId, props.mod.id, fields, props.targetId);
   if (result.success === false) throw new Error(result.error || "Could not save the mod.");
   emit("edited", { name: result.name ?? name.value, made_for: result.made_for ?? madeFor.value });
   return result;

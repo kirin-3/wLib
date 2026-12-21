@@ -21,7 +21,7 @@ async (page) => {
     }, { games, mods, preview, theme, extra });
     await page.reload();
     await page.evaluate(async () => {
-      const { api } = await import("/src/services/api.ts");
+      const { api } = await import(performance.getEntriesByType("resource").find(e => e.name.includes("/src/services/api.ts"))?.name ?? "/src/services/api.ts");
       api.browseArchiveFile = async () => "/downloads/Big-Uncensor-v2.zip";
       api.browseDirectory = async () => "/downloads/Translation folder";
     });
@@ -98,7 +98,7 @@ async (page) => {
     const name = rows().first().getByLabel("Mod name");
     await name.fill("Uncensor v2");
     await name.press("Enter");
-    await page.getByText("Saved").first().waitFor();
+    await page.locator(".mods-tab").getByText("Saved").first().waitFor();
     await rows().first().getByRole("button", { name: "Remove Uncensor v2" }).click();
     await page.getByRole("dialog", { name: "Remove mod?" }).getByRole("button", { name: "Remove" }).click();
     await page.locator("[data-mods-empty]").waitFor();
@@ -215,11 +215,36 @@ async (page) => {
     await seeded.waitFor({ state: "detached" });
     await closeDetail();
 
+    step = "Choose a version with the keyboard and return with a controller";
+    await start({ extra: { "wlib-mock-launch-targets": JSON.stringify([
+      { id: 9, game_id: 1, label: "v0.5", version: "0.5", version_kind: "kept", exe_path: "/games/old/Game.exe" },
+    ]) } });
+    await openMods();
+    const versionPicker = page.getByRole("combobox", { name: "Mod version" });
+    await versionPicker.waitFor();
+    check(await versionPicker.locator("option:checked").innerText() === "v0.6 (default)", "Wrong default version");
+    await versionPicker.focus();
+    await page.keyboard.press("ArrowDown");
+    check(await versionPicker.inputValue() === "9", "Keyboard did not select the older version");
+    await page.keyboard.press("Tab");
+    await page.evaluate(async () => {
+      const { dispatchController } = await import("/src/utils/controllerActions.ts");
+      dispatchController({ type: "move", direction: "left" }, () => {});
+    });
+    check(await versionPicker.evaluate(el => el === document.activeElement), "Controller did not focus the version picker");
+    await page.getByRole("button", { name: "Add mod from file" }).click();
+    await dialog.waitFor();
+    check(await dialog.getByLabel("Made for game version").inputValue() === "0.5", "Preview used the default version");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await dialog.waitFor({ state: "detached" });
+    await closeDetail();
+
     // Light and dark themes.
     step = 'Light and dark themes.';
     for (const theme of ["light", "dark"]) {
       await start({ mods: "demo", theme });
       await openMods();
+      check(await versionPicker.count() === 0, "Version picker shown without versions");
       const background = await page.evaluate(() => getComputedStyle(document.querySelector("[data-mod-id]")).backgroundColor);
       check(background && background !== "rgba(0, 0, 0, 0)", `Rows have no background in ${theme} theme`);
       await page.screenshot({ path: `/tmp/claude-1000/s/729222137328/scratchpad/mods-${theme}.png` });

@@ -3963,10 +3963,10 @@ def _moved_path(value: object, old_root: str, new_root: str) -> str | None:
         return None
     path_real = _resolved_path(raw)
     root_real = _resolved_path(old_root)
-    if path_real == root_real:
+    if os.path.normcase(path_real) == os.path.normcase(root_real):
         return new_root
     prefix = root_real.rstrip(os.sep) + os.sep
-    if not path_real.startswith(prefix):
+    if not os.path.normcase(path_real).startswith(os.path.normcase(prefix)):
         return None
     return os.path.join(new_root, os.path.relpath(path_real, root_real))
 
@@ -4014,7 +4014,7 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
         targets = cast(
             list[sqlite3.Row],
             conn.execute(
-                "SELECT id, exe_path FROM game_launch_targets WHERE game_id = ?",
+                "SELECT id, exe_path, install_root, version_kind FROM game_launch_targets WHERE game_id = ?",
                 (game_id,),
             ).fetchall(),
         )
@@ -4023,9 +4023,12 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
             moved = _moved_path(cast(object, target["exe_path"]), old_root, new_root)
             if moved is None:
                 continue
+            install_root = str(cast(object, target["install_root"]) or "")
+            if cast(object, target["version_kind"]):
+                install_root = _moved_path(install_root, old_root, new_root) or new_root
             _ = conn.execute(
-                "UPDATE game_launch_targets SET exe_path = ?, updated_at = ? WHERE id = ?",
-                (moved, now_iso, cast(object, target["id"])),
+                "UPDATE game_launch_targets SET exe_path = ?, install_root = ?, updated_at = ? WHERE id = ?",
+                (moved, install_root, now_iso, cast(object, target["id"])),
             )
             moved_targets += 1
     return {"game": changed, "targets": moved_targets}

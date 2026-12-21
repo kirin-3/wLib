@@ -6,7 +6,7 @@ Code: `core/game_mods.py` (store, planner, executor, recovery, root detection, p
 
 ## Where mods live
 
-All mod data of a game is inside the folder of the game's default executable (the same folder the Tools tab uses):
+Each version keeps its own mod data beside its executable. The Mods tab starts with the default version selected. For another version, wLib resolves the optional target ID against the game’s stored version targets.
 
 ```
 <game folder>/

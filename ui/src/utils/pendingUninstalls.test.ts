@@ -86,3 +86,14 @@ test("a cleanup warning on an uninstalled game shows a toast that names the kept
   settleUninstalls([game(6, "")]);
   for (const toast of [...toasts]) dismissToast(toast.id);
 });
+
+test("undoing a version uninstall keeps the default installed and restores the target", async () => {
+  const original = { ...game(91), launch_targets: [{ id: 12, label: "v1" }] };
+  let calls = 0;
+  scheduleUninstall([original], { ...keep, target_id: 12 }, async () => { calls++; return { success: true }; });
+  assert.equal(withPendingUninstall(original).exe_path, original.exe_path);
+  assert.deepEqual(withPendingUninstall(original).launch_targets, []);
+  await runNewestUndo();
+  assert.deepEqual(withPendingUninstall(original), original);
+  assert.equal(calls, 0);
+});

@@ -9,6 +9,7 @@ import { notifyError, notifyUndo } from "./toast.ts";
 /** Game id -> whether the uninstall also removes the game from the library. */
 export const pendingUninstalls = reactive(new Map<number, boolean>());
 // Uninstalled games stay changed until a loaded game list shows the change.
+const pendingVersions = reactive(new Map<number, number>());
 const committed = new Set<number>();
 
 export const isPendingUninstall = (id: number): boolean => pendingUninstalls.has(id);
@@ -17,12 +18,13 @@ export const isPendingUninstallRemoval = (id: number): boolean => pendingUninsta
 
 /** The game as the library shows it while its uninstall is pending: Owned and not installed. */
 export const withPendingUninstall = (game: GameRecord): GameRecord =>
+  pendingVersions.has(game.id) ? { ...game, launch_targets: (game.launch_targets ?? []).filter(t => t.id !== pendingVersions.get(game.id)) } :
   pendingUninstalls.get(game.id) === false && game.exe_path
     ? { ...game, exe_path: "", ownership: "owned", launch_targets: [] }
     : game;
 
 export const cancelUninstall = (ids: number[]): void => {
-  for (const id of ids) pendingUninstalls.delete(id);
+  for (const id of ids) { pendingUninstalls.delete(id); pendingVersions.delete(id); }
 };
 
 /** Drop the pending mark once a loaded list shows the uninstall. */
@@ -49,7 +51,9 @@ export const scheduleUninstall = (games: GameRecord[], options: UninstallOptions
   const ids = chosen.map((game) => game.id);
   if (!ids.length) return;
   for (const id of ids) pendingUninstalls.set(id, options.remove_from_library);
-  notifyUndo(uninstallToastText(chosen, options.remove_from_library), async () => cancelUninstall(ids), {
+  if (options.target_id) pendingVersions.set(ids[0]!, options.target_id);
+  const label = chosen[0]?.launch_targets?.find(t => t.id === options.target_id)?.label;
+  notifyUndo(options.target_id ? `${chosen[0]?.title} · ${label || "Version"} uninstalled.` : uninstallToastText(chosen, options.remove_from_library), async () => cancelUninstall(ids), {
     onExpire: async () => {
       const run: UninstallGames = uninstallGames || (async (list, opts) => (await import("../services/api")).api.uninstallGames(list, opts));
       let result: UninstallGamesResponse;
@@ -61,7 +65,8 @@ export const scheduleUninstall = (games: GameRecord[], options: UninstallOptions
       const results = result.results ?? ids.map((id) => ({ game_id: id, success: false, error: result.error || "" }));
       const failed = results.filter((item) => !item.success);
       for (const item of results) {
-        if (item.success) committed.add(item.game_id);
+        if (options.target_id) cancelUninstall([item.game_id]);
+        else if (item.success) committed.add(item.game_id);
         else pendingUninstalls.delete(item.game_id);
       }
       if (failed.length) {

@@ -214,10 +214,13 @@ const PART_LABELS: readonly [keyof StorageGameRow["parts"], string][] = [
   ["prefix", "Wine prefix"],
 ];
 
+export const otherVersionBytes = (row: StorageGameRow): number =>
+  row.versions?.reduce((sum, version) => sum + version.bytes, 0) ?? 0;
+
 export function gameRowParts(row: StorageGameRow): StoragePartItem[] {
   const items: StoragePartItem[] = [];
   for (const [key, label] of PART_LABELS) {
-    const bytes = row.parts[key] ?? 0;
+    const bytes = (row.parts[key] ?? 0) - (key === "game" ? otherVersionBytes(row) : 0);
     if (bytes > 0) items.push({ key, label, bytes });
   }
   return items;

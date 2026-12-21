@@ -21,6 +21,7 @@ export type RecipeJobRunner = (
 
 const props = defineProps<{
   gameId: number;
+  targetId?: number | undefined;
   mods: GameMod[];
   restoreSet: string[];
   /** A mod or recipe job runs for this game. */
@@ -65,7 +66,7 @@ const check = async (recipe: InstallRecipe, mode: "apply" | "recheck") => {
   listError.value = "";
   dialogError.value = "";
   const failed = await props.runJob(
-    () => api.checkRecipe(props.gameId, recipe.id),
+    () => api.checkRecipe(props.gameId, recipe.id, props.targetId),
     (result) => {
       if (result.success === false) listError.value = result.error || "Could not check the recipe.";
       else checkFor.value = { recipe, check: result, mode };
@@ -79,7 +80,7 @@ const preview = async (files: string[], acceptWarnings: boolean) => {
   if (!current) return;
   dialogError.value = "";
   const failed = await props.runJob(
-    () => api.applyRecipe(props.gameId, current.recipe.id, { step: "preview", files, accept_warnings: acceptWarnings }),
+    () => api.applyRecipe(props.gameId, current.recipe.id, { step: "preview", files, accept_warnings: acceptWarnings }, props.targetId),
     (result) => {
       if (result.success === false) {
         dialogError.value = result.error || "Could not read the recipe files.";
@@ -107,7 +108,7 @@ const applyRecipe = async (launch: { run_japanese_locale?: boolean; launch_targe
   if (!current) return;
   dialogError.value = "";
   const failed = await props.runJob(
-    () => api.applyRecipe(props.gameId, current.recipe.id, { step: "apply", launch }),
+    () => api.applyRecipe(props.gameId, current.recipe.id, { step: "apply", launch }, props.targetId),
     (result) => {
       previewFor.value = null;
       if (result.success === false) {
@@ -125,7 +126,7 @@ const cancelPreview = () => {
   const current = previewFor.value;
   previewFor.value = null;
   dialogError.value = "";
-  if (current) void api.applyRecipe(props.gameId, current.recipe.id, { step: "cancel" }).catch(() => null);
+  if (current) void api.applyRecipe(props.gameId, current.recipe.id, { step: "cancel" }, props.targetId).catch(() => null);
 };
 
 const restore = () => {
@@ -189,7 +190,7 @@ const makeRecipe = async (options: { mod_ids: string[]; name: string; notes: str
   makeSaving.value = true;
   makeError.value = "";
   try {
-    const result = await api.makeRecipeFromMods(props.gameId, options);
+    const result = await api.makeRecipeFromMods(props.gameId, options, props.targetId);
     if (result.success === false) {
       makeError.value = result.error || "Could not make the recipe.";
       return;

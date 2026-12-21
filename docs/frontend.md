@@ -191,6 +191,8 @@ In Updates, row checkboxes and Select all enable Download selected, Mark updated
 
 ## Uninstall and move
 
+The dialogs list every version in each game plan. Game Detail and Storage pass a single target ID to `UninstallDialog` for **Uninstall this version**. This hides the library removal option. Undo restores the hidden target, and the default stays playable. Overlapping folders show a warning in place of the separate action.
+
 The Game Detail "More actions" menu ("Move…", "Uninstall…") and the bulk Maintenance menu ("Uninstall...", "Move...") offer both actions for installed games. Both dialogs ask the backend for a plan (`planGameUninstall`, `planGameMove`) and show each game's root folder with a "Change..." button (`browseDirectory`; the backend checks the new folder again), the reason for each game that cannot go, and, for a move, the size and the target. The rules for the default of "Back up saves first", the disabled confirm button, the move progress and the summary text live in `utils/gameFiles.ts`.
 
 - `UninstallDialog.vue` shows "Back up saves first" when a listed game has a saves folder, ticked when a saves folder is inside its root, and "No save folder found" per game otherwise. "Also remove from library" is unticked by default, so the game stays as Owned. On confirm, `utils/pendingUninstalls.ts` changes the game in the list at once (Owned without an installation, or hidden) and shows an Undo toast. `uninstallGames` runs once, when the toast expires; a failed game comes back and one error toast names how many failed and the first reason. An uninstalled game whose result has a `warning` (its files could not be deleted) stays uninstalled, and the warning shows in an error toast that stays until dismissed, so the user can read the kept folder. Nothing is stored before then, so a reload shows the game as it was.
@@ -368,6 +370,8 @@ The **Random** toolbar button (`data-testid="random-game-button"`) and, in TV mo
 - **Game Detail → Compatibility**: the auto-runtime note reads "Auto detect → EasyRPG Player", or Wine with the reason (`easyrpgReasonText()` in `utils/easyrpg.ts`) and an Install link. Linux has a Default/On/Off select (`easyrpg-select`), Windows a "Play with EasyRPG" switch (`easyrpg-windows-switch`), both for RPG Maker 2000/2003 games only. The value saves as `easyrpg_mode`.
 
 ## Install recipes
+
+The Mods tab shows a version selector only when version targets exist. It starts on the default each time Game Detail opens. The selection stays in the component and follows previews, edits, jobs and recipes.
 
 - `components/GameRecipes.vue` is the Recipes section of the Mods tab: Import recipe, Make a recipe (off, with a hint below it, while the game has no mods), and per recipe Apply, Export, Delete and (after an update touched its mods, `needsCheckAgain()`) Check again. Recipes that added mods to the game come first (`sortRecipes()`).
 - Checks, previews and applies are mod jobs: `GameModsTab.vue` polls them and calls back through the `runJob` prop (job context `recipe`).
@@ -933,6 +937,8 @@ Game Detail places collection membership chips and the "+ Collection" picker in 
 The Library shows active filter chips below the toolbar, with individual removal and Clear all. Sort labels distinguish Rating from My rating, and layout controls announce their selected state.
 
 ### Storage page
+
+On Linux and Windows, games with version targets have an expandable **Other versions** line with a size, **Open folder** and **Uninstall this version** for each independent folder.
 
 `views/StorageView.vue` (route `/storage`, sidebar link **Storage** with `IconChartPie`) shows disk usage (size on disk) without measuring anything until the user chooses **Scan now** (the only button of the empty state; once a saved report is present the header shows a secondary **Scan again**). With a report the page leads with the answer: a summary strip (`data-storage-summary`: space that can be freed safely, the review and risky sizes, then total on disk, file count, report age and skipped entries) holding the page's one primary button, **Clean all safe items...**, and the **Free up space** section right under it; the category breakdown and the games list follow as supporting detail. While a scan or cleanup runs, the view polls `api.getStorageState()` every 500 ms and stops polling immediately when idle or unmounted. It displays live progress (current part, files and bytes counted, and the percent of planned folders done from `completed_units` / `total_units`, also on the `role="progressbar"`) with **Stop**, preserves the previous saved report with a stop note if stopped by the user or by starting a game, shows the report age in relative words, and reports any unreadable entries that were skipped.
 

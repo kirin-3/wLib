@@ -6,7 +6,7 @@ Sizes are size on disk (allocated space), not apparent byte length:
   deduplication for `st_nlink > 1`, no symlink following, no mount crossing.
 - Windows: iterative folder listing via `GetFileInformationByHandleEx`
   (`FileIdBothDirectoryInfo`), reparse points never entered, WOF fallback to
-  `FileStandardInfo`, and per-root `FileId` deduplication.
+  `FileStandardInfo`, and `FileId` deduplication across each game’s folders.
 
 Device-local files stored in the data folder (never exported or synced):
 - `storage-roots.json`: user-picked game folders (`{game_id: abs_folder}`).
@@ -29,7 +29,7 @@ from collections.abc import Callable, Collection, Generator, Iterator, Mapping, 
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import Literal, TypedDict, cast, final
+from typing import NotRequired, Literal, TypedDict, cast, final
 
 from core import power
 from core.catalog import package_data_files
@@ -104,6 +104,11 @@ class MeasureBudget:
     cancel: threading.Event | None = None
     seen_inodes: set[tuple[int, int]] = field(default_factory=set)
     on_progress: Callable[[int, int], None] | None = None
+
+    # Consecutive version roots can share files on one volume. Discard IDs
+    # when leaving the game, rather than retaining every file in the library.
+    windows_game: int | None = None
+    windows_ids: dict[int, set[int]] = field(default_factory=dict)
 
     def check_cancelled(self) -> None:
         if self.cancel is not None and self.cancel.is_set():
@@ -481,8 +486,14 @@ def _measure_windows(path: str, budget: MeasureBudget) -> Measure:
     total_bytes = 0
     total_files = 0
     skipped = 0
-    # Per-root FileId set keeps memory bounded by the largest measured root.
     seen_file_ids: set[int] = set()
+    if budget.windows_game is not None:
+        try:
+            device = os.stat(path).st_dev
+        except OSError:
+            pass
+        else:
+            seen_file_ids = budget.windows_ids.setdefault(device, set())
     stack: list[str] = [path]
     on_progress = budget.on_progress
 
@@ -1006,6 +1017,31 @@ class ScanUnit:
     owners: list[tuple[int, GamePart]] = field(default_factory=list)
 
 
+class VersionReport(TypedDict):
+    target_id: int
+    label: str
+    root: str
+    nested: str
+    bytes: int
+
+
+def _measure_unit(unit: ScanUnit, budget: MeasureBudget) -> Measure:
+    game_id = next((gid for gid, part in unit.owners if part == "game"), None)
+    if budget.windows_game != game_id:
+        budget.windows_ids.clear()
+        budget.windows_game = game_id
+    return measure(unit.path, budget)
+
+
+def _record_version_size(
+    versions: list[VersionReport], unit: ScanUnit, size: int
+) -> None:
+    for version in versions:
+        if not version["nested"] and _norm_real_key(version["root"]) == unit.real_key:
+            version["bytes"] = size
+            break
+
+
 @dataclass
 class GamePlanEntry:
     game_id: int
@@ -1013,6 +1049,7 @@ class GamePlanEntry:
     exe_path: str
     root_result: RootResult
     picked: bool
+    versions: list[VersionReport] = field(default_factory=list)
     shared_with_ids: list[int] = field(default_factory=list)
     shared_with: list[str] = field(default_factory=list)
 
@@ -1099,6 +1136,9 @@ def build_root_context(
 
 def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
     """Build the de-duplicated unit plan from games, settings and data folders."""
+    from core.game_files import FilesContext, game_roots
+
+    files_ctx = FilesContext(plan_input.library_folders, "", plan_input.pattern)
     data_dir = plan_input.data_dir
     ctx = build_root_context(
         plan_input.games,
@@ -1178,6 +1218,51 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
         title = str(game.get("title") or f"Game {gid}")
         exe = absolute_game_path(game.get("exe_path"))
         root_res = storage_root(game, ctx)
+        versions: list[VersionReport] = []
+        version_units: list[tuple[str, str]] = []
+        if game.get("launch_targets"):
+            default, *others = game_roots(game, files_ctx)
+            if (
+                others
+                and root_res.root
+                and not root_res.unsafe
+                and not root_res.unavailable
+            ):
+                # A Storage climb may include siblings. Keep the default tree separate.
+                if any(
+                    item.root
+                    and is_within_real(
+                        _norm_real_key(item.root), _norm_real_key(root_res.root)
+                    )
+                    for item in others
+                ):
+                    root_res = RootResult(
+                        default.root,
+                        "pattern" if default.source == "pattern" else "exe_dir",
+                    )
+            for item in others:
+                if not item.target_id:
+                    continue
+                versions.append(
+                    {
+                        "target_id": item.target_id,
+                        "label": item.label,
+                        "root": item.root,
+                        "nested": item.nested,
+                        "bytes": 0,
+                    }
+                )
+                if item.nested or not item.root or not os.path.isdir(item.root):
+                    continue
+                if _guard_reason(
+                    item.root,
+                    real_path(item.exe),
+                    [real_path(p) for p in ctx.library_folders],
+                    real_path(ctx.home_dir),
+                    list(ctx.all_game_exes.values()),
+                ):
+                    continue
+                version_units.append((item.root, item.label))
         picked = gid in plan_input.picked_roots and root_res.source == "picked"
 
         has_any_part = bool(exe)
@@ -1185,6 +1270,10 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             unit = add_unit("games", root_res.root, title, (gid, "game"))
             if unit is not None:
                 game_root_units.setdefault(unit.real_key, []).append(gid)
+
+        for folder, label in version_units:
+            _ = add_unit("games", folder, f"{title} ({label})", (gid, "game"))
+            has_any_part = True
 
         saves_dir = os.path.join(data_dir, "save-backups", str(gid))
         if os.path.isdir(saves_dir) and not os.path.islink(saves_dir):
@@ -1210,6 +1299,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                 exe_path=exe,
                 root_result=root_res,
                 picked=picked,
+                versions=versions,
             )
 
     # Custom Wine prefixes: single-game attaches to that game, multi-game goes to category only.
@@ -1398,6 +1488,7 @@ class GameStorageReport(TypedDict):
     changed: bool
     shared_with: list[str]
     shared_with_ids: list[int]
+    versions: NotRequired[list[VersionReport]]
     parts: GamePartsReport
     torrent_bytes: int
     total_bytes: int
@@ -1716,7 +1807,11 @@ class StorageScanService:
                 "prefix": 0,
             }
             if entry.root_result.unavailable and prev_row is not None:
-                prev_game_bytes = int(prev_row["parts"]["game"])
+                prev_game_bytes = max(
+                    0,
+                    int(prev_row["parts"]["game"])
+                    - sum(v["bytes"] for v in prev_row.get("versions", [])),
+                )
                 parts["game"] = prev_game_bytes
                 cat_bytes["games"] += prev_game_bytes
 
@@ -1739,11 +1834,14 @@ class StorageScanService:
                 "total_bytes": parts["game"],
             }
 
+            if entry.versions:
+                game_rows[str(gid)]["versions"] = entry.versions
+
         for index, unit in enumerate(plan.units):
             budget.check_cancelled()
             with self._state_lock:
                 self._current_label = unit.label
-            result = measure(unit.path, budget)
+            result = _measure_unit(unit, budget)
             cat_bytes[unit.category] = cat_bytes.get(unit.category, 0) + result.bytes
             cat_files[unit.category] = cat_files.get(unit.category, 0) + result.files
             total_skipped += result.skipped
@@ -1756,6 +1854,10 @@ class StorageScanService:
                     row["torrent_bytes"] += result.bytes
                 else:
                     row["parts"][part] += result.bytes
+                    if part == "game":
+                        _record_version_size(
+                            row.get("versions", []), unit, result.bytes
+                        )
 
             with self._state_lock:
                 self._completed_units = index + 1
@@ -1890,6 +1992,7 @@ class StorageScanService:
         # A folder that another game still shares stays on disk.
         if not row["shared_with_ids"]:
             cls._adjust_category(report, "games", -parts["game"])
+        _ = row.pop("versions", None)
         parts["game"] = 0
         row["total_bytes"] = (
             parts["saves"] + parts["player"] + parts["sandbox"] + parts["prefix"]
@@ -1950,7 +2053,7 @@ class StorageScanService:
                     budget.check_cancelled()
                     with self._state_lock:
                         self._current_label = unit.label
-                    res = measure(unit.path, budget)
+                    res = _measure_unit(unit, budget)
                     for gid, part in unit.owners:
                         if gid != game_id:
                             continue
@@ -1958,6 +2061,8 @@ class StorageScanService:
                             new_torrent += res.bytes
                         else:
                             new_parts[part] += res.bytes
+                            if part == "game":
+                                _record_version_size(entry.versions, unit, res.bytes)
                     with self._state_lock:
                         self._completed_units = idx + 1
 
@@ -1969,7 +2074,11 @@ class StorageScanService:
                     key = str(game_id)
                     old_row = report["games"].get(key)
                     if entry.root_result.unavailable and old_row is not None:
-                        new_parts["game"] = old_row["parts"]["game"]
+                        new_parts["game"] += max(
+                            0,
+                            old_row["parts"]["game"]
+                            - sum(v["bytes"] for v in old_row.get("versions", [])),
+                        )
 
                     cat_map = {cat["id"]: cat for cat in report["categories"]}
                     if old_row is not None:
@@ -2031,6 +2140,8 @@ class StorageScanService:
                             + new_parts["prefix"]
                         ),
                     }
+                    if entry.versions:
+                        report["games"][str(game_id)]["versions"] = entry.versions
                     recalculate_category_percents(report)
                     save_report(report, plan_input.data_dir)
         except ScanCancelled:

@@ -164,7 +164,25 @@ class StorageMixin(ApiBase):
         raw = target.strip()
         resolved = ""
 
-        if raw.startswith("game:"):
+        if raw.startswith("version:"):
+            from core.game_files import game_roots, load_context
+
+            game_key, _, target_key = raw[8:].partition(":")
+            game_id = self._coerce_db_id(game_key)
+            target_id = self._coerce_db_id(target_key)
+            game = get_game(game_id) if game_id else None
+            if game and target_id:
+                resolved = next(
+                    (
+                        v.root
+                        for v in game_roots(game, load_context())
+                        if v.target_id == target_id
+                    ),
+                    "",
+                )
+            if not resolved:
+                return {"success": False, "error": "Version not found."}
+        elif raw.startswith("game:"):
             gid = self._coerce_db_id(raw[5:])
             if gid is None:
                 return {"success": False, "error": "Game was not found"}

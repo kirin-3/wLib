@@ -114,6 +114,15 @@ def test_storage_bridge_scan_cleanup_pick_clear_and_open(
     assert api.open_storage_location(f"game:{gid}")["success"] is True
     assert opened and Path(opened[-1]).is_dir()
     assert api.open_storage_location("download_archives")["success"] is True
+    old = lib / "old"
+    old.mkdir()
+    (old / "old.exe").touch()
+    tid = database.add_game_launch_target(
+        gid, "old", str(old / "old.exe"), version_kind="kept", install_root=str(old)
+    )["id"]
+    assert api.open_storage_location(f"version:{gid}:{tid}")["success"]
+    assert Path(opened[-1]) == old
+    assert not api.open_storage_location(f"version:{gid + 1}:{tid}")["success"]
 
 
 def test_concurrent_first_requests_share_services(isolated_api):

@@ -714,3 +714,23 @@ def test_queue_restarts_when_job_added_as_worker_exits():
         assert queue.state(2) == ""
     finally:
         hold.set()
+
+
+def test_game_roots(lib):
+    library, ctx = lib
+    gid, exe = _install(library / "current")
+    game = get_game(gid)
+    assert len(gf.game_roots(game, ctx)) == 1
+    old = library / "old"
+    for folder, stored in [(old / "bin", old), (exe.parent / "nested", old)]:
+        add_game_launch_target(
+            gid,
+            folder.name,
+            str(folder / "game.exe"),
+            version_kind="installed",
+            install_root=str(stored),
+        )
+    main, kept, nested = gf.game_roots(game, ctx)
+    assert main.root == str(exe.parent)
+    assert kept.root == str(old) and not kept.nested
+    assert nested.root == str(exe.parent / "nested") and nested.nested

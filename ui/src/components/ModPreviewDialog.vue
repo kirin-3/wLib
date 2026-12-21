@@ -26,6 +26,7 @@ export interface RecipePreviewData {
 
 const props = defineProps<{
   gameId: number;
+  targetId?: number | undefined;
   /** One mod; leave out with `recipe`. */
   result?: GameModInspectResult | undefined;
   /** The staged pieces and launch options of an install recipe. */
@@ -71,7 +72,7 @@ const recount = async () => {
   loading.value = true;
   previewError.value = "";
   try {
-    const result = await api.getModPreview(props.gameId, props.result?.staged_id, { root: root.value, target: target.value });
+    const result = await api.getModPreview(props.gameId, props.result?.staged_id, { root: root.value, target: target.value }, props.targetId);
     if (request !== requestId) return;
     if (result.success === false || !result.preview) {
       previewError.value = result.error || "Could not count the mod's files.";

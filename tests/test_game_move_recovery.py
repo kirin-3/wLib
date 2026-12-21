@@ -181,3 +181,68 @@ def test_new_move_keeps_an_unread_failure():
         "first_reason": "Disk full",
     }
     assert "summary" not in queue.status()
+
+
+@pytest.mark.parametrize("copy", [False, True])
+def test_version_move(ctx, tmp_path, monkeypatch, copy):
+    import ntpath
+
+    root = tmp_path / "Library" / "current"
+    gid = _game(root)
+    old = root.parent / "previous"
+    old.mkdir()
+    (old / "game.exe").touch()
+    core.database.add_game_launch_target(
+        gid,
+        "previous",
+        str(old / "game.exe"),
+        install_root=str(old),
+        version_kind="kept",
+    )
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    clash = dest / old.name
+    clash.mkdir()
+
+    def move():
+        return gf.run_move_job(
+            gf.MoveJob(gid, str(dest)),
+            threading.Event(),
+            lambda n: None,
+            lambda n: None,
+            _hooks(),
+            ctx,
+        )
+
+    assert move().status == "skipped" and root.exists() and old.exists()
+    clash.rmdir()
+    if copy:
+        monkeypatch.setattr(gf, "_same_device", lambda a, b: False)
+        assert move().status == "moved"
+    else:
+        repoint = core.database.repoint_game_paths
+
+        def fail_second(game_id, src, dst):
+            if src == str(old):
+                raise _Crash
+            return repoint(game_id, src, dst)
+
+        monkeypatch.setattr(core.database, "repoint_game_paths", fail_second)
+        with pytest.raises(_Crash):
+            move()
+        monkeypatch.setattr(core.database, "repoint_game_paths", repoint)
+        gf.sweep_leftovers(ctx.library_folders)
+    target = core.database.list_game_launch_targets(gid)[0]
+    assert target["install_root"] == str(clash)
+    assert target["exe_path"] == str(clash / "game.exe")
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            core.database,
+            "os",
+            __import__("types").SimpleNamespace(path=ntpath, sep=ntpath.sep),
+        )
+        patch.setattr(core.database, "_resolved_path", lambda path: path)
+        assert (
+            core.database._moved_path(r"C:\Old\Game.exe", r"c:\old", r"D:\Old")
+            == r"D:\Old\Game.exe"
+        )

@@ -127,7 +127,7 @@ class RecipesMixin(ModsMixin):
         return {"success": True}
 
     def make_recipe_from_mods(
-        self, game_id: object = None, options: object = None
+        self, game_id: object = None, options: object = None, target_id: object = None
     ) -> dict[str, object]:
         """Make and store a recipe from mods of this game.
 
@@ -138,7 +138,7 @@ class RecipesMixin(ModsMixin):
         from core.recipes import RecipeError, parse_recipe, recipe_to_json, save_recipe
         from core.sources.identity import game_identities
 
-        found = self._mod_root(game_id)
+        found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
         _coerced, root, row = found
@@ -190,13 +190,13 @@ class RecipesMixin(ModsMixin):
         return [folder for folder in folders if folder]
 
     def check_recipe(
-        self, game_id: object = None, recipe_id: object = ""
+        self, game_id: object = None, recipe_id: object = "", target_id: object = None
     ) -> dict[str, object]:
         """Check a recipe against the game; the result comes with the mod job status."""
         from core.recipes import check_recipe_files, get_recipe
         from core.sources.identity import game_identities
 
-        found = self._mod_root(game_id)
+        found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
         coerced_id, root, row = found
@@ -228,7 +228,11 @@ class RecipesMixin(ModsMixin):
         )
 
     def apply_recipe(
-        self, game_id: object = None, recipe_id: object = "", choices: object = None
+        self,
+        game_id: object = None,
+        recipe_id: object = "",
+        choices: object = None,
+        target_id: object = None,
     ) -> dict[str, object]:
         """Preview, apply or cancel a recipe on the game's mod job thread.
 
@@ -239,14 +243,14 @@ class RecipesMixin(ModsMixin):
         """
         from core.recipes import get_recipe
 
-        found = self._mod_root(game_id)
+        found = self._mod_root(game_id, target_id=target_id)
         if isinstance(found, str):
             return {"success": False, "error": found}
         coerced_id, root, row = found
         payload = _options(choices)
         step = payload.get("step")
         if step == "cancel":
-            self._drop_recipe_staging(coerced_id)
+            self._drop_recipe_staging(coerced_id, root)
             return {"success": True}
         recipe = get_recipe(recipe_id) if isinstance(recipe_id, str) else None
         if recipe is None:
@@ -261,14 +265,19 @@ class RecipesMixin(ModsMixin):
             return self._apply_recipe_now(coerced_id, root, row, recipe, payload)
         return {"success": False, "error": "Unknown recipe step."}
 
-    def get_recipe_apply_status(self, game_id: object = None) -> dict[str, object]:
+    def get_recipe_apply_status(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
         """The game's mod job (recipe check, preview or apply) and its last result."""
-        return self.get_game_mod_status(game_id)
+        return self.get_game_mod_status(game_id, target_id=target_id)
 
-    def _drop_recipe_staging(self, game_id: int) -> None:
+    def _drop_recipe_staging(self, game_id: int, root: str = "") -> None:
         from core.recipe_apply import discard_pieces
 
         with self._status_lock:
+            entry = self._recipe_staged.get(game_id)
+            if root and entry and entry[1] != root:
+                return
             entry = self._recipe_staged.pop(game_id, None)
         if entry is not None:
             discard_pieces(entry[1], entry[2])

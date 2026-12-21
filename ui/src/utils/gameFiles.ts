@@ -11,11 +11,11 @@ export const actionableEntries = (entries: GameFilePlanEntry[]): GameFilePlanEnt
 
 /** "Back up saves first" shows when a listed game that can go has a saves folder. */
 export const showBackupOption = (entries: GameFilePlanEntry[]): boolean =>
-  actionableEntries(entries).some((entry) => !!entry.saves_folder);
+  actionableEntries(entries).some((entry) => !!entry.saves_folder || !!entry.versions?.some(v => v.saves_folder));
 
 /** Ticked by default when a listed game that can go has its saves inside its folder. */
 export const backupDefault = (entries: GameFilePlanEntry[]): boolean =>
-  actionableEntries(entries).some((entry) => entry.saves_inside_root);
+  actionableEntries(entries).some((entry) => entry.saves_inside_root || !!entry.versions?.some(v => v.saves_inside_root));
 
 type FileAction = "uninstall" | "move";
 

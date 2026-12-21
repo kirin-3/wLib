@@ -499,7 +499,7 @@ class ApiBase:
         ] = {}
         # Unity decensor pre-scan results, per game, until the app closes or
         # the user scans again (core.unity_decensor_scan.ScanResult).
-        self._decensor_scans: dict[int, ScanResult] = {}
+        self._decensor_scans: dict[int | tuple[int, int], ScanResult] = {}
         # Games with a save backup/import/restore in flight (one at a time per game).
         self._saves_busy: set[int] = set()
         # Subset of _saves_busy that writes into the saves folder (import/restore).
@@ -2586,14 +2586,36 @@ class ApiBase:
             games.update(running_games())
         return sorted(games)
 
-    def _tool_game(self, game_id: object) -> tuple[int, str, str] | None:
-        """(id, executable folder) from the stored row, or None for an unknown id."""
-        from core.database import get_game
+    def _version_game(
+        self, game_id: int, target_id: object
+    ) -> dict[str, object] | None:
+        """Resolve only stored versions of this game, leaving its default unchanged."""
+        from core.database import (
+            get_game,
+            get_game_launch_target,
+            is_version_launch_target,
+        )
 
+        game = get_game(game_id)
+        if game is None or target_id is None:
+            return game
+        tid = self._coerce_db_id(target_id)
+        target = get_game_launch_target(tid) if tid else None
+        if (
+            not target
+            or target["game_id"] != game_id
+            or not is_version_launch_target(target)
+        ):
+            return None
+        return {**game, "exe_path": target["exe_path"], "version": target["version"]}
+
+    def _tool_game(
+        self, game_id: object, target_id: object = None
+    ) -> tuple[int, str, str] | None:
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
             return None
-        row = get_game(coerced_id)
+        row = self._version_game(coerced_id, target_id)
         if row is None:
             return None
         try:
@@ -2711,7 +2733,7 @@ class ApiBase:
                 self._saves_writing.discard(game_id)
 
     def _saves_game_state(
-        self, game_id: object
+        self, game_id: object, version_exe: str = ""
     ) -> tuple[int, dict[str, object], str, list[dict[str, object]]] | None:
         """(id, row, effective folder, detected) from the stored row, or None."""
         from core.database import get_game
@@ -2723,6 +2745,8 @@ class ApiBase:
         row = get_game(coerced_id)
         if row is None:
             return None
+        if version_exe:
+            row["exe_path"] = version_exe
         override = str(row.get("save_path_override") or "").strip()
         detected: list[dict[str, object]] = []
         if not override:
@@ -2857,7 +2881,12 @@ class ApiBase:
             with self._status_lock:
                 return self._game_busy_reason(game_id, ignore_move=ignore_move)
 
+        def version_saves(gid: int, exe: str) -> str:
+            state = self._saves_game_state(gid, exe)
+            return state[2] if state else ""
+
         return GameHooks(
+            version_saves=version_saves,
             running=lambda game_id: game_id in self.get_running_games(),
             busy=busy,
             saves_folder=self._effective_saves_folder,
