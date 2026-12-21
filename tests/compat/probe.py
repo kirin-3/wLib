@@ -15,7 +15,15 @@ Commands (each writes JSON to the path it gets):
   a series filter preset and global launch commands; ``--source-rich``: only
   the source-rich library with every per-game preference column, protected
   blanks, two DLsite editions, an offline local game and device-local account
-  data).
+  data); ``--game-versions``: only the game-versions library with an
+  ``installed`` version, a ``kept`` version folder, an ordinary launch target,
+  version events and both new settings).
+- ``versions-state OUT`` writes the seeded game, its launch targets, version
+  events (when the table exists) and both version settings.
+- ``launch-target --title TITLE --label LABEL OUT`` launches one launch target
+  as an ordinary target through ``Api`` and waits for it to exit.
+- ``delete-target --title TITLE --label LABEL OUT`` deletes one launch target
+  through ``Api``.
 - ``export BACKUP SYNC`` writes a full backup and a sync file.
 - ``import FILE --mode backup|sync`` applies a backup or sync file.
 - ``dump OUT`` writes every game row (with links) and the settings.
@@ -1009,6 +1017,280 @@ def account_state() -> dict[str, object]:
     return {"settings": keys, "purchases": purchases}
 
 
+GAME_VERSIONS_TITLE = "Compat Game Versions"
+GAME_VERSIONS_THREAD = "100301"
+GAME_VERSIONS_SETTINGS: dict[str, str] = {
+    "previous_versions_keep": "2",
+    "backup_saves_on_version_switch": "false",
+}
+GAME_VERSIONS_EVENTS: tuple[tuple[str, str, str], ...] = (
+    ("0.8", "installed", "2026-01-01T10:00:00+00:00"),
+    ("0.9", "installed", "2026-01-02T10:00:00+00:00"),
+    ("0.8", "kept", "2026-01-02T10:00:01+00:00"),
+    ("0.9-jp", "added", "2026-01-03T10:00:00+00:00"),
+    ("0.8", "made_default", "2026-01-04T10:00:00+00:00"),
+    ("0.9", "made_default", "2026-01-05T10:00:00+00:00"),
+    ("0.7", "removed", "2026-01-06T10:00:00+00:00"),
+)
+
+
+def _write_stub_executable(path: str) -> None:
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    if sys.platform == "win32":
+        with open(path, "w", encoding="utf-8", newline="\r\n") as handle:
+            _ = handle.write("@echo off\r\nexit /b 0\r\n")
+        return
+    with open(path, "w", encoding="utf-8", newline="\n") as handle:
+        _ = handle.write("#!/bin/sh\nexit 0\n")
+    os.chmod(path, 0o755)
+
+
+def seed_game_versions(
+    root_dir: str = "", *, create_files: bool = True
+) -> dict[str, int]:
+    """Seed one game with default 0.9, kept v0.8 folder, installed JP 0.9,
+    plain target, version events and both version settings."""
+    database = _init()
+    if not root_dir:
+        root_dir = os.path.join(
+            os.path.dirname(os.path.abspath(database.DB_PATH)),
+            "compat-version-folders",
+        )
+    exe_name = "game.bat" if sys.platform == "win32" else "game.sh"
+    cfg_name = "config.bat" if sys.platform == "win32" else "config.sh"
+    if not create_files:
+        # Deterministic POSIX layout for committed static fixtures.
+        exe_name = "game.sh"
+        cfg_name = "config.sh"
+
+    def join_path(*parts: str) -> str:
+        if not create_files:
+            return "/".join(part.strip("/") for part in parts if part)
+        return os.path.join(*parts)
+
+    default_root = (
+        f"/{join_path(root_dir, 'default-0.9')}"
+        if not create_files
+        else join_path(root_dir, "default-0.9")
+    )
+    kept_root = (
+        f"/{join_path(root_dir, 'kept-0.8')}"
+        if not create_files
+        else join_path(root_dir, "kept-0.8")
+    )
+    installed_root = (
+        f"/{join_path(root_dir, 'installed-0.9-jp')}"
+        if not create_files
+        else join_path(root_dir, "installed-0.9-jp")
+    )
+    default_exe = (
+        f"{default_root}/{exe_name}"
+        if not create_files
+        else os.path.join(default_root, exe_name)
+    )
+    kept_exe = (
+        f"{kept_root}/{exe_name}"
+        if not create_files
+        else os.path.join(kept_root, exe_name)
+    )
+    installed_exe = (
+        f"{installed_root}/{exe_name}"
+        if not create_files
+        else os.path.join(installed_root, exe_name)
+    )
+    config_exe = (
+        f"{default_root}/{cfg_name}"
+        if not create_files
+        else os.path.join(default_root, cfg_name)
+    )
+
+    if create_files:
+        for exe in (default_exe, kept_exe, installed_exe, config_exe):
+            _write_stub_executable(exe)
+        with open(
+            os.path.join(kept_root, "kept-marker.txt"), "w", encoding="utf-8"
+        ) as handle:
+            _ = handle.write("kept v0.8\n")
+
+    ids = seed(
+        [
+            {
+                "key": "game_versions",
+                "title": GAME_VERSIONS_TITLE,
+                "developer": "Dev Versions",
+                "f95_url": f"https://f95zone.to/threads/compat-versions.{GAME_VERSIONS_THREAD}/",
+                "exe_path": default_exe,
+                "version": "0.9",
+                "columns": {
+                    "default_target_label": "v0.9",
+                    "latest_version": "1.0",
+                    "f95_latest_version": "1.0",
+                    "f95_latest_at": FIXED_TIME,
+                    "latest_site": "f95",
+                    "engine": "Ren'Py",
+                },
+            }
+        ]
+    )
+    game_id = ids["game_versions"]
+    targets = [
+        ("v0.8", kept_exe, 0, "0.8", kept_root, "kept"),
+        ("JP 0.9", installed_exe, 1, "0.9-jp", installed_root, "installed"),
+        ("Config", config_exe, 2, "", "", ""),
+    ]
+    with closing(database.get_connection()) as conn:
+        target_cols = set(_columns(conn, "game_launch_targets"))
+        for label, exe_path, sort_order, ver, inst_root, kind in targets:
+            values: dict[str, object] = {
+                "game_id": game_id,
+                "label": label,
+                "exe_path": exe_path,
+                "sort_order": sort_order,
+                "version": ver,
+                "install_root": inst_root,
+                "version_kind": kind,
+                "created_at": FIXED_TIME,
+                "updated_at": FIXED_TIME,
+            }
+            names = [name for name in values if name in target_cols]
+            conn.execute(
+                f"INSERT INTO game_launch_targets ({', '.join(names)}) "
+                + f"VALUES ({', '.join('?' for _ in names)})",
+                [values[name] for name in names],
+            )
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        if "game_version_events" in tables:
+            conn.executemany(
+                "INSERT INTO game_version_events (game_id, version, kind, at) "
+                + "VALUES (?, ?, ?, ?)",
+                [(game_id, ver, kind, at) for ver, kind, at in GAME_VERSIONS_EVENTS],
+            )
+        conn.executemany(
+            "INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)",
+            list(GAME_VERSIONS_SETTINGS.items()),
+        )
+        conn.commit()
+    return ids
+
+
+def versions_state() -> dict[str, object]:
+    """Read game version state (games, launch targets, events, settings)."""
+    database = _init()
+    with closing(database.get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        tables = {
+            str(row[0])
+            for row in conn.execute(
+                "SELECT name FROM sqlite_master WHERE type = 'table'"
+            ).fetchall()
+        }
+        games = [
+            {
+                "id": int(row["id"]),
+                "title": str(row["title"] or ""),
+                "version": str(row["version"] or ""),
+                "exe_path": str(row["exe_path"] or ""),
+                "default_target_label": (
+                    str(row["default_target_label"] or "")
+                    if "default_target_label" in row.keys()
+                    else ""
+                ),
+            }
+            for row in conn.execute("SELECT * FROM games ORDER BY title, id")
+        ]
+        targets: list[dict[str, object]] = []
+        if "game_launch_targets" in tables:
+            for row in conn.execute(
+                "SELECT * FROM game_launch_targets ORDER BY game_id, sort_order, id"
+            ):
+                targets.append({str(key): row[key] for key in row.keys()})
+        events: list[dict[str, object]] = []
+        if "game_version_events" in tables:
+            for row in conn.execute(
+                "SELECT game_id, version, kind, at FROM game_version_events "
+                + "ORDER BY at, id"
+            ):
+                events.append({str(key): row[key] for key in row.keys()})
+        settings = {
+            key: None
+            for key in ("previous_versions_keep", "backup_saves_on_version_switch")
+        }
+        for row in conn.execute(
+            "SELECT key, value FROM settings "
+            + "WHERE key IN ('previous_versions_keep', 'backup_saves_on_version_switch')"
+        ):
+            settings[str(row["key"])] = row["value"]
+    return {
+        "games": games,
+        "launch_targets": targets,
+        "version_events": events,
+        "settings": settings,
+    }
+
+
+def launch_target(title: str, label: str) -> dict[str, object]:
+    """Find a launch target by game title and label, launch it, and wait for exit."""
+    import time
+
+    database = _init()
+    from core.api import Api
+
+    api = Api()
+    games = [g for g in database.get_all_games() if str(g.get("title") or "") == title]
+    if len(games) != 1:
+        raise RuntimeError(f"expected one game {title!r}, found {len(games)}")
+    game_id = int(games[0]["id"])
+    targets = api.get_launch_targets(game_id)
+    matches = [t for t in targets if str(t.get("label") or "") == label]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one target {label!r}, found {targets!r}")
+    target = matches[0]
+    result = api.launch_game(
+        game_id,
+        exe_path=str(target["exe_path"]),
+        launch_mode="native",
+    )
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline and game_id in api.launcher.get_running_games():
+        time.sleep(0.05)
+    # Give the monitor thread a brief moment to record the finished session.
+    time.sleep(0.15)
+    with closing(database.get_connection()) as conn:
+        sessions = int(
+            conn.execute(
+                "SELECT COUNT(*) FROM play_sessions WHERE game_id = ?", (game_id,)
+            ).fetchone()[0]
+        )
+    return {
+        "target": dict(target),
+        "launch_result": dict(result),
+        "sessions": sessions,
+    }
+
+
+def delete_target(title: str, label: str) -> dict[str, object]:
+    """Delete one launch target by game title and label through Api."""
+    database = _init()
+    from core.api import Api
+
+    api = Api()
+    games = [g for g in database.get_all_games() if str(g.get("title") or "") == title]
+    if len(games) != 1:
+        raise RuntimeError(f"expected one game {title!r}, found {len(games)}")
+    game_id = int(games[0]["id"])
+    targets = api.get_launch_targets(game_id)
+    matches = [t for t in targets if str(t.get("label") or "") == label]
+    if len(matches) != 1:
+        raise RuntimeError(f"expected one target {label!r}, found {targets!r}")
+    result = api.delete_launch_target(int(matches[0]["id"]))
+    return {"deleted": label, "result": dict(result)}
+
+
 def seed_lc_writer() -> None:
     database = _init()
     game_id = database.add_game(
@@ -1537,6 +1819,9 @@ def main(argv: list[str]) -> int:
     seed_cmd.add_argument("--link-sites-game", action="store_true")
     seed_cmd.add_argument("--library-features", action="store_true")
     seed_cmd.add_argument("--source-rich", action="store_true")
+    seed_cmd.add_argument("--game-versions", action="store_true")
+    seed_cmd.add_argument("--versions-root", default="")
+    seed_cmd.add_argument("--no-files", action="store_true")
     _ = commands.add_parser("seed-lc-writer")
     export_cmd = commands.add_parser("export")
     export_cmd.add_argument("backup")
@@ -1590,6 +1875,16 @@ def main(argv: list[str]) -> int:
     account_cmd.add_argument("out")
     where_cmd = commands.add_parser("where")
     where_cmd.add_argument("out")
+    ver_state_cmd = commands.add_parser("versions-state")
+    ver_state_cmd.add_argument("out")
+    launch_target_cmd = commands.add_parser("launch-target")
+    launch_target_cmd.add_argument("--title", required=True)
+    launch_target_cmd.add_argument("--label", required=True)
+    launch_target_cmd.add_argument("out")
+    delete_target_cmd = commands.add_parser("delete-target")
+    delete_target_cmd.add_argument("--title", required=True)
+    delete_target_cmd.add_argument("--label", required=True)
+    delete_target_cmd.add_argument("out")
     args = parser.parse_args(argv)
 
     if args.command == "seed":
@@ -1598,6 +1893,10 @@ def main(argv: list[str]) -> int:
             games = [LINK_SITES_GAME]
         if args.source_rich:
             ids = seed_source_rich()
+        elif args.game_versions:
+            ids = seed_game_versions(
+                root_dir=args.versions_root, create_files=not args.no_files
+            )
         elif args.library_features:
             ids = seed_library_features()
         else:
@@ -1654,6 +1953,16 @@ def main(argv: list[str]) -> int:
                 "home": os.path.expanduser("~"),
             },
         )
+    elif args.command == "versions-state":
+        _write(args.out, versions_state())
+    elif args.command == "launch-target":
+        _write(args.out, launch_target(args.title, args.label))
+        sys.stdout.flush()
+        os._exit(0)
+    elif args.command == "delete-target":
+        _write(args.out, delete_target(args.title, args.label))
+        sys.stdout.flush()
+        os._exit(0)
     elif args.command == "queue":
         _write(args.out, queue(list(args.remove)))
         # Api() leaves worker threads; end without waiting for them.

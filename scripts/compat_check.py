@@ -58,6 +58,14 @@ network access, and checks:
    finds the patched game; this tree shows the same Discover cards,
    identities, tags, values and indexes in every case, and removing the
    packages leaves the core and no gallery reference.
+11. game versions: a game with default 0.9, a kept version folder "v0.8", an
+   installed version "JP 0.9", an ordinary target "Config", version events and
+   both version settings. The baseline imports the backup (with version targets
+   as ordinary targets keeping name and executable), exports it back without
+   losing version data on this tree, opens the database and launches "v0.8" as
+   an ordinary target, and when this tree reopens the database every target the
+   baseline did not delete keeps its version, install folder and version kind,
+   along with version events and both settings.
 
 Usage: python scripts/compat_check.py [--baseline v1.3.0] [--only NAME ...]
 """
@@ -80,6 +88,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 from compat_tools import (  # noqa: E402
     BASELINE_TAG,
+    FIXTURES_DIR,
     PROBE,
     Home,
     NotIsolated,
@@ -687,6 +696,57 @@ def _schema_problems(
     return problems
 
 
+# Additive schema introduced by Milestone 3 (game versions). Checking it here
+# ensures dropping or renaming a version column fails the schema diff even while
+# BASELINE_TAG precedes Milestone 3.
+REQUIRED_VERSION_SCHEMA: Mapping[str, Mapping[str, object]] = {
+    "table:game_launch_targets": {
+        "type": "table",
+        "columns": {
+            "version": "TEXT",
+            "install_root": "TEXT",
+            "version_kind": "TEXT",
+        },
+    },
+    "table:game_version_events": {
+        "type": "table",
+        "columns": {
+            "id": "INTEGER",
+            "game_id": "INTEGER",
+            "version": "TEXT",
+            "kind": "TEXT",
+            "at": "TEXT",
+        },
+    },
+    "index:idx_game_version_events_game_at": {
+        "type": "index",
+        "columns": ["game_id", "at"],
+    },
+}
+
+
+def _added_columns(
+    baseline_schema: Mapping[str, object], schema: Mapping[str, object]
+) -> list[str]:
+    added: list[str] = []
+    for object_key, current_entry in sorted(schema.items()):
+        baseline_entry = baseline_schema.get(object_key)
+        if not isinstance(current_entry, Mapping) or not isinstance(
+            baseline_entry, Mapping
+        ):
+            continue
+        if current_entry.get("type") != "table":
+            continue
+        old_cols = baseline_entry.get("columns")
+        new_cols = current_entry.get("columns")
+        if not isinstance(old_cols, Mapping) or not isinstance(new_cols, Mapping):
+            continue
+        table = object_key.partition(":")[2]
+        for col in sorted(set(new_cols) - set(old_cols)):
+            added.append(f"{table}.{col}")
+    return added
+
+
 def check_schema(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     old_home = new_home(scratch, "schema-baseline")
     baseline_schema = probe_json(baseline, old_home, "schema")
@@ -702,8 +762,13 @@ def check_schema(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
             problems.append(f"schema {name}: probe returned no object")
             continue
         problems += _schema_problems(f"schema {name}", baseline_schema, schema)
+        problems += _schema_problems(
+            f"schema {name} (game versions)", REQUIRED_VERSION_SCHEMA, schema
+        )
         added = sorted(set(schema) - set(baseline_schema))
+        added_cols = _added_columns(baseline_schema, schema)
         print(f"schema {name}: only here: {', '.join(added) or 'nothing'}")
+        print(f"schema {name}: added columns: {', '.join(added_cols) or 'nothing'}")
     return problems
 
 
@@ -2034,6 +2099,248 @@ def _rich_sync_problems(
     return problems
 
 
+GAME_VERSIONS_TITLE = str(_PROBE["GAME_VERSIONS_TITLE"])
+GAME_VERSIONS_EVENTS = tuple(
+    cast(Sequence[tuple[str, str, str]], _PROBE["GAME_VERSIONS_EVENTS"])
+)
+
+
+def _targets_by_label(state: object) -> dict[str, dict[str, object]]:
+    if not isinstance(state, Mapping):
+        raise CheckFailed("versions-state probe returned no object")
+    raw = state.get("launch_targets")
+    if not isinstance(raw, list):
+        raise CheckFailed("versions-state probe returned no launch_targets")
+    result: dict[str, dict[str, object]] = {}
+    for item in raw:
+        if isinstance(item, Mapping):
+            label = str(item.get("label") or "")
+            result[label] = dict(item)
+    return result
+
+
+def _event_tuples(state: object) -> list[tuple[str, str, str]]:
+    if not isinstance(state, Mapping):
+        return []
+    raw = state.get("version_events")
+    if not isinstance(raw, list):
+        return []
+    return [
+        (
+            str(item.get("version") or ""),
+            str(item.get("kind") or ""),
+            str(item.get("at") or ""),
+        )
+        for item in raw
+        if isinstance(item, Mapping)
+    ]
+
+
+def check_game_versions(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
+    """Game versions across releases (verify-game-version-integration).
+
+    Checks:
+    1. Backup with version targets (both generated here and the committed
+       fixture) imports into the baseline with each version target as an
+       ordinary target keeping the same name and executable; exporting back
+       into this tree keeps version data. Sync never carries launch targets
+       or device-local version data.
+    2. Downgrade and back: the baseline opens a database with default 0.9,
+       kept "v0.8", installed "JP 0.9" and plain "Config", launches "v0.8"
+       as an ordinary target, deletes "Config", and when this tree reopens
+       the database, "v0.8" and "JP 0.9" keep their version, install folder
+       and kind, along with version events and both settings.
+    """
+    problems: list[str] = []
+    here = new_home(scratch, "versions-current")
+    folders_root = scratch / "versions-folders"
+    _ = probe(
+        current,
+        here,
+        "seed",
+        "--game-versions",
+        "--versions-root",
+        str(folders_root),
+    )
+    original_state = probe_json(current, here, "versions-state")
+    original_targets = _targets_by_label(original_state)
+    if set(original_targets) != {"v0.8", "JP 0.9", "Config"}:
+        return [f"game versions: seeded targets {sorted(original_targets)}"]
+    if _event_tuples(original_state) != list(GAME_VERSIONS_EVENTS):
+        problems.append("game versions: seeded version events did not match")
+
+    backup = here.path / "versions-backup.json"
+    sync = here.path / "versions-sync.json"
+    _ = probe(current, here, "export", str(backup), str(sync))
+    for path in (backup, sync):
+        text = path.read_text(encoding="utf-8")
+        if "previous_versions_keep" in text:
+            problems.append(f"game versions: {path.name} holds previous_versions_keep")
+        if "game_version_events" in text or "version_events" in text:
+            problems.append(f"game versions: {path.name} holds version events")
+    backup_data = json.loads(backup.read_text(encoding="utf-8"))
+    sync_data = json.loads(sync.read_text(encoding="utf-8"))
+    for label, data in (("backup", backup_data), ("sync", sync_data)):
+        general = (data.get("settings") or {}).get("general") or {}
+        if general.get("backup_saves_on_version_switch") != "false":
+            problems.append(
+                f"game versions: {label} missing backup_saves_on_version_switch='false'"
+            )
+    if any("launch_targets" in g for g in sync_data.get("games") or []):
+        problems.append("game versions: sync file carries launch_targets")
+
+    # 1. Backup into the baseline: generated backup and committed fixture.
+    backup_inputs: list[tuple[str, Path, Mapping[str, dict[str, object]] | None]] = [
+        ("generated backup", backup, original_targets)
+    ]
+    committed = FIXTURES_DIR / "backup-game-versions.json"
+    if committed.is_file():
+        backup_inputs.append(("committed fixture", committed, None))
+    else:
+        problems.append(f"game versions: missing committed fixture {committed.name}")
+
+    for label, path, expected_targets in backup_inputs:
+        there = new_home(scratch, f"versions-baseline-{label.replace(' ', '-')}")
+        try:
+            _ = probe(baseline, there, "import", str(path), "--mode", "backup")
+            state = probe_json(baseline, there, "versions-state")
+            got_targets = _targets_by_label(state)
+        except (RuntimeError, CheckFailed) as exc:
+            problems.append(f"game versions: {label} into {baseline.name}: {exc}")
+            continue
+        if set(got_targets) != {"v0.8", "JP 0.9", "Config"}:
+            problems.append(
+                f"game versions: {label} into {baseline.name} targets {sorted(got_targets)}"
+            )
+            continue
+        if expected_targets is not None:
+            for name, want in expected_targets.items():
+                got = got_targets[name]
+                if got.get("exe_path") != want.get("exe_path"):
+                    problems.append(
+                        f"game versions: {label}: {name} exe_path "
+                        + f"{got.get('exe_path')!r} != {want.get('exe_path')!r}"
+                    )
+            # Round trip back from baseline into current library keeps version fields.
+            back = there.path / "back.json"
+            back_sync = there.path / "back-sync.json"
+            try:
+                _ = probe(baseline, there, "export", str(back), str(back_sync))
+                back_home = new_home(scratch, "versions-back")
+                _ = shutil.copytree(
+                    here.data_dir, back_home.data_dir, dirs_exist_ok=True
+                )
+                _ = probe(current, back_home, "import", str(back), "--mode", "backup")
+                back_targets = _targets_by_label(
+                    probe_json(current, back_home, "versions-state")
+                )
+            except (RuntimeError, CheckFailed) as exc:
+                problems.append(f"game versions: backup back into current: {exc}")
+                continue
+            for name in ("v0.8", "JP 0.9", "Config"):
+                for col in ("exe_path", "version", "install_root", "version_kind"):
+                    if back_targets.get(name, {}).get(col) != expected_targets[
+                        name
+                    ].get(col):
+                        problems.append(
+                            f"game versions: backup back: {name}.{col} "
+                            + f"{back_targets.get(name, {}).get(col)!r} != "
+                            + f"{expected_targets[name].get(col)!r}"
+                        )
+
+    # Sync file into baseline succeeds.
+    sync_there = new_home(scratch, "versions-baseline-sync")
+    try:
+        _ = probe(baseline, sync_there, "import", str(sync), "--mode", "sync")
+    except RuntimeError as exc:
+        problems.append(f"game versions: sync into {baseline.name}: {exc}")
+
+    # 2. Downgrade and back: baseline opens DB, launches "v0.8" as an ordinary
+    #    target, deletes "Config", then current reopens the DB.
+    down = new_home(scratch, "versions-downgrade")
+    shutil.rmtree(down.data_dir)
+    _ = shutil.copytree(here.data_dir, down.data_dir)
+    try:
+        base_state = probe_json(baseline, down, "versions-state")
+        base_targets = _targets_by_label(base_state)
+        if set(base_targets) != {"v0.8", "JP 0.9", "Config"}:
+            problems.append(
+                f"game versions: downgrade: {baseline.name} sees {sorted(base_targets)}"
+            )
+        launched = probe_json(
+            baseline,
+            down,
+            "launch-target",
+            "--title",
+            GAME_VERSIONS_TITLE,
+            "--label",
+            "v0.8",
+        )
+        if not isinstance(launched, Mapping) or not isinstance(
+            launched.get("launch_result"), Mapping
+        ):
+            problems.append(f"game versions: downgrade launch returned {launched!r}")
+        elif (
+            cast(Mapping[str, object], launched["launch_result"]).get("success")
+            is not True
+        ):
+            problems.append(
+                f"game versions: {baseline.name} failed to launch v0.8: "
+                + repr(launched["launch_result"])
+            )
+        deleted = probe_json(
+            baseline,
+            down,
+            "delete-target",
+            "--title",
+            GAME_VERSIONS_TITLE,
+            "--label",
+            "Config",
+        )
+        if (
+            not isinstance(deleted, Mapping)
+            or not isinstance(deleted.get("result"), Mapping)
+            or cast(Mapping[str, object], deleted["result"]).get("success") is not True
+        ):
+            problems.append(
+                f"game versions: downgrade delete Config failed: {deleted!r}"
+            )
+        reopened = probe_json(current, down, "versions-state")
+    except (RuntimeError, CheckFailed) as exc:
+        return [*problems, f"game versions: downgrade: {exc}"]
+
+    reopened_targets = _targets_by_label(reopened)
+    if set(reopened_targets) != {"v0.8", "JP 0.9"}:
+        problems.append(
+            f"game versions: reopened targets {sorted(reopened_targets)}, "
+            + "expected ['JP 0.9', 'v0.8']"
+        )
+    else:
+        for name in ("v0.8", "JP 0.9"):
+            for col in ("exe_path", "version", "install_root", "version_kind"):
+                if reopened_targets[name].get(col) != original_targets[name].get(col):
+                    problems.append(
+                        f"game versions: reopened {name}.{col} is "
+                        + f"{reopened_targets[name].get(col)!r}, expected "
+                        + f"{original_targets[name].get(col)!r}"
+                    )
+    if _event_tuples(reopened) != list(GAME_VERSIONS_EVENTS):
+        problems.append("game versions: downgrade lost or changed version events")
+    reopened_settings = (
+        reopened.get("settings") if isinstance(reopened, Mapping) else {}
+    )
+    if reopened_settings != {
+        "previous_versions_keep": "2",
+        "backup_saves_on_version_switch": "false",
+    }:
+        problems.append(
+            f"game versions: reopened settings {reopened_settings!r} changed"
+        )
+    if not (folders_root / "kept-0.8" / "kept-marker.txt").is_file():
+        problems.append("game versions: kept version folder was lost")
+    return problems
+
+
 CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "new-files": check_new_files_into_baseline,
     "downgrade": check_database_downgrade,
@@ -2045,6 +2352,7 @@ CHECKS: dict[str, Callable[[Path, Tree, Tree], list[str]]] = {
     "catalog-patch": check_catalog_patch,
     "source-rich": check_source_rich,
     "catalog-delivery": check_catalog_delivery,
+    "game-versions": check_game_versions,
 }
 
 
