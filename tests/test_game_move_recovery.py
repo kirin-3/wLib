@@ -246,3 +246,33 @@ def test_version_move(ctx, tmp_path, monkeypatch, copy):
             core.database._moved_path(r"C:\Old\Game.exe", r"c:\old", r"D:\Old")
             == r"D:\Old\Game.exe"
         )
+
+
+def test_move_takes_a_version_inside_the_default(ctx, tmp_path):
+    root = tmp_path / "Library" / "current"
+    gid = _game(root)
+    inner = root / "v2"
+    inner.mkdir()
+    (inner / "game.exe").touch()
+    core.database.add_game_launch_target(
+        gid,
+        "v2",
+        str(inner / "game.exe"),
+        install_root=str(inner),
+        version_kind="installed",
+    )
+    dest = tmp_path / "dest"
+    dest.mkdir()
+    outcome = gf.run_move_job(
+        gf.MoveJob(gid, str(dest)),
+        threading.Event(),
+        lambda n: None,
+        lambda n: None,
+        _hooks(),
+        ctx,
+    )
+    assert outcome.status == "moved", outcome
+    target = core.database.list_game_launch_targets(gid)[0]
+    assert target["install_root"] == str(dest / "current" / "v2")
+    assert target["exe_path"] == str(dest / "current" / "v2" / "game.exe")
+    assert (dest / "current" / "v2" / "game.exe").exists()

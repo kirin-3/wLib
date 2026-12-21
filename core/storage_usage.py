@@ -1023,6 +1023,8 @@ class VersionReport(TypedDict):
     root: str
     nested: str
     bytes: int
+    # Measured as its own folder: false when its files count with an outer folder.
+    measured: NotRequired[bool]
 
 
 def _measure_unit(unit: ScanUnit, budget: MeasureBudget) -> Measure:
@@ -1037,7 +1039,7 @@ def _record_version_size(
     versions: list[VersionReport], unit: ScanUnit, size: int
 ) -> None:
     for version in versions:
-        if not version["nested"] and _norm_real_key(version["root"]) == unit.real_key:
+        if version.get("measured") and _norm_real_key(version["root"]) == unit.real_key:
             version["bytes"] = size
             break
 
@@ -1243,16 +1245,18 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
             for item in others:
                 if not item.target_id:
                     continue
-                versions.append(
-                    {
-                        "target_id": item.target_id,
-                        "label": item.label,
-                        "root": item.root,
-                        "nested": item.nested,
-                        "bytes": 0,
-                    }
-                )
-                if item.nested or not item.root or not os.path.isdir(item.root):
+                version: VersionReport = {
+                    "target_id": item.target_id,
+                    "label": item.label,
+                    "root": item.root,
+                    "nested": item.nested,
+                    "bytes": 0,
+                }
+                versions.append(version)
+                # A covered version counts with its outer folder.
+                if item.covered or item.holds_default:
+                    continue
+                if not item.root or not os.path.isdir(item.root):
                     continue
                 if _guard_reason(
                     item.root,
@@ -1262,6 +1266,7 @@ def build_scan_plan(plan_input: PlanInput) -> ScanPlan:
                     list(ctx.all_game_exes.values()),
                 ):
                     continue
+                version["measured"] = True
                 version_units.append((item.root, item.label))
         picked = gid in plan_input.picked_roots and root_res.source == "picked"
 

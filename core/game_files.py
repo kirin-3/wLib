@@ -450,7 +450,13 @@ class GameRoot:
     exe: str
     target_id: int | None = None
     label: str = ""
+    # Why this version cannot be uninstalled alone ("" when it can).
     nested: str = ""
+    # Inside the default folder or another version folder: actions on the
+    # whole game handle it with that folder, never on its own.
+    covered: bool = False
+    # Holds the default folder: actions on the whole game refuse it.
+    holds_default: bool = False
 
 
 def game_roots(
@@ -490,21 +496,37 @@ def game_roots(
         if override and target_id == target["id"]:
             folder, origin = override, "override"
         roots.append(GameRoot(folder, origin, exe, target["id"], target["label"]))
-    for item in roots[1:]:
-        for other in roots:
-            if item is other or not item.root or not other.root:
-                continue
-            a, b = (
-                os.path.normcase(real_path(item.root)),
-                os.path.normcase(real_path(other.root)),
+    keys = [
+        os.path.normcase(real_path(item.root)) if item.root else "" for item in roots
+    ]
+    for index, item in enumerate(roots[1:], start=1):
+        key = keys[index]
+        if not key:
+            continue
+        if keys[0] and is_within_real(key, keys[0]):
+            item.covered = True
+            item.nested = (
+                "This folder holds the default version."
+                if key == keys[0]
+                else "This folder is inside the default version's folder."
             )
-            if is_within_real(b, a) or is_within_real(a, b):
-                item.nested = (
-                    "This folder holds the default version."
-                    if other is roots[0] and is_within_real(b, a)
-                    else "This folder overlaps another version."
-                )
+            continue
+        if keys[0] and is_within_real(keys[0], key):
+            item.holds_default = True
+            item.nested = "This folder holds the default version."
+            continue
+        for other_index, other_key in enumerate(keys[1:], start=1):
+            if other_index == index or not other_key:
+                continue
+            # Of two versions in one folder, the first one stands for both.
+            if is_within_real(key, other_key) and (
+                key != other_key or other_index < index
+            ):
+                item.covered = True
+                item.nested = "This folder is inside the folder of another version."
                 break
+            if is_within_real(other_key, key):
+                item.nested = "This folder holds another version."
     return roots
 
 
@@ -573,12 +595,13 @@ def _plan_entry(
             protected,
             running_reason,
             warning_verb,
+            alone=target_id is not None,
         )
         for item in roots
     ]
     if versions:
         main["versions"] = versions
-        for part in versions:
+        for part in plan_parts(main)[1:]:
             problem = entry_problem(part)
             if problem and not main["blocked_reason"]:
                 main["blocked_reason"] = f"{part['label']}: {problem}"
@@ -598,12 +621,18 @@ def _plan_folder(
     protected: list[str],
     running_reason: str,
     warning_verb: str,
+    *,
+    alone: bool,
 ) -> dict[str, object]:
     root, source, exe = selected.root, selected.source, selected.exe
     entry.update(
-        target_id=selected.target_id, label=selected.label, nested=selected.nested
+        target_id=selected.target_id,
+        label=selected.label,
+        nested=selected.nested,
+        covered=selected.covered,
     )
-    if selected.nested:
+    # A whole-game action takes a covered version with its outer folder.
+    if selected.nested and (alone or selected.holds_default):
         entry.update(root=root, root_source=source, blocked_reason=selected.nested)
         return entry
     if not exe:
@@ -685,8 +714,19 @@ def entry_problem(entry: Mapping[str, object]) -> str:
     return str(entry.get("move_reason") or "")
 
 
-def plan_parts(entry: dict[str, object]) -> list[dict[str, object]]:
-    return [entry, *cast(list[dict[str, object]], entry.get("versions", []))]
+def plan_parts(
+    entry: dict[str, object], *, with_covered: bool = False
+) -> list[dict[str, object]]:
+    """The folders a whole-game action works on, default first.
+
+    A covered version goes with the folder that holds it, so it is left out
+    unless `with_covered` (its saves are still backed up).
+    """
+    versions = cast(list[dict[str, object]], entry.get("versions", []))
+    return [
+        entry,
+        *(part for part in versions if with_covered or not part.get("covered")),
+    ]
 
 
 def plan_uninstall(
@@ -795,9 +835,7 @@ def plan_move(
         sized = [
             entry
             for entry in parts
-            if entry["root"]
-            and not entry.get("nested")
-            and os.path.isdir(str(entry["root"]))
+            if entry["root"] and os.path.isdir(str(entry["root"]))
         ]
         if sized:
             with ThreadPoolExecutor(max_workers=min(4, len(sized))) as pool:
@@ -1290,7 +1328,7 @@ def run_uninstall(
             reserved = True
             parts = plan_parts(entry)
             backed_up: set[str] = set()
-            for part in parts:
+            for part in plan_parts(entry, with_covered=True):
                 folder = str(part["saves_folder"])
                 if not backup or not folder or folder in backed_up:
                     continue

@@ -191,7 +191,7 @@ In Updates, row checkboxes and Select all enable Download selected, Mark updated
 
 ## Uninstall and move
 
-The dialogs list every version in each game plan. Game Detail and Storage pass a single target ID to `UninstallDialog` for **Uninstall this version**. This hides the library removal option. Undo restores the hidden target, and the default stays playable. Overlapping folders show a warning in place of the separate action.
+The dialogs list every version in each game plan. Game Detail and Storage pass a single target ID to `UninstallDialog` for **Uninstall this version**. This hides the library removal option. Undo restores the hidden target, and the default stays playable. Overlapping folders show the plan's `nested` warning in place of the separate action. A version inside the default folder is still listed in a full uninstall or move, and goes with the default folder.
 
 The Game Detail "More actions" menu ("Move…", "Uninstall…") and the bulk Maintenance menu ("Uninstall...", "Move...") offer both actions for installed games. Both dialogs ask the backend for a plan (`planGameUninstall`, `planGameMove`) and show each game's root folder with a "Change..." button (`browseDirectory`; the backend checks the new folder again), the reason for each game that cannot go, and, for a move, the size and the target. The rules for the default of "Back up saves first", the disabled confirm button, the move progress and the summary text live in `utils/gameFiles.ts`.
 

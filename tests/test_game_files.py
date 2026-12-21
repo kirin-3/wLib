@@ -734,3 +734,30 @@ def test_game_roots(lib):
     assert main.root == str(exe.parent)
     assert kept.root == str(old) and not kept.nested
     assert nested.root == str(exe.parent / "nested") and nested.nested
+
+
+def test_game_roots_overlap_rules(lib):
+    library, ctx = lib
+    gid, exe = _install(library / "Dev" / "current")
+    folders = {
+        "inside": exe.parent / "patch",
+        "holder": library / "Dev",
+        "outer": library / "old",
+        "sub": library / "old" / "sub",
+    }
+    for label, folder in folders.items():
+        add_game_launch_target(
+            gid,
+            label,
+            str(folder / "x.exe"),
+            version_kind="installed",
+            install_root=str(folder),
+        )
+        folder.mkdir(parents=True, exist_ok=True)
+        (folder / "x.exe").write_bytes(b"MZ")
+    _, inside, holder, outer, sub = gf.game_roots(get_game(gid), ctx)
+    assert inside.covered and "inside the default" in inside.nested
+    assert holder.holds_default and not holder.covered
+    assert "holds the default" in holder.nested
+    assert not outer.covered and outer.nested == "This folder holds another version."
+    assert sub.covered and "another version" in sub.nested

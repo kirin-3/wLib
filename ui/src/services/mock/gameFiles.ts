@@ -43,7 +43,7 @@ export class MockGameFiles {
         entry.title += " · " + selected.label;
         entry.target_id = selected.id;
         if (within(game.exe_path, root)) entry.nested = "This folder holds the default version.";
-        else if (within(root, dirname(game.exe_path))) entry.nested = "This folder overlaps another version.";
+        else if (within(root, dirname(game.exe_path))) entry.nested = "This folder is inside the default version's folder.";
         entry.blocked_reason = entry.nested || "";
       } else {
         entry.versions = versions.flatMap(t => this.plan([id], {}, dest, t.id).map(v => ({ ...v, label: t.label })));

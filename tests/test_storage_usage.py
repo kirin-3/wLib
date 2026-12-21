@@ -1135,3 +1135,52 @@ def test_version_storage(tmp_path):
     row = service.get_report()["games"]["1"]
     assert row["versions"][0]["bytes"] == old_size
     assert row["total_bytes"] == old_size + measure(current).bytes
+
+
+def test_version_that_holds_another_version_is_counted(tmp_path):
+    from core.database import init_db
+
+    from core.storage_usage import PlanInput, StorageScanService
+
+    init_db()
+    lib = tmp_path / "library"
+    current = lib / "Game" / "current"
+    old = current.parent / "old"
+    sub = old / "sub"
+    for folder in (sub, current):
+        folder.mkdir(parents=True)
+        (folder / "game.exe").write_bytes(b"x" * 8192)
+    (old / "game.exe").write_bytes(b"x" * 8192)
+
+    def target(tid, folder):
+        return {
+            "id": tid,
+            "label": folder.name,
+            "version": folder.name,
+            "version_kind": "kept",
+            "exe_path": str(folder / "game.exe"),
+            "install_root": str(folder),
+        }
+
+    games = [
+        {
+            "id": 1,
+            "title": "Game",
+            "version": "current",
+            "exe_path": str(current / "game.exe"),
+            "launch_targets": [target(7, old), target(8, sub)],
+        }
+    ]
+    data = str(tmp_path / "data")
+    service = StorageScanService(
+        load_plan_input=lambda: PlanInput(
+            games, [str(lib)], "{title}/{version}", "", data, {}
+        ),
+        data_dir=lambda: data,
+    )
+    assert service.start_scan()["success"] and service.wait_idle(timeout=5)
+    row = service.get_report()["games"]["1"]
+    by_label = {v["label"]: v for v in row["versions"]}
+    assert by_label["old"]["bytes"] == measure(old).bytes
+    assert by_label["sub"]["bytes"] == 0 and by_label["sub"]["nested"]
+    assert row["total_bytes"] == measure(old).bytes + measure(current).bytes
