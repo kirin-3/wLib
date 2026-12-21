@@ -541,3 +541,55 @@ def test_version_folder_windows_drive_path():
         )
         == base + " (Japanese)"
     )
+
+
+@pytest.mark.parametrize("case", ["holds_version", "leftover"])
+def test_version_folder_preview_avoids_existing_folders(tmp_path, case):
+    from core import database as db
+    from core.api_mixins.downloads import DownloadsMixin
+
+    lib = tmp_path / "games"
+    gid = db.add_game("Game", str(lib / "other" / "Game.exe"), version="0.9")
+    assert gid is not None
+    if case == "holds_version":
+        # The pattern folder holds a kept version one level deeper.
+        pattern = r"{creator}\{title}"
+        base = lib / "Dev" / "Game"
+        kept = base / "0.9"
+        kept.mkdir(parents=True)
+        db.add_game_launch_target(
+            gid,
+            "v0.9",
+            str(kept / "Game.exe"),
+            version="0.9",
+            install_root=str(kept),
+            version_kind="kept",
+        )
+    else:
+        # A folder no game uses, for example from an install that stopped.
+        pattern = r"{creator}\{title}\{version}"
+        base = lib / "Dev" / "Game" / "1.0"
+        base.mkdir(parents=True)
+    db.update_setting("library_folder_pattern", pattern)
+    options = dict(
+        library_folder=str(lib),
+        title="Game",
+        creator="Dev",
+        version="1.0",
+        game_id=gid,
+        mode="version",
+        version_name="Japanese",
+    )
+    api = DownloadsMixin.__new__(DownloadsMixin)
+    preview = api.preview_install_destination(options)["destination"]
+    assert preview == f"{base} (Japanese)"
+    _, source = make_download(tmp_path)
+    result = install_archive(
+        str(source),
+        pattern=pattern,
+        source_kind="folder",
+        expected_destination=preview,
+        **options,
+    )
+    assert result["destination"] == preview
+    assert (Path(preview) / "Game.exe").is_file()

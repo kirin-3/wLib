@@ -3538,7 +3538,11 @@ def version_destination(
                 target["install_root"] or root(target["exe_path"], target["version"])
             )
     occupied = {os.path.normcase(real_path(path)) for path in roots}
-    if os.path.normcase(real_path(destination)) not in occupied:
+    dest_key = os.path.normcase(real_path(destination))
+    # A folder that holds a version deeper inside, or any folder that already
+    # exists, would make the install fail: give the version its own name.
+    holds_version = any(is_within_real(root_key, dest_key) for root_key in occupied)
+    if not holds_version and not os.path.lexists(destination):
         return destination
     base = f"{destination} ({sanitize_path_segment(name) or 'version'})"
     candidate = base
