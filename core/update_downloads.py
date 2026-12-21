@@ -877,7 +877,7 @@ class UpdateDownloads:
         return links[0]
 
     def reopen_browser(
-        self, job: QueueJob, open_url: Callable[[str], Mapping[str, object]]
+        self, job: QueueJob, open_url: Callable[..., Mapping[str, object]]
     ) -> tuple[dict[str, object], str]:
         from core.network_policy import provider_display_name
         from core.source_choices import site_enabled
@@ -902,15 +902,12 @@ class UpdateDownloads:
 
     @staticmethod
     def _open_browser_url(
-        url: str, open_url: Callable[[str], Mapping[str, object]]
+        url: str, open_url: Callable[..., Mapping[str, object]]
     ) -> tuple[dict[str, object], str | None]:
-        from core.download_links import masked_download_site
-
-        if masked_download_site(url) == "f95":
-            open_id = extension_bridge.open_download(url)
-            if open_id:
-                return {"success": True}, open_id
-        return dict(open_url(url)), None
+        open_id = extension_bridge.open_download(url)
+        if open_id:
+            return {"success": True}, open_id
+        return dict(open_url(url, kind="download")), None
 
     def _track_browser_window(self, key: str | int, open_id: str | None) -> None:
         with self.lock:
@@ -935,7 +932,7 @@ class UpdateDownloads:
         self,
         game_id: int,
         link_id: str,
-        open_url: Callable[[str], Mapping[str, object]],
+        open_url: Callable[..., Mapping[str, object]],
         replaces: str | None = None,
         *,
         mod: bool = False,

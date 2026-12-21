@@ -40,7 +40,7 @@ class SyncMixin(ApiBase):
         self, result: dict[str, object], provider: str
     ) -> dict[str, object]:
         if result.get("success"):
-            opened = self.open_in_browser(str(result["url"]))
+            opened = self.open_in_browser(str(result["url"]), kind="account")
             if not opened.get("success"):
                 self.library_sync.cancel_signin()
                 return {

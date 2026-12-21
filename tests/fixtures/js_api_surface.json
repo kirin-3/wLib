@@ -603,6 +603,7 @@
     "game_id",
     "target_id"
   ],
+  "list_browsers": [],
   "list_companion_tools": [],
   "list_game_attachments": [
     "game_id"
@@ -677,7 +678,8 @@
     "backup_name"
   ],
   "open_in_browser": [
-    "url"
+    "url",
+    "kind"
   ],
   "open_log_folder": [],
   "open_mod_download_in_browser": [

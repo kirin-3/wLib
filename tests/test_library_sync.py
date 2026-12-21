@@ -906,7 +906,9 @@ def test_api_sync_methods(tmp_path, monkeypatch):
     assert api.set_sync_passphrase("phrase")["success"]
     assert api.unlock_sync("phrase")["success"]
     api.library_sync.server_available = True
-    monkeypatch.setattr(api, "open_in_browser", lambda url: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda url, kind="page": {"success": True}
+    )
     assert api.connect_dropbox()["success"]
     monkeypatch.setenv("WLIB_GDRIVE_CLIENT_SECRET", "test-secret")
     assert api.connect_gdrive()["success"]

@@ -106,6 +106,9 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   lc_plus_detected_at: "",
   lc_plus_check: "ready",
   whats_new_seen_version: "",
+  link_browser: "",
+  link_browser_name: "",
+  link_private_window: false,
   graphics_rendering: "auto",
   graphics_fallback: null,
 };
@@ -336,6 +339,9 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     lc_plus_detected_at: typeof source.lc_plus_detected_at === "string" ? source.lc_plus_detected_at : "",
     lc_plus_check: source.lc_plus_check === "no_extension" || source.lc_plus_check === "no_catalog" ? source.lc_plus_check : "ready",
     whats_new_seen_version: typeof source.whats_new_seen_version === "string" ? source.whats_new_seen_version.trim() : "",
+    link_browser: typeof source.link_browser === "string" ? source.link_browser.trim() : "",
+    link_browser_name: typeof source.link_browser_name === "string" ? source.link_browser_name.trim() : "",
+    link_private_window: source.link_private_window === true || source.link_private_window === "true",
     graphics_rendering: normalizeGraphicsRendering(source.graphics_rendering),
     graphics_fallback: normalizeGraphicsFallback(source.graphics_fallback),
   };

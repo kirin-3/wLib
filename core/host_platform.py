@@ -447,6 +447,45 @@ def _reap_in_background(process: subprocess.Popen[bytes]) -> None:
     ).start()
 
 
+def _start_and_wait_host_process(
+    argv: Sequence[str],
+    *,
+    env: Mapping[str, str],
+    label: str,
+) -> tuple[bool, str]:
+    """Start a Linux host process and wait briefly for an early exit error.
+
+    Counts as started when it exits with code 0, or is still running after
+    OPENER_START_WAIT_SECONDS.
+    """
+    import time
+
+    cmd = [str(part) for part in argv]
+    if not cmd:
+        return False, "No command to run"
+    try:
+        process = subprocess.Popen(
+            cmd,
+            env=dict(env),
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            start_new_session=True,
+        )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return False, f"{cmd[0]}: {exc}"
+    deadline = time.monotonic() + OPENER_START_WAIT_SECONDS
+    returncode = process.poll()
+    while returncode is None and time.monotonic() < deadline:
+        time.sleep(_OPENER_POLL_SECONDS)
+        returncode = process.poll()
+    if returncode is None:
+        _reap_in_background(process)
+        return True, ""
+    if returncode == 0:
+        return True, ""
+    return False, f"{label or cmd[0]} exited with code {returncode}"
+
+
 def open_on_host(target: str, missing_opener_error: str) -> tuple[bool, str]:
     """Open a path or URL with the first host opener that works (Linux).
 
@@ -454,39 +493,52 @@ def open_on_host(target: str, missing_opener_error: str) -> tuple[bool, str]:
     running after OPENER_START_WAIT_SECONDS. When it exits with another code
     first (kde-open that aborts, for example), the next opener is tried.
     """
-    import time
-
     env = host_open_env()
     errors: list[str] = []
     for command in _HOST_OPENERS:
         binary = shutil.which(command[0], path=env.get("PATH"))
         if not binary:
             continue
-        try:
-            process = subprocess.Popen(
-                [binary, *command[1:], target],
-                env=env,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True,
-            )
-        except (OSError, ValueError, subprocess.SubprocessError) as exc:
-            errors.append(f"{binary}: {exc}")
-            continue
-        deadline = time.monotonic() + OPENER_START_WAIT_SECONDS
-        returncode = process.poll()
-        while returncode is None and time.monotonic() < deadline:
-            time.sleep(_OPENER_POLL_SECONDS)
-            returncode = process.poll()
-        if returncode is None:
-            _reap_in_background(process)
+        opened, error = _start_and_wait_host_process(
+            [binary, *command[1:], target],
+            env=env,
+            label=command[0],
+        )
+        if opened:
             return True, ""
-        if returncode == 0:
-            return True, ""
-        errors.append(f"{command[0]} exited with code {returncode}")
+        errors.append(error)
     if errors:
         return False, "; ".join(errors)
     return False, missing_opener_error
+
+
+def launch_browser_on_host(argv: Sequence[str], *, label: str = "") -> tuple[bool, str]:
+    """Start a chosen browser on Linux with ``host_open_env()`` (host in Flatpak)."""
+    env = host_open_env()
+    # No --watch-bus: the browser must stay open when wLib quits.
+    cmd = host_command(argv, watch_bus=False)
+    return _start_and_wait_host_process(
+        cmd,
+        env=env,
+        label=label or (argv[0] if argv else "browser"),
+    )
+
+
+def launch_browser_on_windows(argv: Sequence[str]) -> tuple[bool, str]:
+    """Start a chosen browser executable on Windows without a console window."""
+    cmd = [str(part) for part in argv]
+    if not cmd:
+        return False, "No browser command to run"
+    try:
+        _ = subprocess.Popen(
+            cmd,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=no_console_window(),
+        )
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return False, str(exc)
+    return True, ""
 
 
 def host_which(name: str) -> str | None:
@@ -640,8 +692,13 @@ def host_command(
     env: Mapping[str, str] | None = None,
     cwd: str | None = None,
     supervise: bool = False,
+    *,
+    watch_bus: bool = True,
 ) -> list[str]:
     """Prefix `cmd` so it runs on the host when inside Flatpak (design D4/D5).
+
+    `watch_bus=False` leaves out `--watch-bus`, so the host process keeps
+    running after wLib quits (a browser that wLib started, for example).
 
     Outside Flatpak the command is returned unchanged. Inside, the result is
     `env -u LD_LIBRARY_PATH flatpak-spawn --host --watch-bus --directory=<cwd or home>
@@ -656,7 +713,11 @@ def host_command(
     inner: list[str] = base
     if supervise:
         inner = ["sh", "-c", _HOST_SUPERVISOR_SCRIPT, "sh", *base]
-    argv: list[str] = [*_FLATPAK_SPAWN, "--watch-bus", _host_directory_arg(cwd)]
+    argv: list[str] = [
+        *_FLATPAK_SPAWN,
+        *(["--watch-bus"] if watch_bus else []),
+        _host_directory_arg(cwd),
+    ]
     if env:
         for key, value in env.items():
             if _is_sandbox_only_env_var(key):

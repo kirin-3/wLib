@@ -6,7 +6,8 @@ import { useOnboarding } from "../composables/useOnboarding";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS } from "../utils/gamescope";
 import { DISPLAY_SERVER_OPTIONS, normalizeDisplayServer } from "../utils/displayServer";
 import { GRAPHICS_RENDERING_OPTIONS, fallbackNote, normalizeGraphicsFallback, normalizeGraphicsRendering, type GraphicsFallback, type GraphicsRendering } from "../utils/renderingMode";
-import type { DisplayServer, GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
+import { buildLinkBrowserOptions, privateWindowAvailability } from "../utils/linkBrowser";
+import type { BrowserChoice, DisplayServer, GamescopeFilter, GamescopeScaler, GamescopeWindowMode } from "../services/api";
 import FieldSaveFeedback from "../components/FieldSaveFeedback.vue";
 import SettingRow from "../components/settings/SettingRow.vue";
 import SettingsGroup from "../components/settings/SettingsGroup.vue";
@@ -40,8 +41,10 @@ import { useEventListener } from "../composables/useEventListener";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
 import { focusCandidates, pickNext } from "../utils/spatialFocus";
 import {
+  IconAlertCircle,
   IconArrowDown,
   IconArrowUp,
+  IconCheck,
   IconCircleCheck,
   IconDatabase,
   IconDownload,
@@ -433,6 +436,96 @@ const saveGraphicsRendering = async (event: Event) => {
     if (value === "auto") graphicsFallback.value = null;
   } else {
     graphicsRendering.value = previous;
+  }
+};
+// Device-local browser choice and private-window switch for links (core/browsers.py).
+const linkBrowser = ref("");
+const linkBrowserName = ref("");
+const linkPrivateWindow = ref(false);
+const installedBrowsers = ref<BrowserChoice[]>([]);
+const defaultBrowserId = ref("");
+const defaultBrowserName = ref("");
+const browsersLoaded = ref(false);
+const browsersLoading = ref(false);
+const linkBrowserStatus = useSaveStatus();
+const linkPrivateStatus = useSaveStatus();
+
+const ensureBrowsersLoaded = async () => {
+  if (browsersLoaded.value || browsersLoading.value) return;
+  browsersLoading.value = true;
+  try {
+    const result = await api.listBrowsers();
+    if (result?.success) {
+      installedBrowsers.value = Array.isArray(result.browsers) ? result.browsers : [];
+      defaultBrowserId.value = result.default_id || "";
+      defaultBrowserName.value = result.default_name || "";
+      browsersLoaded.value = true;
+    }
+  } catch (error) {
+    console.error("Failed to list installed browsers", error);
+  } finally {
+    browsersLoading.value = false;
+  }
+};
+
+const linkBrowserOptions = computed(() =>
+  buildLinkBrowserOptions(
+    installedBrowsers.value,
+    defaultBrowserName.value,
+    linkBrowser.value,
+    linkBrowserName.value,
+    browsersLoaded.value,
+  ),
+);
+const privateWindowState = computed(() =>
+  privateWindowAvailability(
+    linkBrowser.value,
+    installedBrowsers.value,
+    defaultBrowserId.value,
+    defaultBrowserName.value,
+    linkBrowserName.value,
+  ),
+);
+
+const saveLinkBrowser = async (event: Event) => {
+  const newId = (event.target as HTMLSelectElement).value;
+  const chosen = linkBrowserOptions.value.find((opt) => opt.value === newId);
+  const newName = chosen ? chosen.name : "";
+  const prevId = linkBrowser.value;
+  const prevName = linkBrowserName.value;
+  const prevPrivate = linkPrivateWindow.value;
+  const nextPrivateState = privateWindowAvailability(
+    newId,
+    installedBrowsers.value,
+    defaultBrowserId.value,
+    defaultBrowserName.value,
+    newName,
+  );
+  const turnOffPrivate = prevPrivate && browsersLoaded.value && !nextPrivateState.available;
+
+  linkBrowser.value = newId;
+  linkBrowserName.value = newName;
+  if (turnOffPrivate) linkPrivateWindow.value = false;
+
+  const payload: SettingsPayload = {
+    link_browser: newId,
+    link_browser_name: newName,
+    ...(turnOffPrivate ? { link_private_window: false } : {}),
+  };
+  if (!(await saveNow(linkBrowserStatus, payload))) {
+    linkBrowser.value = prevId;
+    linkBrowserName.value = prevName;
+    linkPrivateWindow.value = prevPrivate;
+  }
+};
+
+const saveLinkPrivateWindow = async (event: Event) => {
+  if (!browsersLoaded.value || !privateWindowState.value.available) return;
+  const value = (event.target as HTMLInputElement).checked;
+  const previous = linkPrivateWindow.value;
+  linkPrivateWindow.value = value;
+  if (!(await saveNow(linkPrivateStatus, { link_private_window: value }))) {
+    linkPrivateWindow.value = previous;
   }
 };
 const webPlayerDevtools = ref(true);
@@ -901,6 +994,13 @@ const applySettings = (data: SettingsResponse) => {
   }
   if (graphicsRenderingStatus.state.value !== "saving") graphicsRendering.value = normalizeGraphicsRendering(data.graphics_rendering);
   graphicsFallback.value = normalizeGraphicsFallback(data.graphics_fallback);
+  if (linkBrowserStatus.state.value !== "saving") {
+    linkBrowser.value = data.link_browser || "";
+    linkBrowserName.value = data.link_browser_name || "";
+  }
+  if (linkPrivateStatus.state.value !== "saving") {
+    linkPrivateWindow.value = data.link_private_window === true;
+  }
   // Another field's autosave can reload settings while a custom limit is being edited.
   if (!savingKeep.value) {
     const editing = keepChoice.value === "custom" &&
@@ -1262,10 +1362,10 @@ const openExternalPage = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
     if (result && result.success === false) {
-      window.open(url, "_blank", "noopener");
+      notifyError(result.error || "Could not open link in your browser.");
     }
-  } catch (_error) {
-    window.open(url, "_blank", "noopener");
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
   }
 };
 const openRpgmakerLinuxRepo = () => openExternalPage(RPGMAKER_LINUX_REPO_URL);
@@ -1806,6 +1906,39 @@ const expandTarget = (target: HTMLElement | null) => {
 };
 const settingsRowVisible = (id: string) => !visibleRows.value || visibleRows.value.has(id);
 const activeSection = ref("library");
+let browserRowObserver: IntersectionObserver | null = null;
+watch(
+  [activeSection, visibleRows],
+  ([section, rows]) => {
+    if (section === "advanced" || (rows && rows.has("advanced-link-browser"))) {
+      void ensureBrowsersLoaded();
+    }
+  },
+);
+onMounted(() => {
+  onWebviewReady(() => {
+    const rowEl = settingsRoot.value?.querySelector<HTMLElement>('[data-settings-row="advanced-link-browser"]');
+    if (rowEl && typeof IntersectionObserver !== "undefined") {
+      browserRowObserver = new IntersectionObserver(
+        (entries) => {
+          if (entries.some((entry) => entry.isIntersecting)) {
+            void ensureBrowsersLoaded();
+            browserRowObserver?.disconnect();
+            browserRowObserver = null;
+          }
+        },
+        { rootMargin: "200px" },
+      );
+      browserRowObserver.observe(rowEl);
+    } else {
+      void ensureBrowsersLoaded();
+    }
+  });
+});
+onUnmounted(() => {
+  browserRowObserver?.disconnect();
+  browserRowObserver = null;
+});
 const shownSectionIds = ref<string[]>([]);
 const route = useRoute();
 // The top-level sections, in page order. Smaller groups inside a section
@@ -3848,6 +3981,106 @@ const browseUrm = async () => {
           <template v-if="graphicsRenderingChanged || (graphicsFallback && graphicsRendering === 'software')" #after>
             <p v-if="graphicsFallback && graphicsRendering === 'software'" class="text-xs mt-1 max-w-prose" style="color: var(--text-secondary)" data-testid="graphics-fallback-note">{{ fallbackNote(graphicsFallback) }}</p>
             <p v-if="graphicsRenderingChanged" class="text-xs mt-1" style="color: var(--text-secondary)" role="status" data-testid="graphics-restart-note">Restart wLib to apply.</p>
+          </template>
+        </SettingRow>
+
+        <SettingRow
+          data-settings-row="advanced-link-browser"
+          data-settings-bound
+          data-keywords="browser link open default private incognito inprivate window"
+          v-show="settingsRowVisible('advanced-link-browser')"
+          label="Open links in"
+          control-id="settings-link-browser"
+          help-id="settings-link-browser-help"
+          help="Browser used for game threads and external links on this device. Download and account links always open in a normal window."
+          :save-state="linkBrowserStatus.state.value"
+          :save-error="linkBrowserStatus.error.value"
+          @focusin="ensureBrowsersLoaded"
+          @pointerenter="ensureBrowsersLoaded"
+        >
+          <select
+            id="settings-link-browser"
+            data-testid="settings-link-browser"
+            class="settings-input w-full sm:w-auto"
+            :value="linkBrowser"
+            aria-describedby="settings-link-browser-help"
+            :disabled="linkBrowserStatus.state.value === 'saving'"
+            @change="saveLinkBrowser"
+          >
+            <option v-for="option in linkBrowserOptions" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
+          </select>
+          <template #after>
+            <div class="pt-3 mt-1 border-t space-y-1.5" style="border-color: var(--border)">
+              <div class="flex flex-wrap items-center justify-between gap-3">
+                <div class="min-w-0 flex-1">
+                  <label
+                    for="settings-link-private-window"
+                    class="block text-sm font-medium"
+                    :style="{ color: browsersLoaded && !privateWindowState.available ? 'var(--text-muted)' : 'var(--text-primary)' }"
+                  >
+                    Open in a private window
+                  </label>
+                  <p
+                    v-if="browsersLoaded && !privateWindowState.available"
+                    id="settings-link-private-reason"
+                    data-testid="link-private-reason"
+                    class="text-xs mt-0.5 max-w-prose"
+                    style="color: var(--text-muted)"
+                  >
+                    {{ privateWindowState.reason }}
+                  </p>
+                  <p
+                    v-else
+                    id="settings-link-private-reason"
+                    class="text-xs mt-0.5 max-w-prose"
+                    style="color: var(--text-muted)"
+                  >
+                    Applies to game threads and web pages. Download and account links stay in a normal window.
+                  </p>
+                </div>
+                <div class="flex items-center gap-3 shrink-0">
+                  <span
+                    class="save-status save-status-slot"
+                    :class="{ 'save-status--saved': linkPrivateStatus.state.value === 'saved' }"
+                    role="status"
+                  >
+                    <span v-if="linkPrivateStatus.state.value === 'saving'">Saving…</span>
+                    <span v-else-if="linkPrivateStatus.state.value === 'saved'" class="inline-flex items-center gap-1">
+                      <IconCheck class="w-3.5 h-3.5" aria-hidden="true" />Saved
+                    </span>
+                  </span>
+                  <label
+                    class="relative inline-flex items-center shrink-0"
+                    :class="browsersLoaded && !privateWindowState.available ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'"
+                  >
+                    <input
+                      id="settings-link-private-window"
+                      data-testid="settings-link-private-window"
+                      type="checkbox"
+                      role="switch"
+                      :checked="linkPrivateWindow && (!browsersLoaded || privateWindowState.available)"
+                      :disabled="!browsersLoaded || !privateWindowState.available || linkPrivateStatus.state.value === 'saving'"
+                      aria-describedby="settings-link-private-reason"
+                      aria-label="Open in a private window"
+                      class="sr-only peer"
+                      @change="saveLinkPrivateWindow"
+                    />
+                    <div class="ui-toggle"></div>
+                  </label>
+                </div>
+              </div>
+              <p
+                v-if="linkPrivateStatus.state.value === 'error'"
+                data-save-error
+                class="save-status-error"
+                role="alert"
+              >
+                <IconAlertCircle class="w-3.5 h-3.5 shrink-0 mt-px" aria-hidden="true" />
+                <span>Not saved. {{ errorReason(linkPrivateStatus.error.value) }}</span>
+              </p>
+            </div>
           </template>
         </SettingRow>
 

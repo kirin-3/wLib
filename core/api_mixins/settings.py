@@ -55,6 +55,13 @@ RELEASE_NOTES_END = "<!-- wlib-release-notes:end -->"
 # on a fresh install). Device-local: not in GENERAL_SETTINGS_KEYS or
 # PATH_SETTINGS_KEYS, so backup, import and sync never touch it.
 WHATS_NEW_SEEN_SETTING = "whats_new_seen_version"
+# Device-local (core/browsers.py): chosen browser id, display name and
+# private-window switch for links. Not in GENERAL_SETTINGS_KEYS,
+# PATH_SETTINGS_KEYS or BOOLEAN_SETTINGS_KEYS, so backup and sync never touch them.
+LINK_BROWSER_SETTING = "link_browser"
+LINK_BROWSER_NAME_SETTING = "link_browser_name"
+LINK_PRIVATE_WINDOW_SETTING = "link_private_window"
+_LINK_BROWSER_MAX_LENGTH = 256
 _APP_VERSION_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)(-.*)?$")
 
 
@@ -96,6 +103,29 @@ class SettingsMixin(ApiBase):
 
     def get_platform_capabilities(self) -> PlatformCapabilities:
         return resolve_platform_capabilities()
+
+    def list_browsers(self) -> dict[str, object]:
+        """Return installed web browsers on this device and the system default."""
+        from core import browsers
+
+        installed = browsers.list_browsers()
+        raw_default = browsers.default_browser_id() or ""
+        default_browser = (
+            browsers.find_browser(raw_default, installed) if raw_default else None
+        )
+        return {
+            "success": True,
+            "browsers": [
+                {
+                    "id": item.id,
+                    "name": item.name,
+                    "supports_private": item.supports_private,
+                }
+                for item in installed
+            ],
+            "default_id": default_browser.id if default_browser is not None else "",
+            "default_name": default_browser.name if default_browser is not None else "",
+        }
 
     def get_catalog_status(self) -> dict[str, object]:
         try:
@@ -292,6 +322,14 @@ class SettingsMixin(ApiBase):
                 # "wLib updated" notice for its own updates.
                 WHATS_NEW_SEEN_SETTING: str(
                     get_setting_fn(WHATS_NEW_SEEN_SETTING) or ""
+                ),
+                # Device-local (core/browsers.py): never exported or synced.
+                LINK_BROWSER_SETTING: str(get_setting_fn(LINK_BROWSER_SETTING) or ""),
+                LINK_BROWSER_NAME_SETTING: str(
+                    get_setting_fn(LINK_BROWSER_NAME_SETTING) or ""
+                ),
+                LINK_PRIVATE_WINDOW_SETTING: (
+                    get_setting_fn(LINK_PRIVATE_WINDOW_SETTING) == "true"
                 ),
             }
 
@@ -507,6 +545,54 @@ class SettingsMixin(ApiBase):
                     "error": "Graphics rendering must be Automatic or Software",
                 }
             rendering_value = cast(str, raw_rendering)
+        # Device-local link browser settings (design D8): length limit, no
+        # control characters, boolean/"true"/"false" for the private switch.
+        link_browser_updates: dict[str, str] = {}
+        for link_text_key in (LINK_BROWSER_SETTING, LINK_BROWSER_NAME_SETTING):
+            if link_text_key not in settings_map:
+                continue
+            raw_link_text = settings_map[link_text_key]
+            if not isinstance(raw_link_text, str):
+                return {
+                    "success": False,
+                    "field": link_text_key,
+                    "error": f"Setting '{link_text_key}' must be a string",
+                }
+            cleaned_link_text = raw_link_text.strip()
+            if len(cleaned_link_text) > _LINK_BROWSER_MAX_LENGTH:
+                return {
+                    "success": False,
+                    "field": link_text_key,
+                    "error": (
+                        f"Setting '{link_text_key}' must be at most "
+                        f"{_LINK_BROWSER_MAX_LENGTH} characters"
+                    ),
+                }
+            if any(ord(ch) < 32 or ord(ch) == 127 for ch in cleaned_link_text):
+                return {
+                    "success": False,
+                    "field": link_text_key,
+                    "error": f"Setting '{link_text_key}' contains control characters",
+                }
+            link_browser_updates[link_text_key] = cleaned_link_text
+        if LINK_PRIVATE_WINDOW_SETTING in settings_map:
+            raw_link_private = settings_map[LINK_PRIVATE_WINDOW_SETTING]
+            if isinstance(raw_link_private, bool):
+                link_browser_updates[LINK_PRIVATE_WINDOW_SETTING] = (
+                    "true" if raw_link_private else "false"
+                )
+            elif isinstance(
+                raw_link_private, str
+            ) and raw_link_private.strip().lower() in ("true", "false"):
+                link_browser_updates[LINK_PRIVATE_WINDOW_SETTING] = (
+                    raw_link_private.strip().lower()
+                )
+            else:
+                return {
+                    "success": False,
+                    "field": LINK_PRIVATE_WINDOW_SETTING,
+                    "error": "Open in a private window must be true or false",
+                }
         sources_off: list[str] | None = None
         if SOURCES_OFF_SETTING in settings_map:
             raw_off = settings_map[SOURCES_OFF_SETTING]
@@ -889,6 +975,8 @@ class SettingsMixin(ApiBase):
                 update_setting_fn(
                     WHATS_NEW_SEEN_SETTING, payload_text(WHATS_NEW_SEEN_SETTING).strip()
                 )
+            for link_key, link_val in link_browser_updates.items():
+                update_setting_fn(link_key, link_val)
             if rendering_value is not None:
                 # Device-local (not in GENERAL_SETTINGS_KEYS or PATH_SETTINGS_KEYS):
                 # each device has its own GPU. Automatic clears the record of

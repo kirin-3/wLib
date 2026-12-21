@@ -2360,8 +2360,28 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   lc_plus_mode?: LcPlusMode;
   /** Device-local: last version whose "wLib updated" notice showed. */
   whats_new_seen_version?: string;
+  /** Device-local: chosen browser id for links ("" for system default). */
+  link_browser?: string;
+  /** Device-local: display name of the chosen browser. */
+  link_browser_name?: string;
+  /** Device-local: open page links in a private window. */
+  link_private_window?: boolean;
   /** Device-local. Applies at the next start; Automatic clears graphics_fallback. */
   graphics_rendering?: GraphicsRendering;
+}
+
+export type LinkKind = "page" | "download" | "account";
+
+export interface BrowserChoice {
+  id: string;
+  name: string;
+  supports_private: boolean;
+}
+
+export interface ListBrowsersResponse extends ApiBasicResponse {
+  browsers: BrowserChoice[];
+  default_id: string;
+  default_name: string;
 }
 
 export interface UrmStatusResponse extends ApiBasicResponse {
@@ -2695,6 +2715,12 @@ export interface SettingsResponse extends GamescopeSettings {
   lc_plus_check: LcPlusCheck;
   /** Device-local: last version whose "wLib updated" notice showed; never exported or synced. */
   whats_new_seen_version: string;
+  /** Device-local: chosen browser id for links ("" for system default). */
+  link_browser: string;
+  /** Device-local: display name of the chosen browser. */
+  link_browser_name: string;
+  /** Device-local: open page links in a private window. */
+  link_private_window: boolean;
   /** Device-local: Automatic (GPU) or Software. Applies at the next start. */
   graphics_rendering: GraphicsRendering;
   /** Device-local, read-only: set after a GPU failure switched to Software; null otherwise. */
@@ -4456,8 +4482,15 @@ class ApiService {
     return this.invoke<ExtensionSyncStatus>("get_startup_extension_sync_status");
   }
 
-  async openInBrowser(url: string): Promise<ApiBasicResponse> {
+  async openInBrowser(url: string, kind?: LinkKind): Promise<ApiBasicResponse> {
+    if (kind !== undefined) {
+      return this.invoke<ApiBasicResponse>("open_in_browser", url, kind);
+    }
     return this.invoke<ApiBasicResponse>("open_in_browser", url);
+  }
+
+  async listBrowsers(): Promise<ListBrowsersResponse> {
+    return this.invoke<ListBrowsersResponse>("list_browsers");
   }
 
   async checkGameForUpdates(id: number): Promise<UpdateCheckResponse> {

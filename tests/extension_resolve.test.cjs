@@ -196,11 +196,14 @@ function keptDownloadBackground(storage = new Map()) {
         close() { return run("queueKeptDownload(() => closeKeptDownload('kept'))"); }};
 }
 
-test('only F95 download pages open as kept windows and an alarm closes them after 30 minutes', async () => {
+test('web download links open as kept windows, unsafe links are refused, and an alarm closes them after 30 minutes', async () => {
     const browser = keptDownloadBackground();
-    await browser.open('https://f95zone.to/threads/1/');
-    await browser.open('https://lewdcorner.com/masked/out?t=fake');
+    await browser.open('file:///tmp/archive.zip');
+    await browser.open('javascript:alert(1)');
+    await browser.open('https://user:pass@example.com/file.zip');
+    await browser.open('https://user@example.com/file.zip');
     assert.deepEqual(browser.created, []);
+    assert.equal(browser.messages.length, 4);
     assert.ok(browser.messages.every(m=>m.type === 'open_download_result' && !m.ok));
     const url = 'https://f95zone.to/dl/1/?u=fake';
     const before = Date.now();
@@ -216,6 +219,23 @@ test('only F95 download pages open as kept windows and an alarm closes them afte
     await browser.run('keptDownloadWork');
     assert.deepEqual(browser.removed, [7]);
     assert.equal(browser.alarms.has(alarm), false);
+});
+
+test('a LewdCorner link opens a kept window and starts no LC resolve', async () => {
+    const browser = keptDownloadBackground();
+    const lcUrl = 'https://lewdcorner.com/masked/out?t=fake';
+    await browser.open(lcUrl);
+    assert.deepEqual(browser.created, [{url:lcUrl,state:'normal',focused:true}]);
+    assert.deepEqual(browser.focused, [[7,{focused:true,drawAttention:true}]]);
+    assert.deepEqual(browser.messages.at(-1), {type:'open_download_result',id:'kept',ok:true});
+    assert.equal(browser.run('resolveWindows.size'), 0);
+    // A redirect from the kept LewdCorner window or its service worker must not trigger a resolve.
+    browser.run(`
+        onLcRedirect({tabId:9, type:'main_frame', url:${JSON.stringify(lcUrl)}, redirectUrl:'https://gofile.io/d/abc'});
+        onLcWorkerRedirect({tabId:-1, type:'xmlhttprequest', initiator:'https://lewdcorner.com', url:${JSON.stringify(lcUrl)}, redirectUrl:'https://gofile.io/d/abc'});
+    `);
+    assert.equal(browser.messages.some(m => m.type === 'resolve_result' || m.type === 'resolve_progress'), false);
+    assert.deepEqual(browser.removed, []);
 });
 
 test('close only removes a kept window that the user has not already closed', async () => {

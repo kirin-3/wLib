@@ -133,7 +133,7 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
 - **Protocol (JSON text messages):** the current extension sends protocol 2; the app also accepts protocol 1 for older clients.
   ```json
   // ext -> app (on connect, and on permission change)
-  {"type": "hello", "protocol": 2, "extension_version": "1.3.1", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_resolve": true, "f95_user_handoff": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
+  {"type": "hello", "protocol": 2, "extension_version": "1.3.4", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_resolve": true, "f95_user_handoff": true, "can_open_downloads": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
   {"type": "status", "can_fetch": false, "can_fetch_lc": true, "can_resolve_lc": false, "can_fetch_lc_images": true}
   {"type": "ping"}
   // app -> ext
@@ -280,6 +280,11 @@ Extension `1.3.2` takes LewdCorner `/masked/out` redirects that come from
 LC's service worker (see the LC resolve below) and raises the minimum wLib
 version to `1.3.0`.
 
+Extension `1.3.4` advertises `can_open_downloads: true` in `hello` so wLib can
+open any `http:`/`https:` download link (without credentials) in a kept
+extension window, not only F95 `/dl/` links. The minimum wLib version stays
+`1.3.0`.
+
 ### Download resolution bridge messages
 
 Extensions supporting the user-driven F95 hand-off send
@@ -304,13 +309,20 @@ copy, including for 10 seconds after a successful F95 resolve, only when the
 browser created the tab while the resolve was opening or running.
 
 For browser-managed downloads, the app sends
-`{ "type": "open_download", "id": "...", "url": "https://f95zone.to/dl/…" }`
-to an extension reporting `f95_user_handoff`. The extension accepts F95
-`/dl/` URLs and replies with `open_download_result`, the request `id` and
-`ok` (plus `error` on failure). The window stays open through the hand-off
-and closes on `{ "type": "close_download", "id": "..." }` or after 30 minutes.
-The extension remembers the window in browser session storage and schedules
-the close with an alarm that survives an extension worker restart.
+`{ "type": "open_download", "id": "...", "url": "..." }`. F95 `/dl/` links use
+the newest connection reporting `f95_user_handoff`; all other download links
+(such as LewdCorner mirrors or direct file-host links) use the newest
+connection reporting `can_open_downloads`. Older extensions do not send
+`can_open_downloads`, so wLib never sends non-F95 links to them. The extension
+accepts F95 `/dl/` URLs and any other `http:`/`https:` URL without a user name
+or password, refusing other schemes or credentialed URLs with
+`open_download_result` (`ok: false`). On success it replies with
+`open_download_result`, the request `id` and `ok: true`. The window stays open
+through the hand-off and closes on `{ "type": "close_download", "id": "..." }`
+(sent to connections reporting either `f95_user_handoff` or
+`can_open_downloads`) or after 30 minutes. The extension remembers the window
+in browser session storage and schedules the close with an alarm that survives
+an extension worker restart.
 
 The LewdCorner downloads switch requests the optional `webRequest` permission and
 is available while LewdCorner site access is enabled. The extension reports

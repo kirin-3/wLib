@@ -88,7 +88,14 @@ const disconnectRpdl = () => run("rpdl", async () => {
   if (!result.success) throw new Error(result.error || "Could not sign out of RPDL");
 });
 
-const openPage = (url: string) => { void api.openInBrowser(url); };
+const openPage = async (url: string) => {
+  try {
+    const result = await api.openInBrowser(url, "account");
+    if (!result.success) notifyError(result.error || "Could not open link in your browser.");
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : String(error));
+  }
+};
 
 onMounted(() => onWebviewReady(() => { void refresh(); }));
 </script>

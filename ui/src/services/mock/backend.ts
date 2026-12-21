@@ -1454,6 +1454,11 @@ export class MockBackend {
       }
       case "get_settings": {
         const settings = readMockSettings();
+        const mockBrowsersMode = localStorage.getItem("wlib-mock-browsers") || "";
+        if (mockBrowsersMode === "missing" && !settings.link_browser) {
+          settings.link_browser = "zen.desktop";
+          settings.link_browser_name = "Zen Browser";
+        }
         const mockState =
           typeof window !== "undefined" && window.location?.search
             ? new URLSearchParams(window.location.search).get("mock_rpgm_runner")
@@ -1834,6 +1839,31 @@ export class MockBackend {
               : "Folder not found";
         return { ok: false, reason };
       }
+      case "list_browsers": {
+        const mockMode = localStorage.getItem("wlib-mock-browsers") || "";
+        const baseBrowsers = [
+          { id: "librewolf.desktop", name: "LibreWolf", supports_private: true },
+          { id: "vivaldi-stable.desktop", name: "Vivaldi", supports_private: true },
+          { id: "epiphany.desktop", name: "GNOME Web", supports_private: false },
+        ];
+        if (mockMode === "no-default") {
+          return { success: true, browsers: baseBrowsers, default_id: "", default_name: "" };
+        }
+        if (mockMode === "default-no-private") {
+          return {
+            success: true,
+            browsers: baseBrowsers,
+            default_id: "epiphany.desktop",
+            default_name: "GNOME Web",
+          };
+        }
+        return {
+          success: true,
+          browsers: baseBrowsers,
+          default_id: "librewolf.desktop",
+          default_name: "LibreWolf",
+        };
+      }
       case "save_settings": {
         const payload = isRecord(args[0]) ? args[0] : {};
         // UI checks: a setting key named here fails to save (a locked database).
@@ -1951,6 +1981,28 @@ export class MockBackend {
             return { success: false, field: "graphics_rendering", error: "Graphics rendering must be Automatic or Software" };
           }
           if (payload.graphics_rendering === "auto") payload.graphics_fallback = null;
+        }
+        for (const linkKey of ["link_browser", "link_browser_name"] as const) {
+          if (!Object.prototype.hasOwnProperty.call(payload, linkKey)) continue;
+          const raw = payload[linkKey];
+          if (typeof raw !== "string") {
+            return { success: false, field: linkKey, error: `Setting '${linkKey}' must be a string` };
+          }
+          const trimmed = raw.trim();
+          if (trimmed.length > 256 || /[\x00-\x1f\x7f]/.test(trimmed)) {
+            return { success: false, field: linkKey, error: `Setting '${linkKey}' is invalid` };
+          }
+          payload[linkKey] = trimmed;
+        }
+        if (Object.prototype.hasOwnProperty.call(payload, "link_private_window")) {
+          const rawPrivate = payload.link_private_window;
+          if (typeof rawPrivate === "boolean") {
+            payload.link_private_window = rawPrivate;
+          } else if (typeof rawPrivate === "string" && (rawPrivate.trim().toLowerCase() === "true" || rawPrivate.trim().toLowerCase() === "false")) {
+            payload.link_private_window = rawPrivate.trim().toLowerCase() === "true";
+          } else {
+            return { success: false, field: "link_private_window", error: "Open in a private window must be true or false" };
+          }
         }
         const mergedSettings: Record<string, unknown> = {
           ...readMockSettings(),
@@ -2160,8 +2212,22 @@ export class MockBackend {
         // software report why they cannot run in a browser.
         if (method === "open_in_browser") {
           const url = String(args[0] || "");
+          const kind = args[1] === "download" || args[1] === "account" ? args[1] : "page";
           const checked = validateBookmarkUrl(url);
           if (!checked.ok) return { success: false, mock: true, error: checked.error };
+          if (localStorage.getItem("wlib-mock-open-browser-fail") === "1") {
+            return {
+              success: false,
+              mock: true,
+              error: "Zen Browser is not installed. Choose another browser in Settings.",
+              error_code: "browser_not_installed",
+            };
+          }
+          const globalTarget = globalThis as { __wlibMockOpenInBrowser?: Array<{ url: string; kind: string }> };
+          if (!Array.isArray(globalTarget.__wlibMockOpenInBrowser)) {
+            globalTarget.__wlibMockOpenInBrowser = [];
+          }
+          globalTarget.__wlibMockOpenInBrowser.push({ url: checked.url, kind });
           window.open(checked.url, "_blank", "noopener");
           return { success: true, mock: true };
         }

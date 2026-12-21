@@ -930,6 +930,7 @@ async function bridgeSendHello() {
             protocol: 2,
             can_resolve: true,
             f95_user_handoff: true,
+            can_open_downloads: true,
             can_fetch_lists: true,
             extension_version: bridgeGetVersion(),
             ...capabilities,
@@ -1509,6 +1510,21 @@ async function closeKeptDownload(id, windowAlreadyClosed = false) {
     try { await saveKeptDownloads(); }
     finally { await chrome.alarms.clear(DOWNLOAD_CLOSE_ALARM_PREFIX + id); }
 }
+function isAllowedOpenDownloadUrl(raw) {
+    if (resolveSite(raw) === 'f95') return true;
+    if (typeof raw !== 'string') return false;
+    const trimmed = raw.trim();
+    if (!trimmed || trimmed !== raw || /[\u0000-\u001f\u007f]/.test(trimmed)) return false;
+    try {
+        const parsed = new URL(trimmed);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+        if (!parsed.hostname) return false;
+        if (parsed.username || parsed.password) return false;
+        return true;
+    } catch (_) {
+        return false;
+    }
+}
 function bridgeHandleOpenDownload(message) {
     const id = typeof message.id === 'string' ? message.id : '';
     const url = typeof message.url === 'string' ? message.url : '';
@@ -1516,7 +1532,7 @@ function bridgeHandleOpenDownload(message) {
     const socket = bridgeSocket;
     return queueKeptDownload(async () => {
         if (!socket || bridgeSocket !== socket || socket.readyState !== 1) return;
-        if (resolveSite(url) !== 'f95' || keptDownloads.has(id)) {
+        if (!isAllowedOpenDownloadUrl(url) || keptDownloads.has(id)) {
             sendResolveMessage({type:'open_download_result',id,ok:false,error:'invalid download request'});
             return;
         }

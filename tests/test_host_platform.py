@@ -605,3 +605,65 @@ def test_host_open_env_drops_wlib_software_rendering(monkeypatch, platform):
     # A value the user set stays.
     user = host_open_env({"HOME": "/h", "QT_QUICK_BACKEND": "software"})
     assert user == {"HOME": "/h", "QT_QUICK_BACKEND": "software"}
+
+
+def test_launch_browser_on_host_uses_clean_environment(
+    host_openers, monkeypatch, tmp_path
+):
+    bundle = _frozen_bundle(monkeypatch, tmp_path)
+    monkeypatch.setenv("QT_PLUGIN_PATH", str(bundle / "PyQt6" / "Qt6" / "plugins"))
+    monkeypatch.setenv("WLIB_OWNED_ENV", "QT_QPA_PLATFORM")
+    monkeypatch.setenv("QT_QPA_PLATFORM", "xcb")
+    monkeypatch.setattr(host_openers, "is_flatpak", lambda: False)
+
+    with patch("subprocess.Popen", return_value=_opener_process(0)) as popen:
+        opened, error = host_openers.launch_browser_on_host(
+            ["/usr/lib/librewolf/librewolf", "--private-window", "https://example.com"],
+            label="LibreWolf",
+        )
+    assert (opened, error) == (True, "")
+    assert popen.call_args.args[0] == [
+        "/usr/lib/librewolf/librewolf",
+        "--private-window",
+        "https://example.com",
+    ]
+    env = popen.call_args.kwargs["env"]
+    assert "QT_PLUGIN_PATH" not in env
+    assert "QT_QPA_PLATFORM" not in env
+    assert "WLIB_OWNED_ENV" not in env
+
+
+def test_launch_browser_on_host_wraps_with_host_command_in_flatpak(
+    host_openers, monkeypatch
+):
+    monkeypatch.setattr(host_openers, "is_flatpak", lambda: True)
+    with patch("subprocess.Popen", return_value=_opener_process(0)) as popen:
+        opened, error = host_openers.launch_browser_on_host(
+            ["/usr/bin/vivaldi-stable", "https://example.com"], label="Vivaldi"
+        )
+    assert (opened, error) == (True, "")
+    cmd = popen.call_args.args[0]
+    assert "flatpak-spawn" in cmd
+    assert "--host" in cmd
+    # --watch-bus would close the browser when wLib quits.
+    assert "--watch-bus" not in cmd
+    assert cmd[-2:] == ["/usr/bin/vivaldi-stable", "https://example.com"]
+
+
+def test_launch_browser_on_windows_passes_no_console_window(monkeypatch):
+    import core.host_platform as host_platform
+
+    monkeypatch.setattr(host_platform, "is_windows", lambda platform=None: True)
+    with patch("subprocess.Popen") as popen:
+        opened, error = host_platform.launch_browser_on_windows(
+            [r"C:\Edge\msedge.exe", "--inprivate", "https://example.com"]
+        )
+    assert (opened, error) == (True, "")
+    popen.assert_called_once()
+    assert popen.call_args.args[0] == [
+        r"C:\Edge\msedge.exe",
+        "--inprivate",
+        "https://example.com",
+    ]
+    assert popen.call_args.kwargs["creationflags"] == host_platform.no_console_window()
+    assert popen.call_args.kwargs["creationflags"] != 0

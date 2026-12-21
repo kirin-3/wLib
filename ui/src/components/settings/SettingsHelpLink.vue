@@ -8,6 +8,7 @@ import { computed, inject } from "vue";
 import { IconExternalLink } from "@tabler/icons-vue";
 import { api } from "../../services/api";
 import { settingsGroupTitle } from "../../utils/settingsVisibility";
+import { notifyError } from "../../utils/toast";
 
 const props = defineProps<{
   /** The wiki page file name, for example "Launching-Games". */
@@ -28,9 +29,11 @@ const label = computed(() => `Help: ${title.value}${context.value ? `, ${context
 const open = async () => {
   try {
     const result = await api.openInBrowser(url.value);
-    if (result && result.success === false) window.open(url.value, "_blank", "noopener");
-  } catch {
-    window.open(url.value, "_blank", "noopener");
+    if (result && result.success === false) {
+      notifyError(result.error || "Could not open link in your browser.");
+    }
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
   }
 };
 </script>

@@ -128,6 +128,7 @@ test('bridge hello reports list-fetch and user-driven F95 hand-off support', asy
   assert.equal(hello.can_fetch_lists, true);
   assert.equal(hello.can_fetch, true);
   assert.equal(hello.f95_user_handoff, true);
+  assert.equal(hello.can_open_downloads, true);
   assert.equal(hello.extension_version, '1.2.13');
 });
 

@@ -48,6 +48,7 @@ class ExtensionSyncStatus(TypedDict):
 class OpenPathResult(TypedDict):
     success: bool
     error: NotRequired[str]
+    error_code: NotRequired[str]
 
 
 class PickerCommandResult(TypedDict):

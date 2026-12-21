@@ -298,3 +298,13 @@ def _no_exit_watchdog(request: pytest.FixtureRequest, monkeypatch: pytest.Monkey
     if lock is not None:
         lock.close()
         setattr(main_module, "_instance_lock", None)
+
+
+@pytest.fixture(autouse=True)
+def _fresh_browser_cache():
+    """Each test starts with a clean installed-browser cache (core/browsers.py)."""
+    from core import browsers
+
+    browsers.clear_cache()
+    yield
+    browsers.clear_cache()

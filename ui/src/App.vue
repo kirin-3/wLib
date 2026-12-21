@@ -55,7 +55,7 @@ import { trackSyncProblem } from "./utils/syncProblem";
 import { gamesStore } from "./composables/useGamesStore";
 import { useOpenGameMods } from "./composables/useOpenGameMods";
 import { answerPairingRequests, EXTENSION_PAIRING_EVENT } from "./utils/extensionPairing";
-import { dismissToast, notify, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
+import { dismissToast, notify, notifyError, notifyUndo, runNewestUndo, runUndo, setToastHeld, toasts } from "./utils/toast";
 import { isPendingRemoval } from "./utils/pendingRemovals";
 import { hasAvailableUpdate } from "./utils/libraryGames";
 import { changedInfoOfFinishedRefresh, libraryRefreshAfterPoll, shouldScanDownloadsAfterCheck } from "./utils/updateCheck";
@@ -87,6 +87,17 @@ import { convertSteamCovers } from "./utils/steamCovers";
 const router = useRouter();
 const route = useRoute();
 const openGameMods = useOpenGameMods();
+
+const openFooterLink = async (url: string) => {
+  try {
+    const result = await api.openInBrowser(url);
+    if (!result.success) {
+      notifyError(result.error || "Could not open link in your browser.");
+    }
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
+  }
+};
 
 // Mod changes that a crash stopped were undone at start (core/game_mods.py).
 const showModRepairNotices = async () => {
@@ -1109,11 +1120,11 @@ onUnmounted(() => {
           <a
             v-if="!navCollapsed"
             href="https://github.com/kirin-3/wLib"
-            target="_blank"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
             title="View Source on GitHub"
             aria-label="View Source on GitHub"
+            @click.prevent="openFooterLink('https://github.com/kirin-3/wLib')"
           >
             <IconBrandGithub :size="18" aria-hidden="true" />
           </a>
@@ -1121,11 +1132,11 @@ onUnmounted(() => {
           <a
             v-if="!navCollapsed"
             href="https://thekirin.net/discord"
-            target="_blank"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
             title="Join the Discord"
             aria-label="Join the Discord"
+            @click.prevent="openFooterLink('https://thekirin.net/discord')"
           >
             <IconBrandDiscord :size="18" aria-hidden="true" />
           </a>
@@ -1133,11 +1144,11 @@ onUnmounted(() => {
           <a
             v-if="!navCollapsed"
             href="https://buymeacoffee.com/thekirin"
-            target="_blank"
             rel="noopener noreferrer"
             class="nav-link footer-icon flex items-center justify-center rounded-lg p-2"
             title="Buy Me a Coffee"
             aria-label="Buy Me a Coffee"
+            @click.prevent="openFooterLink('https://buymeacoffee.com/thekirin')"
           >
             <!-- Buy Me a Coffee logo from Simple Icons (CC0) -->
             <svg class="w-[18px] h-[18px]" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">

@@ -419,9 +419,9 @@ const removeDecensor = async () => {
 const openPackPage = async (url: string) => {
   try {
     const result = await api.openInBrowser(url);
-    if (result.success === false) window.open(url, "_blank", "noopener");
-  } catch {
-    window.open(url, "_blank", "noopener");
+    if (result.success === false) notifyError(result.error || "Could not open link in your browser.");
+  } catch (error) {
+    notifyError(error instanceof Error ? error.message : "Could not open link in your browser.");
   }
 };
 

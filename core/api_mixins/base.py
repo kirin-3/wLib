@@ -37,6 +37,8 @@ from core.host_platform import (
     host_which,
     is_linux,
     is_windows,
+    launch_browser_on_host,
+    launch_browser_on_windows,
     open_on_host,
     open_windows_system_target,
 )
@@ -2122,22 +2124,125 @@ class ApiBase:
 
         return update_thread_edit_metadata(url, metadata, abandoned_ids)
 
-    def open_in_browser(self, url: str) -> OpenPathResult:
-        """Opens a URL in the user's default browser."""
+    def open_in_browser(self, url: object, kind: object = "page") -> OpenPathResult:
+        """Open a URL in the configured browser or system opener (design D6).
+
+        ``kind`` is ``"page"`` (default), ``"download"`` or ``"account"``; any
+        other value counts as ``"page"``. Only page links use the private
+        window switch.
+        """
+        import logging
+
+        from core import browsers
+        from core.database import get_setting
         from core.personal_bookmarks import PersonalBookmarkError, validate_web_url
 
-        normalized_url = str(url or "").strip()
-        if not normalized_url:
+        if not isinstance(url, str) or not url.strip():
             return {"success": False, "error": "URL is required"}
 
         # Stored URLs can come from imports or personal bookmarks; revalidate
         # scheme, host, credentials and control characters before opening.
         try:
-            validated_url, _host = validate_web_url(url, error_code="invalid_url")
+            validated_url, host = validate_web_url(url, error_code="invalid_url")
         except PersonalBookmarkError as exc:
             return {"success": False, "error": str(exc)}
 
-        return self._open_with_system_handler(validated_url, "No browser opener found")
+        link_kind = (
+            kind
+            if isinstance(kind, str) and kind in ("page", "download", "account")
+            else "page"
+        )
+        link_browser = str(get_setting("link_browser") or "").strip()
+        link_browser_name = str(get_setting("link_browser_name") or "").strip()
+        private = link_kind == "page" and get_setting("link_private_window") == "true"
+
+        if not link_browser and not private:
+            return self._open_with_system_handler(
+                validated_url, "No browser opener found"
+            )
+
+        logger = logging.getLogger("wlib.browser")
+        installed = browsers.list_browsers()
+        if not link_browser:
+            default_id = browsers.default_browser_id()
+            browser = (
+                browsers.find_browser(default_id, installed) if default_id else None
+            )
+            if browser is None:
+                logger.warning(
+                    "Browser open refused (%s, private=True): system default unknown",
+                    link_kind,
+                )
+                return {
+                    "success": False,
+                    "error": (
+                        "Could not identify the system default browser. "
+                        "Choose a browser in Settings."
+                    ),
+                    "error_code": "default_browser_unknown",
+                }
+        else:
+            browser = browsers.find_browser(link_browser, installed)
+            if browser is None:
+                display_name = link_browser_name or link_browser
+                logger.warning(
+                    "Browser open refused (%s, private=%s): %s (%s) is not installed",
+                    link_kind,
+                    private,
+                    display_name,
+                    link_browser,
+                )
+                return {
+                    "success": False,
+                    "error": (
+                        f"{display_name} is not installed. "
+                        "Choose another browser in Settings."
+                    ),
+                    "error_code": "browser_not_installed",
+                }
+
+        if private and browser.private_command is None:
+            logger.warning(
+                "Browser open refused (%s, private=True): %s has no private window option",
+                link_kind,
+                browser.name,
+            )
+            return {
+                "success": False,
+                "error": f"{browser.name} has no private window option.",
+                "error_code": "private_window_unsupported",
+            }
+
+        argv = browsers.browser_argv(browser, validated_url, private=private)
+        if is_windows():
+            opened, error = launch_browser_on_windows(argv)
+        else:
+            opened, error = launch_browser_on_host(argv, label=browser.name)
+
+        if opened:
+            logger.info(
+                "Opened %s link (%s) in %s (private=%s)",
+                link_kind,
+                host,
+                browser.name,
+                private,
+            )
+            return {"success": True}
+
+        logger.warning(
+            "Failed to start %s (%s, private=%s): %s",
+            browser.name,
+            link_kind,
+            private,
+            error,
+        )
+        return {
+            "success": False,
+            "error": (
+                f"Could not start {browser.name}. Choose another browser in Settings."
+            ),
+            "error_code": "browser_launch_failed",
+        }
 
     def _version_check_fields(
         self, game: Mapping[str, object], version: str

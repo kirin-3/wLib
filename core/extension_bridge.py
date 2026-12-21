@@ -131,6 +131,7 @@ class BridgeConnection:
         self.can_fetch_lc = False
         self.can_resolve = False
         self.can_f95_handoff = False
+        self.can_open_downloads = False
         self.can_resolve_lc = False
         self.can_fetch_lc_images = False
         self.can_fetch_lists = False
@@ -159,6 +160,7 @@ class BridgeConnection:
         can_resolve: object = False,
         *,
         f95_user_handoff: object = False,
+        can_open_downloads: object = False,
         can_fetch_lc: object = False,
         can_resolve_lc: object = False,
         can_fetch_lc_images: object = False,
@@ -170,6 +172,7 @@ class BridgeConnection:
         self.can_fetch_lc = self._hello_ok and can_fetch_lc is True
         self.can_resolve = can_resolve is True
         self.can_f95_handoff = self._hello_ok and f95_user_handoff is True
+        self.can_open_downloads = self._hello_ok and can_open_downloads is True
         self.can_resolve_lc = self._hello_ok and can_resolve_lc is True
         self.can_fetch_lc_images = self._hello_ok and can_fetch_lc_images is True
         self.eligible = self._hello_ok and self.can_fetch
@@ -627,19 +630,21 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             message.get("extension_version"),
             message.get("can_resolve"),
             f95_user_handoff=message.get("f95_user_handoff"),
+            can_open_downloads=message.get("can_open_downloads"),
             can_fetch_lc=message.get("can_fetch_lc"),
             can_resolve_lc=message.get("can_resolve_lc"),
             can_fetch_lc_images=message.get("can_fetch_lc_images"),
             can_fetch_lists=message.get("can_fetch_lists"),
         )
         logger.info(
-            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, f95_user_handoff: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s)",
+            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, f95_user_handoff: %s, can_open_downloads: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s)",
             conn.pairing_id or "none",
             conn.extension_version or "unknown",
             message.get("protocol"),
             conn.can_fetch,
             conn.can_fetch_lc,
             conn.can_f95_handoff,
+            conn.can_open_downloads,
             conn.can_resolve_lc,
             conn.can_fetch_lc_images,
             conn.can_fetch_lists,
@@ -1052,15 +1057,26 @@ def _newest_resolver(site: Site) -> BridgeConnection | None:
 
 
 def open_download(url: str) -> str | None:
-    """Ask the newest hand-off extension to keep a browser-download window."""
+    """Ask the newest capable extension to keep a browser-download window.
+
+    F95 ``/dl/`` links use a connection with ``can_f95_handoff``; all other
+    download links use a connection with ``can_open_downloads``.
+    """
+    from core.download_links import masked_download_site
     from core.network_policy import request_allowed
 
     allowed, _code, _msg = request_allowed(url=url)
     if not allowed:
         return None
+    is_f95_dl = masked_download_site(url) == "f95"
     with _lock:
         conn = next(
-            (conn for conn in _connections if not conn.closed and conn.can_f95_handoff),
+            (
+                conn
+                for conn in _connections
+                if not conn.closed
+                and (conn.can_f95_handoff if is_f95_dl else conn.can_open_downloads)
+            ),
             None,
         )
         if conn is None:
@@ -1077,7 +1093,7 @@ def open_download(url: str) -> str | None:
     finally:
         with _lock:
             _ = _pending_download_windows.pop(open_id, None)
-    # The browser may finish opening after the app falls back to its default browser.
+    # The browser may finish opening after the app falls back to the chosen browser.
     _send_close_download(conn, open_id)
     return None
 
@@ -1093,7 +1109,9 @@ def close_download(open_id: str) -> None:
     """Close a window by its opaque ID, including after its browser reconnects."""
     with _lock:
         connections = [
-            conn for conn in _connections if not conn.closed and conn.can_f95_handoff
+            conn
+            for conn in _connections
+            if not conn.closed and (conn.can_f95_handoff or conn.can_open_downloads)
         ]
     for conn in connections:
         _send_close_download(conn, open_id)

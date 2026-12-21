@@ -29,6 +29,7 @@
     "core/app_update.py",
     "core/app_version.py",
     "core/bridge_exposure.py",
+    "core/browsers.py",
     "core/database.py",
     "core/display_server.py",
     "core/exit_watchdog.py",

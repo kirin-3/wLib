@@ -184,7 +184,7 @@ def test_open_browser_tracks_wishlist_only_after_open(
         api._download_queue.add("browser", game_id, "Wanted", "", {})
     opened = []
 
-    def open_url(url):
+    def open_url(url, kind="page"):
         opened.append(url)
         return (
             {"success": False, "error": "Browser unavailable"}
@@ -221,7 +221,9 @@ def test_open_browser_from_choose_another_replaces_the_row(
 ):
     api, game_id, link_id, _ = browser_download_api
     old = api._download_queue.add("browser", game_id, "Wanted", "v1", {})
-    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _url, kind="page": {"success": True}
+    )
 
     result = api.open_update_download_in_browser(game_id, link_id, old.id)
 
@@ -264,7 +266,7 @@ def test_f95_browser_window_uses_extension_or_falls_back_once(
     monkeypatch.setattr(
         api,
         "open_in_browser",
-        lambda link: opened.append(link) or {"success": True},
+        lambda link, kind="page": opened.append(link) or {"success": True},
     )
     try:
         result = api.open_update_download_in_browser(game_id, link_id)
@@ -286,6 +288,77 @@ def test_f95_browser_window_uses_extension_or_falls_back_once(
     finally:
         if mode != "no_extension":
             bridge._remove_connection(conn)
+
+
+@pytest.mark.parametrize("mode", ["older_extension", "accepted", "refused"])
+def test_non_f95_mirror_uses_can_open_downloads_and_closes_when_ready(
+    monkeypatch, browser_download_api, tmp_path, mode
+):
+    import json
+    import os
+    import time
+
+    bridge = update_downloads.extension_bridge
+    api, game_id, _, response = browser_download_api
+    url = "https://lewdcorner.com/masked/out?t=demo"
+    response["builds"][0]["mirrors"][0]["url"] = url
+    links = api._update_downloads.get_links(game_id)
+    link_id = links["builds"][0]["mirrors"][0]["link_id"]
+    sent: list[dict[str, object]] = []
+    opened: list[tuple[str, object]] = []
+
+    def send(payload):
+        request = json.loads(payload)
+        sent.append(request)
+        if request["type"] == "open_download":
+            bridge._handle_message(
+                conn,
+                {
+                    "type": "open_download_result",
+                    "id": request["id"],
+                    "ok": mode == "accepted",
+                },
+            )
+
+    conn = bridge.BridgeConnection(send)
+    bridge._register_connection(conn)
+    conn.note_hello(
+        2,
+        True,
+        f95_user_handoff=True,
+        can_open_downloads=(mode != "older_extension"),
+    )
+    monkeypatch.setattr(
+        api,
+        "open_in_browser",
+        lambda link, kind="page": opened.append((link, kind)) or {"success": True},
+    )
+    try:
+        database.update_setting("downloads_folder", str(tmp_path))
+        result = api.open_update_download_in_browser(game_id, link_id)
+        assert result["success"] is True
+        if mode == "older_extension":
+            assert sent == []
+            assert opened == [(url, "download")]
+        elif mode == "refused":
+            assert [m["url"] for m in sent] == [url]
+            assert opened == [(url, "download")]
+        else:
+            assert [m["url"] for m in sent] == [url]
+            assert opened == []
+            open_id = sent[0]["id"]
+            assert api._update_downloads._browser_windows[result["job_id"]] == open_id
+            # When the browser row finds its archive and becomes ready, wLib closes the window
+            archive = tmp_path / "Wanted-v2.zip"
+            archive.write_bytes(b"archive")
+            old = time.time() - 25
+            os.utime(archive, (old, old))
+            api.find_download_offers()
+            row = api._download_queue.get(result["job_id"])
+            assert row is not None and row.state == "ready"
+            assert {"type": "close_download", "id": open_id} in sent
+    finally:
+        bridge._remove_connection(conn)
 
 
 def test_find_download_offers_checks_three_browser_rows_in_one_folder_read(
@@ -401,7 +474,9 @@ def test_answer_browser_download(monkeypatch, browser_download_api, tmp_path, ch
     import time
 
     api, game_id, link_id, _ = browser_download_api
-    monkeypatch.setattr(api, "open_in_browser", lambda _: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _, kind="page": {"success": True}
+    )
     database.update_setting("downloads_folder", str(tmp_path))
     job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
     path = tmp_path / "Mystery.zip"
@@ -428,7 +503,9 @@ def test_choose_browser_download_file(
     monkeypatch, browser_download_api, tmp_path, selected
 ):
     api, game_id, link_id, _ = browser_download_api
-    monkeypatch.setattr(api, "open_in_browser", lambda _: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _, kind="page": {"success": True}
+    )
     job_id = api.open_update_download_in_browser(game_id, link_id)["job_id"]
     path = tmp_path / selected
     if selected:
@@ -456,7 +533,7 @@ def test_reopen_browser_download_reads_current_mirror(
     api, game_id, link_id, response = browser_download_api
     opened = []
 
-    def open_url(url):
+    def open_url(url, kind="page"):
         opened.append(url)
         return {"success": True}
 
@@ -1352,7 +1429,9 @@ def test_mod_mirror_in_browser_adds_a_mod_row_for_an_installed_game(
 ):
     api, game_id, link_id, _ = browser_download_api
     database.update_game(game_id, {"exe_path": "/games/Wanted/game.exe"})
-    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _url, kind="page": {"success": True}
+    )
 
     result = api.open_mod_download_in_browser(game_id, link_id)
 
@@ -1645,7 +1724,9 @@ def test_browser_pickup_and_install_labels_follow_installation_not_ownership(
             ],
         },
     )
-    monkeypatch.setattr(api, "open_in_browser", lambda _url: {"success": True})
+    monkeypatch.setattr(
+        api, "open_in_browser", lambda _url, kind="page": {"success": True}
+    )
 
     # Pathless Owned game: browser pickup row created, latest_version recorded, install label uses Install game (game_wishlisted=True).
     owned_links = api.get_update_download_links(owned_pathless_id)

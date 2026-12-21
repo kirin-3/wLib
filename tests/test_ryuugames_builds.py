@@ -147,7 +147,9 @@ def test_browser_mirrors_open_and_add_a_ryuugames_row_without_storing_links(
     link_id = next(str(m["link_id"]) for m in mirrors if m["label"] == label)
     opened: list[str] = []
     monkeypatch.setattr(
-        api, "open_in_browser", lambda url: opened.append(url) or {"success": True}
+        api,
+        "open_in_browser",
+        lambda url, kind="page": opened.append(url) or {"success": True},
     )
     result = api.open_update_download_in_browser(game_id, link_id)
     assert result["success"] is True, result
