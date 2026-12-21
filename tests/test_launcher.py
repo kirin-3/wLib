@@ -3654,6 +3654,40 @@ def test_umu_refusals_and_wrapped_command(monkeypatch, tmp_path):
 @pytest.mark.skipif(
     sys.platform == "win32", reason="umu and Wine launches run only on Linux hosts"
 )
+def test_umu_launch_ignores_umu_folders_path_but_wine_keeps_it(
+    monkeypatch, tmp_path, capsys
+):
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
+    monkeypatch.delenv("UMU_FOLDERS_PATH", raising=False)
+    exe = tmp_path / "game.exe"
+    exe.touch()
+    args = "UMU_FOLDERS_PATH=/x DXVK_HUD=1 %command%"
+
+    with patch("subprocess.Popen") as popen, patch("threading.Thread"):
+        result = Launcher().launch(
+            str(exe), args, proton_version="/fake/proton", game_id=7
+        )
+    assert result["success"]
+    proton_env = popen.call_args.kwargs["env"]
+    assert "UMU_FOLDERS_PATH" not in proton_env
+    assert proton_env["DXVK_HUD"] == "1"
+    assert "Ignoring UMU_FOLDERS_PATH=/x for umu launch" in capsys.readouterr().out
+
+    with patch("subprocess.Popen") as popen, patch("threading.Thread"):
+        result = Launcher().launch(
+            str(exe), args, proton_version="/usr/bin/wine", game_id=8
+        )
+    assert result["success"]
+    wine_env = popen.call_args.kwargs["env"]
+    assert wine_env["UMU_FOLDERS_PATH"] == "/x"
+    assert wine_env["DXVK_HUD"] == "1"
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32", reason="umu and Wine launches run only on Linux hosts"
+)
 def test_umu_refuses_shared_prefix_and_allows_different_prefix(tmp_path):
     exe = tmp_path / "game.exe"
     exe.touch()

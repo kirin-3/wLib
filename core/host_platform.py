@@ -290,6 +290,36 @@ def is_flatpak() -> bool:
         return False
 
 
+def _host_xdg_home(
+    variable: str,
+    fallback_parts: tuple[str, ...],
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    env = _environment(environ)
+    key = f"HOST_{variable}" if is_flatpak() else variable
+    value = str(env.get(key) or "").strip()
+    if value and os.path.isabs(value):
+        return value
+    return os.path.join(_home(home), *fallback_parts)
+
+
+def host_data_home(
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    """The host's XDG data folder, ignoring the Flatpak sandbox's override."""
+    return _host_xdg_home("XDG_DATA_HOME", (".local", "share"), environ, home)
+
+
+def host_config_home(
+    environ: Mapping[str, str] | None = None,
+    home: str | None = None,
+) -> str:
+    """The host's XDG config folder, ignoring the Flatpak sandbox's override."""
+    return _host_xdg_home("XDG_CONFIG_HOME", (".config",), environ, home)
+
+
 def _is_sandbox_only_env_var(name: str) -> bool:
     if name == "LD_LIBRARY_PATH":
         return True

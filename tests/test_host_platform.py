@@ -156,6 +156,40 @@ def test_is_flatpak_true_inside_sandbox(monkeypatch):
     assert is_flatpak() is True
 
 
+@pytest.mark.parametrize(
+    ("helper_name", "var", "fallback_parts"),
+    [
+        ("host_data_home", "XDG_DATA_HOME", (".local", "share")),
+        ("host_config_home", "XDG_CONFIG_HOME", (".config",)),
+    ],
+)
+def test_host_xdg_home_helpers(monkeypatch, tmp_path, helper_name, var, fallback_parts):
+    import core.host_platform as host_platform
+
+    helper = getattr(host_platform, helper_name)
+    home = str(tmp_path / "home")
+    fallback = os.path.join(home, *fallback_parts)
+    host_dir = os.path.join(str(tmp_path), "host-xdg")
+    sandbox_dir = os.path.join(str(tmp_path), "sandbox-xdg")
+    host_var = f"HOST_{var}"
+
+    # Flatpak: reads HOST_XDG_*, ignores sandbox XDG_*, falls back to home.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
+    assert helper({host_var: host_dir, var: sandbox_dir}, home) == host_dir
+    assert helper({var: sandbox_dir}, home) == fallback
+    assert helper({}, home) == fallback
+    assert helper({host_var: os.path.join("relative", "xdg")}, home) == fallback
+    assert helper({host_var: "   "}, home) == fallback
+
+    # Non-Flatpak: reads XDG_*, ignores HOST_XDG_*, falls back to home.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
+    assert helper({var: host_dir, host_var: sandbox_dir}, home) == host_dir
+    assert helper({host_var: sandbox_dir}, home) == fallback
+    assert helper({}, home) == fallback
+    assert helper({var: os.path.join("relative", "xdg")}, home) == fallback
+    assert helper({var: "   "}, home) == fallback
+
+
 def test_host_command_identity_outside_flatpak(monkeypatch):
     from core.host_platform import host_command
 

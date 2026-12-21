@@ -18,8 +18,8 @@ from core.host_platform import (
     get_data_dir,
     get_host_name,
     host_command,
+    host_config_home,
     host_which,
-    is_flatpak,
     no_console_window,
 )
 
@@ -586,13 +586,7 @@ def mangohud_mounts(environment: Mapping[str, str], home: str) -> MangoHudMounts
     MANGOHUD_CONFIGFILE and MANGOHUD_PRESETSFILE keep their own paths. Real
     paths are the bind sources and must not expose HOME or wLib's data.
     """
-    if is_flatpak():
-        # Inside Flatpak XDG_CONFIG_HOME is the app's own folder.
-        config_home = environment.get("HOST_XDG_CONFIG_HOME", "")
-    else:
-        config_home = environment.get("XDG_CONFIG_HOME", "")
-    if not os.path.isabs(config_home):
-        config_home = os.path.join(home, ".config")
+    config_home = host_config_home(environment, home)
     pairs: list[tuple[str, str]] = [(path, path) for path in MANGOHUD_SYS_CLASSES]
     pairs.append(
         (

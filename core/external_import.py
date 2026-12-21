@@ -53,7 +53,7 @@ from core.litedb import LiteDBReader
 from core.sources.base import format_rating
 from core.store_links import StoreLink, coerce_store_links, link_from_id
 from core.game_scan import find_launcher
-from core.host_platform import is_windows
+from core.host_platform import host_config_home, host_data_home, is_windows
 
 
 def _validation_error(
@@ -2426,17 +2426,11 @@ def _home_dir() -> str:
 
 
 def _config_base() -> str:
-    override = os.environ.get("XDG_CONFIG_HOME", "").strip()
-    if override:
-        return os.path.abspath(override)
-    return os.path.join(_home_dir(), ".config")
+    return host_config_home(home=_home_dir())
 
 
 def _data_base() -> str:
-    override = os.environ.get("XDG_DATA_HOME", "").strip()
-    if override:
-        return os.path.abspath(override)
-    return os.path.join(_home_dir(), ".local", "share")
+    return host_data_home(home=_home_dir())
 
 
 def locate_external_library(source: object) -> dict[str, object]:

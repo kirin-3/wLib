@@ -23,6 +23,7 @@ from http.client import HTTPResponse
 from pathlib import PurePosixPath
 from typing import TypedDict, cast, final
 
+from core import host_platform
 from core.host_platform import (
     get_data_dir,
     host_command,
@@ -94,9 +95,21 @@ def get_umu_status() -> UmuStatus:
     }
 
 
+def _umu_base() -> str:
+    # Matches umu 1.4.4 (umu_consts.py): UMU_FOLDERS_PATH when set outside
+    # Flatpak, else the host's XDG data folder. Inside Flatpak, host_command()
+    # does not forward a sandbox value equal to os.environ, so host umu never
+    # sees a sandbox UMU_FOLDERS_PATH.
+    if not host_platform.is_flatpak():
+        override = os.environ.get("UMU_FOLDERS_PATH", "").strip()
+        if override:
+            return os.path.expanduser(override)
+    return host_platform.host_data_home()
+
+
 def umu_data_dir() -> str:
-    base = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
-    return os.path.join(os.path.expanduser(base), "umu")
+    # Matches umu 1.4.4 (umu_consts.py): UMU_LOCAL = <base>/umu.
+    return os.path.join(_umu_base(), "umu")
 
 
 # umu installs each runtime under its variant folder, keyed by the
@@ -181,9 +194,11 @@ def resolve_codename(runner: str) -> str:
     if runner not in ("GE-Proton", "UMU-Proton"):
         return runner
     home = os.path.expanduser("~")
+    umu_dir = umu_data_dir()
     roots = [
         os.path.join(get_data_dir(), "proton"),
-        os.path.join(umu_data_dir(), "compatibilitytools"),
+        os.path.join(umu_dir, "compatibilitytools"),
+        os.path.join(os.path.dirname(umu_dir), "Steam", "compatibilitytools.d"),
         *(
             os.path.join(home, root, "compatibilitytools.d")
             for root in (
@@ -278,6 +293,9 @@ def build_umu_invocation(
     # wLib picks the runner and needs umu to wait for the game, so these
     # values from the launch arguments cannot apply. Say so in the log.
     proton_path = proton_path_value(selected)
+    umu_folders_path = (
+        "" if host_platform.is_flatpak() else os.environ.get("UMU_FOLDERS_PATH", "")
+    )
     for key, kept, reason in (
         (
             "PROTONPATH",
@@ -285,6 +303,11 @@ def build_umu_invocation(
             "select the Proton version in the game's settings instead",
         ),
         ("PROTON_VERB", "waitforexitandrun", "wLib needs it to track playtime"),
+        (
+            "UMU_FOLDERS_PATH",
+            umu_folders_path,
+            "the shared runtime folder is set before launch; prepare it in Settings",
+        ),
     ):
         value = env.get(key)
         if value and value != kept:
@@ -300,6 +323,10 @@ def build_umu_invocation(
     )
     for key in ("STEAM_COMPAT_CLIENT_INSTALL_PATH", "UMU_ID", "STEAM_COMPAT_DATA_PATH"):
         _ = env.pop(key, None)
+    if umu_folders_path:
+        env["UMU_FOLDERS_PATH"] = umu_folders_path
+    else:
+        _ = env.pop("UMU_FOLDERS_PATH", None)
     # Without a game folder umu derives the install path from the executable;
     # a placeholder or verb such as "winetricks" would otherwise point it at
     # wLib's working directory.

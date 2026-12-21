@@ -1106,7 +1106,9 @@ def _mangohud_config(pairs, home):
 
 
 def test_mangohud_mounts_default_and_custom_folder(monkeypatch, tmp_path):
-    monkeypatch.setattr(sandbox, "is_flatpak", lambda: False)
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     home = str(tmp_path / "home")
     pairs = sandbox.mangohud_mounts({}, home)
@@ -1128,7 +1130,9 @@ def test_mangohud_mounts_default_and_custom_folder(monkeypatch, tmp_path):
 
 
 def test_mangohud_mounts_flatpak_host_folder(monkeypatch, tmp_path):
-    monkeypatch.setattr(sandbox, "is_flatpak", lambda: True)
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     home = str(tmp_path / "home")
     host = str(tmp_path / "host-config")
@@ -1142,7 +1146,9 @@ def test_mangohud_mounts_flatpak_host_folder(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize("value", ["", "relative/config"])
 def test_mangohud_mounts_ignore_relative_or_empty(monkeypatch, tmp_path, value):
-    monkeypatch.setattr(sandbox, "is_flatpak", lambda: False)
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     home = str(tmp_path / "home")
     pairs = sandbox.mangohud_mounts(
@@ -1161,7 +1167,9 @@ def test_mangohud_mounts_ignore_relative_or_empty(monkeypatch, tmp_path, value):
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need Linux")
 def test_mangohud_mounts_follow_symlinks(monkeypatch, tmp_path):
-    monkeypatch.setattr(sandbox, "is_flatpak", lambda: False)
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     home = tmp_path / "home"
     (home / ".config").mkdir(parents=True)
@@ -1179,7 +1187,9 @@ def test_mangohud_mounts_follow_symlinks(monkeypatch, tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need Linux")
 def test_mangohud_mounts_refuse_symlink_to_home(monkeypatch, tmp_path):
-    monkeypatch.setattr(sandbox, "is_flatpak", lambda: False)
+    from core import host_platform
+
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
     home = tmp_path / "home"
     (home / ".config").mkdir(parents=True)

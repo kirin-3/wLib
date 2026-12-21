@@ -692,3 +692,138 @@ def test_umu_invocation_reports_overridden_launch_values(tmp_path, monkeypatch, 
         environment={"PROTONPATH": "/runner", "PROTON_VERB": "waitforexitandrun"},
     )
     assert "Ignoring" not in capsys.readouterr().out
+
+
+def test_umu_data_dir_flatpak_and_umu_folders_path(tmp_path, monkeypatch):
+    from core import host_platform
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("UMU_FOLDERS_PATH", raising=False)
+
+    # Flatpak without HOST_XDG_DATA_HOME -> ~/.local/share/umu, ignoring sandbox XDG & UMU_FOLDERS_PATH.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "sandbox-data"))
+    monkeypatch.setenv("UMU_FOLDERS_PATH", str(tmp_path / "sandbox-umu"))
+    assert umu.umu_data_dir() == os.path.join(str(home), ".local", "share", "umu")
+
+    # Flatpak with HOST_XDG_DATA_HOME -> <HOST_XDG_DATA_HOME>/umu.
+    host_xdg = tmp_path / "host-xdg"
+    monkeypatch.setenv("HOST_XDG_DATA_HOME", str(host_xdg))
+    assert umu.umu_data_dir() == os.path.join(str(host_xdg), "umu")
+
+    # runtime_status() reports ready for a complete runtime in the Flatpak host folder.
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
+    runner = tmp_path / "runner"
+    runner.mkdir()
+    (runner / "toolmanifest.vdf").write_text('"require_tool_appid" "1628350"')
+    runtime = home / ".local" / "share" / "umu" / "steamrt3"
+    (runtime / "sniper_platform_3.0").mkdir(parents=True)
+    (runtime / "_v2-entry-point").write_text("")
+    status = umu.runtime_status(str(runner / "proton"))
+    assert status == {"runtime": "steamrt3", "path": str(runtime), "ready": True}
+
+    # Non-Flatpak: UMU_FOLDERS_PATH wins over XDG_DATA_HOME.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
+    custom_umu = tmp_path / "custom-umu"
+    monkeypatch.setenv("UMU_FOLDERS_PATH", str(custom_umu))
+    assert umu.umu_data_dir() == os.path.join(str(custom_umu), "umu")
+
+    # Non-Flatpak relative XDG_DATA_HOME falls back to ~/.local/share/umu.
+    monkeypatch.delenv("UMU_FOLDERS_PATH", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", os.path.join("relative", "path"))
+    assert umu.umu_data_dir() == os.path.join(str(home), ".local", "share", "umu")
+
+
+def test_resolve_codename_searches_umu_download_folders(tmp_path, monkeypatch):
+    from core import host_platform
+
+    home = tmp_path / "home"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setattr(umu, "get_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.delenv("XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
+    monkeypatch.delenv("UMU_FOLDERS_PATH", raising=False)
+
+    # GE-Proton build only under Flatpak host Steam/compatibilitytools.d resolves.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
+    host_xdg = tmp_path / "host-xdg"
+    monkeypatch.setenv("HOST_XDG_DATA_HOME", str(host_xdg))
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "sandbox-xdg"))
+    ge_build = host_xdg / "Steam" / "compatibilitytools.d" / "GE-Proton10-25"
+    ge_build.mkdir(parents=True)
+    (ge_build / "proton").write_text("")
+    assert umu.resolve_codename("GE-Proton") == str(ge_build)
+
+    # UMU-Proton build under $UMU_FOLDERS_PATH/umu/compatibilitytools resolves.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
+    umu_folders = tmp_path / "umu-folders"
+    monkeypatch.setenv("UMU_FOLDERS_PATH", str(umu_folders))
+    umu_build = umu_folders / "umu" / "compatibilitytools" / "UMU-Proton-9.0-4"
+    umu_build.mkdir(parents=True)
+    (umu_build / "proton").write_text("")
+    assert umu.resolve_codename("UMU-Proton") == str(umu_build)
+
+
+def test_umu_invocation_ignores_umu_folders_path_override(
+    tmp_path, monkeypatch, capsys
+):
+    from core import host_platform
+
+    monkeypatch.setattr(umu, "get_data_dir", lambda: str(tmp_path / "data"))
+    monkeypatch.setattr(umu, "locate_umu", lambda: ("/usr/bin/umu-run", "system"))
+    prefix = tmp_path / "wine"
+    (prefix / "drive_c").mkdir(parents=True)
+
+    # Outside Flatpak without process UMU_FOLDERS_PATH: override removed and logged.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: False)
+    monkeypatch.delenv("UMU_FOLDERS_PATH", raising=False)
+    _, env = umu.build_umu_invocation(
+        "/games/demo.exe",
+        prefix=str(prefix),
+        runner="/runner/proton",
+        game_id=7,
+        environment={"UMU_FOLDERS_PATH": "/x"},
+    )
+    assert "UMU_FOLDERS_PATH" not in env
+    out = capsys.readouterr().out
+    assert "Ignoring UMU_FOLDERS_PATH=/x for umu launch" in out
+
+    # Outside Flatpak with process UMU_FOLDERS_PATH: different value replaced and logged.
+    monkeypatch.setenv("UMU_FOLDERS_PATH", "/host/umu")
+    _, env = umu.build_umu_invocation(
+        "/games/demo.exe",
+        prefix=str(prefix),
+        runner="/runner/proton",
+        game_id=7,
+        environment={"UMU_FOLDERS_PATH": "/x"},
+    )
+    assert env["UMU_FOLDERS_PATH"] == "/host/umu"
+    assert "Ignoring UMU_FOLDERS_PATH=/x for umu launch" in capsys.readouterr().out
+
+    # Process value outside Flatpak is kept with no log line.
+    _, env = umu.build_umu_invocation(
+        "/games/demo.exe",
+        prefix=str(prefix),
+        runner="/runner/proton",
+        game_id=7,
+        environment={"UMU_FOLDERS_PATH": "/host/umu"},
+    )
+    assert env["UMU_FOLDERS_PATH"] == "/host/umu"
+    assert "Ignoring" not in capsys.readouterr().out
+
+    # Inside Flatpak: kept value is none, even if process env sets UMU_FOLDERS_PATH.
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
+    _, env = umu.build_umu_invocation(
+        "/games/demo.exe",
+        prefix=str(prefix),
+        runner="/runner/proton",
+        game_id=7,
+        environment={"UMU_FOLDERS_PATH": "/x"},
+    )
+    assert "UMU_FOLDERS_PATH" not in env
+    assert "Ignoring UMU_FOLDERS_PATH=/x for umu launch" in capsys.readouterr().out

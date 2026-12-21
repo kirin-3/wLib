@@ -1426,6 +1426,44 @@ def test_locate_external_library_found_and_missing(
     assert missing["checked"]
 
 
+def test_locate_external_library_flatpak_uses_host_xdg_folders(tmp_path, monkeypatch):
+    monkeypatch.setattr("core.external_import.is_windows", lambda: False)
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)
+    home = tmp_path / "home"
+    sandbox_root = home / ".var" / "app" / "io.github.kirin_3.wLib"
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(sandbox_root / "config"))
+    monkeypatch.setenv("XDG_DATA_HOME", str(sandbox_root / "data"))
+    monkeypatch.delenv("HOST_XDG_CONFIG_HOME", raising=False)
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
+
+    # Atlas is found under the host ~/.config, ignoring the sandbox XDG_CONFIG_HOME.
+    atlas_db = home / ".config" / "atlas" / "data" / "data.db"
+    atlas_db.parent.mkdir(parents=True)
+    atlas_db.write_bytes(b"fake")
+    atlas = locate_external_library("atlas")
+    assert atlas["path"] == str(atlas_db)
+    assert all("io.github.kirin_3.wLib" not in path for path in atlas["checked"])
+
+    # f69 is found under HOST_XDG_DATA_HOME, ignoring the sandbox XDG_DATA_HOME.
+    host_data = tmp_path / "host-xdg-data"
+    monkeypatch.setenv("HOST_XDG_DATA_HOME", str(host_data))
+    f69_db = host_data / "f69" / "f69.db"
+    f69_db.parent.mkdir(parents=True)
+    f69_db.write_bytes(b"fake")
+    f69 = locate_external_library("f69")
+    assert f69["path"] == str(f69_db)
+
+    # LewdCorner Launcher checked paths contain no ~/.var/app/io.github.kirin_3.wLib.
+    monkeypatch.delenv("HOST_XDG_DATA_HOME", raising=False)
+    lc = locate_external_library("lewdcorner_launcher")
+    assert lc["checked"] == [
+        str(home / ".local" / "share" / "com.lewdcorner.checker" / "library.json")
+    ]
+    assert all("io.github.kirin_3.wLib" not in path for path in lc["checked"])
+
+
 # ---------------------------------------------------------------------------
 # 3.1: inspect/import entry points
 # ---------------------------------------------------------------------------
