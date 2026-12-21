@@ -511,6 +511,29 @@ class _FakeRegistry:
         return self._values.get((hive, subkey, name))
 
 
+def test_windows_discovery_leaves_out_internet_explorer():
+    base = r"SOFTWARE\Clients\StartMenuInternet"
+    reader = _FakeRegistry(
+        subkeys={("HKLM", base): ["IEXPLORE.EXE", "LibreWolf"]},
+        values={
+            ("HKLM", f"{base}\\IEXPLORE.EXE", ""): "Internet Explorer",
+            (
+                "HKLM",
+                f"{base}\\IEXPLORE.EXE\\shell\\open\\command",
+                "",
+            ): r"C:\Program Files\Internet Explorer\iexplore.exe",
+            ("HKLM", f"{base}\\LibreWolf", ""): "LibreWolf",
+            (
+                "HKLM",
+                f"{base}\\LibreWolf\\shell\\open\\command",
+                "",
+            ): r"C:\Program Files\LibreWolf\librewolf.exe",
+        },
+    )
+    found = browsers._discover_windows_browsers(reader)
+    assert [item.name for item in found] == ["LibreWolf"]
+
+
 def test_windows_discovery_hkcu_wins_and_resolves_default():
     base = r"SOFTWARE\Clients\StartMenuInternet"
     user_choice = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"

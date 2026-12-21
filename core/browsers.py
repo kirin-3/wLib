@@ -43,6 +43,9 @@ _FLATPAK_MARKERS = frozenset({"@@u", "@@"})
 _PRIVATE_INSERT_STOP_TOKENS = _URL_FIELD_CODES | _FLATPAK_MARKERS
 
 _START_MENU_INTERNET_KEY = r"SOFTWARE\Clients\StartMenuInternet"
+# Windows 11 still registers Internet Explorer, but iexplore.exe opens no
+# usable browser there, so it is never offered.
+_IGNORED_START_MENU_KEYS = frozenset({"iexplore.exe"})
 _HTTPS_USER_CHOICE_KEY = (
     r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice"
 )
@@ -686,7 +689,7 @@ def _discover_windows_browsers(reader: RegistryReader) -> list[BrowserInfo]:
     for hive in ("HKCU", "HKLM"):
         for key_name in reader.enum_subkeys(hive, _START_MENU_INTERNET_KEY):
             key_lower = key_name.casefold()
-            if key_lower in seen_lower:
+            if key_lower in seen_lower or key_lower in _IGNORED_START_MENU_KEYS:
                 continue
             key_path = f"{_START_MENU_INTERNET_KEY}\\{key_name}"
             raw_command = reader.get_value(
