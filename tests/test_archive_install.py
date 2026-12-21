@@ -4783,3 +4783,79 @@ def test_inspect_archive_reports_prune_versions_for_limits(tmp_path, monkeypatch
     db.update_setting("previous_versions_keep", "all")
     info_all = api.inspect_archive(str(archive), gid)
     assert info_all["prune_versions"] == []
+
+
+def test_install_another_version_is_independent(tmp_path, monkeypatch):
+    from core import archive_install, game_mods
+
+    db, lib, old, gid = _ddb_game(tmp_path, monkeypatch)
+    extra = db.add_game_launch_target(gid, "Tools", str(old / "Tools.exe"))
+    before = db.get_game(gid)
+    archive = tmp_path / "game.zip"
+    _write_game_zip(archive, {"Game.exe": b"new"})
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("Ran an update operation")
+
+    for name in (
+        "copy_infolder_saves",
+        "copy_override_saves",
+        "relocate_launch_targets",
+        "remove_tree_collect",
+        "defer_remove_tree",
+    ):
+        monkeypatch.setattr(archive_install, name, forbidden)
+    monkeypatch.setattr(game_mods, "has_mod_state", forbidden)
+    result = archive_install.install_archive(
+        str(archive),
+        library_folder=str(lib),
+        pattern="{title}-{version}",
+        title="DDB",
+        version="1.2",
+        game_id=gid,
+        mode="version",
+        version_name="Japanese",
+        remove_old=True,
+    )
+    assert db.get_game(gid) == before
+    assert (old / "save.sav").read_text() == "save"
+    assert (old / "Game.exe").read_text() == "old"
+    assert not (lib / "DDB-1.2" / "save.sav").exists()
+    assert not result["removed_old"]
+    original, target = db.list_game_launch_targets(gid)
+    assert original == extra
+    assert target == result["installed_target"]
+    assert (target["version_kind"], target["label"], target["version"]) == (
+        "installed",
+        "Japanese",
+        "1.2",
+    )
+    assert target["install_root"] == str(lib / "DDB-1.2")
+    assert Path(target["exe_path"]).read_bytes() == b"new"
+
+
+def test_failed_version_extraction_leaves_no_target(tmp_path, monkeypatch):
+    from core import archive_install
+
+    db, lib, old, gid = _ddb_game(tmp_path, monkeypatch)
+    archive = tmp_path / "game.zip"
+    _write_game_zip(archive, {"Game.exe": b"new"})
+
+    def fail(path, staging, *args, **kwargs):
+        (Path(staging) / "partial").write_bytes(b"x")
+        raise ArchiveInstallError("Interrupted")
+
+    monkeypatch.setattr(archive_install, "extract_zip", fail)
+    with pytest.raises(ArchiveInstallError, match="Interrupted"):
+        archive_install.install_archive(
+            str(archive),
+            library_folder=str(lib),
+            pattern="{title}-{version}",
+            title="DDB",
+            version="1.2",
+            game_id=gid,
+            mode="version",
+            version_name="Japanese",
+        )
+    assert not db.list_game_launch_targets(gid)
+    assert list(lib.iterdir()) == [old]

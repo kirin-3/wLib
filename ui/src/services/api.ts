@@ -1073,7 +1073,12 @@ export interface PruneVersionPreview {
   install_root: string;
 }
 
-export interface InstallDestinationOptions {
+interface InstallModeOptions {
+  mode?: "new" | "update" | "version";
+  version_name?: string;
+}
+
+export interface InstallDestinationOptions extends InstallModeOptions {
   library_folder?: string | undefined;
   title: string;
   version: string;
@@ -1085,6 +1090,7 @@ export interface InstallDestinationOptions {
 }
 
 export interface InstallDestinationResponse {
+  error?: string;
   destination: string;
   engine_pending: boolean;
   can_keep_old_version?: boolean;
@@ -1308,7 +1314,8 @@ export interface DownloadQueueStatus extends ApiBasicResponse {
   seeding?: UpdateDownloadJob[];
 }
 
-export interface ArchiveInstallOptions {
+export interface ArchiveInstallOptions extends InstallModeOptions {
+  expected_destination?: string | undefined;
   dropped_cover_stage?: string | undefined;
   ownership?: GameOwnership | undefined;
   target_id?: number | null | undefined;
@@ -1354,6 +1361,7 @@ export interface ArchiveInstallResponse extends ApiBasicResponse {
   destination?: string;
   unmoved_targets?: Array<Record<string, unknown>>;
   kept_old_folder_reason?: string;
+  installed_target?: LaunchTarget | null;
   kept_version_target?: LaunchTarget | null;
   kept_mods_restore_error?: string;
   pruned_versions?: PruneVersionPreview[];

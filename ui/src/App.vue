@@ -312,6 +312,7 @@ const installGame = ref<GameRecord | null>(null);
 const installArchivePath = ref("");
 const installArchivePassword = ref("");
 const installVersion = ref("");
+const installAnotherVersion = ref(false);
 const installSeed = ref<InstallArchiveSeed | undefined>();
 
 let installRequestId = 0;
@@ -336,6 +337,7 @@ const runInstallArchiveRequest = async (detail: InstallArchiveRequest) => {
   installGame.value = game;
   installArchivePath.value = detail.archivePath || "";
   installArchivePassword.value = detail.archivePassword || "";
+  installAnotherVersion.value = detail.anotherVersion === true;
   installVersion.value = detail.version || "";
   installSeed.value = detail.seed;
   showInstallModal.value = true;
@@ -1245,6 +1247,7 @@ onUnmounted(() => {
         @installed="onArchiveInstalled"
         :preselected-archive="installArchivePath"
         :archive-password="installArchivePassword"
+        :another-version="installAnotherVersion"
         :download-version="installVersion"
         :seed="installSeed"
       />

@@ -13,15 +13,17 @@ import {
 } from "../../services/api";
 import { notify, notifyError } from "../../utils/toast";
 import { turnedOffText, updateModLines } from "../../utils/gameMods";
+import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
 import { useModalKeyboard } from "../../utils/modalKeyboard";
 import { choicesAfterInspect, createInstallPreview, formatInstallError, knownInstallVersion, mergeArchiveFields, openInstallArchive, preselectLibraryFolder, formatLibraryFreeSpace, resolveOldVersionChoice, type InstallArchiveSeed } from "../../utils/installArchive";
-import { defaultTargetLabel, getOrdinaryLaunchTargets, isInstalled } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, getOrdinaryLaunchTargets, isInstalled } from "../../utils/libraryGames";
 import PathStatus from "../PathStatus.vue";
 
 const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{
   game?: GameRecord | null;
+  anotherVersion?: boolean;
   preselectedArchive?: string;
   archivePassword?: string;
   /** The version a queued download fetched; it wins over the game's latest version. */
@@ -29,6 +31,7 @@ const props = defineProps<{
   seed?: InstallArchiveSeed | undefined;
 }>();
 const emit = defineEmits<{ installed: [archivePath: string] }>();
+const { makeVersionTargetDefault } = useVersionDefault();
 const openGameMods = useOpenGameMods();
 
 type Phase = "pick" | "inspecting" | "ready" | "installing" | "done";
@@ -38,6 +41,12 @@ const archive = ref("");
 const archivePassword = ref("");
 const title = ref("");
 const version = ref("");
+const addingVersion = ref(false);
+const customVersionName = ref<string | null>(null);
+const versionName = computed({
+  get: () => customVersionName.value ?? (version.value.trim() ? formatVersionTargetLabel(version.value) : ""),
+  set: (name: string) => { customVersionName.value = name; },
+});
 const creator = ref("");
 const engine = ref("");
 const coverImage = ref("");
@@ -169,6 +178,7 @@ const target = ref<GameRecord | null>(null);
 const seededArchive = ref("");
 const seededArchivePassword = ref("");
 const seededVersion = ref("");
+let seededAnotherVersion = false;
 const isUpdate = computed(() => !!target.value);
 // An uninstalled game has no installed files: the archive installs it, not an update.
 const isUninstalledTarget = computed(() => !!target.value && !isInstalled(target.value));
@@ -180,6 +190,8 @@ const canInstall = computed(
     phase.value === "ready" &&
     archive.value.trim() !== "" &&
     title.value.trim() !== "" &&
+    (!addingVersion.value || !!versionName.value.trim()) &&
+    (!isUpdate.value || isUninstalledTarget.value || !!destination.value) &&
     !toolError.value &&
     !libraryFolderMissing.value &&
     libraryFolders.value.some((folder) => folder.path === libraryFolder.value && folder.available) &&
@@ -277,16 +289,23 @@ const preview = createInstallPreview(
     if (typeof info.can_keep_old_version === "boolean") {
       canKeepOldVersion.value = info.can_keep_old_version;
     }
-    previewError.value = "";
+    previewError.value = info.error || "";
   },
   () => {
     destination.value = "";
     previewError.value = "Could not preview the destination folder.";
   },
 );
+const installMode = (): Pick<InstallDestinationOptions, "mode" | "version_name"> =>
+  addingVersion.value
+    ? { mode: "version", version_name: versionName.value.trim() }
+    : { mode: target.value ? "update" : "new" };
+
 const updatePreview = () => {
   if (!isOpen.value || phase.value === "installing" || phase.value === "done") return;
+  if (addingVersion.value) destination.value = "";
   preview.schedule({
+    ...installMode(),
     title: title.value,
     version: version.value,
     creator: creator.value,
@@ -297,7 +316,14 @@ const updatePreview = () => {
     library_folder: libraryFolder.value,
   });
 };
-watch([title, version, creator, engine, libraryFolder], updatePreview);
+watch([title, version, creator, engine, libraryFolder, addingVersion, versionName], updatePreview);
+watch(addingVersion, (adding) => {
+  destination.value = "";
+  if (adding && targetId.value !== null) {
+    targetId.value = null;
+    if (archive.value.trim()) void inspect();
+  }
+});
 
 const lookupDetails = async () => {
   const url = f95Url.value.trim();
@@ -591,6 +617,8 @@ const install = async (exeRelpath = "") => {
   pollStatus();
   try {
     const res = await api.installArchive({
+      ...installMode(),
+      expected_destination: addingVersion.value ? destination.value : undefined,
       archive_path: archive.value.trim(),
       game_id: target.value?.id ?? undefined,
       title: title.value.trim(),
@@ -601,7 +629,7 @@ const install = async (exeRelpath = "") => {
       dropped_cover_stage: target.value ? undefined : requestSeed.value?.droppedCoverStage,
       tags: tags.value,
       rating: rating.value,
-      f95_url: f95Url.value.trim(),
+      f95_url: addingVersion.value ? "" : f95Url.value.trim(),
       ownership: target.value ? undefined : requestSeed.value?.ownership,
       lc_url: target.value ? undefined : requestSeed.value?.lcUrl,
       lc_dismissed: target.value ? undefined : requestSeed.value?.lcDismissed,
@@ -614,8 +642,8 @@ const install = async (exeRelpath = "") => {
       personal_bookmarks: target.value ? undefined : requestSeed.value?.personalBookmarks,
       library_folder: libraryFolder.value || undefined,
       target_id: targetId.value,
-      old_version: effectiveOldVersion.value,
-      remove_old: effectiveOldVersion.value === "remove",
+      old_version: addingVersion.value ? "leave" : effectiveOldVersion.value,
+      remove_old: !addingVersion.value && effectiveOldVersion.value === "remove",
       delete_archive: !torrentSource.value && !browserFile.value && deleteArchive.value,
       source_kind: sourceKind.value,
       exe_relpath: exeRelpath || undefined,
@@ -628,12 +656,20 @@ const install = async (exeRelpath = "") => {
       duplicateGameId.value =
         typeof payload?.game_id === "number" ? payload.game_id : null;
       phase.value = "ready";
+      if (addingVersion.value) updatePreview();
       return;
     }
     if (res.cover_error) notify(`The game was installed without its local cover. ${res.cover_error}`, "error");
     result.value = res;
     phase.value = "done";
     emit("installed", archive.value.trim());
+    const installed = res.installed_target;
+    if (installed) {
+      notify(`Installed ${installed.label} in a separate folder.`, "success", title.value.trim(), {
+        label: "Make default",
+        run: () => void makeVersionTargetDefault(installed),
+      });
+    }
     const turnedOff = res.mods_turned_off ?? 0;
     if (turnedOff && typeof res.game_id === "number") {
       const modsGameId = res.game_id;
@@ -661,6 +697,9 @@ const installWithExecutable = (relativePath: string) => {
 const seedForm = () => {
   reset();
   target.value = props.game ?? null;
+  customVersionName.value = null;
+  seededAnotherVersion = !!props.anotherVersion;
+  addingVersion.value = seededAnotherVersion && !!target.value && isInstalled(target.value);
   seededArchive.value = props.preselectedArchive || "";
   seededArchivePassword.value = props.archivePassword || "";
   archivePassword.value = seededArchivePassword.value;
@@ -702,13 +741,14 @@ const hasPendingRequest = () =>
   (props.preselectedArchive || "") !== seededArchive.value ||
   (props.archivePassword || "") !== seededArchivePassword.value ||
   (props.downloadVersion || "") !== seededVersion.value ||
+  !!props.anotherVersion !== seededAnotherVersion ||
   props.seed !== requestSeed.value;
 
 // Re-seed when the dialog opens or a new request (another game or archive) lands
 // while it is open; a superseded inspection is cheap to cancel. A running install
 // owns the form, so the request waits until the install ends (see below).
 watch(
-  () => [isOpen.value, props.game?.id ?? null, props.preselectedArchive, props.archivePassword, props.downloadVersion, props.seed] as const,
+  () => [isOpen.value, props.game?.id ?? null, props.preselectedArchive, props.archivePassword, props.downloadVersion, props.anotherVersion, props.seed] as const,
   ([open]) => {
     if (!open) {
       stopPolling();
@@ -762,11 +802,13 @@ watch(phase, (next, prev) => {
       >
         <div>
           <h3 id="install-archive-title" class="text-xl font-bold" style="color: var(--text-primary)">
-            {{ isUninstalledTarget ? `Install ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
+            {{ addingVersion ? `Install another version of ${target?.title}` : isUninstalledTarget ? `Install ${target?.title}` : isUpdate ? `Install update for ${target?.title}` : "Install from archive" }}
           </h3>
           <p class="text-xs mt-1" style="color: var(--text-muted)">
             {{
-              isUninstalledTarget
+              addingVersion
+                ? "Installs in a separate folder. Your default version stays selected, and saves and mods stay where they are."
+                : isUninstalledTarget
                 ? "Extracts the game into your library folder and sets it up on this computer."
                 : isUpdate
                 ? "Extracts the archive into your library folder, carries saves over, and points the game at the new version."
@@ -807,7 +849,7 @@ watch(phase, (next, prev) => {
           <p>
             This game is outside your library folders.
             <template v-if="libraryFolderMissing">Add a library folder before you install.</template>
-            <template v-else-if="libraryFolder">The update goes to <span class="font-mono break-all">{{ libraryFolder }}</span> instead of next to the current version.</template>
+            <template v-else-if="libraryFolder">The install goes to <span class="font-mono break-all">{{ libraryFolder }}</span> instead of next to the current version.</template>
           </p>
           <div class="flex flex-wrap gap-2">
             <button
@@ -826,14 +868,26 @@ watch(phase, (next, prev) => {
           <p v-if="addLibraryFolderError" style="color: var(--error-text)">{{ addLibraryFolderError }}</p>
           </div>
         </div>
-        <div v-if="updatableTargets.length" class="space-y-2">
+        <fieldset v-if="isUpdate && !isUninstalledTarget && phase !== 'done'" class="flex flex-wrap gap-x-6 gap-y-2 text-sm"
+          :disabled="phase === 'installing' || inspecting">
+          <legend class="sr-only">Install mode</legend>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input v-model="addingVersion" type="radio" name="install-mode" :value="false" />
+            Update this game
+          </label>
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input v-model="addingVersion" type="radio" name="install-mode" :value="true" />
+            Add as another version
+          </label>
+        </fieldset>
+        <div v-if="!addingVersion && updatableTargets.length" class="space-y-2">
           <label for="install-part" class="text-sm">Part to update</label>
           <select id="install-part" v-model="targetId" @change="inspect()" :disabled="phase === 'installing'" class="modal-input w-full text-sm">
             <option :value="null">{{ defaultTargetLabel(target) }}</option>
             <option v-for="part in updatableTargets" :key="part.id" :value="part.id">{{ part.label }}</option>
           </select>
         </div>
-        <p v-if="ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
+        <p v-if="!addingVersion && ownTargetsInside.length" class="text-sm" style="color: var(--warning-text)">The old folder is kept if these targets are not found in the new version: {{ ownTargetsInside.join(', ') }}.</p>
 
         <div>
         <label for="install-archive-file" class="field-label">Archive file</label>
@@ -878,7 +932,16 @@ watch(phase, (next, prev) => {
               <option v-for="option in engineOptions" :key="option" :value="option" />
             </datalist>
           </label>
-          <label class="block sm:col-span-2">
+          <div v-if="addingVersion" class="sm:col-span-2">
+            <label for="install-version-name" class="field-label">Version name</label>
+            <input id="install-version-name" v-model="versionName" class="modal-input w-full text-sm"
+              required :aria-invalid="!versionName.trim()" :aria-describedby="versionName.trim() ? undefined : 'version-name-error'"
+              :disabled="phase === 'installing' || phase === 'done'" @keydown.enter="canInstall && install()" />
+            <p v-if="!versionName.trim()" id="version-name-error" class="text-xs mt-1" style="color: var(--error-text)">
+              Enter a version name.
+            </p>
+          </div>
+          <label v-else class="block sm:col-span-2">
             <span class="field-label">F95Zone thread URL</span>
             <input v-model="f95Url" @change="lookupDetails" type="text" placeholder="https://f95zone.to/threads/…" class="modal-input w-full text-sm font-mono" :disabled="phase === 'installing'" @keydown.enter.prevent="lookupDetails" />
           </label>
@@ -905,7 +968,7 @@ watch(phase, (next, prev) => {
           Installs to: {{ destination }}
         </p>
 
-        <div v-if="isUpdate && oldFolder" class="space-y-2">
+        <div v-if="isUpdate && !addingVersion && oldFolder" class="space-y-2">
           <fieldset
             v-if="canKeepOldVersion"
             class="space-y-2"
@@ -1137,7 +1200,7 @@ watch(phase, (next, prev) => {
           class="ui-btn-solid px-6 py-2.5 rounded-lg text-sm font-bold disabled:cursor-not-allowed"
           style="background: var(--brand); color: var(--on-brand); box-shadow: var(--shadow-brand)"
         >
-          {{ phase === "installing" ? "Installing…" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
+          {{ phase === "installing" ? "Installing…" : addingVersion ? "Install version" : isUpdate && !isUninstalledTarget ? "Install update" : "Install game" }}
         </button>
       </div>
     </div>

@@ -6637,3 +6637,47 @@ def test_source_health_bulk_cancel_single_and_skipped(monkeypatch, posted_events
     }
     assert by_site[("f95", "versions")]["state"] == "server_error"
     assert by_site[("f95", "versions")]["pending"] is True
+
+
+def test_api_version_install_uses_preview_and_requires_name(tmp_path):
+    from core.database import list_game_launch_targets
+
+    api = Api()
+    library = tmp_path / "lib"
+    update_setting("library_folder", str(library))
+    update_setting("library_folder_pattern", "{engine}/{title}/{version}")
+    old = library / "Game"
+    old.mkdir(parents=True)
+    exe = old / "Game.exe"
+    exe.write_text("old")
+    game_id = add_game("Game", str(exe), engine="Unity", version="1.0")
+    assert game_id is not None
+    archive = tmp_path / "Game-2.0.zip"
+    _write_archive(archive, {"Game.exe": b"new"})
+    options = {
+        "archive_path": str(archive),
+        "game_id": game_id,
+        "title": "Game",
+        "engine": "",
+        "version": "",
+        "mode": "version",
+        "version_name": "  ",
+    }
+    assert not api.install_archive(options)["success"]
+    assert not list_game_launch_targets(game_id)
+    options["version_name"] = "Japanese"
+    preview = api.preview_install_destination(options)
+    assert preview["destination"] == str(library / "Game (Japanese)")
+    assert not preview["engine_pending"]
+    options["expected_destination"] = str(preview["destination"])
+    taken = library / "Game (Japanese)"
+    taken.mkdir()
+    assert not api.install_archive(options)["success"]
+    assert not list_game_launch_targets(game_id)
+    assert taken.is_dir()
+    taken.rmdir()
+    result = api.install_archive(options)
+    assert result["success"], result
+    assert result["destination"] == preview["destination"]
+    assert list_game_launch_targets(game_id)[0]["version"] == ""
+    assert exe.read_text() == "old"

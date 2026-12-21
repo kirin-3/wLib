@@ -460,3 +460,84 @@ def test_cleanup_drops_an_empty_staging_whose_download_never_moved(tmp_path):
     _ = ai.cleanup_stale_staging(str(lib))
     assert list(lib.iterdir()) == []
     assert (source / "Game.exe").read_bytes() == b"x"
+
+
+@pytest.mark.parametrize("clash", ["default", "installed", "detected"])
+def test_version_folder_preview(tmp_path, clash):
+    from core import database as db
+    from core.api_mixins.downloads import DownloadsMixin
+
+    lib = tmp_path / "games"
+    base = lib / "Dev" / "Game" / "1.0"
+    base.mkdir(parents=True)
+    db.update_setting("library_folder_pattern", r"{creator}\{title}\{version}")
+    default = base if clash == "default" else lib / "other"
+    gid = db.add_game("Game", str(default / "Game.exe"), version="1.0", developer="Dev")
+    assert gid is not None
+    if clash != "default":
+        db.add_game_launch_target(
+            gid,
+            "Other",
+            str(base / "bin" / "Game.exe"),
+            version="1.0",
+            install_root=str(base) if clash == "installed" else "",
+            version_kind="installed",
+        )
+    api = DownloadsMixin.__new__(DownloadsMixin)
+    options = dict(
+        library_folder=str(lib),
+        title="Game",
+        creator="Dev",
+        version="1.0",
+        game_id=gid,
+        mode="version",
+        version_name="Japanese",
+    )
+
+    def preview():
+        return api.preview_install_destination(options)["destination"]
+
+    assert preview() == f"{base} (Japanese)"
+    Path(f"{base} (Japanese)").mkdir()
+    assert preview() == f"{base} (Japanese) 2"
+    options["version_name"] = r"JP:\sub/alt?"
+    assert preview() == f"{base} (JP_sub_alt_)"
+    options["version_name"] = "Japanese"
+    _, source = make_download(tmp_path)
+    result = install_archive(
+        str(source),
+        pattern=r"{creator}\{title}\{version}",
+        source_kind="folder",
+        **options,
+    )
+    assert result["destination"] == f"{base} (Japanese) 2"
+
+
+def test_version_folder_windows_drive_path():
+    from core import database as db
+    from core.archive_install import version_destination
+
+    base = r"D:\Games\Dev\Game\1.0"
+    gid = db.add_game("Game", r"D:\Games\Default\Game.exe")
+    assert gid is not None
+    db.add_game_launch_target(
+        gid,
+        "English",
+        base + r"\Game.exe",
+        version="1.0",
+        install_root=base,
+        version_kind="installed",
+    )
+    assert (
+        version_destination(
+            base,
+            gid,
+            "Japanese",
+            r"D:\Games",
+            r"{creator}\{title}\{version}",
+            "Dev",
+            "Game",
+            "",
+        )
+        == base + " (Japanese)"
+    )

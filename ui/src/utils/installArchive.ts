@@ -25,6 +25,7 @@ export interface InstallArchiveSeed {
 }
 
 export interface InstallArchiveRequest {
+  anotherVersion?: boolean;
   seed?: InstallArchiveSeed | undefined;
   gameId?: number | undefined;
   archivePath?: string | undefined;

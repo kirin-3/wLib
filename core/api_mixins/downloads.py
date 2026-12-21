@@ -72,7 +72,12 @@ class DownloadsMixin(ApiBase):
         self, options: Mapping[str, object] | None = None
     ) -> dict[str, object]:
         """Recompute the install path without touching the filesystem."""
-        from core.archive_install import build_destination, can_keep_old_version
+        from core.archive_install import (
+            ArchiveInstallError,
+            build_destination,
+            can_keep_old_version,
+            version_destination,
+        )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
 
         payload = dict(options or {})
@@ -96,6 +101,40 @@ class DownloadsMixin(ApiBase):
             if folder.strip() and title
             else ""
         )
+        if payload.get("mode") == "version":
+            game_id = self._coerce_db_id(payload.get("game_id"))
+            name = payload.get("version_name")
+            if (
+                destination
+                and game_id is not None
+                and isinstance(name, str)
+                and name.strip()
+            ):
+                try:
+                    destination = version_destination(
+                        destination,
+                        game_id,
+                        name,
+                        folder,
+                        pattern,
+                        str(payload.get("creator") or ""),
+                        title,
+                        engine,
+                    )
+                except (ArchiveInstallError, OSError) as exc:
+                    return {
+                        "success": False,
+                        "error": str(exc),
+                        "destination": "",
+                        "engine_pending": False,
+                    }
+            else:
+                destination = ""
+            return {
+                "destination": destination,
+                "engine_pending": False,
+                "can_keep_old_version": False,
+            }
         target_id_raw = payload.get("target_id")
         target_id: int | None = None
         if target_id_raw is not None and target_id_raw != "":
@@ -1376,6 +1415,15 @@ class DownloadsMixin(ApiBase):
         source_kind = (
             "folder" if str(payload.get("source_kind") or "") == "folder" else "archive"
         )
+        mode = payload.get("mode")
+        version_name = payload.get("version_name", "")
+        expected_destination = payload.get("expected_destination", "")
+        if not isinstance(expected_destination, str):
+            return {"success": False, "error": "Invalid destination preview."}
+        if (mode is not None and not isinstance(mode, str)) or not isinstance(
+            version_name, str
+        ):
+            return {"success": False, "error": "Invalid install mode or version name."}
         raw_password = payload.get("archive_password")
         archive_password = (
             raw_password
@@ -1393,9 +1441,8 @@ class DownloadsMixin(ApiBase):
         game_id_raw = payload.get("game_id", payload.get("gameId"))
         game_id: int | None = None
         if game_id_raw not in (None, ""):
-            try:
-                game_id = int(str(game_id_raw))
-            except (TypeError, ValueError):
+            game_id = self._coerce_db_id(game_id_raw)
+            if game_id is None:
                 return {"success": False, "error": "Invalid game id."}
 
         if game_id is not None and game_id in self.get_running_games():
@@ -1542,7 +1589,8 @@ class DownloadsMixin(ApiBase):
 
             guessed_title, guessed_version = _guess(archive_stem(archive_path))
             title = title or guessed_title
-            version = version or guessed_version
+            if mode != "version":
+                version = version or guessed_version
 
         # One install at a time: each install starts by deleting leftover
         # .wlib-staging-* folders, which would include a running install's.
@@ -1607,6 +1655,9 @@ class DownloadsMixin(ApiBase):
                 else [],
                 game_id=game_id,
                 target_id=target_id,
+                mode=mode,
+                version_name=version_name,
+                expected_destination=expected_destination,
                 remove_old=remove_old,
                 old_version=old_version_choice,
                 delete_archive=delete_archive,
@@ -1660,7 +1711,12 @@ class DownloadsMixin(ApiBase):
         _ = self._download_queue.installed(archive_path)
         self._prune_unused_download_roots()
         installed_id = result.get("game_id")
-        if incoming_links and not f95_url and isinstance(installed_id, int):
+        if (
+            mode != "version"
+            and incoming_links
+            and not f95_url
+            and isinstance(installed_id, int)
+        ):
             from core.database import replace_game_links
 
             replace_game_links(installed_id, "page", incoming_links)
@@ -1698,7 +1754,7 @@ class DownloadsMixin(ApiBase):
             self.source_resolver.enqueue([installed_id])
 
         # New installs with a thread URL get the same metadata fetch as add_game.
-        if f95_url and isinstance(installed_id, int):
+        if mode != "version" and f95_url and isinstance(installed_id, int):
             from core.database import update_game
 
             try:

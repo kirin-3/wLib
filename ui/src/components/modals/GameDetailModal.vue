@@ -91,6 +91,7 @@ import FindLinksReviewDialog, {
 import GameSeriesFields from "../library/GameSeriesFields.vue";
 import GameLaunchCommands from "../library/GameLaunchCommands.vue";
 import GameSeriesList from "../library/GameSeriesList.vue";
+import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
 import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
@@ -1536,7 +1537,6 @@ const editTargetDetectedRoot = ref("");
 const loadingLaunchTargets = ref(false);
 const savingTargetId = ref<number | null>(null);
 const deletingTargetId = ref<number | null>(null);
-const makingDefaultTargetId = ref<number | null>(null);
 const addingLaunchTarget = ref(false);
 const reorderingLaunchTargets = ref(false);
 let newRootDetectSeq = 0;
@@ -3668,49 +3668,11 @@ const applyVersionDefaultResult = (
     }
     launchTargets.value = nextTargets;
     cancelEditLaunchTarget();
+    emit("targets-changed");
   }
-  gamesStore.patch(gameId, {
-    ...(typeof nextExe === "string" ? { exe_path: nextExe } : {}),
-    ...(typeof nextVersion === "string" ? { version: nextVersion } : {}),
-    ...(typeof nextDefaultLabel === "string" ? { default_target_label: nextDefaultLabel } : {}),
-    launch_targets: nextTargets,
-  });
-  emit("targets-changed");
 };
 
-const makeVersionTargetDefault = async (target: LaunchTarget) => {
-  if (makingDefaultTargetId.value !== null) return;
-  if (!props.game || typeof props.game.id !== "number") return;
-  const gameId = props.game.id;
-  const targetId = target.id;
-  const targetDisplay = launchTargetDisplayLabel(target);
-  makingDefaultTargetId.value = targetId;
-  try {
-    const res = await api.makeVersionDefault(gameId, targetId);
-    if (!res || res.success === false) {
-      notifyError(res?.error || "Could not change the default version.");
-      return;
-    }
-    applyVersionDefaultResult(gameId, res);
-    notifyUndo(`Default version switched to ${targetDisplay}.`, async () => {
-      try {
-        const undoRes = await api.makeVersionDefault(gameId, targetId);
-        if (!undoRes || undoRes.success === false) {
-          notifyError(undoRes?.error || "Could not undo default version change.");
-          return;
-        }
-        applyVersionDefaultResult(gameId, undoRes);
-      } catch (undoErr) {
-        notifyError("Could not undo default version change: " + String(undoErr));
-      }
-    });
-  } catch (e) {
-    console.error("Failed to switch default version", e);
-    notifyError("Error changing default version: " + String(e));
-  } finally {
-    makingDefaultTargetId.value = null;
-  }
-};
+const { makingDefaultTargetId, makeVersionTargetDefault } = useVersionDefault(applyVersionDefaultResult);
 
 const deleteLaunchTarget = async (target: LaunchTarget) => {
   if (deletingTargetId.value !== null) return;
@@ -5606,6 +5568,14 @@ const removeAttachment = async (name: string) => {
                   class="launch-target-add-button"
                 >
                   + Add launch target
+                </button>
+                <button
+                  v-if="props.game && isInstalled(props.game)"
+                  class="launch-target-add-button"
+                  :disabled="isRunning || moving"
+                  @click="openInstallArchive({ gameId: props.game.id, anotherVersion: true })"
+                >
+                  Install another version…
                 </button>
               </div>
             </div>

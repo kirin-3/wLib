@@ -1,0 +1,48 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import { ref } from "vue";
+import { api, type LaunchTarget, type MakeVersionDefaultResponse } from "../services/api";
+import { launchTargetDisplayLabel } from "../utils/libraryGames";
+import { notifyError, notifyUndo } from "../utils/toast";
+import { gamesStore } from "./useGamesStore";
+import { useEventListener } from "./useEventListener";
+
+const changed = "wlib-default-version-changed";
+const makingDefaultTargetId = ref<number | null>(null);
+
+export function useVersionDefault(onChange?: (gameId: number, result: MakeVersionDefaultResponse) => void) {
+  if (onChange) {
+    useEventListener(window, changed, (event) => {
+      const { gameId, result } = (event as CustomEvent<{ gameId: number; result: MakeVersionDefaultResponse }>).detail;
+      onChange(gameId, result);
+    });
+  }
+  return { makingDefaultTargetId, makeVersionTargetDefault };
+}
+
+async function makeVersionTargetDefault(target: LaunchTarget, undo = false): Promise<void> {
+  if (makingDefaultTargetId.value !== null) return;
+  const gameId = target.game_id;
+  makingDefaultTargetId.value = target.id;
+  try {
+    const result = await api.makeVersionDefault(gameId, target.id);
+    if (!result?.success) {
+      notifyError(result?.error || "Could not change the default version.");
+      return;
+    }
+    const game = result.game;
+    gamesStore.patch(gameId, {
+      ...(typeof game?.exe_path === "string" ? { exe_path: game.exe_path } : {}),
+      ...(typeof game?.version === "string" ? { version: game.version } : {}),
+      ...(typeof game?.default_target_label === "string" ? { default_target_label: game.default_target_label } : {}),
+      launch_targets: result.targets || [],
+    });
+    window.dispatchEvent(new CustomEvent(changed, { detail: { gameId, result } }));
+    if (!undo) {
+      notifyUndo(`Default version switched to ${launchTargetDisplayLabel(target)}.`, () => makeVersionTargetDefault(target, true));
+    }
+  } catch (error) {
+    notifyError("Error changing default version: " + String(error));
+  } finally {
+    makingDefaultTargetId.value = null;
+  }
+}

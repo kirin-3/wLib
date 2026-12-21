@@ -54,6 +54,7 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../utils/toast": {},
   "../../utils/gameMods": { updateModLines: () => [], turnedOffText: () => "" },
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
+  "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
   "../../utils/libraryGames": {},
   "../PathStatus.vue": {},
@@ -158,8 +159,9 @@ const component = load(compileScript(descriptor, { id: "archive-dialog" }).conte
   "../../utils/toast": { notifyError() {} },
   "../../utils/gameMods": { updateModLines: () => [], turnedOffText: () => "" },
   "../../composables/useOpenGameMods": { useOpenGameMods: () => () => {} },
+  "../../composables/useVersionDefault": { useVersionDefault: () => ({ makeVersionTargetDefault() {} }) },
   "../../utils/modalKeyboard": { useModalKeyboard() {} },
-  "../../utils/libraryGames": { isInstalled: () => true, isWishlisted: () => false, defaultTargetLabel: () => "" },
+  "../../utils/libraryGames": { formatVersionTargetLabel: (value) => "v" + value, isInstalled: () => true, isWishlisted: () => false, defaultTargetLabel: () => "" },
   "../PathStatus.vue": {},
 }).default;
 component.render = () => null;

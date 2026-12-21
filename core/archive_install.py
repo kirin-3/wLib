@@ -3495,6 +3495,62 @@ def old_install_root(
     return exe_dir
 
 
+def version_destination(
+    destination: str,
+    game_id: int,
+    name: str,
+    library_folder: str,
+    pattern: str,
+    creator: str,
+    title: str,
+    engine: str,
+) -> str:
+    """Resolve the same version roots for preview and extraction, including missing folders."""
+    from core.database import (
+        get_game,
+        get_library_folders,
+        is_version_launch_target,
+        list_game_launch_targets,
+    )
+
+    game = get_game(game_id)
+    if not game or not absolute_game_path(game.get("exe_path")):
+        raise ArchiveInstallError("Install the game before adding another version.")
+    folders, _ = get_library_folders()
+    if library_folder not in folders:
+        folders.append(library_folder)
+
+    def root(exe: object, version: object) -> str:
+        return old_install_root(
+            absolute_game_path(exe),
+            {**game, "version": version},
+            folders,
+            pattern,
+            [(creator, title)],
+            str(game.get("engine") or engine),
+            game_id,
+        )
+
+    roots = [root(game["exe_path"], game.get("version"))]
+    for target in list_game_launch_targets(game_id):
+        if is_version_launch_target(target):
+            roots.append(
+                target["install_root"] or root(target["exe_path"], target["version"])
+            )
+    occupied = {os.path.normcase(real_path(path)) for path in roots}
+    if os.path.normcase(real_path(destination)) not in occupied:
+        return destination
+    base = f"{destination} ({sanitize_path_segment(name) or 'version'})"
+    candidate = base
+    number = 2
+    while (
+        os.path.lexists(candidate) or os.path.normcase(real_path(candidate)) in occupied
+    ):
+        candidate = f"{base} {number}"
+        number += 1
+    return candidate
+
+
 def _pick_exe(
     destination: str,
     old_exe: str = "",
@@ -3922,6 +3978,9 @@ def install_archive(
     screenshots: Sequence[str] = (),
     game_id: int | None = None,
     target_id: int | None = None,
+    mode: str | None = None,
+    version_name: str = "",
+    expected_destination: str = "",
     remove_old: bool = True,
     old_version: str | None = None,
     delete_archive: bool = False,
@@ -3969,7 +4028,20 @@ def install_archive(
         update_game_launch_target,
     )
 
-    old_version_choice = resolve_old_version_choice(old_version, remove_old)
+    if mode is None:
+        mode = "new" if game_id is None else "update"
+    if mode not in ("new", "update", "version") or (mode == "new") != (game_id is None):
+        raise ArchiveInstallError("Invalid install mode for this game.")
+    adding_version = mode == "version"
+    if adding_version and not version_name.strip():
+        raise ArchiveInstallError("Enter a version name.")
+    if adding_version and target_id is not None:
+        raise ArchiveInstallError("Adding a version cannot replace a launch target.")
+    old_version_choice = (
+        "leave"
+        if adding_version
+        else resolve_old_version_choice(old_version, remove_old)
+    )
     removing_old = old_version_choice == "remove"
 
     def _progress(stage: str) -> None:
@@ -4031,7 +4103,7 @@ def install_archive(
                     old_exe = _absolute_game_path(game.get("exe_path"))
                     old_override = _absolute_game_path(game.get("save_path_override"))
                     # Updates keep the stored engine unless the caller sent one.
-                    if not engine.strip():
+                    if not adding_version and not engine.strip():
                         engine = str(game.get("engine") or "")
                     old_game = game
                     game_found = True
@@ -4041,6 +4113,8 @@ def install_archive(
         if not game_found:
             raise ArchiveInstallError("The game to update was not found.")
         default_exe = old_exe
+        if adding_version and not default_exe:
+            raise ArchiveInstallError("Install the game before adding another version.")
         if target_id is not None:
             chosen = next(
                 (t for t in list_game_launch_targets(game_id) if t["id"] == target_id),
@@ -4064,7 +4138,7 @@ def install_archive(
     library_folders, _default = get_library_folders()
     if library_folder not in library_folders:
         library_folders.append(library_folder)
-    if old_exe:
+    if old_exe and not adding_version:
         old_root = os.path.dirname(os.path.abspath(old_exe))
         old_install = _old_install_root(
             old_exe,
@@ -4110,6 +4184,21 @@ def install_archive(
         destination = build_destination(
             library_folder, pattern, creator, title, version, resolved_engine
         )
+        if adding_version and game_id is not None:
+            destination = version_destination(
+                destination,
+                game_id,
+                version_name,
+                library_folder,
+                pattern,
+                creator,
+                title,
+                resolved_engine,
+            )
+            if expected_destination and destination != expected_destination:
+                raise ArchiveInstallError(
+                    "The destination changed. Review the new folder and install again."
+                )
         dest_real = _real(destination)
         if os.path.lexists(destination) and dest_real != old_real:
             raise ArchiveInstallError(
@@ -4365,9 +4454,11 @@ def install_archive(
                     "The chosen launch file is not in the archive."
                 )
             picked_exe = chosen_path
-        elif old_root or ("{engine}" in pattern and not engine.strip()):
+        elif (
+            adding_version or old_root or ("{engine}" in pattern and not engine.strip())
+        ):
             picked_exe = _pick_exe(staging, old_exe, old_root, title)
-        if old_root and not picked_exe:
+        if (adding_version or old_root) and not picked_exe:
             # An update never changes the library or the old folder without a
             # launch file: list what the archive holds so the user can choose.
             candidates = list_launch_candidates(staging)
@@ -4403,7 +4494,8 @@ def install_archive(
                 old_real = _real(old_install)
                 destination, dest_real, guard = _resolve_destination(engine)
 
-        if "{engine}" in pattern and not engine.strip():
+        # Version installs use the fields as previewed, even when left blank.
+        if not adding_version and "{engine}" in pattern and not engine.strip():
             from core.game_scan import detect_engine
 
             engine = detect_engine(staging, picked_exe)
@@ -4517,6 +4609,10 @@ def install_archive(
         # accepted, so check again: no later cancel is accepted.
         _check_cancel(cancel)
         old_backup = ""
+        if adding_version and os.path.lexists(destination):
+            raise ArchiveInstallError(
+                "The destination is now in use. Review the folder and install again."
+            )
         try:
             os.makedirs(os.path.dirname(destination) or destination, exist_ok=True)
         except OSError:
@@ -4729,6 +4825,7 @@ def install_archive(
 
         from core import database as _db
 
+        installed_target: LaunchTarget | None = None
         last_installed_at = _db.local_now_iso()
         if game_id is None:
             new_id = _db.add_game(
@@ -4748,6 +4845,16 @@ def install_archive(
             )
             game_id = int(str(new_id)) if new_id is not None else None
             library_updated = game_id is not None
+        elif adding_version:
+            installed_target = _db.add_game_launch_target(
+                game_id,
+                version_name.strip(),
+                exe_path,
+                version=version.strip(),
+                install_root=destination,
+                version_kind="installed",
+            )
+            library_updated = True
         else:
             fields: dict[str, object] = {
                 "version": version.strip(),
@@ -4886,7 +4993,7 @@ def install_archive(
                         "reason": f'The folder still contains this game\'s "{inside["label"]}" target.',
                     }
 
-        mods_reason: str = _carry_mods()
+        mods_reason: str = "" if adding_version else _carry_mods()
         if mods_reason:
             guard = {"removable": False, "reason": mods_reason}
             if not removing_old:
@@ -4985,6 +5092,7 @@ def install_archive(
             "destination": destination,
             "unmoved_targets": unmoved,
             "kept_old_folder_reason": kept_reason,
+            "installed_target": installed_target,
             "kept_version_target": kept_version_target,
             "kept_mods_restore_error": kept_mods_restore_error,
             "pruned_versions": pruned_versions,

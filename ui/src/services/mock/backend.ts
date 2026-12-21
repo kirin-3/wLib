@@ -195,6 +195,34 @@ interface MockToolRun {
 }
 
 
+function mockInstallDestination(options: Record<string, unknown>) {
+  const settings = readMockSettings();
+  const pattern = settings.library_folder_pattern || DEFAULT_MOCK_SETTINGS.library_folder_pattern;
+  const segments = pattern.split(/[/\\]+/).map((part) => {
+    for (const key of ["creator", "title", "version", "engine"]) {
+      part = part.split(`{${key}}`).join(String(options[key] || "").trim());
+    }
+    return part.replace(/\{[^{}]*\}/g, "").replace(/[<>:"|?*\x00-\x1f]/g, "_").trim();
+  }).filter(Boolean);
+  const folder = String(options.library_folder || settings.library_folder);
+  let destination = folder && String(options.title || "").trim()
+    ? `${folder.replace(/[/\\]+$/, "")}/${(segments.length ? segments : [String(options.title || "game")]).join("/")}` : "";
+  if (options.mode === "version" && destination) {
+    const game = readMockGames().find(item => item.id === options.game_id);
+    const parent = (path: string) => path.split(/[/\\]/).slice(0, -1).join("/");
+    const roots = new Set([parent(game?.exe_path || ""), ...readMockLaunchTargets()
+      .filter(item => item.game_id === options.game_id && item.version_kind)
+      .map(item => item.install_root || parent(item.exe_path))]);
+    if (roots.has(destination)) {
+      const name = String(options.version_name || "").replace(/[<>:"/\\|?*]/g, "_").replace(/_+/g, "_").trim();
+      const base = destination + " (" + (name || "version") + ")";
+      destination = base;
+      for (let n = 2; roots.has(destination); n++) destination = base + " " + n;
+    }
+  }
+  return { destination, pattern };
+}
+
 // The backend hands out local addresses for LC screenshots (the wLib window
 // never loads lewdcorner.com); the mock uses the same form with a fake key.
 const mockBasename = (path: string): string => path.split(/[\\/]/).pop() ?? "";
@@ -2455,23 +2483,13 @@ export class MockBackend {
       }
       case "preview_install_destination": {
         const options = isRecord(args[0]) ? args[0] : {};
-        const settings = readMockSettings();
-        const pattern = settings.library_folder_pattern || DEFAULT_MOCK_SETTINGS.library_folder_pattern;
-        const segments = pattern.split(/[/\\]+/).map((part) => {
-          for (const key of ["creator", "title", "version", "engine"]) {
-            part = part.split(`{${key}}`).join(String(options[key] || "").trim());
-          }
-          return part.replace(/\{[^{}]*\}/g, "").replace(/[<>:"|?*\x00-\x1f]/g, "_").trim();
-        }).filter(Boolean);
-        const folder = String(options.library_folder || settings.library_folder);
-        const destination = folder && String(options.title || "").trim()
-          ? `${folder.replace(/[/\\]+$/, "")}/${(segments.length ? segments : [String(options.title || "game")]).join("/")}` : "";
+        const { destination, pattern } = mockInstallDestination(options);
         const oldFolder = String(options.old_folder || "").replace(/[/\\]+$/, "");
         const targetId = typeof options.target_id === "number" ? options.target_id : null;
-        const canKeep = targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
+        const canKeep = options.mode !== "version" && targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
         return {
           destination,
-          engine_pending: pattern.includes("{engine}") && !String(options.engine || "").trim(),
+          engine_pending: options.mode !== "version" && pattern.includes("{engine}") && !String(options.engine || "").trim(),
           can_keep_old_version: canKeep,
         };
       }
@@ -2718,6 +2736,33 @@ export class MockBackend {
                 developer: options.creator, engine: options.engine, ownership: options.ownership ?? "owned",
               }]));
               coverError = saveMockDraftCover(options.dropped_cover_stage, gameId, false);
+            }
+            if (options.mode === "version") {
+              const label = String(options.version_name || "").trim();
+              if (!label || !readMockGames().some(game => game.id === gameId && game.exe_path)) {
+                resolve({ success: false, error: "Choose an installed game and enter a version name." });
+                return;
+              }
+              const { destination } = mockInstallDestination(options);
+              if (options.expected_destination && options.expected_destination !== destination) {
+                resolve({ success: false, error: "The destination changed. Review the new folder and install again." });
+                return;
+              }
+              const targets = readMockLaunchTargets();
+              const now = new Date().toISOString();
+              const target: LaunchTarget = {
+                id: Math.max(100, ...targets.map(item => item.id)) + 1,
+                game_id: gameId, label, version: String(options.version || ""),
+                version_kind: "installed", install_root: destination,
+                exe_path: `${destination}/${options.exe_relpath || "Game.exe"}`,
+                sort_order: targets.filter(item => item.game_id === gameId).length,
+                created_at: now, updated_at: now,
+              };
+              writeMockLaunchTargets([...targets, target]);
+              window.dispatchEvent(new Event("wlib-refresh-library"));
+              resolve({ success: true, game_id: gameId, destination, exe_path: target.exe_path,
+                installed_target: target, removed_old: false, unmoved_targets: [] });
+              return;
             }
             const oldVersionChoice =
               typeof options.old_version === "string" && options.old_version
