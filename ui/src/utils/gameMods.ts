@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Logic for the Mods tab in Game Detail (components/GameModsTab.vue).
-import type { GameMod, GameModAction, GameModPreview, GameModStatus } from "../services/api";
+import type { GameMod, GameModAction, GameModPreview, GameModRestoreWarning, GameModStatus } from "../services/api";
 import { formatBytes } from "./gameFiles.ts";
-import { normalizeVersion } from "./versionOrder.ts";
+import { normalizeVersion, sameVersion } from "./versionOrder.ts";
 
 export type ModNoteKind = "version" | "update" | "changed";
 
@@ -13,6 +13,12 @@ export interface ModNote {
 
 const files = (count: number): string => (count === 1 ? "1 file" : `${count} files`);
 const mods = (count: number): string => (count === 1 ? "1 mod" : `${count} mods`);
+
+/** True when both versions are set and differ by version-order equality. */
+export function isMadeForMismatch(madeFor: string, folderVersion: string): boolean {
+  if (!normalizeVersion(madeFor) || !normalizeVersion(folderVersion)) return false;
+  return !sameVersion(madeFor, folderVersion);
+}
 
 /** The notes a mod shows under its name. */
 export function modNotes(mod: Pick<GameMod, "made_for" | "note">, gameVersion: string): ModNote[] {
@@ -33,7 +39,7 @@ export function modNotes(mod: Pick<GameMod, "made_for" | "note">, gameVersion: s
   }
   const madeFor = mod.made_for.trim();
   const version = gameVersion.trim();
-  if (madeFor && version && normalizeVersion(madeFor) !== normalizeVersion(version)) {
+  if (isMadeForMismatch(madeFor, version)) {
     notes.push({ kind: "version", text: `Made for ${madeFor}, game is ${version}` });
   }
   return notes;
@@ -44,12 +50,46 @@ export function shareSummaries(mod: Pick<GameMod, "shares">): string[] {
   return mod.shares.map((share) => `Shares ${files(share.count)} with ${share.name}`);
 }
 
-/** The question before "Turn the same mods on" when mods replace changed files. */
-export function restoreConfirmMessage(names: string[]): string {
-  const list = names.join(", ");
-  const subject = names.length === 1 ? `${list} replaces` : `These mods replace`;
-  const tail = names.length === 1 ? "" : `: ${list}`;
-  return `${subject} game files that the update changed${tail}. The game can break with old versions of these files. Turn the mods on anyway?`;
+/** Mods of the restore set that replace changed files or target another version, in list order. */
+export function restoreWarnings(
+  list: Pick<GameMod, "id" | "name" | "made_for" | "note">[],
+  restoreSet: string[],
+  folderVersion: string,
+): GameModRestoreWarning[] {
+  const wanted = new Set(restoreSet);
+  const result: GameModRestoreWarning[] = [];
+  for (const mod of list) {
+    if (!wanted.has(mod.id)) continue;
+    const changedFiles = Boolean(mod.note?.changed.length);
+    const versionMismatch = isMadeForMismatch(mod.made_for, folderVersion);
+    if (!changedFiles && !versionMismatch) continue;
+    result.push({
+      id: mod.id,
+      name: mod.name,
+      changed_files: changedFiles,
+      made_for: versionMismatch ? mod.made_for.trim() : "",
+    });
+  }
+  return result;
+}
+
+const restoreWarningReason = (warning: Pick<GameModRestoreWarning, "changed_files" | "made_for">): string => {
+  const parts: string[] = [];
+  if (warning.changed_files) parts.push("replaces files the update changed");
+  if (warning.made_for) parts.push(`made for ${warning.made_for}`);
+  return parts.join(", ");
+};
+
+/** The question before "Turn the same mods on" when mods replace changed files or target another version. */
+export function restoreConfirmMessage(
+  warnings: Pick<GameModRestoreWarning, "name" | "changed_files" | "made_for">[],
+): string {
+  const lines = warnings.map((warning) => `• ${warning.name}: ${restoreWarningReason(warning)}`);
+  const intro =
+    warnings.length === 1
+      ? "This mod may not work with the updated game:"
+      : "These mods may not work with the updated game:";
+  return `${intro}\n${lines.join("\n")}\n\nTurn the mods on anyway?`;
 }
 
 /** The mods that "Turn the same mods on" turns on, in list order. */

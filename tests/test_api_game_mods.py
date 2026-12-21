@@ -190,7 +190,7 @@ def test_archive_preview_and_cancel(env, tmp_path):
 
 def test_restore_after_update_asks_when_files_changed(env, tmp_path):
     api, library, _running = env
-    game_id, root = _install(library)
+    game_id, root = _install(library, version="0.6")
     mod_id = _add(api, game_id, tmp_path, {"game/script.rpy": "mod"}, name="Big mod")
     state = gm.read_state(root)
     state.restore_set = [mod_id]
@@ -199,10 +199,81 @@ def test_restore_after_update_asks_when_files_changed(env, tmp_path):
     first = api.restore_mods_after_update(game_id)
     assert first["error_code"] == "mods_changed_files"
     assert first["mods"] == ["Big mod"]
+    assert first["warnings"] == [
+        {
+            "id": mod_id,
+            "name": "Big mod",
+            "changed_files": True,
+            "made_for": "",
+        }
+    ]
     assert api.restore_mods_after_update(game_id, True)["success"]
     result = _wait(api, game_id)
     assert result["success"] and result["mods"][0]["enabled"] is True
     assert gm.read_state(root).restore_set == []
+
+
+def test_restore_after_update_names_version_mismatches_and_combined_reasons(
+    env, tmp_path
+):
+    api, library, _running = env
+    game_id, root = _install(library, version="0.9")
+    changed_only = _add(
+        api, game_id, tmp_path, {"game/script.rpy": "a"}, name="Changed only"
+    )
+    version_only = _add(api, game_id, tmp_path, {"game/b.rpy": "b"}, name="Walkthrough")
+    both = _add(api, game_id, tmp_path, {"game/c.rpy": "c"}, name="Both reasons")
+    clean = _add(api, game_id, tmp_path, {"game/d.rpy": "d"}, name="Clean mod")
+
+    state = gm.read_state(root)
+    by_id = {mod.id: mod for mod in state.mods}
+    by_id[changed_only].made_for = "0.9"
+    by_id[changed_only].note = gm.UpdateNote("0.8", "0.9", ["game/script.rpy"])
+    by_id[version_only].made_for = "0.8"
+    by_id[version_only].note = gm.UpdateNote("0.8", "0.9", [])
+    by_id[both].made_for = "0.8"
+    by_id[both].note = gm.UpdateNote("0.8", "0.9", ["game/c.rpy"])
+    by_id[clean].made_for = "v0.9 Final"
+    by_id[clean].note = gm.UpdateNote("0.8", "0.9", [])
+    state.restore_set = [changed_only, version_only, both, clean]
+    gm.write_state(root, state)
+
+    listed = api.get_game_mods(game_id)
+    expected = [
+        {
+            "id": changed_only,
+            "name": "Changed only",
+            "changed_files": True,
+            "made_for": "",
+        },
+        {
+            "id": version_only,
+            "name": "Walkthrough",
+            "changed_files": False,
+            "made_for": "0.8",
+        },
+        {
+            "id": both,
+            "name": "Both reasons",
+            "changed_files": True,
+            "made_for": "0.8",
+        },
+    ]
+    assert listed["restore_warnings"] == expected
+
+    first = api.restore_mods_after_update(game_id)
+    assert first["success"] is False
+    assert first["error_code"] == "mods_changed_files"
+    assert first["mods"] == ["Changed only", "Walkthrough", "Both reasons"]
+    assert first["warnings"] == expected
+
+    # Only a mod with no changed files and a matching version turns on without asking.
+    state.restore_set = [clean]
+    gm.write_state(root, state)
+    assert api.restore_mods_after_update(game_id)["success"] is True
+    restored = _wait(api, game_id)
+    assert restored["success"] is True
+    assert gm.read_state(root).mod(clean).enabled is True
 
 
 # ── 3.2 busy rules ──

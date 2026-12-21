@@ -607,3 +607,81 @@ def test_changes_file_is_in_the_data_folder():
         os.path.join(get_data_dir(), gm.CHANGES_FILE), encoding="utf-8"
     ) as handle:
         assert json.load(handle) == {"changes": [{"game_id": 1, "root": "/x"}]}
+
+
+def test_made_for_mismatch_uses_version_equality():
+    assert gm.made_for_mismatch("0.5", "0.6") is True
+    assert gm.made_for_mismatch("0.8", "0.9") is True
+    # Case, spaces, leading "v", punctuation and trailing "final" match.
+    assert gm.made_for_mismatch("v0.8", "0.8") is False
+    assert gm.made_for_mismatch("V 0.8", "0.8") is False
+    assert gm.made_for_mismatch("0.8 Final", "0.8") is False
+    assert gm.made_for_mismatch("0.8-a", "0.8a") is False
+    # Empty or blank values give no mismatch.
+    assert gm.made_for_mismatch("", "0.8") is False
+    assert gm.made_for_mismatch("   ", "0.8") is False
+    assert gm.made_for_mismatch("0.8", "") is False
+    assert gm.made_for_mismatch("0.8", "   ") is False
+    assert gm.made_for_mismatch(None, "0.8") is False
+    assert gm.made_for_mismatch("0.8", None) is False
+
+
+def test_get_game_mods_sends_folder_version_for_default_and_chosen_version(tmp_path):
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        add_game,
+        add_game_launch_target,
+        init_db,
+        update_game,
+        update_setting,
+    )
+
+    init_db()
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+
+    default_root = str(tmp_path / "Game" / "0.9")
+    old_root = str(tmp_path / "Game" / "0.8")
+    empty_root = str(tmp_path / "Game" / "empty")
+    _write(default_root, "Game.sh", "sh")
+    _write(old_root, "Game.sh", "sh")
+    _write(empty_root, "Game.sh", "sh")
+
+    game_id = add_game(title="Game", exe_path=os.path.join(default_root, "Game.sh"))
+    _ = update_game(game_id, {"version": "0.9"})
+    kept = add_game_launch_target(
+        game_id,
+        "v0.8",
+        os.path.join(old_root, "Game.sh"),
+        version_kind="kept",
+        version="0.8",
+    )
+    blank = add_game_launch_target(
+        game_id,
+        "Blank",
+        os.path.join(empty_root, "Game.sh"),
+        version_kind="installed",
+        version="",
+    )
+
+    default_state = api.get_game_mods(game_id)
+    assert default_state["success"] is True
+    assert default_state["folder_version"] == "0.9"
+
+    chosen_state = api.get_game_mods(game_id, kept["id"])
+    assert chosen_state["success"] is True
+    assert chosen_state["folder_version"] == "0.8"
+
+    blank_state = api.get_game_mods(game_id, blank["id"])
+    assert blank_state["success"] is True
+    assert blank_state["folder_version"] == ""
+
+    _ = update_game(game_id, {"version": ""})
+    empty_default = api.get_game_mods(game_id)
+    assert empty_default["success"] is True
+    assert empty_default["folder_version"] == ""

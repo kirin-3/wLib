@@ -16,7 +16,7 @@ import {
 } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
 import { confirmAction } from "../utils/confirm";
-import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods } from "../utils/gameMods";
+import { dropInOrder, modProgressText, moveInOrder, restoreConfirmMessage, restoreMods, restoreWarnings } from "../utils/gameMods";
 import { errorReason } from "../utils/toast";
 import GameModRow from "./GameModRow.vue";
 import GameRecipes, { type RecipeJobRunner } from "./GameRecipes.vue";
@@ -63,10 +63,10 @@ type JobContext =
 
 const targetId = ref<number>();
 const selectedVersion = computed(() => props.versions.find(t => t.id === targetId.value));
+const folderVersion = ref("");
 const mods = ref<GameMod[]>([]);
 const badge = ref(false);
 const restoreSet = ref<string[]>([]);
-const restoreChanged = ref<string[]>([]);
 const loading = ref(false);
 const loadError = ref("");
 const status = ref<GameModStatus | null>(null);
@@ -111,9 +111,9 @@ const load = async (gameId: number, keepVisible = false) => {
       return;
     }
     mods.value = result.mods ?? [];
+    folderVersion.value = result.folder_version ?? "";
     badge.value = Boolean(result.badge);
     restoreSet.value = result.restore_set ?? [];
-    restoreChanged.value = result.restore_changed ?? [];
     emit("summary", mods.value.length, badge.value);
     if (result.status?.running && poller === null) {
       status.value = result.status;
@@ -245,9 +245,9 @@ watch(
       stopPolling();
       context = null;
       mods.value = [];
+      folderVersion.value = "";
       badge.value = false;
       restoreSet.value = [];
-      restoreChanged.value = [];
       status.value = null;
       rowErrors.value = {};
       listError.value = "";
@@ -268,6 +268,15 @@ watch(
     }
   },
   { immediate: true },
+);
+
+watch(
+  () => props.gameVersion,
+  () => {
+    if (props.open && loadedFor === props.gameId && targetId.value === undefined) {
+      void load(props.gameId, true);
+    }
+  },
 );
 
 useEventListener(window, "wlib-mods-changed", (event: Event) => {
@@ -371,10 +380,11 @@ const edited = (mod: GameMod, fields: { name: string; made_for: string }) => {
 };
 
 const restore = async () => {
-  if (restoreChanged.value.length) {
+  const warnings = restoreWarnings(mods.value, restoreSet.value, folderVersion.value);
+  if (warnings.length) {
     const confirmed = await confirmAction({
       title: "Turn the same mods on?",
-      message: restoreConfirmMessage(restoreChanged.value),
+      message: restoreConfirmMessage(warnings),
       confirmLabel: "Turn on",
       danger: true,
     });
@@ -484,7 +494,7 @@ const cancelJob = () => {
         v-for="(mod, index) in mods"
         :key="mod.id"
         :target-id="targetId" :game-id="gameId"
-        :game-version="selectedVersion?.version ?? gameVersion"
+        :game-version="folderVersion"
         :mod="mod"
         :index="index"
         :count="mods.length"

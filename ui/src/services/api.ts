@@ -665,14 +665,25 @@ export interface GameModStatus extends ApiBasicResponse {
   result: GameModJobResult | null;
 }
 
+export interface GameModRestoreWarning {
+  id: string;
+  name: string;
+  changed_files: boolean;
+  made_for: string;
+}
+
 export interface GameModsResponse extends ApiBasicResponse {
   game_id?: number;
+  /** Version of the shown folder (chosen version target, or the game's default version). */
+  folder_version?: string;
   mods?: GameMod[];
   badge?: boolean;
   /** Mods that were on before the last update, in their order. */
   restore_set?: string[];
   /** Names of those mods that replace files the update changed. */
   restore_changed?: string[];
+  /** Mods of the restore set that replace changed files or were made for another version. */
+  restore_warnings?: GameModRestoreWarning[];
   status?: GameModStatus;
   path?: string;
 }
@@ -680,6 +691,8 @@ export interface GameModsResponse extends ApiBasicResponse {
 export interface GameModRestoreResponse extends ApiBasicResponse {
   /** With error_code "mods_changed_files": the mods to name in the question. */
   mods?: string[];
+  /** With error_code "mods_changed_files": each mod with its reasons. */
+  warnings?: GameModRestoreWarning[];
 }
 
 export interface GameModNotice {
@@ -1094,11 +1107,18 @@ export interface InstallDestinationOptions extends InstallModeOptions {
   old_folder?: string | undefined;
 }
 
+export interface UpdateModMismatch {
+  id: string;
+  name: string;
+  made_for: string;
+}
+
 export interface InstallDestinationResponse {
   error?: string;
   destination: string;
   engine_pending: boolean;
   can_keep_old_version?: boolean;
+  mismatched_mods?: UpdateModMismatch[];
 }
 
 export interface ArchiveInspectResponse extends ApiBasicResponse {
@@ -1115,6 +1135,7 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   remove_reason?: string;
   can_keep_old_version?: boolean;
   prune_versions?: PruneVersionPreview[];
+  mismatched_mods?: UpdateModMismatch[];
   library_folder?: string;
   own_targets_inside?: string[];
   /** The game being updated lies outside every listed library folder. */

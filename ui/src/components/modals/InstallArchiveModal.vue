@@ -10,6 +10,7 @@ import {
   type InstallDestinationOptions,
   type OldVersionChoice,
   type PruneVersionPreview,
+  type UpdateModMismatch,
 } from "../../services/api";
 import { notify, notifyError } from "../../utils/toast";
 import { turnedOffText, updateModLines } from "../../utils/gameMods";
@@ -71,6 +72,7 @@ const removable = ref(false);
 const removeReason = ref("");
 const canKeepOldVersion = ref(false);
 const pruneVersions = ref<PruneVersionPreview[]>([]);
+const mismatchedMods = ref<UpdateModMismatch[]>([]);
 // Choice when keep is offered ("remove" preselected); checkbox fallback otherwise.
 // A folder that cannot be removed stays on disk ("leave") unless the user picks keep,
 // so a keep (and its pruning of older versions) is never chosen for the user.
@@ -252,6 +254,7 @@ const reset = () => {
   removeReason.value = "";
   canKeepOldVersion.value = false;
   pruneVersions.value = [];
+  mismatchedMods.value = [];
   oldVersionChoice.value = "remove";
   removeOld.value = true;
   deleteArchive.value = false;
@@ -288,6 +291,9 @@ const preview = createInstallPreview(
     enginePending.value = info.engine_pending;
     if (typeof info.can_keep_old_version === "boolean") {
       canKeepOldVersion.value = info.can_keep_old_version;
+    }
+    if (Array.isArray(info.mismatched_mods)) {
+      mismatchedMods.value = info.mismatched_mods;
     }
     previewError.value = info.error || "";
   },
@@ -464,6 +470,7 @@ const inspect = async () => {
     removeReason.value = info.remove_reason || "";
     canKeepOldVersion.value = !!info.can_keep_old_version;
     pruneVersions.value = Array.isArray(info.prune_versions) ? info.prune_versions : [];
+    mismatchedMods.value = Array.isArray(info.mismatched_mods) ? info.mismatched_mods : [];
     phase.value = "ready";
     updatePreview();
   } catch (e) {
@@ -969,6 +976,32 @@ watch(phase, (next, prev) => {
         </p>
 
         <div v-if="isUpdate && !addingVersion && oldFolder" class="space-y-2">
+          <div
+            v-if="mismatchedMods.length"
+            class="install-warning"
+            data-testid="update-mod-mismatches"
+          >
+            <IconAlertTriangle class="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+            <div class="min-w-0 space-y-1">
+              <p>
+                <template v-if="canKeepOldVersion">
+                  {{ mismatchedMods.length === 1
+                    ? "This mod is on and was made for another version. To keep playing with it, keep the previous version:"
+                    : "These mods are on and were made for another version. To keep playing with them, keep the previous version:" }}
+                </template>
+                <template v-else>
+                  {{ mismatchedMods.length === 1
+                    ? "This mod is on and was made for another version:"
+                    : "These mods are on and were made for another version:" }}
+                </template>
+              </p>
+              <ul class="list-disc ml-5 space-y-0.5 text-xs">
+                <li v-for="mod in mismatchedMods" :key="mod.id">
+                  <span class="font-semibold">{{ mod.name }}</span> — made for {{ mod.made_for }}
+                </li>
+              </ul>
+            </div>
+          </div>
           <fieldset
             v-if="canKeepOldVersion"
             class="space-y-2"

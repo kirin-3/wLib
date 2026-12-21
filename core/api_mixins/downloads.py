@@ -76,6 +76,7 @@ class DownloadsMixin(ApiBase):
             ArchiveInstallError,
             build_destination,
             can_keep_old_version,
+            preview_update_mismatched_mods,
             version_destination,
         )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
@@ -134,7 +135,9 @@ class DownloadsMixin(ApiBase):
                 "destination": destination,
                 "engine_pending": False,
                 "can_keep_old_version": False,
+                "mismatched_mods": [],
             }
+        game_id = self._coerce_db_id(payload.get("game_id"))
         target_id_raw = payload.get("target_id")
         target_id: int | None = None
         if target_id_raw is not None and target_id_raw != "":
@@ -150,6 +153,10 @@ class DownloadsMixin(ApiBase):
         if "old_folder" in payload:
             result["can_keep_old_version"] = can_keep_old_version(
                 target_id, old_folder, destination
+            )
+        if "old_folder" in payload or payload.get("mode") == "update":
+            result["mismatched_mods"] = preview_update_mismatched_mods(
+                game_id, target_id, str(payload.get("version") or "")
             )
         return result
 
@@ -1030,6 +1037,7 @@ class DownloadsMixin(ApiBase):
             can_remove_old_folder,
             detect_archive_tool,
             old_install_root,
+            preview_update_mismatched_mods,
         )
         from core.database import DEFAULT_LIBRARY_FOLDER_PATTERN, get_setting
         from core.game_scan import guess_title_and_version
@@ -1270,6 +1278,9 @@ class DownloadsMixin(ApiBase):
                 str(get_setting_fn("downloads_folder") or ""),
             )
         can_keep = can_keep_old_version(target_id, old_folder, destination)
+        mismatched_mods = preview_update_mismatched_mods(
+            int(game_id) if game_id is not None else None, target_id, version
+        )
         prune_versions = (
             plan_kept_versions_to_prune(targets, get_previous_versions_keep(), adding=1)
             if game_id is not None and target_id is None
@@ -1299,6 +1310,7 @@ class DownloadsMixin(ApiBase):
             "remove_reason": guard.get("reason", ""),
             "can_keep_old_version": can_keep,
             "prune_versions": prune_versions,
+            "mismatched_mods": mismatched_mods,
         }
 
     def release_download_archive(self, path: str) -> dict[str, object]:

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {
   dropInOrder,
+  isMadeForMismatch,
   modNotes,
   modProgressText,
   modSizeText,
@@ -11,6 +12,7 @@ import {
   previewCounts,
   restoreConfirmMessage,
   restoreMods,
+  restoreWarnings,
   shareSummaries,
   targetLabel,
   targetText,
@@ -35,10 +37,18 @@ const mod = (fields: Partial<GameMod> = {}): GameMod => ({
 });
 
 test("version mismatch note names both versions", () => {
+  assert.equal(isMadeForMismatch("0.5", "0.6"), true);
+  assert.equal(isMadeForMismatch("v0.6", "0.6"), false);
+  assert.equal(isMadeForMismatch("V 0.6", "0.6"), false);
+  assert.equal(isMadeForMismatch("0.6 Final", "0.6"), false);
+  assert.equal(isMadeForMismatch("0.6-a", "0.6a"), false);
+  assert.equal(isMadeForMismatch("", "0.6"), false);
+  assert.equal(isMadeForMismatch("0.5", ""), false);
   assert.deepEqual(modNotes(mod({ made_for: "0.5" }), "0.6"), [
     { kind: "version", text: "Made for 0.5, game is 0.6" },
   ]);
   assert.deepEqual(modNotes(mod({ made_for: "v0.6" }), "0.6"), []);
+  assert.deepEqual(modNotes(mod({ made_for: "0.6 Final" }), "0.6"), []);
   assert.deepEqual(modNotes(mod({ made_for: "" }), "0.6"), []);
   assert.deepEqual(modNotes(mod({ made_for: "0.5" }), ""), []);
 });
@@ -60,12 +70,35 @@ test("shared-file summaries", () => {
   assert.deepEqual(shareSummaries(mod()), []);
 });
 
-test("restore confirmation names the mods", () => {
-  assert.equal(
-    restoreConfirmMessage(["Uncensor patch"]),
-    "Uncensor patch replaces game files that the update changed. The game can break with old versions of these files. Turn the mods on anyway?",
-  );
-  assert.match(restoreConfirmMessage(["A", "B"]), /^These mods replace game files that the update changed: A, B\./);
+test("restore confirmation names mods and reasons", () => {
+  const list = [
+    mod({ id: "a", name: "Changed only", made_for: "0.9", note: { from_version: "0.8", to_version: "0.9", changed: ["game/script.rpy"] } }),
+    mod({ id: "b", name: "Walkthrough", made_for: "0.8", note: { from_version: "0.8", to_version: "0.9", changed: [] } }),
+    mod({ id: "c", name: "Uncensor", made_for: "0.8", note: { from_version: "0.8", to_version: "0.9", changed: ["game/cg.rpy"] } }),
+    mod({ id: "d", name: "Clean", made_for: "v0.9 Final", note: { from_version: "0.8", to_version: "0.9", changed: [] } }),
+  ];
+  const warnings = restoreWarnings(list, ["a", "b", "c", "d"], "0.9");
+  assert.deepEqual(warnings, [
+    { id: "a", name: "Changed only", changed_files: true, made_for: "" },
+    { id: "b", name: "Walkthrough", changed_files: false, made_for: "0.8" },
+    { id: "c", name: "Uncensor", changed_files: true, made_for: "0.8" },
+  ]);
+  assert.equal(restoreWarnings([list[3]!], ["d"], "0.9").length, 0);
+
+  const singleChanged = restoreConfirmMessage([warnings[0]!]);
+  assert.match(singleChanged, /^This mod may not work with the updated game:\n• Changed only: replaces files the update changed\n\nTurn the mods on anyway\?$/);
+
+  const singleVersion = restoreConfirmMessage([warnings[1]!]);
+  assert.match(singleVersion, /^This mod may not work with the updated game:\n• Walkthrough: made for 0\.8\n\nTurn the mods on anyway\?$/);
+
+  const singleBoth = restoreConfirmMessage([warnings[2]!]);
+  assert.match(singleBoth, /^This mod may not work with the updated game:\n• Uncensor: replaces files the update changed, made for 0\.8\n\nTurn the mods on anyway\?$/);
+
+  const all = restoreConfirmMessage(warnings);
+  assert.match(all, /^These mods may not work with the updated game:/);
+  assert.ok(all.includes("• Changed only: replaces files the update changed"));
+  assert.ok(all.includes("• Walkthrough: made for 0.8"));
+  assert.ok(all.includes("• Uncensor: replaces files the update changed, made for 0.8"));
 });
 
 test("restore set keeps list order", () => {

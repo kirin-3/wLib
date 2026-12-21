@@ -2526,10 +2526,22 @@ export class MockBackend {
         const oldFolder = String(options.old_folder || "").replace(/[/\\]+$/, "");
         const targetId = typeof options.target_id === "number" ? options.target_id : null;
         const canKeep = options.mode !== "version" && targetId === null && !!oldFolder && !!destination && destination.replace(/[/\\]+$/, "") !== oldFolder;
+        const gameId = typeof options.game_id === "number" ? options.game_id : null;
+        const game = gameId !== null ? readMockGames().find((entry) => entry.id === gameId) : undefined;
+        let replacesModFolder = options.mode !== "version" && !!game;
+        if (replacesModFolder && targetId !== null && game) {
+          const chosen = readMockLaunchTargets().find((t) => t.game_id === gameId && t.id === targetId && !t.version_kind);
+          const gameDir = String(game.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
+          const chosenDir = String(chosen?.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
+          replacesModFolder = Boolean(chosen && gameDir && chosenDir === gameDir);
+        }
         return {
           destination,
           engine_pending: options.mode !== "version" && pattern.includes("{engine}") && !String(options.engine || "").trim(),
           can_keep_old_version: canKeep,
+          mismatched_mods: replacesModFolder
+            ? this._mockGameMods.mismatchedEnabledMods(game, String(options.version || ""))
+            : [],
         };
       }
       case "get_update_download_links": {
@@ -2703,6 +2715,8 @@ export class MockBackend {
           exe_path: t.exe_path,
           install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
         }));
+        const gameDir = String(game?.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
+        const replacesModFolder = Boolean(game && gameDir && (targetId === null || oldFolder === gameDir));
         return {
           success: true,
           mock: true,
@@ -2724,6 +2738,7 @@ export class MockBackend {
           remove_reason: game ? "" : "No previous install.",
           can_keep_old_version: canKeepOldVersion,
           prune_versions: pruneVersions,
+          mismatched_mods: replacesModFolder ? this._mockGameMods.mismatchedEnabledMods(game, version) : [],
         };
       }
       case "cancel_archive_install":

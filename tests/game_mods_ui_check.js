@@ -124,7 +124,9 @@ async (page) => {
     await page.getByRole("button", { name: "Turn the same mods on" }).click();
     const question = page.getByRole("dialog", { name: "Turn the same mods on?" });
     await question.waitFor();
-    check((await question.textContent()).includes("Uncensor patch replaces game files that the update changed"), "Question does not name the mod");
+    const questionText = await question.textContent();
+    check(questionText.includes("Walkthrough mod: made for 0.5"), `Question does not name version mismatch: ${questionText}`);
+    check(questionText.includes("Uncensor patch: replaces files the update changed, made for 0.5"), `Question does not name both reasons: ${questionText}`);
     await question.getByRole("button", { name: "Turn on" }).click();
     await waitIdle();
     await page.locator("[data-mods-restore]").waitFor({ state: "detached" });
@@ -167,6 +169,41 @@ async (page) => {
     await page.getByRole("tab", { name: /^Mods/, selected: true }).waitFor();
     await closeDetail();
     await page.evaluate(() => localStorage.removeItem("wlib-mock-install-mods"));
+
+    // Update dialog lists enabled mods made for another version and updates when Version is edited.
+    step = 'Update dialog lists mismatched mods and follows version edits';
+    await start({ mods: "demo", extra: { "wlib-mock-settings": JSON.stringify({ library_folders: ["/games"], library_folder: "/games" }) } });
+    await page.locator(".game-card, [role=row]", { hasText: "Mod Test" }).first().waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("wlib-install-archive", { detail: { gameId: 1, archivePath: "/downloads/Mod-Test-0.7.zip" } })));
+    const mismatchBox = page.getByTestId("update-mod-mismatches");
+    await mismatchBox.waitFor();
+    const mismatchText = await mismatchBox.textContent();
+    check(mismatchText.includes("Uncensor patch") && mismatchText.includes("made for 0.6"), `Missing Uncensor patch mismatch: ${mismatchText}`);
+    check(mismatchText.includes("Walkthrough mod") && mismatchText.includes("made for 0.5"), `Missing Walkthrough mod mismatch: ${mismatchText}`);
+    check(!mismatchText.includes("English translation"), "Disabled mod listed in update mismatch");
+    check(await page.getByRole("button", { name: "Install update", exact: true }).isEnabled(), "Mod mismatch stopped the update");
+    const installDialog = page.getByRole("dialog", { name: /Install update for Mod Test/ });
+    const versionInput = installDialog.getByLabel("Version", { exact: true });
+    await versionInput.fill("0.6");
+    await page.waitForFunction(() => {
+      const box = document.querySelector("[data-testid='update-mod-mismatches']");
+      return box && !box.textContent.includes("Uncensor patch") && box.textContent.includes("Walkthrough mod");
+    });
+    await versionInput.fill("");
+    await mismatchBox.waitFor({ state: "detached" });
+    await page.keyboard.press("Escape");
+    await installDialog.waitFor({ state: "detached" });
+
+    // With no mods on, the update dialog shows no mod list.
+    step = 'Update dialog shows no mod list when no mods are on';
+    await start({ mods: "", extra: { "wlib-mock-settings": JSON.stringify({ library_folders: ["/games"], library_folder: "/games" }) } });
+    await page.locator(".game-card, [role=row]", { hasText: "Mod Test" }).first().waitFor();
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent("wlib-install-archive", { detail: { gameId: 1, archivePath: "/downloads/Mod-Test-0.7.zip" } })));
+    await page.getByRole("button", { name: "Install update", exact: true }).waitFor();
+    await page.waitForTimeout(350);
+    check(await page.getByTestId("update-mod-mismatches").count() === 0, "Mod list shown when no mods are on");
+    await page.keyboard.press("Escape");
+    await installDialog.waitFor({ state: "detached" });
 
     // "Get mod from thread" with no extras in the thread.
     step = 'Get mod from thread with no extras';
@@ -237,6 +274,27 @@ async (page) => {
     check(await dialog.getByLabel("Made for game version").inputValue() === "0.5", "Preview used the default version");
     await dialog.getByRole("button", { name: "Cancel" }).click();
     await dialog.waitFor({ state: "detached" });
+    await closeDetail();
+
+    step = "Version mismatch note follows the default and chosen version";
+    await start({ mods: "demo", extra: { "wlib-mock-launch-targets": JSON.stringify([
+      { id: 9, game_id: 1, label: "v0.5", version: "0.5", version_kind: "kept", exe_path: "/games/old/Game.exe" },
+    ]) } });
+    await openMods();
+    await page.getByText("Made for 0.5, game is 0.6").waitFor();
+    const uncensorRow = rows().nth(0);
+    const walkthroughRow = rows().nth(1);
+    check(await uncensorRow.locator(".mod-note--version").count() === 0, "Default version showed a note for a matching mod");
+    check((await walkthroughRow.textContent()).includes("Made for 0.5, game is 0.6"), "Default version note missing");
+    await versionPicker.selectOption("9");
+    await page.getByText("Made for 0.4, game is 0.5").waitFor();
+    check(await uncensorRow.locator(".mod-note--version").count() === 0, "Chosen version showed a note for a matching mod");
+    check((await walkthroughRow.textContent()).includes("Made for 0.4, game is 0.5"), "Chosen version note missing");
+    const madeForInput = walkthroughRow.getByLabel("Made for");
+    await madeForInput.fill("v0.5 Final");
+    await madeForInput.press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll("[data-mod-id='0f1e2d3c4b5a'] .mod-note--version").length === 0);
+    check(await walkthroughRow.locator(".mod-note--version").count() === 0, "Version-equal spelling still showed a note");
     await closeDetail();
 
     // Light and dark themes.

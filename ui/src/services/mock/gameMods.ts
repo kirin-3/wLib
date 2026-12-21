@@ -13,6 +13,7 @@
 // Install recipes: see ./recipes.ts.
 import { readMockLaunchTargets } from "./launchTargets";
 import { respondMockRecipeJob } from "./recipes";
+import { isMadeForMismatch } from "../../utils/gameMods";
 import type {
   ApiBasicResponse,
   GameMod,
@@ -21,9 +22,11 @@ import type {
   GameModJobResult,
   GameModNotice,
   GameModPreview,
+  GameModRestoreWarning,
   GameModStatus,
   GameModsResponse,
   GameRecord,
+  UpdateModMismatch,
 } from "../api";
 
 // Slow enough for the 500 ms status poll to show the progress line.
@@ -152,6 +155,14 @@ export class MockGameMods {
     return entry;
   }
 
+  mismatchedEnabledMods(game: GameRecord | undefined, newVersion: string): UpdateModMismatch[] {
+    if (!game || !String(game.exe_path ?? "").trim()) return [];
+    const entry = this.state(game);
+    return entry.mods
+      .filter((mod) => mod.enabled && isMadeForMismatch(mod.made_for, newVersion))
+      .map((mod) => ({ id: mod.id, name: mod.name, made_for: mod.made_for.trim() }));
+  }
+
   payload(entry: MockModGame): GameMod[] {
     const names = new Map(entry.mods.map((mod) => [mod.id, mod.name]));
     return entry.mods.map((mod) => {
@@ -186,6 +197,24 @@ export class MockGameMods {
       .map((id) => entry.mods.find((mod) => mod.id === id))
       .filter((mod): mod is MockMod => Boolean(mod?.note?.changed.length))
       .map((mod) => mod.name);
+  }
+
+  private restoreWarnings(entry: MockModGame, folderVersion: string): GameModRestoreWarning[] {
+    const wanted = new Set(entry.restore_set);
+    const result: GameModRestoreWarning[] = [];
+    for (const mod of entry.mods) {
+      if (!wanted.has(mod.id)) continue;
+      const changedFiles = Boolean(mod.note?.changed.length);
+      const versionMismatch = isMadeForMismatch(mod.made_for, folderVersion);
+      if (!changedFiles && !versionMismatch) continue;
+      result.push({
+        id: mod.id,
+        name: mod.name,
+        changed_files: changedFiles,
+        made_for: versionMismatch ? mod.made_for.trim() : "",
+      });
+    }
+    return result;
   }
 
   start(
@@ -298,13 +327,16 @@ export class MockGameMods {
       this.jobs.get(gameId)?.running ? { success: false, error_code: "game_busy", error: BUSY } : null;
     switch (method) {
       case "get_game_mods": {
+        const folderVersion = String(game.version ?? "").trim();
         const response: GameModsResponse = {
           success: true,
           game_id: gameId,
+          folder_version: folderVersion,
           mods: this.payload(entry),
           badge: entry.badge,
           restore_set: [...entry.restore_set],
           restore_changed: this.restoreChanged(entry),
+          restore_warnings: this.restoreWarnings(entry, folderVersion),
           status: { ...(this.jobs.get(gameId) ?? idle()) },
         };
         return response;
@@ -398,9 +430,15 @@ export class MockGameMods {
         }, running);
       }
       case "restore_mods_after_update": {
-        const changed = this.restoreChanged(entry);
-        if (changed.length && args[1] !== true) {
-          return { success: false, error_code: "mods_changed_files", error: "Some mods replace files that the update changed.", mods: changed };
+        const warnings = this.restoreWarnings(entry, String(game.version ?? "").trim());
+        if (warnings.length && args[1] !== true) {
+          return {
+            success: false,
+            error_code: "mods_changed_files",
+            error: "Some mods replace changed files or were made for another version.",
+            mods: warnings.map((item) => item.name),
+            warnings,
+          };
         }
         return this.start(gameId, "restore", () => {
           for (const mod of entry.mods) {

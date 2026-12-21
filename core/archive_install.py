@@ -3950,6 +3950,45 @@ def can_keep_old_version(
     return _real(new_destination) != _real(old_root)
 
 
+def preview_update_mismatched_mods(
+    game_id: int | None, target_id: int | None, new_version: object
+) -> list[dict[str, str]]:
+    """Enabled mods in the replaced folder whose Made for differs from `new_version`.
+
+    Read-only: reads `.wlib-mods/state.json` without changing any files.
+    """
+    if game_id is None:
+        return []
+    from core.database import (
+        get_game,
+        is_version_launch_target,
+        list_game_launch_targets,
+    )
+    from core.game_mods import mismatched_enabled_mods
+
+    game = get_game(game_id)
+    if game is None:
+        return []
+    default_exe = _absolute_game_path(game.get("exe_path"))
+    if not default_exe:
+        return []
+    if target_id is not None:
+        targets = list_game_launch_targets(game_id)
+        chosen = next((t for t in targets if t["id"] == target_id), None)
+        if chosen is None or is_version_launch_target(chosen):
+            return []
+        old_exe = _absolute_game_path(chosen.get("exe_path"))
+    else:
+        old_exe = default_exe
+    if not old_exe:
+        return []
+    old_root = os.path.dirname(os.path.abspath(old_exe))
+    default_root = os.path.dirname(os.path.abspath(default_exe))
+    if not os.path.isdir(old_root) or _real(old_root) != _real(default_root):
+        return []
+    return mismatched_enabled_mods(old_root, new_version)
+
+
 def _undo_mod_carry(carry: UpdateCarry | None, root: str) -> str:
     """Turn the same mods on again in the previous install. Returns error or ""."""
     if carry is None or not root or not os.path.isdir(root):
