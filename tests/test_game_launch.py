@@ -1,3 +1,4 @@
+import os
 from unittest.mock import MagicMock
 
 import pytest
@@ -315,3 +316,403 @@ def test_same_version_target_moves_last_played_version(tmp_path):
     res = launch_tracked(launcher, game_id, {"exe_path": str(japanese)})
     assert res["success"] is True
     assert get_all_games()[0]["last_played_version"] == "0.9"
+
+
+def test_version_switch_backs_up_saves_before_launch_and_respects_limit(tmp_path):
+    """Launching a different version than the newest session backs up saves before spawning and prunes to the limit."""
+    from core.database import (
+        add_game,
+        add_game_launch_target,
+        start_play_session,
+        update_game,
+        update_setting,
+    )
+    from core.game_saves import game_backup_dir, list_backups
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    for path in (v09, v08):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    saves = tmp_path / "shared-saves"
+    saves.mkdir()
+    (saves / "slot1.rpgsave").write_text("from-0.9", encoding="utf-8")
+
+    backups_root = tmp_path / "save-backups"
+    game_id = add_game("SwitchGame", str(v09), version="0.9")
+    assert game_id is not None
+    update_game(game_id, {"save_path_override": str(saves)})
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="v0.8", version_kind="kept"
+    )
+    start_play_session(game_id, "0.9")
+
+    # Pre-seed two older backups and cap save_backup_keep to 2.
+    backup_dir = game_backup_dir(str(backups_root), game_id)
+    for old_name in ("2026-01-01_10-00-00", "2026-01-02_10-00-00"):
+        old_path = tmp_path / "save-backups" / str(game_id) / old_name
+        old_path.mkdir(parents=True, exist_ok=True)
+        (old_path / "old.sav").write_text("old", encoding="utf-8")
+    update_setting("save_backup_keep", "2")
+
+    stages: list[str] = []
+    backups_seen_before_spawn: list[list[str]] = []
+
+    launcher = MagicMock()
+
+    def fake_launch(*args, **kwargs):
+        backups_seen_before_spawn.append(list_backups(backup_dir))
+        kwargs["on_exit_callback"](10, True)
+        return {"success": True}
+
+    launcher.launch.side_effect = fake_launch
+    res = launch_tracked(
+        launcher,
+        game_id,
+        {"exe_path": str(v08)},
+        backups_root=str(backups_root),
+        on_stage=stages.append,
+    )
+
+    assert res["success"] is True
+    assert stages == ["backing_up_saves", ""]
+    assert len(backups_seen_before_spawn) == 1
+    backups = backups_seen_before_spawn[0]
+    assert len(backups) == 2
+    # New backup is at the top of the list and oldest was pruned.
+    assert backups[0] not in ("2026-01-01_10-00-00", "2026-01-02_10-00-00")
+    assert "2026-01-01_10-00-00" not in backups
+    assert "2026-01-02_10-00-00" in backups
+    newest_file = (
+        tmp_path / "save-backups" / str(game_id) / backups[0] / "slot1.rpgsave"
+    )
+    assert newest_file.read_text(encoding="utf-8") == "from-0.9"
+
+
+def test_version_switch_skips_same_empty_missing_unknown_and_disabled(tmp_path):
+    """Same version, empty/missing saves, unknown version, disabled setting and skip flag launch without backup."""
+    from core.database import (
+        BACKUP_SAVES_ON_VERSION_SWITCH_SETTING,
+        add_game,
+        add_game_launch_target,
+        start_play_session,
+        update_game,
+        update_setting,
+    )
+    from core.game_saves import game_backup_dir, list_backups
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    for path in (v09, v08):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    (saves / "slot1.save").write_text("data", encoding="utf-8")
+    backups_root = tmp_path / "backups"
+
+    def run_launch(
+        game_id: int, exe: str, *, skip_switch_backup: bool = False
+    ) -> dict[str, object]:
+        launcher = MagicMock()
+        launcher.launch.return_value = {"success": True, "tracks_playtime": False}
+        req: dict[str, object] = {"exe_path": exe}
+        if skip_switch_backup:
+            req["skip_switch_backup"] = True
+        res = launch_tracked(launcher, game_id, req, backups_root=str(backups_root))
+        assert res["success"] is True
+        return dict(res)
+
+    # 1. Same version after normalization (v0.9 vs 0.9).
+    g_same = add_game("Same", str(v09), version="0.9")
+    assert g_same is not None
+    update_game(g_same, {"save_path_override": str(saves)})
+    start_play_session(g_same, "v0.9")
+    run_launch(g_same, str(v09))
+    assert list_backups(game_backup_dir(str(backups_root), g_same)) == []
+
+    # 2. Missing saves folder.
+    g_missing = add_game("Missing", str(v09), version="0.9")
+    assert g_missing is not None
+    update_game(g_missing, {"save_path_override": str(tmp_path / "does-not-exist")})
+    add_game_launch_target(
+        g_missing, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+    start_play_session(g_missing, "0.9")
+    run_launch(g_missing, str(v08))
+    assert list_backups(game_backup_dir(str(backups_root), g_missing)) == []
+
+    # 3. Empty saves folder (and folder with only an empty subdirectory).
+    empty_saves = tmp_path / "empty-saves"
+    (empty_saves / "nested").mkdir(parents=True)
+    g_empty = add_game("Empty", str(v09), version="0.9")
+    assert g_empty is not None
+    update_game(g_empty, {"save_path_override": str(empty_saves)})
+    add_game_launch_target(
+        g_empty, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+    start_play_session(g_empty, "0.9")
+    run_launch(g_empty, str(v08))
+    assert list_backups(game_backup_dir(str(backups_root), g_empty)) == []
+
+    # 4. Unknown version (empty session version or empty launched version).
+    g_unknown_session = add_game("UnknownSession", str(v09), version="0.9")
+    assert g_unknown_session is not None
+    update_game(g_unknown_session, {"save_path_override": str(saves)})
+    start_play_session(g_unknown_session, "")
+    run_launch(g_unknown_session, str(v09))
+    assert list_backups(game_backup_dir(str(backups_root), g_unknown_session)) == []
+
+    g_unknown_launch = add_game("UnknownLaunch", str(v09), version="")
+    assert g_unknown_launch is not None
+    update_game(g_unknown_launch, {"save_path_override": str(saves)})
+    start_play_session(g_unknown_launch, "0.9")
+    run_launch(g_unknown_launch, str(v09))
+    assert list_backups(game_backup_dir(str(backups_root), g_unknown_launch)) == []
+
+    # 5. Disabled by setting.
+    g_off = add_game("Off", str(v09), version="0.9")
+    assert g_off is not None
+    update_game(g_off, {"save_path_override": str(saves)})
+    add_game_launch_target(g_off, "v0.8", str(v08), version="0.8", version_kind="kept")
+    start_play_session(g_off, "0.9")
+    update_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING, "false")
+    run_launch(g_off, str(v08))
+    assert list_backups(game_backup_dir(str(backups_root), g_off)) == []
+
+    # 6. skip_switch_backup=True with setting enabled.
+    update_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING, "true")
+    run_launch(g_off, str(v08), skip_switch_backup=True)
+    assert list_backups(game_backup_dir(str(backups_root), g_off)) == []
+
+
+def test_version_switch_refuses_when_save_operation_running_or_backup_fails(
+    tmp_path, monkeypatch
+):
+    """Busy save operations and backup failures both stop the launch before spawning the game."""
+    from contextlib import contextmanager
+    from core import game_saves
+    from core.database import (
+        add_game,
+        add_game_launch_target,
+        start_play_session,
+        update_game,
+    )
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    for path in (v09, v08):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    (saves / "slot1.save").write_text("data", encoding="utf-8")
+
+    game_id = add_game("BusyOrFail", str(v09), version="0.9")
+    assert game_id is not None
+    update_game(game_id, {"save_path_override": str(saves)})
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+    start_play_session(game_id, "0.9")
+
+    @contextmanager
+    def busy_lock(_gid: int):
+        raise game_saves.SaveOperationBusyError(
+            "A save operation is already running for this game"
+        )
+        yield  # pragma: no cover
+
+    launcher = MagicMock()
+    res_busy = launch_tracked(
+        launcher,
+        game_id,
+        {"exe_path": str(v08)},
+        save_operation=busy_lock,
+        backups_root=str(tmp_path / "backups"),
+    )
+    assert res_busy["success"] is False
+    assert res_busy["code"] == "game_busy"
+    assert "save operation" in str(res_busy["error"]).lower()
+    launcher.launch.assert_not_called()
+
+    def disk_full(*args, **kwargs):
+        raise game_saves.GameSavesError("Backup failed: No space left on device")
+
+    monkeypatch.setattr(game_saves, "backup_saves", disk_full)
+    stages: list[str] = []
+    res_fail = launch_tracked(
+        launcher,
+        game_id,
+        {"exe_path": str(v08)},
+        backups_root=str(tmp_path / "backups"),
+        on_stage=stages.append,
+    )
+    assert res_fail["success"] is False
+    assert res_fail["error_code"] == "save_backup_failed"
+    assert "No space left on device" in str(res_fail["error"])
+    assert stages == ["backing_up_saves", ""]
+    launcher.launch.assert_not_called()
+
+
+def test_api_launch_game_switch_backup_events_skip_and_busy(
+    tmp_path, monkeypatch, posted_events
+):
+    """Api.launch_game posts stage events, returns save_backup_failed, accepts skip_switch_backup, and respects _saves_busy."""
+    from core import game_saves
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        add_game,
+        add_game_launch_target,
+        start_play_session,
+        update_game,
+        update_setting,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    api.window = MagicMock()
+    backups_root = tmp_path / "backups"
+    monkeypatch.setattr(
+        Api, "_save_backups_root", staticmethod(lambda: str(backups_root))
+    )
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    for path in (v09, v08):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+    saves = tmp_path / "saves"
+    saves.mkdir()
+    (saves / "slot1.save").write_text("savedata", encoding="utf-8")
+
+    game_id = add_game("ApiSwitch", str(v09), version="0.9")
+    assert game_id is not None
+    update_game(game_id, {"save_path_override": str(saves)})
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="v0.8", version_kind="kept"
+    )
+    start_play_session(game_id, "0.9")
+
+    launched_paths: list[str] = []
+
+    def fake_launch(path, *args, **kwargs):
+        launched_paths.append(path)
+        return {"success": True, "tracks_playtime": False}
+
+    monkeypatch.setattr(api.launcher, "launch", fake_launch)
+
+    # 1. Save restore running (_saves_writing) refuses before spawning.
+    with api._saves_busy_lock:
+        api._saves_busy.add(game_id)
+        api._saves_writing.add(game_id)
+    try:
+        res_restore = api.launch_game(game_id, str(v08))
+    finally:
+        with api._saves_busy_lock:
+            api._saves_busy.discard(game_id)
+            api._saves_writing.discard(game_id)
+    assert res_restore["success"] is False
+    assert res_restore["code"] == "game_busy"
+    assert launched_paths == []
+
+    # 2. Non-writing save operation (_saves_busy only) refuses before spawning.
+    with api._saves_busy_lock:
+        api._saves_busy.add(game_id)
+    try:
+        res_busy = api.launch_game(game_id, str(v08))
+    finally:
+        with api._saves_busy_lock:
+            api._saves_busy.discard(game_id)
+    assert res_busy["success"] is False
+    assert res_busy["code"] == "game_busy"
+    assert "save operation" in str(res_busy["error"]).lower()
+    assert launched_paths == []
+
+    # 3. Normal version switch backs up saves and posts wlib-launch-stage events.
+    res_ok = api.launch_game(game_id, str(v08))
+    assert res_ok["success"] is True
+    assert launched_paths == [str(v08)]
+    stage_events = [
+        detail["stage"]
+        for name, detail in posted_events
+        if name == "wlib-launch-stage" and detail.get("gameId") == game_id
+    ]
+    assert stage_events == ["backing_up_saves", ""]
+    assert (
+        len(
+            game_saves.list_backups(
+                game_saves.game_backup_dir(str(backups_root), game_id)
+            )
+        )
+        == 1
+    )
+
+    # 4. Failed switch backup returns save_backup_failed; skip_switch_backup=True launches anyway.
+    monkeypatch.setattr(
+        game_saves,
+        "backup_saves",
+        MagicMock(side_effect=game_saves.GameSavesError("Backup failed: disk full")),
+    )
+    res_fail = api.launch_game(game_id, str(v08))
+    assert res_fail["success"] is False
+    assert res_fail["error_code"] == "save_backup_failed"
+    assert len(launched_paths) == 1
+
+    res_skip = api.launch_game(game_id, str(v08), skip_switch_backup=True)
+    assert res_skip["success"] is True
+    assert len(launched_paths) == 2
+
+
+def test_version_switch_backs_up_the_detected_folder_of_the_launched_version(
+    tmp_path, monkeypatch
+):
+    """Without an override, detection uses the launched version's executable."""
+    from core import game_saves
+    from core.database import add_game, add_game_launch_target, start_play_session
+    from core.game_saves import game_backup_dir, list_backups
+
+    v09 = tmp_path / "0.9" / "Game.sh"
+    v08 = tmp_path / "0.8" / "Game.sh"
+    for path in (v09, v08):
+        (path.parent / "save").mkdir(parents=True)
+        path.write_text("#!/bin/sh\n", encoding="utf-8")
+        (path.parent / "save" / "file1.rpgsave").write_text(
+            path.parent.name, encoding="utf-8"
+        )
+    seen_exes: list[str] = []
+
+    def fake_detect(exe_path: str, *_args: object, **_kwargs: object):
+        seen_exes.append(exe_path)
+        folder = os.path.join(os.path.dirname(exe_path), "save")
+        return [{"path": folder, "type": "game", "description": "", "eligible": True}]
+
+    monkeypatch.setattr(game_saves, "detect_save_locations", fake_detect)
+    game_id = add_game("DetectSwitch", str(v09), version="0.9")
+    assert game_id is not None
+    add_game_launch_target(
+        game_id, "v0.8", str(v08), version="0.8", version_kind="kept"
+    )
+    start_play_session(game_id, "0.9")
+    backups_root = tmp_path / "save-backups"
+    launcher = MagicMock()
+    launcher.launch.return_value = {"success": True, "tracks_playtime": False}
+
+    res = launch_tracked(
+        launcher, game_id, {"exe_path": str(v08)}, backups_root=str(backups_root)
+    )
+
+    assert res["success"] is True
+    assert seen_exes == [str(v08)]
+    backup_dir = game_backup_dir(str(backups_root), game_id)
+    backups = list_backups(backup_dir)
+    assert len(backups) == 1
+    copied = os.path.join(backup_dir, backups[0], "file1.rpgsave")
+    assert open(copied, encoding="utf-8").read() == "0.8"

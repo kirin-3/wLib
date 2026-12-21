@@ -184,6 +184,7 @@ GENERAL_SETTINGS_KEYS = (
     "library_filter_presets",
     "tag_colors",
     "save_backup_keep",
+    "backup_saves_on_version_switch",
     "sandbox_new_games",
     "gamemode_enabled",
     "mangohud_enabled",
@@ -240,6 +241,7 @@ LEGACY_ONBOARDING_STEPS: dict[str, str] = {
 # Never exported or synced (not in GENERAL_SETTINGS_KEYS).
 ONBOARDING_INTRO_SETTING = "onboarding_intro"
 SAVE_BACKUP_KEEP_MAX = 99
+BACKUP_SAVES_ON_VERSION_SWITCH_SETTING = "backup_saves_on_version_switch"
 # Device-local: how many kept previous versions to retain per game ("all" or
 # "1"-"99", default 1). Never exported or synced (not in GENERAL_SETTINGS_KEYS).
 PREVIOUS_VERSIONS_KEEP_SETTING = "previous_versions_keep"
@@ -5638,6 +5640,19 @@ def get_play_sessions(game_id: int) -> list[dict[str, object]]:
         return [dict(row) for row in rows]
 
 
+def get_latest_play_session_version(game_id: int) -> str:
+    """Version of the game's most recent play session, or '' if none."""
+    with closing(get_connection()) as conn:
+        row = cast(
+            tuple[object] | None,
+            conn.execute(
+                "SELECT version FROM play_sessions WHERE game_id = ? ORDER BY started_at DESC, id DESC LIMIT 1",
+                (game_id,),
+            ).fetchone(),
+        )
+        return str(row[0] or "") if row else ""
+
+
 PLAY_TOTAL_FIELDS = ("playtime_seconds", "last_played", "last_played_version")
 
 
@@ -5930,6 +5945,11 @@ def get_save_backup_keep() -> int | None:
         # Imported/synced settings can hold an arbitrarily long digit string.
         return None
     return keep if 1 <= keep <= SAVE_BACKUP_KEEP_MAX else None
+
+
+def backup_saves_on_version_switch_enabled() -> bool:
+    """The "Back up saves before a version switch" setting; absent reads as on."""
+    return get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) != "false"
 
 
 def get_previous_versions_keep() -> int | None:

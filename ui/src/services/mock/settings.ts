@@ -77,6 +77,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   download_detection_enabled: true,
   storage_recount_after_changes: false,
   save_backup_keep: "all",
+  backup_saves_on_version_switch: true,
   previous_versions_keep: 1,
   catalog_enabled: true,
   catalog_optional_data: false,
@@ -295,6 +296,7 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
         ? source.storage_recount_after_changes
         : DEFAULT_MOCK_SETTINGS.storage_recount_after_changes,
     save_backup_keep: isSaveBackupKeep(source.save_backup_keep) ? source.save_backup_keep : "all",
+    backup_saves_on_version_switch: source.backup_saves_on_version_switch !== false,
     previous_versions_keep: isSaveBackupKeep(source.previous_versions_keep) ? source.previous_versions_keep : 1,
     catalog_enabled: source.catalog_enabled !== false,
     catalog_optional_data: source.catalog_optional_data === true,

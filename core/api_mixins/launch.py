@@ -954,6 +954,7 @@ class LaunchMixin(ApiBase):
         proton_version: str = "",
         launch_mode: str = "auto",
         display_server: object = None,
+        skip_switch_backup: object = False,
     ) -> Mapping[str, object]:
         """
         Uses the Launcher class to execute the game via Proton/Wine.
@@ -988,6 +989,13 @@ class LaunchMixin(ApiBase):
                     {"gameId": game_id, "error": message},
                 )
 
+        def on_stage(stage: str) -> None:
+            if not self.launcher.shutting_down:
+                self._post_ui_event(
+                    "wlib-launch-stage",
+                    {"gameId": game_id, "stage": stage},
+                )
+
         from core.storage_usage import notify_storage_game_starting
 
         notify_storage_game_starting(self)
@@ -1009,9 +1017,13 @@ class LaunchMixin(ApiBase):
                 "custom_prefix": custom_prefix,
                 "proton_version": proton_version,
                 "launch_mode": launch_mode,
+                "skip_switch_backup": skip_switch_backup is True,
             },
             on_tick,
             on_warning=on_warning,
+            save_operation=self._save_operation,
+            backups_root=self._save_backups_root(),
+            on_stage=on_stage,
         )
         # A conversion that started after the check above is caught by the
         # launcher's reservation.

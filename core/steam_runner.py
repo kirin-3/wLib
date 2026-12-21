@@ -496,9 +496,16 @@ def run(game_id: int) -> int:
         )
         if not result.get("success") or result.get("tracks_playtime") is False:
             remove_record(game_id)
+            reason = str(result.get("error", "Cannot track this game"))
+            if result.get("error_code") == "save_backup_failed":
+                # The runner cannot ask "Launch anyway": say how to start it.
+                reason += (
+                    " Launch the game from wLib to start it without a backup,"
+                    " or turn off Back up saves before a version switch in Settings."
+                )
             report_error(
                 game_id,
-                f"{game.get('title') or 'Game'}: {result.get('error', 'Cannot track this game')}",
+                f"{game.get('title') or 'Game'}: {reason}",
                 launch_id,
             )
             return 1

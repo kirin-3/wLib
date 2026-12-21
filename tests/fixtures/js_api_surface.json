@@ -596,7 +596,8 @@
     "custom_prefix",
     "proton_version",
     "launch_mode",
-    "display_server"
+    "display_server",
+    "skip_switch_backup"
   ],
   "list_bepinex_versions": [
     "game_id",

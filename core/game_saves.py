@@ -13,7 +13,7 @@ import re
 import shutil
 import stat
 import tempfile
-from collections.abc import Callable, Collection, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TypedDict
@@ -88,6 +88,10 @@ class GameSavesError(Exception):
 
 class NothingToBackUpError(GameSavesError):
     """The folder is missing or holds no regular files."""
+
+
+class SaveOperationBusyError(GameSavesError):
+    """Another save operation is already running for this game."""
 
 
 class SaveLocation(TypedDict):
@@ -609,6 +613,54 @@ def resolve_effective_folder(override: str, detected: Sequence[SaveLocation]) ->
         return override
     eligible = [entry["path"] for entry in detected if entry["eligible"]]
     return eligible[0] if len(eligible) == 1 else ""
+
+
+def is_version_switch(launched_version: object, last_session_version: object) -> bool:
+    """True when both versions are non-empty and differ after normalization."""
+    from core.versions import normalize_version, same_version
+
+    if not normalize_version(launched_version) or not normalize_version(
+        last_session_version
+    ):
+        return False
+    return not same_version(launched_version, last_session_version)
+
+
+def resolve_game_saves_folder(
+    game: Mapping[str, object], game_id: int
+) -> tuple[str, list[SaveLocation]]:
+    """(effective folder, detected locations) for a stored game row.
+
+    Checks `save_path_override` first and runs detection only when there is
+    no override, matching the Saves section rules.
+    """
+    override = str(game.get("save_path_override") or "").strip()
+    if override:
+        return override, []
+    from core.database import html_builtin_player_enabled, normalize_launch_mode
+    from core.web_launch import resolve_web_player
+
+    native = normalize_launch_mode(game.get("launch_mode")) == "native"
+    uses_player = (
+        resolve_web_player(
+            game.get("exe_path"),
+            game.get("launch_mode"),
+            game.get("html_player"),
+            html_builtin_player_enabled(),
+        )
+        == "builtin"
+    )
+    locations = detect_save_locations(
+        str(game.get("exe_path") or ""),
+        str(game.get("title") or ""),
+        "" if native else str(game.get("custom_prefix") or ""),
+        "" if native else str(game.get("proton_version") or ""),
+        windows=is_windows(),
+        game_id=game_id,
+        sandbox_enabled=bool(game.get("sandbox_enabled")),
+        web_player=uses_player,
+    )
+    return resolve_effective_folder("", locations), locations
 
 
 # ── Override validation ──────────────────────────────────────────────────

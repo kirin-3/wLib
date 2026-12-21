@@ -3508,6 +3508,20 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
 };
 
 const launchGuard = createLaunchGuard();
+const backingUpGameIds = ref<Set<number>>(new Set());
+const setGameBackingUp = (gameId: number, active: boolean) => {
+  const has = backingUpGameIds.value.has(gameId);
+  if (has === active) return;
+  const next = new Set(backingUpGameIds.value);
+  if (active) next.add(gameId);
+  else next.delete(gameId);
+  backingUpGameIds.value = next;
+};
+useEventListener(window, "wlib-launch-stage", (event: Event) => {
+  const detail = (event as CustomEvent<{ gameId?: number | null; stage?: string }>).detail;
+  if (typeof detail?.gameId !== "number") return;
+  setGameBackingUp(detail.gameId, detail.stage === "backing_up_saves");
+});
 const stoppingGameIds = new Set<number>();
 let previousRunningIds = new Set<number>();
 watch(
@@ -3526,7 +3540,7 @@ watch(
   () => refreshControllerHints(),
 );
 
-const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
+const launchGameFast = async (game: GameRecord, exePath = game.exe_path, skipSwitchBackup = false) => {
   if (!isInstalled(game)) {
     openDetail(game);
     return;
@@ -3546,9 +3560,24 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       game.proton_version || "",
       game.launch_mode || "auto",
       game.display_server,
+      skipSwitchBackup,
     );
+    setGameBackingUp(game.id, false);
     if (result && !result.success) {
       launchGuard.clear(game.id);
+      if (result.error_code === "save_backup_failed" || result.code === "save_backup_failed") {
+        const launchAnyway = await confirmAction({
+          title: "Could not back up saves",
+          message: `${result.error || "Save backup failed."}\n\nLaunch anyway without backing up saves?`,
+          confirmLabel: "Launch anyway",
+          cancelLabel: "Cancel",
+          danger: true,
+        });
+        if (launchAnyway) {
+          await launchGameFast(game, exePath, true);
+        }
+        return;
+      }
       if (result.code === WEB_MEDIA_UNSUPPORTED || result.code === WEB_MEDIA_CONVERTING) {
         openWebMediaDialog(game, exePath, result);
         return;
@@ -3584,6 +3613,7 @@ const launchGameFast = async (game: GameRecord, exePath = game.exe_path) => {
       launchGuard.clear(game.id);
     }
   } catch (e) {
+    setGameBackingUp(game.id, false);
     launchGuard.clear(game.id);
     console.error("Launch failed", e);
   }
@@ -6098,6 +6128,7 @@ onUnmounted(() => {
               :selected="selectedIds.has(game.id)"
               :selection-mode="selectionMode"
               :running="runningGameIds.has(game.id)"
+              :backing-up-saves="backingUpGameIds.has(game.id)"
               :can-download-update="canDownloadGameUpdate(game)"
               :download-status="downloadStatusForGame(game.id)"
               :download-running="isDownloadRunningForGame(game.id)"
@@ -6142,6 +6173,7 @@ onUnmounted(() => {
           :layout-mode="layoutMode"
           :selected="selectedIds.has(game.id)"
           :running="runningGameIds.has(game.id)"
+          :backing-up-saves="backingUpGameIds.has(game.id)"
           :menu-open="openLaunchTargetMenuId === game.id"
           :updating="updatingId === game.id"
           :update-busy="updatingId !== null"
@@ -6548,6 +6580,7 @@ onUnmounted(() => {
         :game="selectedGame"
         :initial-tab="detailInitialTab"
         :is-running="!!selectedGame && runningGameIds.has(selectedGame.id)"
+        :backing-up-saves="!!selectedGame && backingUpGameIds.has(selectedGame.id)"
         :update-check-state="shownModalUpdateState"
         :moving="!!selectedGame && !!gameMoves.moveStateFor(selectedGame.id).state"
         @remove="scheduleRemoval([$event])"

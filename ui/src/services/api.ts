@@ -2296,6 +2296,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   download_detection_enabled?: boolean;
   storage_recount_after_changes?: boolean;
   save_backup_keep?: SaveBackupKeep;
+  /** Back up saves before launching a different version of a game. In backups and sync. */
+  backup_saves_on_version_switch?: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99). */
   previous_versions_keep?: SaveBackupKeep;
   catalog_enabled?: boolean;
@@ -2621,6 +2623,8 @@ export interface SettingsResponse extends GamescopeSettings {
   download_detection_enabled: boolean;
   storage_recount_after_changes: boolean;
   save_backup_keep: SaveBackupKeep;
+  /** Back up saves before launching a different version of a game (on by default). In backups and sync. */
+  backup_saves_on_version_switch: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99, default 1). */
   previous_versions_keep: SaveBackupKeep;
   providers: SourceProvider[];
@@ -4491,7 +4495,13 @@ class ApiService {
     proton_version = "",
     launch_mode: LaunchMode = "auto",
     display_server?: GameDisplayServer,
+    skip_switch_backup = false,
   ): Promise<LaunchGameResponse> {
+    const extraArgs: unknown[] = skip_switch_backup
+      ? [display_server ?? null, true]
+      : display_server === undefined
+        ? []
+        : [display_server];
     return this.invoke(
       "launch_game",
       game_id,
@@ -4503,7 +4513,7 @@ class ApiService {
       custom_prefix,
       proton_version,
       launch_mode,
-      ...(display_server === undefined ? [] : [display_server]),
+      ...extraArgs,
     );
   }
 

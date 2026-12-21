@@ -44,6 +44,7 @@ const props = defineProps<{
   layoutMode: LayoutMode;
   selected: boolean;
   running: boolean;
+  backingUpSaves?: boolean;
   /** "moving" or "waiting" while the game is in the move queue. */
   moveState?: "" | "moving" | "waiting";
   movePercent?: number;
@@ -85,12 +86,12 @@ const playStatus = computed(() => getGamePlayStatusMeta(props.game));
 const playtimeText = computed(() => formatPlaytime(props.game.playtime_seconds));
 const rating = computed(() => (isImageTileLayout.value ? null : formatCardRating(props.game)));
 // Play stays quiet until the card is hovered or focused; Stop and Set up keep their own look.
-const quietPlay = computed(() => !props.running && installed.value);
-const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running));
+const quietPlay = computed(() => !props.running && !props.backingUpSaves && installed.value);
+const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running || !!props.backingUpSaves));
 const effectiveTargets = computed(() => (props.menuOpen ? getEffectiveLaunchTargets(props.game) : []));
-const playVerb = computed(() => (!installed.value ? "Set up" : props.running ? "Stop" : "Play"));
-const playLabel = computed(() => `${playVerb.value} ${props.game.title}`);
-const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : playLabel.value));
+const playVerb = computed(() => (props.backingUpSaves ? "Backing up saves…" : !installed.value ? "Set up" : props.running ? "Stop" : "Play"));
+const playLabel = computed(() => (props.backingUpSaves ? `Backing up saves for ${props.game.title}` : `${playVerb.value} ${props.game.title}`));
+const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : props.backingUpSaves ? "Backing up saves…" : playLabel.value));
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
@@ -200,6 +201,13 @@ const onUpdateClick = (event: MouseEvent) => {
           title="Game is running"
           ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />Running</span
         >
+        <span
+          v-else-if="backingUpSaves"
+          class="running-label"
+          role="status"
+          title="Backing up saves…"
+          ><IconLoader2 class="w-2.5 h-2.5 animate-spin" aria-hidden="true" />Backing up saves…</span
+        >
         <component
           v-if="updateAvailable"
           :is="selectionMode ? 'span' : 'button'"
@@ -291,14 +299,19 @@ const onUpdateClick = (event: MouseEvent) => {
         >
           <button
             @click.stop="emit('toggle-game', game)"
-            :disabled="!!moveState"
+            :disabled="!!moveState || !!backingUpSaves"
             class="compact-play-btn rounded-md p-2"
             :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
             :aria-label="playLabel"
             :title="playTitle"
           >
+            <IconLoader2
+              v-if="backingUpSaves"
+              class="w-3.5 h-3.5 animate-spin"
+              aria-hidden="true"
+            />
             <IconPlayerStopFilled
-              v-if="installed && running"
+              v-else-if="installed && running"
               class="w-3.5 h-3.5"
               aria-hidden="true"
             />
@@ -398,14 +411,19 @@ const onUpdateClick = (event: MouseEvent) => {
         <div class="relative flex shrink-0">
           <button
             @click.stop="emit('toggle-game', game)"
-            :disabled="!!moveState"
+            :disabled="!!moveState || !!backingUpSaves"
             :title="playTitle"
             :aria-label="playLabel"
             class="play-btn ui-action-btn px-2.5 py-1.5 rounded-lg text-xs font-bold"
             :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
           >
+            <IconLoader2
+              v-if="backingUpSaves"
+              class="ui-action-icon animate-spin"
+              aria-hidden="true"
+            />
             <IconPlayerStopFilled
-              v-if="installed && running"
+              v-else-if="installed && running"
               class="ui-action-icon"
               aria-hidden="true"
             />

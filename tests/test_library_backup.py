@@ -5902,3 +5902,91 @@ def test_previous_versions_keep_setting_is_device_local_and_validates(tmp_path):
     sync_settings = cast(dict[str, object], sync_payload.get("settings", {}))
     sync_general = cast(dict[str, object], sync_settings.get("general", {}))
     assert PREVIOUS_VERSIONS_KEEP_SETTING not in sync_general
+
+
+def test_backup_saves_on_version_switch_setting_default_export_sync_and_blank_backup():
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        BACKUP_SAVES_ON_VERSION_SWITCH_SETTING,
+        backup_saves_on_version_switch_enabled,
+        get_setting,
+        update_setting,
+    )
+    from core.library_backup import (
+        SECTION_SETTINGS_GENERAL,
+        SYNC_SECTIONS,
+        apply_library_backup,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+
+    # Default is on when the setting was never written.
+    assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) is None
+    assert backup_saves_on_version_switch_enabled() is True
+    assert api.get_settings()["backup_saves_on_version_switch"] is True
+
+    # A backup from a device where the setting is unset writes "".
+    blank_backup = build_library_backup({"sections": [SECTION_SETTINGS_GENERAL]})
+    blank_general = cast(
+        dict[str, object],
+        cast(dict[str, object], blank_backup["settings"])["general"],
+    )
+    assert blank_general[BACKUP_SAVES_ON_VERSION_SWITCH_SETTING] == ""
+
+    # Saving off and on updates the DB and get_settings().
+    assert (
+        api.save_settings({"backup_saves_on_version_switch": False})["success"] is True
+    )
+    assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) == "false"
+    assert backup_saves_on_version_switch_enabled() is False
+    assert api.get_settings()["backup_saves_on_version_switch"] is False
+
+    # Importing a blank backup keeps the local value ("false").
+    _ = apply_library_backup(blank_backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) == "false"
+    assert backup_saves_on_version_switch_enabled() is False
+
+    # Export and sync include the explicit value.
+    exported = build_library_backup({"sections": [SECTION_SETTINGS_GENERAL]})
+    exported_general = cast(
+        dict[str, object],
+        cast(dict[str, object], exported["settings"])["general"],
+    )
+    assert exported_general[BACKUP_SAVES_ON_VERSION_SWITCH_SETTING] == "false"
+
+    sync_payload = build_sync_backup("2026-12-21T00:00:00Z", "dev-a")
+    sync_general = cast(
+        dict[str, object],
+        cast(dict[str, object], sync_payload["settings"])["general"],
+    )
+    assert sync_general[BACKUP_SAVES_ON_VERSION_SWITCH_SETTING] == "false"
+
+    # Flip locally to on, then import the exported backup -> restores off.
+    assert (
+        api.save_settings({"backup_saves_on_version_switch": True})["success"] is True
+    )
+    assert backup_saves_on_version_switch_enabled() is True
+    _ = apply_library_backup(exported, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) == "false"
+    assert backup_saves_on_version_switch_enabled() is False
+
+    # Mirror sync with a blank value restores the default (on), not "false".
+    blank_sync = build_sync_backup("2026-12-21T01:00:00Z", "dev-b")
+    cast(
+        dict[str, object],
+        cast(dict[str, object], blank_sync["settings"])["general"],
+    )[BACKUP_SAVES_ON_VERSION_SWITCH_SETTING] = ""
+    _ = apply_library_backup(
+        blank_sync, {"sections": SYNC_SECTIONS}, mirror=True, sync=True
+    )
+    assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) == ""
+    assert backup_saves_on_version_switch_enabled() is True
+    assert api.get_settings()["backup_saves_on_version_switch"] is True

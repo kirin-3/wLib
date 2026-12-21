@@ -172,6 +172,9 @@ class SettingsMixin(ApiBase):
                 "library_filter_presets": get_library_filter_presets(),
                 "tag_colors": get_tag_colors(),
                 "save_backup_keep": get_save_backup_keep() or "all",
+                "backup_saves_on_version_switch": (
+                    get_setting_fn("backup_saves_on_version_switch") != "false"
+                ),
                 "previous_versions_keep": (
                     "all" if previous_versions_keep is None else previous_versions_keep
                 ),
@@ -856,6 +859,7 @@ class SettingsMixin(ApiBase):
                 "mangohud_enabled",
                 "html_builtin_player",
                 "web_player_devtools",
+                "backup_saves_on_version_switch",
             ):
                 if tool_key in settings_map:
                     update_setting_fn(

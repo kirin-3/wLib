@@ -1241,28 +1241,58 @@ export class MockBackend {
         const game = readMockGames().find(game => game.id === gameId);
         const commandRefusal = mockLaunchCommandRefusal(game);
         if (commandRefusal) return commandRefusal;
-        const mode = args[8] || "auto";
-        // Windows mock: an .exe with the Japanese locale option needs Locale Emulator.
-        if (localStorage.getItem("wlib-mock-platform") === "windows" && args[3] && /\.exe$/i.test(String(args[1]))) {
-          const locale = mockLocaleEmulatorStatus(readMockSettings().locale_emulator_path);
-          if (locale.status !== "ready") {
-            return { success: false, code: "locale_emulator_missing", error: `Locale Emulator is not set up: ${locale.reason} Set it up in Settings > Running games > Japanese locale, or turn off Run with Locale Emulator for this game.` };
+        const skipSwitchBackup = args[10] === true;
+        const mockSwitchFail = !skipSwitchBackup && readMockSettings().backup_saves_on_version_switch !== false
+          ? (localStorage.getItem("wlib-mock-switch-backup-fail") || "").trim()
+          : "";
+        const mockSwitchDelay = !skipSwitchBackup && readMockSettings().backup_saves_on_version_switch !== false
+          ? Math.max(0, Number(localStorage.getItem("wlib-mock-switch-backup-delay") || 0) || 0)
+          : 0;
+        const finishLaunch = (): unknown => {
+          const mode = args[8] || "auto";
+          // Windows mock: an .exe with the Japanese locale option needs Locale Emulator.
+          if (localStorage.getItem("wlib-mock-platform") === "windows" && args[3] && /\.exe$/i.test(String(args[1]))) {
+            const locale = mockLocaleEmulatorStatus(readMockSettings().locale_emulator_path);
+            if (locale.status !== "ready") {
+              return { success: false, code: "locale_emulator_missing", error: `Locale Emulator is not set up: ${locale.reason} Set it up in Settings > Running games > Japanese locale, or turn off Run with Locale Emulator for this game.` };
+            }
           }
+          if (!game?.sandbox_enabled && (mode === "wine_proton" || (mode === "auto" && /\.(exe|bat)$/i.test(String(args[1]))))) this._mockCompanionWine.add(gameId);
+          else this._mockCompanionWine.delete(gameId);
+          // Only system-browser launches have no process to track.
+          const player = resolveWebPlayer(String(args[1]), mode, game?.html_player, readMockSettings().html_builtin_player, "linux");
+          if (player === "builtin" && /\.html?$/i.test(String(args[1]))) {
+            const blocked = this._mockWebMedia.launchCheck(game, String(args[1]));
+            if (blocked) return blocked;
+          }
+          if (player !== "browser") this._mockRunningGames.add(gameId);
+          if (player === "builtin" && /\.html?$/i.test(String(args[1])) && !game?.html_player && localStorage.getItem("wlib-mock-html-player-note") !== "shown") {
+            localStorage.setItem("wlib-mock-html-player-note", "shown");
+            return { success: true, mock: true, notice: HTML_PLAYER_FIRST_USE_NOTICE };
+          }
+          return { success: true, mock: true };
+        };
+        if (mockSwitchFail || mockSwitchDelay > 0) {
+          return (async () => {
+            window.dispatchEvent(new CustomEvent("wlib-launch-stage", { detail: { gameId, stage: "backing_up_saves" } }));
+            if (mockSwitchDelay > 0) {
+              await new Promise((resolve) => window.setTimeout(resolve, mockSwitchDelay));
+            }
+            window.dispatchEvent(new CustomEvent("wlib-launch-stage", { detail: { gameId, stage: "" } }));
+            if (mockSwitchFail) {
+              const reason = mockSwitchFail === "1" ? "Backup failed: No space left on device" : mockSwitchFail;
+              return {
+                success: false,
+                mock: true,
+                code: "save_backup_failed",
+                error_code: "save_backup_failed",
+                error: reason,
+              };
+            }
+            return finishLaunch();
+          })();
         }
-        if (!game?.sandbox_enabled && (mode === "wine_proton" || (mode === "auto" && /\.(exe|bat)$/i.test(String(args[1]))))) this._mockCompanionWine.add(gameId);
-        else this._mockCompanionWine.delete(gameId);
-        // Only system-browser launches have no process to track.
-        const player = resolveWebPlayer(String(args[1]), mode, game?.html_player, readMockSettings().html_builtin_player, "linux");
-        if (player === "builtin" && /\.html?$/i.test(String(args[1]))) {
-          const blocked = this._mockWebMedia.launchCheck(game, String(args[1]));
-          if (blocked) return blocked;
-        }
-        if (player !== "browser") this._mockRunningGames.add(gameId);
-        if (player === "builtin" && /\.html?$/i.test(String(args[1])) && !game?.html_player && localStorage.getItem("wlib-mock-html-player-note") !== "shown") {
-          localStorage.setItem("wlib-mock-html-player-note", "shown");
-          return { success: true, mock: true, notice: HTML_PLAYER_FIRST_USE_NOTICE };
-        }
-        return { success: true, mock: true };
+        return finishLaunch();
       }
       case "get_running_games":
         return [...this._mockRunningGames];

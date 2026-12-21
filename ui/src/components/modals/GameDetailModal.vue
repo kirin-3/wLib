@@ -59,6 +59,7 @@ import {
   IconHeartFilled,
   IconHistory,
   IconDots,
+  IconLoader2,
   IconLock,
   IconLockOpen2,
   IconX,
@@ -241,6 +242,7 @@ const props = defineProps<{
   game: GameRecord | null;
   updateCheckState: UpdateCheckState;
   isRunning?: boolean;
+  backingUpSaves?: boolean;
   /** The game is moving or waits in the move queue: its file fields are read-only. */
   moving?: boolean;
   /**
@@ -3912,13 +3914,13 @@ const buildLaunchPayload = (targetPath: string): GameRecord | null => {
 };
 
 const launchGame = () => {
-  if (props.isRunning) return;
+  if (props.isRunning || props.backingUpSaves) return;
   const payload = buildLaunchPayload(exePath.value);
   if (payload) emit("launch", payload);
 };
 
 const launchTarget = (target: LaunchTarget) => {
-  if (props.isRunning) return;
+  if (props.isRunning || props.backingUpSaves) return;
   const payload = buildLaunchPayload(target.exe_path);
   if (payload) emit("launch", payload);
 };
@@ -5342,9 +5344,10 @@ const removeAttachment = async (name: string) => {
                       {{ exePath || "No executable selected" }}
                     </div>
                   </div>
-                  <button v-if="!isRunning && game && exePath.trim()" @click="launchGame" class="launch-target-action ui-play-btn ui-action-btn">
-                    <IconPlayerPlayFilled class="ui-action-icon" />
-                    Play
+                  <button v-if="!isRunning && game && exePath.trim()" :disabled="!!backingUpSaves" @click="launchGame" class="launch-target-action ui-play-btn ui-action-btn">
+                    <IconLoader2 v-if="backingUpSaves" class="ui-action-icon animate-spin" aria-hidden="true" />
+                    <IconPlayerPlayFilled v-else class="ui-action-icon" />
+                    {{ backingUpSaves ? "Backing up saves…" : "Play" }}
                   </button>
                   <button v-if="game && !editingDefaultLabel" @click="startRenameDefaultTarget" class="launch-target-action">
                     Rename
@@ -5480,7 +5483,7 @@ const removeAttachment = async (name: string) => {
                             <IconChevronDown class="ui-action-icon" />
                           </button>
                         </div>
-                        <button v-if="!isRunning && game && target.exe_path.trim()" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
+                        <button v-if="!isRunning && game && target.exe_path.trim()" :disabled="!!backingUpSaves" @click="launchTarget(target)" class="launch-target-action ui-play-btn ui-action-btn">
                           <IconPlayerPlayFilled class="ui-action-icon" />
                           Play
                         </button>
@@ -7173,14 +7176,16 @@ const removeAttachment = async (name: string) => {
             </div>
             <button
               @click="game && needsSetup ? selectTab('Launch') : isRunning && game ? emit('stop', game.id) : launchGame()"
-              :title="game && needsSetup ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
+              :disabled="!!backingUpSaves"
+              :title="backingUpSaves ? 'Backing up saves…' : game && needsSetup ? 'Choose an executable in the Launch tab' : isRunning ? 'Stop the game and all processes in its Wine prefix.' : 'Play game'"
               class="launch-btn footer-launch-btn ui-action-btn"
               :class="needsSetup ? 'ui-setup-btn' : isRunning ? 'ui-stop-btn' : 'ui-play-btn'"
             >
-              <IconDownload v-if="needsSetup" class="ui-action-icon" aria-hidden="true" />
+              <IconLoader2 v-if="backingUpSaves" class="ui-action-icon animate-spin" aria-hidden="true" />
+              <IconDownload v-else-if="needsSetup" class="ui-action-icon" aria-hidden="true" />
               <IconPlayerStopFilled v-else-if="isRunning" class="ui-action-icon" />
               <IconPlayerPlayFilled v-else class="ui-action-icon" />
-              {{ game && needsSetup ? 'Set up' : isRunning ? 'Stop' : 'Play' }}
+              {{ backingUpSaves ? 'Backing up saves…' : game && needsSetup ? 'Set up' : isRunning ? 'Stop' : 'Play' }}
             </button>
           </div>
         </div>

@@ -235,3 +235,82 @@ def test_launch_lock_is_exclusive_until_released():
     second = acquire_launch_lock(1)
     assert second is not None
     os.close(second)
+
+
+def test_steam_runner_backs_up_saves_before_version_switch_and_reports_failure(
+    monkeypatch, tmp_path, capsys
+):
+    from core import database, desktop_notify, game_saves, launcher
+
+    exe = tmp_path / "game.sh"
+    exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    saves = tmp_path / "shared-saves"
+    saves.mkdir()
+    (saves / "slot1.save").write_text("from-0.8", encoding="utf-8")
+
+    game_id = database.add_game("SteamSwitch", str(exe), version="0.9")
+    assert game_id is not None
+    database.update_game(game_id, {"save_path_override": str(saves)})
+    database.start_play_session(game_id, "0.8")
+
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+
+    backup_dir = game_saves.game_backup_dir(str(tmp_path / "save-backups"), game_id)
+    seen_before_spawn: list[list[str]] = []
+
+    class FakeLauncher:
+        def launch(self, *args, **kwargs):
+            seen_before_spawn.append(game_saves.list_backups(backup_dir))
+            kwargs["on_exit_callback"](0, True)
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    assert steam_runner.run(game_id) == 0
+    assert len(seen_before_spawn) == 1
+    assert len(seen_before_spawn[0]) == 1
+
+    # Now switch again (session is now 0.9, game updated to 1.0) and fail the backup.
+    database.update_game(game_id, {"version": "1.0"})
+    monkeypatch.setattr(
+        game_saves,
+        "backup_saves",
+        lambda *args, **kwargs: (_ for _ in ()).throw(
+            game_saves.GameSavesError("Backup failed: No space left on device")
+        ),
+    )
+
+    notifications: list[tuple[str, str]] = []
+    monkeypatch.setattr(
+        desktop_notify,
+        "send_notification",
+        lambda title, body: notifications.append((title, body)),
+    )
+    # Simulate open window so report_error sends desktop notification (no child spawn).
+    monkeypatch.setattr(
+        steam_runner,
+        "_window_request",
+        lambda path, _payload=None: (
+            {"games": []} if path == "/api/running" else {"success": True}
+        ),
+    )
+
+    launched_on_fail = False
+
+    class FailIfLaunched:
+        def launch(self, *args, **kwargs):
+            nonlocal launched_on_fail
+            launched_on_fail = True
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FailIfLaunched)
+    _ = capsys.readouterr()
+    assert steam_runner.run(game_id) == 1
+    assert launched_on_fail is False
+    out = capsys.readouterr().out
+    assert "[wLib] Launch error:" in out
+    assert "No space left on device" in out
+    assert len(notifications) == 1
+    assert notifications[0][0] == "Game launch failed"
+    assert "No space left on device" in notifications[0][1]
+    assert "Launch the game from wLib" in notifications[0][1]

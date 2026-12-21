@@ -36,6 +36,7 @@ const props = defineProps<{
   game: GameRecord;
   selected: boolean;
   running: boolean;
+  backingUpSaves?: boolean;
   /** "moving" or "waiting" while the game is in the move queue. */
   moveState?: "" | "moving" | "waiting";
   movePercent?: number;
@@ -76,10 +77,10 @@ const playStatus = computed(() => getGamePlayStatusMeta(props.game));
 // An unplayed game shows a dash in both columns, like the cards that leave playtime out.
 const playtimeText = computed(() => (props.game.playtime_seconds ? formatPlaytime(props.game.playtime_seconds) : ""));
 const lastPlayedText = computed(() => (props.game.last_played ? formatLastPlayed(props.game.last_played) : ""));
-const quietPlay = computed(() => !props.running && installed.value);
-const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running));
+const quietPlay = computed(() => !props.running && !props.backingUpSaves && installed.value);
+const additionalTargets = computed(() => hasAdditionalLaunchTargets(props.game, props.running || !!props.backingUpSaves));
 const effectiveTargets = computed(() => (additionalTargets.value ? getEffectiveLaunchTargets(props.game) : []));
-const playLabel = computed(() => `${!installed.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`);
+const playLabel = computed(() => (props.backingUpSaves ? `Backing up saves for ${props.game.title}` : `${!installed.value ? "Set up" : props.running ? "Stop" : "Play"} ${props.game.title}`));
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
   canDownload: props.canDownloadUpdate,
@@ -145,6 +146,12 @@ const onUpdateClick = (event: MouseEvent) => {
             v-if="running"
             class="running-label shrink-0"
             ><IconPointFilled class="w-2.5 h-2.5" aria-hidden="true" />Running</span
+          >
+          <span
+            v-else-if="backingUpSaves"
+            class="running-label shrink-0"
+            role="status"
+            ><IconLoader2 class="w-3 h-3 animate-spin" aria-hidden="true" />Backing up saves…</span
           >
           <IconLoader2
             v-if="game.metadata_pending"
@@ -238,8 +245,8 @@ const onUpdateClick = (event: MouseEvent) => {
         <div class="flex items-center justify-end gap-1">
           <button
             @click.stop="emit('toggle-game', game)"
-            :disabled="!!moveState"
-            :title="moveState ? 'This game is being moved. Wait for the move to finish.' : playLabel"
+            :disabled="!!moveState || !!backingUpSaves"
+            :title="moveState ? 'This game is being moved. Wait for the move to finish.' : backingUpSaves ? 'Backing up saves…' : playLabel"
             class="play-btn rounded-md"
             :class="[
               !installed ? 'ui-setup-btn row-setup-btn' : running ? 'ui-stop-btn row-play-icon-btn' : 'ui-play-btn row-play-icon-btn',
@@ -247,8 +254,13 @@ const onUpdateClick = (event: MouseEvent) => {
             ]"
             :aria-label="playLabel"
           >
+            <IconLoader2
+              v-if="backingUpSaves"
+              class="w-4 h-4 animate-spin"
+              aria-hidden="true"
+            />
             <IconPlayerStopFilled
-              v-if="installed && running"
+              v-else-if="installed && running"
               class="w-4 h-4"
               aria-hidden="true"
             />

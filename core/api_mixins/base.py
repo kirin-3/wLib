@@ -20,7 +20,6 @@ from core.controllers import ControllerWatcher
 from core.database import (
     init_db,
     is_archived,
-    normalize_launch_mode,
 )
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.source_tags import (
@@ -2709,11 +2708,11 @@ class ApiBase:
         the restored saves when it quits. _status_lock serializes this with
         the launcher's reservation, which refuses launching meanwhile.
         """
-        from core.game_saves import GameSavesError
+        from core.game_saves import GameSavesError, SaveOperationBusyError
 
         with self._status_lock, self._saves_busy_lock:
             if game_id in self._saves_busy:
-                raise GameSavesError(
+                raise SaveOperationBusyError(
                     "A save operation is already running for this game"
                 )
             if writes and game_id in self.get_running_games():
@@ -2737,7 +2736,7 @@ class ApiBase:
     ) -> tuple[int, dict[str, object], str, list[dict[str, object]]] | None:
         """(id, row, effective folder, detected) from the stored row, or None."""
         from core.database import get_game
-        from core.game_saves import detect_save_locations, resolve_effective_folder
+        from core.game_saves import resolve_game_saves_folder
 
         coerced_id = self._coerce_db_id(game_id)
         if coerced_id is None:
@@ -2747,36 +2746,8 @@ class ApiBase:
             return None
         if version_exe:
             row["exe_path"] = version_exe
-        override = str(row.get("save_path_override") or "").strip()
-        detected: list[dict[str, object]] = []
-        if not override:
-            native = normalize_launch_mode(row.get("launch_mode")) == "native"
-            from core.database import html_builtin_player_enabled
-            from core.web_launch import resolve_web_player
-
-            uses_player = (
-                resolve_web_player(
-                    row.get("exe_path"),
-                    row.get("launch_mode"),
-                    row.get("html_player"),
-                    html_builtin_player_enabled(),
-                )
-                == "builtin"
-            )
-            locations = detect_save_locations(
-                str(row.get("exe_path") or ""),
-                str(row.get("title") or ""),
-                "" if native else str(row.get("custom_prefix") or ""),
-                "" if native else str(row.get("proton_version") or ""),
-                windows=is_windows(),
-                game_id=coerced_id,
-                sandbox_enabled=bool(row.get("sandbox_enabled")),
-                web_player=uses_player,
-            )
-            detected = [dict(location) for location in locations]
-            effective = resolve_effective_folder("", locations)
-        else:
-            effective = override
+        effective, locations = resolve_game_saves_folder(row, coerced_id)
+        detected: list[dict[str, object]] = [dict(location) for location in locations]
         return coerced_id, row, effective, detected
 
     def _game_files_busy_reason(

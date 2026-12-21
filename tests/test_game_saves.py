@@ -874,3 +874,69 @@ def test_renpy_exe_name_matches_versioned_and_split_folder_names(tmp_path):
 )
 def test_one_title_word_allows_a_developer_prefix_only(entry, expected):
     assert game_saves._name_matches_game(entry, "Eternum", "game") is expected
+
+
+@pytest.mark.parametrize(
+    ("launched", "previous", "expected"),
+    [
+        ("v0.8", "0.9", True),
+        ("0.9", "v0.8", True),
+        ("0.9", "v0.9", False),
+        ("v0.9", "0.9", False),
+        ("0.9-final", "0.9", False),
+        ("", "0.9", False),
+        ("0.9", "", False),
+        ("   ", "0.9", False),
+        (None, "0.9", False),
+    ],
+)
+def test_is_version_switch_rules(launched, previous, expected):
+    assert game_saves.is_version_switch(launched, previous) is expected
+
+
+def test_resolve_game_saves_folder_prefers_override_without_detection(
+    tmp_path, monkeypatch
+):
+    override = tmp_path / "custom-saves"
+    override.mkdir()
+    called = False
+
+    def fail_detect(*args, **kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError(
+            "detect_save_locations should not run when override is set"
+        )
+
+    monkeypatch.setattr(game_saves, "detect_save_locations", fail_detect)
+    effective, detected = game_saves.resolve_game_saves_folder(
+        {"exe_path": str(tmp_path / "game.exe"), "save_path_override": str(override)},
+        1,
+    )
+    assert effective == str(override)
+    assert detected == []
+    assert called is False
+
+    # Without an override, a single eligible detected folder is returned; multiple returns "".
+    monkeypatch.setattr(
+        game_saves,
+        "detect_save_locations",
+        lambda *args, **kwargs: [_loc(str(tmp_path / "one"))],
+    )
+    effective_single, detected_single = game_saves.resolve_game_saves_folder(
+        {"exe_path": str(tmp_path / "game.exe"), "save_path_override": ""},
+        1,
+    )
+    assert effective_single == str(tmp_path / "one")
+    assert len(detected_single) == 1
+
+    monkeypatch.setattr(
+        game_saves,
+        "detect_save_locations",
+        lambda *args, **kwargs: [_loc(str(tmp_path / "a")), _loc(str(tmp_path / "b"))],
+    )
+    effective_multi, _ = game_saves.resolve_game_saves_folder(
+        {"exe_path": str(tmp_path / "game.exe"), "save_path_override": ""},
+        1,
+    )
+    assert effective_multi == ""

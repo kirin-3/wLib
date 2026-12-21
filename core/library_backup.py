@@ -284,6 +284,7 @@ BOOLEAN_SETTINGS_KEYS = frozenset(
         "web_player_devtools",
         "f95_list_tag_colors_seeded",
         "source_tags_enabled",
+        "backup_saves_on_version_switch",
     }
 )
 # Exported with the path settings but not filesystem paths, so never host-checked.

@@ -408,6 +408,16 @@ const saveHtmlBuiltinPlayer = async (event: Event) => {
   htmlBuiltinPlayer.value = value;
   if (!(await saveNow(htmlPlayerStatus, { html_builtin_player: value }))) htmlBuiltinPlayer.value = previous;
 };
+const backupSavesOnVersionSwitch = ref(true);
+const backupOnSwitchStatus = useSaveStatus();
+const saveBackupSavesOnVersionSwitch = async (event: Event) => {
+  const value = (event.target as HTMLInputElement).checked;
+  const previous = backupSavesOnVersionSwitch.value;
+  backupSavesOnVersionSwitch.value = value;
+  if (!(await saveNow(backupOnSwitchStatus, { backup_saves_on_version_switch: value }))) {
+    backupSavesOnVersionSwitch.value = previous;
+  }
+};
 // Graphics rendering applies at the next start (core/render_mode.py). After a
 // GPU failure wLib sets Software and records when; Automatic clears that record.
 const graphicsRendering = ref<GraphicsRendering>("auto");
@@ -886,6 +896,9 @@ const applySettings = (data: SettingsResponse) => {
   if (gameDisplayServerStatus.state.value !== "saving") gameDisplayServer.value = normalizeDisplayServer(data.game_display_server);
   htmlBuiltinPlayer.value = data.html_builtin_player !== false;
   webPlayerDevtools.value = data.web_player_devtools !== false;
+  if (backupOnSwitchStatus.state.value !== "saving") {
+    backupSavesOnVersionSwitch.value = data.backup_saves_on_version_switch !== false;
+  }
   if (graphicsRenderingStatus.state.value !== "saving") graphicsRendering.value = normalizeGraphicsRendering(data.graphics_rendering);
   graphicsFallback.value = normalizeGraphicsFallback(data.graphics_fallback);
   // Another field's autosave can reload settings while a custom limit is being edited.
@@ -2506,6 +2519,31 @@ const browseUrm = async () => {
               Enter a whole number from 1 to 99. {{ savedKeep === 'all' ? 'All backups are still kept.' : `The limit is still ${savedKeep}.` }}
             </p>
           </template>
+        </SettingRow>
+
+        <SettingRow
+          data-settings-row="general-backup-saves-version-switch"
+          data-settings-bound
+          data-keywords="save backup version switch automatic before launch"
+          v-show="settingsRowVisible('general-backup-saves-version-switch')"
+          label="Back up saves before a version switch"
+          control-id="backup-saves-on-version-switch"
+          help="Before launching a different version of a game than the one last played, wLib backs up the saves folder. The save backup limit applies."
+          :save-state="backupOnSwitchStatus.state.value"
+          :save-error="backupOnSwitchStatus.error.value"
+        >
+          <label class="relative inline-flex items-center cursor-pointer shrink-0">
+            <input
+              id="backup-saves-on-version-switch"
+              type="checkbox"
+              role="switch"
+              :checked="backupSavesOnVersionSwitch"
+              @change="saveBackupSavesOnVersionSwitch"
+              class="sr-only peer"
+              aria-label="Back up saves before a version switch"
+            />
+            <div class="ui-toggle"></div>
+          </label>
         </SettingRow>
 
         <SettingRow

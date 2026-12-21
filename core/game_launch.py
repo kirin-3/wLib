@@ -5,7 +5,8 @@ from __future__ import annotations
 
 import os
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from typing import TypedDict, cast
 
 from core import display_server, gamescope, steam_env
@@ -116,6 +117,102 @@ def request_from_game(game: Mapping[str, object]) -> dict[str, object]:
 # minutes: a second Play must not start the commands and the game again.
 _starting_lock = threading.Lock()
 _starting: set[int] = set()
+# Fallback save-operation lock used when launch_tracked runs outside Api
+# (for example in the headless Steam runner).
+_fallback_saves_busy_lock = threading.Lock()
+_fallback_saves_busy: set[int] = set()
+
+
+@contextmanager
+def _default_save_operation(game_id: int) -> Generator[None]:
+    from core.game_saves import SaveOperationBusyError
+
+    with _fallback_saves_busy_lock:
+        if game_id in _fallback_saves_busy:
+            raise SaveOperationBusyError(
+                "A save operation is already running for this game"
+            )
+        _fallback_saves_busy.add(game_id)
+    try:
+        yield
+    finally:
+        with _fallback_saves_busy_lock:
+            _fallback_saves_busy.discard(game_id)
+
+
+def _maybe_backup_saves_before_switch(
+    game_id: int,
+    stored_game: Mapping[str, object],
+    launch_version: str,
+    launch_exe: str,
+    *,
+    skip_switch_backup: bool,
+    save_operation: Callable[[int], AbstractContextManager[None]] | None,
+    backups_root: str | None,
+    on_stage: Callable[[str], None] | None,
+) -> dict[str, object] | None:
+    """Back up the effective saves folder before switching versions, if needed.
+
+    Returns an error payload when the launch must stop, or None to proceed.
+    """
+    if skip_switch_backup:
+        return None
+    from core.database import (
+        backup_saves_on_version_switch_enabled,
+        get_latest_play_session_version,
+        get_save_backup_keep,
+    )
+
+    if not backup_saves_on_version_switch_enabled():
+        return None
+    last_version = get_latest_play_session_version(game_id)
+    from core.game_saves import (
+        GameSavesError,
+        NothingToBackUpError,
+        SaveOperationBusyError,
+        backup_saves,
+        has_content,
+        is_version_switch,
+        resolve_game_saves_folder,
+    )
+
+    if not is_version_switch(launch_version, last_version):
+        return None
+    # Detect from the launched executable, like the Saves section of a version.
+    saves_game = {**stored_game, "exe_path": launch_exe} if launch_exe else stored_game
+    effective, _detected = resolve_game_saves_folder(saves_game, game_id)
+    if not effective or not has_content(effective):
+        return None
+    from core.host_platform import get_data_subdir
+
+    root = backups_root if backups_root is not None else get_data_subdir("save-backups")
+    lock_cm = save_operation or _default_save_operation
+    try:
+        with lock_cm(game_id):
+            if on_stage is not None:
+                on_stage("backing_up_saves")
+            try:
+                _ = backup_saves(
+                    effective,
+                    root,
+                    game_id,
+                    get_save_backup_keep(),
+                )
+            finally:
+                if on_stage is not None:
+                    on_stage("")
+    except NothingToBackUpError:
+        return None
+    except SaveOperationBusyError as exc:
+        return {"success": False, "code": "game_busy", "error": str(exc)}
+    except GameSavesError as exc:
+        return {
+            "success": False,
+            "code": "save_backup_failed",
+            "error_code": "save_backup_failed",
+            "error": str(exc),
+        }
+    return None
 
 
 REVIEW_GAME_ERROR = (
@@ -150,6 +247,9 @@ def launch_tracked(
     *,
     on_warning: Callable[[str], None] | None = None,
     after_commands_done: threading.Event | None = None,
+    save_operation: Callable[[int], AbstractContextManager[None]] | None = None,
+    backups_root: str | None = None,
+    on_stage: Callable[[str], None] | None = None,
 ) -> Mapping[str, object]:
     """Launch a game and track its run.
 
@@ -459,6 +559,18 @@ def launch_tracked(
                     "code": "launch_commands_review",
                     "error": review,
                 }
+            backup_failure = _maybe_backup_saves_before_switch(
+                game_id,
+                stored_game,
+                launch_version,
+                target_path,
+                skip_switch_backup=bool(request.get("skip_switch_backup")),
+                save_operation=save_operation,
+                backups_root=backups_root,
+                on_stage=on_stage,
+            )
+            if backup_failure is not None:
+                return backup_failure
             for _level, line in launch_commands.commands_for(
                 stored_game, command_settings, "before"
             ):
