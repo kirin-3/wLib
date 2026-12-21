@@ -2,11 +2,23 @@
 <!-- Game details → Info → "Where screenshots come from": follow the automatic
      order, show one source, or combine sources in an order. The parent passes
      the gallery answer it already has, so opening this section sends no
-     request. Each change saves at once and can be undone; a locked gallery
-     keeps its saved images until unlock. Your screenshot links always stay. -->
+     bridge request. Each source row previews its first images (up to 4, from
+     the same answer); they load only while the section is open, follow Local
+     only and the site and content switches, and LewdCorner has none. A click
+     opens the image large; "Show only these" picks that one source. Each
+     change saves at once and can be undone; a locked gallery keeps its saved
+     images until unlock. Your screenshot links always stay. -->
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { api, type GameGalleryChoiceResponse, type GameGallerySource, type GameScreenshotsResponse } from "../services/api";
+import { IconChevronDown } from "@tabler/icons-vue";
+import { computed, nextTick, ref, watch } from "vue";
+import {
+  api,
+  type GameGalleryChoiceResponse,
+  type GameGalleryPreview,
+  type GameGallerySource,
+  type GameScreenshotsResponse,
+} from "../services/api";
+import ScreenshotLightbox from "./ScreenshotLightbox.vue";
 import {
   GALLERY_MODES,
   GALLERY_MODE_HINTS,
@@ -20,6 +32,7 @@ import {
   type GalleryChoice,
   type GalleryMode,
 } from "../utils/galleryChoice";
+import { displayScreenshots } from "../utils/screenshots";
 import { notifyError, notifyUndo } from "../utils/toast";
 
 const props = defineProps<{
@@ -35,6 +48,8 @@ const emit = defineEmits<{
 const open = ref(false);
 const acting = ref(false);
 const actionError = ref("");
+const failedPreviews = ref<ReadonlySet<string>>(new Set());
+const lightbox = ref<{ images: string[]; index: number } | null>(null);
 
 const choice = computed<GalleryChoice>(() => normalizeChoice(props.gallery?.gallery_choice));
 const rows = computed<GameGallerySource[]>(() => orderedRows(props.gallery?.gallery_sources ?? [], choice.value));
@@ -43,6 +58,31 @@ const disabled = computed(() => acting.value || !!props.busy || !props.gallery);
 const summaryText = computed(() =>
   props.gallery && props.gallery.gallery_choice_default === false ? GALLERY_MODE_LABELS[choice.value.mode] : "",
 );
+watch(() => props.gameId, () => {
+  lightbox.value = null;
+  failedPreviews.value = new Set();
+});
+const previewOf = (row: GameGallerySource): GameGalleryPreview[] =>
+  displayScreenshots(row.preview ?? []).filter((image) => !failedPreviews.value.has(image.thumb));
+const previewFailed = (image: GameGalleryPreview) => {
+  failedPreviews.value = new Set([...failedPreviews.value, image.thumb]);
+};
+let previewOpener: HTMLElement | null = null;
+const openPreview = (row: GameGallerySource, index: number, event: Event) => {
+  previewOpener = event.currentTarget instanceof HTMLElement ? event.currentTarget : null;
+  lightbox.value = { images: previewOf(row).map((image) => image.full), index };
+};
+const closePreview = () => {
+  lightbox.value = null;
+  const opener = previewOpener;
+  previewOpener = null;
+  // Back to the image that opened the viewer, not the top of the dialog.
+  void nextTick(() => opener?.isConnected && opener.focus());
+};
+/** True when the shown screenshots already come only from this source. */
+const showsOnly = (row: GameGallerySource) =>
+  (choice.value.mode === "provider" && choice.value.sources[0] === row.id) ||
+  (row.shown && !rows.value.some((other) => other.id !== row.id && other.shown));
 const countText = (row: GameGallerySource): string => {
   const count = `${row.count} ${row.count === 1 ? "image" : "images"}`;
   if (!row.count) return row.id === "stored" ? "No saved screenshots" : "No images now";
@@ -90,15 +130,20 @@ const toggle = (row: GameGallerySource, on: boolean) =>
 const move = (row: GameGallerySource, delta: -1 | 1) =>
   void save(moveCombined(choice.value, row.id, delta), `${row.display_name} moved in the screenshot order.`);
 const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow the automatic order again.");
+const showOnly = (row: GameGallerySource) =>
+  void save({ mode: "provider", sources: [row.id] }, `Screenshots now come only from ${row.display_name}.`);
 </script>
 
 <template>
   <section class="gallery-sources space-y-3" aria-labelledby="gallery-sources-heading" data-testid="gallery-sources">
     <h3 id="gallery-sources-heading" class="detail-group-heading">
-      <button type="button" class="gallery-sources-toggle" :aria-expanded="open" aria-controls="gallery-sources-body"
+      <button type="button" class="gallery-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="gallery-sources-body"
         data-testid="gallery-sources-toggle" @click="open = !open">
-        Where screenshots come from
-        <span v-if="!open && summaryText" class="gallery-sources-summary">{{ summaryText }}</span>
+        <span class="source-disclosure-text">
+          <span class="source-disclosure-title">Where screenshots come from</span>
+          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+        </span>
+        <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="gallery-sources-body" class="space-y-3">
@@ -142,9 +187,23 @@ const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow
                 :aria-label="`${row.display_name} adds screenshots`" :data-testid="`gallery-source-${row.id}`"
                 @change="toggle(row, ($event.target as HTMLInputElement).checked)" />
             </label>
-            <div class="min-w-0 flex-1">
-              <p class="gallery-sources-name">{{ row.display_name }}</p>
-              <p class="gallery-sources-detail">{{ countText(row) }}</p>
+            <div class="min-w-0 flex-1 space-y-2">
+              <div>
+                <p class="gallery-sources-name">{{ row.display_name }}</p>
+                <p class="gallery-sources-detail">{{ countText(row) }}</p>
+              </div>
+              <div v-if="previewOf(row).length" class="gallery-sources-previews" role="group"
+                :aria-label="`${row.display_name} screenshots`" :data-testid="`gallery-preview-${row.id}`">
+                <button v-for="(image, i) in previewOf(row)" :key="image.thumb" type="button" class="gallery-sources-thumb"
+                  :data-content="image.content || undefined"
+                  :aria-label="`Open ${row.display_name} screenshot ${i + 1} of ${previewOf(row).length}`"
+                  @click="openPreview(row, i, $event)">
+                  <img :src="image.thumb" alt="" loading="lazy" decoding="async" @error="previewFailed(image)" />
+                </button>
+              </div>
+              <button v-if="row.count && !showsOnly(row)" type="button" class="gs-btn" :disabled="disabled"
+                :aria-label="`Show only the ${row.display_name} screenshots`" :data-testid="`gallery-only-${row.id}`"
+                @click="showOnly(row)">Show only these</button>
             </div>
             <div v-if="choice.mode === 'combine' && choice.sources.includes(row.id)" class="gallery-sources-actions">
               <button type="button" class="gs-btn" :disabled="disabled || index === 0"
@@ -163,22 +222,13 @@ const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow
         <button v-if="gallery.gallery_choice_default === false" type="button" class="gs-btn" :disabled="disabled"
           data-testid="gallery-sources-reset" @click="reset">Use the automatic order</button>
       </template>
+      <ScreenshotLightbox :images="lightbox?.images ?? []" :start-index="lightbox ? lightbox.index : null"
+        @close="closePreview" />
     </div>
   </section>
 </template>
 
 <style scoped>
-.gallery-sources-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  min-height: var(--detail-target, 2.25rem);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.gallery-sources-summary,
 .gallery-sources-mode-hint,
 .gallery-sources-detail {
   color: var(--text-muted);
@@ -186,6 +236,31 @@ const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow
   font-weight: 400;
   text-transform: none;
   letter-spacing: normal;
+}
+.gallery-sources-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem;
+}
+.gallery-sources-thumb {
+  width: 6rem;
+  height: 3.375rem;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 0.25rem;
+  background: var(--bg-raised);
+}
+.gallery-sources-thumb:hover {
+  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
+}
+.gallery-sources-thumb:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.gallery-sources-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
 }
 .gallery-sources-mode-hint {
   display: block;
@@ -283,7 +358,6 @@ const reset = () => void save({ mode: "auto", sources: [] }, "Screenshots follow
   background: var(--bg-overlay);
 }
 .gs-btn:focus-visible,
-.gallery-sources-toggle:focus-visible,
 .gallery-sources-mode input:focus-visible,
 .gallery-sources-check input:focus-visible {
   outline: 2px solid var(--brand);

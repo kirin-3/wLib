@@ -6,6 +6,7 @@
      once, sends no request and can be undone; it never changes the installed,
      skipped or finished version and is never reported as an update. -->
 <script setup lang="ts">
+import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type GameTrackingResponse, type GameTrackingRole, type TrackingRole } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
@@ -100,10 +101,13 @@ const choose = async (role: TrackingRole, value: string) => {
 <template>
   <section class="tracking-sources space-y-3" aria-labelledby="tracking-sources-heading" data-testid="tracking-sources">
     <h3 id="tracking-sources-heading" class="detail-group-heading">
-      <button type="button" class="tracking-sources-toggle" :aria-expanded="open" aria-controls="tracking-sources-body"
+      <button type="button" class="tracking-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="tracking-sources-body"
         data-testid="tracking-sources-toggle" @click="open = !open">
-        Where updates and status come from
-        <span v-if="!open && summaryText" class="tracking-sources-summary">{{ summaryText }}</span>
+        <span class="source-disclosure-text">
+          <span class="source-disclosure-title">Where updates and status come from</span>
+          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+        </span>
+        <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="tracking-sources-body" class="space-y-4">
@@ -156,17 +160,6 @@ const choose = async (role: TrackingRole, value: string) => {
 </template>
 
 <style scoped>
-.tracking-sources-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  min-height: var(--detail-target, 2.25rem);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.tracking-sources-summary,
 .tracking-detail {
   color: var(--text-muted);
   font-size: 0.75rem;

@@ -247,6 +247,76 @@ def test_hidden_classes_never_get_an_address(gallery):
     assert keys and not any("ss_2" in ref.url or "/02/2" in ref.url for ref in keys)
 
 
+def _previews(result: dict[str, object]) -> dict[str, list[dict[str, str]]]:
+    return {
+        str(row["id"]): row["preview"]
+        for row in result["gallery_sources"]  # pyright: ignore[reportGeneralTypeIssues]
+    }
+
+
+def test_each_source_row_previews_its_first_images(gallery):
+    api = _api()
+    game_id = int(str(gallery["game"]))
+    gallery["steam"] = [
+        {"url": STEAM + f"ss_{n}.1920x1080.jpg", "role": "screenshot"}
+        for n in range(1, 7)
+    ]
+    result = api.get_game_screenshots(game_id)
+    previews = _previews(result)
+    # The F95 gallery shows; Steam is previewed though it does not show.
+    assert [item["thumb"] for item in previews["f95"]] == [
+        "https://preview.f95zone.to/2026/1/a.png"
+    ]
+    assert len(previews["steam"]) == library.GALLERY_PREVIEW_LIMIT
+    steam = [api.artwork_keys.url_for(item["full"]) for item in previews["steam"]]
+    assert steam == [STEAM + f"ss_{n}.1920x1080.jpg" for n in range(1, 5)]
+    assert all(item["content"] == CONTENT_ALL_AGES for item in previews["steam"])
+    assert [item["full"] for item in previews["stored"]] == ["https://old/a.png"]
+
+
+def test_previews_follow_content_switches_and_site_switches(gallery):
+    api = _api()
+    game_id = int(str(gallery["game"]))
+    assert api.save_settings(
+        {"artwork_show_mature": False, "artwork_show_unclassified": False}
+    )["success"]
+    previews = _previews(api.get_game_screenshots(game_id))
+    assert len(previews["steam"]) == 1 and len(previews["vndb"]) == 1
+    keys = api.artwork_keys._refs.values()  # pyright: ignore[reportPrivateUsage]
+    assert not any("ss_2" in ref.url or "/02/2" in ref.url for ref in keys)
+    database.update_setting("sources_off", '["steam"]')
+    previews = _previews(api.get_game_screenshots(game_id))
+    assert previews.get("steam", []) == []
+
+
+def test_a_saved_store_image_is_previewed_as_unclassified(gallery):
+    del gallery
+    saved = STEAM + "ss_9.1920x1080.jpg"  # Not in the gallery package.
+    game_id = database.add_game(
+        "Saved", "", "https://f95zone.to/threads/701/", screenshots=[saved]
+    )
+    assert game_id is not None
+    api = _api()
+    previews = _previews(api.get_game_screenshots(game_id))
+    assert [item["content"] for item in previews["stored"]] == [CONTENT_UNCLASSIFIED]
+    assert api.save_settings({"artwork_show_unclassified": False})["success"]
+    assert _previews(api.get_game_screenshots(game_id))["stored"] == []
+
+
+def test_lewdcorner_images_are_never_previewed(gallery):
+    api = _api()
+    lc_image = {"url": "https://lewdcorner.com/attachments/shot-png.123/"}
+    filters = artwork.content_filter()
+    # Each LC image is a fetch through the browser extension: no preview,
+    # neither in the LC row nor when the saved list holds an LC address.
+    assert api._gallery_preview("lc", [lc_image], {}, filters, set()) == []  # pyright: ignore[reportPrivateUsage]
+    stored = [lc_image, {"url": "https://old/a.png"}]
+    assert [
+        item["full"]
+        for item in api._gallery_preview("stored", stored, {}, filters, set())  # pyright: ignore[reportPrivateUsage]
+    ] == ["https://old/a.png"]
+
+
 def test_only_restricted_images_show_a_placeholder(gallery):
     api = _api()
     game_id = int(str(gallery["game"]))

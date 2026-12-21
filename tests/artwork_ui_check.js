@@ -125,6 +125,26 @@ async (page) => {
     shots = await strip(detail);
     check(shots[0].content === "unclassified", `one source shows only VNDB: ${JSON.stringify(shots)}`);
 
+    phase = "source previews";
+    await detail.getByRole("tab", { name: "Info" }).click();
+    const previewCount = (site) => detail.locator(`[data-testid="gallery-preview-${site}"] button`).count();
+    await detail.locator('[data-testid="gallery-preview-steam"] button').first().waitFor();
+    check(await previewCount("steam") === 2 && await previewCount("vndb") === 1, "each store row previews its images");
+    const second = detail.locator('[data-testid="gallery-preview-steam"] button').nth(1);
+    await second.focus();
+    await page.keyboard.press("Enter");
+    await page.getByText(/^\s*2 of 2\s*$/).waitFor();
+    await page.keyboard.press("Escape");
+    await page.getByText(/^\s*2 of 2\s*$/).waitFor({ state: "detached" });
+    check(await second.evaluate((el) => el === document.activeElement), "Escape returns to the preview that opened the viewer");
+    check(await detail.getByTestId("gallery-only-vndb").count() === 0, "the source shown alone has no Show only these");
+    await detail.getByTestId("gallery-only-steam").click();
+    await page.waitForFunction(() => {
+      const choice = JSON.parse(localStorage.getItem("wlib-mock-gallery-choice") || "{}")["961"];
+      return choice && choice.mode === "provider" && choice.sources[0] === "steam";
+    });
+    await detail.getByTestId("gallery-only-steam").waitFor({ state: "detached" });
+
     phase = "content switches hide images";
     detail = await start({ mature: false, unclassified: false, personal: true });
     await openGallery(detail);
@@ -229,7 +249,7 @@ async (page) => {
     }
 
     check(pageErrors.length === 0, `page errors: ${pageErrors.join("; ")}`);
-    return "PASS: automatic order, combine and reorder by keyboard, content labels, undo, one source, hidden classes not requested, restricted placeholder, locked note, lazy cover picker with roles and sizes, hidden and locked covers, controller reach, settings switch, light / 150 % / TV";
+    return "PASS: automatic order, combine and reorder by keyboard, content labels, undo, one source, source previews and Show only these, hidden classes not requested, restricted placeholder, locked note, lazy cover picker with roles and sizes, hidden and locked covers, controller reach, settings switch, light / 150 % / TV";
   } catch (error) {
     throw new Error(`${phase}: ${error.message}`);
   } finally {

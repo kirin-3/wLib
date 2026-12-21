@@ -5,6 +5,7 @@
      once (the custom order on Apply) and can be undone. Queued downloads keep
      their site and build. -->
 <script setup lang="ts">
+import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type DownloadSite, type GameDownloadPolicyResponse } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
@@ -131,10 +132,13 @@ const choosePurchase = (value: string) => {
 <template>
   <section class="download-sources space-y-3" aria-labelledby="download-sources-heading" data-testid="download-sources">
     <h3 id="download-sources-heading" class="detail-group-heading">
-      <button type="button" class="download-sources-toggle" :aria-expanded="open" aria-controls="download-sources-body"
+      <button type="button" class="download-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="download-sources-body"
         data-testid="download-sources-toggle" @click="open = !open">
-        Where downloads come from
-        <span v-if="!open && summaryText" class="download-sources-summary">{{ summaryText }}</span>
+        <span class="source-disclosure-text">
+          <span class="source-disclosure-title">Where downloads come from</span>
+          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+        </span>
+        <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="download-sources-body" class="space-y-4">
@@ -184,23 +188,6 @@ const choosePurchase = (value: string) => {
 </template>
 
 <style scoped>
-.download-sources-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  min-height: var(--detail-target, 2.25rem);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.download-sources-summary {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: normal;
-}
 .download-label {
   display: block;
   color: var(--text-primary);

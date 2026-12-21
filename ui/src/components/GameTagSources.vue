@@ -5,6 +5,7 @@
      user removed. Each change merges the tags at once (after unlock when the
      tags are locked) and can be undone. Local data only: no request is sent. -->
 <script setup lang="ts">
+import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type GameTagPolicy, type GameTagSource, type GameTagSourcesResponse } from "../services/api";
 import {
@@ -166,10 +167,13 @@ const reset = () =>
 <template>
   <section class="tag-sources space-y-3" aria-labelledby="tag-sources-heading" data-testid="tag-sources">
     <h3 id="tag-sources-heading" class="detail-group-heading">
-      <button type="button" class="tag-sources-toggle" :aria-expanded="open" aria-controls="tag-sources-body"
+      <button type="button" class="tag-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="tag-sources-body"
         data-testid="tag-sources-toggle" @click="open = !open">
-        Where tags come from
-        <span v-if="!open && summaryText" class="tag-sources-summary">{{ summaryText }}</span>
+        <span class="source-disclosure-text">
+          <span class="source-disclosure-title">Where tags come from</span>
+          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+        </span>
+        <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="tag-sources-body" class="space-y-3">
@@ -274,17 +278,6 @@ const reset = () =>
 </template>
 
 <style scoped>
-.tag-sources-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  min-height: var(--detail-target, 2.25rem);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.tag-sources-summary,
 .tag-sources-mode-hint,
 .tag-sources-detail {
   color: var(--text-muted);
@@ -442,7 +435,6 @@ const reset = () =>
 }
 .ts-btn:focus-visible,
 .ts-chip-btn:focus-visible,
-.tag-sources-toggle:focus-visible,
 .tag-sources-mode input:focus-visible,
 .tag-sources-check input:focus-visible {
   outline: 2px solid var(--brand);

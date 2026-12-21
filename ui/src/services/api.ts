@@ -68,6 +68,17 @@ export interface GameGallerySource {
   count: number;
   /** Whether the shown gallery has an image from this source. */
   shown: boolean;
+  /**
+   * The first few images of this source that this device may show, for its
+   * row in "Where screenshots come from". Empty for LewdCorner.
+   */
+  preview?: GameGalleryPreview[] | undefined;
+}
+
+export interface GameGalleryPreview {
+  thumb: string;
+  full: string;
+  content: ArtworkContent;
 }
 
 export interface GameScreenshotsResponse extends ApiBasicResponse {

@@ -4,8 +4,12 @@
      site and how fresh it is, with Follow (this game uses that listing for
      the field) and Copy (keep that text as your own value). Inherit goes back
      to the global order. Lock and Reset run in the parent, so the Info form
-     and its lock buttons stay in step. Local data only: no request is sent. -->
+     and its lock buttons stay in step. Compare on the cover shows each
+     listing's cover as a small image, from the cover picker's addresses (they
+     follow site switches, Local only and the artwork content settings). Local
+     data only: no request is sent to a site until an image loads. -->
 <script setup lang="ts">
+import { IconChevronDown } from "@tabler/icons-vue";
 import { computed, ref, watch } from "vue";
 import { api, type FieldCandidate, type FieldExplanation, type SourceActionResponse } from "../services/api";
 import {
@@ -16,6 +20,7 @@ import {
   reasonText,
   type OrderField,
 } from "../utils/fieldOrder";
+import { isRemoteMediaAllowed } from "../utils/networkPolicy";
 import { notifyError, notifyUndo } from "../utils/toast";
 
 const props = defineProps<{
@@ -36,7 +41,11 @@ const comparing = ref<OrderField | "">("");
 const loadError = ref("");
 const acting = ref(false);
 const rowError = ref<{ field: string; message: string } | null>(null);
+/** Loadable cover address per listing ("site:external_id"), for the cover's Compare list. */
+const coverImages = ref<ReadonlyMap<string, string>>(new Map());
+const failedCovers = ref<ReadonlySet<string>>(new Set());
 let request = 0;
+let coverRequest = 0;
 
 const load = async () => {
   const current = ++request;
@@ -62,7 +71,40 @@ watch(() => props.gameId, () => {
   rows.value = [];
   comparing.value = "";
   rowError.value = null;
+  coverImages.value = new Map();
+  failedCovers.value = new Set();
 });
+
+const coverKey = (site: string, externalId: string) => `${site}:${externalId}`;
+const loadCovers = async () => {
+  const current = ++coverRequest;
+  try {
+    const result = await api.getGameCoverCandidates(props.gameId);
+    if (current !== coverRequest || !result.success) return;
+    const next = new Map<string, string>();
+    for (const item of result.candidates ?? []) {
+      if (item.role === "cover" && item.url) next.set(coverKey(item.site, item.external_id), item.url);
+    }
+    coverImages.value = next;
+    failedCovers.value = new Set();
+  } catch {
+    // The list still shows each cover's address without the image.
+  }
+};
+watch(
+  () => [comparing.value, props.gameId, props.revision] as const,
+  ([field]) => {
+    if (field === "cover_image_path") void loadCovers();
+  },
+);
+const coverImageOf = (item: FieldCandidate): string => {
+  const key = coverKey(item.site, item.external_id);
+  const url = failedCovers.value.has(key) ? "" : (coverImages.value.get(key) ?? "");
+  return url && isRemoteMediaAllowed(url) ? url : "";
+};
+const coverFailed = (item: FieldCandidate) => {
+  failedCovers.value = new Set([...failedCovers.value, coverKey(item.site, item.external_id)]);
+};
 
 const fieldOf = (row: FieldExplanation): OrderField => row.field as OrderField;
 const label = (row: FieldExplanation) => FIELD_ORDER_LABELS[fieldOf(row)];
@@ -160,10 +202,13 @@ const toggleCompare = (row: FieldExplanation) => {
 <template>
   <section class="field-sources space-y-3" aria-labelledby="field-sources-heading" data-testid="field-sources">
     <h3 id="field-sources-heading" class="detail-group-heading">
-      <button type="button" class="field-sources-toggle" :aria-expanded="open" aria-controls="field-sources-body"
+      <button type="button" class="field-sources-toggle source-disclosure" :aria-expanded="open" aria-controls="field-sources-body"
         data-testid="field-sources-toggle" @click="open = !open">
-        Where fields come from
-        <span v-if="!open && summaryText" class="field-sources-summary">{{ summaryText }}</span>
+        <span class="source-disclosure-text">
+          <span class="source-disclosure-title">Where fields come from</span>
+          <span class="source-disclosure-summary">{{ summaryText || "Same as the library setting" }}</span>
+        </span>
+        <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
       </button>
     </h3>
     <div v-if="open" id="field-sources-body" class="space-y-2">
@@ -202,6 +247,11 @@ const toggleCompare = (row: FieldExplanation) => {
             :aria-label="`${label(row)} from each listing`">
             <li v-for="item in row.candidates" :key="`${item.site}:${item.external_id}`" class="field-sources-candidate"
               :data-site="item.site">
+              <div v-if="row.field === 'cover_image_path'" class="field-sources-thumb" :data-testid="`field-cover-thumb-${item.site}`">
+                <img v-if="coverImageOf(item)" :src="coverImageOf(item)" :alt="`${item.display_name} cover`" loading="lazy"
+                  decoding="async" @error="coverFailed(item)" />
+                <span v-else>No preview</span>
+              </div>
               <div class="min-w-0 flex-1">
                 <p class="text-xs font-semibold" style="color: var(--text-primary)">
                   {{ item.display_name }}
@@ -229,23 +279,6 @@ const toggleCompare = (row: FieldExplanation) => {
 </template>
 
 <style scoped>
-.field-sources-toggle {
-  display: inline-flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 0.5rem;
-  min-height: var(--detail-target, 2.25rem);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-}
-.field-sources-summary {
-  color: var(--text-muted);
-  font-size: 0.75rem;
-  font-weight: 400;
-  text-transform: none;
-  letter-spacing: normal;
-}
 .field-sources-list,
 .field-sources-candidates {
   display: grid;
@@ -279,6 +312,25 @@ const toggleCompare = (row: FieldExplanation) => {
   font-size: 0.875rem;
   font-weight: 600;
 }
+.field-sources-thumb {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  width: 4rem;
+  height: 5.5rem;
+  overflow: hidden;
+  border-radius: 0.25rem;
+  background: var(--bg-raised);
+  color: var(--text-muted);
+  font-size: 0.625rem;
+  text-align: center;
+}
+.field-sources-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
 .field-sources-reason,
 .field-sources-value {
   color: var(--text-secondary);
@@ -309,8 +361,7 @@ const toggleCompare = (row: FieldExplanation) => {
   border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
   background: var(--bg-overlay);
 }
-.fs-btn:focus-visible,
-.field-sources-toggle:focus-visible {
+.fs-btn:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
 }

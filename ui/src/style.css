@@ -553,6 +553,60 @@ label:has(.peer:disabled + .ui-toggle) {
   color: var(--text-primary);
 }
 
+/* A collapsed "Where … come from" group in Game details → Info: a framed row
+   with the title, what the game uses now and an arrow, so it reads as a control. */
+.source-disclosure {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  width: 100%;
+  min-height: var(--detail-target, 2.25rem);
+  padding: 0.5rem 0.75rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+.source-disclosure:hover {
+  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
+  background: var(--bg-raised);
+}
+.source-disclosure:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.source-disclosure-text {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 0.125rem;
+  min-width: 0;
+}
+.source-disclosure-title {
+  color: var(--text-primary);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+}
+.source-disclosure-summary {
+  color: var(--text-muted);
+  font-size: 0.75rem;
+  font-weight: 400;
+}
+.source-disclosure-chevron {
+  width: 1rem;
+  height: 1rem;
+  flex-shrink: 0;
+  color: var(--text-muted);
+  transition: transform var(--motion-fast) ease;
+}
+.source-disclosure[aria-expanded="true"] .source-disclosure-chevron {
+  transform: rotate(180deg);
+}
+
 .ui-section-icon {
   width: 1.25rem;
   height: 1.25rem;

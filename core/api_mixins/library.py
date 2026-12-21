@@ -25,6 +25,7 @@ from core.api_mixins.tag_policy import user_tag_edit_fields
 from core.artwork import (
     CONTENT_UNCLASSIFIED,
     STORE_SCREENSHOT_ROLES,
+    ContentFilter,
     GalleryImage,
     asset_key,
     build_gallery,
@@ -104,6 +105,9 @@ def _store_gallery_ids(game: Mapping[str, object]) -> list[tuple[str, str]]:
     active = {ref.site: ref.external_id for ref in sources_for_game(game)}
     return [(site, active[site]) for site in STORE_GALLERY_SOURCES if site in active]
 
+
+# Images each source row of "Where screenshots come from" previews.
+GALLERY_PREVIEW_LIMIT = 4
 
 _GALLERY_NAMES = {
     "f95": "F95Zone",
@@ -662,11 +666,70 @@ class LibraryMixin(ApiBase):
                 return {"success": False, "error": "Game was not found"}
             return self._get_game_screenshots_snapshot(game)
 
+    def _screenshot_addresses(
+        self, url: str, content: str, *, personal: bool
+    ) -> dict[str, str] | None:
+        """The thumb and full addresses the window loads for one gallery
+        image, or None when it cannot be shown (a LewdCorner URL the
+        extension does not fetch)."""
+        from core.game_covers import LC_IMAGE_ADDRESS
+        from core.game_lookup import screenshot_urls
+
+        if lewdcorner.hosts_url(url):
+            if not lewdcorner.fetchable_image_url(url):
+                return None
+            # The wLib window never loads LC URLs; the local address fetches
+            # the image through the browser extension (core/extension_server.py).
+            local = f"{LC_IMAGE_ADDRESS}{self.lc_image_keys.add(url)}"
+            return {"thumb": local, "full": local}
+        store = store_host_provider(url)
+        if store and not personal:
+            return {
+                "thumb": self.artwork_keys.address(thumb_url(url), store, content),
+                "full": self.artwork_keys.address(full_url(url), store, content),
+            }
+        return screenshot_urls(url)
+
+    def _gallery_preview(
+        self,
+        site: str,
+        images: Sequence[Mapping[str, object]],
+        known: Mapping[str, str],
+        filters: ContentFilter,
+        off: set[str],
+    ) -> list[dict[str, str]]:
+        """The first few images of one gallery source, for its row in
+        "Where screenshots come from". The same rules as the shown gallery
+        apply: turned-off sites and this device's content switches leave an
+        image out before any address is handed out. LewdCorner images are
+        never previewed: each one is a fetch through the browser extension."""
+        if site == "lc" or site in off:
+            return []
+        preview: list[dict[str, str]] = []
+        for image in images:
+            if len(preview) >= GALLERY_PREVIEW_LIMIT:
+                break
+            url = str(image.get("url") or "")
+            if not url or lewdcorner.hosts_url(url):
+                continue
+            provider = screenshot_provider_for_url(url) or store_host_provider(url)
+            if provider and provider in off:
+                continue
+            content = str(image.get("content") or "")
+            if not content and store_host_provider(url):
+                # As classify_urls: a store image the package does not know
+                # (a saved URL) is unclassified, never all-ages.
+                content = known.get(asset_key(url), CONTENT_UNCLASSIFIED)
+            if not filters.allows(content):
+                continue
+            addresses = self._screenshot_addresses(url, content, personal=False)
+            if addresses is not None:
+                preview.append({**addresses, "content": content})
+        return preview
+
     def _get_game_screenshots_snapshot(
         self, game: Mapping[str, object]
     ) -> dict[str, object]:
-        from core.game_covers import LC_IMAGE_ADDRESS
-        from core.game_lookup import screenshot_urls
         from core.source_choices import sites_off
 
         off = set(sites_off())
@@ -743,25 +806,12 @@ class LibraryMixin(ApiBase):
             width, height = image.get("width"), image.get("height")
             if width is not None and height is not None:
                 entry["width"], entry["height"] = width, height
-            store = store_host_provider(url)
-            if lewdcorner.hosts_url(url):
-                if not lewdcorner.fetchable_image_url(url):
-                    continue  # The extension fetches only full LC attachments.
-                # The wLib window never loads LC URLs; the local address fetches
-                # the image through the browser extension (core/extension_server.py).
-                local = f"{LC_IMAGE_ADDRESS}{self.lc_image_keys.add(url)}"
-                entry.update(thumb=local, full=local)
-            elif store and not image["personal"]:
-                entry.update(
-                    thumb=self.artwork_keys.address(
-                        thumb_url(url), store, image["content"]
-                    ),
-                    full=self.artwork_keys.address(
-                        full_url(url), store, image["content"]
-                    ),
-                )
-            else:
-                entry.update(screenshot_urls(url))
+            addresses = self._screenshot_addresses(
+                url, image["content"], personal=image["personal"]
+            )
+            if addresses is None:
+                continue  # The extension fetches only full LC attachments.
+            entry.update(addresses)
             screenshots.append(entry)
         shown_sources = {
             str(item["source"]) for item in screenshots if not item["personal"]
@@ -784,6 +834,9 @@ class LibraryMixin(ApiBase):
                     "display_name": _GALLERY_NAMES[site],
                     "count": len(available.get(site, [])),
                     "shown": site in shown_sources,
+                    "preview": self._gallery_preview(
+                        site, available.get(site, []), known, filters, off
+                    ),
                 }
                 for site in GALLERY_SOURCES
                 if site == "stored"

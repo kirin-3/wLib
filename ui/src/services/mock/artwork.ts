@@ -185,6 +185,13 @@ export function mockGameGallery(
     display_name: NAMES[site],
     count: available[site]?.length ?? 0,
     shown: shown.some((item) => item.source === site),
+    // Like the backend: the first images that this device may show; never LC.
+    preview: site === "lc" || off.has(site)
+      ? []
+      : (available[site] ?? [])
+          .filter((item) => contentShown(item.content ?? ""))
+          .slice(0, 4)
+          .map((item) => ({ thumb: item.thumb, full: item.full, content: item.content ?? "" })),
   }));
   return {
     ...base,
