@@ -3780,3 +3780,72 @@ def test_launch_target_version_helpers_and_unknown_kind_read():
     assert reloaded is not None
     assert reloaded["version_kind"] == "installed"
     assert database.is_version_launch_target(reloaded) is True
+
+
+def test_version_events_migration_idempotent_cascade_and_helpers():
+    from core import database
+
+    game_id = add_game("Version History", "/games/vh/game.sh", version="0.8")
+    assert game_id is not None
+
+    # Dropping the table and re-running init_db creates it and its index cleanly,
+    # and a second migration run is safe and preserves existing events.
+    with closing(get_connection()) as conn:
+        conn.execute("DROP TABLE game_version_events")
+        conn.commit()
+    init_db()
+
+    with closing(get_connection()) as conn:
+        indexes = {
+            row[1]
+            for row in conn.execute("PRAGMA index_list(game_version_events)").fetchall()
+        }
+    assert "idx_game_version_events_game_at" in indexes
+
+    first_id = database.add_version_event(
+        game_id, " 0.8 ", "installed", at="2026-01-01T10:00:00+00:00"
+    )
+    second_id = database.record_version_event(
+        game_id, "0.9", "installed", at="2026-01-02T10:00:00+00:00"
+    )
+    assert first_id > 0
+    assert second_id is not None and second_id > first_id
+
+    # Re-running init_db keeps the table and rows intact.
+    init_db()
+    events = database.get_version_events(game_id)
+    assert [(e["version"], e["kind"], e["at"]) for e in events] == [
+        ("0.9", "installed", "2026-01-02T10:00:00+00:00"),
+        ("0.8", "installed", "2026-01-01T10:00:00+00:00"),
+    ]
+
+    # Same-connection write commits cleanly; invalid kind raises in add_version_event
+    # and is swallowed in record_version_event.
+    with closing(get_connection()) as conn:
+        third_id = database.record_version_event(
+            game_id,
+            "0.8",
+            "made_default",
+            at="2026-01-03T10:00:00+00:00",
+            conn=conn,
+        )
+        assert third_id is not None
+        assert (
+            database.record_version_event(game_id, "0.8", "not_a_kind", conn=conn)
+            is None
+        )
+    with pytest.raises(ValueError, match="Unsupported version event kind"):
+        database.add_version_event(game_id, "0.8", "not_a_kind")
+
+    # Unknown kind written by a newer wLib still reads cleanly.
+    with closing(get_connection()) as conn:
+        conn.execute(
+            "INSERT INTO game_version_events (game_id, version, kind, at) VALUES (?, ?, ?, ?)",
+            (game_id, "1.0", "future_kind", "2026-01-04T10:00:00+00:00"),
+        )
+        conn.commit()
+    assert database.get_version_events(game_id)[0]["kind"] == "future_kind"
+
+    # Deleting the game cascades and removes all of its version events.
+    delete_game(game_id)
+    assert database.get_version_events(game_id) == []

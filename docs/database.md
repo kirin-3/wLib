@@ -344,6 +344,18 @@ Each tracked launch adds one row. `(game_id, started_at)` is indexed; deleting a
 
 INSERT, UPDATE, and DELETE triggers on this table bump `sync_local_modified_at` using the same monotonic timestamp statement as game changes. Both new game version columns belong to `SYNC_GAME_COLUMNS`. Settings triggers are recreated on startup so upgrades also track the new `update_notifications` general setting (`on` by default, `off` to disable).
 
+### Table: `game_version_events`
+
+Device-local install and version lifecycle history for each game, shown alongside sessions in the Journal tab. Created additively by `_migrate_schema()` with `CREATE TABLE IF NOT EXISTS` and indexed on `(game_id, at)` (`idx_game_version_events_game_at`). Deleting a game cascades to its rows; uninstalling a game while keeping it in the library keeps its rows. Never exported, synced, or watched by sync triggers; older wLib versions ignore it. Writers record events after their main database step commits, and a failed event write is logged and never fails the action.
+
+| Column | Type | Description |
+|--------|------|-------------|
+| `id` | `INTEGER PRIMARY KEY AUTOINCREMENT` | Local primary key. |
+| `game_id` | `INTEGER NOT NULL` | Foreign key to `games(id) ON DELETE CASCADE`. |
+| `version` | `TEXT NOT NULL DEFAULT ''` | Trimmed version string for the event, or empty when unknown. |
+| `kind` | `TEXT NOT NULL` | Event kind: `installed` (archive install or update), `kept` (previous version kept during an update), `added` (another version installed side-by-side), `made_default` ("Make default" swap), or `removed` (pruned by the kept-version limit, "Uninstall this version", or full uninstall). Unknown kinds written by a newer wLib are preserved on read and shown as "Changed". |
+| `at` | `TEXT NOT NULL` | Local ISO timestamp with UTC offset when the event occurred. |
+
 ### Table: `download_jobs`
 
 The device-local download queue that `core/downloads/queue.py` owns. One row per in-app download (file host or torrent). It is never exported, synced or included in diagnostics, has no sync triggers, and holds no download link, tracker address or passkey. `game_id` has no foreign key: the queue removes a deleted game's jobs together with their data (`DownloadQueue.forget_game`). Access goes through `list_download_jobs`, `insert_download_job` (appends at the end unless a `position` is given), `update_download_job` (refuses `id`, `kind` and `created_at`), `reorder_download_jobs` and `delete_download_job`.

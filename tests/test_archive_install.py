@@ -4859,3 +4859,130 @@ def test_failed_version_extraction_leaves_no_target(tmp_path, monkeypatch):
         )
     assert not db.list_game_launch_targets(gid)
     assert list(lib.iterdir()) == [old]
+
+
+def test_archive_install_records_version_events_for_new_update_keep_and_added(
+    tmp_path, monkeypatch
+):
+    from core import archive_install, database as db
+
+    lib = tmp_path / "Library"
+    lib.mkdir()
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "wlib.db"))
+    db.init_db()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+    db.update_setting("previous_versions_keep", "5")
+
+    z08 = tmp_path / "game-0.8.zip"
+    _write_game_zip(z08, {"Game.exe": b"0.8"})
+    res_new = archive_install.install_archive(
+        str(z08),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="HistGame",
+        version="0.8",
+    )
+    gid = int(res_new["game_id"])
+    assert [(e["version"], e["kind"]) for e in db.get_version_events(gid)] == [
+        ("0.8", "installed")
+    ]
+
+    # Update 0.8 -> 0.9 with keep: records "kept" for 0.8 and "installed" for 0.9.
+    z09 = tmp_path / "game-0.9.zip"
+    _write_game_zip(z09, {"Game.exe": b"0.9"})
+    archive_install.install_archive(
+        str(z09),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="HistGame",
+        version="0.9",
+        game_id=gid,
+        old_version="keep",
+    )
+    events = [(e["version"], e["kind"]) for e in db.get_version_events(gid)]
+    assert events[:2] == [("0.9", "installed"), ("0.8", "kept")]
+
+    # Update 0.9 -> 1.0 without keep: records "installed" for 1.0 only.
+    z10 = tmp_path / "game-1.0.zip"
+    _write_game_zip(z10, {"Game.exe": b"1.0"})
+    archive_install.install_archive(
+        str(z10),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="HistGame",
+        version="1.0",
+        game_id=gid,
+        old_version="remove",
+    )
+    events = [(e["version"], e["kind"]) for e in db.get_version_events(gid)]
+    assert events[0] == ("1.0", "installed")
+    assert events.count(("0.9", "kept")) == 0
+    assert events.count(("0.9", "removed")) == 0
+
+    # Another version: records "added".
+    z12 = tmp_path / "game-1.2.zip"
+    _write_game_zip(z12, {"Game.exe": b"1.2"})
+    archive_install.install_archive(
+        str(z12),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="HistGame",
+        version="1.2",
+        game_id=gid,
+        mode="version",
+        version_name="Beta 1.2",
+    )
+    assert [(e["version"], e["kind"]) for e in db.get_version_events(gid)][0] == (
+        "1.2",
+        "added",
+    )
+
+
+def test_archive_install_succeeds_when_version_event_write_fails(
+    tmp_path, monkeypatch, caplog
+):
+    import sqlite3
+    from core import archive_install, database as db
+
+    lib = tmp_path / "Library"
+    lib.mkdir()
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "wlib.db"))
+    db.init_db()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+
+    def boom(*_args, **_kwargs):
+        raise sqlite3.OperationalError("events table locked")
+
+    monkeypatch.setattr(db, "add_version_event", boom)
+
+    z1 = tmp_path / "fail-ev-1.zip"
+    _write_game_zip(z1, {"Game.exe": b"1"})
+    res = archive_install.install_archive(
+        str(z1),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="Resilient",
+        version="1.0",
+    )
+    assert res["success"] is True
+    gid = int(res["game_id"])
+    assert db.get_game(gid)["version"] == "1.0"
+    assert db.get_version_events(gid) == []
+
+    z2 = tmp_path / "fail-ev-2.zip"
+    _write_game_zip(z2, {"Game.exe": b"2"})
+    res2 = archive_install.install_archive(
+        str(z2),
+        library_folder=str(lib),
+        pattern="{title}/{version}",
+        title="Resilient",
+        version="2.0",
+        game_id=gid,
+        mode="version",
+        version_name="v2",
+    )
+    assert res2["success"] is True
+    assert len(db.list_game_launch_targets(gid)) == 1
+    assert "Failed to record version event" in caplog.text

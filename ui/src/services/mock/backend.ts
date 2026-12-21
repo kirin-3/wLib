@@ -4,7 +4,7 @@ import { validateBookmarkUrl, validatePersonalBookmarksList } from "../../utils/
 import { f95ThreadId } from "../../utils/addGameForm.ts";
 import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
-import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse } from "../api";
+import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
 import { hasAvailableUpdate, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
@@ -1662,10 +1662,19 @@ export class MockBackend {
       case "get_controller_presence":
         return { success: true, present: null, mock: true };
       case "get_game_play_sessions": {
+        const gameId = Number(args[0]);
         const sessions: PlaySession[] = JSON.parse(localStorage.getItem("wlib-mock-play-sessions") || "[]");
-        return { success: true, mock: true, sessions: sessions
-          .filter((session) => session.game_id === Number(args[0]))
-          .sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id - a.id) };
+        const events: VersionEvent[] = JSON.parse(localStorage.getItem("wlib-mock-version-events") || "[]");
+        return {
+          success: true,
+          mock: true,
+          sessions: sessions
+            .filter((session) => session.game_id === gameId)
+            .sort((a, b) => b.started_at.localeCompare(a.started_at) || b.id - a.id),
+          events: events
+            .filter((event) => event.game_id === gameId)
+            .sort((a, b) => b.at.localeCompare(a.at) || b.id - a.id),
+        };
       }
       case "get_collections":
         return readMockSettings().collections;
@@ -3736,6 +3745,16 @@ export class MockBackend {
         const nextGames = games.map((item, idx) => (idx === gameIndex ? updatedGame : item));
         localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
         writeMockLaunchTargets(nextTargets);
+        const existingEvents: VersionEvent[] = JSON.parse(localStorage.getItem("wlib-mock-version-events") || "[]");
+        const nextEventId = existingEvents.reduce((max, ev) => Math.max(max, ev.id), 0) + 1;
+        existingEvents.push({
+          id: nextEventId,
+          game_id: gameId,
+          version: targetVer,
+          kind: "made_default",
+          at: nowIso,
+        });
+        localStorage.setItem("wlib-mock-version-events", JSON.stringify(existingEvents));
         const gameTargets = nextTargets.filter((item) => item.game_id === gameId);
         return {
           success: true,

@@ -1075,6 +1075,7 @@ def prune_kept_versions(
         delete_game_launch_target,
         get_game,
         list_game_launch_targets,
+        record_version_event,
     )
 
     context = ctx or load_context()
@@ -1167,6 +1168,8 @@ def prune_kept_versions(
                 f"Kept {label} ({root}): the library could not be updated ({detail}).{suffix}"
             )
             continue
+
+        _ = record_version_event(game_id, str(cand.get("version") or ""), "removed")
 
         try:
             _ = finish_removal(staged)
@@ -1356,11 +1359,20 @@ def run_uninstall(
                             f"The game folder could not be moved to the trash, so nothing was deleted: {staged.error}"
                         )
                     batch.append(staged)
+                removed_target_version: str | None = None
                 if target_id is not None:
-                    from core.database import delete_game_launch_target
+                    from core.database import (
+                        delete_game_launch_target,
+                        get_game_launch_target,
+                    )
 
+                    removed_target = get_game_launch_target(target_id)
                     if not delete_game_launch_target(target_id):
                         raise ValueError("Version not found.")
+                    if removed_target is not None:
+                        removed_target_version = str(
+                            removed_target.get("version") or ""
+                        )
                 elif remove_from_library:
                     hooks.remove_entry(game_id)
                 else:
@@ -1375,6 +1387,10 @@ def run_uninstall(
                 result["error"] = f"{error} {kept}".strip()
                 continue
             result["success"] = True
+            if removed_target_version is not None:
+                from core.database import record_version_event
+
+                _ = record_version_event(game_id, removed_target_version, "removed")
             for staged in batch:
                 try:
                     trash = finish_removal(staged)

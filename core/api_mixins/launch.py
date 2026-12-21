@@ -1325,11 +1325,18 @@ class LaunchMixin(ApiBase):
             else ""
         }
 
-    def get_game_play_sessions(self, game_id: int) -> dict[str, object]:
-        from core.database import get_play_sessions
+    def get_game_play_sessions(self, game_id: object) -> dict[str, object]:
+        from core.database import get_play_sessions, get_version_events
 
+        coerced_id = self._coerce_db_id(game_id)
+        if coerced_id is None:
+            return {"success": False, "error": "Invalid game id"}
         try:
-            return {"success": True, "sessions": get_play_sessions(game_id)}
+            return {
+                "success": True,
+                "sessions": get_play_sessions(coerced_id),
+                "events": get_version_events(coerced_id),
+            }
         except Exception as exc:
             return {"success": False, "error": str(exc)}
 

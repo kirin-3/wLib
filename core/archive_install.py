@@ -4849,6 +4849,10 @@ def install_archive(
             )
             game_id = int(str(new_id)) if new_id is not None else None
             library_updated = game_id is not None
+            if game_id is not None:
+                _ = _db.record_version_event(
+                    game_id, version.strip(), "installed", at=last_installed_at
+                )
         elif adding_version:
             installed_target = _db.add_game_launch_target(
                 game_id,
@@ -4859,6 +4863,9 @@ def install_archive(
                 version_kind="installed",
             )
             library_updated = True
+            _ = _db.record_version_event(
+                int(game_id), version.strip(), "added", at=last_installed_at
+            )
         else:
             fields: dict[str, object] = {
                 "version": version.strip(),
@@ -4912,6 +4919,16 @@ def install_archive(
             if kept_targets_created:
                 kept_version_target = kept_targets_created[0]
             library_updated = True
+            if keeping_old and kept_version_target is not None:
+                _ = _db.record_version_event(
+                    int(game_id),
+                    str(kept_version_target.get("version") or ""),
+                    "kept",
+                    at=last_installed_at,
+                )
+            _ = _db.record_version_event(
+                int(game_id), version.strip(), "installed", at=last_installed_at
+            )
             if old_root_for_targets and os.path.isdir(destination):
                 try:
                     targets = list_game_launch_targets(int(game_id))

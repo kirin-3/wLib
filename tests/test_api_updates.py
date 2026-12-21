@@ -4447,7 +4447,13 @@ def test_launch_journal_keeps_launch_version_and_buffers_early_exit(
     assert isinstance(event, dict)
     assert event["lastPlayedVersion"] == "0.7"
     assert event["sessionId"] == sessions[0]["id"]
-    assert api.get_game_play_sessions(game_id)["sessions"] == sessions
+    from core.database import add_version_event, get_version_events
+
+    add_version_event(game_id, "0.7", "installed", at="2026-01-01T10:00:00+00:00")
+    events = get_version_events(game_id)
+    journal_res = api.get_game_play_sessions(game_id)
+    assert journal_res["sessions"] == sessions
+    assert journal_res["events"] == events
     monkeypatch.setattr(
         "core.database.get_play_sessions",
         MagicMock(side_effect=ValueError("unavailable")),

@@ -181,6 +181,7 @@ import type {
   RpgmakerLinuxRunnerStatus,
   RunnerInfo,
   UpdateGameResponse,
+  VersionEvent,
   GameToolEngine,
   GamescopeFilter,
   GamescopeScaler,
@@ -211,6 +212,12 @@ import GameSavesSection from "../GameSavesSection.vue";
 import GameToolsTab from "../GameToolsTab.vue";
 import GameModsTab, { type ModSeed } from "../GameModsTab.vue";
 import { modsTabLabel } from "../../utils/gameMods";
+import {
+  buildJournalGroups,
+  compareSessionsNewestFirst,
+  journalDuration,
+  versionEventLabel,
+} from "../../utils/playJournal";
 
 type UpdateCheckState = {
   running: boolean;
@@ -1839,6 +1846,7 @@ const stopSkippingButton = useTemplateRef<HTMLButtonElement>("stopSkippingButton
 const updateMenu = ref<InstanceType<typeof MenuButton> | null>(null);
 
 const sessions = ref<PlaySession[]>([]);
+const versionEvents = ref<VersionEvent[]>([]);
 const loadingJournal = ref(false);
 const journalError = ref("");
 let journalRequestId = 0;
@@ -1853,51 +1861,50 @@ const loadJournal = async () => {
     if (requestId !== journalRequestId || props.game?.id !== gameId) return;
     if (!result.success) throw new Error(result.error || "Could not load play sessions");
     sessions.value = result.sessions || [];
+    versionEvents.value = result.events || [];
   } catch (error) {
     if (requestId === journalRequestId) journalError.value = String(error);
   } finally {
     if (requestId === journalRequestId) loadingJournal.value = false;
   }
 };
-// Synced sessions can carry other time zones' offsets, so compare moments.
-const sessionTime = (session: PlaySession) => Date.parse(session.started_at) || 0;
-const newestFirst = (a: PlaySession, b: PlaySession) => sessionTime(b) - sessionTime(a) || b.id - a.id;
-const journalGroups = computed(() => {
-  const groups = new Map<string, { version: string; sessions: PlaySession[]; duration: number; lastPlayed: string }>();
-  const newest = [...sessions.value].sort((a, b) => newestFirst(a, b));
-  for (const session of newest) {
-    const key = normalizeVersion(session.version);
-    let group = groups.get(key);
-    if (!group) {
-      group = { version: session.version, sessions: [], duration: 0, lastPlayed: session.started_at };
-      groups.set(key, group);
-    }
-    group.sessions.push(session);
-    group.duration += session.duration_seconds;
-  }
-  return [...groups.entries()];
-});
+const journalGroups = computed(() =>
+  buildJournalGroups(
+    sessions.value,
+    versionEvents.value,
+    props.game
+      ? {
+          exe_path: props.game.exe_path,
+          version: props.game.version,
+          launch_targets: launchTargets.value,
+        }
+      : null,
+  ),
+);
 const beforeJournal = computed(() => Math.max(0,
   (props.game?.playtime_seconds || 0) - sessions.value.reduce((sum, session) => sum + session.duration_seconds, 0),
 ));
 const newestSessionId = computed(() => [...sessions.value]
-  .sort((a, b) => newestFirst(a, b))[0]?.id);
-const journalDuration = (seconds: number) => {
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor(seconds % 3600 / 60);
-  return hours ? `${hours}h ${minutes}m` : minutes ? `${minutes}m ${seconds % 60}s` : `${seconds}s`;
-};
+  .sort(compareSessionsNewestFirst)[0]?.id);
 const handleJournalTick = (event: Event) => {
   const detail = (event as CustomEvent<PlaytimeTickDetail>).detail;
   if (detail?.gameId === props.game?.id && isOpen.value && activeTab.value === "Journal") {
     void loadJournal();
   }
 };
+const handleJournalRefresh = (event: Event) => {
+  if (!isOpen.value || activeTab.value !== "Journal" || props.game?.id == null) return;
+  const detail = (event as CustomEvent<{ game_id?: number; gameIds?: number[] } | undefined>).detail;
+  if (detail?.game_id != null && detail.game_id !== props.game.id) return;
+  if (Array.isArray(detail?.gameIds) && !detail.gameIds.includes(props.game.id)) return;
+  void loadJournal();
+};
 
 watch(() => [isOpen.value, props.game?.id, activeTab.value, props.isRunning] as const, ([open, , tab], previous) => {
   if (!open || props.game?.id !== previous?.[1]) {
     journalRequestId++;
     sessions.value = [];
+    versionEvents.value = [];
     journalError.value = "";
   }
   if (open && tab === "Journal") void loadJournal();
@@ -2801,6 +2808,7 @@ onMounted(() => {
 });
 useEventListener(document, "mousedown", handleOutsideClick);
 useEventListener(window, "wlib-playtime-tick", handleJournalTick);
+useEventListener(window, "wlib-refresh-library", handleJournalRefresh);
 
 onBeforeUnmount(() => {
   journalRequestId++;
@@ -6077,13 +6085,13 @@ const removeAttachment = async (name: string) => {
         </section>
 
         <section v-show="activeTab === 'Journal'" id="game-detail-panel-Journal" role="tabpanel" aria-labelledby="game-detail-tab-Journal" tabindex="0" class="journal-panel space-y-6">
-          <p v-if="loadingJournal && !sessions.length" role="status">Loading play sessions…</p>
+          <p v-if="loadingJournal && !sessions.length && !versionEvents.length" role="status">Loading play sessions…</p>
           <div v-else-if="journalError" role="alert">
             <p>Could not load play sessions: {{ journalError }}</p>
             <button class="modal-btn mt-3 min-h-11" @click="loadJournal">Retry</button>
           </div>
           <template v-else>
-            <div v-if="!sessions.length" class="journal-empty">
+            <div v-if="!sessions.length && !versionEvents.length" class="journal-empty">
               <IconHistory class="journal-empty-icon" aria-hidden="true" />
               <p class="font-semibold">No sessions have been recorded yet.</p>
               <p class="journal-empty-text">
@@ -6101,12 +6109,25 @@ const removeAttachment = async (name: string) => {
             <div v-if="beforeJournal > 0" class="journal-before">
               <span>Played before wLib tracked sessions</span><span>{{ journalDuration(beforeJournal) }}</span>
             </div>
-            <div v-for="[key, group] in journalGroups" :key="key" class="journal-version">
-              <h3 class="font-semibold break-words">{{ key ? group.version : 'Unknown version' }}</h3>
+            <div v-for="group in journalGroups" :key="group.key" class="journal-version" :data-journal-version="group.key || 'unknown'">
+              <div class="journal-version-head">
+                <h3 class="font-semibold break-words">{{ group.key ? group.version : 'Unknown version' }}</h3>
+                <span v-if="group.isDefault" class="journal-badge journal-badge--default" data-testid="journal-state-badge">Default</span>
+                <span v-else-if="group.isOnDisk" class="journal-badge journal-badge--disk" data-testid="journal-state-badge">On disk</span>
+              </div>
               <p class="text-sm mt-1 mb-3" style="color: var(--text-secondary)">
-                {{ journalDuration(group.duration) }} · {{ group.sessions.length }} {{ group.sessions.length === 1 ? 'session' : 'sessions' }} · Last played {{ formatLastPlayed(group.lastPlayed) }}
+                <template v-if="group.notPlayed">Not played</template>
+                <template v-else>
+                  {{ journalDuration(group.duration) }} · {{ group.sessions.length }} {{ group.sessions.length === 1 ? 'session' : 'sessions' }} · Last played {{ formatLastPlayed(group.lastPlayed) }}
+                </template>
               </p>
-              <ul class="journal-sessions">
+              <ul v-if="group.events.length" class="journal-events" aria-label="Version history">
+                <li v-for="event in group.events" :key="event.id" class="journal-event">
+                  <span class="journal-event-kind">{{ versionEventLabel(event.kind) }}</span>
+                  <time :datetime="event.at" :title="formatTimestamp(event.at)" class="journal-event-date">{{ formatLastPlayed(event.at) }}</time>
+                </li>
+              </ul>
+              <ul v-if="group.sessions.length" class="journal-sessions">
                 <li v-for="session in group.sessions" :key="session.id" class="journal-session">
                   <time :datetime="session.started_at">{{ formatTimestamp(session.started_at) }}</time>
                   <span v-if="isRunning && !session.ended_at && session.id === newestSessionId" class="text-sm">In progress</span>
@@ -7301,6 +7322,50 @@ const removeAttachment = async (name: string) => {
 .journal-sessions {
   list-style: none;
   padding: 0;
+}
+.journal-version-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.journal-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  line-height: 1.25;
+  color: var(--text-primary);
+  background: var(--bg-raised);
+  border: 1px solid var(--border-hover);
+}
+.journal-badge--default {
+  background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
+  border-color: color-mix(in srgb, var(--brand) 55%, transparent);
+}
+.journal-events {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 0.75rem;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1.25rem;
+}
+.journal-event {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.375rem;
+  font-size: 0.875rem;
+}
+.journal-event-kind {
+  color: var(--text-primary);
+  font-weight: 500;
+}
+.journal-event-date {
+  color: var(--text-secondary);
 }
 .detail-header,
 .detail-tabs {

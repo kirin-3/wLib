@@ -2117,6 +2117,14 @@ export interface PlaySession {
   duration_seconds: number;
 }
 
+export interface VersionEvent {
+  id: number;
+  game_id: number;
+  version: string;
+  kind: string;
+  at: string;
+}
+
 export interface PlaytimeTickDetail {
   gameId: number;
   delta: number;
@@ -4463,7 +4471,9 @@ class ApiService {
     return this.invoke<AutoCheckSettingResponse>("get_auto_check_setting");
   }
 
-  async getGamePlaySessions(gameId: number): Promise<ApiBasicResponse & { sessions?: PlaySession[] }> {
+  async getGamePlaySessions(
+    gameId: number
+  ): Promise<ApiBasicResponse & { sessions?: PlaySession[]; events?: VersionEvent[] }> {
     return this.invoke("get_game_play_sessions", gameId);
   }
 

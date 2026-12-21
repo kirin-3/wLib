@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import errno
 import hashlib
+import logging
 import sqlite3
 import shlex
 import stat
@@ -391,6 +392,17 @@ _CANONICAL_LAUNCH_MODE_SET = set(CANONICAL_LAUNCH_MODES)
 
 LAUNCH_TARGET_VERSION_COLUMNS = ("version", "install_root", "version_kind")
 LAUNCH_TARGET_VERSION_KINDS = ("", "kept", "installed")
+VERSION_EVENT_KINDS = ("installed", "kept", "added", "made_default", "removed")
+
+_log = logging.getLogger(__name__)
+
+
+class VersionEvent(TypedDict):
+    id: int
+    game_id: int
+    version: str
+    kind: str
+    at: str
 
 
 class LaunchTarget(TypedDict):
@@ -2002,6 +2014,20 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
     _ = cursor.execute(
         "CREATE INDEX IF NOT EXISTS idx_play_sessions_game_started ON play_sessions(game_id, started_at)"
     )
+    # Device-local version install and lifecycle history. Additive, never
+    # exported or synced, and watched by no sync trigger; older wLib ignores it.
+    _ = cursor.execute("""
+        CREATE TABLE IF NOT EXISTS game_version_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            game_id INTEGER NOT NULL REFERENCES games(id) ON DELETE CASCADE,
+            version TEXT NOT NULL DEFAULT '',
+            kind TEXT NOT NULL,
+            at TEXT NOT NULL
+        )
+    """)
+    _ = cursor.execute(
+        "CREATE INDEX IF NOT EXISTS idx_game_version_events_game_at ON game_version_events(game_id, at)"
+    )
     # Device-local download queue (core/downloads/queue.py). No foreign key:
     # the queue deletes a removed game's jobs together with their data. The
     # rows never hold a download link, tracker address or passkey, and are
@@ -3204,6 +3230,9 @@ def swap_default_with_launch_target(
                 (rel_path, now_iso, rel_id, game_id),
             )
         conn.commit()
+        _ = record_version_event(
+            game_id, default_version, "made_default", at=now_iso, conn=conn
+        )
 
     return get_game(game_id), get_game_launch_target(target_id)
 
@@ -4039,18 +4068,51 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
 def clear_game_install(game_id: int) -> None:
     """Clear a game's installation and keep it as Owned: empty its executable and delete its launch targets.
 
-    Playtime, journal sessions, notes, status, collections and every other field stay.
+    Playtime, journal sessions, version events, notes, status, collections and every other field stay.
     """
-    with closing(get_connection()) as conn, conn:
-        _ = conn.execute("BEGIN IMMEDIATE")
-        cursor = conn.execute(
-            "UPDATE games SET exe_path = '', ownership = ? WHERE id = ?",
-            (OWNERSHIP_OWNED, game_id),
-        )
-        if cursor.rowcount == 0:
-            raise sqlite3.IntegrityError("The game was not found.")
-        _ = conn.execute(
-            "DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,)
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        with conn:
+            _ = conn.execute("BEGIN IMMEDIATE")
+            game_row = cast(
+                sqlite3.Row | None,
+                conn.execute(
+                    "SELECT version FROM games WHERE id = ?", (game_id,)
+                ).fetchone(),
+            )
+            if game_row is None:
+                raise sqlite3.IntegrityError("The game was not found.")
+            version_target_rows = cast(
+                list[sqlite3.Row],
+                conn.execute(
+                    "SELECT version FROM game_launch_targets WHERE game_id = ? AND version_kind != '' ORDER BY sort_order ASC, id ASC",
+                    (game_id,),
+                ).fetchall(),
+            )
+            cursor = conn.execute(
+                "UPDATE games SET exe_path = '', ownership = ? WHERE id = ?",
+                (OWNERSHIP_OWNED, game_id),
+            )
+            if cursor.rowcount == 0:
+                raise sqlite3.IntegrityError("The game was not found.")
+            _ = conn.execute(
+                "DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,)
+            )
+        now_iso = local_now_iso()
+        for row in version_target_rows:
+            _ = record_version_event(
+                game_id,
+                str(cast(object, row["version"]) or ""),
+                "removed",
+                at=now_iso,
+                conn=conn,
+            )
+        _ = record_version_event(
+            game_id,
+            str(cast(object, game_row["version"]) or ""),
+            "removed",
+            at=now_iso,
+            conn=conn,
         )
 
 
@@ -5651,6 +5713,85 @@ def get_latest_play_session_version(game_id: int) -> str:
             ).fetchone(),
         )
         return str(row[0] or "") if row else ""
+
+
+def add_version_event(
+    game_id: int,
+    version: str,
+    kind: str,
+    *,
+    at: str | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> int:
+    """Insert a device-local version event and commit it."""
+    if kind not in VERSION_EVENT_KINDS:
+        raise ValueError(f"Unsupported version event kind: {kind!r}")
+    clean_version = str(version or "").strip()
+    event_at = (at or "").strip() or local_now_iso()
+    if conn is not None:
+        cursor = conn.execute(
+            "INSERT INTO game_version_events (game_id, version, kind, at) VALUES (?, ?, ?, ?)",
+            (game_id, clean_version, kind, event_at),
+        )
+        event_id = int(str(cursor.lastrowid))
+        conn.commit()
+        return event_id
+    with closing(get_connection()) as own_conn:
+        cursor = own_conn.execute(
+            "INSERT INTO game_version_events (game_id, version, kind, at) VALUES (?, ?, ?, ?)",
+            (game_id, clean_version, kind, event_at),
+        )
+        event_id = int(str(cursor.lastrowid))
+        own_conn.commit()
+        return event_id
+
+
+def record_version_event(
+    game_id: int,
+    version: str,
+    kind: str,
+    *,
+    at: str | None = None,
+    conn: sqlite3.Connection | None = None,
+) -> int | None:
+    """Record a device-local version event; log and swallow any error."""
+    try:
+        return add_version_event(game_id, version, kind, at=at, conn=conn)
+    except Exception as exc:
+        if conn is not None:
+            with suppress(sqlite3.Error):
+                conn.rollback()
+        _log.warning(
+            "Failed to record version event %r for game %s (%r): %s",
+            kind,
+            game_id,
+            version,
+            exc,
+        )
+        return None
+
+
+def get_version_events(game_id: int) -> list[VersionEvent]:
+    """Return a game's device-local version events, newest first."""
+    with closing(get_connection()) as conn:
+        conn.row_factory = sqlite3.Row
+        rows = cast(
+            list[sqlite3.Row],
+            conn.execute(
+                "SELECT id, game_id, version, kind, at FROM game_version_events WHERE game_id = ? ORDER BY at DESC, id DESC",
+                (game_id,),
+            ).fetchall(),
+        )
+        return [
+            {
+                "id": int(str(cast(object, row["id"]))),
+                "game_id": int(str(cast(object, row["game_id"]))),
+                "version": str(cast(object, row["version"]) or ""),
+                "kind": str(cast(object, row["kind"]) or ""),
+                "at": str(cast(object, row["at"]) or ""),
+            }
+            for row in rows
+        ]
 
 
 PLAY_TOTAL_FIELDS = ("playtime_seconds", "last_played", "last_played_version")

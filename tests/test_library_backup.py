@@ -5990,3 +5990,43 @@ def test_backup_saves_on_version_switch_setting_default_export_sync_and_blank_ba
     assert get_setting(BACKUP_SAVES_ON_VERSION_SWITCH_SETTING) == ""
     assert backup_saves_on_version_switch_enabled() is True
     assert api.get_settings()["backup_saves_on_version_switch"] is True
+
+
+def test_version_events_never_export_sync_or_bump_sync_timestamp():
+    from core import database
+    from core.library_backup import (
+        apply_library_backup,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    game_id = database.add_game(
+        "Local Events",
+        "/games/local-events/game.sh",
+        "https://f95zone.to/threads/551122/",
+        version="0.9",
+    )
+    assert game_id is not None
+
+    before = database.get_setting("sync_local_modified_at")
+    event_id = database.record_version_event(
+        game_id, "0.9", "installed", at="2026-05-01T12:00:00+00:00"
+    )
+    assert event_id is not None
+    assert database.get_setting("sync_local_modified_at") == before
+
+    for payload in (
+        build_library_backup(),
+        build_sync_backup("2026-05-01T12:05:00Z", "dev-a"),
+    ):
+        text = json.dumps(payload)
+        assert "version_events" not in text
+        assert "game_version_events" not in text
+        assert "made_default" not in text
+        assert "2026-05-01T12:00:00+00:00" not in text
+        apply_library_backup(payload, {"sections": ["user_state"]})
+        events = database.get_version_events(game_id)
+        assert len(events) == 1
+        assert events[0]["id"] == event_id
+
+    assert database.get_setting("sync_local_modified_at") == before
