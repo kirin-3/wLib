@@ -95,7 +95,7 @@
 <details>
 <summary>Full feature comparison</summary>
 
-Based on the December 2026 comparison for wLib 1.2.0. The Atlas comparison dates from November 2026.
+Based on the December 2026 comparison for wLib 2.0.0.
 
 | | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
 |---|---|---|---|---|---|
@@ -104,7 +104,7 @@ Based on the December 2026 comparison for wLib 1.2.0. The Atlas comparison dates
 | Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Windows, Linux, macOS | Windows, Linux |
 | In-app update downloads | Yes | Yes | Yes | F95 Donor DDL only | No (installs a file you downloaded) |
 | Torrents (RPDL) | Yes | Yes | No | Opens in your torrent client | No |
-| Proton / umu-launcher | Yes | Yes | Manual | Manual | Yes |
+| Proton / umu-launcher | Yes | Yes | Partial (nightly only, you install both) | Manual | Yes |
 | Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | No | Partial (sandbox Windows only, internet block Linux only) |
 | Controller / Steam Deck UI | Yes | Yes | No | No | Yes |
 | Add games to Steam | Yes (Linux) | Yes | No | No | Yes |
