@@ -18,10 +18,13 @@ import unicodedata
 from collections.abc import Callable, Iterable, Set
 from dataclasses import dataclass
 from functools import lru_cache
-from typing import Literal, final, override
+from typing import TYPE_CHECKING, Literal, final, override
 from urllib.parse import quote, unquote, urlsplit
 
 from core.host_platform import is_windows
+
+if TYPE_CHECKING:
+    from core.web_variables_pane import VariablesPane
 
 SCHEME = "wlib-game"
 GAME_HOST = "game"
@@ -433,6 +436,26 @@ def ruffle_root() -> str:
     return os.path.join(base, "ui", "dist", "ruffle")
 
 
+def detection_action(
+    attempt: int, result: object
+) -> Literal["enable", "retry", "stop"]:
+    if result == "true":
+        return "enable"
+    return "retry" if attempt < 60 else "stop"
+
+
+def pane_sizes(width: int, variables: bool | None, devtools: bool | None) -> list[int]:
+    """Keep a zero slot for hidden widgets. None means never created."""
+    tools = int(width * 0.4) if devtools else 0
+    editor = min(380, (width - tools) // 2) if variables else 0
+    sizes = [max(1, width - tools - editor)]
+    if variables is not None:
+        sizes.append(editor)
+    if devtools is not None:
+        sizes.append(tools)
+    return sizes
+
+
 def run(args: PlayerArgs) -> int:
     """Open the player window and block until it closes."""
     # Qt types are imported here so the helpers above need no display or Qt.
@@ -446,6 +469,7 @@ def run(args: PlayerArgs) -> int:
         QObject,
         Qt,
         QUrl,
+        QTimer,
     )
     from PyQt6.QtGui import QAction, QContextMenuEvent, QKeySequence, QShortcut
     from PyQt6.QtWebEngineCore import (
@@ -462,7 +486,7 @@ def run(args: PlayerArgs) -> int:
         QWebEnginePage,
     )
     from PyQt6.QtWebEngineWidgets import QWebEngineView
-    from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QSplitter
+    from PyQt6.QtWidgets import QApplication, QFileDialog, QMessageBox, QSplitter, QMenu
 
     scheme = QWebEngineUrlScheme(QByteArray(SCHEME.encode()))
     scheme.setSyntax(QWebEngineUrlScheme.Syntax.Host)
@@ -657,6 +681,8 @@ def run(args: PlayerArgs) -> int:
             return _LinkProbe(self.profile(), self)
 
     class GameView(QWebEngineView):
+        _context_menu: QMenu | None = None
+
         @override
         def contextMenuEvent(self, a0: QContextMenuEvent | None) -> None:  # noqa: N802
             if a0 is None:
@@ -682,6 +708,12 @@ def run(args: PlayerArgs) -> int:
                     menu.addAction(replacement)  # pyright: ignore[reportUnknownMemberType]
             if listed:
                 menu.removeAction(inspect)
+            if edit_key.isEnabled():
+                edit = QAction("Edit variables", menu)
+                _ = edit.triggered.connect(toggle_variables)  # pyright: ignore[reportUnknownMemberType]
+                menu.addAction(edit)  # pyright: ignore[reportUnknownMemberType]
+            # Keep the Python wrapper alive until Qt closes the popup.
+            self._context_menu = menu
             menu.popup(a0.globalPos())
 
     class _LinkProbe(QWebEnginePage):
@@ -842,6 +874,88 @@ def run(args: PlayerArgs) -> int:
     # Made on the first F12 only, so a game nobody inspects starts no second renderer.
     devtools: list[tuple[QWebEngineView, DevToolsPage]] = []
 
+    variables: VariablesPane | None = None
+    edit_key = QShortcut(QKeySequence("F10"), window)
+    edit_key.setContext(Qt.ShortcutContext.ApplicationShortcut)
+    edit_key.setEnabled(False)
+
+    def size_panes() -> None:
+        sizes = pane_sizes(
+            window.width(),
+            None if variables is None else not variables.isHidden(),
+            None if not devtools else not devtools[0][0].isHidden(),
+        )
+        window.setSizes(sizes)  # pyright: ignore[reportUnknownMemberType]
+
+    def evaluate(script: str, callback: Callable[[object], None]) -> None:
+        page.runJavaScript(script, callback)  # pyright: ignore[reportUnknownMemberType]
+
+    def hide_variables() -> None:
+        if variables is not None:
+            variables.hide()
+            size_panes()
+            view.setFocus()
+
+    def toggle_variables() -> None:
+        nonlocal variables
+        if variables is not None and not variables.isHidden():
+            hide_variables()
+            return
+        if not edit_key.isEnabled():
+            return
+        if variables is None:
+            from core.web_variables_pane import VariablesPane
+
+            variables = VariablesPane(evaluate, hide_variables)
+            window.insertWidget(1, variables)
+        variables.show()
+        size_panes()
+
+    _ = edit_key.activated.connect(toggle_variables)  # pyright: ignore[reportUnknownMemberType]
+    if not args.flash:
+        from core.web_variables import DETECT
+
+        retry = QTimer(window)
+        retry.setSingleShot(True)
+        generation = 0
+        attempts = 0
+
+        def reset_detection() -> None:
+            nonlocal generation, attempts
+            generation += 1
+            attempts = 0
+            retry.stop()
+            edit_key.setEnabled(False)
+            if variables is not None:
+                variables.set_ready(False)
+
+        def detect() -> None:
+            nonlocal attempts
+            attempts += 1
+            current = generation
+
+            def checked(result: object) -> None:
+                if current != generation:
+                    return
+                action = detection_action(attempts, result)
+                if action == "enable":
+                    edit_key.setEnabled(True)
+                    if variables is not None:
+                        variables.set_ready(True)
+                elif action == "retry":
+                    retry.start(1000)
+
+            evaluate(DETECT, checked)
+
+        _ = page.loadStarted.connect(reset_detection)  # pyright: ignore[reportUnknownMemberType]
+        _ = page.loadFinished.connect(detect)  # pyright: ignore[reportUnknownMemberType]
+        _ = retry.timeout.connect(detect)  # pyright: ignore[reportUnknownMemberType]
+        _ = app.aboutToQuit.connect(reset_detection)  # pyright: ignore[reportUnknownMemberType]
+
+    def hide_devtools() -> None:
+        devtools[0][0].hide()
+        size_panes()
+
     def show_devtools() -> None:
         if not devtools:
             dev_view = QWebEngineView()
@@ -849,17 +963,15 @@ def run(args: PlayerArgs) -> int:
             dev_view.setPage(dev_page)
             page.setDevToolsPage(dev_page)
             # The DevTools close button hides the pane; the player stays open.
-            _ = dev_page.windowCloseRequested.connect(dev_view.hide)  # pyright: ignore[reportUnknownMemberType]
+            _ = dev_page.windowCloseRequested.connect(hide_devtools)  # pyright: ignore[reportUnknownMemberType]
             window.addWidget(dev_view)
-            width = max(window.width(), 2)
-            game_width = int(width * 0.6)
-            window.setSizes([game_width, width - game_width])  # pyright: ignore[reportUnknownMemberType]
             devtools.append((dev_view, dev_page))
         devtools[0][0].show()
+        size_panes()
 
     def toggle_devtools() -> None:
         if devtools and devtools[0][0].isVisible():
-            devtools[0][0].hide()
+            hide_devtools()
         else:
             show_devtools()
 

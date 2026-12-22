@@ -458,3 +458,28 @@ def test_gui_thread_relay_runs_callback_on_gui_thread(
     while not received and time.monotonic() < deadline:
         app.processEvents()
     assert received == [("/exports", True)]
+
+
+def test_detection():
+    assert web_player.detection_action(1, "false") == "retry"
+    assert web_player.detection_action(59, None) == "retry"
+    assert web_player.detection_action(60, "false") == "stop"
+    assert web_player.detection_action(60, "true") == "enable"
+
+
+@pytest.mark.parametrize(
+    "editor,tools,sizes",
+    [
+        (None, None, [1280]),
+        (True, None, [900, 380]),
+        (None, True, [768, 512]),
+        (True, True, [388, 380, 512]),
+        (False, True, [768, 0, 512]),
+        (True, False, [900, 380, 0]),
+        (False, False, [1280, 0, 0]),
+        (None, False, [1280, 0]),
+        (False, None, [1280, 0]),
+    ],
+)
+def test_pane_sizes(editor, tools, sizes):
+    assert web_player.pane_sizes(1280, editor, tools) == sizes
