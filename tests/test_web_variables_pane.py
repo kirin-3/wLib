@@ -133,3 +133,86 @@ def test_wait(pane):
     assert w.model.rowCount() == 1
     w.close_button.click()
     assert w.isHidden()
+
+
+def test_tab_edit_survives_refresh(pane):
+    w, js = pane
+    js("root.a=1;root.b=2;root.c=3")
+    w.refresh()
+    w.tree.setCurrentIndex(w.model.index(0, 1))
+    w.tree.edit(w.model.index(0, 1))
+    field = w.tree.findChild(QLineEdit)
+    field.setText("9")
+    QTest.keyClick(field, Qt.Key.Key_Tab)
+    field = w.editor
+    assert isinstance(field, QLineEdit) and js("root.a").toNumber() == 9
+    field.setText("typed")
+    js("root.b=77")
+    w.refresh()
+    QTest.qWait(5)
+    assert field is w.editor and field.text() == "typed"
+
+
+def test_unchanged_edit_keeps_game_value(pane):
+    w, js = pane
+    js("root.a=1;root.b=false")
+    w.refresh()
+    w.tree.edit(w.model.index(0, 1))
+    js("root.a=5")
+    QTest.keyClick(w.tree.findChild(QLineEdit), Qt.Key.Key_Return)
+    QTest.qWait(5)
+    assert js("root.a").toNumber() == 5
+    w.tree.edit(w.model.index(1, 1))
+    js("root.b=true")
+    w.tree.findChild(QComboBox).activated.emit(0)
+    QTest.qWait(5)
+    assert js("root.b").toBool()
+
+
+def test_line_breaks_keep_rows_low(pane):
+    w, js = pane
+    js("root.a='x\\n'.repeat(200);root.b=1")
+    w.refresh()
+    assert "\n" not in w.model.item(0, 1).text()
+    assert not w.model.item(0, 1).isEditable()
+    row = w.tree.visualRect(w.model.index(0, 0)).height()
+    assert row < 4 * w.fontMetrics().height()
+
+
+def test_search_keeps_collapsed_entries(pane):
+    w, js = pane
+    js("root.a={m1:1};root.b={m2:2}")
+    w.refresh()
+    w.search.setText("m")
+    assert w.expanded() == {("a",), ("b",)}
+    w.tree.collapse(w.items[("a",)].index())
+    js("root.a.m1=3")
+    w.refresh()
+    assert w.expanded() == {("b",)}
+    js("root.c={m3:3}")
+    w.refresh()
+    assert w.expanded() == {("b",), ("c",)}
+    w.search.setText("entry")
+    assert "No variable matches" in w.status.text()
+
+
+def test_page_load_keeps_expanded_entries(pane):
+    w, js = pane
+    js("root.a={x:1}")
+    w.refresh()
+    w.tree.expand(w.items[("a",)].index())
+    w.set_ready(False)
+    assert w.model.rowCount() == 0
+    w.set_ready(True)
+    assert w.expanded() == {("a",)}
+
+
+def test_scroll_stays_when_top_row_is_removed(pane):
+    w, js = pane
+    js("for(var i=0;i<200;i++)root['v'+i]=i")
+    w.refresh()
+    w.tree.verticalScrollBar().setValue(100)
+    top = w.tree.indexAt(w.tree.viewport().rect().topLeft()).data()
+    js(f"delete root.{top}")
+    w.refresh()
+    assert w.tree.verticalScrollBar().value() == 100

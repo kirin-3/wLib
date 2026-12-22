@@ -474,11 +474,11 @@ def test_detection():
         (True, None, [900, 380]),
         (None, True, [768, 512]),
         (True, True, [388, 380, 512]),
-        (False, True, [768, 0, 512]),
-        (True, False, [900, 380, 0]),
-        (False, False, [1280, 0, 0]),
-        (None, False, [1280, 0]),
-        (False, None, [1280, 0]),
+        (False, True, [768, 380, 512]),
+        (True, False, [900, 380, 512]),
+        (False, False, [1280, 380, 512]),
+        (None, False, [1280, 512]),
+        (False, None, [1280, 380]),
     ],
 )
 def test_pane_sizes(editor, tools, sizes):

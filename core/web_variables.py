@@ -10,6 +10,8 @@ MAX_NODES = 50_000
 MAX_DEPTH = 32
 MAX_TEXT = 10_000
 MAX_REPLY = 32 * 1024 * 1024
+# Their value is an entry count, which is not a game value to search for.
+CONTAINER_KINDS = frozenset({"object", "array", "class", "Map", "Set"})
 
 DETECT = """(() => {
     try {
@@ -271,7 +273,9 @@ def filter_nodes(nodes: list[Node], query: str) -> list[Node]:
             if (
                 children
                 or name in node.label.casefold()
-                or needle in node.value.casefold()
+                or (
+                    node.kind not in CONTAINER_KINDS and needle in node.value.casefold()
+                )
             ):
                 matches.append(replace(node, children=children))
         return matches

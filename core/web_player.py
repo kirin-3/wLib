@@ -445,10 +445,15 @@ def detection_action(
 
 
 def pane_sizes(width: int, variables: bool | None, devtools: bool | None) -> list[int]:
-    """Keep a zero slot for hidden widgets. None means never created."""
-    tools = int(width * 0.4) if devtools else 0
-    editor = min(380, (width - tools) // 2) if variables else 0
-    sizes = [max(1, width - tools - editor)]
+    """First sizes of the panes. None means never created, False means hidden.
+
+    A hidden pane does not take room from the game, but it gets its normal size:
+    the splitter uses that when the pane shows again.
+    """
+    tools = int(width * 0.4)
+    editor = min(380, (width - (tools if devtools else 0)) // 2)
+    used = (editor if variables else 0) + (tools if devtools else 0)
+    sizes = [max(1, width - used)]
     if variables is not None:
         sizes.append(editor)
     if devtools is not None:
@@ -880,6 +885,7 @@ def run(args: PlayerArgs) -> int:
     edit_key.setEnabled(False)
 
     def size_panes() -> None:
+        # Only when a pane is made. Later the splitter keeps the user's sizes.
         sizes = pane_sizes(
             window.width(),
             None if variables is None else not variables.isHidden(),
@@ -893,7 +899,6 @@ def run(args: PlayerArgs) -> int:
     def hide_variables() -> None:
         if variables is not None:
             variables.hide()
-            size_panes()
             view.setFocus()
 
     def toggle_variables() -> None:
@@ -908,8 +913,9 @@ def run(args: PlayerArgs) -> int:
 
             variables = VariablesPane(evaluate, hide_variables)
             window.insertWidget(1, variables)
+            variables.show()
+            size_panes()
         variables.show()
-        size_panes()
 
     _ = edit_key.activated.connect(toggle_variables)  # pyright: ignore[reportUnknownMemberType]
     if not args.flash:
@@ -952,10 +958,6 @@ def run(args: PlayerArgs) -> int:
         _ = retry.timeout.connect(detect)  # pyright: ignore[reportUnknownMemberType]
         _ = app.aboutToQuit.connect(reset_detection)  # pyright: ignore[reportUnknownMemberType]
 
-    def hide_devtools() -> None:
-        devtools[0][0].hide()
-        size_panes()
-
     def show_devtools() -> None:
         if not devtools:
             dev_view = QWebEngineView()
@@ -963,15 +965,16 @@ def run(args: PlayerArgs) -> int:
             dev_view.setPage(dev_page)
             page.setDevToolsPage(dev_page)
             # The DevTools close button hides the pane; the player stays open.
-            _ = dev_page.windowCloseRequested.connect(hide_devtools)  # pyright: ignore[reportUnknownMemberType]
+            _ = dev_page.windowCloseRequested.connect(dev_view.hide)  # pyright: ignore[reportUnknownMemberType]
             window.addWidget(dev_view)
             devtools.append((dev_view, dev_page))
+            dev_view.show()
+            size_panes()
         devtools[0][0].show()
-        size_panes()
 
     def toggle_devtools() -> None:
         if devtools and devtools[0][0].isVisible():
-            hide_devtools()
+            devtools[0][0].hide()
         else:
             show_devtools()
 

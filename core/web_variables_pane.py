@@ -34,6 +34,11 @@ from core.web_variables import (
 type Evaluate = Callable[[str, Callable[[object], None]], None]
 
 
+def one_line(text: str) -> str:
+    """The tree gives every row the height of the first one, so no row may wrap."""
+    return " ".join(text.splitlines())
+
+
 @final
 class ValueDelegate(QStyledItemDelegate):
     def __init__(self, pane: "VariablesPane"):
@@ -44,8 +49,12 @@ class ValueDelegate(QStyledItemDelegate):
     def createEditor(
         self, parent: QWidget | None, option: QStyleOptionViewItem, index: QModelIndex
     ) -> QWidget:
-        self.pane.editing = True
         node = cast(Node, index.data(Qt.ItemDataRole.UserRole))
+        editor = self.make_editor(parent, node)
+        self.pane.begin_edit(editor)
+        return editor
+
+    def make_editor(self, parent: QWidget | None, node: Node) -> QWidget:
         if node.kind == "boolean":
             combo = QComboBox(parent)
             combo.addItems(["False", "True"])  # pyright: ignore[reportUnknownMemberType]
@@ -77,7 +86,11 @@ class ValueDelegate(QStyledItemDelegate):
             text = (
                 editor.currentText() if isinstance(editor, QComboBox) else editor.text()
             )
-            self.pane.write(cast(Node, index.data(Qt.ItemDataRole.UserRole)), text)
+            node = cast(Node, index.data(Qt.ItemDataRole.UserRole))
+            shown = node.value.title() if node.kind == "boolean" else node.value
+            # Leaving a field untouched must not undo a change the game made meanwhile.
+            if text != shown:
+                self.pane.write(node, text)
 
 
 @final
@@ -90,7 +103,7 @@ class VariablesPane(QWidget):
         self.model = QStandardItemModel(self)
         self.model.setHorizontalHeaderLabels(["Name", "Value", "Type"])  # pyright: ignore[reportUnknownMemberType]
         self.tree.setModel(self.model)
-        self.editing = False
+        self.editor: QWidget | None = None
         self.error = ""
         self.delegate = ValueDelegate(self)
         self.tree.setItemDelegate(self.delegate)
@@ -112,6 +125,7 @@ class VariablesPane(QWidget):
         self.search.setPlaceholderText("Search names, paths and values")
         self.search.setClearButtonEnabled(True)
         self.before_search: set[Path] | None = None
+        self.kept_expanded: set[Path] = set()
         self.query = ""
         _ = self.search.textChanged.connect(self.search_changed)  # pyright: ignore[reportUnknownMemberType]
         layout.addWidget(self.search)
@@ -131,8 +145,15 @@ class VariablesPane(QWidget):
         self.snapshot = Snapshot("", False, [])
         self.items: dict[Path, QStandardItem] = {}
 
-    def finish_edit(self) -> None:
-        self.editing = False
+    def begin_edit(self, editor: QWidget) -> None:
+        self.editor = editor
+        self.error = ""
+
+    def finish_edit(self, editor: QWidget) -> None:
+        # Tab opens the next editor before the old one reports that it closed.
+        if editor is not self.editor:
+            return
+        self.editor = None
         if self.pending:
             QTimer.singleShot(0, self.apply_snapshot)  # pyright: ignore[reportUnknownMemberType]
 
@@ -181,8 +202,9 @@ class VariablesPane(QWidget):
         if ready:
             self.refresh()
         else:
+            self.kept_expanded |= self.expanded()
             self.tree.reset()
-            self.editing = False
+            self.editor = None
             self.snapshot = Snapshot("", False, [])
             self.apply_snapshot()
 
@@ -197,9 +219,10 @@ class VariablesPane(QWidget):
         def received(reply: object) -> None:
             if request != self.request:
                 return
-            elapsed = monotonic() - start
+            script = monotonic() - start
             self.receive(reply)
-            self.timer.start(max(1000, int(elapsed * 20000)))
+            total = monotonic() - start
+            self.timer.start(max(1000, int(script * 20000), int(total * 5000)))
 
         self.evaluate(snapshot_script(self.snapshot.digest), received)
 
@@ -226,17 +249,17 @@ class VariablesPane(QWidget):
             self.before_search = self.expanded()
         self.query = text
         self.apply_snapshot()
+        if text:
+            self.tree.expandAll()
 
     def apply_snapshot(self) -> None:
-        self.pending = self.editing
-        if self.editing:
+        self.pending = self.editor is not None
+        if self.pending:
             return
         nodes = filter_nodes(self.snapshot.nodes, self.query)
         if not self.update_values(nodes):
             self.rebuild(nodes)
-        if self.query:
-            self.tree.expandAll()
-        elif self.before_search is not None:
+        if not self.query and self.before_search is not None:
             self.tree.collapseAll()
             for path in self.before_search:
                 if path in self.items:
@@ -266,7 +289,7 @@ class VariablesPane(QWidget):
                 if old.path != node.path or old.kind != node.kind:
                     return False
                 if old.value != node.value or old.locked != node.locked:
-                    value.setText(node.value)
+                    value.setText(one_line(node.value))
                     value.setEditable(not node.locked)
                     value.setData(node, Qt.ItemDataRole.UserRole)
                 if not update(name, node.children):
@@ -285,7 +308,12 @@ class VariablesPane(QWidget):
                 else ()
             )
 
-        expanded = self.expanded()
+        expanded = self.expanded() | self.kept_expanded
+        if nodes:
+            self.kept_expanded = set()
+        known = set(self.items)
+        bars = (self.tree.horizontalScrollBar(), self.tree.verticalScrollBar())
+        offsets = [bar.value() if bar else 0 for bar in bars]
         current = self.tree.currentIndex()
         column = current.column()
         selected = path_at(current)
@@ -295,8 +323,8 @@ class VariablesPane(QWidget):
 
         def append(parent: QStandardItem, rows: list[Node]) -> None:
             for node in rows:
-                name = QStandardItem(node.path[-1])
-                value = QStandardItem(node.value)
+                name = QStandardItem(one_line(node.path[-1]))
+                value = QStandardItem(one_line(node.value))
                 kind = QStandardItem(node.kind)
                 name.setEditable(False)
                 value.setEditable(not node.locked)
@@ -309,14 +337,28 @@ class VariablesPane(QWidget):
         root = self.model.invisibleRootItem()
         assert root
         append(root, nodes)
-        for path in expanded:
-            if path in self.items:
-                self.tree.expand(self.items[path].index())
+        if self.query:
+            # New matches show expanded. What the user collapsed stays collapsed.
+            self.tree.expandAll()
+            for path in known - expanded:
+                if path in self.items and self.items[path].hasChildren():
+                    self.tree.collapse(self.items[path].index())
+        else:
+            for path in expanded:
+                if path in self.items:
+                    self.tree.expand(self.items[path].index())
         if selected in self.items:
             self.tree.setCurrentIndex(
                 self.items[selected].index().siblingAtColumn(column)
             )
+        # Reading a row runs the waiting layout. The scroll ranges are stale until then.
+        _ = self.tree.indexAt(QPoint(1, 1))
+        for bar, offset in zip(bars, offsets, strict=True):
+            if bar:
+                bar.setValue(offset)
         if top in self.items:
             self.tree.scrollTo(
                 self.items[top].index(), QTreeView.ScrollHint.PositionAtTop
             )
+            if bars[0]:
+                bars[0].setValue(offsets[0])
