@@ -272,7 +272,7 @@ const importSelected = async () => {
             </button>
           </div>
           <ul class="scan-list rounded-lg overflow-hidden">
-            <li v-for="game in games" :key="game.exe_path" class="scan-item" :class="{ 'opacity-50': game.in_library }">
+            <li v-for="game in games" :key="game.exe_path" class="scan-item" :class="{ 'ui-choice-disabled': game.in_library }">
               <div class="scan-row px-3 py-2">
                 <label class="flex items-center gap-3 cursor-pointer">
                   <input

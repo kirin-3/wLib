@@ -888,7 +888,7 @@ const slotLabel = computed(() => {
 .editor-primary { background: var(--brand); border-color: var(--brand); color: var(--on-brand); }
 .editor-primary:hover:not(:disabled) { background: var(--brand); filter: brightness(1.1); }
 .editor-tab { position: relative; padding: 0.375rem 0.875rem; border-radius: 0.5rem 0.5rem 0 0; font-size: 0.8125rem; color: var(--text-secondary); background: transparent; border: 0; border-bottom: 2px solid transparent; }
-.editor-tab-active { color: var(--text-primary); border-bottom-color: var(--brand); }
+.editor-tab-active { color: var(--brand-text); border-bottom-color: var(--brand-mark); }
 .editor-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
 .editor-card { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.75rem; padding: 0.75rem; }
 .editor-field { display: flex; flex-direction: column; gap: 0.25rem; font-size: 0.75rem; color: var(--text-secondary); }

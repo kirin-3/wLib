@@ -298,8 +298,7 @@ const showOnly = (row: GameGallerySource) =>
 }
 .gallery-sources-mode input,
 .gallery-sources-check input {
-  margin-top: 0.2rem;
-  accent-color: var(--brand);
+  margin-top: 0.125rem;
 }
 .gallery-sources-mode-name {
   display: block;

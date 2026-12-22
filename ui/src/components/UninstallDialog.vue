@@ -172,5 +172,4 @@ const confirm = () => {
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }
 .files-cancel:hover { color: var(--text-primary); background: var(--bg-overlay); }
-input[type="checkbox"] { accent-color: var(--brand); }
 </style>

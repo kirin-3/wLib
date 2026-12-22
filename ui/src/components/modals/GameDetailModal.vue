@@ -8014,7 +8014,7 @@ const removeAttachment = async (name: string) => {
 }
 
 .detail-tab[aria-selected="true"] {
-  border-bottom-color: var(--brand);
+  border-bottom-color: var(--brand-mark);
   color: var(--brand-text);
 }
 

@@ -134,12 +134,12 @@ function onKeydown(event: KeyboardEvent): void {
   color: var(--text-primary);
 }
 .filter-pill--include {
-  border-color: var(--brand);
-  background: var(--brand-glow-strong);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
 }
 .filter-pill--include:hover {
-  border-color: var(--brand);
+  border-color: var(--brand-mark);
 }
 .filter-pill--include .filter-pill-icon {
   color: var(--brand);

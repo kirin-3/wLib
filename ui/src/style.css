@@ -73,6 +73,9 @@ html { zoom: var(--ui-scale, 1); }
   /* The accent as a thin mark (the edge of the chosen option): 3:1 or more on surface, raised and glow fills, also
      for a custom accent. Below, an accent that is too dark (light theme: too light) gets another lightness. */
   --brand-mark: var(--brand);
+  /* The marks of a checkbox: a CSS mask, so --on-brand colors them for every accent. */
+  --check-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M5 12.5l4.5 4.5L19 7.5'/%3E%3C/svg%3E");
+  --dash-mark: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='3.5' stroke-linecap='round'%3E%3Cpath d='M6 12h12'/%3E%3C/svg%3E");
 
   --bg-base: #0f0f14;
   --bg-surface: #1a1a22;
@@ -92,6 +95,9 @@ html { zoom: var(--ui-scale, 1); }
   /* Placeholder text: 4.5:1 or more on raised, overlay and inset inputs, and still clearly lighter than typed text. */
   --text-placeholder: #9a9aab;
   --text-inverse: #0f0f14;
+
+  /* The arrow of a dropdown field: --text-secondary, because an SVG in CSS cannot read a variable. */
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
 
   --shadow-card: 0 2px 8px rgba(0, 0, 0, 0.3), 0 1px 3px rgba(0, 0, 0, 0.2);
   --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.5);
@@ -221,6 +227,8 @@ html { zoom: var(--ui-scale, 1); }
   --text-muted: #676776;
   --text-placeholder: #5c5c6b;
   --text-inverse: #ffffff;
+
+  --select-arrow: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%234b5563' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6l6 -6'/%3E%3C/svg%3E");
 
   --shadow-card: 0 1px 4px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.04);
   --shadow-modal: 0 8px 32px rgba(0, 0, 0, 0.12);
@@ -1157,6 +1165,94 @@ button.collection-chip {
 .sandbox-switch:disabled { border-style: dashed; background: transparent; cursor: not-allowed; }
 .sandbox-switch:disabled::before { background: var(--bg-overlay); }
 .sandbox-switch:checked:disabled { border-color: var(--toggle-active); background: color-mix(in srgb, var(--toggle-active) 22%, transparent); }
+
+/* Checkboxes and radio buttons, one look on every page. They stay native inputs, so names, keys and states work as
+   before. A switch (role="switch", or a hidden input with .ui-toggle beside it) has its own look above. */
+input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only),
+input[type="radio"]:not(.sr-only) {
+  appearance: none;
+  display: inline-grid;
+  place-content: center;
+  flex-shrink: 0;
+  width: 1.125rem;
+  height: 1.125rem;
+  border: 1px solid var(--border-control);
+  border-radius: 0.25rem;
+  background: var(--bg-raised);
+  vertical-align: middle;
+  cursor: pointer;
+  transition: background-color var(--motion-fast) ease, border-color var(--motion-fast) ease;
+}
+input[type="radio"]:not(.sr-only) { border-radius: 9999px; }
+input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only):is(:checked, :indeterminate),
+input[type="radio"]:not(.sr-only):checked {
+  border-color: var(--brand-mark);
+  background: var(--brand);
+}
+input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only)::before {
+  content: "";
+  width: 0.875rem;
+  height: 0.875rem;
+  background: var(--on-brand);
+  -webkit-mask: var(--check-mark) center / contain no-repeat;
+  mask: var(--check-mark) center / contain no-repeat;
+  visibility: hidden;
+}
+input[type="radio"]:not(.sr-only)::before {
+  content: "";
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background: var(--on-brand);
+  visibility: hidden;
+}
+input:is([type="checkbox"], [type="radio"]):is(:checked, :indeterminate)::before { visibility: visible; }
+input[type="checkbox"]:indeterminate::before { --check-mark: var(--dash-mark); }
+/* Disabled (DESIGN.md): a dashed edge and a muted mark, never faded. The mark still shows the state. */
+input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only):disabled,
+input[type="radio"]:not(.sr-only):disabled {
+  border-style: dashed;
+  border-color: var(--border-control);
+  background: transparent;
+  cursor: not-allowed;
+}
+input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only):disabled::before,
+input[type="radio"]:not(.sr-only):disabled::before { background: var(--text-secondary); }
+
+/* The label of a choice that cannot be made: muted text, so its checkbox or radio button is not faded with it. */
+.ui-choice-disabled,
+.ui-choice-disabled :not(input) {
+  color: var(--text-muted) !important;
+  cursor: not-allowed;
+}
+
+/* One arrow for every dropdown field, 0.75rem from the right edge. The list itself stays native. !important,
+   because field classes set the background shorthand and their own padding. The launch-target picker of a
+   list row is a small button without a value and keeps its own look. */
+select:not(.table-target-select) {
+  appearance: none;
+  padding-inline-end: 2.25rem !important;
+  background-image: var(--select-arrow) !important;
+  background-position: right 0.75rem center !important;
+  background-size: 1rem 1rem !important;
+  background-repeat: no-repeat !important;
+  text-overflow: ellipsis;
+}
+
+/* High contrast: the system draws these controls, with its own colors, marks and arrow. */
+@media (forced-colors: active) {
+  input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only),
+  input[type="radio"]:not(.sr-only),
+  select:not(.table-target-select) {
+    appearance: auto;
+  }
+  input[type="checkbox"]:not([role="switch"], .sandbox-switch, .sr-only)::before,
+  input[type="radio"]:not(.sr-only)::before { content: none; }
+  select:not(.table-target-select) {
+    padding-inline-end: 0.5rem !important;
+    background-image: none !important;
+  }
+}
 
 /* Controller focus is independent of browser :focus-visible heuristics. */
 html[data-input="controller"] :focus { outline: 3px solid var(--brand) !important; outline-offset: 3px; }

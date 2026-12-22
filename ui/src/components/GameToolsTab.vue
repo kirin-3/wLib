@@ -1124,13 +1124,6 @@ label:has(> input[type="checkbox"]:not(.sr-only):disabled) {
   color: var(--text-muted) !important;
   cursor: not-allowed;
 }
-label:has(> input[type="radio"]) > input,
-label:has(> input[type="checkbox"]:not(.sr-only)) > input {
-  width: 1rem;
-  height: 1rem;
-  flex-shrink: 0;
-  accent-color: var(--brand);
-}
 
 .tools-bar {
   height: 0.375rem;

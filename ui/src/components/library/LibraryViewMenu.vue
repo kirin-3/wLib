@@ -534,8 +534,8 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
   outline-offset: -1px;
 }
 .view-menu-seg-btn.is-selected {
-  border-color: var(--brand);
-  background: var(--brand-glow-strong);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
   font-weight: 600;
 }

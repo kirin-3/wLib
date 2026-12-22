@@ -56,5 +56,4 @@ watch(() => props.gameId, () => { tools.value = []; void load(); }, { immediate:
 </template>
 <style scoped>
 .help { color: var(--text-muted); }
-input[type="checkbox"] { accent-color: var(--brand); }
 </style>

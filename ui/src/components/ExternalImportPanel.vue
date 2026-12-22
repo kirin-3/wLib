@@ -645,8 +645,8 @@ onMounted(() => {
 }
 
 .backup-tab-active {
-  color: var(--text-primary);
-  border-color: var(--brand);
+  color: var(--brand-text);
+  border-color: var(--brand-mark);
 }
 
 .backup-body {

@@ -372,7 +372,7 @@ const submit = () => {
               >
               <label
                 class="review-option flex-1 min-w-0"
-                :class="{ 'review-option--disabled': !!cand.conflict }"
+                :class="{ 'review-option--disabled ui-choice-disabled': !!cand.conflict }"
               >
                 <input
                   type="radio"
@@ -577,10 +577,6 @@ const submit = () => {
 .review-option input {
   margin-top: 0.2rem;
   flex-shrink: 0;
-}
-.review-option--disabled {
-  cursor: not-allowed;
-  opacity: 0.65;
 }
 
 .review-versions {

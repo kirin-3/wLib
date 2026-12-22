@@ -1012,7 +1012,7 @@ watch(phase, (next, prev) => {
             <legend class="sr-only">Previous version</legend>
             <label
               class="flex items-start gap-2 text-sm cursor-pointer"
-              :class="{ 'opacity-60 cursor-not-allowed': !removable }"
+              :class="{ 'ui-choice-disabled': !removable }"
               style="color: var(--text-primary)"
             >
               <input
@@ -1077,7 +1077,7 @@ watch(phase, (next, prev) => {
           <label
             v-else
             class="flex items-start gap-2 text-sm"
-            :class="{ 'opacity-60': !removable }"
+            :class="{ 'ui-choice-disabled': !removable }"
             style="color: var(--text-primary)"
             data-testid="old-version-checkbox"
           >

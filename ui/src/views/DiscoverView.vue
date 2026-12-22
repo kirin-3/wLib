@@ -1323,8 +1323,8 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 }
 .filter-match-option--active,
 .filter-match-option--active:hover {
-  border-color: var(--brand);
-  background: var(--brand-soft);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
 }
 .filter-match-option:focus-visible {
@@ -1567,14 +1567,8 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
 .discover-toolbar-btn[aria-pressed="true"],
 .discover-toolbar-btn[aria-expanded="true"] {
   background: var(--brand-glow);
-  border-color: var(--brand-deep);
-  /* The accent on its own glow is about 3.8:1 in the light theme; a step
-     toward the text color keeps it 4.5:1 or more for any accent. */
-  color: color-mix(in oklab, var(--brand) 70%, var(--text-primary));
-}
-.discover-toolbar-btn[aria-pressed="true"]:hover,
-.discover-toolbar-btn[aria-expanded="true"]:hover {
-  border-color: var(--brand);
+  border-color: var(--brand-mark);
+  color: var(--text-primary);
 }
 .discover-filter-count {
   background: var(--brand);

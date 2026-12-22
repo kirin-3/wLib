@@ -331,8 +331,7 @@ const reset = () =>
 }
 .tag-sources-mode input,
 .tag-sources-check input {
-  margin-top: 0.2rem;
-  accent-color: var(--brand);
+  margin-top: 0.125rem;
 }
 .tag-sources-mode-name {
   display: block;

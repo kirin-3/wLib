@@ -4401,8 +4401,8 @@ const browseUrm = async () => {
 .settings-page { overflow-anchor: none; --settings-target: 36px; }
 .settings-nav-item { color: var(--text-secondary); }
 .settings-nav-item:hover { color: var(--text-primary); background: var(--bg-raised); }
-/* A filled state: the accent and its paired text color (as on primary buttons) clear 4.5:1 for the text and 3:1 against the page. */
-.settings-nav-active, .settings-nav-active:hover { color: var(--on-brand); background: var(--brand); font-weight: 600; }
+/* The current section looks like the current page in the sidebar. */
+.settings-nav-active, .settings-nav-active:hover { color: var(--brand-text); background: var(--brand-glow); font-weight: 600; }
 /* Narrow windows have no section list: search and the section menu stay at the top of the page. */
 .settings-narrow-bar {
   position: sticky;

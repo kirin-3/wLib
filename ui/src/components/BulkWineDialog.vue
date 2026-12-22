@@ -123,7 +123,6 @@ const apply = () => {
 .wine-input { background: var(--bg-raised); border: 1px solid var(--border); border-radius: 0.5rem; padding: 0.5rem 0.75rem; color: var(--text-primary); }
 .wine-input:focus-visible, .wine-browse:focus-visible, input[type="radio"]:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .wine-browse { color: var(--text-primary); border: 1px solid var(--border); }
-input[type="radio"] { accent-color: var(--brand); }
 .wine-icon { display: inline-flex; align-items: center; justify-content: center; width: 2.5rem; height: 2.5rem; flex-shrink: 0; border-radius: 9999px; background: var(--brand-glow); color: var(--brand); }
 .bulk-wine { background: var(--bg-surface); border: 1px solid var(--border); box-shadow: var(--shadow-modal); }
 </style>

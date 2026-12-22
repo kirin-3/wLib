@@ -6797,11 +6797,11 @@ onUnmounted(() => {
   color: var(--text-secondary);
 }
 .collection-tab[aria-selected="true"] {
-  border-color: var(--brand-deep);
-  background: var(--brand-glow-strong);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
 }
-.collection-tab:hover {
+.collection-tab:not([aria-selected="true"]):hover {
   background: var(--bg-overlay);
   color: var(--text-primary);
 }
@@ -6826,9 +6826,9 @@ onUnmounted(() => {
   min-height: 2.25rem;
   margin-left: -1px;
   padding: 0.35rem;
-  border: 1px solid var(--brand-deep);
+  border: 1px solid var(--brand-mark);
   border-radius: 0 0.5rem 0.5rem 0;
-  background: var(--brand-glow-strong);
+  background: var(--brand-glow);
   color: var(--text-primary);
   transition: background-color 0.15s ease, color 0.15s ease;
 }
@@ -7233,8 +7233,8 @@ onUnmounted(() => {
 }
 .filters-group-btn--selected,
 .filters-group-btn--selected:hover {
-  border: 2px solid var(--brand);
-  background: var(--brand-soft);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
   font-weight: 700;
 }
@@ -7282,8 +7282,8 @@ onUnmounted(() => {
 }
 .filter-match-option--active,
 .filter-match-option--active:hover {
-  border-color: var(--brand);
-  background: var(--brand-soft);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
 }
 .filter-match-option:focus-visible {
@@ -7559,8 +7559,8 @@ onUnmounted(() => {
   font-weight: 700;
 }
 .filter-group-unit-tag--selected {
-  border-color: var(--brand);
-  background: var(--brand-soft);
+  border-color: var(--brand-mark);
+  background: var(--brand-glow);
   color: var(--text-primary);
 }
 .filter-group-unit-tag:focus-visible,
@@ -7884,8 +7884,8 @@ onUnmounted(() => {
 }
 .library-toolbar-btn[aria-pressed="true"] {
   background: var(--brand-glow);
-  border-color: var(--brand-deep);
-  color: var(--brand-text);
+  border-color: var(--brand-mark);
+  color: var(--text-primary);
 }
 .library-toolbar-badge {
   font-variant-numeric: tabular-nums;

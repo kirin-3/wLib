@@ -149,7 +149,7 @@ const keepAsWishlist = () => {
               <label class="flex items-start gap-3 p-3 cursor-pointer select-none">
                 <input
                   type="checkbox"
-                  class="mt-0.5 h-4 w-4 rounded accent-[var(--brand)] shrink-0"
+                  class="mt-0.5"
                   :checked="selected.has(candidate.id)"
                   :disabled="submitting"
                   :data-review-game-id="candidate.id"
@@ -234,7 +234,7 @@ const keepAsWishlist = () => {
   width: 2.25rem;
   height: 2.25rem;
   border-radius: 0.75rem;
-  background: var(--brand-soft);
+  background: var(--brand-glow);
   color: var(--brand-text);
 }
 
@@ -250,7 +250,7 @@ const keepAsWishlist = () => {
 
 .ownership-review-row--selected {
   border-color: var(--brand);
-  background: var(--brand-soft);
+  background: var(--brand-glow);
 }
 
 .ownership-evidence-pill {

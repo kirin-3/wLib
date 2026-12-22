@@ -156,7 +156,7 @@ const applyRecipe = () => {
                 v-for="option in recipe.launch"
                 :key="option.key"
                 class="flex items-start gap-2 text-sm"
-                :class="launchOptionUsable(option) ? 'cursor-pointer' : 'opacity-60'"
+                :class="launchOptionUsable(option) ? 'cursor-pointer' : 'ui-choice-disabled'"
                 style="color: var(--text-primary)"
               >
                 <input
