@@ -710,6 +710,8 @@ def host_command(
     command is wrapped in a small `sh`/`setsid` supervisor so process-group
     tracking keeps working across the sandbox boundary. The supervisor exits
     with 0; with `keep_exit_code=True` it exits with the command's exit code.
+    A caller that reads the exit code needs that, or each failure looks like a
+    success.
     """
     base = [str(part) for part in cmd]
     if not is_flatpak():

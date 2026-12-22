@@ -284,7 +284,11 @@ def run_command(
     env = {**host_tool_env(), **extra_env}
     cwd = context.folder if os.path.isdir(context.folder) else None
     windows = is_windows()
-    cmd = host_command(argv, env=env, cwd=cwd, supervise=True) if is_flatpak() else argv
+    cmd = (
+        host_command(argv, env=env, cwd=cwd, supervise=True, keep_exit_code=True)
+        if is_flatpak()
+        else argv
+    )
     logger.info("%s command for game %s: %s", label, context.game_id, argv)
     try:
         process = subprocess.Popen(

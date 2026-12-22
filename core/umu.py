@@ -695,7 +695,10 @@ class UmuRuntimePrepare:
             with tempfile.TemporaryFile() as output:
                 process = subprocess.Popen(
                     host_command(
-                        [path, "createprefix"], env=environment, supervise=True
+                        [path, "createprefix"],
+                        env=environment,
+                        supervise=True,
+                        keep_exit_code=True,
                     ),
                     env=environment,
                     stdout=output,

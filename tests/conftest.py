@@ -3,6 +3,7 @@ import os
 import shutil
 import sys
 import tempfile
+from pathlib import Path
 
 import pytest
 
@@ -308,3 +309,23 @@ def _fresh_browser_cache():
     browsers.clear_cache()
     yield
     browsers.clear_cache()
+
+
+@pytest.fixture
+def flatpak_host(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Act as the Flatpak: `flatpak-spawn` is a script that runs the host part here.
+
+    The real host_command() and its supervisor script run, so exit codes and
+    output take the same way as in the app. Linux only.
+    """
+    from core import host_platform
+
+    bin_dir = tmp_path / "flatpak-bin"
+    bin_dir.mkdir()
+    spawn = bin_dir / "flatpak-spawn"
+    _ = spawn.write_text(
+        '#!/bin/sh\nwhile [ "$1" != "--" ]; do shift; done\nshift\nexec "$@"\n'
+    )
+    spawn.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    monkeypatch.setattr(host_platform, "is_flatpak", lambda: True)

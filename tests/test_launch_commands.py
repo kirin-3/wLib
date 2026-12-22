@@ -6,7 +6,9 @@ from __future__ import annotations
 import os
 import sys
 import time
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -21,6 +23,7 @@ from core.launch_commands import (
     split_command,
     split_windows,
 )
+from core.host_platform import host_command
 
 
 def _context(folder: Path, title: str = "My Game") -> CommandContext:
@@ -196,22 +199,37 @@ def test_timeout_ends_the_command_and_its_children(tmp_path: Path):
         pytest.fail("the child process of the timed out command still runs")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Flatpak runs only on Linux")
 def test_commands_run_on_the_host_in_flatpak(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flatpak_host: None
 ):
-    seen: dict[str, object] = {}
+    commands: list[list[str]] = []
 
-    def fake_host_command(cmd, env=None, cwd=None, supervise=False):
-        seen.update(cmd=list(cmd), cwd=cwd, supervise=supervise)
-        return [sys.executable, "-c", "pass"]
+    def spy(cmd: Sequence[str], **kwargs: Any) -> list[str]:
+        commands.append(host_command(cmd, **kwargs))
+        return commands[-1]
 
     monkeypatch.setattr(launch_commands, "is_flatpak", lambda: True)
-    monkeypatch.setattr(launch_commands, "host_command", fake_host_command)
-    monkeypatch.setattr(launch_commands, "is_windows", lambda: False)
-    result = run_command("notify-send hi", _context(tmp_path), "after")
-    assert result.ok
-    assert seen == {
-        "cmd": ["notify-send", "hi"],
-        "cwd": str(tmp_path),
-        "supervise": True,
-    }
+    monkeypatch.setattr(launch_commands, "host_command", spy)
+    result = run_command("sh -c 'echo hi'", _context(tmp_path), "after")
+    assert result.ok and result.tail == ["hi"]
+    assert "flatpak-spawn" in commands[0]
+    assert f"--directory={tmp_path}" in commands[0]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Flatpak runs only on Linux")
+def test_a_failed_command_is_a_failure_in_flatpak(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, flatpak_host: None
+):
+    """The host supervisor used to end with 0, so the game started anyway."""
+    monkeypatch.setattr(launch_commands, "is_flatpak", lambda: True)
+    result = run_command(
+        "sh -c 'echo mount failed; exit 3'", _context(tmp_path), "before"
+    )
+    assert not result.ok
+    assert result.exit_code == 3
+    assert result.tail == ["mount failed"]
+
+    missing = run_command("wlib-no-such-program-here", _context(tmp_path), "before")
+    assert not missing.ok and missing.exit_code
+    assert "wlib-no-such-program-here" in missing.message("before")

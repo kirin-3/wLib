@@ -411,6 +411,19 @@ def test_prepare_reports_failures_even_when_an_older_runtime_is_installed(
     assert status["error_class"] == expected
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="umu runs only on Linux hosts")
+def test_prepare_reports_a_failure_in_flatpak(tmp_path, monkeypatch, flatpak_host):
+    """The host supervisor used to end with 0, so a failed run looked finished."""
+    monkeypatch.setattr(umu, "umu_data_dir", lambda: str(tmp_path / "umu"))
+    tool = tmp_path / "umu-run"
+    tool.write_text("#!/bin/sh\necho network connection failed\nexit 1\n")
+    tool.chmod(0o755)
+    job = umu.UmuRuntimePrepare()
+    job._run(str(tool), str(tmp_path / "prefix"), "GE-Proton")
+    assert job.status()["error"] == "network connection failed"
+    assert job.status()["error_class"] == "network"
+
+
 def test_prepare_with_plain_wine_runner_uses_umu_proton(tmp_path, monkeypatch):
     monkeypatch.setattr(umu, "host_command", lambda cmd, **kwargs: cmd)
     monkeypatch.setattr(umu, "umu_data_dir", lambda: str(tmp_path / "umu"))
