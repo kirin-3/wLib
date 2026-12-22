@@ -118,7 +118,7 @@ const progressPercent = computed(() => {
 }
 
 .rail-brand-title {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--text-primary);
   line-height: 1.25;

@@ -913,7 +913,7 @@ const slotLabel = computed(() => {
 .editor-close { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; color: var(--text-muted); }
 .editor-close:hover { color: var(--text-primary); background: var(--surface-hover); }
 .editor-close:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
-.editor-badge { font-size: 0.6875rem; padding: 0 0.375rem; border-radius: 9999px; background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border); }
+.editor-badge { font-size: 0.75rem; padding: 0 0.375rem; border-radius: 9999px; background: var(--bg-overlay); color: var(--text-secondary); border: 1px solid var(--border); }
 .editor-link { color: var(--brand); background: none; border: 0; text-decoration: underline; font-size: 0.75rem; }
 .editor-btn-sm { padding: 0.25rem 0.625rem; font-size: 0.75rem; }
 .editor-btn:focus-visible, .editor-review:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }

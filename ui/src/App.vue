@@ -949,7 +949,7 @@ onUnmounted(() => {
             >
             <span
               v-if="availableUpdateCount"
-              class="rounded-full px-1.5 min-w-5 text-center text-[0.625rem] font-bold"
+              class="nav-count rounded-full px-1.5 min-w-5 text-center font-bold"
               :class="navCollapsed ? 'absolute -top-1 -right-1' : 'ml-auto'"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
@@ -984,7 +984,7 @@ onUnmounted(() => {
             >
             <span
               v-if="updateDownloads.badge.value.count"
-              class="rounded-full px-1.5 min-w-5 text-center text-[0.625rem] font-bold"
+              class="nav-count rounded-full px-1.5 min-w-5 text-center font-bold"
               :class="navCollapsed ? 'absolute -top-1 -right-1' : 'ml-auto'"
               style="background: var(--brand); color: var(--on-brand)"
               aria-hidden="true"
@@ -1186,7 +1186,7 @@ onUnmounted(() => {
           v-if="hasAppUpdate"
           to="/updates"
           class="app-version-update font-mono font-bold rounded-md"
-          :class="navCollapsed ? 'px-1 py-0.5 text-[0.625rem] text-center' : 'self-start px-2 py-0.5 text-xs'"
+          :class="navCollapsed ? '-mx-1.5 py-0.5 text-xs text-center' : 'self-start px-2 py-0.5 text-xs'"
           :title="`${latestVersion} available. Open Updates`"
           :aria-label="`${latestVersion} available. Open Updates`"
           data-testid="sidebar-app-version"
@@ -1195,7 +1195,7 @@ onUnmounted(() => {
           v-else-if="currentVersion"
           to="/whats-new"
           class="app-version app-version-link font-mono font-semibold rounded-md"
-          :class="navCollapsed ? 'px-0.5 text-[0.625rem] text-center' : 'self-start px-2 text-xs'"
+          :class="navCollapsed ? '-mx-1.5 text-xs text-center' : 'self-start px-2 text-xs'"
           :title="`wLib ${currentVersion}. See what's new`"
           :aria-label="`wLib ${currentVersion}. See what's new`"
           data-testid="sidebar-app-version"
@@ -1283,6 +1283,8 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
+/* The smallest text in the app, only for counts. */
+.nav-count { font-size: 0.6875rem; line-height: 1rem; }
 .fade-enter-active,
 .fade-leave-active {
   transition: opacity 0.15s ease;

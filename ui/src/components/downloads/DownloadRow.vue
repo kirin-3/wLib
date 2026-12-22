@@ -166,7 +166,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
 .chip {
   padding: 0.05rem 0.45rem;
   border-radius: 0.375rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   background: var(--bg-overlay);
   color: var(--text-secondary);
   border: 1px solid var(--border);
@@ -199,7 +199,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
   gap: 0.35rem;
   padding: 0.35rem 0.75rem;
   border-radius: 0.5rem;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   font-weight: 500;
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);

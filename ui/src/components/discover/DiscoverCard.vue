@@ -183,7 +183,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   display: inline-flex;
   align-items: center;
   gap: 0.25rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.125rem 0.375rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -248,7 +248,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.15rem 0.4rem;
   background: var(--bg-raised);
   color: var(--text-secondary);

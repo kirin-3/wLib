@@ -124,7 +124,7 @@ const actions = computed(() => libraryActions({ catalogEnabled: onboarding.catal
 
 .library-action-label {
   font-weight: 650;
-  font-size: 0.9375rem;
+  font-size: 0.875rem;
 }
 
 .library-action-detail {

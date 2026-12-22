@@ -7259,7 +7259,7 @@ const removeAttachment = async (name: string) => {
 .detail-scroller--over { position: relative; z-index: 21; }
 .collection-popover { left: 0; display: flex; flex-direction: column; width: 17rem; }
 .collection-popover-list { min-height: 0; max-height: 13rem; overflow-y: auto; }
-.popover-item { display: block; width: 100%; text-align: left; padding: .5rem; border-radius: .3rem; color: var(--text-primary); }
+.popover-item { display: block; width: 100%; text-align: left; padding: .5rem; border-radius: 0.25rem; color: var(--text-primary); }
 .popover-item:hover, .popover-item:focus-visible { background: var(--bg-overlay); }
 .popover-item[aria-disabled="true"] { color: var(--text-muted); cursor: not-allowed; }
 .popover-item[aria-disabled="true"]:hover { background: transparent; }
@@ -8232,7 +8232,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   position: absolute;
   inset-inline-start: 0.25rem;
   bottom: 0.25rem;
-  border-radius: 999px;
+  border-radius: 9999px;
   padding: 0 0.375rem;
   background: rgb(0 0 0 / 0.7);
   color: #fff;
@@ -8477,7 +8477,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   align-items: center;
   min-height: var(--detail-target);
   padding: 0.25rem 0.75rem;
-  border-radius: 0.4rem;
+  border-radius: 0.375rem;
   font-size: 0.75rem;
   font-weight: 500;
   color: var(--text-primary);
@@ -8631,7 +8631,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   font-weight: 600;
   color: var(--text-primary);
 }
@@ -8639,7 +8639,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .launch-target-version-badge {
   flex-shrink: 0;
   padding: 0.1rem 0.4rem;
-  border-radius: 0.35rem;
+  border-radius: 0.375rem;
   border: 1px solid var(--border);
   background: var(--bg-surface);
   color: var(--text-secondary);
@@ -8685,7 +8685,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);
   color: var(--text-primary);
-  border-radius: 0.45rem;
+  border-radius: 0.5rem;
   font-size: 0.75rem;
   font-weight: 500;
   transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
@@ -9190,7 +9190,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-overlay);
   border: 1px solid var(--border);
   padding: 0.1rem 0.3rem;
-  border-radius: 4px;
+  border-radius: 0.25rem;
   font-family: monospace;
   font-size: 0.85em;
   color: var(--text-primary);
@@ -9200,7 +9200,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-inset);
   border: 1px solid var(--border);
   padding: 1rem;
-  border-radius: 8px;
+  border-radius: 0.5rem;
   overflow-x: auto;
   margin: 0.75rem 0;
 }

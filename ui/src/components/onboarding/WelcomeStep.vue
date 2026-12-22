@@ -83,7 +83,7 @@ const previewChips = [
 .welcome-logo-wrap {
   width: 6.25rem;
   height: 6.25rem;
-  border-radius: 1.5rem;
+  border-radius: 1rem;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -122,7 +122,7 @@ const previewChips = [
 }
 
 .welcome-title {
-  font-size: 1.75rem;
+  font-size: 1.875rem;
   line-height: 1.2;
   font-weight: 750;
   letter-spacing: -0.02em;
@@ -133,7 +133,7 @@ const previewChips = [
 
 .welcome-lead {
   margin-top: 0.75rem;
-  font-size: 0.9375rem;
+  font-size: 1rem;
   line-height: 1.55;
   color: var(--text-secondary);
   text-wrap: pretty;
@@ -185,7 +185,7 @@ const previewChips = [
   gap: 0.5rem;
   min-width: 12rem;
   padding: 0.65rem 1.5rem;
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 650;
 }
 

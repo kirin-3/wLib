@@ -200,7 +200,7 @@ const start = async () => {
 .files-title { color: var(--text-primary); }
 .files-row--skipped { background: transparent; border-style: dashed; }
 .files-row--skipped .files-title, .files-row--skipped .files-path { color: var(--text-muted); }
-.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.6875rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
+.files-skip-badge, .files-hidden-badge { padding: 0.05rem 0.4rem; border-radius: 0.25rem; font-size: 0.75rem; font-weight: 600; color: var(--text-secondary); background: var(--bg-overlay); }
 .files-reason { color: var(--danger-text); }
 .files-btn { color: var(--text-primary); border: 1px solid var(--border); }
 .files-cancel { color: var(--text-secondary); }

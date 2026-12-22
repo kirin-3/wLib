@@ -1313,7 +1313,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -1403,7 +1403,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0.125rem 0.25rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 500;
@@ -1584,7 +1584,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   margin-bottom: 0.5rem;
 }
 .is-tv-mode .discover-header .ui-page-heading {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
   line-height: 1.75rem;
 }
 .is-tv-mode .discover-header .ui-page-heading-icon {

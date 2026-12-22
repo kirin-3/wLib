@@ -749,7 +749,7 @@ html.tv-mode .picker-layer {
 :deep(.chip) {
   padding: 0.05rem 0.45rem;
   border-radius: 0.375rem;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 500;
   background: var(--bg-overlay);
   color: var(--text-secondary);
@@ -772,7 +772,7 @@ html.tv-mode .picker-layer {
   align-items: center;
   gap: 0.75rem;
   padding: 0.6rem 0.75rem;
-  border-radius: 0.6rem;
+  border-radius: 0.625rem;
   background: var(--bg-raised);
   border: 1px solid var(--border);
   color: var(--text-primary);
@@ -824,7 +824,7 @@ html.tv-mode .picker-layer {
   align-items: center;
   gap: 0.35rem;
   padding: 0.25rem 0;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   color: var(--text-muted);
 }
 .search-again:hover { color: var(--text-primary); }
@@ -833,8 +833,8 @@ html.tv-mode .picker-layer {
   display: flex;
   gap: 0.6rem;
   padding: 0.7rem 0.85rem;
-  border-radius: 0.6rem;
-  font-size: 0.85rem;
+  border-radius: 0.625rem;
+  font-size: 0.875rem;
   background: var(--bg-raised);
   border: 1px solid var(--border);
   color: var(--text-secondary);
@@ -858,7 +858,7 @@ html.tv-mode .picker-layer {
 /* Close: the same shape as the other footer buttons, without the fill. */
 .modal-btn-quiet { background: transparent; border-color: var(--border); color: var(--text-secondary); }
 .modal-btn-quiet:hover:not(:disabled) { background: var(--bg-overlay); color: var(--text-primary); }
-.modal-btn-small { padding: 0.25rem 0.6rem; font-size: 0.8rem; line-height: 1rem; }
+.modal-btn-small { padding: 0.25rem 0.6rem; font-size: 0.8125rem; line-height: 1rem; }
 
 /* One row on wide windows. Below 640px: Close and Open in browser share a row,
    the torrent fallback link and the primary button take full rows under them,

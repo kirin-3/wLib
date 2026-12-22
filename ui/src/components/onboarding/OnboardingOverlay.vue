@@ -519,7 +519,7 @@ watch(
 .onboarding-panel--compact .onboarding-body :deep(.welcome-logo-wrap) {
   width: 4.5rem;
   height: 4.5rem;
-  border-radius: 1.125rem;
+  border-radius: 1rem;
   margin-bottom: 1rem;
 }
 

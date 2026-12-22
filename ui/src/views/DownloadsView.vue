@@ -406,7 +406,7 @@ onBeforeUnmount(() => {
   gap: 0.4rem;
   padding: 0.45rem 0.9rem;
   border-radius: 0.5rem;
-  font-size: 0.85rem;
+  font-size: 0.875rem;
   font-weight: 500;
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);

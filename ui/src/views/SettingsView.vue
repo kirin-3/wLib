@@ -4538,9 +4538,9 @@ const browseUrm = async () => {
 
 kbd {
   font-family: ui-monospace, monospace;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   padding: 0.1rem 0.4rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   background: var(--bg-overlay);
   border: 1px solid var(--border-hover);
   color: var(--text-primary);

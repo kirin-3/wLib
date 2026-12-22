@@ -370,7 +370,7 @@ const onLocalOnly = (event: Event) => {
 }
 
 .step-card-title {
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 650;
   color: var(--text-primary);
 }

@@ -433,7 +433,7 @@ const onUpdateClick = (event: MouseEvent) => {
   width: 1.5rem;
   height: 1.5rem;
   border: 2px solid var(--brand);
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--brand);
   color: var(--on-brand);
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
@@ -564,7 +564,7 @@ const onUpdateClick = (event: MouseEvent) => {
   gap: 0.2rem;
   background: var(--brand);
   color: var(--on-brand);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.2rem 0.4rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -583,7 +583,7 @@ const onUpdateClick = (event: MouseEvent) => {
   padding: 0.45rem 0;
   margin: -0.45rem 0;
   border: 0;
-  border-radius: 0.45rem;
+  border-radius: 0.5rem;
   background: transparent;
   cursor: pointer;
   text-align: left;
@@ -603,7 +603,7 @@ const onUpdateClick = (event: MouseEvent) => {
   min-width: 0;
   max-width: 100%;
   padding: 0.2rem 0.45rem 0.2rem 0.3rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   background: var(--success-text);
   color: var(--text-inverse);
   font-size: 0.75rem;
@@ -749,7 +749,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   justify-content: center;
   background: var(--overlay-scrim-strong);
   border: 1px solid var(--overlay-border);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.25rem;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
 }
@@ -783,7 +783,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   width: 100%;
   min-height: 2.25rem;
   padding: 0.45rem 0.55rem;
-  border-radius: 0.4rem;
+  border-radius: 0.375rem;
   color: var(--text-primary);
   font-size: 0.75rem;
   text-align: left;
@@ -986,7 +986,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 .unplayed-label {
   display: inline-block;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 0.25rem;
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.75rem;

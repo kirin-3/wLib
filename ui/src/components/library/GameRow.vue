@@ -300,7 +300,7 @@ const onUpdateClick = (event: MouseEvent) => {
   gap: 0.2rem;
   background: var(--brand);
   color: var(--on-brand);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.15rem 0.35rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -313,7 +313,7 @@ const onUpdateClick = (event: MouseEvent) => {
   width: 1.25rem;
   height: 1.25rem;
   border: 2px solid var(--brand);
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--brand);
   color: var(--on-brand);
 }
@@ -332,7 +332,7 @@ const onUpdateClick = (event: MouseEvent) => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--border);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.15rem 0.35rem;
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -514,7 +514,7 @@ button:focus-visible {
   padding: 0.45rem 0;
   margin: -0.45rem 0;
   border: 0;
-  border-radius: 0.45rem;
+  border-radius: 0.5rem;
   background: transparent;
   cursor: pointer;
   text-align: left;
@@ -534,7 +534,7 @@ button:focus-visible {
   align-items: center;
   gap: 0.25rem;
   padding: 0.15rem 0.4rem 0.15rem 0.25rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   background: var(--success-text);
   color: var(--text-inverse);
   font-size: 0.75rem;
@@ -593,7 +593,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 .unplayed-label {
   display: inline-block;
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: 0.25rem;
   background: var(--bg-raised);
   color: var(--text-primary);
   font-size: 0.75rem;

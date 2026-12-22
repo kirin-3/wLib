@@ -104,11 +104,11 @@ const saveOnBattery = () => { void save({download_pause_on_battery: onBattery.va
 .dialog-close { color: var(--text-secondary); }
 .dialog-close:focus-visible, .dialog-done:focus-visible, .settings-link:focus-visible, .check input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .settings-link { color: var(--brand); text-decoration: underline; text-underline-offset: 2px; border-radius: 0.25rem; }
-.field { display: grid; gap: 0.3rem; align-content: start; font-size: 0.8rem; color: var(--text-secondary); }
+.field { display: grid; gap: 0.3rem; align-content: start; font-size: 0.8125rem; color: var(--text-secondary); }
 .help { display: block; font-size: 0.75rem; color: var(--text-muted); }
 .dialog-done { color: var(--text-primary); background: var(--bg-raised); border: 1px solid var(--border); }
 .dialog-done:hover { background: var(--bg-overlay); border-color: var(--border-hover); }
-.check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; color: var(--text-primary); }
+.check { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; color: var(--text-primary); }
 .input {
   padding: 0.4rem 0.6rem;
   border-radius: 0.5rem;

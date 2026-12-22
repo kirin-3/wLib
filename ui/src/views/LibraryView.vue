@@ -6676,7 +6676,7 @@ onUnmounted(() => {
   margin-bottom: 0.5rem;
 }
 .library-scroller.is-tv-mode .library-header-row h2 {
-  font-size: 1.375rem;
+  font-size: 1.5rem;
   line-height: 1.75rem;
 }
 .library-scroller.is-tv-mode .library-header-row .ui-page-heading-icon {
@@ -6784,7 +6784,7 @@ onUnmounted(() => {
 .collection-count {
   background: var(--brand);
   color: var(--on-brand);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.15rem 0.35rem;
   font-size: 0.75rem;
   font-weight: 700;
@@ -7006,7 +7006,7 @@ onUnmounted(() => {
   width: 100%;
   color: var(--text-secondary);
   background: var(--bg-surface);
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 .library-table thead tr,
 .library-table :deep(.game-row) {
@@ -7119,7 +7119,7 @@ onUnmounted(() => {
 .game-context-menu .context-status {
   min-height: 2.25rem;
   padding: 0.2rem 0.5rem;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
 }
 .game-context-menu .context-status-select {
   min-height: 2.25rem;
@@ -7292,7 +7292,7 @@ onUnmounted(() => {
   border: 1px solid transparent;
   background: transparent;
   color: var(--text-secondary);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.2;
   white-space: nowrap;
@@ -7356,7 +7356,7 @@ onUnmounted(() => {
   border: 1px solid var(--brand);
   background: var(--brand);
   color: var(--on-brand);
-  font-size: 0.9375rem;
+  font-size: 1rem;
   font-weight: 600;
   box-shadow: var(--shadow-brand);
   transition: background-color var(--motion-fast) ease-out, transform var(--motion-fast) ease-out;
@@ -7575,7 +7575,7 @@ onUnmounted(() => {
   border-radius: 0.375rem;
   background: var(--bg-raised);
   color: var(--text-secondary);
-  font-size: 0.6875rem;
+  font-size: 0.75rem;
   font-weight: 700;
 }
 .filter-group-unit-tag--selected {
@@ -7749,7 +7749,7 @@ onUnmounted(() => {
   flex-shrink: 0;
   min-height: 2.25rem;
   padding: 0.125rem 0.25rem;
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   color: var(--text-secondary);
   font-size: 0.75rem;
   font-weight: 500;

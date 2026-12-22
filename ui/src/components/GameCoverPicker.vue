@@ -221,7 +221,7 @@ const inherit = () => void run("", "The cover uses the source order again.");
   display: inline-block;
   margin-inline-start: 0.375rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 9999px;
   padding: 0 0.375rem;
   color: var(--text-secondary);
   font-size: 0.75rem;

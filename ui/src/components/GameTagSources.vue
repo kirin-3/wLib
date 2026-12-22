@@ -395,7 +395,7 @@ const reset = () =>
   align-items: center;
   gap: 0.375rem;
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 9999px;
   background: var(--bg-inset);
   color: var(--text-secondary);
   font-size: 0.75rem;
@@ -431,7 +431,7 @@ const reset = () =>
 }
 .ts-chip-btn {
   min-width: var(--detail-target, 2.25rem);
-  border-radius: 999px;
+  border-radius: 9999px;
   font-size: 0.875rem;
 }
 .ts-chip-btn:hover:not(:disabled) {

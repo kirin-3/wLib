@@ -300,7 +300,7 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 }
 .menu-button-item {
   display: flex; align-items: center; gap: .5rem; width: 100%;
-  min-height: 2.25rem; padding: .5rem; border-radius: .3rem; text-align: left;
+  min-height: 2.25rem; padding: .5rem; border-radius: 0.25rem; text-align: left;
   color: var(--text-primary); font-size: .8125rem;
 }
 .menu-button-item:hover:not(:disabled), .menu-button-item:focus-visible { background: var(--bg-overlay); }

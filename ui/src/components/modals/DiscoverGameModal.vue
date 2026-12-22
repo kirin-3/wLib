@@ -853,7 +853,7 @@ const retryLoad = () => {
   /* The larger title, centered on the 2.375rem buttons. */
   .discover-title {
     padding-top: 0.3rem;
-    font-size: 1.375rem;
+    font-size: 1.25rem;
   }
 }
 .discover-actions {
@@ -988,7 +988,7 @@ const retryLoad = () => {
   align-items: center;
   gap: 0.25rem;
   border: 1px solid var(--border);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.15rem 0.45rem;
   background: var(--bg-raised);
   color: var(--text-primary);
@@ -1010,7 +1010,7 @@ const retryLoad = () => {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--brand-deep);
-  border-radius: 0.3rem;
+  border-radius: 0.25rem;
   padding: 0.05rem 0.35rem;
   background: var(--brand-glow);
   /* The accent alone on its own tint is under 4.5:1 in the light theme; a
@@ -1093,7 +1093,7 @@ const retryLoad = () => {
 }
 .discover-tag {
   border: 1px solid var(--border);
-  border-radius: 999px;
+  border-radius: 9999px;
   padding: 0.15rem 0.55rem;
   background: var(--bg-raised);
   color: var(--text-secondary);

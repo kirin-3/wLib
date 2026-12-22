@@ -543,7 +543,7 @@ const submit = () => {
   align-items: center;
   padding: 0.125rem 0.5rem;
   border-radius: 9999px;
-  font-size: 0.7rem;
+  font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.4;
   border: 1px solid var(--border);
@@ -568,7 +568,7 @@ const submit = () => {
   align-items: flex-start;
   gap: 0.5rem;
   padding: 0.35rem 0.5rem;
-  border-radius: 0.45rem;
+  border-radius: 0.5rem;
   cursor: pointer;
 }
 .review-option:hover:not(.review-option--disabled) {
@@ -598,8 +598,8 @@ const submit = () => {
 
 .review-row-action {
   padding: 0.2rem 0.55rem;
-  border-radius: 0.45rem;
-  font-size: 0.72rem;
+  border-radius: 0.5rem;
+  font-size: 0.75rem;
   font-weight: 600;
   border: 1px solid var(--border);
   background: var(--bg-surface);

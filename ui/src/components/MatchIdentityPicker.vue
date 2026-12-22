@@ -88,7 +88,7 @@ const items = computed(() =>
 }
 
 .identity-state {
-  font-size: 0.65rem;
+  font-size: 0.75rem;
   text-transform: lowercase;
   opacity: 0.8;
 }

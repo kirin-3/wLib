@@ -127,7 +127,7 @@ const note = computed(() => extraRowNote(status.value));
 .extra-btn {
   gap: 0.35rem;
   padding: 0.25rem 0.6rem;
-  font-size: 0.8rem;
+  font-size: 0.8125rem;
   line-height: 1rem;
   white-space: nowrap;
 }

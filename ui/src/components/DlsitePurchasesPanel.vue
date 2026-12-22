@@ -237,7 +237,7 @@ onBeforeUnmount(stopPolling);
 .dlsite-panel { display: flex; flex-direction: column; gap: 1rem; padding: 1.25rem; }
 .dlsite-note {
   display: flex; gap: 0.6rem; align-items: flex-start;
-  padding: 0.75rem 0.9rem; border-radius: 0.6rem;
+  padding: 0.75rem 0.9rem; border-radius: 0.625rem;
   background: var(--bg-inset); border: 1px solid var(--border);
   font-size: 0.875rem; line-height: 1.5; color: var(--text-secondary);
 }
