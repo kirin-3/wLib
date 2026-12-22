@@ -426,7 +426,7 @@ test("a fallback names a chosen source only when it is usable here", () => {
   );
   assert.equal(
     sourceFallbackText({ field: "overview", reason: "policy", choice_name: "", site: "", display_name: "" }),
-    "Overview: your chosen source is not available on this device. The saved value stays. You can change this in Settings.",
+    "Description: your chosen source is not available on this device. The saved value stays. You can change this in Settings.",
   );
 });
 

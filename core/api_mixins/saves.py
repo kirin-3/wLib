@@ -7,14 +7,19 @@ import os
 import re
 import shutil
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from contextlib import closing
-from typing import cast
+from typing import Literal, cast
 
 from core.host_platform import (
     is_windows,
 )
-from core.game_saves import SaveLocation
+from core.game_saves import (
+    SOURCE_NOTE_SUFFIX,
+    SaveLocation,
+    read_backup_note,
+    write_backup_note,
+)
 from core.api_mixins.base import ApiBase
 
 # A save-editor backup can come from the game's own RPG Maker `save` folder
@@ -24,71 +29,23 @@ from core.api_mixins.base import ApiBase
 # no note of its own) is not redirected.
 _GAME_SAVE_SOURCE = "rpgm_game_save"
 _RGSS_SAVE_SOURCE_PREFIX = "rgss_game_save:"
-_NOTE_SUFFIX = ".source.json"
 # The save editor's slot revision: the SHA-256 hex digest from `load_save()`.
 _REVISION = re.compile(r"[0-9a-f]{64}")
 
 
-def _source_note_path(backup_dir: str, name: str) -> str:
-    return os.path.join(backup_dir, f".{name}{_NOTE_SUFFIX}")
-
-
-def _backup_identity(path: str) -> list[int]:
-    stat = os.stat(path, follow_symlinks=False)
-    return [stat.st_dev, stat.st_ino, stat.st_ctime_ns]
-
-
 def _write_source_note(backup_dir: str, name: str, source: str) -> None:
     """Record where backup `name` came from. Raises OSError."""
-    import json
-    import tempfile
-
-    note = {"source": source, "id": _backup_identity(os.path.join(backup_dir, name))}
-    fd, temp = tempfile.mkstemp(prefix=".wlib-note-", dir=backup_dir)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(note, handle)
-        os.replace(temp, _source_note_path(backup_dir, name))
-    finally:
-        if os.path.lexists(temp):
-            os.remove(temp)
-    _drop_stale_source_notes(backup_dir)
-
-
-def _drop_stale_source_notes(backup_dir: str) -> None:
-    """Notes of pruned backups are of no use; drop them."""
-    try:
-        entries = os.listdir(backup_dir)
-    except OSError:
-        return
-    for entry in entries:
-        if not (entry.startswith(".") and entry.endswith(_NOTE_SUFFIX)):
-            continue
-        backup = entry[1 : -len(_NOTE_SUFFIX)]
-        if not os.path.isdir(os.path.join(backup_dir, backup)):
-            try:
-                os.remove(os.path.join(backup_dir, entry))
-            except OSError:
-                pass
+    write_backup_note(backup_dir, name, SOURCE_NOTE_SUFFIX, {"source": source})
 
 
 def _read_source_note(backup_dir: str, name: str) -> str:
     """The recorded source of backup `name`, or "" for the effective folder."""
-    import json
+    source = read_backup_note(backup_dir, name, SOURCE_NOTE_SUFFIX).get("source")
+    return source if isinstance(source, str) else ""
 
-    try:
-        with open(_source_note_path(backup_dir, name), encoding="utf-8") as handle:
-            note = cast(object, json.load(handle))
-        identity = _backup_identity(os.path.join(backup_dir, name))
-    except (OSError, ValueError):
-        return ""
-    if not isinstance(note, dict):
-        return ""
-    data = cast(dict[str, object], note)
-    source = data.get("source")
-    if data.get("id") != identity or not isinstance(source, str):
-        return ""
-    return source
+
+def _row_version(row: Mapping[str, object]) -> str:
+    return str(row.get("version") or "").strip()
 
 
 def _same_folder(a: str, b: str) -> bool:
@@ -296,10 +253,14 @@ class SavesMixin(ApiBase):
         return f"{size} B"
 
     def _saves_summary(self, game_id: int) -> list[dict[str, object]]:
-        from core.game_saves import game_backup_dir, list_backups
+        """Backups, newest first; `kind` and the versions only when recorded."""
+        from core.game_saves import game_backup_dir, list_backups, read_backup_reason
 
         backup_dir = game_backup_dir(self._save_backups_root(), game_id)
-        return [{"name": name} for name in list_backups(backup_dir)]
+        return [
+            {"name": name, **read_backup_reason(backup_dir, name)}
+            for name in list_backups(backup_dir)
+        ]
 
     def get_game_saves(self, game_id: object = None) -> dict[str, object]:
         """Override, detected folders, effective folder and backups for a game."""
@@ -350,12 +311,12 @@ class SavesMixin(ApiBase):
 
     def backup_game_saves(self, game_id: object = None) -> dict[str, object]:
         from core.database import get_save_backup_keep
-        from core.game_saves import GameSavesError, backup_saves
+        from core.game_saves import BackupReason, GameSavesError, backup_saves
 
         state = self._saves_game_state(game_id)
         if state is None:
             return self._game_saves_not_found()
-        coerced_id, _row, effective, _detected = state
+        coerced_id, row, effective, _detected = state
         if not effective:
             return {"success": False, "error": "Choose a saves folder first"}
         try:
@@ -365,6 +326,7 @@ class SavesMixin(ApiBase):
                     self._save_backups_root(),
                     coerced_id,
                     get_save_backup_keep(),
+                    reason=BackupReason("manual", _row_version(row)),
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
@@ -382,7 +344,7 @@ class SavesMixin(ApiBase):
         self,
         game_id: object,
         source: str,
-        verb: str = "Imported",
+        kind: Literal["import", "restore"] = "import",
         game_save_folder: str = "",
         source_note: str = "",
         backup_files: Sequence[str] | None = None,
@@ -393,12 +355,17 @@ class SavesMixin(ApiBase):
         instead of the effective one.
         """
         from core.database import get_save_backup_keep
-        from core.game_saves import GameSavesError, game_backup_dir, import_saves
+        from core.game_saves import (
+            BackupReason,
+            GameSavesError,
+            game_backup_dir,
+            import_saves,
+        )
 
         state = self._saves_game_state(game_id)
         if state is None:
             return self._game_saves_not_found()
-        coerced_id, _row, effective, _detected = state
+        coerced_id, row, effective, _detected = state
         target = game_save_folder or effective
         if not target:
             return {"success": False, "error": "Choose a saves folder first"}
@@ -422,12 +389,11 @@ class SavesMixin(ApiBase):
                     get_save_backup_keep(),
                     backup_files=backup_files,
                     on_backup=note_safety_backup if note_to_write else None,
+                    backup_reason=BackupReason(kind, _row_version(row)),
                 )
         except GameSavesError as exc:
             return {"success": False, "error": str(exc)}
-        # The note is written before the prune inside import_saves; drop the
-        # notes of the backups that prune removed.
-        _drop_stale_source_notes(backup_dir)
+        verb = "Restored" if kind == "restore" else "Imported"
         message = f"{verb} {info.files} file(s) ({self._format_bytes(info.bytes)})"
         if elsewhere:
             message += " into the game's own save folder"
@@ -518,7 +484,7 @@ class SavesMixin(ApiBase):
         return self._merge_into_game_saves(
             coerced_id,
             source,
-            "Restored",
+            "restore",
             game_save_folder,
             source_note=source_note,
             backup_files=backup_files,
@@ -632,7 +598,12 @@ class SavesMixin(ApiBase):
         revision: object = None,
     ) -> dict[str, object]:
         from core.database import get_save_backup_keep
-        from core.game_saves import GameSavesError, backup_saves, loose_save_files
+        from core.game_saves import (
+            BackupReason,
+            GameSavesError,
+            backup_saves,
+            loose_save_files,
+        )
         from core.game_tools import ENGINE_RGSS
         from core.rgss_saves import (
             resolve_slot as resolve_rgss_slot,
@@ -650,7 +621,8 @@ class SavesMixin(ApiBase):
         context = self._rpgm_save_context(game_id)
         if isinstance(context, dict):
             return context
-        coerced_id, engine, root, effective, _row = context
+        coerced_id, engine, root, effective, row = context
+        reason = BackupReason("save_edit", _row_version(row))
         stamp = (
             int(mtime_ns)
             if isinstance(mtime_ns, str) and mtime_ns.isdigit()
@@ -690,6 +662,7 @@ class SavesMixin(ApiBase):
                                 coerced_id,
                                 get_save_backup_keep(),
                                 files=files_only,
+                                reason=reason,
                             )
                         except GameSavesError as exc:
                             raise BackupFailed(str(exc)) from exc
@@ -727,6 +700,7 @@ class SavesMixin(ApiBase):
                                 self._save_backups_root(),
                                 coerced_id,
                                 get_save_backup_keep(),
+                                reason=reason,
                             )
                         except GameSavesError as exc:
                             raise BackupFailed(str(exc)) from exc

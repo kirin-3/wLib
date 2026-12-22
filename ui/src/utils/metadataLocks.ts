@@ -26,8 +26,8 @@ export const LOCK_FIELD_LABELS: Record<LockableField, string> = {
   developer: "Developer",
   engine: "Engine",
   cover_image_path: "Cover image",
-  overview: "Overview",
-  language: "Language",
+  overview: "Description",
+  language: "Languages",
   tags: "Tags",
   screenshots: "Screenshots",
   rating: "Site rating",
@@ -43,6 +43,9 @@ export interface FieldLockState {
   /** True when the whole-game `metadata_locked` switch is active. */
   byGame: boolean;
 }
+
+/** "Tags are locked", "Title is locked". */
+const areOrIs = (label: string): string => (label.endsWith("s") ? "are" : "is");
 
 export const isLockableField = (value: unknown): value is LockableField =>
   typeof value === "string" && LOCKABLE_FIELD_SET.has(value);
@@ -136,8 +139,8 @@ export const fieldLockButtonLabel = (
   const label = lockFieldLabel(field);
   if (state.byGame) {
     return state.direct
-      ? `${label} is protected by Lock all metadata (field lock saved)`
-      : `${label} is protected by Lock all metadata`;
+      ? `${label} ${areOrIs(label)} protected by Lock all metadata (field lock saved)`
+      : `${label} ${areOrIs(label)} protected by Lock all metadata`;
   }
   return state.direct ? `Unlock ${label.toLowerCase()}` : `Lock ${label.toLowerCase()}`;
 };
@@ -148,15 +151,15 @@ export const fieldLockDescription = (
 ): string => {
   const label = lockFieldLabel(field);
   if (state.byGame && state.direct) {
-    return `${label} is protected by Lock all metadata. Its individual lock stays saved when you turn off Lock all metadata.`;
+    return `${label} ${areOrIs(label)} protected by Lock all metadata. Its individual lock stays saved when you turn off Lock all metadata.`;
   }
   if (state.byGame) {
-    return `${label} is protected by Lock all metadata. Turn off Lock all metadata to change individual field locks.`;
+    return `${label} ${areOrIs(label)} protected by Lock all metadata. Turn off Lock all metadata to change individual field locks.`;
   }
   if (state.direct) {
-    return `${label} is locked against automatic refreshes, catalog fills, and source changes.`;
+    return `${label} ${areOrIs(label)} locked against automatic refreshes, catalog fills, and source changes.`;
   }
-  return `Automatic refreshes can update ${label.toLowerCase()} unless you edit or lock it.`;
+  return `Automatic refreshes can update ${label.toLowerCase()} unless you edit or lock the field.`;
 };
 
 export const resetDisabledReason = (

@@ -1,4 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+import type { GameSaveBackup } from "../services/api";
+import { dayTimeText } from "./dateText.ts";
+
 /** Retention can delete older backups. Never round or clamp an edit into a policy. */
 export function parseBackupLimit(draft: string): number | null {
   return /^[1-9][0-9]?$/.test(draft.trim()) ? Number(draft) : null;
@@ -54,11 +57,38 @@ export const getSaveActionState = (input: SaveActionInput): SaveActionState => {
 
 const BACKUP_NAME = /^(\d{4})-(\d{2})-(\d{2})_(\d{2})-(\d{2})-(\d{2})(?:-(\d+))?$/;
 
-// "2026-10-23_12-00-00" -> "2026-10-23 12:00:00"; a collision suffix shows as "(2)".
-export const formatBackupLabel = (name: string): string => {
+// A folder name is a local time. "2026-10-23_12-00-00" -> "Oct 23, 2026, 12:00:00 PM";
+// a second backup in the same second shows "(2)".
+export const formatBackupLabel = (name: string, locale?: string): string => {
   const match = BACKUP_NAME.exec(name);
   if (!match) return name;
   const [, year, month, day, hour, minute, second, suffix] = match;
-  const label = `${year}-${month}-${day} ${hour}:${minute}:${second}`;
+  const label = dayTimeText(`${year}-${month}-${day}T${hour}:${minute}:${second}`, { seconds: true, ...(locale ? { locale } : {}) });
   return suffix ? `${label} (${Number(suffix) + 1})` : label;
+};
+
+const plainVersion = (version: string | undefined): string => (version ?? "").trim().replace(/^v(?=\d)/i, "");
+
+const BACKUP_REASONS: Record<string, string> = {
+  manual: "Made by you",
+  restore: "Before a restore",
+  import: "Before an import",
+  version_switch: "Before a version switch",
+  uninstall: "Before an uninstall",
+  save_edit: "Before a save edit",
+};
+
+/**
+ * Why a backup was made and the game version at that time: "Before a restore ·
+ * version 0.9". Older backups have no recorded reason, and an unknown one can
+ * come from a newer wLib: both show only what is known.
+ */
+export const backupReasonText = (backup: Omit<GameSaveBackup, "name">): string => {
+  const version = plainVersion(backup.version);
+  const next = plainVersion(backup.next_version);
+  if (backup.kind === "version_switch" && version && next) return `Before the switch from version ${version} to ${next}`;
+  return [
+    (backup.kind && Object.hasOwn(BACKUP_REASONS, backup.kind) && BACKUP_REASONS[backup.kind]) || "",
+    version ? `version ${version}` : "",
+  ].filter(Boolean).join(" · ");
 };

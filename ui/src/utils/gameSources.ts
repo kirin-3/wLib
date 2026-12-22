@@ -87,9 +87,9 @@ export const RESET_FIELD_LABELS: Record<string, string> = {
   cover_image_path: "Cover image",
   rating: "Rating",
   engine: "Engine",
-  overview: "Overview",
+  overview: "Description",
   original_title: "Original title",
-  language: "Language",
+  language: "Languages",
 };
 
 export interface SourceRowViewModel {

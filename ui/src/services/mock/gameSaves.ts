@@ -12,6 +12,8 @@ const MOCK_SAVE_DETECTED: SaveLocation[] = [
 interface MockGameSavesState {
   override: string;
   backups: string[];
+  /** Why each backup was made; a name without an entry is a backup from an older wLib. */
+  reasons?: Record<string, Omit<GameSaveBackup, "name">>;
 }
 
 const readMockGameSaves = (): Record<string, MockGameSavesState> => {
@@ -46,12 +48,14 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
       // storage may be unavailable in a private window
     }
   };
-  const backups = (): GameSaveBackup[] => [...state.backups].sort().reverse().map((name) => ({ name }));
+  const backups = (): GameSaveBackup[] => [...state.backups].sort().reverse().map((name) => ({ name, ...state.reasons?.[name] }));
   const eligible = MOCK_SAVE_DETECTED.filter((entry) => entry.eligible);
   const effective = state.override || (eligible.length === 1 ? (eligible[0]?.path ?? "") : "");
-  const takeBackup = (): string => {
+  const takeBackup = (kind: string): string => {
     const name = mockBackupName(state.backups);
     state.backups.push(name);
+    const version = readMockGames().find((game) => game.id === gameId)?.version?.trim();
+    state.reasons = { ...state.reasons, [name]: { kind, ...(version ? { version } : {}) } };
     save();
     return name;
   };
@@ -80,7 +84,7 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
     }
     case "backup_game_saves": {
       if (!effective) return { success: false, mock: true, error: "Choose a saves folder first" };
-      const name = takeBackup();
+      const name = takeBackup(args[1] === "save_edit" ? "save_edit" : "manual");
       return { success: true, mock: true, message: "Backed up 2 file(s) (1.0 KB)", backup: name, backups: backups() };
     }
     case "import_game_saves":
@@ -89,7 +93,7 @@ export const mockGameSaves = (method: string, args: unknown[]): unknown => {
       if (method === "restore_game_saves_backup" && !state.backups.includes(String(args[1]))) {
         return { success: false, mock: true, error: "That backup no longer exists" };
       }
-      const name = takeBackup();
+      const name = takeBackup(method === "import_game_saves" ? "import" : "restore");
       return {
         success: true,
         mock: true,

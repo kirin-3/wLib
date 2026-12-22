@@ -2,7 +2,7 @@
 <!-- Game details → Info → "Where fields come from": one row per field with
      the reason its value won. "Compare" opens every listing's value, its
      site and how fresh it is, with Follow (this game uses that listing for
-     the field) and Copy (keep that text as your own value). Inherit goes back
+     the field) and Copy (keep that text as your own value). "Stop following" goes back
      to the global order. Reset runs in the parent, so the Info form stays in
      step. A locked field shows a lock that leads to the lock list. Compare on the cover shows each
      listing's cover as a small image, from the cover picker's addresses (they
@@ -22,6 +22,7 @@ import {
 } from "../utils/fieldOrder";
 import { isRemoteMediaAllowed } from "../utils/networkPolicy";
 import { fieldLockState, isLockableField, type LockableField } from "../utils/metadataLocks";
+import { dayText } from "../utils/dateText";
 import { notifyError, notifyUndo } from "../utils/toast";
 import FieldLockMark from "./FieldLockMark.vue";
 
@@ -119,7 +120,7 @@ const shortValue = (value: string): string => (value.length > 80 ? `${value.slic
 const freshness = (item: FieldCandidate): string => {
   const how = item.path && item.path !== "unknown" ? item.path : "";
   const when = item.observed_at ? new Date(item.observed_at) : null;
-  const date = when && !Number.isNaN(when.getTime()) ? when.toLocaleDateString() : "";
+  const date = when && !Number.isNaN(when.getTime()) ? dayText(item.observed_at) : "";
   if (how && date) return `${how}, seen ${date}`;
   return how || (date ? `seen ${date}` : "");
 };
@@ -238,7 +239,7 @@ const toggleCompare = (row: FieldExplanation) => {
                 {{ comparing === row.field ? "Hide" : `Compare (${row.candidates.length})` }}
               </button>
               <button v-if="row.choice || row.dormant_policy" type="button" class="fs-btn" :disabled="acting || busy"
-                :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Inherit</button>
+                :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Stop following</button>
               <button v-if="row.user_set && !row.locked" type="button" class="fs-btn" :disabled="acting || busy"
                 :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">Reset</button>
             </div>

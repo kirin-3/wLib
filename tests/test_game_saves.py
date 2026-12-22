@@ -11,6 +11,8 @@ import pytest
 
 from core import game_saves
 from core.game_saves import (
+    INFO_NOTE_SUFFIX,
+    BackupReason,
     GameSavesError,
     NothingToBackUpError,
     SaveLocation,
@@ -21,6 +23,7 @@ from core.game_saves import (
     list_backups,
     new_backup_name,
     prune_backups,
+    read_backup_reason,
     resolve_backup,
     resolve_effective_folder,
     validate_save_override,
@@ -205,6 +208,74 @@ def test_backup_copies_files_and_mtimes(tmp_path):
     assert int((backup / "1-1-LT1.save").stat().st_mtime) == 1_000_000_000
     assert (info.files, info.bytes, info.skipped_links) == (2, 2, 0)
     assert list_backups(game_backup_dir(str(root), 7)) == [info.name]
+
+
+def test_backup_reason_is_kept_and_leaves_with_its_backup(tmp_path):
+    saves = tmp_path / "saves"
+    _ = _write(saves / "1.save")
+    root = str(tmp_path / "backups")
+    folder = game_backup_dir(root, 7)
+
+    old = backup_saves(str(saves), root, 7, None, now=NOW).name
+    # A backup from before reasons were recorded says nothing.
+    assert read_backup_reason(folder, old) == {}
+    manual = backup_saves(
+        str(saves), root, 7, None, now=NOW, reason=BackupReason("manual", "0.9")
+    ).name
+    assert read_backup_reason(folder, manual) == {"kind": "manual", "version": "0.9"}
+    switch = backup_saves(
+        str(saves),
+        root,
+        7,
+        1,
+        now=NOW,
+        reason=BackupReason("version_switch", "0.9", "0.8"),
+    ).name
+    assert read_backup_reason(folder, switch) == {
+        "kind": "version_switch",
+        "version": "0.9",
+        "next_version": "0.8",
+    }
+    # Retention kept one backup: only its note stays, and it is not listed.
+    assert list_backups(folder) == [switch]
+    notes = [name for name in os.listdir(folder) if name.endswith(INFO_NOTE_SUFFIX)]
+    assert notes == [f".{switch}{INFO_NOTE_SUFFIX}"]
+
+
+def test_backup_reason_never_moves_to_another_backup(tmp_path):
+    saves = tmp_path / "saves"
+    _ = _write(saves / "1.save")
+    root = str(tmp_path / "backups")
+    folder = game_backup_dir(root, 7)
+    name = backup_saves(
+        str(saves), root, 7, None, now=NOW, reason=BackupReason("manual", "0.9")
+    ).name
+
+    # The same name, another folder: the note is not about this backup.
+    os.rename(os.path.join(folder, name), tmp_path / "elsewhere")
+    os.makedirs(os.path.join(folder, name))
+    assert read_backup_reason(folder, name) == {}
+
+    note = os.path.join(folder, f".{name}{INFO_NOTE_SUFFIX}")
+    for broken in ("not json", "[]", "{}"):
+        with open(note, "w", encoding="utf-8") as handle:
+            _ = handle.write(broken)
+        assert read_backup_reason(folder, name) == {}
+
+
+def test_backup_survives_a_reason_that_cannot_be_written(tmp_path, monkeypatch):
+    saves = tmp_path / "saves"
+    _ = _write(saves / "1.save")
+    root = str(tmp_path / "backups")
+
+    def no_note(*_args: object) -> None:
+        raise OSError("read-only")
+
+    monkeypatch.setattr(game_saves, "write_backup_note", no_note)
+    info = backup_saves(
+        str(saves), root, 7, None, now=NOW, reason=BackupReason("manual")
+    )
+    assert list_backups(game_backup_dir(root, 7)) == [info.name]
 
 
 @pytest.mark.skipif(not hasattr(os, "symlink"), reason="needs symlinks")

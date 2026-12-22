@@ -290,7 +290,7 @@ def test_saves_api_rejects_unknown_game_and_bad_backup_names(saves_api, tmp_path
 
 def test_saves_api_override_backup_import_restore_flow(saves_api, tmp_path):
     api, root = saves_api
-    game_id = _saves_game(tmp_path)
+    game_id = _saves_game(tmp_path, version="0.9")
     saves = tmp_path / "my-saves"
     _write_save(saves / "1.save", "one")
     _write_save(saves / "2.save", "two-old")
@@ -319,6 +319,10 @@ def test_saves_api_override_backup_import_restore_flow(saves_api, tmp_path):
 
     restored = api.restore_game_saves_backup(game_id, first["backup"])
     assert restored["success"] is True
+    # Newest first, each with its reason and the game version at that time.
+    assert [
+        (b["kind"], b.get("version")) for b in api.get_game_saves(game_id)["backups"]
+    ] == [("restore", "0.9"), ("import", "0.9"), ("manual", "0.9")]
     assert (saves / "2.save").read_text() == "two-old"
     assert (saves / "3.save").read_text() == "three"  # merge keeps other files
 

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type MoreMenuInput } from "./detailActions.ts";
+import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type FooterActionInput, type MoreMenuInput } from "./detailActions.ts";
 import { integrationsSummary } from "./launchIntegrations.ts";
 
 const f95 = { url: "https://f95zone.to/threads/1/", site: "f95", label: "F95 thread" };
@@ -39,7 +39,7 @@ test("an update that can start comes first and takes the first focus", () => {
   const items = moreMenuItems({ ...base, update: { kind: "download", version: "0.9.1" } });
   assert.deepEqual(items.slice(0, 2).map((item) => item.label), ["Download update 0.9.1", "Check for updates"]);
   assert.deepEqual(initialMoreMenuItem(items)?.action, { kind: "update" });
-  assert.equal(moreMenuItems({ ...base, update: { kind: "install", version: "2.0" } })[0]?.label, "Install update 2.0");
+  assert.equal(moreMenuItems({ ...base, update: { kind: "install", version: "2.0" } })[0]?.label, "Install update 2.0 from archive…");
   // Nothing else in the menu changes.
   assert.deepEqual(items.slice(1), moreMenuItems(base));
 });
@@ -60,11 +60,37 @@ test("Alt+U is the update shortcut; AltGr and Ctrl+Alt type letters", () => {
 
 test("the footer has one main action for each state, and a reason when it is off", () => {
   const state = { backingUpSaves: false, installed: true, running: false };
-  assert.equal(footerAction(state).label, "Play");
-  assert.equal(footerAction({ ...state, running: true }).label, "Stop");
-  assert.equal(footerAction({ ...state, installed: false }).id, "setup");
-  assert.equal(footerAction(state).blockedReason, undefined);
-  assert.match(footerAction({ ...state, backingUpSaves: true }).blockedReason ?? "", /backing up the saves/);
+  const of = (extra: Partial<FooterActionInput>) => footerAction({ ...state, ...extra });
+  const menu = (extra: Partial<FooterActionInput>) => of(extra).menu.map((item) => item.label);
+  assert.equal(of({}).label, "Play");
+  assert.equal(of({}).blockedReason, undefined);
+  assert.equal(of({ running: true }).label, "Stop");
+  assert.match(of({ backingUpSaves: true }).blockedReason ?? "", /backing up the saves/);
+
+  // Not installed, with a site to download from.
+  const download = { installed: false, canDownload: true };
+  assert.equal(of(download).label, "Download game");
+  assert.deepEqual(menu(download), ["Install from archive…", "Choose executable…"]);
+  // The button stays while its download runs, and says why it is off.
+  assert.equal(of({ ...download, downloadBlockedReason: "Downloading 12%" }).blockedReason, "Downloading 12%");
+  assert.equal(of({ ...download, downloadReady: true }).label, "Install game");
+
+  // Not installed and nothing to download: a title-only game, a store game.
+  assert.equal(of({ installed: false }).label, "Install from archive…");
+  assert.deepEqual(menu({ installed: false }), ["Choose executable…"]);
+
+  // The file of the executable is gone.
+  const missing = { exeMissing: true };
+  assert.equal(of(missing).label, "Choose executable…");
+  assert.equal(of(missing).hint, "The game file was not found");
+  assert.deepEqual(menu(missing), ["Install from archive…"]);
+  assert.deepEqual(menu({ ...missing, canDownload: true }), ["Download again", "Install from archive…"]);
+  assert.equal(of({ ...missing, canDownload: true, downloadBlockedReason: "Queued" }).menu[0]?.disabledReason, "Queued");
+  // The update button beside it already gets the game.
+  assert.deepEqual(menu({ ...missing, canDownload: true, hasUpdate: true }), []);
+  // A game that runs or backs up its saves is there.
+  assert.equal(of({ ...missing, running: true }).label, "Stop");
+  assert.equal(of({ ...missing, backingUpSaves: true }).id, "backup");
 });
 
 test("a running check shows progress and is not the first focus", () => {

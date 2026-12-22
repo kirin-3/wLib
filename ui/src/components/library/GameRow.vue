@@ -10,6 +10,7 @@ import {
   IconHeartFilled,
   IconLoader2,
   IconDownload,
+  IconFolderPlus,
   IconPlayerPlayFilled,
   IconPlayerStopFilled,
   IconPointFilled,
@@ -265,7 +266,7 @@ const onUpdateClick = (event: MouseEvent) => {
               aria-hidden="true"
             />
             <template v-else-if="!installed">
-              <IconDownload class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+              <IconFolderPlus class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
               <span>Set up</span>
             </template>
             <IconPlayerPlayFilled v-else class="w-4 h-4" aria-hidden="true" />

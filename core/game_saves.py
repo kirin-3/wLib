@@ -8,6 +8,7 @@ Everything here takes explicit paths so it can be tested against a temp dir.
 from __future__ import annotations
 
 import glob
+import json
 import os
 import re
 import shutil
@@ -16,7 +17,7 @@ import tempfile
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import TypedDict
+from typing import Literal, TypedDict, cast
 
 from core.database import get_setting
 from core.host_platform import (
@@ -81,6 +82,12 @@ BACKUP_NAME_PATTERN = re.compile(
 )
 BACKUP_TIMESTAMP_FORMAT = "%Y-%m-%d_%H-%M-%S"
 
+# Hidden notes next to a backup: where a restore goes (`core/api_mixins/saves.py`)
+# and why the backup was made. Both hold the backup folder's identity, so a later
+# backup that reuses the name never takes over an older note.
+SOURCE_NOTE_SUFFIX = ".source.json"
+INFO_NOTE_SUFFIX = ".info.json"
+
 
 class GameSavesError(Exception):
     """A save operation failed; the message is safe to show the user."""
@@ -99,6 +106,22 @@ class SaveLocation(TypedDict):
     type: str
     description: str
     eligible: bool
+
+
+# Why a backup was made. The UI names these kinds; it shows nothing for others.
+BackupKind = Literal[
+    "manual", "restore", "import", "version_switch", "uninstall", "save_edit"
+]
+
+
+@dataclass(frozen=True)
+class BackupReason:
+    """Why a backup was made, and the game version at that time ("" = unknown)."""
+
+    kind: BackupKind
+    version: str = ""
+    # Only for a version switch: the version that was started.
+    next_version: str = ""
 
 
 @dataclass
@@ -741,6 +764,77 @@ def new_backup_name(backup_dir: str, now: datetime | None = None) -> str:
     return stamp if highest < 0 else f"{stamp}-{highest + 1}"
 
 
+def backup_identity(path: str) -> list[int]:
+    info = os.stat(path, follow_symlinks=False)
+    return [info.st_dev, info.st_ino, info.st_ctime_ns]
+
+
+def backup_note_path(backup_dir: str, name: str, suffix: str) -> str:
+    return os.path.join(backup_dir, f".{name}{suffix}")
+
+
+def write_backup_note(
+    backup_dir: str, name: str, suffix: str, values: Mapping[str, object]
+) -> None:
+    """Write a hidden note for backup `name`. Raises OSError."""
+    note = {**values, "id": backup_identity(os.path.join(backup_dir, name))}
+    fd, temp = tempfile.mkstemp(prefix=".wlib-note-", dir=backup_dir)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(note, handle)
+        os.replace(temp, backup_note_path(backup_dir, name, suffix))
+    finally:
+        if os.path.lexists(temp):
+            os.remove(temp)
+    drop_stale_backup_notes(backup_dir)
+
+
+def read_backup_note(backup_dir: str, name: str, suffix: str) -> dict[str, object]:
+    """The note of backup `name`, or {} when it has none of its own."""
+    try:
+        with open(
+            backup_note_path(backup_dir, name, suffix), encoding="utf-8"
+        ) as handle:
+            note = cast(object, json.load(handle))
+        identity = backup_identity(os.path.join(backup_dir, name))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(note, dict):
+        return {}
+    data = cast(dict[str, object], note)
+    return data if data.get("id") == identity else {}
+
+
+def drop_stale_backup_notes(backup_dir: str) -> None:
+    """Notes of pruned backups are of no use; drop them."""
+    try:
+        entries = os.listdir(backup_dir)
+    except OSError:
+        return
+    for entry in entries:
+        for suffix in (SOURCE_NOTE_SUFFIX, INFO_NOTE_SUFFIX):
+            if not (entry.startswith(".") and entry.endswith(suffix)):
+                continue
+            if not os.path.isdir(os.path.join(backup_dir, entry[1 : -len(suffix)])):
+                try:
+                    os.remove(os.path.join(backup_dir, entry))
+                except OSError:
+                    pass
+
+
+def read_backup_reason(backup_dir: str, name: str) -> dict[str, str]:
+    """`kind`, `version` and `next_version` of a backup, each only when known.
+
+    A backup made before wLib recorded reasons has none.
+    """
+    note = read_backup_note(backup_dir, name, INFO_NOTE_SUFFIX)
+    return {
+        key: value
+        for key in ("kind", "version", "next_version")
+        if isinstance(value := note.get(key), str) and value
+    }
+
+
 def prune_backups(
     backup_dir: str, keep: int | None, protect: Collection[str] = ()
 ) -> list[str]:
@@ -909,6 +1003,7 @@ def backup_saves(
     now: datetime | None = None,
     files: Sequence[str] | None = None,
     on_created: Callable[[str], None] | None = None,
+    reason: BackupReason | None = None,
 ) -> BackupInfo:
     """Copy `saves_dir` into a new timestamped backup folder, then prune.
 
@@ -918,6 +1013,9 @@ def backup_saves(
     `on_created(name)` runs before the prune (for example to note where the
     backup came from). When it raises OSError, the new backup is removed,
     nothing is pruned, and the backup fails.
+
+    `reason` is recorded for the list of backups. It is only a label, so a
+    reason that cannot be written does not fail the backup.
 
     The copy lands in a `.partial` sibling and is renamed into place, so an
     interrupted or failed backup never looks like a real one.
@@ -972,7 +1070,24 @@ def backup_saves(
                 f"Backup failed: could not record its folder: {exc}"
             ) from exc
 
+    if reason is not None:
+        try:
+            write_backup_note(
+                backup_dir,
+                name,
+                INFO_NOTE_SUFFIX,
+                {
+                    "kind": reason.kind,
+                    "version": reason.version,
+                    "next_version": reason.next_version,
+                },
+            )
+        except OSError as exc:
+            print(f"Could not record why save backup {name} was made: {exc}")
+
     pruned = prune_backups(backup_dir, keep, protect={name, *protect})
+    if pruned:
+        drop_stale_backup_notes(backup_dir)
     return BackupInfo(
         name=name,
         path=final,
@@ -996,6 +1111,7 @@ def import_saves(
     now: datetime | None = None,
     backup_files: Sequence[str] | None = None,
     on_backup: Callable[[str], None] | None = None,
+    backup_reason: BackupReason | None = None,
 ) -> ImportInfo:
     """Merge `source` into `saves_dir`: same-named files are overwritten.
 
@@ -1067,6 +1183,7 @@ def import_saves(
                 now=now,
                 files=backup_files,
                 on_created=on_backup,
+                reason=backup_reason,
             )
         except NothingToBackUpError:
             backup = None

@@ -148,9 +148,9 @@ const start = async () => {
             <select id="move-destination" v-model="choice" class="files-input w-full text-sm" @change="onChoice">
               <option value="">Choose a folder</option>
               <option v-for="folder in folders" :key="folder.path" :value="folder.path">{{ folder.path }}{{ folder.free_bytes !== null ? ` (${formatBytes(folder.free_bytes)} free)` : "" }}</option>
-              <option :value="OTHER">{{ otherFolder ? `Other folder: ${otherFolder}` : "Other folder..." }}</option>
+              <option :value="OTHER">{{ otherFolder ? `Other folder: ${otherFolder}` : "Other folder…" }}</option>
             </select>
-            <button v-if="choice === OTHER" type="button" class="ui-action-btn files-btn mt-2 px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="pickOther">Browse...</button>
+            <button v-if="choice === OTHER" type="button" class="ui-action-btn files-btn mt-2 px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface" @click="pickOther">Browse…</button>
           </div>
 
           <p v-if="loading" class="text-sm" style="color: var(--text-muted)">Checking the game folders…</p>
@@ -173,7 +173,7 @@ const start = async () => {
                   <div v-if="entry.target && !planProblem(entry)" class="mt-1 text-xs" style="color: var(--text-muted)">To <PathText :path="entry.target" />{{ entry.same_device ? " (same drive)" : " (copied to another drive)" }}</div>
                   <div v-if="planProblem(entry)" class="files-reason mt-1 text-xs" role="note">{{ planProblem(entry) }}</div>
                 </div>
-                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="`Change the folder of ${entry.title}`" @click="changeRoot(entry)">Change...</button>
+                <button v-if="entry.root && !entry.blocked_reason" type="button" class="ui-action-btn files-btn px-3 py-1.5 rounded-lg text-sm font-medium ui-hover-surface shrink-0" :aria-label="`Change the folder of ${entry.title}`" @click="changeRoot(entry)">Change…</button>
               </div>
             </li>
           </ul>

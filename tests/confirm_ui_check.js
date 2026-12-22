@@ -28,7 +28,7 @@ async page => {
     await page.locator('[data-game-id="1"]').click();
     const detail = page.getByRole('dialog').filter({has:page.getByRole('tablist',{name:'Game details'})});
     await detail.getByRole('tab',{name:'Launch',exact:true}).click();
-    await detail.locator('.launch-target-row').filter({hasText:'Part two'}).getByRole('button',{name:'Remove'}).click(); await answer('Remove launch target');
+    await detail.locator('.launch-target-row').filter({hasText:'Part two'}).getByRole('button',{name:'Remove from list'}).click(); await answer('Remove "Part two" from the list?');
     await detail.getByRole('tab',{name:'Notes',exact:true}).click();
     await detail.locator('li').filter({hasText:'guide.txt'}).getByRole('button',{name:'Remove'}).click(); await answer('Remove attachment');
     await detail.getByRole('tab',{name:'Info',exact:true}).click();

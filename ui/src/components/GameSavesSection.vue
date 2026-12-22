@@ -3,7 +3,7 @@
 import { computed, ref, useId, watch } from "vue";
 import { IconFolderOpenFilled, IconLoader2, IconRefresh } from "@tabler/icons-vue";
 import { api, type GameSavesResponse } from "../services/api";
-import { formatBackupLabel, getSaveActionState } from "../utils/gameSaves";
+import { backupReasonText, formatBackupLabel, getSaveActionState } from "../utils/gameSaves";
 import { notify, notifyError } from "../utils/toast";
 import PathStatus from "./PathStatus.vue";
 
@@ -264,11 +264,13 @@ const busyText = computed(() => {
               type="button"
               class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
+              :aria-label="`Open folder: ${entry.description}`"
               @click="open(entry.path)"
             >
-              Open
+              Open folder
             </button>
             <button
+              v-if="entry.path !== saves.effective"
               type="button"
               class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
@@ -292,7 +294,7 @@ const busyText = computed(() => {
           @click="open(saves.effective)"
         >
           <IconFolderOpenFilled class="ui-action-icon" />
-          Open
+          Open folder
         </button>
         <button
           type="button"
@@ -301,7 +303,7 @@ const busyText = computed(() => {
           :aria-describedby="actions.canBackup ? undefined : blockedReason"
           @click="backup"
         >
-          Backup
+          Back up
         </button>
         <button
           type="button"
@@ -349,23 +351,28 @@ const busyText = computed(() => {
             class="flex items-center gap-2 rounded-lg p-2"
             style="background: var(--bg-raised); border: 1px solid var(--border)"
           >
-            <span class="flex-1 min-w-0 truncate text-sm" style="color: var(--text-primary)" :title="item.name">
-              {{ formatBackupLabel(item.name) }}
-            </span>
+            <div class="flex-1 min-w-0" :title="item.name">
+              <p class="truncate text-sm" style="color: var(--text-primary)">{{ formatBackupLabel(item.name) }}</p>
+              <p v-if="backupReasonText(item)" class="text-xs" style="color: var(--text-secondary)" data-testid="save-backup-reason">
+                {{ backupReasonText(item) }}
+              </p>
+            </div>
             <button
               type="button"
               class="saves-btn !py-1 !text-xs"
               :disabled="busy !== ''"
+              :aria-label="`Open folder: backup of ${formatBackupLabel(item.name)}`"
               @click="openBackup(item.name)"
             >
-              Open
+              Open folder
             </button>
             <button
               type="button"
               class="saves-btn !py-1 !text-xs"
               :disabled="!actions.canRestore"
-          :aria-describedby="actions.canRestore ? undefined : blockedReason"
-              :title="actions.canRestore ? 'Merge this backup into the saves folder' : actions.message"
+              :aria-label="`Restore the backup of ${formatBackupLabel(item.name)}`"
+              :aria-describedby="actions.canRestore ? undefined : blockedReason"
+              :title="actions.canRestore ? undefined : actions.message"
               @click="restore(item.name)"
             >
               {{ restoring === item.name ? "Restoring…" : "Restore" }}
@@ -373,7 +380,7 @@ const busyText = computed(() => {
           </li>
         </ul>
         <p class="text-xs mt-2" style="color: var(--text-muted)">
-          {{ keepLabel }} Change this in Settings. Restore and Import add to your current saves and back them up first.
+          {{ keepLabel }} Change this in Settings. Restore and Import replace saves that have the same file name and keep the others. wLib backs up your current saves first.
         </p>
       </div>
     </div>

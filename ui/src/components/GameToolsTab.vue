@@ -44,6 +44,7 @@ import {
   takeAutoScan,
   type DecensorAction,
 } from "../utils/unityDecensor";
+import { dayTimeText } from "../utils/dateText";
 import { formatLabel } from "../utils/rpgmSaveEditor";
 import { notify, notifyError } from "../utils/toast";
 import RpgmSaveEditor from "./modals/RpgmSaveEditor.vue";
@@ -276,10 +277,6 @@ const openEditor = (file: string): void => {
   editorOpen.value = true;
 };
 
-const formatSlotTime = (iso: string): string => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-};
 const unity = computed(() => tools.value?.unity ?? null);
 const selectedBuild = computed(() => builds.value.find((build) => build.id === buildId.value) ?? null);
 const filteredBuilds = computed(() => builds.value.filter((build) => build.major === major.value));
@@ -645,7 +642,7 @@ const useExtractedChecked = computed({
                 Slot {{ slot.slot }}<span v-if="slot.format" class="text-xs" style="color: var(--text-muted)"> · {{ formatLabel(slot.format) }}</span><span v-if="slot.title" class="text-xs" style="color: var(--text-muted)"> · {{ slot.title }}</span>
               </p>
               <p class="text-xs" style="color: var(--text-muted)">
-                {{ formatSlotTime(slot.modified) }}<span v-if="slot.playtime"> · {{ slot.playtime }}</span>
+                {{ dayTimeText(slot.modified) }}<span v-if="slot.playtime"> · {{ slot.playtime }}</span>
               </p>
             </div>
             <button type="button" class="tools-btn ui-action-btn" :disabled="isBusy" @click="openEditor(slot.file)">Open</button>

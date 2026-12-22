@@ -10,6 +10,7 @@ import { focusCandidates } from "../../utils/spatialFocus";
 import { startPoller, type Poller } from "../../utils/polling";
 import { detailCoverFit, gameCoverSrc, gameCoverError } from "../../utils/gameCover";
 import { detailFacts, type DetailFact } from "../../utils/detailFacts";
+import { dayText, dayTimeText } from "../../utils/dateText";
 import { removedTagsMessage, restoreTag, type RemovedTag } from "../../utils/removedTags";
 import ListingPreview from "../ListingPreview.vue";
 import GameFieldSources from "../GameFieldSources.vue";
@@ -22,7 +23,7 @@ import FieldLockMark from "../FieldLockMark.vue";
 import GameCoverPicker from "../GameCoverPicker.vue";
 import { contentLabel } from "../../utils/galleryChoice";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
-import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Ref } from "vue";
+import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Component, type Ref } from "vue";
 import { useEventListener } from "../../composables/useEventListener";
 import { useRouter } from "vue-router";
 import { sandboxSwitchState, networkSwitchState } from "../../utils/sandbox";
@@ -52,8 +53,10 @@ import {
   IconChevronDown,
   IconChevronUp,
   IconExternalLinkFilled,
+  IconFileZip,
   IconFlameFilled,
   IconFolderOpenFilled,
+  IconPackage,
   IconPaletteFilled,
   IconPlayerPlayFilled,
   IconPlayerStopFilled,
@@ -98,7 +101,7 @@ import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
 import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
-import { footerAction, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type MoreMenuItem } from "../../utils/detailActions";
+import { footerAction, INSTALL_UPDATE_LABEL, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, type FooterAction, type MoreMenuItem } from "../../utils/detailActions";
 import { placePopover } from "../../utils/popoverPlacement";
 import { integrationsSummary } from "../../utils/launchIntegrations";
 import {
@@ -131,14 +134,14 @@ import { getSafeNotesLinkUrl, noteLinkUrl, noteLinkLabel, noteLinkHost, hasNoteL
 import { openInstallArchive } from "../../utils/installArchive";
 import MenuButton, { type MenuButtonItem } from "../MenuButton.vue";
 import {useUpdateDownloads} from "../../composables/useUpdateDownloads";
-import { gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
+import { awaitsSeedAnswer, gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
 import { gameCheckLine, updateKeepsText, updateModsNote } from "../../utils/gameUpdateStatus";
 const updateDownloads = useUpdateDownloads();
 import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
-import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isVersionLaunchTarget, launchTargetDisplayLabel, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, weightedRating, type GameOwnership } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isVersionLaunchTarget, forgetTargetText, launchTargetDisplayLabel, launchTargetVersionBadge, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
   DEVELOPMENT_STATUS_LABELS,
@@ -999,7 +1002,7 @@ const openSingleMigrate = async (event?: Event) => {
       return;
     }
     if (!result) {
-      notifyError("No catalog match data returned for this game.");
+      notifyError("Could not match this game.");
       return;
     }
     migrateReviewEntries.value = [
@@ -1859,6 +1862,41 @@ const launchModeUnavailableOnPlatform = computed(
 // The footer Play launches the primary executable, so it needs a path to launch.
 const needsSetup = computed(() => !exePath.value.trim());
 
+// Play starts another launch target when the file of the default one is gone
+// (core/game_launch.py), so only a game with no file at all is missing.
+// Kept versions do not stand in for the default.
+const missingExePath = ref("");
+const exeMissing = computed(() => !!missingExePath.value && missingExePath.value === exePath.value.trim());
+let exeCheckId = 0;
+const checkExeExists = async () => {
+  const request = ++exeCheckId;
+  const path = exePath.value.trim();
+  if (!isOpen.value || !path || props.isRunning) {
+    if (!path || !isOpen.value) missingExePath.value = "";
+    return;
+  }
+  const others = launchTargets.value.filter((target) => !isVersionLaunchTarget(target)).map((target) => target.exe_path);
+  let found = false;
+  try {
+    for (const candidate of [path, ...others]) {
+      const result = await api.checkPath(candidate, "file");
+      if (request !== exeCheckId) return;
+      // Only a clear "no" counts: without an answer the button stays Play.
+      if (result?.ok !== false) { found = true; break; }
+    }
+  } catch (error) {
+    console.warn("Could not check the executable", error);
+    found = true;
+  }
+  if (request === exeCheckId) missingExePath.value = found ? "" : path;
+};
+// After the form took the values of the record ("post"), so it checks the path that shows.
+watch(
+  () => [isOpen.value, props.game?.id, props.game?.exe_path, props.isRunning, launchTargets.value] as const,
+  () => { void checkExeExists(); },
+  { immediate: true, flush: "post" },
+);
+
 const hasUpdate = computed(() => hasAvailableUpdate({
   exe_path: exePath.value.trim(),
   version: version.value,
@@ -2083,12 +2121,11 @@ const sourceBenefitText = (source: { site: string; externalId: string; canAttach
   return found ? describeSuggestion(found.benefits, found.observed) : "";
 };
 
-const weightedRatingNote = computed(() => {
-  const { rating, ratingCount: count } = gameRating.value;
-  const score = weightedRating({ rating, rating_count: count });
-  if (score === null || count === null) return "";
-  const noun = count === 1 ? "review" : "reviews";
-  return `${count.toLocaleString("en-US")} ${noun} · adjusted ${score.toFixed(2)}`;
+// The rating adjusted for the review count only orders and filters the library,
+// which shows it on the cards then, so it is not repeated here.
+const ratingNote = computed(() => {
+  const count = gameRating.value.ratingCount;
+  return count ? `${count.toLocaleString("en-US")} ${count === 1 ? "review" : "reviews"}` : "";
 });
 
 // Overview shows the game's description read-only, four lines at first.
@@ -2144,10 +2181,10 @@ const displayedDevStatus = computed(() =>
 const facts = computed<DetailFact[]>(() => {
   const translation = parseTranslationStatus(translationStatus.value);
   return detailFacts({
-    rating: { label: gameRating.value.label, value: gameRating.value.value, note: weightedRatingNote.value },
+    rating: { label: gameRating.value.label, value: gameRating.value.value, note: ratingNote.value },
     playtimeSeconds: props.game?.playtime_seconds,
-    lastPlayed: props.game?.last_played ? formatLastPlayed(props.game.last_played) : "",
-    releaseDate: releaseDate.value,
+    lastPlayed: dayText(props.game?.last_played),
+    releaseDate: dayText(releaseDate.value),
     languages: language.value,
     translation: translation ? TRANSLATION_STATUS_LABELS[translation] : "",
     development: {
@@ -2895,6 +2932,8 @@ onMounted(() => {
   onWebviewReady(() => { void loadTagColors().catch(console.error); });
 });
 useEventListener(document, "mousedown", handleOutsideClick);
+// The user can bring the file back in another window: a connected drive, a restored folder.
+useEventListener(window, "focus", () => { if (isOpen.value) void checkExeExists(); });
 useEventListener(window, "wlib-playtime-tick", handleJournalTick);
 useEventListener(window, "wlib-refresh-library", handleJournalRefresh);
 
@@ -3400,6 +3439,11 @@ const getModFromThread = () => {
 // Why "Download update" is off; "" when it is on. The footer says it in the same words.
 const downloadBlockedReason = computed(() =>
   hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? "Stop the game to update" : "");
+// A finished download that waits for the install. A torrent can still wait for
+// the answer about seeding, which the Downloads page asks.
+const needsSeedAnswer = computed(() => !!downloadJob.value && awaitsSeedAnswer(downloadJob.value));
+const readyJob = computed(() =>
+  downloadJob.value?.state === "ready" && !needsSeedAnswer.value ? downloadJob.value : undefined);
 const updateBlockedReason = computed(() => (canDownloadUpdate.value ? downloadBlockedReason.value : ""));
 // An update that can start now: first in the More menu, and Alt+U opens it.
 const updateReady = computed(() => hasUpdate.value && !updateBlockedReason.value);
@@ -3417,17 +3461,8 @@ const updateMainTitle = computed(() => {
     : "Install the new version from a downloaded archive.";
   return [action, updateModsNote(enabledMods.value), "(Alt+U)"].filter(Boolean).join(" ");
 });
-const setupMenuItems: MenuButtonItem[] = [
-  { id: "install", label: "Install from archive", icon: IconDownload },
-  { id: "exe", label: "Choose executable" },
-];
-const chooseSetupMenuItem = (id: string) => {
-  if (!props.game) return;
-  if (id === "install") openInstallArchive({ gameId: props.game.id });
-  else if (id === "exe") selectTab("Launch");
-};
 const updateMenuItems = computed<MenuButtonItem[]>(() => [
-  ...(canDownloadUpdate.value ? [{ id: "install", label: "Install update", icon: IconDownload }] : []),
+  ...(canDownloadUpdate.value ? [{ id: "install", label: INSTALL_UPDATE_LABEL, icon: IconFileZip }] : []),
   { id: "skip", label: `Skip version ${latestVersion.value}`, disabled: savingSkip.value },
 ]);
 const runUpdateMain = () => {
@@ -3834,7 +3869,13 @@ const deleteLaunchTarget = async (target: LaunchTarget) => {
   if (deletingTargetId.value !== null) return;
   if (!props.game || typeof props.game.id !== "number") return;
   const gameId = props.game.id;
-  if (!(await confirmAction({ title: "Remove launch target", message: `Remove launch target "${target.label}"?`, confirmLabel: "Remove", danger: true }))) return;
+  const file = await api.checkPath(target.exe_path, "file").catch(() => null);
+  if (!isCurrentGame(gameId)) return;
+  const text = forgetTargetText(target, {
+    fileFound: file?.ok === true,
+    canUninstall: isVersionLaunchTarget(target) && !versionWarnings.value[target.id],
+  });
+  if (!(await confirmAction({ ...text, confirmLabel: "Remove from list" }))) return;
   deletingTargetId.value = target.id;
   try {
     const res = await api.deleteLaunchTarget(target.id);
@@ -4069,15 +4110,43 @@ const footerMain = computed(() => footerAction({
   backingUpSaves: !!props.backingUpSaves,
   installed: !needsSetup.value,
   running: !!props.isRunning,
+  exeMissing: exeMissing.value,
+  canDownload: canDownloadUpdate.value,
+  downloadBlockedReason: needsSeedAnswer.value ? downloadStatusText.value : downloadBlockedReason.value,
+  downloadReady: readyJob.value !== undefined,
+  hasUpdate: hasUpdate.value,
 }));
+const FOOTER_ICONS: Record<FooterAction["id"], Component> = {
+  backup: IconLoader2,
+  download: IconDownload,
+  "install-ready": IconPackage,
+  archive: IconFileZip,
+  exe: IconFolderOpenFilled,
+  stop: IconPlayerStopFilled,
+  play: IconPlayerPlayFilled,
+};
+const footerMenuItems = computed<MenuButtonItem[]>(() =>
+  footerMain.value.menu.map((item) => ({ ...item, icon: FOOTER_ICONS[item.id] })));
+/** Open Launch at the path field, so this also does something when the tab is open. */
+const chooseExecutable = () => {
+  selectTab("Launch");
+  void nextTick(() => modalRef.value?.querySelector<HTMLElement>("#detail-exe")?.focus());
+};
+const runFooterAction = (id: FooterAction["id"]) => {
+  if (!props.game) return;
+  if (id === "download") updateDownloads.open(props.game);
+  else if (id === "install-ready") { if (readyJob.value) void updateDownloads.install(readyJob.value); }
+  else if (id === "archive") openInstallArchive({ gameId: props.game.id });
+  else if (id === "exe") chooseExecutable();
+  else if (id === "stop") emit("stop", props.game.id);
+  else if (id === "play") launchGame();
+};
 const runFooterMain = () => {
-  if (!props.game || footerMain.value.blockedReason) return;
-  if (footerMain.value.id === "setup") {
-    // Focus goes to the field to fill in, so this also does something when the Launch tab is open.
-    selectTab("Launch");
-    void nextTick(() => modalRef.value?.querySelector<HTMLElement>("#detail-exe")?.focus());
-  } else if (footerMain.value.id === "stop") emit("stop", props.game.id);
-  else launchGame();
+  if (!footerMain.value.blockedReason) runFooterAction(footerMain.value.id);
+};
+const chooseFooterMenuItem = (id: string) => {
+  const item = footerMain.value.menu.find((entry) => entry.id === id);
+  if (item && !item.disabled) runFooterAction(item.id);
 };
 watch([footerMain, updateReady], () => { void nextTick(refreshControllerHints); });
 
@@ -4184,26 +4253,6 @@ const removeTag = async (tag: string) => {
   offerTagUndo(gameId);
 };
 
-const formatLastPlayed = (dateString: string | null | undefined): string => {
-  if (!dateString) return "Never";
-  return new Date(dateString).toLocaleDateString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-  });
-};
-
-const formatTimestamp = (dateString: string | null | undefined): string => {
-  if (!dateString) return "Unknown";
-  return new Date(dateString).toLocaleString(undefined, {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-  });
-};
-
 const loadCheatEngineStatus = async () => {
   try {
     const ceCheck = await api.isCheatEngineInstalled();
@@ -4254,14 +4303,14 @@ const executableModifiedDisplay = computed(() => {
   if (loadingExecutableModifiedAt.value) return "Loading…";
   if (!executableModifiedKnown.value) return "Unknown";
   if (!executableModifiedAt.value) return "Unavailable";
-  return formatTimestamp(executableModifiedAt.value);
+  return dayTimeText(executableModifiedAt.value);
 });
 
 const threadMainPostEditedDisplay = computed(() => {
   const lastEditAt = props.game?.thread_main_post_last_edit_at || null;
   const checkedAt = props.game?.thread_main_post_checked_at || null;
 
-  if (lastEditAt) return formatTimestamp(lastEditAt);
+  if (lastEditAt) return dayTimeText(lastEditAt);
   if (checkedAt) return "Not edited";
   return "Unknown";
 });
@@ -4692,25 +4741,7 @@ const removeAttachment = async (name: string) => {
                   <FieldSaveFeedback v-else-if="hasError('collections')" v-bind="feedbackOf('collections')" class="mt-2" />
                 </div>
               </div>
-              <MenuButton
-                v-if="needsSetup && canDownloadUpdate"
-                split
-                class="update-menu"
-                :items="setupMenuItems"
-                menu-label="More setup actions"
-                button-label="More setup actions"
-                :main-disabled="hasUnfinishedDownload"
-                :main-disabled-reason="downloadStatusText"
-                :main-title="hasUnfinishedDownload ? downloadStatusText : undefined"
-                @main="runUpdateMain"
-                @select="chooseSetupMenuItem"
-              >
-                <template #main>
-                  <IconDownload class="ui-action-icon" aria-hidden="true" />
-                  Download game
-                </template>
-              </MenuButton>
-              <!-- The update split button sits in the footer next to Play. -->
+              <!-- The buttons that get, update and start the game are in the footer. -->
               <template v-if="game?.update_checks_off">
                 <span class="text-sm" style="color: var(--text-secondary)">Update checks off</span>
                 <button type="button" class="modal-toolbar-action ui-action-btn" @click="resumeChecks">Resume update checks</button>
@@ -4745,16 +4776,6 @@ const removeAttachment = async (name: string) => {
                 <IconRefresh v-if="updateCheckState.running" class="update-check-status-icon animate-spin" aria-hidden="true" />
                 {{ updateCheckState.running ? "Checking for updates…" : updateCheckState.message }}
               </p>
-              <button
-                v-if="needsSetup && props.game && !canDownloadUpdate"
-                @click="openInstallArchive({ gameId: props.game.id })"
-                class="modal-toolbar-action ui-action-btn"
-                style="color: var(--text-primary)"
-                title="Install this game from a downloaded archive"
-              >
-                <IconDownload class="ui-action-icon" />
-                Install from archive
-              </button>
             </div>
           </div>
         </div>
@@ -4797,7 +4818,7 @@ const removeAttachment = async (name: string) => {
           </dl>
 
           <section v-if="synopsisText" class="detail-synopsis" aria-labelledby="detail-synopsis-heading" data-testid="detail-synopsis">
-            <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">About this game</h3>
+            <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">Description</h3>
             <p
               id="detail-synopsis-text"
               ref="synopsisEl"
@@ -5029,10 +5050,10 @@ const removeAttachment = async (name: string) => {
                 data-testid="migrate-source-btn"
                 :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
                 :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
+                :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find another source, or replace or unlink the thread of this game')"
                 @click="openSingleMigrate"
               >
-                {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
+                {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Change source…" }}
               </button>
               <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
             </div>
@@ -5408,12 +5429,12 @@ const removeAttachment = async (name: string) => {
                 <div v-if="matchRejectionCount" class="flex items-center gap-2" data-testid="match-rejections">
                   <details class="detail-help-text min-w-0">
                     <summary class="cursor-pointer" tabindex="0">
-                      {{ matchRejectionCount === 1 ? "1 rejected catalog ID" : `${matchRejectionCount} rejected catalog IDs` }}
+                      {{ matchRejectionCount === 1 ? "1 rejected match" : `${matchRejectionCount} rejected matches` }}
                     </summary>
                     <ul class="mt-1 max-h-40 overflow-y-auto break-words">
                       <li v-for="id in rejectedIds" :key="id">{{ id }}</li>
                     </ul>
-                    <p v-if="rejectedIds.length < matchRejectionCount">IDs from disabled sites are hidden.</p>
+                    <p v-if="rejectedIds.length < matchRejectionCount">Matches from sites that are turned off do not show here.</p>
                   </details>
                   <button
                     type="button"
@@ -5438,10 +5459,10 @@ const removeAttachment = async (name: string) => {
                     data-testid="migrate-source-btn"
                     :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
                     :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                    :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
+                    :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find another source, or replace or unlink the thread of this game')"
                     @click="openSingleMigrate"
                   >
-                    {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
+                    {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Change source…" }}
                   </button>
                   <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
                 </template>
@@ -5627,12 +5648,7 @@ const removeAttachment = async (name: string) => {
                       <div class="launch-target-main">
                         <div class="launch-target-name-row">
                           <span class="launch-target-name">{{ launchTargetDisplayLabel(target) }}</span>
-                          <span
-                            v-if="isVersionLaunchTarget(target)"
-                            class="launch-target-version-badge"
-                          >
-                            {{ target.version ? `v${target.version.replace(/^v(?=\d)/i, "")}` : "Version" }}
-                          </span>
+                          <span v-if="launchTargetVersionBadge(target)" class="launch-target-version-badge">{{ launchTargetVersionBadge(target) }}</span>
                         </div>
                         <div class="launch-target-path" :title="target.exe_path">
                           {{ target.exe_path }}
@@ -5676,21 +5692,21 @@ const removeAttachment = async (name: string) => {
                         >
                           {{ makingDefaultTargetId === target.id ? "Switching…" : "Make default" }}
                         </button>
-                        <template v-if="isVersionLaunchTarget(target)">
-                          <span v-if="versionWarnings[target.id]" class="text-xs">{{ versionWarnings[target.id] }}</span>
-                          <button v-else class="launch-target-action" @click="fileAction('uninstall', target.id)">Uninstall this version</button>
-                        </template>
                         <button @click="startEditLaunchTarget(target)" class="launch-target-action">
                           Edit
                         </button>
+                        <!-- Neutral: it forgets the entry and deletes no file. -->
                         <button
                           @click="deleteLaunchTarget(target)"
                           :disabled="deletingTargetId === target.id"
                           class="launch-target-action"
-                          style="color: var(--danger-text)"
                         >
-                          {{ deletingTargetId === target.id ? "Removing…" : "Remove" }}
+                          {{ deletingTargetId === target.id ? "Removing…" : "Remove from list" }}
                         </button>
+                        <template v-if="isVersionLaunchTarget(target)">
+                          <span v-if="versionWarnings[target.id]" class="text-xs">{{ versionWarnings[target.id] }}</span>
+                          <button v-else class="launch-target-action launch-target-action--danger" @click="fileAction('uninstall', target.id)">Uninstall this version…</button>
+                        </template>
                       </div>
                     </div>
                   </div>
@@ -5836,7 +5852,7 @@ const removeAttachment = async (name: string) => {
                 </label>
                 <p v-if="!steamState.eligible" id="detail-steam-note" class="text-xs" style="color:var(--text-secondary)">{{ steamIneligibleNote(steamState.reason) }}</p>
                 <p v-else id="detail-steam-note" class="text-xs" style="color:var(--text-secondary)">{{ steamStateLabel(steamState.state) }}</p>
-                <p v-if="steamState.eligible && steamState.mode === 'all-installed'" class="text-xs" style="color:var(--text-secondary)">All installed games are included; this mark is saved for marked mode.</p>
+                <p v-if="steamState.eligible && steamState.mode === 'all-installed'" class="text-xs" style="color:var(--text-secondary)">Settings puts all installed games in Steam. This switch counts only when you choose "Only marked games" there.</p>
               </section>
 
               <section v-if="isOpen && game && platformCapabilities.companion_tools" class="integration-group space-y-2">
@@ -5918,9 +5934,8 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--warning-text)"
               >
-                This stored launch mode is unavailable on
-                {{ platformCapabilities.platform }}. Choose Auto detect to
-                launch on this platform. The stored value stays until you choose another mode.
+                This mode does not work on {{ platformCapabilities.platform === "windows" ? "Windows" : "Linux" }}. Choose Auto detect to
+                start the game here. wLib keeps the old choice until you choose another mode.
               </p>
               <p
                 v-if="rpgmakerLinuxModeUnavailable"
@@ -5991,7 +6006,7 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Isolate this game's save files and dependencies from the global prefix.
+                  A Wine prefix is the folder where Wine keeps the saves, settings and runtime files of its games. With a custom one, this game keeps them apart from your other games.
                 </p>
                 <FieldSaveFeedback v-if="hasError('custom_prefix') && !useCustomPrefix" v-bind="feedbackOf('custom_prefix')" class="mt-1" />
                 <div v-if="useCustomPrefix" class="mt-3 p-4 rounded-lg space-y-4" style="background: var(--bg-inset); border: 1px dashed var(--border);">
@@ -6049,7 +6064,7 @@ const removeAttachment = async (name: string) => {
               </label>
               <FieldSaveFeedback v-if="hasError('sandbox_enabled')" v-bind="feedbackOf('sandbox_enabled')" />
               <p id="detail-sandbox-note" class="text-xs" style="color:var(--text-secondary)">{{ sandboxSwitchState(resolvedPlayer, sandboxStatus).note }} <button v-if="sandboxSwitchState(resolvedPlayer, sandboxStatus).needsSettings" class="underline" style="color:var(--brand-text)" @click="closeAndNavigate('/settings#sandbox')">Set up</button></p>
-              <p v-if="sandboxEnabled && showWineProtonControls" class="text-xs" style="color:var(--text-secondary)">Sandboxed Wine/Proton games use their own Wine prefix unless a custom prefix is set. Sandboxed Proton games create a temporary runtime copy on each launch and cannot use Cheat Engine auto-injection.</p>
+              <p v-if="sandboxEnabled && showWineProtonControls" class="text-xs" style="color:var(--text-secondary)">In the sandbox, a Wine or Proton game uses its own Wine prefix unless you set a custom one. A Proton game also makes a temporary copy of its runtime at each start, and Cheat Engine does not start with it.</p>
               <div class="flex flex-wrap gap-2">
                 <button class="modal-btn" @click="openSandboxFolder">Open sandbox folder</button>
               </div>
@@ -6160,7 +6175,7 @@ const removeAttachment = async (name: string) => {
                   </label>
                 </div>
                 <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Enable this if the game has unreadable text (Mojibake) or crashes due to missing Japanese fonts.
+                  Turn this on if the game shows unreadable text or crashes because Japanese fonts are missing.
                 </p>
                 <FieldSaveFeedback v-if="hasError('run_japanese_locale')" v-bind="feedbackOf('run_japanese_locale')" class="mt-1" />
                 <p
@@ -6220,7 +6235,7 @@ const removeAttachment = async (name: string) => {
               <div v-if="showCheatEngineRow">
                 <div class="flex items-center gap-2">
                   <span class="text-sm font-medium" style="color: var(--text-primary)">
-                    Auto-Launch & Inject Cheat Engine
+                    Start Cheat Engine with the game
                   </span>
                   <span
                     v-if="!ceInstalled"
@@ -6238,8 +6253,8 @@ const removeAttachment = async (name: string) => {
                     <input
                       type="checkbox"
                       v-model="autoInjectCe"
-                      aria-label="Auto-Launch & Inject Cheat Engine"
-                      :aria-describedby="ceInstalled ? undefined : 'detail-ce-missing'"
+                      aria-label="Start Cheat Engine with the game"
+                      :aria-describedby="ceInstalled ? 'detail-ce-help' : 'detail-ce-missing detail-ce-help'"
                       :disabled="!ceInstalled"
                       class="sr-only peer"
                       @change="saveInstantField('auto_inject_ce')"
@@ -6247,8 +6262,9 @@ const removeAttachment = async (name: string) => {
                     <div class="ui-toggle"></div>
                   </label>
                 </div>
-                <p class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
-                  Spawns Cheat Engine inside the same virtual Wine sandbox immediately after the game starts.
+                <p id="detail-ce-help" class="text-xs mt-1 pr-12" style="color: var(--text-muted)">
+                  Cheat Engine changes values in a running game, such as money or health. It opens right after the game and connects to it.
+                  <button v-if="!ceInstalled" type="button" class="underline" style="color: var(--brand-text)" @click="closeAndNavigate('/settings#tools')">Install in Settings</button>
                 </p>
                 <FieldSaveFeedback v-if="hasError('auto_inject_ce')" v-bind="feedbackOf('auto_inject_ce')" class="mt-1" />
               </div>
@@ -6290,18 +6306,18 @@ const removeAttachment = async (name: string) => {
               <p class="text-sm mt-1 mb-3" style="color: var(--text-secondary)">
                 <template v-if="group.notPlayed">Not played</template>
                 <template v-else>
-                  {{ journalDuration(group.duration) }} · {{ group.sessions.length }} {{ group.sessions.length === 1 ? 'session' : 'sessions' }} · Last played {{ formatLastPlayed(group.lastPlayed) }}
+                  {{ journalDuration(group.duration) }} · {{ group.sessions.length }} {{ group.sessions.length === 1 ? 'session' : 'sessions' }} · Last played {{ dayText(group.lastPlayed) || "never" }}
                 </template>
               </p>
               <ul v-if="group.events.length" class="journal-events" aria-label="Version history">
                 <li v-for="event in group.events" :key="event.id" class="journal-event">
                   <span class="journal-event-kind">{{ versionEventLabel(event.kind) }}</span>
-                  <time :datetime="event.at" :title="formatTimestamp(event.at)" class="journal-event-date">{{ formatLastPlayed(event.at) }}</time>
+                  <time :datetime="event.at" :title="dayTimeText(event.at)" class="journal-event-date">{{ dayText(event.at) }}</time>
                 </li>
               </ul>
               <ul v-if="group.sessions.length" class="journal-sessions">
                 <li v-for="session in group.sessions" :key="session.id" class="journal-session">
-                  <time :datetime="session.started_at">{{ formatTimestamp(session.started_at) }}</time>
+                  <time :datetime="session.started_at">{{ dayTimeText(session.started_at) }}</time>
                   <span v-if="isRunning && !session.ended_at && session.id === newestSessionId" class="text-sm">In progress</span>
                   <span class="journal-duration">{{ journalDuration(session.duration_seconds) }}</span>
                 </li>
@@ -6480,7 +6496,7 @@ const removeAttachment = async (name: string) => {
             <div class="info-grid">
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-overview" class="modal-label !mb-0">Overview</label>
+                  <label for="detail-overview" class="modal-label !mb-0">Description</label>
                   <FieldLockMark field="overview" :state="lockStateOf('overview')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
                   <button
@@ -6506,7 +6522,7 @@ const removeAttachment = async (name: string) => {
 
               <div class="info-full lock-scope">
                 <div class="field-label-row">
-                  <label for="detail-language" class="modal-label !mb-0">Language</label>
+                  <label for="detail-language" class="modal-label !mb-0">Languages</label>
                   <FieldLockMark field="language" :state="lockStateOf('language')" @show="showLocks" />
                   <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
                   <button
@@ -7153,22 +7169,47 @@ const removeAttachment = async (name: string) => {
                 @select="chooseUpdateMenuItem"
               >
                 <template #main>
-                  <IconDownload class="ui-action-icon" aria-hidden="true" />
-                  {{ canDownloadUpdate ? "Download update" : "Install update" }}
+                  <component :is="canDownloadUpdate ? IconDownload : IconFileZip" class="ui-action-icon" aria-hidden="true" />
+                  <template v-if="canDownloadUpdate">Download update</template>
+                  <!-- A narrow footer shows "Install update…", so Play stays on the same line. -->
+                  <span v-else>Install update<span class="footer-wide-text"> from archive</span>…</span>
                 </template>
               </MenuButton>
             </div>
+            <span v-if="footerMain.hint" id="game-detail-main-hint" class="footer-update-hint" data-testid="game-detail-main-hint">{{ footerMain.hint }}</span>
+            <MenuButton
+              v-if="footerMenuItems.length"
+              split
+              align="end"
+              :class="footerMain.id === 'exe' ? 'footer-menu' : 'footer-menu update-menu--primary'"
+              data-testid="game-detail-main"
+              :items="footerMenuItems"
+              menu-label="More ways to install"
+              button-label="More ways to install"
+              :main-describedby="footerMain.hint ? 'game-detail-main-hint' : undefined"
+              :main-disabled="!!footerMain.blockedReason"
+              :main-disabled-reason="footerMain.blockedReason"
+              :main-title="footerMain.blockedReason || footerMain.title"
+              @main="runFooterMain"
+              @select="chooseFooterMenuItem"
+            >
+              <template #main>
+                <component :is="FOOTER_ICONS[footerMain.id]" class="ui-action-icon" aria-hidden="true" />
+                {{ footerMain.label }}
+              </template>
+            </MenuButton>
             <button
+              v-else
+              type="button"
               :disabled="!!footerMain.blockedReason"
               :title="footerMain.title"
+              :aria-describedby="footerMain.hint ? 'game-detail-main-hint' : undefined"
               class="launch-btn footer-launch-btn ui-action-btn"
-              :class="{ 'ui-setup-btn': footerMain.id === 'setup', 'ui-stop-btn': footerMain.id === 'stop', 'ui-play-btn': footerMain.id === 'play' || footerMain.id === 'backup' }"
+              data-testid="game-detail-main"
+              :class="{ 'ui-setup-btn': footerMain.id === 'exe', 'ui-stop-btn': footerMain.id === 'stop', 'ui-play-btn': footerMain.id === 'play' || footerMain.id === 'backup' }"
               @click="runFooterMain"
             >
-              <IconLoader2 v-if="footerMain.id === 'backup'" class="ui-action-icon animate-spin" aria-hidden="true" />
-              <IconDownload v-else-if="footerMain.id === 'setup'" class="ui-action-icon" aria-hidden="true" />
-              <IconPlayerStopFilled v-else-if="footerMain.id === 'stop'" class="ui-action-icon" aria-hidden="true" />
-              <IconPlayerPlayFilled v-else class="ui-action-icon" aria-hidden="true" />
+              <component :is="FOOTER_ICONS[footerMain.id]" class="ui-action-icon" :class="{ 'animate-spin': footerMain.id === 'backup' }" aria-hidden="true" />
               {{ footerMain.label }}
             </button>
           </div>
@@ -7185,7 +7226,7 @@ const removeAttachment = async (name: string) => {
     <FindLinksReviewDialog
       v-model="migrateReviewOpen"
       :entries="migrateReviewEntries"
-      title="Migrate source"
+      :title="gameIsUnlinked ? 'Find sources' : 'Change source'"
       submit-label="Apply"
       @apply="applySingleMigrate"
     />
@@ -7838,6 +7879,17 @@ const removeAttachment = async (name: string) => {
 .footer-launch-btn {
   justify-content: center;
   min-width: 6.5rem;
+}
+.footer-launch-btn.ui-setup-btn {
+  color: var(--text-primary);
+}
+.footer-menu :deep(.menu-button-trigger) {
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@container game-detail (max-width: 36rem) {
+  .footer-wide-text { display: none; }
 }
 
 /* The tab list sticks under the compact bar while the panel scrolls. */
@@ -8676,6 +8728,17 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .launch-target-add-button:hover:not(:disabled) {
   background: var(--border-hover);
   color: var(--text-primary);
+}
+
+/* Deletes a folder: the danger look of the shared buttons. */
+.launch-target-action--danger {
+  background: transparent;
+  border-color: var(--danger-border);
+  color: var(--danger-text);
+}
+.launch-target-action--danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+  color: var(--danger-text);
 }
 
 .launch-target-action.ui-play-btn,

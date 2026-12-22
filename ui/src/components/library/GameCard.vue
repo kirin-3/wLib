@@ -12,6 +12,7 @@ import {
   IconHeartFilled,
   IconLoader2,
   IconDownload,
+  IconFolderPlus,
   IconPlayerPlayFilled,
   IconPlayerStopFilled,
   IconPointFilled,
@@ -315,7 +316,7 @@ const onUpdateClick = (event: MouseEvent) => {
               class="w-3.5 h-3.5"
               aria-hidden="true"
             />
-            <IconDownload v-else-if="!installed" class="w-3.5 h-3.5" aria-hidden="true" />
+            <IconFolderPlus v-else-if="!installed" class="w-3.5 h-3.5" aria-hidden="true" />
             <IconPlayerPlayFilled v-else class="w-3.5 h-3.5" aria-hidden="true" />
           </button>
           <button
@@ -427,7 +428,7 @@ const onUpdateClick = (event: MouseEvent) => {
               class="ui-action-icon"
               aria-hidden="true"
             />
-            <IconDownload v-else-if="!installed" class="ui-action-icon" aria-hidden="true" />
+            <IconFolderPlus v-else-if="!installed" class="ui-action-icon" aria-hidden="true" />
             <IconPlayerPlayFilled v-else class="ui-action-icon" aria-hidden="true" />{{ playVerb }}
           </button>
           <button

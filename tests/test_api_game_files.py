@@ -10,6 +10,7 @@ import pytest
 from core.api import Api
 from core.database import add_game, get_game, init_db, update_game, update_setting
 import core.game_files as gf
+from core.game_saves import list_backups, read_backup_reason
 
 
 def _wait_gone(path, timeout=5.0):
@@ -82,6 +83,8 @@ def test_uninstall_remove_too_with_backup(env, monkeypatch):
     # The backup outlives the entry, moved aside under removed/.
     kept = list((backups / "removed").iterdir())
     assert len(kept) == 1
+    (name,) = list_backups(str(kept[0]))
+    assert read_backup_reason(str(kept[0]), name)["kind"] == "uninstall"
 
 
 def test_uninstall_empty_saves_folder_continues(env, monkeypatch):

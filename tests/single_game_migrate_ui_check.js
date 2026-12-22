@@ -21,12 +21,12 @@ async (page) => {
     });
     await page.reload();
 
-    // Open game details while catalog is off -> Migrate… is disabled with "Needs the game catalog".
+    // Open game details while catalog is off -> Change source… is disabled with "Needs the game catalog".
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
     const migrateBtn = page.getByTestId('migrate-source-btn');
     await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
-    check(await migrateBtn.isDisabled(), 'Migrate disabled when catalog off');
+    check(await migrateBtn.isDisabled(), 'Change source disabled when catalog off');
     check((await page.getByTestId('migrate-disabled-reason').innerText()).trim() === 'Needs the game catalog', 'disabled reason catalog off');
 
     // Catalog preparing -> disabled with "The catalog is still being prepared".
@@ -38,10 +38,10 @@ async (page) => {
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
     await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
-    check(await migrateBtn.isDisabled(), 'Migrate disabled when catalog preparing');
+    check(await migrateBtn.isDisabled(), 'Change source disabled when catalog preparing');
     check((await page.getByTestId('migrate-disabled-reason').innerText()).trim() === 'The catalog is still being prepared', 'disabled reason preparing');
 
-    // Catalog ready -> Migrate… enabled, opens review dialog, asks confirmation naming live thread, applies, Undo restores.
+    // Catalog ready -> Change source… enabled, opens review dialog, asks confirmation naming live thread, applies, Undo restores.
     await page.evaluate(() => {
       localStorage.removeItem('wlib-mock-discover');
     });
@@ -49,10 +49,10 @@ async (page) => {
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
     await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
-    check(!(await migrateBtn.isDisabled()), 'Migrate enabled when catalog ready');
+    check(!(await migrateBtn.isDisabled()), 'Change source enabled when catalog ready');
     await migrateBtn.click();
 
-    const reviewDialog = page.getByRole('dialog', { name: 'Migrate source' });
+    const reviewDialog = page.getByRole('dialog', { name: 'Change source' });
     await reviewDialog.waitFor({ state: 'visible' });
     const row = reviewDialog.locator('[data-review-game-id="10"]');
     check(await row.locator('input[value="g:eternum"]').isChecked(), 'sure replace candidate preselected');
@@ -80,7 +80,7 @@ async (page) => {
       return list.find(g => g.id === 10)?.f95_url === 'https://f95zone.to/threads/550010/';
     });
 
-    return 'Single-game Migrate… UI check passed (disabled states, confirm names thread, apply, Undo).';
+    return 'Single-game Change source… UI check passed (disabled states, confirm names thread, apply, Undo).';
   } finally {
     await page.evaluate(items => {
       for (const [key, value] of items) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);

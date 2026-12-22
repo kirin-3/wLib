@@ -1773,6 +1773,12 @@ export type SaveBackupKeep = number | "all";
 
 export interface GameSaveBackup {
   name: string;
+  /** Why wLib made it ("manual", "restore", …); absent on backups from before wLib recorded it. */
+  kind?: string;
+  /** The game version at that time. For a version switch: the one played before. */
+  version?: string;
+  /** Only for a version switch: the version that was started. */
+  next_version?: string;
 }
 
 export interface GameSavesResponse extends ApiBasicResponse {

@@ -2,7 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { formatBackupLabel, getSaveActionState, parseBackupLimit } from "./gameSaves.ts";
+import { backupReasonText, formatBackupLabel, getSaveActionState, parseBackupLimit } from "./gameSaves.ts";
 
 const base = { effective: "/saves", effectiveExists: true, eligibleDetected: 1, detected: 1, busy: false };
 
@@ -44,9 +44,23 @@ test("a folder that does not exist yet can only be imported into", () => {
 });
 
 test("backup names become readable labels", () => {
-  assert.equal(formatBackupLabel("2026-10-23_12-00-05"), "2026-10-23 12:00:05");
-  assert.equal(formatBackupLabel("2026-10-23_12-00-05-1"), "2026-10-23 12:00:05 (2)");
+  const label = (name: string) => formatBackupLabel(name, "en-US").replace(/\u202f/g, " ");
+  assert.equal(label("2026-10-23_12-00-05"), "Oct 23, 2026, 12:00:05 PM");
+  assert.equal(label("2026-10-23_12-00-05-1"), "Oct 23, 2026, 12:00:05 PM (2)");
   assert.equal(formatBackupLabel("notes"), "notes");
+});
+
+test("a backup says why it was made, and only what is known", () => {
+  assert.equal(backupReasonText({ kind: "manual", version: "v0.9" }), "Made by you · version 0.9");
+  assert.equal(backupReasonText({ kind: "restore" }), "Before a restore");
+  assert.equal(
+    backupReasonText({ kind: "version_switch", version: "0.9", next_version: "v0.8" }),
+    "Before the switch from version 0.9 to 0.8",
+  );
+  assert.equal(backupReasonText({ kind: "version_switch", version: "0.9" }), "Before a version switch · version 0.9");
+  // An older backup has no reason; a newer wLib can write one this one does not know.
+  assert.equal(backupReasonText({}), "");
+  for (const kind of ["cloud", "constructor"]) assert.equal(backupReasonText({ kind, version: "1.0" }), "version 1.0");
 });
 
 test("only a whole backup limit from 1 through 99 can replace the saved policy", () => {

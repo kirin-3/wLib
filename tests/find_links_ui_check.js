@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Bulk Find or migrate sources + Review source links dialog + Undo UI check.
-// Flow: filter "No site", Select all, Metadata -> Find or migrate sources, verify sure match
+// Bulk Find or change sources + Review source links dialog + Undo UI check.
+// Flow: filter "No site", Select all, Metadata -> Find or change sources, verify sure match
 // + conflict candidate disabled + "None of these" default, pick one candidate,
 // Apply selected, Undo. Also verifies Undo restores sure matches and light/dark themes.
 // Run against the Vite mock app with:
@@ -79,7 +79,7 @@ async page => {
       await page.locator('[data-bulk-menu="actions"]').click();
       await page.getByRole('menuitem', { name: 'Select all' }).click();
     }
-    // Open Metadata -> Find or migrate sources (works in both wide bar and compact Actions menu)
+    // Open Metadata -> Find or change sources (works in both wide bar and compact Actions menu)
     const metaTrigger = page.locator('[data-bulk-menu="metadata"]');
     if (await metaTrigger.count()) {
       await metaTrigger.click();
@@ -87,7 +87,7 @@ async page => {
       await page.locator('[data-bulk-menu="actions"]').click();
       await page.locator('[data-bulk-group="metadata"]').click();
     }
-    const findLinksItem = page.getByRole('menuitem', { name: 'Find or migrate sources', exact: true });
+    const findLinksItem = page.getByRole('menuitem', { name: 'Find or change sources', exact: true });
     await findLinksItem.waitFor();
     await findLinksItem.click();
   };

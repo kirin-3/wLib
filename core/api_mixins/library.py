@@ -2106,8 +2106,13 @@ class LibraryMixin(ApiBase):
             self._uninstalling.discard(game_id)
 
     def _backup_saves_before_uninstall(self, game_id: int) -> str | None:
-        from core.database import get_save_backup_keep
-        from core.game_saves import GameSavesError, NothingToBackUpError, backup_saves
+        from core.database import get_game, get_save_backup_keep
+        from core.game_saves import (
+            BackupReason,
+            GameSavesError,
+            NothingToBackUpError,
+            backup_saves,
+        )
 
         effective = self._effective_saves_folder(game_id)
         if not effective:
@@ -2119,6 +2124,10 @@ class LibraryMixin(ApiBase):
                     self._save_backups_root(),
                     game_id,
                     get_save_backup_keep(),
+                    reason=BackupReason(
+                        "uninstall",
+                        str((get_game(game_id) or {}).get("version") or "").strip(),
+                    ),
                 )
         except NothingToBackUpError:
             return None
@@ -2130,7 +2139,12 @@ class LibraryMixin(ApiBase):
         self, game_id: int, folder: str, files: Sequence[str] | None = None
     ) -> str | None:
         from core.database import get_save_backup_keep
-        from core.game_saves import GameSavesError, NothingToBackUpError, backup_saves
+        from core.game_saves import (
+            BackupReason,
+            GameSavesError,
+            NothingToBackUpError,
+            backup_saves,
+        )
 
         try:
             with self._save_operation(game_id):
@@ -2140,6 +2154,8 @@ class LibraryMixin(ApiBase):
                     game_id,
                     get_save_backup_keep(),
                     files=files,
+                    # The folder can be the default or a kept version: no version.
+                    reason=BackupReason("uninstall"),
                 )
         except NothingToBackUpError:
             return None

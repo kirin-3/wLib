@@ -48,7 +48,7 @@ async (page) => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.reload();
 
-    // Enter select mode, pick one game so the bulk bar opens, then Select all and open Metadata -> Find or migrate sources.
+    // Enter select mode, pick one game so the bulk bar opens, then Select all and open Metadata -> Find or change sources.
     await page.getByRole('button', { name: 'Select', exact: true }).click();
     await page.locator('[data-game-id="1"]').click();
     await page.getByRole('button', { name: 'Select all', exact: true }).click();
@@ -59,7 +59,7 @@ async (page) => {
       await page.locator('[data-bulk-menu="actions"]').click();
       await page.locator('[data-bulk-group="metadata"]').click();
     }
-    const migrateItem = page.getByRole('menuitem', { name: /Find or migrate sources/i });
+    const migrateItem = page.getByRole('menuitem', { name: /Find or change sources/i });
     await migrateItem.waitFor({ state: 'visible' });
     await migrateItem.click();
 
@@ -176,7 +176,7 @@ async (page) => {
     check(await listings.evaluate(el => !el.open) && await detail.isVisible(), 'Back closes the listings, not Sources or the dialog');
     check(await chosen() === null, 'backing out changes no preference');
     await page.evaluate(async () => (await import('/src/utils/inputModality.ts')).setInputModality('pointer'));
-    // Migrate…: closing its review gives focus back to the button.
+    // Change source…: closing its review gives focus back to the button.
     const migrateButton = detail.getByTestId('migrate-source-btn');
     await migrateButton.focus();
     await page.keyboard.press('Enter');

@@ -167,6 +167,7 @@ def _maybe_backup_saves_before_switch(
         return None
     last_version = get_latest_play_session_version(game_id)
     from core.game_saves import (
+        BackupReason,
         GameSavesError,
         NothingToBackUpError,
         SaveOperationBusyError,
@@ -197,6 +198,11 @@ def _maybe_backup_saves_before_switch(
                     root,
                     game_id,
                     get_save_backup_keep(),
+                    reason=BackupReason(
+                        "version_switch",
+                        str(last_version or "").strip(),
+                        launch_version.strip(),
+                    ),
                 )
             finally:
                 if on_stage is not None:

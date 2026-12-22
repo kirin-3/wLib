@@ -96,9 +96,9 @@ def test_write_success_shows_in_backups(tmp_path):
         payload["revision"],
     )
     assert result["success"], result
-    assert result["backup"] in [
-        b["name"] for b in api.get_game_saves(game_id)["backups"]
-    ]
+    assert {b["name"]: b.get("kind") for b in result["backups"]}[
+        result["backup"]
+    ] == "save_edit"
     tree = decode_save(path.read_bytes(), "mv")
     assert tree["actors"]["_data"]["@a"][1]["_hp"] == 1234
     backup_dir = Path(api._save_backups_root()) / str(game_id) / result["backup"]

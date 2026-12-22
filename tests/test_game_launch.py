@@ -327,7 +327,7 @@ def test_version_switch_backs_up_saves_before_launch_and_respects_limit(tmp_path
         update_game,
         update_setting,
     )
-    from core.game_saves import game_backup_dir, list_backups
+    from core.game_saves import game_backup_dir, list_backups, read_backup_reason
 
     v09 = tmp_path / "0.9" / "Game.sh"
     v08 = tmp_path / "0.8" / "Game.sh"
@@ -388,6 +388,11 @@ def test_version_switch_backs_up_saves_before_launch_and_respects_limit(tmp_path
         tmp_path / "save-backups" / str(game_id) / backups[0] / "slot1.rpgsave"
     )
     assert newest_file.read_text(encoding="utf-8") == "from-0.9"
+    assert read_backup_reason(backup_dir, backups[0]) == {
+        "kind": "version_switch",
+        "version": "0.9",
+        "next_version": "v0.8",
+    }
 
 
 def test_version_switch_skips_same_empty_missing_unknown_and_disabled(tmp_path):

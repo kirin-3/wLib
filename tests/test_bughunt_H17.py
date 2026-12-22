@@ -204,8 +204,8 @@ def test_restore_stops_when_the_safety_backup_folder_cannot_be_noted(
 
 
 def test_restore_drops_the_notes_of_backups_its_prune_removed(tmp_path, monkeypatch):
-    import core.api_mixins.saves
     import core.database
+    import core.game_saves
 
     api, game_id, _local, _external = _game_with_override(tmp_path)
     backup = _edit(api, game_id)
@@ -213,7 +213,7 @@ def test_restore_drops_the_notes_of_backups_its_prune_removed(tmp_path, monkeypa
     old = "2000-01-01_00-00-00"
     (backup_dir / old).mkdir()
     (backup_dir / old / "file1.rpgsave").write_text("old", encoding="utf-8")
-    old_note = backup_dir / f".{old}{core.api_mixins.saves._NOTE_SUFFIX}"
+    old_note = backup_dir / f".{old}{core.game_saves.SOURCE_NOTE_SUFFIX}"
     old_note.write_text("{}", encoding="utf-8")
     monkeypatch.setattr(core.database, "get_save_backup_keep", lambda: 1)
 

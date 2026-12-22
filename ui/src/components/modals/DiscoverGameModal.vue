@@ -555,7 +555,7 @@ const retryLoad = () => {
               </section>
 
               <section v-if="game.overview?.trim()" aria-labelledby="discover-overview-label">
-                <h3 id="discover-overview-label" class="discover-label">Overview</h3>
+                <h3 id="discover-overview-label" class="discover-label">Description</h3>
                 <p
                   id="discover-overview-text"
                   ref="overview"

@@ -50,15 +50,15 @@ export const FIELD_ORDER_LABELS: Record<OrderField, string> = {
   cover_image_path: "Cover image",
   rating: "Site rating",
   engine: "Engine",
-  overview: "Overview",
+  overview: "Description",
   original_title: "Original title",
-  language: "Language",
+  language: "Languages",
 };
 
 /** Settings groups: what the field describes. */
 export const FIELD_ORDER_GROUPS: readonly { label: string; fields: readonly OrderField[] }[] = [
   { label: "Names", fields: ["title", "original_title", "developer"] },
-  { label: "Description", fields: ["overview", "language", "engine"] },
+  { label: "About the game", fields: ["overview", "language", "engine"] },
   { label: "Cover and rating", fields: ["cover_image_path", "rating"] },
 ];
 
@@ -170,7 +170,7 @@ export const reasonText = (
   const fallback = policy
     ? "Your chosen source is not available on this device. You can change this in Settings. "
     : dormant
-      ? `Your choice ${choiceLabel(dormant)} has no ${label} now. It comes back when it has one. `
+      ? `Your choice ${choiceLabel(dormant)} has no value for ${label} now. It comes back when it has one. `
       : "";
   switch (reason) {
     case "protected":
@@ -180,10 +180,10 @@ export const reasonText = (
     case "inherited":
       return `${fallback}From ${siteName}, the primary source of this game.`;
     case "ordered":
-      return `${fallback}From ${siteName}, first in your ${label} order.`;
+      return `${fallback}From ${siteName}, first in your order for ${label}.`;
     case "automatic":
       return `${fallback}From ${siteName}, in the automatic order.`;
     default:
-      return `${fallback}No source has a ${label}. The current value stays.`;
+      return `${fallback}No source has a value for ${label}. The current value stays.`;
   }
 };

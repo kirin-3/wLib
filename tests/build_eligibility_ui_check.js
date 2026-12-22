@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Game Detail offers "Download game" only for a game with a usable build
-// provider, and keeps both local setup routes. Run against the Vite mock app:
+// provider, in the footer, and keeps both local setup routes. Run against the Vite mock app:
 // playwright-cli run-code --filename tests/build_eligibility_ui_check.js
 async page => {
   const check = (value, message) => { if (!value) throw new Error(message); };
@@ -49,11 +49,11 @@ async page => {
       const download = header().getByRole('button', { name: 'Download game', exact: true });
       check(await download.count() === 1, `${theme}: owned purchase offers Download game`);
       check(await download.isEnabled(), `${theme}: Download game is enabled`);
-      await header().getByRole('button', { name: 'More setup actions' }).click();
-      const menu = page.getByRole('menu', { name: 'More setup actions' });
+      await header().getByRole('button', { name: 'More ways to install' }).click();
+      const menu = page.getByRole('menu', { name: 'More ways to install' });
       await menu.waitFor();
       const items = (await menu.getByRole('menuitem').allInnerTexts()).map(text => text.trim());
-      check(items.includes('Install from archive') && items.includes('Choose executable'),
+      check(items.join('|') === 'Install from archive…|Choose executable…',
         `${theme}: both local setup routes: ${JSON.stringify(items)}`);
       await page.keyboard.press('Escape');
       await close();
@@ -61,8 +61,8 @@ async page => {
       await open('Unowned store game');
       check(await header().getByRole('button', { name: 'Download game', exact: true }).count() === 0,
         `${theme}: no Download game without a purchase`);
-      check(await header().getByRole('button', { name: 'Install from archive', exact: true }).count() === 1,
-        `${theme}: plain Install from archive without a build provider`);
+      check(await header().getByRole('button', { name: 'Install from archive…', exact: true }).count() === 1,
+        `${theme}: Install from archive is the main button without a build provider`);
       await close();
 
       await open('F95 turned off');

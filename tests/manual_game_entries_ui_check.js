@@ -135,7 +135,7 @@ async page => {
       const facts = await detail.getByTestId('detail-facts').innerText();
       // The publisher shows once, in the header line.
       check(!facts.includes('Indie Press') && (await detail.locator('.game-developer').innerText()).includes('Indie Press'), `${theme}: Publisher must show only in the header: ${facts}`);
-      check(facts.includes('2024-02-29'), `${theme}: Release date missing on Overview: ${facts}`);
+      check(facts.includes('Feb 29, 2024'), `${theme}: Release date missing on Overview: ${facts}`);
       check(facts.includes('Japanese, English'), `${theme}: Language missing on Overview: ${facts}`);
       check(facts.includes('Fan translation'), `${theme}: Translation status missing on Overview: ${facts}`);
       check(facts.includes('Ongoing'), `${theme}: Development status missing on Overview: ${facts}`);

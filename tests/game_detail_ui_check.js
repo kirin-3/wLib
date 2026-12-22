@@ -238,7 +238,7 @@ async (page) => {
     check(!await advanced.evaluate(el => el.open), "Advanced must start collapsed when all its options are at default");
     check(await advanced.getByTestId("launch-advanced-state").textContent() === "All at default", "Collapsed Advanced must say that nothing in it is changed");
     await advanced.locator("summary").click();
-    await dialog.getByText("Enable this if the game has unreadable text", { exact: false }).waitFor();
+    await dialog.getByText("Turn this on if the game shows unreadable text", { exact: false }).waitFor();
     await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
     check((await advanced.getByTestId("launch-advanced-state").textContent()).includes("Xwayland fixes"), "The Advanced summary must name a changed option");
     await dialog.getByLabel("Xwayland fixes").evaluate(el => el.click());
@@ -366,7 +366,7 @@ async (page) => {
     await open("No Cover");
     check(await dialog.locator(".game-cover .cover-placeholder").isVisible(), "Missing covers must have a fallback");
     check(await dialog.locator(".version-change").filter({ hasText: "3.0" }).isVisible(), "Updates must be shown when the installed version is unknown");
-    check(await dialog.locator(".footer-update-group").getByRole("button", { name: "Install update", exact: true }).isVisible(), "A game without a thread must offer Install update next to Play");
+    check(await dialog.locator(".footer-update-group").getByRole("button", { name: "Install update from archive…", exact: true }).isVisible(), "A game without a thread must offer Install update next to Play");
     await page.setViewportSize({ width: 375, height: 812 });
     await page.evaluate(() => document.documentElement.classList.add("light"));
     for (const name of ["Overview", "Journal", "Launch", "Compatibility", "Info", "Notes"]) {

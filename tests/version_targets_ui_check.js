@@ -304,7 +304,7 @@ async (page) => {
         await page.getByRole("row", { name: title, exact: true }).press("Enter");
         const detail = page.getByRole("dialog");
         await detail.waitFor();
-        await detail.getByRole("button", { name: "Install update", exact: true }).click();
+        await detail.getByRole("button", { name: "Install update from archive…", exact: true }).click();
         const modal = page.getByRole("dialog", { name: `Install update for ${title}`, exact: true });
         await modal.waitFor();
         return { detail, modal };

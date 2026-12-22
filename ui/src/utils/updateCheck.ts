@@ -8,6 +8,7 @@ import type {
   TrackingRoleResult,
 } from "../services/api";
 import { formatRelativeAge } from "./storage.ts";
+import { dayTimeText } from "./dateText.ts";
 import { siteLabel } from "./gameSources.ts";
 
 // Shared rules for reading the bulk update-check status in the Updates view and
@@ -341,7 +342,7 @@ export const lastCheckText = (value: string | null | undefined, nowMs = Date.now
   const date = new Date(raw);
   const time = date.getTime();
   if (!Number.isFinite(time)) return { text: raw, full: "" };
-  return { text: formatRelativeAge(time / 1000, nowMs), full: date.toLocaleString() };
+  return { text: formatRelativeAge(time / 1000, nowMs), full: dayTimeText(raw) };
 };
 
 // The header's automatic check setting, in words.

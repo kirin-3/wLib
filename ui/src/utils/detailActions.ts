@@ -59,8 +59,9 @@ const MOVING_NOTE = "This game is being moved. Wait for the move to finish.";
 export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
   const safe: MoreMenuItem[] = [];
   if (input.update) {
-    const verb = input.update.kind === "download" ? "Download" : "Install";
-    safe.push({ id: "update", label: `${verb} update ${input.update.version}`.trim(), action: { kind: "update" } });
+    const { kind, version } = input.update;
+    const label = kind === "download" ? `Download update ${version}`.trim() : `Install update ${version}`.trim() + " from archive…";
+    safe.push({ id: "update", label, action: { kind: "update" } });
   }
   if (input.canCheckUpdates) {
     safe.push({
@@ -114,11 +115,32 @@ export function isUpdateShortcut(event: Pick<KeyboardEvent, "key" | "ctrlKey" | 
     && !event.getModifierState("AltGraph") && event.key.toLowerCase() === "u";
 }
 
+/** The words for installing a downloaded archive: the same in every button and menu. */
+export const INSTALL_ARCHIVE_LABEL = "Install from archive…";
+export const INSTALL_UPDATE_LABEL = "Install update from archive…";
+
 export interface FooterActionInput {
   backingUpSaves: boolean;
   /** The game has an executable to start. */
   installed: boolean;
   running: boolean;
+  /** The executable is set, but no file is there and no other launch target can start. */
+  exeMissing?: boolean;
+  /** wLib can download a build of this game. */
+  canDownload?: boolean;
+  /** Why a download cannot start now (it already runs, or it waits for the user). */
+  downloadBlockedReason?: string;
+  /** A finished download of this game waits to be installed. */
+  downloadReady?: boolean;
+  /** The footer also has the update button, which already gets the game. */
+  hasUpdate?: boolean;
+}
+
+export interface FooterMenuItem {
+  id: "download" | "archive" | "exe";
+  label: string;
+  disabled?: boolean;
+  disabledReason?: string;
 }
 
 /**
@@ -126,18 +148,61 @@ export interface FooterActionInput {
  * bar shows the same label, so a new state is added here only.
  */
 export interface FooterAction {
-  id: "backup" | "setup" | "stop" | "play";
+  id: "backup" | "download" | "install-ready" | "archive" | "exe" | "stop" | "play";
   label: string;
   title: string;
   /** Why the action is off; the button is disabled and controller X shows this text. */
   blockedReason?: string;
+  /** Text beside the button: why it is not Play, when the header does not say it. */
+  hint?: string;
+  /** The other ways to do the same: with items, the button is a split button. */
+  menu: readonly FooterMenuItem[];
 }
+
+const ARCHIVE_ITEM: FooterMenuItem = { id: "archive", label: INSTALL_ARCHIVE_LABEL };
+const EXE_ITEM: FooterMenuItem = { id: "exe", label: "Choose executable…" };
+
+/** A game with no executable: the first way to get it that works now. */
+const setupAction = (input: FooterActionInput): FooterAction => {
+  if (input.downloadReady) {
+    return { id: "install-ready", label: "Install game", title: "Install the downloaded files", menu: [ARCHIVE_ITEM, EXE_ITEM] };
+  }
+  if (input.canDownload) {
+    const blocked = input.downloadBlockedReason;
+    return {
+      id: "download",
+      label: "Download game",
+      title: "Choose a build to download and install",
+      ...(blocked ? { blockedReason: blocked } : {}),
+      menu: [ARCHIVE_ITEM, EXE_ITEM],
+    };
+  }
+  return { id: "archive", label: INSTALL_ARCHIVE_LABEL, title: "Install the game from an archive you downloaded", menu: [EXE_ITEM] };
+};
+
+/** The executable is gone: moved, deleted, or on a drive that is not connected. */
+const missingAction = (input: FooterActionInput): FooterAction => {
+  const blocked = input.downloadBlockedReason;
+  const again: FooterMenuItem = {
+    id: "download",
+    label: "Download again",
+    ...(blocked ? { disabled: true, disabledReason: blocked } : {}),
+  };
+  return {
+    id: "exe",
+    label: EXE_ITEM.label,
+    title: "Show the path in the Launch tab, where you can correct it",
+    hint: "The game file was not found",
+    menu: input.hasUpdate ? [] : [...(input.canDownload ? [again] : []), ARCHIVE_ITEM],
+  };
+};
 
 export function footerAction(input: FooterActionInput): FooterAction {
   if (input.backingUpSaves) {
-    return { id: "backup", label: "Backing up saves…", title: "Backing up saves…", blockedReason: "wLib is backing up the saves. Try again when the backup is done." };
+    return { id: "backup", label: "Backing up saves…", title: "Backing up saves…", blockedReason: "wLib is backing up the saves. Try again when the backup is done.", menu: [] };
   }
-  if (!input.installed) return { id: "setup", label: "Set up", title: "Choose an executable in the Launch tab" };
-  if (input.running) return { id: "stop", label: "Stop", title: "Stop the game and all processes in its Wine prefix." };
-  return { id: "play", label: "Play", title: "Play game" };
+  if (input.running) return { id: "stop", label: "Stop", title: "Stop the game", menu: [] };
+  if (!input.installed) return setupAction(input);
+  if (input.exeMissing) return missingAction(input);
+  return { id: "play", label: "Play", title: "Play game", menu: [] };
 }

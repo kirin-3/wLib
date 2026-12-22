@@ -389,7 +389,7 @@ const sitesOff = useSitesOff();
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('add-tag')"><span>Add tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable(!removableTags.length && 'No selected game has tags')" @select="enterSubView('remove-tag')"><span>Remove tag…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('engine')"><span>Set engine…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
-            <BulkMenuItem :reason="unavailable(findLinksReason)" @select="run('find-links')">Find or migrate sources</BulkMenuItem>
+            <BulkMenuItem :reason="unavailable(findLinksReason)" @select="run('find-links')">Find or change sources</BulkMenuItem>
             <BulkMenuItem :reason="unavailable()" @select="enterSubView('series')"><span>Set series…</span><IconChevronRight class="ui-action-icon" aria-hidden="true" /></BulkMenuItem>
           </template>
         </template>

@@ -19,7 +19,7 @@ const mockRpgmWriteRefusal = (args: unknown[], size: number): Record<string, unk
 // The write's backup goes into the mock Saves list, so Undo save and the
 // Saves section can find it.
 const mockRpgmWriteBackup = (gameId: number): string => {
-  const result = mockGameSaves("backup_game_saves", [gameId]);
+  const result = mockGameSaves("backup_game_saves", [gameId, "save_edit"]);
   const name = typeof result === "object" && result !== null && "backup" in result ? result.backup : "";
   return typeof name === "string" && name ? name : "2026-01-06_12-00-00";
 };

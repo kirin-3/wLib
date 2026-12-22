@@ -758,6 +758,36 @@ export const launchTargetDisplayLabel = (
   return isVersionLaunchTarget(target) ? formatVersionTargetLabel(target.version) : "";
 };
 
+/** The version beside the name of a kept or added version; "" when the name already says it. */
+export const launchTargetVersionBadge = (
+  target: Pick<LaunchTarget, "label" | "version" | "version_kind">,
+): string => {
+  if (!isVersionLaunchTarget(target)) return "";
+  const plain = (text: string) => text.trim().replace(/^v(?=\d)/i, "").toLowerCase();
+  const name = plain(launchTargetDisplayLabel(target));
+  const version = target.version?.trim() ? formatVersionTargetLabel(target.version) : "Version";
+  return name === plain(version) || name === "previous version" ? "" : version;
+};
+
+/**
+ * What "Remove from list" does. It only forgets the entry
+ * (`delete_game_launch_target()`), for a version as for any launch target.
+ */
+export const forgetTargetText = (
+  target: Pick<LaunchTarget, "label" | "exe_path" | "version" | "version_kind" | "install_root">,
+  { fileFound, canUninstall }: { fileFound: boolean; canUninstall: boolean },
+): { title: string; message: string } => {
+  const isVersion = isVersionLaunchTarget(target);
+  const folder = fileFound ? (isVersion && target.install_root?.trim()) || gameFolder(target.exe_path) : "";
+  return {
+    title: `Remove "${launchTargetDisplayLabel(target)}" from the list?`,
+    message: [
+      `wLib forgets this ${isVersion ? "version" : "launch target"}. It deletes no files${folder ? `: they stay in ${folder}` : "."}`,
+      canUninstall ? 'To delete the files too, choose "Uninstall this version…" instead.' : "",
+    ].filter(Boolean).join("\n\n"),
+  };
+};
+
 const createdTimestamp = (target: Pick<LaunchTarget, "created_at">): number => {
   const parsed = Date.parse(target.created_at || "");
   return Number.isFinite(parsed) ? parsed : 0;

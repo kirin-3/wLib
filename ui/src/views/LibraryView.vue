@@ -2121,7 +2121,7 @@ const bulkFindLinks = async (allSelected: GameRecord[]) => {
       if (!resp?.success) {
         if (resp?.error_code === "catalog_off") {
           findLinksCatalogState.value = "off";
-          notifyError("Find or migrate sources needs the game catalog.");
+          notifyError("Find or change sources needs the game catalog.");
         } else if (resp?.error_code === "not_ready") {
           findLinksCatalogState.value = "preparing";
           notifyError("The catalog is still being prepared.");

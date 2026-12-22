@@ -56,7 +56,7 @@ On Windows, run the installer or extract the portable archive to a folder you ca
 
 Choose **Import a folder of games** in an empty library. wLib reads each folder to suggest a title, version and engine. If you have the game catalog, wLib also looks for matches offline. Review the suggestions before importing.
 
-For a single game, open **Add game** and type a title, choose a file or paste a link. You can also drop a game file, folder or archive on the window. A title is enough to save a game. Add the files later with **Set up**.
+For a single game, open **Add game** and type a title, choose a file or paste a link. You can also drop a game file, folder or archive on the window. A title is enough to save a game. Add the files later from the game's details.
 
 Choose which sites to use in **Settings → Sources**. F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing are all optional. Turn on **Local only** during setup to stop automatic game requests on this device, including remote covers and update checks.
 

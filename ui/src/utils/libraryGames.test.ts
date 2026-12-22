@@ -8,7 +8,9 @@ import {
   formatLibrarySummary,
   formatPlaytime,
   defaultTargetLabel,
+  forgetTargetText,
   formatVersionTargetLabel,
+  launchTargetVersionBadge,
   getEffectiveLaunchTargets,
   getOrdinaryLaunchTargets,
   hasAdditionalLaunchTargets,
@@ -797,6 +799,36 @@ test("the Thread state section matches any checked recorded state", async () => 
   // Several checked values match any of them; none checked matches every game.
   assert.deepEqual(pick("finished", "abandoned"), [finished, abandoned]);
   assert.deepEqual(pick(), all);
+});
+
+test("a version target shows its version once", () => {
+  const badge = (label: string, version = "0.7.5", version_kind: "kept" | "" = "kept") =>
+    launchTargetVersionBadge({ label, version, version_kind });
+  for (const label of ["v0.7.5", "0.7.5", "V0.7.5", ""]) assert.equal(badge(label), "", label);
+  assert.equal(badge("Japanese build"), "v0.7.5");
+  assert.equal(badge("Old build", ""), "Version");
+  assert.equal(badge("", ""), "");
+  assert.equal(badge("Part 2", "0.7.5", ""), "", "an ordinary target has no version badge");
+});
+
+test("Remove from list says that the files stay, and where", () => {
+  const kept = { label: "v0.8", exe_path: "/g/0.8/bin/Game.sh", version: "0.8", version_kind: "kept", install_root: "/g/0.8" } as const;
+  const text = forgetTargetText(kept, { fileFound: true, canUninstall: true });
+  assert.equal(text.title, 'Remove "v0.8" from the list?');
+  assert.match(text.message, /forgets this version\. It deletes no files: they stay in \/g\/0\.8\n/);
+  assert.match(text.message, /Uninstall this version…/);
+  // A nested version cannot be uninstalled alone: no hint to a button that is not there.
+  assert.doesNotMatch(forgetTargetText(kept, { fileFound: true, canUninstall: false }).message, /Uninstall/);
+  const part = { label: "Part 2", exe_path: "/g/0.9/Part2.exe" };
+  assert.equal(
+    forgetTargetText(part, { fileFound: true, canUninstall: false }).message,
+    "wLib forgets this launch target. It deletes no files: they stay in /g/0.9/",
+  );
+  // The file is already gone: nothing "stays" there.
+  assert.equal(
+    forgetTargetText(part, { fileFound: false, canUninstall: false }).message,
+    "wLib forgets this launch target. It deletes no files.",
+  );
 });
 
 test("weightedRating calculates Bayesian average and returns null for missing or invalid inputs", async () => {

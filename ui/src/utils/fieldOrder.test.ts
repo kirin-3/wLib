@@ -52,10 +52,10 @@ test("summaries, choices and reasons read plainly", () => {
   assert.ok(!choiceMatches("dlsite:RJ02", "dlsite", "RJ01"));
   assert.ok(!choiceMatches("", "dlsite", "RJ01"));
   assert.equal(choiceLabel("dlsite:RJ01"), "DLsite RJ01");
-  assert.equal(reasonText("ordered", "VNDB", "overview"), "From VNDB, first in your overview order.");
+  assert.equal(reasonText("ordered", "VNDB", "overview"), "From VNDB, first in your order for description.");
   assert.equal(
     reasonText("automatic", "F95Zone", "overview", "steam:1"),
-    "Your choice Steam 1 has no overview now. It comes back when it has one. From F95Zone, in the automatic order.",
+    "Your choice Steam 1 has no value for description now. It comes back when it has one. From F95Zone, in the automatic order.",
   );
   assert.equal(reasonText("selected", "Steam", "title"), "Follows Steam for this game.");
   // A choice of a site off on this device is not named (redesign-game-source-management).

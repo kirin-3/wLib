@@ -203,7 +203,7 @@ function onMenuSelect(row: StorageGameRow, id: string) {
                 {{ formatStorageBytes(version.bytes) }}
                 <button class="ui-card-btn" type="button" @click="emit('open-folder', row, version.target_id)">Open folder</button>
                 <span v-if="version.nested">{{ version.nested }}</span>
-                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this version</button>
+                <button v-else class="ui-card-btn" type="button" :disabled="busy" @click="emit('uninstall', row, version.target_id)">Uninstall this version…</button>
               </div>
             </details>
           </div>

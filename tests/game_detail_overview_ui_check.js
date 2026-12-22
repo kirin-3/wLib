@@ -69,7 +69,7 @@ async page => {
 
     // Order: what the game is comes before where its data is from.
     const order = await dialog.locator("#game-detail-panel-Overview h3").allInnerTexts();
-    check(order.map((text) => text.trim().split(/\s*[(\n]/)[0]).join("|") === "About this game|Screenshots|Tags|Your ratings|In this series|Sources", `Overview order: ${order.join(" | ")}`);
+    check(order.map((text) => text.trim().split(/\s*[(\n]/)[0]).join("|") === "Description|Screenshots|Tags|Your ratings|In this series|Sources", `Overview order: ${order.join(" | ")}`);
     check(await dialog.locator("#game-detail-panel-Overview").getByText("Harbor Press").count() === 0, "The publisher must show only in the header");
 
     // Manage at the bottom edge brings what it opened into view, and Close returns to the line.

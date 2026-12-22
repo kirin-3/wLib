@@ -117,7 +117,7 @@ async (page) => {
     // An update from an archive opens the install dialog.
     await open("No thread");
     await controller("search");
-    check(await focused() === "Install update 0.9.1", `With no thread the first item installs, got ${await focused()}`);
+    check(await focused() === "Install update 0.9.1 from archive…", `With no thread the first item installs, got ${await focused()}`);
     await controller("activate");
     const install = page.getByRole("dialog", { name: /^Install/ });
     await install.waitFor();
@@ -158,13 +158,14 @@ async (page) => {
 
     // Not installed: X does what the footer button says, from each tab.
     await open("Not installed");
-    const setUp = (await footer.locator(".footer-launch-btn").innerText()).trim();
-    await hint("X", setUp);
+    await hint("X", "Download game");
+    const gamePicker = page.getByRole("dialog", { name: "Download game", exact: true });
     for (const start of ["Overview", "Launch"]) {
       await dialog.getByRole("tab", { name: start, exact: true }).click();
       await controller("play");
-      await page.waitForFunction(() => document.activeElement?.id === "detail-exe");
-      check(await dialog.getByRole("tab", { name: "Launch", exact: true }).getAttribute("aria-selected") === "true", `X from ${start} must open Launch`);
+      await gamePicker.waitFor();
+      await page.keyboard.press("Escape");
+      await gamePicker.waitFor({ state: "hidden" });
     }
     await close();
 
