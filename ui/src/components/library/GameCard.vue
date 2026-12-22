@@ -3,7 +3,7 @@
 // One library card (grid, compact and banner). Props are primitives and handlers are emitted with the game, so
 // the parent can bind method references and Vue skips this card when only
 // another game changed.
-import { computed } from "vue";
+import { computed, ref, useTemplateRef, watch } from "vue";
 import {
   IconArrowBigUpFilled,
   IconCheck,
@@ -83,7 +83,11 @@ const manualStatus = computed(() =>
 const wishlisted = computed(() => isWishlisted(props.game));
 const updateAvailable = computed(() => hasAvailableUpdate(props.game));
 const unplayed = computed(() => hasUnplayedUpdate(props.game));
-const playStatus = computed(() => getGamePlayStatusMeta(props.game));
+// The cards leave "Not started" out: it is the state of most games and says nothing new.
+const playStatus = computed(() => {
+  const meta = getGamePlayStatusMeta(props.game);
+  return meta.value === "Not Started" ? null : meta;
+});
 const playtimeText = computed(() => formatPlaytime(props.game.playtime_seconds));
 const rating = computed(() => (isImageTileLayout.value ? null : formatCardRating(props.game)));
 // Play stays quiet until the card is hovered or focused; Stop and Set up keep their own look.
@@ -94,6 +98,16 @@ const playVerb = computed(() => (props.backingUpSaves ? "Backing up saves…" : 
 const playLabel = computed(() => (props.backingUpSaves ? `Backing up saves for ${props.game.title}` : `${playVerb.value} ${props.game.title}`));
 const playTitle = computed(() => (props.moveState ? "This game is being moved. Wait for the move to finish." : props.backingUpSaves ? "Backing up saves…" : playLabel.value));
 const targetMenuId = computed(() => `launch-targets-${props.game.id}`);
+// The menu opens above Play. A card in the first row has little room there: open it below then.
+const targetMenu = useTemplateRef<HTMLElement>("targetMenu");
+const menuBelow = ref(false);
+watch(targetMenu, (menu) => {
+  menuBelow.value = false;
+  if (!menu) return;
+  const box = menu.getBoundingClientRect();
+  const row = menu.parentElement?.getBoundingClientRect();
+  menuBelow.value = box.top < 8 && !!row && window.innerHeight - row.bottom > row.top;
+}, { flush: "post" });
 const updateTag = computed(() => updateTagPresentation({
   version: props.game.latest_version,
   canDownload: props.canDownloadUpdate,
@@ -125,13 +139,9 @@ const onUpdateClick = (event: MouseEvent) => {
     :aria-selected="selectionMode ? selected : undefined"
     :aria-describedby="updateAvailable ? `versions-${game.id} library-item-hint` : 'library-item-hint'"
     @mousedown.shift.prevent
-    class="game-card group rounded-xl cursor-pointer relative"
+    class="game-card ui-cover-card group cursor-pointer"
     :class="[
-      layoutMode === 'banner'
-        ? 'aspect-[2/1]'
-        : isImageTileLayout
-          ? 'aspect-[16/9]'
-          : 'flex flex-col',
+      isImageTileLayout ? '' : 'flex flex-col',
       {
         'is-selected': selected,
         'is-running': running,
@@ -150,19 +160,8 @@ const onUpdateClick = (event: MouseEvent) => {
          buttons inside are valid (a row may hold interactive cells). -->
     <div
       role="gridcell"
-      class="flex items-center justify-center relative shadow-inner shrink-0 rounded-t-xl"
-      :class="
-        isImageTileLayout
-          ? 'w-full h-full rounded-b-xl'
-          : 'w-full aspect-[16/9]'
-      "
-      style="
-        background: linear-gradient(
-          135deg,
-          var(--bg-raised),
-          var(--bg-inset)
-        );
-      "
+      class="card-cover ui-cover-frame w-full shrink-0"
+      :class="layoutMode === 'banner' ? 'aspect-[2/1]' : 'aspect-[16/9]'"
     >
       <span v-if="updateAvailable" :id="`versions-${game.id}`" hidden>Installed {{ game.version || "Unknown" }}. Update {{ game.latest_version }}.</span>
       <div v-if="moveState" class="card-move" role="status">
@@ -174,21 +173,18 @@ const onUpdateClick = (event: MouseEvent) => {
         :game="game"
         :alt="game.title"
         :img-class="[
-          'absolute inset-0 w-full h-full object-cover rounded-t-xl',
+          'absolute inset-0 w-full h-full object-cover rounded-xl',
           layoutMode === 'banner' ? 'object-center' : 'object-top',
-          isImageTileLayout ? 'rounded-b-xl' : '',
         ]"
       />
       <CoverPlaceholder
         v-else
         :title="game.title"
-        class="absolute inset-0"
-        :class="isImageTileLayout ? 'rounded-xl' : 'rounded-t-xl'"
+        class="absolute inset-0 rounded-xl"
       />
       <div
         v-if="game.metadata_pending"
-        class="metadata-pending absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs font-medium"
-        :class="isImageTileLayout ? 'rounded-xl' : 'rounded-t-xl'"
+        class="metadata-pending absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 text-xs font-medium rounded-xl"
         role="status"
       >
         <IconLoader2 class="w-6 h-6 animate-spin" aria-hidden="true" />
@@ -256,52 +252,47 @@ const onUpdateClick = (event: MouseEvent) => {
           aria-hidden="true"
         /><IconLoader2 v-else class="ui-action-icon animate-spin" aria-hidden="true" />
       </button>
-      <span
-        v-if="rating"
-        class="rating-badge absolute bottom-2 left-2 text-xs font-bold px-1.5 py-0.5 rounded flex items-center gap-1"
-        role="img"
-        :aria-label="rating.label"
-        :title="rating.title"
-        ><IconStarFilled class="w-3 h-3 shrink-0" aria-hidden="true" /><span v-if="rating.site" class="rating-badge-site" aria-hidden="true">{{ rating.site }}</span><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
-          v-if="showAdjustedRating && rating.weighted"
-          class="rating-badge-adj"
-          aria-hidden="true"
-          >· adj. {{ rating.weighted }}</span
-        ></span
-      >
       <div
         v-if="isImageTileLayout"
-        class="compact-image-overlay banner-reveal absolute inset-0 rounded-xl"
+        class="compact-image-overlay absolute inset-0 rounded-xl"
+        :class="{ 'card-reveal': layoutMode === 'banner' }"
       ></div>
-      <!-- Banner: the title always shows in a thin strip; only Play and the target chooser reveal on hover or focus. -->
+      <!-- The bottom of the cover: the title (compact, banner) or the rating (grid), then Play and the
+           launch-target chooser. One row, so nothing overlaps. In grid and banner the controls reveal
+           on hover or focus; Stop always shows. -->
       <div
-        v-if="isImageTileLayout"
-        class="absolute inset-x-0 bottom-0 z-10 flex gap-2"
-        :class="
-          layoutMode === 'banner'
-            ? ['banner-strip items-center', { 'has-targets': additionalTargets }]
-            : 'p-2 items-end justify-between'
-        "
+        class="cover-row absolute inset-x-0 bottom-0 z-10 flex items-end gap-2"
+        :class="[`cover-row--${layoutMode}`, { 'has-targets': additionalTargets, 'has-adjusted': showAdjustedRating && rating?.weighted }]"
       >
         <h3
+          v-if="isImageTileLayout"
           class="compact-title text-sm font-bold leading-tight min-w-0 flex-1"
-          :class="
-            layoutMode === 'banner'
-              ? 'banner-title'
-              : ''
-          "
+          :class="{ 'banner-title': layoutMode === 'banner' }"
           :title="game.title"
         >
           {{ game.title }}
         </h3>
+        <span
+          v-if="rating"
+          class="rating-badge text-xs font-bold px-1.5 py-0.5 rounded flex items-center gap-1"
+          role="img"
+          :aria-label="rating.label"
+          :title="rating.title"
+          ><IconStarFilled class="w-3 h-3 shrink-0" aria-hidden="true" /><span v-if="rating.site" class="rating-badge-site" aria-hidden="true">{{ rating.site }}</span><span class="rating-badge-value" aria-hidden="true">{{ rating.value }}</span><span
+            v-if="showAdjustedRating && rating.weighted"
+            class="rating-badge-adj"
+            aria-hidden="true"
+            >· adj. {{ rating.weighted }}</span
+          ></span
+        >
         <div
-          class="relative flex shrink-0"
-          :class="{ 'banner-reveal banner-controls': layoutMode === 'banner' }"
+          class="cover-controls relative flex shrink-0 ml-auto"
+          :class="{ 'card-reveal': layoutMode !== 'compact', 'is-shown': running || backingUpSaves }"
         >
           <button
             @click.stop="emit('toggle-game', game)"
             :disabled="!!moveState || !!backingUpSaves"
-            class="compact-play-btn rounded-md p-2"
+            class="cover-play-btn rounded-md p-2 text-xs font-bold"
             :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
             :aria-label="playLabel"
             :title="playTitle"
@@ -318,11 +309,13 @@ const onUpdateClick = (event: MouseEvent) => {
             />
             <IconFolderPlus v-else-if="!installed" class="w-3.5 h-3.5" aria-hidden="true" />
             <IconPlayerPlayFilled v-else class="w-3.5 h-3.5" aria-hidden="true" />
+            <!-- The badge at the top already says "Backing up saves…". -->
+            <span v-if="!isImageTileLayout && !backingUpSaves" class="cover-play-text">{{ playVerb }}</span>
           </button>
           <button
             v-if="additionalTargets"
             @click.stop="emit('toggle-menu', game)"
-            class="compact-target-toggle rounded-md px-1.5"
+            class="cover-target-toggle rounded-md px-1.5"
             :title="`Choose launch target for ${game.title}`"
             :aria-label="`Choose launch target for ${game.title}`"
             :aria-expanded="menuOpen"
@@ -333,7 +326,9 @@ const onUpdateClick = (event: MouseEvent) => {
           <div
             v-if="menuOpen && !running"
             :id="targetMenuId"
+            ref="targetMenu"
             class="launch-target-menu"
+            :class="{ 'launch-target-menu--below': menuBelow }"
             role="group"
             :aria-label="`Launch targets for ${game.title}`"
             @click.stop
@@ -358,26 +353,31 @@ const onUpdateClick = (event: MouseEvent) => {
     <div
       v-if="!isImageTileLayout"
       role="gridcell"
-      class="p-3 flex flex-col flex-1 min-w-0"
+      class="card-text ui-cover-card-text min-w-0"
     >
       <h3
-        class="font-bold truncate text-base mb-1"
+        class="font-bold truncate text-base"
         :title="game.title"
         style="color: var(--text-primary)"
       >
         {{ game.title }}
       </h3>
-      <p
-        v-if="game.developer"
-        class="truncate text-xs mb-2"
-        style="color: var(--text-muted)"
-      >
-        by {{ game.developer }}
-      </p>
+      <!-- Always there, also without a developer, so the rows of cards line up. -->
+      <div class="card-byline">
+        <span class="card-developer" :title="game.developer || undefined">{{ game.developer }}</span>
+        <span
+          v-if="playStatus"
+          class="ui-status-inline card-status"
+          :class="playStatus.toneClass"
+          :title="playStatus.label"
+          ><component :is="playStatus.icon" class="ui-status-icon" aria-hidden="true" /><span class="truncate">{{ playStatus.label }}</span></span
+        >
+      </div>
       <!-- One quiet line of facts; the update marker on the cover leads. -->
-      <div class="card-meta mb-3">
+      <div class="card-meta">
         <span class="card-version font-mono" dir="rtl" :title="game.version || undefined"><bdi dir="ltr">{{ game.version || "Unknown" }}</bdi></span>
         <span v-if="wishlisted" class="card-fact">Wishlist</span>
+        <span v-else-if="!installed" class="card-fact">Not installed</span>
         <span
           v-if="manualStatus"
           class="card-fact"
@@ -396,87 +396,26 @@ const onUpdateClick = (event: MouseEvent) => {
           ><IconClock class="w-3 h-3" aria-hidden="true" /><span class="sr-only">Playtime </span>{{ playtimeText }}</span
         >
       </div>
-      <div class="flex items-center justify-between gap-2 mt-auto">
-        <span
-          class="ui-status-chip px-2 py-1 text-xs min-w-0"
-          :class="playStatus.toneClass"
-          :title="playStatus.label"
-          ><component
-            :is="playStatus.icon"
-            class="ui-status-icon"
-            aria-hidden="true"
-          /><span class="truncate">{{
-            playStatus.label
-          }}</span></span
-        >
-        <div class="relative flex shrink-0">
-          <button
-            @click.stop="emit('toggle-game', game)"
-            :disabled="!!moveState || !!backingUpSaves"
-            :title="playTitle"
-            :aria-label="playLabel"
-            class="play-btn ui-action-btn px-2.5 py-1.5 rounded-lg text-xs font-bold"
-            :class="[!installed ? 'ui-setup-btn' : running ? 'ui-stop-btn' : 'ui-play-btn', { 'play-quiet': quietPlay }]"
-          >
-            <IconLoader2
-              v-if="backingUpSaves"
-              class="ui-action-icon animate-spin"
-              aria-hidden="true"
-            />
-            <IconPlayerStopFilled
-              v-else-if="installed && running"
-              class="ui-action-icon"
-              aria-hidden="true"
-            />
-            <IconFolderPlus v-else-if="!installed" class="ui-action-icon" aria-hidden="true" />
-            <IconPlayerPlayFilled v-else class="ui-action-icon" aria-hidden="true" />{{ playVerb }}
-          </button>
-          <button
-            v-if="additionalTargets"
-            @click.stop="emit('toggle-menu', game)"
-            class="target-menu-toggle ui-action-btn px-1 py-1.5 rounded-lg"
-            :title="`Choose launch target for ${game.title}`"
-            :aria-label="`Choose launch target for ${game.title}`"
-            :aria-expanded="menuOpen"
-            :aria-controls="menuOpen && !running ? targetMenuId : undefined"
-          >
-            <IconChevronDown class="ui-action-icon" aria-hidden="true" />
-          </button>
-          <div
-            v-if="menuOpen && !running"
-            :id="targetMenuId"
-            class="launch-target-menu"
-            role="group"
-            :aria-label="`Launch targets for ${game.title}`"
-            @click.stop
-          >
-            <template v-for="target in effectiveTargets" :key="target.id">
-              <div
-                v-if="target.separatorBefore"
-                class="launch-target-menu-separator"
-                role="separator"
-              ></div>
-              <button
-                class="launch-target-menu-item"
-                @click.stop="emit('launch-target', game, target)"
-              >
-                {{ target.label }}
-              </button>
-            </template>
-          </div>
-        </div>
-      </div>
     </div>
   </div>
 </template>
 
 <style scoped>
+/* The neighbors' badges must not cover an open launch-target menu. */
+.game-card.is-menu-open {
+  z-index: 5;
+}
+/* A size container: a narrow cover shows Play as an icon. */
+.card-cover {
+  container-type: inline-size;
+  background: linear-gradient(135deg, var(--bg-raised), var(--bg-inset));
+}
 /* The selected ring is drawn on a layer above the cover, so it shows on all
-   four edges. It covers the card border and lets clicks through. */
-.game-card.is-selected::after {
+   four edges. It lets clicks through. */
+.game-card.is-selected .card-cover::after {
   content: "";
   position: absolute;
-  inset: -1px;
+  inset: 0;
   z-index: 14;
   border-radius: inherit;
   box-shadow: inset 0 0 0 3px var(--brand);
@@ -508,84 +447,98 @@ const onUpdateClick = (event: MouseEvent) => {
   width: 0.875rem;
   height: 0.875rem;
 }
-/* A thin solid scrim (no gradient) keeps the title readable on any cover, so a
-   game with a placeholder cover is still named at rest. */
-.banner-strip {
-  min-height: 2.75rem;
-  padding: 0.5rem 0.75rem;
+/* The title, or the rating, and the controls share this row at the bottom of the cover. */
+.cover-row--grid,
+.cover-row--compact {
+  padding: 0.5rem;
+}
+/* Banner: the title stands on a fade with no hard edge. Black at 62% or more behind the
+   title line keeps white text at 4.5:1 on a white cover. */
+.cover-row--banner {
+  min-height: 5rem;
+  padding: 0.375rem 0.75rem;
   border-radius: 0 0 0.75rem 0.75rem;
-  background: var(--overlay-scrim-strong);
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.82) 0,
+    rgba(0, 0, 0, 0.66) 2.25rem,
+    rgba(0, 0, 0, 0.36) 3.25rem,
+    rgba(0, 0, 0, 0.12) 4.25rem,
+    transparent 5rem
+  );
 }
 .banner-title {
   display: block;
+  margin-bottom: 0.5rem;
   max-height: none;
   white-space: nowrap;
   text-overflow: ellipsis;
   overflow: hidden;
   -webkit-line-clamp: unset;
 }
-/* Play and the target chooser sit vertically centered at the right end of the strip. */
-.banner-controls {
+/* Out of the row, so the title has the full width at rest. */
+.cover-row--banner .cover-controls {
   position: absolute;
   right: 0.5rem;
-  top: 50%;
-  transform: translateY(-50%);
+  bottom: 0.375rem;
 }
 /* Hidden only visually: opacity keeps Play clickable and focusable, so a click
    that arrives before :hover applies still hits the button, not the card. */
-.library-cards--banner .banner-reveal {
+.card-reveal {
   opacity: 0;
   transition: opacity 0.15s ease;
 }
-.library-cards--banner .game-card:hover .banner-reveal,
-.library-cards--banner .game-card:focus-within .banner-reveal,
-.library-cards--banner .game-card.is-running .banner-reveal,
-.library-cards--banner .game-card.is-menu-open .banner-reveal {
+.game-card:hover .card-reveal,
+.game-card:focus-within .card-reveal,
+.game-card.is-running .card-reveal,
+.game-card.is-menu-open .card-reveal,
+.card-reveal.is-shown {
   opacity: 1;
 }
-@media (hover: none) {
-  .library-cards--banner .banner-reveal {
-    opacity: 1;
-  }
-}
 /* While the controls show, the title stops short of them. */
-.library-cards--banner .game-card:hover .banner-strip,
-.library-cards--banner .game-card:focus-within .banner-strip,
-.library-cards--banner .game-card.is-running .banner-strip,
-.library-cards--banner .game-card.is-menu-open .banner-strip {
+.game-card:hover .cover-row--banner,
+.game-card:focus-within .cover-row--banner,
+.game-card.is-running .cover-row--banner,
+.game-card.is-menu-open .cover-row--banner {
   padding-right: 3.25rem;
 }
-.library-cards--banner .game-card:hover .banner-strip.has-targets,
-.library-cards--banner .game-card:focus-within .banner-strip.has-targets,
-.library-cards--banner .game-card.is-running .banner-strip.has-targets,
-.library-cards--banner .game-card.is-menu-open .banner-strip.has-targets {
-  padding-right: 5.5rem;
+.game-card:hover .cover-row--banner.has-targets,
+.game-card:focus-within .cover-row--banner.has-targets,
+.game-card.is-running .cover-row--banner.has-targets,
+.game-card.is-menu-open .cover-row--banner.has-targets {
+  padding-right: 5.75rem;
 }
-@media (hover: none) {
-  .library-cards--banner .banner-strip {
-    padding-right: 3.5rem;
+/* A touch screen has no hover. A Steam Deck reports it only as an extra pointer beside the trackpad. */
+@media (hover: none), (any-pointer: coarse) {
+  .card-reveal {
+    opacity: 1;
   }
-  .library-cards--banner .banner-strip.has-targets {
-    padding-right: 6.5rem;
+  .cover-row--banner.cover-row--banner {
+    padding-right: 3.75rem;
+  }
+  .cover-row--banner.cover-row--banner.has-targets {
+    padding-right: 6.75rem;
   }
 }
-.game-card:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 3px;
+.motion-off .card-reveal {
+  transition: none;
+}
+@media (prefers-reduced-motion: reduce) {
+  .card-reveal {
+    transition: none;
+  }
 }
 .metadata-pending {
   background: color-mix(in srgb, var(--bg-surface) 82%, transparent);
   color: var(--text-secondary);
 }
 
-.game-card.is-running {
-  border-color: var(--brand);
+.game-card.is-running .card-cover {
   box-shadow:
     0 0 0 2px var(--brand),
     var(--shadow-card);
 }
-.game-card.is-running:hover {
-  border-color: var(--brand);
+.game-card.is-running:hover .card-cover {
   box-shadow:
     0 0 0 2px var(--brand),
     0 4px 20px var(--brand-glow);
@@ -709,6 +662,28 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* The developer gives way; the status label stays whole. */
+.card-byline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  min-height: 1.25rem;
+  margin-bottom: 0.125rem;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  line-height: 1.25rem;
+}
+.card-developer {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.card-status {
+  flex-shrink: 0;
+  max-width: 100%;
+}
 /* Plain text facts with a dot between them: no boxes, so they stay behind the cover marker.
    Each dot sits in the gap before its fact. The dot of a fact that starts a line
    falls left of the box and is clipped, so a line never starts with a dot. */
@@ -781,52 +756,6 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 .favorite-marker {
   color: var(--favorite-on-cover);
 }
-.game-card {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-.game-card:hover {
-  border-color: var(--brand);
-  box-shadow: 0 4px 20px var(--brand-glow);
-  transform: translateY(-2px);
-}
-
-.motion-off .game-card {
-  transition: none;
-}
-.motion-off .game-card:hover {
-  transform: none;
-}
-@media (prefers-reduced-motion: reduce) {
-  .game-card {
-    transition: none;
-  }
-  .game-card:hover {
-    transform: none;
-  }
-}
-
-.play-btn {
-  min-width: 2.25rem;
-  min-height: 2.25rem;
-}
-
-.target-menu-toggle {
-  min-width: 2.25rem;
-  min-height: 2.25rem;
-  margin-left: 0.25rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border-hover);
-  color: var(--text-secondary);
-}
-
-.target-menu-toggle:hover {
-  background: var(--bg-overlay);
-  color: var(--text-primary);
-}
-
 .launch-target-menu {
   position: absolute;
   z-index: 30;
@@ -839,6 +768,11 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   border-radius: 0.625rem;
   background: var(--bg-surface);
   box-shadow: var(--shadow-modal);
+}
+
+.launch-target-menu--below {
+  top: calc(100% + 0.5rem);
+  bottom: auto;
 }
 
 .launch-target-menu-item {
@@ -893,7 +827,7 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   overflow: hidden;
 }
 
-.compact-target-toggle {
+.cover-target-toggle {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -903,20 +837,20 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
-.compact-play-btn {
+.cover-play-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 0.375rem;
+  line-height: 1;
   min-width: 2.25rem;
   min-height: 2.25rem;
   transition: background-color var(--motion-fast) ease, box-shadow var(--motion-fast) ease, color var(--motion-fast) ease;
 }
 
 @media (pointer: coarse) {
-  .play-btn,
-  .target-menu-toggle,
-  .compact-play-btn,
-  .compact-target-toggle {
+  .cover-play-btn,
+  .cover-target-toggle {
     min-width: 2.75rem;
     min-height: 2.75rem;
   }
@@ -925,56 +859,70 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   }
 }
 
-.compact-play-btn.ui-setup-btn {
+.cover-play-btn.ui-setup-btn {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
 }
 
-.compact-target-toggle,
-.compact-play-btn.ui-setup-btn {
+.cover-target-toggle,
+.cover-play-btn.ui-setup-btn {
   background: rgba(17, 24, 39, 0.62);
   color: #f8fafc;
 }
 
-.compact-target-toggle:hover,
-.compact-play-btn.ui-setup-btn:hover:not(:disabled) {
+.cover-target-toggle:hover,
+.cover-play-btn.ui-setup-btn:hover:not(:disabled) {
   background: rgba(17, 24, 39, 0.78);
   color: #f8fafc;
 }
 
-.compact-target-toggle:hover {
+.cover-target-toggle:hover {
   border-color: rgba(255, 255, 255, 0.42);
 }
 
-.compact-play-btn.ui-setup-btn:hover:not(:disabled) {
+.cover-play-btn.ui-setup-btn:hover:not(:disabled) {
   box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
 }
 
 /* Over cover art, Stop uses a dark crimson scrim so it stays distinct and readable on any artwork. */
-.compact-play-btn.ui-stop-btn {
+.cover-play-btn.ui-stop-btn {
   background: rgba(127, 29, 29, 0.86);
   box-shadow: inset 0 0 0 1px rgba(252, 165, 165, 0.55);
   color: #fef2f2;
 }
 
-.compact-play-btn.ui-stop-btn:hover:not(:disabled) {
+.cover-play-btn.ui-stop-btn:hover:not(:disabled) {
   background: rgba(153, 27, 27, 0.94);
   box-shadow: inset 0 0 0 1px rgba(252, 165, 165, 0.8);
   color: #ffffff;
+}
+
+/* Narrow covers: Play is only its icon (the name stays for assistive technology), then the
+   rating gives up its site name. The tooltip and the label keep the whole rating. */
+.has-adjusted .rating-badge-site {
+  display: none;
+}
+@container (max-width: 15rem) {
+  .cover-play-text {
+    display: none;
+  }
+}
+@container (max-width: 18rem) {
+  .has-adjusted.has-targets .cover-play-text {
+    display: none;
+  }
+}
+@container (max-width: 12rem) {
+  .has-targets .rating-badge-site,
+  .has-targets .rating-badge-adj {
+    display: none;
+  }
 }
 
 /* Play is quiet at rest, so a full grid is not a wall of green buttons. It turns
    full strength when the card is hovered or focused (keyboard and controller
    focus land on the card), and stays full strength on touch screens. */
 @media (hover: hover) and (pointer: fine) {
-  .game-card:not(:hover):not(:focus-within):not(.is-menu-open) .play-btn.play-quiet {
-    background: var(--bg-raised);
-    box-shadow: inset 0 0 0 1px var(--border-hover);
-    color: var(--text-primary);
-  }
-  .game-card:not(:hover):not(:focus-within):not(.is-menu-open) .play-btn.play-quiet svg {
-    color: var(--success-text);
-  }
-  .game-card:not(:hover):not(:focus-within):not(.is-menu-open) .compact-play-btn.play-quiet {
+  .game-card:not(:hover):not(:focus-within):not(.is-menu-open) .cover-play-btn.play-quiet {
     background: rgba(17, 24, 39, 0.62);
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.28);
     color: #f8fafc;
@@ -983,6 +931,9 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
 
 /* Sits on cover art in both themes, so it keeps dark-on-image colors. */
 .rating-badge {
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
   background: var(--overlay-scrim-strong);
   border: 1px solid var(--overlay-border);
   color: var(--overlay-control-text);

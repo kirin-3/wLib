@@ -687,6 +687,30 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
 
 /* The Settings button set. Secondary is the default; add one modifier for the other kinds:
    --primary (the main action of a row), --play (starts or updates a game), --danger (removes or deletes), --link (a text action). */
+/* The card frame of the Library and Discover: the cover has the corners, the edge and the
+   rings; the text stands under it on the page. Focus goes around the whole card. */
+.ui-cover-card { position: relative; border-radius: 0.75rem; color: var(--text-primary); }
+.ui-cover-card:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; }
+.ui-cover-frame {
+  position: relative;
+  border-radius: 0.75rem;
+  /* Its badges stay under the neighbors' open menus. */
+  isolation: isolate;
+  box-shadow: 0 0 0 1px var(--border), var(--shadow-card);
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+.ui-cover-card:hover .ui-cover-frame {
+  box-shadow: 0 0 0 1px var(--brand), 0 4px 20px var(--brand-glow);
+  transform: translateY(-2px);
+}
+.ui-cover-card-text { padding: 0.625rem 0.125rem 0; }
+.motion-off .ui-cover-frame { transition: none; }
+.motion-off .ui-cover-card:hover .ui-cover-frame { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-cover-frame { transition: none; }
+  .ui-cover-card:hover .ui-cover-frame { transform: none; }
+}
+
 /* Rows inside one card: a line between them, no box of their own. The line belongs to the row
    below it, so a row that leaves takes its line along. */
 .ui-flat-rows { position: relative; }

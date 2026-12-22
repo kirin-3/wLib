@@ -5483,6 +5483,8 @@ onUnmounted(() => {
       </div>
 
       <!-- Search, Filters, Select and the View menu share one row; narrow columns put search on its own row. -->
+      <!-- Holds the toolbar's place while the library loads, so the cards do not move down. -->
+      <div v-if="displayState === 'loading'" class="library-toolbar-skeleton mb-5" aria-hidden="true"></div>
       <div v-if="showLibraryTools" class="library-toolbar relative mb-5">
         <div v-if="hasGames" class="library-toolbar-search relative">
           <IconZoom
@@ -5973,9 +5975,19 @@ onUnmounted(() => {
       </div>
       <div v-else-if="displayState === 'loading'" class="library-skeletons grid gap-4 pb-12"
         :class="layoutMode === 'list' ? 'library-skeletons--list' : `library-cards--${layoutMode}`"
+        :style="{ '--card-scale': cardScales[cardSize] }"
         role="status" aria-label="Loading library" aria-busy="true">
         <div v-for="n in 12" :key="n" class="library-skeleton rounded-xl"
-          :class="`library-skeleton--${layoutMode}`" aria-hidden="true"></div>
+          :class="`library-skeleton--${layoutMode}`" aria-hidden="true">
+          <template v-if="layoutMode === 'grid'">
+            <div class="library-skeleton-cover"></div>
+            <div class="ui-cover-card-text">
+              <div class="library-skeleton-line text-base">&nbsp;</div>
+              <div class="library-skeleton-line library-skeleton-line--byline">&nbsp;</div>
+              <div class="library-skeleton-line library-skeleton-line--facts">&nbsp;</div>
+            </div>
+          </template>
+        </div>
       </div>
       <section
         v-else-if="displayState === 'empty'"
@@ -6743,7 +6755,13 @@ onUnmounted(() => {
 .library-bottom-stack { position: sticky; bottom: 0; z-index: 40; display: flex; flex-direction: column; gap: 0.5rem; }
 .library-skeletons--list { grid-template-columns: 1fr; gap: 0.5rem; }
 .library-skeleton { background: var(--bg-surface); border: 1px solid var(--border); animation: skeleton-pulse 1.5s ease-in-out infinite alternate; }
-.library-skeleton--grid { height: 20rem; }
+/* The shape of a grid card: the cover, the title, the developer line and one line of facts. */
+.library-skeleton--grid { background: none; border: 0; }
+.library-toolbar-skeleton { height: 2.375rem; border-radius: 0.5rem; background: var(--bg-surface); }
+.library-skeleton-cover { aspect-ratio: 16/9; border-radius: 0.75rem; background: var(--bg-surface); box-shadow: 0 0 0 1px var(--border); }
+.library-skeleton-line { width: 70%; border-radius: 0.25rem; background: var(--bg-surface); background-clip: content-box; padding-block: 0.125rem; box-sizing: border-box; height: 1.5rem; }
+.library-skeleton-line--byline { width: 50%; height: 1.25rem; margin-bottom: 0.125rem; }
+.library-skeleton-line--facts { width: 60%; height: 1rem; }
 .library-skeleton--compact { aspect-ratio: 16/9; }
 .library-skeleton--banner { aspect-ratio: 2/1; }
 .library-skeleton--list { height: 48px; }
@@ -6752,7 +6770,9 @@ onUnmounted(() => {
 @media (prefers-reduced-motion: reduce) { .library-skeleton { animation: none; } }
 
 
+/* The text under a cover has no box, so the rows stand further apart than the columns. */
 .library-cards--grid {
+  row-gap: 1.5rem;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, calc(220px * var(--card-scale, 1))), 1fr));
 }
 .library-cards--compact {

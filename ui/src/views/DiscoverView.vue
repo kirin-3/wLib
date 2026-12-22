@@ -1671,6 +1671,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   gap: 0.375rem;
 }
 .discover-cards {
+  row-gap: 1.5rem;
   grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
   transition: opacity var(--motion-fast) ease-out;
 }

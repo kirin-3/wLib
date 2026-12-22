@@ -98,7 +98,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
 <template>
   <button
     type="button"
-    class="discover-card rounded-xl text-left flex flex-col"
+    class="discover-card ui-cover-card text-left flex flex-col"
     :data-discover-key="card.key"
     :data-controller-primary="primary ? '' : undefined"
     :aria-label="label"
@@ -106,7 +106,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
     @contextmenu="openMenu"
     @keydown="openMenu"
   >
-    <div class="discover-card-cover relative w-full aspect-[16/9] rounded-t-xl overflow-hidden">
+    <div class="discover-card-cover ui-cover-frame w-full aspect-[16/9] overflow-hidden">
       <CoverPlaceholder v-if="!covered || !cover" :title="card.title" class="absolute inset-0" />
       <img
         v-if="cover"
@@ -134,7 +134,7 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
         {{ card.score.toFixed(1) }}
       </span>
     </div>
-    <div class="p-3 flex flex-col min-w-0 flex-1">
+    <div class="ui-cover-card-text w-full flex flex-col min-w-0 flex-1">
       <div class="discover-card-text flex flex-col gap-1">
         <p class="text-sm font-semibold leading-snug line-clamp-2">{{ card.title }}</p>
         <p class="discover-card-meta text-xs">
@@ -162,24 +162,6 @@ const openMenu = (event: MouseEvent | KeyboardEvent) => {
 /* A size container: a narrow card shortens its age ("2mo ago" to "2mo"). */
 .discover-card {
   container-type: inline-size;
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-card);
-  color: var(--text-primary);
-  transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
-}
-.discover-card:hover {
-  border-color: var(--brand);
-  box-shadow: 0 4px 20px var(--brand-glow);
-  transform: translateY(-2px);
-}
-.motion-off .discover-card:hover {
-  box-shadow: var(--shadow-card);
-  transform: none;
-}
-.discover-card:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 3px;
 }
 .discover-card-cover {
   background: linear-gradient(135deg, var(--bg-raised), var(--bg-inset));
