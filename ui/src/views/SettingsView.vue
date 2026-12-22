@@ -2566,7 +2566,7 @@ const browseUrm = async () => {
 </script>
 
 <template>
-  <div ref="settingsRoot" class="settings-page allow-text-selection mx-auto w-full p-8 max-w-7xl pb-12">
+  <div ref="settingsRoot" class="settings-page ui-page-column allow-text-selection">
     <header class="mb-8">
       <h2
         class="ui-page-heading text-3xl font-bold mb-2 tracking-tight"
@@ -2616,7 +2616,7 @@ const browseUrm = async () => {
           <button v-for="section in shownSections" :key="section.id" :data-section-id="section.id" type="button" class="settings-nav-item text-left rounded-lg px-3 py-2 text-sm" :class="{ 'settings-nav-active': activeSection === section.id }" :aria-current="activeSection === section.id ? 'location' : undefined" @click="scrollToSection(section.id, $event.detail === 0)">{{ section.title }}</button>
         </nav>
       </aside>
-      <div data-settings-content class="min-w-0 max-w-4xl w-full">
+      <div data-settings-content class="min-w-0 w-full">
         <div ref="narrowBar" data-settings-sticky class="settings-narrow-bar lg:hidden flex flex-col gap-2 sm:flex-row sm:flex-wrap" role="search" aria-label="Settings search and sections">
           <label class="sr-only" for="settings-search-mobile">Search settings</label>
           <input id="settings-search-mobile" ref="mobileSearch" v-model="searchQuery" type="search" class="settings-input w-full min-w-0 sm:flex-1" placeholder="Search settings" />

@@ -102,13 +102,13 @@ onMounted(async () => {
 </script>
 
 <template>
-  <div class="allow-text-selection whats-new-page mx-auto w-full p-8 max-w-4xl pb-12">
+  <div class="allow-text-selection whats-new-page ui-page-column">
     <header class="mb-8">
       <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
         <IconSparkles class="ui-page-heading-icon" aria-hidden="true" />
         <span>What's new</span>
       </h2>
-      <p class="text-sm pl-3" style="color: var(--text-secondary); border-left: 2px solid var(--brand)">
+      <p class="text-sm" style="color: var(--text-secondary)">
         Release notes for each wLib version, newest first.
       </p>
     </header>

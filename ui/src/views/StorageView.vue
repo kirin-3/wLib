@@ -434,14 +434,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div ref="pageEl" class="storage-page allow-text-selection mx-auto w-full max-w-5xl space-y-6">
+  <div ref="pageEl" class="storage-page ui-page-column allow-text-selection space-y-6">
     <header class="storage-header">
       <div class="storage-header-text min-w-0">
         <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
           <IconChartPie class="ui-page-heading-icon" />
           <span>Storage</span>
         </h2>
-        <p class="text-sm pl-3" style="color: var(--text-secondary); border-left: 2px solid var(--brand)">
+        <p class="text-sm" style="color: var(--text-secondary)">
           See how much disk space your games and wLib's files use, and free the space you do not need.
         </p>
       </div>
@@ -670,11 +670,9 @@ onBeforeUnmount(() => {
 <style scoped>
 /* The page is the container its sections measure: the sidebar takes a varying
    width (and the interface scale zooms everything), so the window width says
-   little about the room the page has. Side padding is a share of the main
-   area, so it shrinks with the room too. */
+   little about the room the page has. */
 .storage-page {
   container: storage-page / inline-size;
-  padding: clamp(1rem, 4%, 2rem) clamp(1rem, 4%, 2rem) 3rem;
 }
 .storage-header {
   display: flex;

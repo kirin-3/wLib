@@ -909,7 +909,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
             <IconCompass class="ui-page-heading-icon" />
             <span>Discover</span>
           </h2>
-          <p class="discover-subtitle text-sm pl-3" aria-hidden="true" :title="subtitle">{{ subtitle }}</p>
+          <p class="discover-subtitle text-sm" aria-hidden="true" :title="subtitle">{{ subtitle }}</p>
           <p class="sr-only">{{ subtitle }}</p>
         </div>
       </header>
@@ -1529,7 +1529,6 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-secondary);
-  border-left: 2px solid var(--brand);
 }
 @container (max-width: 36rem) {
   .discover-subtitle {

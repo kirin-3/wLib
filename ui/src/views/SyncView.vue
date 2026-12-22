@@ -5,7 +5,7 @@ import LibrarySyncPanel from "../components/LibrarySyncPanel.vue";
 </script>
 
 <template>
-  <div class="allow-text-selection sync-page mx-auto w-full p-8 max-w-5xl pb-12">
+  <div class="allow-text-selection sync-page ui-page-column">
     <header class="mb-8">
       <h2
         class="ui-page-heading text-3xl font-bold mb-2 tracking-tight"
@@ -15,11 +15,8 @@ import LibrarySyncPanel from "../components/LibrarySyncPanel.vue";
         <span>Sync</span>
       </h2>
       <p
-        class="text-sm pl-3"
-        style="
-          color: var(--text-secondary);
-          border-left: 2px solid var(--brand);
-        "
+        class="text-sm"
+        style="color: var(--text-secondary)"
       >
         Keep your library in step across machines.
       </p>
@@ -30,6 +27,5 @@ import LibrarySyncPanel from "../components/LibrarySyncPanel.vue";
 </template>
 
 <style scoped>
-.sync-page { color: var(--text-primary); min-width: 0; width: 100%; }
-@media (max-width: 640px) { .sync-page { padding: 1rem; } }
+.sync-page { color: var(--text-primary); min-width: 0; }
 </style>

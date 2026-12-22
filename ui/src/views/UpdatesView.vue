@@ -1052,7 +1052,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="mx-auto w-full p-8 max-w-4xl pb-12">
+  <div class="ui-page-column">
     <p class="sr-only" role="status" aria-live="polite" aria-atomic="true" data-testid="update-check-announcer">{{ announcement }}</p>
     <header class="mb-6 flex flex-wrap items-start justify-between gap-x-6 gap-y-4">
       <div class="min-w-0">

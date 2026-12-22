@@ -239,14 +239,14 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="mx-auto w-full p-8 max-w-4xl pb-12">
+  <div class="ui-page-column">
     <header class="mb-6 flex flex-wrap items-end justify-between gap-4">
       <div>
         <h2 class="ui-page-heading text-3xl font-bold mb-2 tracking-tight" style="color: var(--text-primary)">
           <IconDownload class="ui-page-heading-icon" />
           <span>Downloads</span>
         </h2>
-        <p class="text-sm pl-3" style="color: var(--text-secondary); border-left: 2px solid var(--brand)">
+        <p class="text-sm" style="color: var(--text-secondary)">
           Game downloads and archives ready to install.
         </p>
       </div>

@@ -8,6 +8,7 @@ import { interfaceScale } from "./utils/interfaceScalePreference";
 import { useToastPlacement } from "./composables/useToastPlacement";
 import { inputModality, listenForPointer, setInputModality } from "./utils/inputModality";
 import { gamingMode, tvModeActive } from "./utils/tvMode";
+import AppLogo from "./components/AppLogo.vue";
 import ControllerHints from "./components/ControllerHints.vue";
 import ControllerSelect from "./components/ControllerSelect.vue";
 import { startControllerInput } from "./utils/controllerInput";
@@ -855,25 +856,22 @@ onUnmounted(() => {
       :inert="onboarding.open.value"
       :class="[
         navCollapsed ? 'w-16' : 'w-64',
-        'flex flex-col justify-between shrink-0 overflow-y-auto overflow-x-hidden collapse-width-transition',
+        'flex flex-col shrink-0 overflow-y-auto overflow-x-hidden collapse-width-transition',
       ]"
       style="
         background: var(--bg-surface);
         border-right: 1px solid var(--border);
       "
     >
-      <div>
+      <!-- Takes the free height, so the gap between the page groups can grow. -->
+      <div class="flex flex-1 flex-col">
         <!-- Same top padding in both states, so the logo does not move on collapse. -->
         <div :class="navCollapsed ? 'px-2 pt-8 pb-6' : 'pl-6 pr-4 pt-8 pb-8'">
           <div
             class="flex items-center"
             :class="navCollapsed ? 'justify-center' : 'gap-3'"
           >
-            <img
-              src="/icon.svg"
-              alt="wLib Logo"
-              class="w-8 h-8 drop-shadow-lg shrink-0"
-            />
+            <AppLogo alt="wLib Logo" class="w-8 h-8 drop-shadow-lg" />
             <h1
               class="brand-gradient-text text-2xl font-extrabold bg-clip-text text-transparent whitespace-nowrap transition-opacity duration-150"
               :class="navCollapsed ? 'opacity-0 w-0 overflow-hidden' : 'opacity-100'"
@@ -894,7 +892,7 @@ onUnmounted(() => {
           </p>
         </div>
 
-        <nav :class="navCollapsed ? 'px-2 space-y-1 mt-2' : 'px-4 space-y-1 mt-2'">
+        <nav class="sidebar-nav" :class="navCollapsed ? 'px-2 mt-2' : 'px-4 mt-2'">
           <router-link
             to="/"
             :title="navCollapsed ? 'Library' : ''"
@@ -1002,6 +1000,9 @@ onUnmounted(() => {
               data-testid="downloads-warning"
             ></span>
           </router-link>
+
+          <!-- Daily pages above, utility pages below. -->
+          <div class="nav-group-gap" aria-hidden="true"></div>
 
           <router-link
             to="/storage"
@@ -1322,6 +1323,21 @@ onUnmounted(() => {
 
 .brand-gradient-text {
   background-image: linear-gradient(to right, var(--brand), var(--brand-deep));
+}
+
+/* The gap between the two page groups. It grows from nothing up to 1.5rem with the free height, so in a short window
+   it is gone before any entry is cut off. The negative margin takes back the row gap that the spacer adds. */
+.sidebar-nav {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.sidebar-nav > .nav-link { flex-shrink: 0; }
+.nav-group-gap {
+  flex: 1 1 0;
+  max-height: 1.5rem;
+  margin-top: -0.25rem;
 }
 
 .nav-link {

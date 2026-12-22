@@ -165,7 +165,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="allow-text-selection mx-auto w-full p-8 max-w-4xl pb-12">
+  <div class="allow-text-selection ui-page-column">
     <header class="mb-8">
       <h2
         class="ui-page-heading text-3xl font-bold mb-2 tracking-tight"
@@ -175,11 +175,8 @@ onUnmounted(() => {
         <span>Browser Extension</span>
       </h2>
       <p
-        class="text-sm pl-3"
-        style="
-          color: var(--text-secondary);
-          border-left: 2px solid var(--brand);
-        "
+        class="text-sm"
+        style="color: var(--text-secondary)"
       >
         Use the optional extension to add games from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames and Steam.
       </p>

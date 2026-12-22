@@ -544,6 +544,17 @@ label:has(.peer:disabled + .ui-toggle) {
   overflow-wrap: anywhere;
 }
 
+/* The content column of every page except the Library and Discover: one maximum width and one place for the heading.
+   The side padding is a share of the main area, so it shrinks with the room. */
+.ui-page-column {
+  width: 100%;
+  max-width: 64rem;
+  margin-inline: auto;
+  padding: clamp(1rem, 4%, 2rem) clamp(1rem, 4%, 2rem) 3rem;
+}
+/* The scrollbar keeps its room on a page that does not scroll, so headings do not move sideways between pages. */
+main:has(.ui-page-column) { scrollbar-gutter: stable; }
+
 .ui-page-heading {
   display: flex;
   align-items: center;

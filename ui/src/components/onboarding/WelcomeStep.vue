@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { IconArrowRight, IconFolderPlus, IconWorld } from "@tabler/icons-vue";
+import AppLogo from "../AppLogo.vue";
 import { useOnboarding } from "../../composables/useOnboarding";
 
 const onboarding = useOnboarding();
@@ -17,7 +18,7 @@ const previewChips = [
   <div class="welcome-step">
     <div class="welcome-hero">
       <div class="welcome-logo-wrap" aria-hidden="true">
-        <img src="/icon.svg" alt="" class="welcome-logo" />
+        <AppLogo class="welcome-logo" />
       </div>
 
       <h2 id="onboarding-step-title" tabindex="-1" class="welcome-title">
@@ -86,24 +87,11 @@ const previewChips = [
   display: flex;
   align-items: center;
   justify-content: center;
-  /* The logo is dark ink, so the tile stays light in both themes. */
-  background: radial-gradient(
-    circle at 50% 35%,
-    color-mix(in srgb, var(--brand) 14%, var(--text-primary)),
-    color-mix(in srgb, var(--brand) 26%, var(--text-secondary))
-  );
+  background: var(--bg-raised);
   border: 1px solid color-mix(in srgb, var(--brand) 34%, var(--border));
   box-shadow: var(--shadow-brand);
   margin-bottom: 1.5rem;
   animation: welcome-icon-in 300ms ease-out both;
-}
-
-.light .welcome-logo-wrap {
-  background: radial-gradient(
-    circle at 50% 35%,
-    color-mix(in srgb, var(--brand) 22%, var(--bg-raised)),
-    var(--bg-inset)
-  );
 }
 
 .welcome-logo {

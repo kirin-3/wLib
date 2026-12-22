@@ -5243,7 +5243,7 @@ onUnmounted(() => {
             <IconDeviceGamepad2 class="ui-page-heading-icon" />
             <span>Your library</span>
           </h2>
-          <p v-if="librarySummary" class="library-subtitle text-sm pl-3">
+          <p v-if="librarySummary" class="library-subtitle text-sm">
             {{ librarySummary }}
           </p>
           <!-- Always secondary: the first-run panel owns the primary action of an empty
@@ -7795,7 +7795,6 @@ onUnmounted(() => {
   white-space: nowrap;
   text-overflow: ellipsis;
   color: var(--text-secondary);
-  border-left: 2px solid var(--brand);
   font-variant-numeric: tabular-nums;
 }
 .library-add-menu {

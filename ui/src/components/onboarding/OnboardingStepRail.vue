@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { computed } from "vue";
+import AppLogo from "../AppLogo.vue";
 import { IconCheck } from "@tabler/icons-vue";
 import type { OnboardingStepId } from "../../services/api";
 import { ONBOARDING_STEPS, railStepStates, stepIndex, stepMeta, stepNumber } from "../../utils/onboarding";
@@ -26,7 +27,7 @@ const progressPercent = computed(() => {
   <div v-if="props.compact" class="rail-compact" role="group" aria-label="Setup progress">
     <div class="rail-compact-head">
       <div class="rail-brand-mini">
-        <img src="/icon.svg" alt="" class="rail-logo rail-logo--mini" aria-hidden="true" />
+        <AppLogo class="rail-logo rail-logo--mini" aria-hidden="true" />
         <span class="rail-compact-step">
           Step {{ currentNum }} of {{ ONBOARDING_STEPS.length }} · {{ currentMeta.label }}
         </span>
@@ -50,7 +51,7 @@ const progressPercent = computed(() => {
   <!-- Wide vertical step rail -->
   <aside v-else class="rail-wide" aria-label="Setup steps">
     <div class="rail-brand">
-      <img src="/icon.svg" alt="" class="rail-logo" aria-hidden="true" />
+      <AppLogo class="rail-logo" aria-hidden="true" />
       <div class="min-w-0">
         <p class="rail-brand-title">wLib setup</p>
         <p class="rail-brand-count">
@@ -105,25 +106,15 @@ const progressPercent = computed(() => {
   padding: 0 0.25rem;
 }
 
-/* The logo is dark ink: a light plate keeps it readable on the dark rail. */
 .rail-logo {
   width: 1.75rem;
   height: 1.75rem;
   flex: 0 0 auto;
-  padding: 0.125rem;
-  border-radius: 0.4375rem;
-  background: color-mix(in srgb, var(--brand) 14%, var(--text-primary));
 }
 
 .rail-logo--mini {
   width: 1.375rem;
   height: 1.375rem;
-  padding: 0.0625rem;
-  border-radius: 0.3125rem;
-}
-
-.light .rail-logo {
-  background: color-mix(in srgb, var(--brand) 14%, var(--bg-surface));
 }
 
 .rail-brand-title {
