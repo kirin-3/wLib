@@ -1,15 +1,29 @@
 <p align="center">
-  <img src="docs/readme/wordmark.svg" alt="wLib" width="196">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/readme/banner-still.png">
+    <img src="docs/readme/banner.gif" width="100%" alt="wLib, an adult game manager and launcher. Free, open source, no ads. For Linux, Windows and Steam Deck.">
+  </picture>
 </p>
 
 <p align="center">
-  <strong>An open-source adult game manager and launcher</strong><br>
-  Organize and launch local games, check for updates and back up saves on Linux, Windows and Steam Deck.<br>
-  Any game is welcome. Connect F95Zone, LewdCorner and other sites when you want them.
+  <strong>All your adult games in one library.</strong><br>
+  wLib launches them, finds updates, downloads new versions and carries your saves over.<br>
+  Use it for local games only, or connect F95Zone, LewdCorner and six more sites.
 </p>
 
 <p align="center">
-  <a href="https://github.com/kirin-3/wLib/releases/latest"><strong>Download wLib</strong></a> ·
+  <a href="https://github.com/kirin-3/wLib/releases/latest"><img src="docs/readme/button-windows.svg" height="48" alt="Download for Windows"></a>&nbsp;
+  <a href="https://github.com/kirin-3/wLib/releases/latest"><img src="docs/readme/button-linux.svg" height="48" alt="Download for Linux"></a>&nbsp;
+  <a href="https://github.com/kirin-3/wLib/wiki/Steam-and-Steam-Deck#steam-deck"><img src="docs/readme/button-steam-deck.svg" height="48" alt="Install on Steam Deck"></a>
+</p>
+
+<p align="center">
+  <a href="https://github.com/kirin-3/wLib/releases/latest"><img src="https://img.shields.io/github/v/release/kirin-3/wLib?style=flat-square&label=version&labelColor=17101c&color=ff4f93" alt="Latest version"></a>
+  <a href="https://github.com/kirin-3/wLib/releases"><img src="https://img.shields.io/github/downloads/kirin-3/wLib/total?style=flat-square&label=downloads&labelColor=17101c&color=ff4f93" alt="Total downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPLv3%2B-ff4f93?style=flat-square&labelColor=17101c" alt="License: GPLv3 or later"></a>
+</p>
+
+<p align="center">
   <a href="#installing">Install</a> ·
   <a href="#features">Features</a> ·
   <a href="https://github.com/kirin-3/wLib/wiki/Getting-Started">Getting started</a> ·
@@ -17,11 +31,104 @@
   <a href="https://github.com/users/kirin-3/projects/2">Roadmap</a>&nbsp;·&nbsp;<a href="https://thekirin.net/discord">Discord</a>
 </p>
 
-![The wLib library with four updates marked in green on the game covers](docs/screenshots/library.png)
+<p align="center">
+  <picture>
+    <source media="(prefers-reduced-motion: reduce)" srcset="docs/screenshots/library.png">
+    <img src="docs/readme/update-demo.webp" width="100%" alt="A game gets an update in wLib: choose a build, download it, install it and press Play">
+  </picture>
+  <br>
+  <sub>From the green Update tag to playing the new version. The download is sped up.</sub>
+</p>
 
 <p align="center">
   No ads. No wLib account. No site account needed to start. Your library stays on your computer unless you turn on <a href="https://github.com/kirin-3/wLib/wiki/Sync-and-Backup">sync</a>.
 </p>
+
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Discover"><img src="docs/readme/tile-discover.webp" width="100%" alt="Game covers with ratings on the Discover page"></a><br>
+      <strong>Find your next game</strong><br>
+      Browse more than 111,000 games from eight sites. A game listed on several sites gets one card.
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads"><img src="docs/readme/tile-updates.webp" width="100%" alt="Three games with a new version on the Updates page"></a><br>
+      <strong>Check every game at once</strong><br>
+      Run a check when you want or on a schedule, then download the new versions inside wLib.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Launching-Games"><img src="docs/readme/tile-proton.webp" width="100%" alt="A game set to run with GE-Proton in a sandbox"></a><br>
+      <strong>Run Windows games on Linux</strong><br>
+      Pick Wine or Proton for each game. Put the ones you don’t trust in a sandbox.
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Steam-and-Steam-Deck"><img src="docs/readme/tile-deck.webp" width="100%" alt="TV mode with a focused game and controller hints"></a><br>
+      <strong>Play on Steam Deck or a TV</strong><br>
+      TV mode puts the whole app on a controller, from the library to the settings.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Game-Mods"><img src="docs/readme/tile-mods.webp" width="100%" alt="Two mods switched on and one switched off"></a><br>
+      <strong>Add mods and undo them</strong><br>
+      Switch a mod off and the game’s original files come back.
+    </td>
+    <td width="50%" valign="top">
+      <a href="https://github.com/kirin-3/wLib/wiki/Saves-and-Game-Tools"><img src="docs/readme/tile-saves.webp" width="100%" alt="The save editor with the gold set to 999999"></a><br>
+      <strong>Back up and edit saves</strong><br>
+      Change gold, items and variables in RPG Maker games. wLib backs up the saves first.
+    </td>
+  </tr>
+</table>
+
+## How it compares
+
+| | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
+|---|:---:|:---:|:---:|:---:|:---:|
+| Open source | ✅ | ❌ | ✅ | ✅ | ❌ |
+| No ads | ✅ | ❌ | ✅ | ✅ | ❌ |
+| Proton support | ✅ | ✅ | Manual | Manual | ✅ |
+| Mods with undo | ✅ | ✅ | ❌ | ❌ | ✅ |
+| RPG Maker save editor and plugin manager | ✅ | ❌ | ❌ | ❌ | Save editor only |
+| Cloud sync | Folder, Dropbox, Google Drive | Google Drive | ❌ | ❌ | Folder only |
+
+<details>
+<summary>Full feature comparison</summary>
+
+Based on the December 2026 comparison for wLib 1.2.0. The Atlas comparison dates from November 2026.
+
+| | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
+|---|---|---|---|---|---|
+| Source | Open, GPLv3+ | Closed | Open, GPLv3 | Open, GPLv3 | Closed |
+| Ads | No | Yes | No | No | Yes (sponsored spots) |
+| Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Windows, Linux, macOS | Windows, Linux |
+| In-app update downloads | Yes | Yes | Yes | F95 Donor DDL only | No (installs a file you downloaded) |
+| Torrents (RPDL) | Yes | Yes | No | Opens in your torrent client | No |
+| Proton / umu-launcher | Yes | Yes | Manual | Manual | Yes |
+| Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | No | Partial (sandbox Windows only, internet block Linux only) |
+| Controller / Steam Deck UI | Yes | Yes | No | No | Yes |
+| Add games to Steam | Yes (Linux) | Yes | No | No | Yes |
+| Ren'Py and RPG Maker tools | Yes | No | No | No | Yes |
+| Save editor, RPG Maker plugin manager | Yes | No | No | No | Save editor only |
+| Mods and patches, with undo | Yes | Yes | No | No | Yes |
+| GameMode, MangoHud, Winetricks | Yes | No | No | No | Yes |
+| Cloud sync | Folder, Dropbox, Google Drive | Google Drive | No | No | Folder only |
+| LewdCorner | Yes | Yes | Yes | No | No |
+| Steam and itch.io game data | Yes | Yes | Steam library only | No | No |
+| Browse the full catalog | Yes | Yes | Yes | No | Yes (sign-in needed) |
+| Import from other apps | 8 apps | 4 apps | 2 apps | None | 5 apps (+ CSV) |
+
+The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers more apps and features wLib lacks, such as machine translation.
+
+</details>
+
+With an empty library, **wLib 1.3.0 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 14–15, 2026. f69 is a small Zig program without a browser engine, so it needs far less than the others.
+
+![Idle RAM on Linux in MiB. f69 10, wLib 170, LewdCorner Launcher 174, F95zone Library 201, Atlas 244, XLibrary 276 and F95Checker 286.](docs/readme/idle-memory.svg)
+
+[See the test method, app versions and CPU results](https://github.com/kirin-3/wLib/wiki/Performance-Comparison)
 
 ## Installing
 
@@ -52,7 +159,10 @@ On Windows, run the installer or extract the portable archive to a folder you ca
 
 ## Features
 
-### Organize your library
+Open a section for the details, or read the [user guide](https://github.com/kirin-3/wLib/wiki).
+
+<details>
+<summary><strong>Library: import, collections, filters and notes</strong></summary>
 
 Choose **Import a folder of games** in an empty library. wLib reads each folder to suggest a title, version and engine. If you have the game catalog, wLib also looks for matches offline. Review the suggestions before importing.
 
@@ -66,24 +176,19 @@ Already tracking games elsewhere? [Import your library](https://github.com/kirin
 - **Unplayed update** finds games where the installed version differs from the one you last played. Open the **Journal** to see when you played each version and for how long.
 - **Bulk actions** let you tag a whole series, change launch settings or back up saves for several games at once. You can undo most edits with **Ctrl+Z**.
 
-<p align="center">
-  <img src="docs/screenshots/library-list.png" width="49%" alt="List view with versions, play status and ratings">
-  <img src="docs/screenshots/game-journal.png" width="49%" alt="A game’s play journal grouped by version">
-</p>
-
-<details>
-<summary>Library views, filters and personal notes</summary>
+**Library views, filters and personal notes**
 
 - Switch between grid, list, compact and banner views. Choose a card size and whether animated covers play on hover, always or never.
 - Combine up to four filter groups with **OR**. Include or exclude tags, match any or all of them, and sort by recent activity or a rating weighted by review count.
 - Group games by series and put them in play order. Add custom statuses, colored tags, Markdown notes and PDF or text attachments.
 - Choose a light or dark theme, set an accent color, scale the interface from 80% to 150% and adjust text size separately.
 
-[Library guide](https://github.com/kirin-3/wLib/wiki/Getting-Started#use-the-library) · [Compact view](docs/screenshots/library-compact.png) · [Banner view](docs/screenshots/library-banner.png) · [Appearance settings](docs/screenshots/settings-appearance.png)
+[Library guide](https://github.com/kirin-3/wLib/wiki/Getting-Started#use-the-library) · Screenshots: [grid](docs/screenshots/library.png), [list](docs/screenshots/library-list.png), [compact](docs/screenshots/library-compact.png), [banner](docs/screenshots/library-banner.png), [play journal](docs/screenshots/game-journal.png), [appearance settings](docs/screenshots/settings-appearance.png)
 
 </details>
 
-### Launch games on Linux, Windows and Steam Deck
+<details>
+<summary><strong>Launching: Wine, Proton, Steam Deck and sandboxing</strong></summary>
 
 Choose a default executable for **Play** and keep alternate launch options for the same game. You can [set up each game](https://github.com/kirin-3/wLib/wiki/Launching-Games) separately, including commands to run before it starts and after it closes.
 
@@ -91,38 +196,29 @@ Choose a default executable for **Play** and keep alternate launch options for t
 - **Windows** runs games directly, supports Java games and can use Locale Emulator for Japanese titles.
 - **Steam Deck** switches to TV mode in Gaming Mode. Navigate the whole app with a controller and use Steam’s on-screen keyboard. On Linux, [add games to Steam](https://github.com/kirin-3/wLib/wiki/Steam-and-Steam-Deck) and keep your wLib settings and playtime tracking.
 
-<p align="center">
-  <img src="docs/screenshots/game-launch.png" width="49%" alt="Launch settings for an individual game">
-  <img src="docs/screenshots/tv-mode.png" width="49%" alt="TV mode with a focused game and controller shortcuts">
-</p>
-
 **Sandboxing** uses bubblewrap on Linux and Sandboxie-Plus on Windows. If you enable it for a game and the sandbox can’t start, wLib refuses to launch that game. You can also block internet access per game.
 
-<details>
-<summary>Proton-GE, Winetricks, gamescope and the built-in HTML and Flash player</summary>
+**Proton-GE, Winetricks, gamescope and the built-in HTML and Flash player**
 
 On Linux, download Proton-GE, give a game its own Wine prefix and install missing runtimes, fonts or RPG Maker RTPs. You can also set a Japanese locale, launch custom tools and use Cheat Engine with Wine or Proton. Open Winecfg or Winetricks, choose X11 or Wayland, or set up GameMode, MangoHud and gamescope. wLib applies fixes for common RPG Maker and NW.js black screens automatically.
 
 On both platforms, the built-in player keeps separate saves for each HTML or Flash game and records playtime. Flash runs through Ruffle. wLib can use ffmpeg to convert videos that the player can’t play.
 
+[Launch guide](https://github.com/kirin-3/wLib/wiki/Launching-Games) · Screenshots: [launch settings](docs/screenshots/game-launch.png), [TV mode](docs/screenshots/tv-mode.png)
+
 </details>
 
-### Update games without starting over
+<details>
+<summary><strong>Updates and downloads: file hosts, torrents, archives and game versions</strong></summary>
 
 For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on demand or on a schedule. Click the green **Update** tag on a cover to [choose a build](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads). Skip a release if you’d rather wait for the next one.
-
-<p align="center">
-  <img src="docs/screenshots/updates.png" width="49%" alt="Updates showing installed and available versions">
-  <img src="docs/screenshots/downloads.png" width="49%" alt="Downloads with two games in progress and one queued">
-</p>
 
 - **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
 - **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
 - **[Game versions](https://github.com/kirin-3/wLib/wiki/Game-Versions)** let you keep the old version when you update, or install a second build next to it. Both stay under one library card, and wLib backs up your saves before you switch.
 - **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on.
 
-<details>
-<summary>File hosts, RPDL torrents and DLsite purchases</summary>
+**File hosts, RPDL torrents and DLsite purchases**
 
 The [browser extension](#browser-extension) reads thread links and separates full builds from compressed editions, episodes, patches and extras. Download directly from hosts such as MEGA, Pixeldrain and Buzzheavier, or open a mirror in your browser.
 
@@ -130,9 +226,12 @@ The [browser extension](#browser-extension) reads thread links and separates ful
 
 Sign in to **DLsite** on its own page to import your purchases and download them in wLib, including works split into several parts.
 
+[Update guide](https://github.com/kirin-3/wLib/wiki/Updates-and-Downloads) · Screenshots: [updates](docs/screenshots/updates.png), [downloads](docs/screenshots/downloads.png)
+
 </details>
 
-### Back up saves and manage mods
+<details>
+<summary><strong>Saves, mods and engine tools</strong></summary>
 
 Keep a copy of your saves before trying a different ending. When you restore a backup or import saves from another folder, wLib backs up your current saves first, then merges the files.
 
@@ -145,64 +244,36 @@ Add [mods and patches](https://github.com/kirin-3/wLib/wiki/Game-Mods) from fold
 | RPG Maker XP, VX and VX Ace | Extract RGSS archives and edit gold, items, actors, switches and variables. |
 | Unity | Manage BepInEx 5 or 6 with a backup. For Windows games, try the experimental Decensor tool. |
 
-<p align="center">
-  <img src="docs/screenshots/game-tools.png" width="49%" alt="RPG Maker tools and plugin switches">
-  <img src="docs/screenshots/sync.png" width="49%" alt="Library sync settings with Google Drive selected">
-</p>
+Screenshots: [RPG Maker tools](docs/screenshots/game-tools.png)
 
-### Keep your library in sync
+</details>
+
+<details>
+<summary><strong>Sync and backup</strong></summary>
 
 [Export your library](https://github.com/kirin-3/wLib/wiki/Sync-and-Backup) to one JSON file or sync through a shared folder, Dropbox or Google Drive. Both support optional encryption. If you make changes on two computers, wLib asks how to handle them and keeps the last five local copies for recovery.
 
 **Collections, notes, ratings and playtime** follow you between computers. Game files, save backups, mods and per-game launch options stay on each device.
 
-### Discover games across eight sites
+Screenshots: [sync settings](docs/screenshots/sync.png)
+
+</details>
+
+<details>
+<summary><strong>Discover and wishlist</strong></summary>
 
 [Discover](https://github.com/kirin-3/wLib/wiki/Discover) combines listings from F95Zone, LewdCorner, DLsite, VNDB, Ryuugames, Steam, itch.io and Anime-Sharing. A game listed on several sites gets one card. Search by original title or developer, filter by tags, engine and rating, or hide games already in your library. Open a card to preview screenshots.
 
 Waiting for a game to be finished? Put it on your **Wishlist** and wLib can notify you when it’s marked complete. You can also track abandoned or on-hold threads, choose which site supplies a game’s details and turn off sites you don’t use.
 
-### Free up disk space
+</details>
+
+<details>
+<summary><strong>Storage and cleanup</strong></summary>
 
 [Storage](https://github.com/kirin-3/wLib/wiki/Storage) shows how much room each game takes, including save backups, torrent data and Wine prefixes on Linux. Preview cleanup suggestions for old archives, caches and leftover files before confirming anything.
 
 Move games to another drive and wLib updates their paths. Uninstalling a game keeps it in your library as **Owned**, with your notes and playtime intact, unless you also choose to remove the entry.
-
-## How it compares
-
-With an empty library, **wLib 1.3.0 used about 170 MiB of RAM** at idle on Linux. The chart shows the median over four minutes for each app, measured on December 14–15, 2026.
-
-![Idle RAM on Linux in MiB. f69 10, wLib 170, LewdCorner Launcher 174, F95zone Library 201, Atlas 244, XLibrary 276 and F95Checker 286.](docs/readme/idle-memory.svg)
-
-[See the test method, app versions and CPU results](https://github.com/kirin-3/wLib/wiki/Performance-Comparison)
-
-<details>
-<summary>Compare features with other game managers</summary>
-
-Based on the December 2026 comparison for wLib 1.2.0. The Atlas comparison dates from November 2026.
-
-| | wLib | XLibrary | Atlas | F95Checker | F95zone Library |
-|---|---|---|---|---|---|
-| Source | Open, GPLv3+ | Closed | Open, GPLv3 | Open, GPLv3 | Closed |
-| Ads | No | Yes | No | No | Yes (sponsored spots) |
-| Platforms | Linux, Windows | Windows, Linux, macOS | Windows, Linux | Windows, Linux, macOS | Windows, Linux |
-| In-app update downloads | Yes | Yes | Yes | F95 Donor DDL only | No (installs a file you downloaded) |
-| Torrents (RPDL) | Yes | Yes | No | Opens in your torrent client | No |
-| Proton / umu-launcher | Yes | Yes | Manual | Manual | Yes |
-| Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | No | Partial (sandbox Windows only, internet block Linux only) |
-| Controller / Steam Deck UI | Yes | Yes | No | No | Yes |
-| Add games to Steam | Yes (Linux) | Yes | No | No | Yes |
-| Ren'Py and RPG Maker tools | Yes | No | No | No | Yes |
-| Save editor, RPG Maker plugin manager | Yes | No | No | No | Save editor only |
-| Mods and patches, with undo | Yes | Yes | No | No | Yes |
-| GameMode, MangoHud, Winetricks | Yes | No | No | No | Yes |
-| Cloud sync | Folder, Dropbox, Google Drive | Google Drive | No | No | Folder only |
-| LewdCorner | Yes | Yes | Yes | No | No |
-| Steam and itch.io game data | Yes | Yes | Steam library only | No | No |
-| Browse the full catalog | Yes | Yes | Yes | No | Yes (sign-in needed) |
-| Import from other apps | 8 apps | 4 apps | 2 apps | None | 5 apps (+ CSV) |
-
-The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers more apps and features wLib lacks, such as machine translation.
 
 </details>
 
