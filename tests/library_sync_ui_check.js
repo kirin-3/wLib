@@ -24,11 +24,13 @@ async (page) => {
   };
   const onError = error => errors.push(error.message);
   page.on("pageerror", onError);
-  const keys = ["wlib-mock-games", "wlib-mock-sync", "wlib-theme", "wlib-ui-motion"];
+  const keys = ["wlib-mock-games", "wlib-mock-sync", "wlib-theme", "wlib-ui-motion", "wlib-nav-collapsed"];
+  const previousViewport = page.viewportSize();
   const previous = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   try {
     // The export checks below count the games, so start from an empty library.
-    await page.evaluate(() => localStorage.setItem("wlib-mock-games", "[]"));
+    // The sidebar starts expanded, so its width follows the window only.
+    await page.evaluate(() => { localStorage.setItem("wlib-mock-games", "[]"); localStorage.setItem("wlib-nav-collapsed", "false"); });
     await page.keyboard.press("Escape");
     const url = new URL("/#/sync", page.url().startsWith("http") ? page.url() : "http://localhost:5173/").toString();
     const setState = async (state, extra = {}) => {
@@ -138,7 +140,9 @@ async (page) => {
       await setState("idle");
       for (const width of [1280, 390, 320]) {
         await page.setViewportSize({ width, height: 900 });
-        if (width < 640 && await page.getByRole("button", { name: "Collapse navigation", exact: true }).count()) await page.getByRole("button", { name: "Collapse navigation", exact: true }).click();
+        // The app collapses the sidebar itself in narrow windows, just after the
+        // resize. Wait for that state: a click here would race it and could expand it again.
+        await page.getByRole("button", { name: width < 900 ? "Expand navigation" : "Collapse navigation", exact: true }).waitFor();
         await page.evaluate(theme => document.documentElement.classList.toggle("light", theme === "light"), theme);
         const sizes = await page.locator(".sync-panel").evaluate(el => ({ client: el.clientWidth, scroll: el.scrollWidth }));
         check(sizes.scroll <= sizes.client + 1, `Sync panel overflows at ${width}px`);
@@ -149,7 +153,7 @@ async (page) => {
         await page.keyboard.press("Escape");
       }
       await page.setViewportSize({ width: 1280, height: 900 });
-      if (await page.getByRole("button", { name: "Expand navigation", exact: true }).count()) await page.getByRole("button", { name: "Expand navigation", exact: true }).click();
+      await page.getByRole("button", { name: "Collapse navigation", exact: true }).waitFor();
       await page.getByRole("link", { name: "Import / Export", exact: true }).click();
       await page.getByRole("button", { name: "Export", exact: true }).click();
       await page.getByPlaceholder("Choose a folder or enter /path/to/wlib-export.json").fill("/browser/mock/export.json");
@@ -178,6 +182,7 @@ async (page) => {
     return "PASS: light/dark; connect/disconnect; sync; all choices; passphrase mismatch/unlock; Escape/focus; 1280/390/320px; encrypted export/import; no page errors";
   } finally {
     page.off("pageerror", onError);
+    if (previousViewport) await page.setViewportSize(previousViewport);
     await page.evaluate(items => { delete window.pywebview; for (const [key, value] of items) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value); }, previous);
     await page.reload();
   }

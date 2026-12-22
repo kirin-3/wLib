@@ -8,7 +8,7 @@ async page => {
   const keys = ['wlib-mock-games', 'wlib-library-view-state'];
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   // The clipboard records writes; a failing write is switched on per step.
-  await page.addInitScript(() => {
+  const stubs = await page.addInitScript(() => {
     window.__copied = []; window.__clipboardFails = false; window.__opened = [];
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { if (window.__clipboardFails) throw Error('denied'); window.__copied.push(text); } } });
     document.execCommand = () => false;
@@ -120,7 +120,10 @@ async page => {
     }
     return 'PASS: copy link in Library, Detail, Updates and Discover preview';
   } finally {
+    // An init script runs on every later load of this page: remove it for the next check.
+    await stubs.dispose();
     await page.evaluate(([keys, old]) => keys.forEach((key, i) => old[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, old[i])), [keys, old]);
     await page.goto(url);
+    await page.reload();
   }
 }

@@ -41,6 +41,7 @@ async (page) => {
   const focusedText = () => page.evaluate(() => document.activeElement?.textContent?.replace(/\s+/g, " ").trim() ?? "");
 
   let phase = "init";
+  let failedLoad;
   try {
     await page.setViewportSize({ width: 1280, height: 820 });
 
@@ -131,7 +132,7 @@ async (page) => {
     check(await panel().count() === 0, "a filtered list shows no first-run panel");
 
     phase = "failed load";
-    await page.addInitScript(() => {
+    failedLoad = await page.addInitScript(() => {
       window.pywebview = { api: { get_games: async () => { throw new Error("Database is locked"); } } };
     });
     await start({ settings: { catalog_enabled: false } });
@@ -144,11 +145,15 @@ async (page) => {
     throw new Error(`${phase}: ${error.message}`);
   } finally {
     page.off("request", onRequest);
+    // An init script runs on every later load of this page: remove it, or the
+    // next check in the session gets the locked database.
+    await failedLoad?.dispose();
     if (previousViewport) await page.setViewportSize(previousViewport);
     await page.goto(previousUrl);
     await page.evaluate((entries) => {
       delete window.pywebview;
       for (const [key, value] of entries) value === null ? localStorage.removeItem(key) : localStorage.setItem(key, value);
     }, previous);
+    await page.reload();
   }
 }

@@ -9,7 +9,7 @@ async page => {
   const keys = ['wlib-mock-games', 'wlib-interface-scale'];
   const old = await page.evaluate(keys => keys.map(key => localStorage.getItem(key)), keys);
   const viewport = page.viewportSize();
-  await page.addInitScript(() => {
+  const stubs = await page.addInitScript(() => {
     window.__copied = []; window.__opened = [];
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async text => { window.__copied.push(text); } } });
   });
@@ -141,8 +141,11 @@ async page => {
     }
     return 'PASS: Discover card menu';
   } finally {
+    // An init script runs on every later load of this page: remove it for the next check.
+    await stubs.dispose();
     await page.evaluate(([keys, old]) => keys.forEach((key, i) => old[i] === null ? localStorage.removeItem(key) : localStorage.setItem(key, old[i])), [keys, old]);
     if (viewport) await page.setViewportSize(viewport);
     await page.goto(url);
+    await page.reload();
   }
 }
