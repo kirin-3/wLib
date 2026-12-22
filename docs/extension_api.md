@@ -53,7 +53,7 @@ Allows the extension to decorate a supported page based on library ownership.
     "exists": true,
     "playStatus": "Playing",
     "wishlisted": false,
-    "app_version": "1.3.0",
+    "app_version": "2.0.0",
     "extension_version": "1.3.1"
   }
   ```
@@ -188,11 +188,11 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.3.2` and targets wLib `1.3.0`.
+The bundled manifest is `1.3.4` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
-Extension version `1.0.12` updates itself without manual steps. In Chromium browsers the background worker reloads the unpacked extension once per synced version after a library check reports a newer `extension_version`, so the next F95Zone page runs the new files. In Firefox the manifest declares `browser_specific_settings.gecko.update_url` (`https://github.com/kirin-3/wLib/releases/latest/download/updates.json`) and each tagged release publishes the signed XPI plus an `updates.json` manifest, so Firefox installs new versions on its own update schedule. `1.0.12` also introduced an update warning when the reachable app is older than its `MIN_APP_VERSION` floor (`0.3.9` originally, raised to `0.4.6` in extension `1.2.5`, to `0.4.8` in extension `1.2.10`, to `0.4.9` in extension `1.2.14`, and to `1.2.0` in extension `1.3.1`, for LewdCorner pages too): the thread widget shows "Your wLib app is out of date. Some actions may not work." while keeping the buttons enabled. A response with no `app_version` counts as outdated; an unreachable app shows no warning.
+Extension version `1.0.12` updates itself without manual steps. In Chromium browsers the background worker reloads the unpacked extension once per synced version after a library check reports a newer `extension_version`, so the next F95Zone page runs the new files. In Firefox the manifest declares `browser_specific_settings.gecko.update_url` (`https://github.com/kirin-3/wLib/releases/latest/download/updates.json`) and each tagged release publishes the signed XPI plus an `updates.json` manifest, so Firefox installs new versions on its own update schedule. `1.0.12` also introduced an update warning when the reachable app is older than its `MIN_APP_VERSION` floor (`0.3.9` originally, raised to `0.4.6` in extension `1.2.5`, to `0.4.8` in extension `1.2.10`, to `0.4.9` in extension `1.2.14`, to `1.2.0` in extension `1.3.1`, to `1.3.0` in extension `1.3.2`, and to `2.0.0` in extension `1.3.4`, for LewdCorner pages too): the thread widget shows "Your wLib app is out of date. Some actions may not work." while keeping the buttons enabled. A response with no `app_version` counts as outdated; an unreachable app shows no warning.
 
 Extension version `1.0.7` adds non-numeric title versions: after numeric/chapter/bare-v parsing fails, titles with at least two brackets use the trimmed first bracket as version. `Game [Final] [Dev]` sends version `Final` and developer `Dev`; a single developer bracket does not supply a version. The backend uses the same fallback and string comparison for updates. Release packaging requires a newly signed Firefox XPI.
 
@@ -282,8 +282,8 @@ version to `1.3.0`.
 
 Extension `1.3.4` advertises `can_open_downloads: true` in `hello` so wLib can
 open any `http:`/`https:` download link (without credentials) in a kept
-extension window, not only F95 `/dl/` links. The minimum wLib version stays
-`1.3.0`.
+extension window, not only F95 `/dl/` links. It raises the minimum wLib
+version to `2.0.0`.
 
 ### Download resolution bridge messages
 

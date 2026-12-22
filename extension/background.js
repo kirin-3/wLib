@@ -113,10 +113,10 @@ function wlibFailure(action, error) {
 
 // Minimum wLib app version this extension works with. Raise by hand only when
 // the extension starts depending on app behavior older apps lack.
-const MIN_APP_VERSION = "1.3.0";
+const MIN_APP_VERSION = "2.0.0";
 // LewdCorner pages need the first app release with LC thread identity (after
-// 0.4.7); extension 1.3.2 raised both floors to wLib 1.3.0.
-const MIN_LC_APP_VERSION = "1.3.0";
+// 0.4.7); extension 1.3.4 raised both floors to wLib 2.0.0.
+const MIN_LC_APP_VERSION = "2.0.0";
 
 // Compare dot-separated numeric release components, treating missing parts as
 // zero. A leading `v` and any `-suffix` (e.g. `-rc1`) are ignored, so
@@ -844,12 +844,12 @@ async function bridgeGetCanFetch(origin = "https://f95zone.to/*") {
 function bridgeGetVersion() {
     try {
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest) {
-            return String(chrome.runtime.getManifest().version || "1.3.2");
+            return String(chrome.runtime.getManifest().version || "1.3.4");
         }
     } catch (error) {
         console.warn("wLib extension: version read failed.", error);
     }
-    return "1.3.2";
+    return "1.3.4";
 }
 
 // Firefox suspends an idle event page after 30 seconds, and WebSocket traffic
