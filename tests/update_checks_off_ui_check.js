@@ -53,7 +53,7 @@ async page => {
       await card.press("Enter");
       const dialog = page.getByRole("dialog");
       await dialog.getByText("Update checks off", { exact: true }).waitFor();
-      if (await dialog.locator(".update-badge:visible").count()) throw Error("Muted badge");
+      if (await dialog.locator(".version-change:visible").count()) throw Error("Muted version change");
       await dialog.getByRole("button", { name: resume }).press("Enter");
       await page.waitForFunction(() => document.activeElement?.getAttribute("aria-label") === "More update actions");
       await dialog.getByRole("button", { name: "More actions", exact: true }).click();

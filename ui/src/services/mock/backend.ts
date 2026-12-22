@@ -35,6 +35,7 @@ import { MockDownloads } from "./downloads";
 import { mockGameSaves } from "./gameSaves";
 import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealthResponse, mockUpdateStatusForSourceHealth } from "./sourceHealth";
 import { isRecord, readMockGames } from "./games";
+import { recordMockUpdateChecks } from "./updateCheckTimes";
 import {
   detectMockLaunchTargetRoot,
   formatMockVersionTargetLabel,
@@ -583,6 +584,11 @@ export class MockBackend {
   // Fallback mocks
   respond(method: string, args: unknown[]): unknown {
     if (method === "add_game") return this._mockAddGameOnce(args);
+    if (method === "check_game_for_updates") {
+      const result = this._respond(method, args);
+      if (isRecord(result)) recordMockUpdateChecks([{ ...result, id: Number(args[0]) }]);
+      return result;
+    }
     return this._respond(method, args);
   }
 
@@ -2327,6 +2333,7 @@ export class MockBackend {
                   has_update: index >= failures.length && hasAvailableUpdate(game), error: "", error_code: "",
                   ...(failures[index] ?? {}),
                 }));
+                recordMockUpdateChecks(results);
                 if (results.some((result) => result.error)) {
                   outcome = "failed";
                   error = "Some games could not be checked; see results for details";

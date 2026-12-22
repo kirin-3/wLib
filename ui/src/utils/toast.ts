@@ -10,6 +10,8 @@ export interface ToastAction {
 
 export interface Toast {
   id: number;
+  /** Toasts about one state of one thing share a key; a new one closes the older one. */
+  key?: string | undefined;
   type: ToastType;
   title: string;
   message: string;
@@ -48,6 +50,13 @@ const startToastTimer = (id: number, durationMs: number): void => {
   toastTimers.set(id, setTimeout(() => dismissToast(id), durationMs));
 };
 
+// "Stopped" and "resumed" for the same game: only the last one is true. The
+// older offer ends as if its time ran out, so its onExpire still runs.
+const closeToastsWithKey = (key: string | undefined): void => {
+  if (!key) return;
+  for (const id of toasts.filter((toast) => toast.key === key).map((toast) => toast.id)) dismissToast(id);
+};
+
 export const setToastHeld = (id: number, held: boolean): void => {
   const toast = toasts.find((item) => item.id === id);
   if (!toast || toast.timeoutMs === undefined || Boolean(toast.held) === held) return;
@@ -65,12 +74,16 @@ export const notifyUndo = (
     timeoutMs?: number;
     /** The undo button's label, for example "Cancel". */
     undoLabel?: string;
+    /** Closes an open toast with the same key, for example "update-checks:12". */
+    key?: string;
   } = {},
 ): number => {
+  closeToastsWithKey(options.key);
   const id = nextToastId++;
   const timeoutMs = options.timeoutMs ?? ACTION_TOAST_MS;
   toasts.push({
     id,
+    key: options.key,
     type: "success",
     title: "",
     message,
@@ -104,13 +117,16 @@ export const runNewestUndo = async (): Promise<void> => {
 // held (hover or focus) and restarts its full countdown on release.
 // A toast with the same type, title and text as an open non-Undo toast
 // replaces it, clearing the old timer so a repeated message shows once with
-// a fresh countdown.
+// a fresh countdown. A toast with a `key` also replaces the open toast with
+// that key, whatever it says.
 export const notify = (
   message: string,
   type: ToastType = "info",
   title = "",
   action?: ToastAction,
+  options: { key?: string } = {},
 ): number => {
+  closeToastsWithKey(options.key);
   const duplicate = toasts.findIndex((toast) =>
     !toast.undo && toast.type === type && toast.title === title && toast.message === message);
   if (duplicate !== -1) {
@@ -119,7 +135,7 @@ export const notify = (
   }
   const id = nextToastId++;
   const timeoutMs = type === "error" ? undefined : action ? ACTION_TOAST_MS : PLAIN_TOAST_MS;
-  toasts.push({ id, type, title, message, action, timeoutMs, held: false });
+  toasts.push({ id, key: options.key, type, title, message, action, timeoutMs, held: false });
   if (timeoutMs !== undefined) startToastTimer(id, timeoutMs);
   return id;
 };

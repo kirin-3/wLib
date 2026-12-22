@@ -1921,6 +1921,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
           @click="requestClose"
           aria-label="Close"
           title="Close (Esc)"
+          data-toast-ceiling
           class="add-game-close ui-icon-btn -mr-2 rounded-lg"
         >
           <IconX class="w-5 h-5" aria-hidden="true" />
@@ -2568,6 +2569,7 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
       </div>
 
       <div
+        data-toast-floor
         class="add-game-footer px-6 py-3"
         style="border-top: 1px solid var(--border); background: var(--bg-inset)"
       >

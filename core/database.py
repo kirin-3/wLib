@@ -23,7 +23,7 @@ from collections.abc import (
 from contextlib import closing, contextmanager, nullcontext, suppress
 from contextvars import ContextVar
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, NamedTuple, Protocol, TypedDict, cast
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol, TypedDict, cast
 from urllib.parse import urlsplit
 
 if TYPE_CHECKING:
@@ -262,6 +262,11 @@ TAG_COLOR_SWATCHES = (
 # with the game metadata and synced.
 MATCH_EXCLUDED_COLUMN = "match_excluded"
 UPDATE_CHECKS_OFF_COLUMN = "update_checks_off"
+# When the last update check of the game read its version sources, and when a
+# check last failed to read one (UTC, '' never). Device-local: a check on
+# another device says nothing about this one, so never exported or synced.
+UPDATE_CHECKED_AT_COLUMN = "update_checked_at"
+UPDATE_CHECK_FAILED_AT_COLUMN = "update_check_failed_at"
 MATCH_REJECTIONS_COLUMN = "match_rejections"
 MATCH_REJECTIONS_MAX = 200
 
@@ -930,6 +935,36 @@ def site_thread_states(
 
 def utc_now_iso() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+UpdateCheckOutcome = Literal["checked", "partial", "failed"]
+
+
+def record_update_checks(
+    outcomes: Mapping[int, UpdateCheckOutcome], *, at: str = ""
+) -> None:
+    """Store when each game was checked for updates and how the check ended.
+
+    A failed check keeps the time of the last good one. A partial check (one
+    of the game's sources gave a version, another failed) sets both times to
+    the same moment, so the UI can tell the three cases apart.
+    """
+    if not outcomes:
+        return
+    moment = at or utc_now_iso()
+    with closing(get_connection()) as conn, conn:
+        for game_id, outcome in outcomes.items():
+            fields: dict[str, str] = {}
+            if outcome != "failed":
+                fields[UPDATE_CHECKED_AT_COLUMN] = moment
+            fields[UPDATE_CHECK_FAILED_AT_COLUMN] = (
+                "" if outcome == "checked" else moment
+            )
+            assignments = ", ".join(f"{column} = ?" for column in fields)
+            _ = conn.execute(
+                f"UPDATE games SET {assignments} WHERE id = ?",
+                (*fields.values(), game_id),
+            )
 
 
 def caller_thread_states(
@@ -2328,6 +2363,9 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # unsolicited suggestions; the JSON list holds rejected "kind:id" keys.
         (MATCH_EXCLUDED_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
         (UPDATE_CHECKS_OFF_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
+        # Written by record_update_checks(). Device-local: never exported or synced.
+        (UPDATE_CHECKED_AT_COLUMN, "TEXT NOT NULL DEFAULT ''"),
+        (UPDATE_CHECK_FAILED_AT_COLUMN, "TEXT NOT NULL DEFAULT ''"),
         (MATCH_REJECTIONS_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
         # One series per game and its position label (core/series.py).
         ("series", "TEXT NOT NULL DEFAULT ''"),
@@ -5419,6 +5457,16 @@ def update_game(
                 ):
                     safe_fields["ownership"] = OWNERSHIP_OWNED
 
+        from core.sources.state import version_identities
+
+        sources_change = user_links is not None or bool(
+            _CHECK_SOURCE_COLUMNS & safe_fields.keys()
+        )
+        sources_before = (
+            version_identities(game_id, connection=conn)
+            if sources_change
+            else frozenset[tuple[str, str]]()
+        )
         set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()])
         values: tuple[object, ...] = tuple(safe_fields.values()) + (game_id,)
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
@@ -5444,6 +5492,21 @@ def update_game(
                 safe_fields.update(
                     resolve_latest(game_id, connection=conn, lc_choice_changed=True)
                 )
+            if (
+                sources_change
+                and version_identities(game_id, connection=conn) - sources_before
+            ):
+                # No check has read the new source: the old times do not count.
+                never_checked = {
+                    UPDATE_CHECKED_AT_COLUMN: "",
+                    UPDATE_CHECK_FAILED_AT_COLUMN: "",
+                }
+                _ = conn.execute(
+                    f"UPDATE games SET {UPDATE_CHECKED_AT_COLUMN} = '', "
+                    + f"{UPDATE_CHECK_FAILED_AT_COLUMN} = '' WHERE id = ?",
+                    (game_id,),
+                )
+                safe_fields.update(never_checked)
             if kept_version_target is not None:
                 created_target = _insert_game_launch_target(
                     conn,
@@ -5502,6 +5565,11 @@ def update_game(
     return safe_fields
 
 
+# The columns that decide which sources an update check reads.
+_CHECK_SOURCE_COLUMNS = frozenset(
+    {"f95_url", "lc_url", "lc_mode", "ignored_sources", SOURCE_LISTINGS_COLUMN}
+)
+
 # Every column `update_game()` clears when a game's F95 or LC thread changes.
 THREAD_RESET_COLUMNS: tuple[str, ...] = (
     "lc_mode",
@@ -5517,6 +5585,8 @@ THREAD_RESET_COLUMNS: tuple[str, ...] = (
     "skipped_version",
     "thread_main_post_last_edit_at",
     "thread_main_post_checked_at",
+    UPDATE_CHECKED_AT_COLUMN,
+    UPDATE_CHECK_FAILED_AT_COLUMN,
     "thread_completed",
     *THREAD_STATE_COLUMNS,
     THREAD_STATES_AT_COLUMN,

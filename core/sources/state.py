@@ -50,6 +50,7 @@ __all__ = [
     "record_status",
     "record_version",
     "resolve_latest",
+    "version_identities",
 ]
 
 
@@ -195,9 +196,9 @@ def legacy_from_rows(
     return result
 
 
-def _game_and_rows(
+def _game_with_links(
     game_id: int, connection: sqlite3.Connection
-) -> tuple[dict[str, object], dict[str, dict[str, object]]] | None:
+) -> dict[str, object] | None:
     games = read_games(connection, [game_id])
     if not games:
         return None
@@ -213,8 +214,37 @@ def _game_and_rows(
         {"source": source, "id": external_id, "url": url}
         for source, external_id, url in links
     ]
+    return game
+
+
+def _game_and_rows(
+    game_id: int, connection: sqlite3.Connection
+) -> tuple[dict[str, object], dict[str, dict[str, object]]] | None:
+    game = _game_with_links(game_id, connection)
+    if game is None:
+        return None
     rows = get_game_source_states([game_id], connection=connection).get(game_id, {})
     return game, rows
+
+
+def version_identities(
+    game_id: int, *, connection: sqlite3.Connection
+) -> frozenset[tuple[str, str]]:
+    """The (site, id) pairs whose version an update check of the game reads.
+
+    Its F95 and LC threads in use; for a game that uses no thread, its
+    Ryuugames link in use.
+    """
+    game = _game_with_links(game_id, connection)
+    if game is None:
+        return frozenset()
+    refs = sources_in_use(game)
+    threads = frozenset(
+        (ref.site, ref.external_id) for ref in refs if ref.site in THREAD_COLUMNS
+    )
+    return threads or frozenset(
+        (ref.site, ref.external_id) for ref in refs if ref.site == "ryuugames"
+    )
 
 
 # The legacy columns a version or a dev status of one site decides.

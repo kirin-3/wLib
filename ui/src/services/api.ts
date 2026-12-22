@@ -2105,6 +2105,9 @@ export interface GameRecord {
   last_played_version?: string;
   skipped_version?: string;
   update_checks_off?: boolean;
+  /** When a check of this device last read the version, and when one last failed (UTC, "" never). */
+  update_checked_at?: string;
+  update_check_failed_at?: string;
   playtime_seconds?: number;
   // Timestamps are nullable columns: a game that was never played reports
   // null for last_played, and older rows carry no date_added.

@@ -121,6 +121,8 @@ class GameRecord(TypedDict):
     thread_abandoned: NotRequired[int | None]
     play_status: NotRequired[str]
     update_checks_off: NotRequired[bool]
+    update_checked_at: NotRequired[str]
+    update_check_failed_at: NotRequired[str]
     launch_mode: NotRequired[str]
     launch_targets: NotRequired[list[LaunchTargetRecord]]
     thread_main_post_last_edit_at: NotRequired[str | None]

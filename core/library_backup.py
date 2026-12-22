@@ -41,7 +41,12 @@ from core.database import (
     normalize_play_status,
 )
 from core.f95_rating import parse_f95_rating_text_count
-from core.f95zone import normalize_thread_url, thread_match_key, thread_urls_match
+from core.f95zone import (
+    extract_thread_id,
+    normalize_thread_url,
+    thread_match_key,
+    thread_urls_match,
+)
 from core.host_platform import is_windows
 from core.store_links import MATCHABLE_SOURCES, coerce_store_links
 from core.download_policy import (
@@ -2128,6 +2133,25 @@ def _update_game_row(
             if old_thread != new_thread:
                 safe_fields["lc_thread_completed"] = None
                 safe_fields["lc_thread_completed_at"] = None
+
+    if "f95_url" in safe_fields or "lc_url" in safe_fields:
+        row = cast(
+            sqlite3.Row | None,
+            cursor.execute(
+                "SELECT f95_url, lc_url FROM games WHERE id = ?", (game_id,)
+            ).fetchone(),
+        )
+        if row is not None and any(
+            new_thread != extract(cast(object, row[column]))
+            for column, extract in (
+                ("f95_url", extract_thread_id),
+                ("lc_url", lewdcorner.extract_thread_id),
+            )
+            if (new_thread := extract(safe_fields.get(column)))
+        ):
+            # No check on this device has read the incoming thread.
+            safe_fields[database.UPDATE_CHECKED_AT_COLUMN] = ""
+            safe_fields[database.UPDATE_CHECK_FAILED_AT_COLUMN] = ""
 
     if "exe_path" in safe_fields and "ownership" not in safe_fields:
         row = cast(

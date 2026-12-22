@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { dismissToast, errorReason, notify, setToastHeld, toasts } from "./toast.ts";
+import { dismissToast, errorReason, notify, notifyUndo, setToastHeld, toasts } from "./toast.ts";
 
 test("action toasts close after 8 s while error action toasts stay", (context) => {
   context.mock.timers.enable({ apis: ["setTimeout"] });
@@ -228,4 +228,25 @@ test("errorReason gives a readable sentence for any thrown value", () => {
   assert.equal(errorReason({}), "Something went wrong. Try again.");
   assert.equal(errorReason(undefined, "Try again."), "Try again.");
   assert.equal(errorReason(new Error("Saved nothing!")), "Saved nothing!");
+});
+
+test("a keyed toast closes the open toast with the same key and ends its offer", (context) => {
+  context.mock.timers.enable({ apis: ["setTimeout"] });
+  const before = toasts.length;
+  let expired = 0;
+  const undo = async () => {};
+  const stopped = notifyUndo("Aurora: update checks stopped.", undo, { key: "update-checks:1", onExpire: () => { expired++; } });
+  const other = notifyUndo("Vista: update checks stopped.", undo, { key: "update-checks:2" });
+  const plain = notifyUndo("Aurora: update checks stopped.", undo);
+  const resumed = notifyUndo("Aurora: update checks resumed.", undo, { key: "update-checks:1" });
+  assert.deepEqual(toasts.slice(before).map((toast) => toast.id), [other, plain, resumed]);
+  assert.equal(expired, 1);
+  // A plain message with the key replaces the Undo offer too.
+  const note = notify("Aurora: nothing to undo.", "info", "", undefined, { key: "update-checks:1" });
+  assert.deepEqual(toasts.slice(before).map((toast) => toast.id), [other, plain, note]);
+  assert.ok(!toasts.some((toast) => toast.id === stopped));
+  // The old timers are gone; the open toasts still close on their own.
+  context.mock.timers.tick(8000);
+  assert.equal(toasts.length, before);
+  assert.equal(expired, 1);
 });

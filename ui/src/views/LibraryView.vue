@@ -3504,6 +3504,8 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
       };
     }
 
+    // The game's record has the time of the failed check.
+    await loadGames([game.id]);
     const { message, detail } = updateCheckErrorText(result ?? {});
     const reason = `${message}${detail ? ` (${detail})` : ""}`;
     return {
@@ -4037,7 +4039,7 @@ const toggleUpdateChecks = async (game: GameRecord) => {
     return;
   }
   await loadGames([game.id]);
-  notifyUndo(`${game.title}: update checks ${off ? "stopped" : "resumed"}.`, result.undo);
+  notifyUndo(`${game.title}: update checks ${off ? "stopped" : "resumed"}.`, result.undo, { key: `update-checks:${game.id}` });
 };
 
 const checkUpdate = async (game: GameRecord) => {
@@ -4072,7 +4074,7 @@ const toggleSkippedVersion = async (game: GameRecord) => {
   });
   if (result.failed) throw new Error("Could not change skipped version");
   notifyUndo(skipped ? `${game.title}: stopped skipping ${game.skipped_version}.`
-    : `${game.title}: skipping version ${game.latest_version}.`, result.undo);
+    : `${game.title}: skipping version ${game.latest_version}.`, result.undo, { key: `skip-version:${game.id}` });
 };
 
 const closeContextMenu = (restoreFocus = true) => {

@@ -137,6 +137,8 @@ const recheck = async (game: GameRecord) => {
       // Same plain words as the failed checks list; technical text in brackets.
       const { message, detail } = updateCheckErrorText(result ?? {});
       notifyError(`${game.title}: ${message}${detail ? ` (${detail})` : ""}`);
+      // The game's record has the time of the failed check.
+      void gamesStore.refreshGames([game.id]);
       return;
     }
     if (result.no_version) {
@@ -183,7 +185,7 @@ const skipVersion = async (game: GameRecord) => {
     return () => api.updateGame(item.id, { skipped_version: previous });
   });
   if (result.failed) notifyError(`Could not skip the new version of ${game.title}. Try again.`);
-  else notifyUndo(`${game.title}: skipping version ${game.latest_version}.`, result.undo);
+  else notifyUndo(`${game.title}: skipping version ${game.latest_version}.`, result.undo, { key: `skip-version:${game.id}` });
 };
 const status = ref<UpdateStatusResponse>({
   running: false,

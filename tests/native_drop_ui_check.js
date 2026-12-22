@@ -82,6 +82,8 @@ async page => {
       await drop([{ path: '/drop/Games', kind: 'folder' }]);
       await toast('dialog takes a game file').waitFor();
       check(await add.isVisible(), 'Add game closed on a refused drop');
+      // Toasts stay above the footer, so close them to reach the fields below them.
+      await dismissToasts();
 
       // 4. An image becomes the draft's cover preview; Remove takes it away.
       await drop([{ path: '/drop/cover.png', kind: 'image' }]);

@@ -118,6 +118,8 @@ Stores the library records and their associated configuration flags.
 | `last_played_version` | `TEXT DEFAULT ''` | Launch-time version whose normalized session durations reached 300 seconds. Empty for existing games until played. Written by play ticks and user-state import. |
 | `skipped_version` | `TEXT DEFAULT ''` | Latest release the user chose to skip. `update_game` accepts it and clears it when the installed version changes after normalization. |
 | `update_checks_off` | `INTEGER NOT NULL DEFAULT 0` | Boolean user choice independent of Archived. Checks start enabled. Backups and sync preserve the local choice when the key is missing. |
+| `update_checked_at` | `TEXT NOT NULL DEFAULT ''` | When an update check of this device last read the game's version (UTC ISO), `''` never. Written by `record_update_checks()`. Device-local: never exported or synced. `update_game()` and a sync or backup merge clear it when the game gets an F95, LC or Ryuugames source that no check has read; undo of a thread change restores it. |
+| `update_check_failed_at` | `TEXT NOT NULL DEFAULT ''` | When a check last failed to read a version source of the game, `''` after a check that read them all. Later than `update_checked_at`: the last check failed. Equal to it: one source gave a version and another failed. Device-local, cleared with `update_checked_at`. |
 | `exe_path` | `TEXT` | Absolute path to the executable binary. |
 | `cover_image_path` | `TEXT` | Remote cover image URL. |
 | `cover_cache` | `TEXT` | Device-only random filename in `<data dir>/covers/cache/`; nullable. |

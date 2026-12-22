@@ -1,9 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { refreshEventGameIds } from "./utils/libraryRefresh";
-import { computed, ref, useTemplateRef, watch, onMounted, onUnmounted } from "vue";
+import { computed, ref, useTemplateRef, watch, onMounted, onUnmounted, type ComponentPublicInstance } from "vue";
 import { useEventListener } from "./composables/useEventListener";
 import { modalStack } from "./utils/modalKeyboard";
+import { interfaceScale } from "./utils/interfaceScalePreference";
+import { useToastPlacement } from "./composables/useToastPlacement";
 import { inputModality, listenForPointer, setInputModality } from "./utils/inputModality";
 import { gamingMode, tvModeActive } from "./utils/tvMode";
 import ControllerHints from "./components/ControllerHints.vue";
@@ -150,6 +152,8 @@ watch(() => [...toasts].reverse().find((toast) => toast.undo)?.id, (id, previous
   if (!button) return;
   const before = document.activeElement;
   if (before instanceof HTMLElement && before !== document.body) undoFocusReturn = { id, element: before };
+  // The new toast replaced the focused one: keep the place focus came from.
+  else if (undoFocusReturn) undoFocusReturn = { id, element: undoFocusReturn.element };
   button.focus();
 }, { flush: "post" });
 watch(() => toasts.map((toast) => toast.id), (ids) => {
@@ -159,6 +163,13 @@ watch(() => toasts.map((toast) => toast.id), (ids) => {
   const active = document.activeElement;
   if ((!active || active === document.body) && element.isConnected) element.focus();
 }, { flush: "post" });
+
+const toastStack = useTemplateRef<ComponentPublicInstance>("toastStack");
+const toastStyle = useToastPlacement(
+  computed(() => (toastStack.value?.$el as HTMLElement | undefined) ?? null),
+  () => toasts.length > 0,
+  [() => toasts.map((toast) => toast.id).join(), inputModality, tvModeActive, interfaceScale],
+);
 
 const hasAppUpdate = ref(false);
 const currentVersion = ref("");
@@ -1195,15 +1206,18 @@ onUnmounted(() => {
     <main ref="mainRef" class="flex-1 overflow-y-auto relative">
       <!-- Above every modal layer (z-50 to z-[200]) so a modal's backdrop never hides a toast. -->
       <transition-group
+        ref="toastStack"
         :name="fadeTransitionName"
         tag="div"
+        :style="toastStyle"
+        data-testid="toast-stack"
         class="allow-text-selection fixed bottom-5 right-5 z-[300] flex w-full max-w-sm flex-col gap-2"
       >
         <div
           v-for="toast in toasts"
           :key="toast.id"
           :role="toast.type === 'error' ? 'alert' : 'status'"
-          class="toast flex items-start gap-3 rounded-xl px-4 py-3 shadow-2xl"
+          class="toast flex shrink-0 items-start gap-3 rounded-xl px-4 py-3 shadow-2xl"
           :class="`toast--${toast.type}`"
           @mouseenter="setToastHeld(toast.id, true)"
           @mouseleave="releaseToastPointer(toast.id, $event)"

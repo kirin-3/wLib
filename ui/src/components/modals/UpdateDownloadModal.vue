@@ -9,6 +9,7 @@ import {DOWNLOAD_SITE_NAMES, downloadFailureMessage, inAppMirror, needsExtension
 import UpdateBuildGroup from '../downloads/UpdateBuildGroup.vue';
 import {IDLE_ROW, INSTALL_FIRST_NOTE, settleExtraStart, type ExtraRowStatus} from '../../utils/additionalFiles';
 import {isInstalled} from '../../utils/libraryGames';
+import {updateModsNote} from '../../utils/gameUpdateStatus';
 import {loadPlatformCapabilities} from '../../utils/platformCapabilities';
 import {formatSize, formatUploadDate, keepTorrentChoice, RPDL_SETTINGS_ROUTE, rpdlCanChoose, rpdlMarks, rpdlNote, rpdlOpenByDefault, rpdlPreselected, rpdlPrimaryAction, rpdlPrimaryLabel, rpdlSummary, torrentSentMessage} from '../../utils/torrentDownloads';
 import {addedNotice, FAILURE_ACTION_LABELS} from '../../utils/downloadQueue';
@@ -60,6 +61,15 @@ const sentMessage = ref('');
 const primaryAction = computed(()=>chosenTorrent.value ? rpdlPrimaryAction(watchFolder.value) : 'download');
 const platform = ref<HostPlatform>('linux');
 const modal = useTemplateRef<HTMLElement>("modal");
+// The mods that are on: installing the update turns them off (docs/game-mods.md).
+const modsNote = ref('');
+async function loadModsNote() {
+  const gameId = game.value?.id;
+  modsNote.value = '';
+  if (gameId === undefined || modMode.value || wishlisted.value) return;
+  const result = await api.getGameMods(gameId).catch(() => null);
+  if (game.value?.id === gameId) modsNote.value = updateModsNote(result?.mods?.filter(mod => mod.enabled).length ?? 0);
+}
 let generation = 0;
 // One number per opened picker; a download start answers only the picker that sent it.
 let pickerSession = 0;
@@ -158,6 +168,7 @@ function openPicker() {
   chosenTorrent.value = null;
   userChose = false;
   exportNotice.value = ''; exportError.value = ''; sentMessage.value = '';
+  void loadModsNote();
   void loadLinks(downloads.initialSite.value);
   if (modMode.value) { rpdl.value = null; return; }
   // Under Local only the thread read asks once; RPDL waits for its own Retry.
@@ -397,8 +408,9 @@ async function copyArchivePassword() {
               <span v-else class="version-only">{{ versionLine.to }}</span>
             </span>
           </p>
+          <p v-if="modsNote" class="text-xs mt-1" style="color: var(--text-secondary)" data-testid="picker-mods-note">{{ modsNote }}</p>
         </div>
-        <button type="button" @click="close" aria-label="Close" title="Close (Esc)" class="close-btn ui-icon-btn shrink-0 -mr-2 -mt-1 rounded-lg">
+        <button type="button" @click="close" aria-label="Close" title="Close (Esc)" data-toast-ceiling class="close-btn ui-icon-btn shrink-0 -mr-2 -mt-1 rounded-lg">
           <IconX class="w-5 h-5" aria-hidden="true" />
         </button>
       </header>
@@ -667,7 +679,7 @@ async function copyArchivePassword() {
 
       </div>
 
-      <footer class="picker-footer" data-testid="update-download-footer" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
+      <footer data-toast-floor class="picker-footer" data-testid="update-download-footer" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
         <button
           type="button"
           class="ui-card-btn modal-btn modal-btn-quiet"

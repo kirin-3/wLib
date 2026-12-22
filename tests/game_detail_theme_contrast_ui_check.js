@@ -97,13 +97,13 @@ async (page) => {
       await page.reload();
       const dialog = await openDetail();
       check(
-        await dialog.locator(".update-badge").isVisible(),
-        `The update badge must be visible in ${theme} theme`,
+        await dialog.locator(".version-change").isVisible(),
+        `The version change must be visible in ${theme} theme`,
       );
       const textSelectors = [
         ".summary-value",
-        ".update-badge",
-        ".update-badge-version",
+        ".version-change-value",
+        ".version-change-new",
         ".update-menu--primary .menu-button-main",
         ".update-menu--primary .menu-button-toggle",
         ".footer-update-hint",

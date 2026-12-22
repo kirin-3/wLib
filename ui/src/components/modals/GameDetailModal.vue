@@ -128,12 +128,13 @@ import { openInstallArchive } from "../../utils/installArchive";
 import MenuButton, { type MenuButtonItem } from "../MenuButton.vue";
 import {useUpdateDownloads} from "../../composables/useUpdateDownloads";
 import { gameDownloadStatus, isUnfinished } from "../../utils/downloadQueue";
+import { gameCheckLine, updateKeepsText, updateModsNote } from "../../utils/gameUpdateStatus";
 const updateDownloads = useUpdateDownloads();
 import { rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
-import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isInstalled, isUpdateSkipped, isVersionLaunchTarget, launchTargetDisplayLabel, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, weightedRating, type GameOwnership } from "../../utils/libraryGames";
+import { defaultTargetLabel, formatVersionTargetLabel, gameFolder, gameOwnership, hasAvailableUpdate, isArchived, isInstalled, isUpdateSkipped, isVersionLaunchTarget, launchTargetDisplayLabel, normalizeVersion, OWNERSHIP_LABELS, OWNERSHIP_VALUES, splitLaunchTargets, weightedRating, type GameOwnership } from "../../utils/libraryGames";
 import { LANGUAGE_TAG_PREFIX, languageNames, linkLabel, linkLinesError, parseAliasLines, parseLinkLines } from "../../utils/threadDetails";
 import {
   DEVELOPMENT_STATUS_LABELS,
@@ -705,6 +706,8 @@ const detailTabs = computed<DetailTab[]>(() => {
 });
 const modsCount = ref(0);
 const modsBadge = ref(false);
+// Mods that are on: a game update turns them off.
+const enabledMods = ref(0);
 const modSeed = ref<ModSeed | null>(null);
 const onModsSummary = (count: number, badge: boolean) => {
   modsCount.value = count;
@@ -1829,6 +1832,41 @@ const updateSkipped = computed(() => isUpdateSkipped({
   latest_version: latestVersion.value,
   skipped_version: skippedVersion.value,
 }));
+
+// "Up to date · checked 2 hours ago" beside the version. The times come from the
+// game record, so the line follows each check; the clock only moves "ago".
+const checkClock = ref(Date.now());
+watch(isOpen, (open, _previous, onCleanup) => {
+  if (!open) return;
+  checkClock.value = Date.now();
+  const timer = window.setInterval(() => { checkClock.value = Date.now(); }, 30_000);
+  onCleanup(() => window.clearInterval(timer));
+}, { immediate: true });
+watch(() => [props.game?.update_checked_at, props.game?.update_check_failed_at], () => { checkClock.value = Date.now(); });
+const checkLine = computed(() => gameCheckLine({
+  installed: !needsSetup.value,
+  canCheck: canCheckUpdates.value,
+  checksOff: !!props.game?.update_checks_off,
+  archived: isArchived({ play_status: playStatus.value }),
+  version: version.value,
+  latestVersion: latestVersion.value,
+  skippedVersion: skippedVersion.value,
+  checkedAt: props.game?.update_checked_at,
+  failedAt: props.game?.update_check_failed_at,
+}, checkClock.value));
+const checkNowButton = useTemplateRef<HTMLButtonElement>("checkNowButton");
+// A check that finds an update replaces the line: focus goes to the update menu.
+watch(() => checkLine.value !== null, (shown) => {
+  if (shown || !checkNowButton.value || document.activeElement !== checkNowButton.value) return;
+  void nextTick(() => (updateMenu.value ?? actionsButton.value)?.focus());
+});
+// The line already says that a check runs and that it found nothing new; the
+// status box then stays for screen readers only. It shows errors and new versions.
+const checkStatusShown = computed(() =>
+  props.updateCheckState.running
+    ? checkLine.value === null
+    : !!props.updateCheckState.message && (checkLine.value === null || props.updateCheckState.type === "error"));
+
 const toggleSkippedVersion = async () => {
   const gameId = props.game?.id;
   if (gameId == null || savingSkip.value) return;
@@ -1838,7 +1876,7 @@ const toggleSkippedVersion = async () => {
     const result = await api.updateGame(gameId, { skipped_version: next });
     if (!result.success) throw new Error(result.error || "Could not change skipped version");
     if (props.game?.id === gameId) skippedVersion.value = next;
-    notify(next ? `Skipping version ${next}.` : "Stopped skipping this version.", "success");
+    notify(next ? `Skipping version ${next}.` : "Stopped skipping this version.", "success", "", undefined, { key: `skip-version:${gameId}` });
   } catch (error) {
     notifyError(String(error));
   } finally {
@@ -3304,7 +3342,24 @@ const hasUnfinishedDownload = computed(() => !!downloadJob.value && isUnfinished
 const getModFromThread = () => {
   if (props.game && canDownloadUpdate.value) updateDownloads.open(props.game, null, "", "mod");
 };
-const downloadUpdateDisabled = computed(() => !!props.isRunning || hasUnfinishedDownload.value);
+// Why "Download update" is off; "" when it is on. The footer says it in the same words.
+const downloadBlockedReason = computed(() =>
+  hasUnfinishedDownload.value ? downloadStatusText.value : props.isRunning ? "Stop the game to update" : "");
+const updateBlockedReason = computed(() => (canDownloadUpdate.value ? downloadBlockedReason.value : ""));
+// The text beside the update button. An unfinished download has its status
+// button there, which is the reason too.
+const updateHint = computed(() => {
+  if (!hasUpdate.value) return "";
+  if (updateBlockedReason.value) return hasUnfinishedDownload.value ? "" : updateBlockedReason.value;
+  return updateKeepsText(enabledMods.value);
+});
+const updateMainTitle = computed(() => {
+  if (updateBlockedReason.value) return updateBlockedReason.value;
+  const action = canDownloadUpdate.value
+    ? `Download version ${latestVersion.value} and install it over this one.`
+    : "Install the new version from a downloaded archive.";
+  return [action, updateModsNote(enabledMods.value)].filter(Boolean).join(" ");
+});
 const setupMenuItems: MenuButtonItem[] = [
   { id: "install", label: "Install from archive", icon: IconDownload },
   { id: "exe", label: "Choose executable" },
@@ -3951,7 +4006,7 @@ const launchTarget = (target: LaunchTarget) => {
 };
 
 const requestUpdateCheck = () => {
-  if (props.game && canCheckUpdates.value) {
+  if (props.game && canCheckUpdates.value && !props.updateCheckState.running) {
     emit("check-updates", props.game.id);
   }
 };
@@ -4285,7 +4340,7 @@ const removeAttachment = async (name: string) => {
       class="modal-content relative flex h-[min(calc(var(--app-vh)*0.9),52rem)] w-full max-w-[56rem] flex-col overflow-hidden rounded-xl"
     >
       <!-- Favorite, More and Close stay in this corner in both header states. -->
-      <div class="detail-toolbar absolute z-20" :class="{ 'detail-toolbar--compact': headerCompact }">
+      <div data-toast-ceiling class="detail-toolbar absolute z-20" :class="{ 'detail-toolbar--compact': headerCompact }">
         <button
           type="button"
           class="modal-toolbar-action favorite-toggle"
@@ -4396,7 +4451,32 @@ const removeAttachment = async (name: string) => {
             </p>
             <div class="game-badges">
               <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
-              <span v-if="version" class="identity-badge version-badge">{{ version }}</span>
+              <!-- Plain text, not a chip: it is no button. The button is in the footer. -->
+              <span v-if="hasUpdate" class="version-change" data-testid="detail-version-change" :title="version ? `${version} → ${latestVersion}` : latestVersion">
+                <span class="sr-only">Update available: {{ version ? `version ${version} is installed, version ${latestVersion} is new` : `version ${latestVersion} is new, the installed version is not known` }}</span>
+                <template v-if="version">
+                  <span class="version-change-value" aria-hidden="true">{{ version }}</span>
+                  <span class="version-change-arrow" aria-hidden="true">→</span>
+                </template>
+                <span v-else aria-hidden="true">New version</span>
+                <span class="version-change-value version-change-new" aria-hidden="true">{{ latestVersion }}</span>
+                <span v-if="latestSiteLabel(game)" class="version-change-site">{{ latestSiteLabel(game) }}</span>
+              </span>
+              <span v-else-if="version" class="identity-badge version-badge">{{ version }}</span>
+              <span v-if="checkLine" class="check-line" data-testid="detail-check-line" :data-state="updateCheckState.running ? 'checking' : checkLine.state">
+                <span :title="updateCheckState.running ? undefined : checkLine.title">{{ updateCheckState.running ? "Checking for updates…" : checkLine.text }}</span>
+                <button
+                  ref="checkNowButton"
+                  type="button"
+                  class="check-now"
+                  aria-label="Check for updates now"
+                  title="Check for updates now"
+                  :aria-disabled="updateCheckState.running || undefined"
+                  @click="requestUpdateCheck"
+                >
+                  <IconRefresh class="check-now-icon" :class="{ 'animate-spin': updateCheckState.running }" aria-hidden="true" />
+                </button>
+              </span>
               <span
                 v-if="displayedDevStatus"
                 class="identity-badge dev-status-badge"
@@ -4411,11 +4491,6 @@ const removeAttachment = async (name: string) => {
               <span v-if="game.series" class="identity-badge version-badge series-badge" data-testid="game-series-chip" :title="`Series: ${game.series}`">
                 <span class="truncate">{{ game.series }}</span>
                 <span v-if="game.series_order" style="color: var(--text-muted)">#{{ game.series_order }}</span>
-              </span>
-              <span v-if="hasUpdate" class="identity-badge update-badge">
-                <IconDownload class="update-badge-icon" aria-hidden="true" />
-                Update <span class="update-badge-version">{{ latestVersion }}</span>
-                <span v-if="latestSiteLabel(game)" class="update-badge-site">{{ latestSiteLabel(game) }}</span>
               </span>
               <span v-for="name in collectionMembership" :key="name" class="collection-chip collection-chip-active">{{ name }}</span>
               <div ref="collectionsContainer" class="header-popover-anchor" @keydown="popoverKeydown($event, 'collections')">
@@ -4465,6 +4540,8 @@ const removeAttachment = async (name: string) => {
                 menu-label="More setup actions"
                 button-label="More setup actions"
                 :main-disabled="hasUnfinishedDownload"
+                :main-disabled-reason="downloadStatusText"
+                :main-title="hasUnfinishedDownload ? downloadStatusText : undefined"
                 @main="runUpdateMain"
                 @select="chooseSetupMenuItem"
               >
@@ -4502,17 +4579,12 @@ const removeAttachment = async (name: string) => {
               <p
                 role="status"
                 class="update-check-status"
-                :class="!updateCheckState.running && !updateCheckState.message ? 'sr-only' : updateCheckState.running ? '' : updateCheckState.type === 'error' ? 'update-check-status--error' : 'update-check-status--success'"
+                :class="!checkStatusShown ? 'sr-only' : updateCheckState.running ? '' : updateCheckState.type === 'error' ? 'update-check-status--error' : 'update-check-status--success'"
                 data-testid="update-check-status"
               >
                 <IconRefresh v-if="updateCheckState.running" class="update-check-status-icon animate-spin" aria-hidden="true" />
                 {{ updateCheckState.running ? "Checking for updates…" : updateCheckState.message }}
               </p>
-              <button v-if="downloadStatusText" type="button" @click="closeAndNavigate('/downloads')"
-                class="modal-toolbar-action ui-action-btn" style="color: var(--brand-text)"
-                :title="`${downloadStatusText}. Open Downloads`" data-testid="game-download-status">
-                {{ downloadStatusText }}
-              </button>
               <button
                 v-if="needsSetup && props.game && !canDownloadUpdate"
                 @click="openInstallArchive({ gameId: props.game.id })"
@@ -7177,6 +7249,7 @@ const removeAttachment = async (name: string) => {
             :seed="modSeed"
             :thread-supported="canDownloadUpdate"
             @summary="onModsSummary"
+            @enabled-count="enabledMods = $event"
             @seed-used="modSeed = null"
             @get-from-thread="getModFromThread"
           />
@@ -7187,15 +7260,27 @@ const removeAttachment = async (name: string) => {
 
       <div
         data-controller-footer
+        data-toast-floor
         class="detail-footer px-6 py-4"
         style="border-top: 1px solid var(--border); background: var(--bg-inset)"
       >
         <div class="flex flex-wrap items-center justify-between gap-3">
           <div class="ml-auto flex flex-wrap items-center justify-end gap-3">
             <!-- Play and Update are the two main actions, so both are green and sit together. -->
-            <div v-if="hasUpdate && props.game" class="footer-update-group">
-              <span id="game-detail-update-hint" class="footer-update-hint">Saves are kept</span>
+            <div v-if="props.game && (hasUpdate || downloadStatusText)" class="footer-update-group">
+              <!-- The game's download, in the one place that shows in both header states. -->
+              <button
+                v-if="downloadStatusText"
+                type="button"
+                class="modal-toolbar-action ui-action-btn footer-download-status"
+                :aria-label="`${downloadStatusText}. Open Downloads`"
+                :title="`${downloadStatusText}. Open Downloads`"
+                data-testid="game-download-status"
+                @click="closeAndNavigate('/downloads')"
+              >{{ downloadStatusText }}</button>
+              <span v-if="updateHint" id="game-detail-update-hint" class="footer-update-hint">{{ updateHint }}</span>
               <MenuButton
+                v-if="hasUpdate"
                 ref="updateMenu"
                 split
                 align="end"
@@ -7204,9 +7289,10 @@ const removeAttachment = async (name: string) => {
                 :items="updateMenuItems"
                 menu-label="More update actions"
                 button-label="More update actions"
-                main-describedby="game-detail-update-hint"
-                :main-disabled="canDownloadUpdate && downloadUpdateDisabled"
-                :main-title="canDownloadUpdate ? `Download version ${latestVersion} and install it over this one` : 'Install the new version from a downloaded archive'"
+                :main-describedby="updateHint && !updateBlockedReason ? 'game-detail-update-hint' : undefined"
+                :main-disabled="!!updateBlockedReason"
+                :main-disabled-reason="updateBlockedReason"
+                :main-title="updateMainTitle"
                 @main="runUpdateMain"
                 @select="chooseUpdateMenuItem"
               >
@@ -7681,26 +7767,73 @@ const removeAttachment = async (name: string) => {
   color: var(--text-secondary);
 }
 
-/* Same update green as the library card marker (Fixed Green Rule), as a tint so the
-   solid green footer buttons stay the strongest green on the dialog. */
-.update-badge {
-  background: var(--success-bg);
-  border: 1px solid var(--success-border);
+/* "0.8.2 → 0.9.1", as in the Updates rows: text only, so it does not look like a
+   button. A long version wraps to two lines before it is cut; the title has it all. */
+.version-change {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.125rem 0.375rem;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.version-change-value {
+  display: -webkit-box;
+  max-width: 100%;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+.version-change-new {
+  font-weight: 600;
   color: var(--success-text);
 }
-.update-badge-icon {
+.version-change-arrow {
+  color: var(--text-muted);
+}
+
+/* What the last update check found, with Check now beside it. */
+.check-line {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  min-width: 0;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.check-now {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  width: 1.625rem;
+  height: 1.625rem;
+  border-radius: 0.375rem;
+  color: var(--text-muted);
+}
+/* The full target size without a taller badge row. */
+.check-now::after {
+  content: "";
+  position: absolute;
+  inset: calc((1.625rem - var(--detail-target)) / 2);
+}
+.check-now:hover:not([aria-disabled="true"]) {
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+}
+.check-now[aria-disabled="true"] { cursor: default; }
+.check-now:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 1px;
+}
+.check-now-icon {
   width: 0.875rem;
   height: 0.875rem;
-  flex-shrink: 0;
-}
-.update-badge-version {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-weight: 600;
-}
-/* Secondary text on the green tint takes its hue from the badge text, not gray. */
-.update-badge-site {
-  color: color-mix(in srgb, var(--success-text) 65%, var(--text-primary));
-  font-weight: 500;
 }
 
 /* Update split button: the fixed Play green, never the accent. Disabled keeps the
@@ -7709,6 +7842,10 @@ const removeAttachment = async (name: string) => {
   display: inline-flex;
   align-items: center;
   gap: 0.75rem;
+}
+.footer-download-status {
+  color: var(--brand-text);
+  font-variant-numeric: tabular-nums;
 }
 .footer-update-hint {
   font-size: 0.75rem;

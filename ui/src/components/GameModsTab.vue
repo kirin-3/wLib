@@ -50,6 +50,8 @@ const props = defineProps<{
 const emit = defineEmits<{
   /** Number of mods and whether the tab shows the after-update badge. */
   summary: [count: number, badge: boolean];
+  /** Mods that are on in the default version: an update turns them off. */
+  "enabled-count": [count: number];
   "get-from-thread": [];
   "seed-used": [];
 }>();
@@ -84,6 +86,13 @@ let context: JobContext | null = null;
 let loadedFor: number | null = null;
 let requestId = 0;
 let poller: Poller | null = null;
+
+// Another version's list says nothing about the default version.
+watch(
+  () => (targetId.value === undefined ? mods.value.filter((mod) => mod.enabled).length : null),
+  (count) => { if (count !== null) emit("enabled-count", count); },
+  { immediate: true },
+);
 
 const running = computed(() => Boolean(status.value?.running));
 const locked = computed(() => running.value || props.isRunning);

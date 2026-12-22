@@ -60,9 +60,9 @@ async (page) => {
     await dialog.getByRole("heading", { name: "Aurora", exact: true }).waitFor();
     check(await dialog.getByRole("img", { name: "Aurora cover" }).isVisible(), "The header must show the cover");
     check(await dialog.getByText("by Example Studio").isVisible(), "The header must show the developer");
-    const updateBadge = dialog.locator(".update-badge");
-    check((await updateBadge.textContent()).replace(/\s+/g, " ").trim() === "Update 2.0", "The header must show available updates");
-    check((await updateBadge.locator(".update-badge-version").evaluate(el => getComputedStyle(el).fontFamily)).includes("monospace"), "The update version must be monospace");
+    const versionChange = dialog.getByTestId("detail-version-change");
+    check(await versionChange.isVisible() && (await versionChange.locator(".version-change-new").textContent()) === "2.0", "The header must show available updates");
+    check((await versionChange.locator(".version-change-new").evaluate(el => getComputedStyle(el).fontFamily)).includes("monospace"), "The update version must be monospace");
     // Play and Update are the two main actions: the update split button sits next to Play, in the same fixed green.
     const updateGroup = dialog.locator(".footer-update-group");
     const updateMain = updateGroup.getByRole("button", { name: "Download update", exact: true });
@@ -331,7 +331,7 @@ async (page) => {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await open("Vista");
     await dialog.getByRole("heading", { name: "Vista", exact: true }).waitFor();
-    check(await dialog.locator(".footer-update-group, .update-badge").count() === 0, "A game without an update must not show the update button or badge");
+    check(await dialog.locator(".footer-update-group, .version-change").count() === 0, "A game without an update must not show the update button or badge");
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await open("Empty Thread");
     await dialog.getByText("This thread has no screenshots.", { exact: true }).waitFor();
@@ -355,7 +355,7 @@ async (page) => {
     await dialog.getByRole("button", { name: "Close", exact: true }).click();
     await open("No Cover");
     check(await dialog.locator(".game-cover .cover-placeholder").isVisible(), "Missing covers must have a fallback");
-    check(await dialog.locator(".update-badge").filter({ hasText: "3.0" }).isVisible(), "Updates must be shown when the installed version is unknown");
+    check(await dialog.locator(".version-change").filter({ hasText: "3.0" }).isVisible(), "Updates must be shown when the installed version is unknown");
     check(await dialog.locator(".footer-update-group").getByRole("button", { name: "Install update", exact: true }).isVisible(), "A game without a thread must offer Install update next to Play");
     await page.setViewportSize({ width: 375, height: 812 });
     await page.evaluate(() => document.documentElement.classList.add("light"));

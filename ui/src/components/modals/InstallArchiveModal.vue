@@ -827,6 +827,7 @@ watch(phase, (next, prev) => {
           @click="close"
           aria-label="Close"
           title="Close (Esc)"
+          data-toast-ceiling
           class="close-btn shrink-0 ml-4 p-1 rounded-lg"
         >
           <IconX class="w-5 h-5" />
@@ -1206,6 +1207,7 @@ watch(phase, (next, prev) => {
       </div>
 
       <div
+        data-toast-floor
         class="px-6 py-4 flex justify-end gap-3"
         style="border-top: 1px solid var(--border); background: var(--bg-inset)"
       >

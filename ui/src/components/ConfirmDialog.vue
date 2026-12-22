@@ -47,7 +47,7 @@ watch(current, async (request) => {
             </label>
           </div>
         </div>
-        <div class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
+        <div data-toast-floor class="px-6 py-4 flex justify-end gap-3" style="border-top: 1px solid var(--border); background: var(--bg-inset)">
           <button ref="cancelButton" class="confirm-cancel px-5 py-2.5 rounded-lg text-sm font-medium" @click="cancel">{{ current.cancelLabel || "Cancel" }}</button>
           <button
             v-if="current.secondaryLabel"

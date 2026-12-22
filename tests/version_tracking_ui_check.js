@@ -85,7 +85,7 @@ async (page) => {
       await dialog.getByRole("button", { name: "More update actions", exact: true }).click();
       await dialog.getByRole("menuitem", { name: "Skip version 0.9", exact: true }).click();
       await dialog.getByText("Version 0.9 skipped", { exact: true }).waitFor();
-      check(await dialog.locator(".update-badge").filter({ hasText: "0.9" }).count() === 0, "Skipped state replaces the modal update badge");
+      check(await dialog.locator(".version-change").filter({ hasText: "0.9" }).count() === 0, "Skipped state replaces the modal version change");
       await close();
       check(await updatePills().count() === 0, "Skipping clears the library update indicator");
       check(await page.getByRole("link", { name: "Updates", exact: true }).count() === 1, "Skipping clears the navigation count");
@@ -104,7 +104,7 @@ async (page) => {
       await page.getByRole("button", { name: "Skip version 0.9", exact: true }).click();
       await open();
       await dialog.getByRole("button", { name: "Stop skipping 0.9", exact: true }).click();
-      await dialog.locator(".update-badge").filter({ hasText: "0.9" }).waitFor();
+      await dialog.locator(".version-change").filter({ hasText: "0.9" }).waitFor();
       await dialog.getByRole("tab", { name: "Journal", exact: true }).click();
       await panel().getByText("Played before wLib tracked sessions", { exact: true }).waitFor();
       check(await contrast(panel()) >= 4.5, "Journal primary text contrast must pass AA");

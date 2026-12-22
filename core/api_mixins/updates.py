@@ -8,7 +8,7 @@ from contextlib import closing
 from typing import cast
 
 from core import database
-from core.api_mixins.base import ApiBase, UpdateCheckSink
+from core.api_mixins.base import ApiBase, UpdateCheckSink, update_check_outcome
 
 
 class _SingleCheckProgress:
@@ -57,6 +57,8 @@ class UpdatesMixin(ApiBase):
                 "error": "Invalid game id",
                 "error_code": "invalid_game_id",
             }
+        # How the check ended, once one started (database.record_update_checks).
+        outcome: database.UpdateCheckOutcome | None = None
         try:
             game = database.get_game(gid)
             if game is None:
@@ -106,6 +108,7 @@ class UpdatesMixin(ApiBase):
                         )
                         earlier[checker.site] = run.game_results
 
+            outcome = "failed"
             if allow_network_once is True:
                 with explicit_network_scope():
                     _run_all()
@@ -162,6 +165,7 @@ class UpdatesMixin(ApiBase):
                         "source_state": "unreachable",
                     }
                 self.source_resolver.enqueue([gid])
+                outcome = "checked"
                 return {
                     "success": True,
                     "version": "",
@@ -218,9 +222,13 @@ class UpdatesMixin(ApiBase):
             # library with a duplicate) asks for a full refresh.
             if metadata_updated <= 1:
                 response["changed_game_ids"] = [gid]
+            outcome = update_check_outcome(result)
             return response
         except Exception as exc:
             return {"success": False, "error": str(exc), "error_code": "check_failed"}
+        finally:
+            if outcome is not None:
+                self._record_update_checks({gid: outcome})
 
     def get_update_status(self) -> dict[str, object]:
         """Get the current status of the bulk update check."""

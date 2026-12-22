@@ -113,7 +113,7 @@ const details = () => {
             <p v-if="running" class="text-xs" style="color: var(--text-muted)">This game is running.</p>
           </div>
         </div>
-        <div class="random-footer px-6 py-4 flex flex-wrap items-center justify-end gap-2">
+        <div data-toast-floor class="random-footer px-6 py-4 flex flex-wrap items-center justify-end gap-2">
           <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="close">Close</button>
           <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" @click="details">Details</button>
           <button type="button" class="random-secondary px-3 py-2 rounded-lg text-sm font-medium" :disabled="!canPickAgain" :title="canPickAgain ? undefined : 'Only one game matches the current view'" @click="pick">Pick again</button>

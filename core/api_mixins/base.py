@@ -129,6 +129,13 @@ class _UpdateCheckProgress:
             self._api._update_current = next_title  # pyright: ignore[reportPrivateUsage]
 
 
+def update_check_outcome(result: Mapping[str, object]) -> database.UpdateCheckOutcome:
+    """How one game's check ended: a note names a source that could not be read."""
+    if result.get("error"):
+        return "failed"
+    return "partial" if result.get("note") else "checked"
+
+
 class UpdateCheckSink:
     """`CheckSink` of `check_all_updates()`: progress, state and results."""
 
@@ -2252,6 +2259,15 @@ class ApiBase:
 
         return version_check_fields(game, version)
 
+    def _record_update_checks(
+        self, outcomes: Mapping[int, database.UpdateCheckOutcome]
+    ) -> None:
+        """Store the per-game check times; a problem never fails the check."""
+        try:
+            database.record_update_checks(outcomes)
+        except Exception as exc:
+            print(f"[wLib] Failed to save update check times: {exc}")
+
     def check_all_updates(
         self,
         game_ids: Sequence[int] | None = None,
@@ -2390,6 +2406,8 @@ class ApiBase:
             outcome = "failed"
             error = "Update check interrupted before completion"
             sink = UpdateCheckSink(self, sync_bulk=True)
+            # Games a live-values checker (VNDB, Steam) read.
+            live_read_ids: set[int] = set()
             try:
                 baseline = check_baseline(all_games_raw)
                 options = CheckOptions(
@@ -2417,6 +2435,8 @@ class ApiBase:
                             replace(options, earlier_results=dict(earlier)),
                         )
                         earlier[checker.site] = run.game_results
+                        if not getattr(checker, "adds_results", True):
+                            live_read_ids.update(run.game_results)
                         feed_cursor = run.feed_cursor or feed_cursor
                         if run.batch_error:
                             batch_error_payload = run.batch_error_payload
@@ -2519,6 +2539,17 @@ class ApiBase:
             except Exception as e:
                 error = f"Update check failed: {e}"
             finally:
+                # An info refresh reads only F95, so it is no full check. Saved
+                # before the check ends, so the page's last refresh shows it.
+                if not refresh_info:
+                    with self._update_lock:
+                        checked: dict[int, database.UpdateCheckOutcome] = {
+                            int(str(result["id"])): update_check_outcome(result)
+                            for result in self._update_results
+                        }
+                    for game_id in live_read_ids - distinct_selected_ids:
+                        checked[game_id] = "checked"
+                    self._record_update_checks(checked)
                 outcomes = sink.health.outcomes()
                 failures = [dict(item) for item in sink.health.source_failures()]
                 if outcomes:

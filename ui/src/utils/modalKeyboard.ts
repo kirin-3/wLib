@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import { nextTick, onBeforeUnmount, watch, type Ref } from "vue";
+import { nextTick, onBeforeUnmount, shallowReactive, watch, type Ref } from "vue";
 
 export const FOCUSABLE =
   'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
@@ -10,7 +10,8 @@ export interface ModalStackEntry {
   opener: HTMLElement | null;
 }
 
-export const modalStack: ModalStackEntry[] = [];
+// Reactive in its length and entries, so the toasts can follow the top dialog.
+export const modalStack: ModalStackEntry[] = shallowReactive([]);
 
 // Arrow, Home and End keys in a tablist or radiogroup: the index of the item
 // to select next (wrapping), or null when the key does not move the selection.
