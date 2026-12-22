@@ -2,8 +2,9 @@
 // Run with playwright-cli run-code --filename tests/metadata_locks_ui_check.js.
 // Verifies whole-game and field lock toggles, nested lock preservation,
 // accessible descriptions, reset guards, unlock vs explicit reset, inline save
-// failure recovery, Overview lock sync, light/dark/scaled/TV layouts, and the
-// "Where fields come from" comparison (follow, undo, unavailable, copy, reset, lock).
+// failure recovery, the lock marks beside locked fields (Overview and Info) that
+// lead to the one lock list, light/dark/scaled/TV layouts, and the "Where fields
+// come from" comparison (follow, undo, unavailable, copy, reset, locked field).
 async page => {
   const prevGames = await page.evaluate(() => localStorage.getItem('wlib-mock-games'));
   const prevSettings = await page.evaluate(() => localStorage.getItem('wlib-mock-settings'));
@@ -62,6 +63,17 @@ async page => {
     const detail = page.getByRole('dialog');
     await detail.waitFor();
     await detail.getByRole('tab', { name: 'Info' }).click();
+
+    // The lock list is closed at the end of Info; no field has a Lock button.
+    const openLocks = async () => {
+      const toggle = detail.getByTestId('metadata-locks-toggle');
+      if (await toggle.getAttribute('aria-expanded') !== 'true') await toggle.click();
+    };
+    check(await detail.locator('[data-testid^="lock-field-"], [data-testid^="lock-mark-"]').count() === 0, 'Lock controls show without a lock');
+    check((await detail.getByTestId('metadata-locks-summary').innerText()) === 'Nothing is locked', 'The closed list must say that nothing is locked');
+    check(await detail.locator('#game-detail-panel-Info').evaluate(el => el.lastElementChild.querySelector('[data-testid="metadata-protection-card"]') !== null), 'Metadata protection must be last in Info');
+    await openLocks();
+    check(await detail.locator('[data-testid^="lock-field-"]').count() === 12, 'The list must hold every lock');
 
     // 1. Edit Title manually so Reset appears.
     const titleInput = detail.locator('#detail-title');
@@ -151,22 +163,41 @@ async page => {
     check((await lockDevBtn.getAttribute('aria-pressed')) === 'false', 'Failed field lock toggle did not revert');
     await page.evaluate(() => localStorage.removeItem('wlib-mock-lock-save-fail'));
 
-    // 7. Overview locks sync with Info locks.
+    // 7. A mark beside a locked field leads to its lock; Overview has no Lock buttons.
     await detail.getByRole('tab', { name: 'Overview' }).click();
-    const overviewRatingLock = detail.getByTestId('overview-lock-field-rating');
-    const overviewTagsLock = detail.getByTestId('overview-lock-field-tags');
-    const overviewScreensLock = detail.getByTestId('overview-lock-field-screenshots');
-    await overviewRatingLock.click();
-    await overviewTagsLock.click();
-    await overviewScreensLock.click();
-    check((await overviewRatingLock.getAttribute('aria-pressed')) === 'true', 'Overview rating lock failed');
-    check((await overviewTagsLock.getAttribute('aria-pressed')) === 'true', 'Overview tags lock failed');
-    check((await overviewScreensLock.getAttribute('aria-pressed')) === 'true', 'Overview screenshots lock failed');
-
+    check(await detail.locator('#game-detail-panel-Overview [data-testid^="lock-"]').count() === 0, 'Overview shows locks without a lock');
     await detail.getByRole('tab', { name: 'Info' }).click();
-    check((await detail.getByTestId('lock-field-rating').getAttribute('aria-pressed')) === 'true', 'Info rating lock out of sync');
-    check((await detail.getByTestId('lock-field-tags').getAttribute('aria-pressed')) === 'true', 'Info tags lock out of sync');
-    check((await detail.getByTestId('lock-field-screenshots').getAttribute('aria-pressed')) === 'true', 'Info screenshots lock out of sync');
+    await openLocks();
+    for (const key of ['rating', 'tags', 'screenshots']) {
+      await detail.getByTestId('lock-field-' + key).click();
+      await page.waitForFunction(k => document.querySelector(`[data-testid="lock-field-${k}"]`)?.getAttribute('aria-pressed') === 'true', key);
+    }
+    check((await detail.getByTestId('metadata-locks-summary').innerText()) === 'Locked: Cover image, Tags, Screenshots and 1 more', 'The summary must name the locks: ' + await detail.getByTestId('metadata-locks-summary').innerText());
+    await detail.getByRole('tab', { name: 'Overview' }).click();
+    for (const key of ['rating', 'tags', 'screenshots']) {
+      const mark = detail.locator('#game-detail-panel-Overview').getByTestId('lock-mark-' + key);
+      check(/is locked\. Show metadata protection$/.test(await mark.getAttribute('aria-label') || ''), key + ': the mark must say what it does');
+      await mark.focus();
+      await page.keyboard.press('Enter');
+      await page.waitForFunction(k => document.activeElement?.getAttribute('data-testid') === 'lock-field-' + k, key);
+      if (key === 'tags') await page.keyboard.press('Escape');
+      else await detail.getByTestId('info-return').click();
+      await page.waitForFunction(k => document.activeElement?.getAttribute('data-testid') === 'lock-mark-' + k, key);
+    }
+    // Someone who edits a locked field reads what the lock means, and the edit saves.
+    await detail.getByTestId('tags-edit-toggle').click();
+    check(await detail.locator('#game-detail-panel-Overview #lock-note-tags').isVisible(), 'Editing locked tags must explain the lock');
+    await detail.getByLabel('New tag').fill('mine');
+    await detail.getByLabel('New tag').press('Enter');
+    await page.waitForFunction(() => /mine/.test(JSON.parse(localStorage.getItem('wlib-mock-games'))[0].tags));
+    await detail.getByRole('tab', { name: 'Info' }).click();
+    const note = detail.locator('#game-detail-panel-Info #lock-note-cover_image_path');
+    check(!(await note.isVisible()), 'The note must wait for the edit');
+    await detail.locator('#detail-cover').focus();
+    check(await note.isVisible() && await detail.locator('#detail-cover').getAttribute('aria-describedby') === 'lock-note-cover_image_path', 'Editing a locked field must explain the lock');
+    await detail.getByTestId('lock-mark-cover_image_path').click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lock-field-cover_image_path');
+    check(await detail.getByTestId('info-return').count() === 0, 'A mark in Info offers no way back to Overview');
 
     // 8. Check light, dark, scaled, and TV layouts.
     for (const cfg of [
@@ -185,6 +216,7 @@ async page => {
       await detail.getByRole('tab', { name: 'Info' }).click();
       const protection = detail.getByTestId('metadata-protection-card');
       await protection.waitFor();
+      await openLocks();
       const layout = await protection.evaluate(el => ({
         light: document.documentElement.classList.contains('light'),
         tv: document.documentElement.classList.contains('tv-mode'),
@@ -273,13 +305,17 @@ async page => {
     await detail.getByTestId('field-reset-overview').waitFor({ state: 'detached' });
     check(!(await reason('overview')).startsWith('Your copied value'), 'Reset ends the copy');
 
-    await detail.getByTestId('field-lock-developer').click();
-    await page.waitForFunction(() => document.querySelector('[data-testid="lock-field-developer"]')?.getAttribute('aria-pressed') === 'true');
-    check(await detail.getByTestId('field-lock-developer').getAttribute('aria-pressed') === 'true', 'Lock state shows in the comparison');
+    // The comparison has no Lock button: a locked field shows the mark.
+    check(await detail.getByTestId('field-lock-developer').count() === 0, 'An unlocked field shows a mark');
+    await openLocks();
+    await detail.getByTestId('lock-field-developer').click();
+    await detail.getByTestId('field-lock-developer').waitFor();
     await compare('developer');
     check(await detail.getByTestId('field-follow-developer-dlsite').isDisabled(), 'A locked field cannot follow a source');
-    await detail.getByTestId('field-lock-developer').click();
-    await page.waitForFunction(() => document.querySelector('[data-testid="lock-field-developer"]')?.getAttribute('aria-pressed') === 'false');
+    await detail.getByTestId('field-lock-developer').getByRole('button').click();
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lock-field-developer');
+    await page.keyboard.press('Enter');
+    await detail.getByTestId('field-lock-developer').waitFor({ state: 'detached' });
 
     for (const cfg of [{ theme: 'light', scale: '100', tv: 'off' }, { theme: 'dark', scale: '150', tv: 'off' }]) {
       await page.evaluate(({ theme, scale, tv }) => {
@@ -297,7 +333,7 @@ async page => {
     }
 
     check(pageErrors.length === 0, `Page errors: ${pageErrors.join('; ')}`);
-    return { ok: true, checked: ['field-locks', 'nested-lock-all', 'reset-guards', 'unlock-vs-reset', 'inline-errors', 'overview-sync', 'layouts', 'field-sources'] };
+    return { ok: true, checked: ['field-locks', 'nested-lock-all', 'reset-guards', 'unlock-vs-reset', 'inline-errors', 'lock-marks', 'layouts', 'field-sources'] };
   } finally {
     page.off('pageerror', onError);
     await page.unroute(images, image);

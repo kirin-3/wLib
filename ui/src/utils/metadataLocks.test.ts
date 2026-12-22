@@ -9,6 +9,7 @@ import {
   fieldLockState,
   isFieldLocked,
   lockAllDescription,
+  lockListSummary,
   normalizeLockedFields,
   resetDisabledReason,
   toggleLockedField,
@@ -110,4 +111,11 @@ describe("metadataLocks helpers", () => {
     assert.equal(locked.ratingCount, 100);
     assert.equal(locked.sourceKey, "");
   });
+});
+
+it("the closed lock list names what is locked", () => {
+  assert.equal(lockListSummary(false, []), "Nothing is locked");
+  assert.equal(lockListSummary(false, ["title", "tags"]), "Locked: Title, Tags");
+  assert.equal(lockListSummary(false, ["title", "engine", "tags", "rating", "aliases"]), "Locked: Title, Engine, Tags and 2 more");
+  assert.equal(lockListSummary(true, ["title"]), "All metadata is locked");
 });

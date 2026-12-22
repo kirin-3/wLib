@@ -173,7 +173,7 @@ async (page) => {
     await close();
     await open("Long version");
     check(await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth) && await change.evaluate((el) => {
-      const info = el.closest(".game-info").getBoundingClientRect();
+      const info = el.closest(".game-header").getBoundingClientRect();
       return el.getBoundingClientRect().right <= info.right + 1 && el.getBoundingClientRect().height < 100;
     }), "Long versions must wrap inside the header");
     await close();

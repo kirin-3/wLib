@@ -101,6 +101,7 @@ async (page) => {
 
     phase = "personal removal survives reset";
     await detail.getByRole("tab", { name: "Overview" }).click();
+    await detail.getByTestId("tags-edit-toggle").click();
     await detail.getByRole("button", { name: "Remove tag netorare" }).click();
     await page.waitForFunction(() => !/netorare/.test(JSON.parse(localStorage.getItem("wlib-mock-games") || "[]")[0]?.tags || ""));
     await detail.getByRole("tab", { name: "Info" }).click();

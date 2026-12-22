@@ -58,8 +58,9 @@ async page => {
     await detail.waitFor();
 
     // Add a tag and personal rating on Overview.
+    await detail.getByRole('button', { name: 'Add tags', exact: true }).click();
     await detail.getByPlaceholder('Add a tag…').fill('Sci-Fi');
-    await detail.getByRole('button', { name: 'Add tag' }).click();
+    await detail.getByRole('button', { name: 'Add tag', exact: true }).click();
     await detail.getByRole('radio', { name: 'Rate Story 5 of 5' }).click();
     await detail.getByTestId('personal-rating-average').waitFor();
 
@@ -69,6 +70,7 @@ async page => {
     await detail.locator('#detail-developer').blur();
     await detail.locator('#detail-publisher').fill('Indie Press');
     await detail.locator('#detail-publisher').blur();
+    await detail.getByTestId('info-other-titles').locator('summary').click();
     await detail.locator('#detail-original-title').fill('ソロ年代記');
     await detail.locator('#detail-original-title').blur();
 
@@ -130,8 +132,9 @@ async page => {
       await openGame('Solo Chronicle');
       await detail.waitFor();
 
-      const facts = await detail.getByTestId('detail-manual-facts').innerText();
-      check(facts.includes('Indie Press'), `${theme}: Publisher missing on Overview: ${facts}`);
+      const facts = await detail.getByTestId('detail-facts').innerText();
+      // The publisher shows once, in the header line.
+      check(!facts.includes('Indie Press') && (await detail.locator('.game-developer').innerText()).includes('Indie Press'), `${theme}: Publisher must show only in the header: ${facts}`);
       check(facts.includes('2024-02-29'), `${theme}: Release date missing on Overview: ${facts}`);
       check(facts.includes('Japanese, English'), `${theme}: Language missing on Overview: ${facts}`);
       check(facts.includes('Fan translation'), `${theme}: Translation status missing on Overview: ${facts}`);
@@ -170,7 +173,7 @@ async page => {
       await addDialog.locator('#add-game-title').fill('Solo Chronicle');
       await addDialog.locator('[data-title-warning]').getByRole('button', { name: action }).click();
       if (action === 'Open existing') {
-        await detail.getByTestId('detail-manual-facts').waitFor();
+        await detail.getByTestId('detail-facts').waitFor();
         await detail.getByRole('button', { name: 'Close' }).click();
       } else {
         await addDialog.getByRole('button', { name: 'Save to library' }).click();

@@ -145,6 +145,8 @@ async (page) => {
     // Target sizes at 100%.
     const target = { width: 36, height: 36 };
     await minSize(dialog.getByRole("radio", { name: /^Rate / }), "Rating stars", target);
+    await minSize(dialog.getByRole("button", { name: /^Set color for / }), "Plain tags", target);
+    await dialog.getByTestId("tags-edit-toggle").click();
     await minSize(dialog.getByRole("button", { name: /^Remove tag / }), "Tag remove buttons", target);
     await minSize(dialog.getByRole("button", { name: /^Set color for / }), "Tag name buttons", { width: 24, height: 36 });
     await minSize(dialog.locator("button.collection-chip"), "+ Collection", target);

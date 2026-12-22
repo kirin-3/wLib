@@ -3,8 +3,8 @@
      the reason its value won. "Compare" opens every listing's value, its
      site and how fresh it is, with Follow (this game uses that listing for
      the field) and Copy (keep that text as your own value). Inherit goes back
-     to the global order. Lock and Reset run in the parent, so the Info form
-     and its lock buttons stay in step. Compare on the cover shows each
+     to the global order. Reset runs in the parent, so the Info form stays in
+     step. A locked field shows a lock that leads to the lock list. Compare on the cover shows each
      listing's cover as a small image, from the cover picker's addresses (they
      follow site switches, Local only and the artwork content settings). Local
      data only: no request is sent to a site until an image loads. -->
@@ -21,7 +21,9 @@ import {
   type OrderField,
 } from "../utils/fieldOrder";
 import { isRemoteMediaAllowed } from "../utils/networkPolicy";
+import { fieldLockState, isLockableField, type LockableField } from "../utils/metadataLocks";
 import { notifyError, notifyUndo } from "../utils/toast";
+import FieldLockMark from "./FieldLockMark.vue";
 
 const props = defineProps<{
   gameId: number;
@@ -31,7 +33,7 @@ const props = defineProps<{
 }>();
 const emit = defineEmits<{
   (event: "changed"): void;
-  (event: "toggle-lock", field: OrderField): void;
+  (event: "show-lock", field: LockableField, source: Event): void;
   (event: "reset", field: OrderField): void;
 }>();
 
@@ -220,7 +222,11 @@ const toggleCompare = (row: FieldExplanation) => {
         <li v-for="row in rows" :key="row.field" class="field-sources-row" :data-field="row.field">
           <div class="field-sources-head">
             <div class="min-w-0 flex-1">
-              <p class="field-sources-label">{{ label(row) }}</p>
+              <p class="field-sources-label">
+                {{ label(row) }}
+                <FieldLockMark v-if="row.locked && isLockableField(row.field)" :field="row.field" :state="fieldLockState(false, [row.field], row.field)"
+                  :data-testid="`field-lock-${row.field}`" @show="(field, source) => emit('show-lock', field, source)" />
+              </p>
               <p class="field-sources-reason" :id="`field-sources-reason-${row.field}`" :data-testid="`field-reason-${row.field}`">
                 {{ explanation(row) }}
               </p>
@@ -235,10 +241,6 @@ const toggleCompare = (row: FieldExplanation) => {
                 :data-testid="`field-inherit-${row.field}`" @click="inherit(row)">Inherit</button>
               <button v-if="row.user_set && !row.locked" type="button" class="fs-btn" :disabled="acting || busy"
                 :data-testid="`field-reset-${row.field}`" @click="emit('reset', fieldOf(row))">Reset</button>
-              <button type="button" class="fs-btn" :class="{ 'fs-btn--active': row.locked }"
-                :aria-pressed="!!row.locked" :disabled="acting || busy" :data-testid="`field-lock-${row.field}`"
-                :aria-label="row.locked ? `Unlock ${label(row)}` : `Lock ${label(row)}`"
-                @click="emit('toggle-lock', fieldOf(row))">{{ row.locked ? "Locked" : "Lock" }}</button>
             </div>
           </div>
           <p v-if="rowError?.field === row.field" class="text-xs" role="alert" style="color: var(--danger-text)"
@@ -308,6 +310,9 @@ const toggleCompare = (row: FieldExplanation) => {
   padding: 0.5rem;
 }
 .field-sources-label {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
   color: var(--text-primary);
   font-size: 0.875rem;
   font-weight: 600;
@@ -369,11 +374,6 @@ const toggleCompare = (row: FieldExplanation) => {
   color: var(--text-muted);
   border-style: dashed;
   cursor: not-allowed;
-}
-.fs-btn--active {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
-  background: color-mix(in srgb, var(--brand) 14%, var(--bg-raised));
 }
 @media (prefers-reduced-motion: reduce) {
   .fs-btn {

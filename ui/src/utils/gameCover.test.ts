@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import { gameCoverSrc, gameCoverError, coverCardSources, coverAnimError } from "./gameCover.ts";
+import { gameCoverSrc, gameCoverError, coverCardSources, coverAnimError, coverVisibleShare, detailCoverFit } from "./gameCover.ts";
 
 const fakeEvent = (src: string) => ({ currentTarget: { getAttribute: () => src } }) as unknown as Event;
 
@@ -68,4 +68,15 @@ test("LC-hosted cover URLs stay in metadata without being loaded", () => {
   const attachment = "https://lewdcorner.com/attachments/cover-webp.891912/";
   assert.equal(gameCoverSrc({ cover_image_path: attachment }), "");
   assert.equal(gameCoverSrc({ cover_image_path: attachment, cover_cache_url: "http://127.0.0.1:8183/covers/cache/a.webp" }), "http://127.0.0.1:8183/covers/cache/a.webp");
+});
+
+test("the 16:9 details frame fills with wide covers and shows box art whole", () => {
+  const share = (width: number, height: number) => Math.round(coverVisibleShare(width, height) * 100);
+  assert.deepEqual([share(1600, 900), share(800, 600), share(500, 500), share(600, 800)], [100, 75, 56, 42]);
+  assert.deepEqual(
+    [[1600, 900], [800, 600], [1280, 640], [500, 500], [600, 800], [1500, 400]].map(([w, h]) => detailCoverFit(w!, h!)),
+    ["cover", "cover", "cover", "contain", "contain", "contain"],
+  );
+  // The size is not known yet.
+  assert.equal(detailCoverFit(0, 0), "cover");
 });

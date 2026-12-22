@@ -8,13 +8,17 @@ import { addLeaveGuard } from "../../utils/leaveGuard";
 import { refreshControllerHints, useControllerActions, type ControllerHandlers } from "../../utils/controllerActions";
 import { focusCandidates } from "../../utils/spatialFocus";
 import { startPoller, type Poller } from "../../utils/polling";
-import { gameCoverSrc, gameCoverError } from "../../utils/gameCover";
+import { detailCoverFit, gameCoverSrc, gameCoverError } from "../../utils/gameCover";
+import { detailFacts, type DetailFact } from "../../utils/detailFacts";
+import { removedTagsMessage, restoreTag, type RemovedTag } from "../../utils/removedTags";
 import ListingPreview from "../ListingPreview.vue";
 import GameFieldSources from "../GameFieldSources.vue";
 import GameTagSources from "../GameTagSources.vue";
 import GameGallerySources from "../GameGallerySources.vue";
 import GameTrackingSources from "../GameTrackingSources.vue";
 import GameDownloadSources from "../GameDownloadSources.vue";
+import GameMetadataLocks from "../GameMetadataLocks.vue";
+import FieldLockMark from "../FieldLockMark.vue";
 import GameCoverPicker from "../GameCoverPicker.vue";
 import { contentLabel } from "../../utils/galleryChoice";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
@@ -60,8 +64,6 @@ import {
   IconHistory,
   IconDots,
   IconLoader2,
-  IconLock,
-  IconLockOpen2,
   IconX,
   IconDeviceGamepad2Filled,
 } from "@tabler/icons-vue";
@@ -114,6 +116,7 @@ import {
   siteLabel,
   buildSourceSummaryRows,
   sourceFallbackText,
+  sourcesLineText,
 } from "../../utils/gameSources";
 import {
   buildListingGroups,
@@ -156,11 +159,8 @@ import {
 import {
   LOCKABLE_FIELDS,
   coerceMetadataLocked,
-  fieldLockButtonLabel,
   fieldLockDescription,
   fieldLockState,
-  lockAllDescription,
-  lockFieldLabel,
   normalizeLockedFields,
   resetDisabledReason,
   toggleLockedField,
@@ -688,6 +688,10 @@ const onTagSourcesChanged = (text: string) => {
 };
 const engine = ref<EngineOption>("Others");
 const newTag = ref("");
+// Tags show plain; "Edit tags" adds the remove buttons and the add field.
+const tagsEditing = ref(false);
+// "Original title" and "Aliases" are rare: a closed group in Info. A failed save opens it.
+const otherTitlesOpen = ref(false);
 const latestVersion = ref("");
 const skippedVersion = ref("");
 const savingSkip = ref(false);
@@ -845,8 +849,7 @@ const refreshMigrateCatalogState = async () => {
   }
 };
 
-// Compact Sources summary (redesign-game-source-management): the roles
-// show at once; the detailed rows and listings open on request.
+// The effective roles, suggestions and fallbacks of the game's sources.
 const sourceSummary = ref<GameSourceSummaryResponse | null>(null);
 const summaryRows = computed(() => buildSourceSummaryRows(sourceSummary.value?.providers ?? []));
 // Retained links can find partners that supply no active fields yet.
@@ -866,92 +869,102 @@ const summaryFallbacks = computed(() =>
   (sourceSummary.value?.fallbacks ?? []).map((item) => ({ ...item, text: sourceFallbackText(item) })),
 );
 const summaryCatalogMissing = computed(() => sourceSummary.value?.catalog === "missing");
-const sourcesManageOpen = ref(false);
+// Sources is one closed line at the end of Overview. Open, it holds everything
+// about the game's sources. What needs the user stays visible either way.
+const sourcesOpen = ref(false);
 const sourceListingsOpen = ref(false);
-// The control that opened a secondary view, so Back returns focus to it.
-let sourcesManageOpener: HTMLElement | null = null;
+// The control that opened the listings, so Escape returns focus to it.
+let listingsOpener: HTMLElement | null = null;
 const openerOf = (event?: Event): HTMLElement | null =>
   event?.currentTarget instanceof HTMLElement ? event.currentTarget : null;
 const focusSoon = (target: () => HTMLElement | null | undefined) =>
   void nextTick(() => target()?.focus({ preventScroll: false }));
+const inDialog = (selector: string) => modalRef.value?.querySelector<HTMLElement>(selector);
 
-const toggleSourcesManage = (event?: Event, listings = false) => {
-  if (sourcesManageOpen.value && !listings) {
-    closeSourcesManage();
+/** Open Sources. Its line is often at the bottom edge, so it moves up to show what opened. */
+const openSources = () => {
+  sourcesOpen.value = true;
+  void nextTick(() =>
+    inDialog("[data-testid='game-sources-section']")?.scrollIntoView({ block: "start", behavior: detailScrollBehavior() }));
+};
+/** Close Sources; focus goes back to its line. */
+const closeSources = () => {
+  sourcesOpen.value = false;
+  sourceListingsOpen.value = false;
+  listingsOpener = null;
+  focusSoon(() => inDialog("[data-testid='sources-manage-toggle']"));
+};
+/** Open "All other listings" (and Sources, when closed) and focus it. */
+const openListings = (event?: Event) => {
+  const opener = openerOf(event);
+  listingsOpener = opener?.closest("#detail-sources-manage") ? opener : null;
+  sourcesOpen.value = true;
+  sourceListingsOpen.value = true;
+  focusSoon(() => inDialog("[data-testid='source-listings'] > summary"));
+};
+/** Escape in Sources: first out of listings opened from a source row, then out of Sources. */
+const backOutOfSources = () => {
+  const opener = listingsOpener;
+  if (!opener || !document.activeElement?.closest("[data-testid='source-listings']")) {
+    closeSources();
     return;
   }
-  sourcesManageOpener = openerOf(event);
-  sourcesManageOpen.value = true;
-  // A disclosure keeps focus on its button; a listings path moves to the listings.
-  if (listings) {
-    sourceListingsOpen.value = true;
-    focusSoon(() => modalRef.value?.querySelector<HTMLElement>("[data-testid='source-listings'] > summary"));
-  }
-};
-/** Close the detailed controls; focus goes back to the control that opened them. */
-const closeSourcesManage = () => {
-  sourcesManageOpen.value = false;
   sourceListingsOpen.value = false;
-  const opener = sourcesManageOpener;
-  sourcesManageOpener = null;
-  // A reload can render the summary row again: find the same control by site.
-  const site = opener?.closest<HTMLElement>("[data-summary-site]")?.dataset.summarySite;
-  focusSoon(() => {
-    if (opener?.isConnected) return opener;
-    const again = site
-      ? modalRef.value?.querySelector<HTMLElement>(`[data-summary-site='${CSS.escape(site)}'] [data-summary-alternates]`)
-      : null;
-    return again ?? modalRef.value?.querySelector<HTMLElement>("[data-testid='sources-manage-toggle']");
-  });
+  listingsOpener = null;
+  // A reload can render the row again: find the same control by site.
+  const site = opener.closest<HTMLElement>("[data-summary-site]")?.dataset.summarySite;
+  focusSoon(() => opener.isConnected
+    ? opener
+    : inDialog(`[data-summary-site='${CSS.escape(site ?? "")}'] [data-summary-alternates]`)
+      ?? inDialog("[data-testid='source-listings'] > summary"));
 };
 
-// Paths from the summary into the specialist views of the Info tab. Their
-// drafts stay: the Info panel is only hidden while another tab shows.
-type SourcePath = "fields" | "tags" | "gallery" | "tracking" | "downloads";
-const SOURCE_PATH_SECTIONS: Record<SourcePath, string> = {
-  fields: "field-sources",
+// Overview entries that lead to a section of Info: every "Where … come from"
+// choice (from Sources), the tags and screenshots choices (from their own
+// headings) and the lock list. Drafts stay: the Info panel is only hidden
+// while another tab shows.
+type InfoPath = "data" | "tags" | "gallery" | "locks";
+const INFO_PATH_SECTIONS: Record<InfoPath, string> = {
+  data: "info-data",
   tags: "tag-sources",
   gallery: "gallery-sources",
-  tracking: "tracking-sources",
-  downloads: "download-sources",
+  locks: "metadata-protection-card",
 };
-const SOURCE_PATH_LABELS: Record<SourcePath, string> = {
-  fields: "Compare fields",
-  tags: "Tags",
-  gallery: "Screenshots",
-  tracking: "Updates and status",
-  downloads: "Downloads",
-};
-const sourcePaths = Object.keys(SOURCE_PATH_LABELS) as SourcePath[];
-const sourcesReturn = ref<{ path: SourcePath; opener: HTMLElement | null } | null>(null);
-const openSourcePath = (path: SourcePath, event?: Event) => {
-  sourcesReturn.value = { path, opener: openerOf(event) };
+const infoReturn = ref<{ path: InfoPath; opener: HTMLElement | null } | null>(null);
+const infoReturnLabel = computed(() => (infoReturn.value?.path === "data" ? "Back to Sources" : "Back to Overview"));
+const openInfoPath = (path: InfoPath, event?: Event, field?: LockableField) => {
+  // From a field in Info itself there is no way back to offer.
+  const opener = openerOf(event);
+  infoReturn.value = activeTab.value === "Overview" ? { path, opener } : null;
   selectTab("Info");
   void nextTick(() => {
-    const section = modalRef.value?.querySelector<HTMLElement>(`[data-testid='${SOURCE_PATH_SECTIONS[path]}']`);
+    if (path === "locks") {
+      void metadataLocksRef.value?.show(field);
+      return;
+    }
+    const section = inDialog(`[data-testid='${INFO_PATH_SECTIONS[path]}']`);
     const toggle = section?.querySelector<HTMLButtonElement>("button[aria-expanded]");
-    if (toggle?.getAttribute("aria-expanded") === "false") toggle.click();
+    // The group of all choices shows closed rows to pick from; one choice opens.
+    if (path !== "data" && toggle?.getAttribute("aria-expanded") === "false") toggle.click();
     section?.scrollIntoView({ block: "start", behavior: detailScrollBehavior() });
     toggle?.focus({ preventScroll: true });
   });
 };
-/** Back from a specialist view to the Sources summary, focusing the path that opened it. */
-const returnToSources = () => {
-  const target = sourcesReturn.value;
+/** Back from Info to Overview, focusing the control that led there. */
+const returnFromInfo = () => {
+  const target = infoReturn.value;
   if (!target) return false;
-  sourcesReturn.value = null;
+  infoReturn.value = null;
   selectTab("Overview");
-  focusSoon(() =>
-    target.opener?.isConnected
-      ? target.opener
-      : modalRef.value?.querySelector<HTMLElement>(`[data-source-path='${target.path}']`),
-  );
+  focusSoon(() => target.opener?.isConnected ? target.opener : inDialog(`[data-info-path='${target.path}']`));
   return true;
 };
 // Any other tab change ends the way back.
 watch(activeTab, (tab) => {
-  if (tab !== "Info") sourcesReturn.value = null;
+  if (tab !== "Info") infoReturn.value = null;
 });
+const metadataLocksRef = useTemplateRef<{ show: (field?: LockableField) => Promise<void>; close: () => void }>("metadataLocks");
+const showLocks = (field: LockableField, event: Event) => openInfoPath("locks", event, field);
 
 // Migrate disables its button while it matches: remember it to focus it again.
 let migrateOpener: HTMLElement | null = null;
@@ -1083,6 +1096,18 @@ const sourceRows = computed(() => buildSourceRows(rawGameSources.value));
 const listingGroups = computed(() => buildListingGroups(rawListingProviders.value));
 const otherListings = computed(() => otherListingCount(listingGroups.value));
 const ignoredSourceRows = computed(() => buildIgnoredSourceRows(rawIgnoredSources.value));
+const sourceSummaryRow = (source: SourceRowViewModel) =>
+  summaryRows.value.find((row) => row.site === source.site && row.externalId === source.externalId);
+// While Sources is closed, a catalog match the user can save still shows.
+const suggestedRows = computed(() =>
+  sourcesOpen.value ? [] : sourceRows.value.filter((row) => sourceBenefitText(row)));
+// A chosen listing that is gone shows without opening Sources.
+const listingNotes = computed(() => (sourcesOpen.value ? [] : listingGroups.value.filter((group) => group.note)));
+const sourceGone = computed(() => !!props.game?.source_issues?.includes("source_gone"));
+const sourceSiteOff = computed(() => !!props.game?.source_issues?.includes("source_off"));
+// Migrate stands in the notice when the game needs a (new) source, else inside Sources.
+const migrateInNotice = computed(() => sourceGone.value || (gameIsUnlinked.value && !matchExcluded.value));
+const sourcesLine = computed(() => (matchExcluded.value && !sourceRows.value.length ? "Local only" : sourcesLineText(sourceRows.value)));
 const remainingStoreLinks = computed(() =>
   otherStoreLinks(props.game?.links, rawGameSources.value, rawIgnoredSources.value),
 );
@@ -1185,8 +1210,11 @@ watch(
       clearSourceReview();
       sourceLoadFailed.value = false;
       migrateReviewOpen.value = false;
-      sourcesManageOpen.value = false;
-      sourcesReturn.value = null;
+      sourcesOpen.value = false;
+      sourceListingsOpen.value = false;
+      listingsOpener = null;
+      infoReturn.value = null;
+      metadataLocksRef.value?.close();
     }
     if (open && typeof game?.id === "number") {
       void loadGameSources(game.id);
@@ -1351,6 +1379,7 @@ const attachSource = async (source: Pick<SourceRowViewModel, "site" | "displayNa
       if (result.error_code === "stale") {
         // Something changed since the review: show the current state again.
         await loadGameSources(gameId);
+        sourcesOpen.value = true;
         notifyError("This suggestion changed. Check the Sources section again.");
         return;
       }
@@ -1359,6 +1388,8 @@ const attachSource = async (source: Pick<SourceRowViewModel, "site" | "displayNa
     }
     await loadGameSources(gameId);
     notify(`Saved ${source.displayName} to this game.`, "success");
+    // The button is gone with its suggestion.
+    if (!sourcesOpen.value) focusSoon(() => inDialog("[data-testid='sources-manage-toggle']"));
   } catch (error) {
     notifyError(String(error));
   } finally {
@@ -1368,7 +1399,6 @@ const attachSource = async (source: Pick<SourceRowViewModel, "site" | "displayNa
 
 const metadataLocked = ref(false);
 const lockedFields = ref<LockableField[]>([]);
-const OVERVIEW_LOCK_FIELDS: readonly LockableField[] = ["tags", "screenshots", "rating"];
 type LockKey = LockableField | "metadata_locked";
 const lockStatus = Object.fromEntries(
   [...LOCKABLE_FIELDS, "metadata_locked"].map(key => [key, useSaveStatus()]),
@@ -1382,29 +1412,18 @@ const clearLockStates = () => {
   for (const status of Object.values(lockStatus)) status.clear();
 };
 
-const lockFeedbackOf = (key: LockKey) => ({
-  state: lockStatus[key].state.value,
-  error: lockStatus[key].error.value,
-});
-const lockStatusOf = (key: LockKey): { state: FieldSaveState; error: string } => {
-  const fb = lockFeedbackOf(key);
-  return fb.state === "error" ? { state: "idle", error: "" } : fb;
-};
-const lockHasError = (key: LockKey): boolean => lockStatus[key].state.value === "error";
-const showLockError = (field: LockableField, message: string) => {
-  lockStatus[field].clear();
-  lockStatus[field].error.value = message;
-  lockStatus[field].state.value = "error";
-};
+// Shown in the lock list, the only place that changes a lock.
+const lockFeedback = computed(() => Object.fromEntries(
+  Object.entries(lockStatus).map(([key, status]) => [key, { state: status.state.value, error: status.error.value }]),
+) as Record<LockKey, { state: FieldSaveState; error: string }>);
 
 const lockStateOf = (field: LockableField) =>
   fieldLockState(metadataLocked.value, lockedFields.value, field);
 const isFieldProtected = (field: LockableField): boolean => lockStateOf(field).locked;
 const resetGuardReason = (field: LockableField): string =>
   resetDisabledReason(field, lockStateOf(field));
-const lockAllSummary = computed(() =>
-  lockAllDescription(metadataLocked.value, lockedFields.value.length),
-);
+/** The note beside a locked field, for the field's aria-describedby. */
+const lockNoteId = (field: LockableField) => (isFieldProtected(field) ? `lock-note-${field}` : undefined);
 
 const toggleLock = async (key: LockKey) => {
   const gameId = props.game?.id;
@@ -1439,7 +1458,7 @@ const resetFieldToSource = async (field: LockableField) => {
   if (typeof gameId !== "number" || sourcesBusy.value || lockBusy.value) return;
   const guardReason = resetGuardReason(field);
   if (guardReason) {
-    showLockError(field, guardReason);
+    notifyError(guardReason);
     return;
   }
   const expectedSourceValue = sourceUserSet.value[field];
@@ -1447,11 +1466,7 @@ const resetFieldToSource = async (field: LockableField) => {
   try {
     const result = await api.resetGameFields(gameId, [field]);
     if (!result.success) {
-      if (result.error_code === "field_locked") {
-        showLockError(field, result.error || "Unlock this field before resetting.");
-      } else {
-        notifyError(result.error || "Could not reset field.");
-      }
+      notifyError(result.error || "Could not reset field.");
       return;
     }
     // Show the source value in the field at once, and take it as the saved
@@ -2076,30 +2091,6 @@ const weightedRatingNote = computed(() => {
   return `${count.toLocaleString("en-US")} ${noun} · adjusted ${score.toFixed(2)}`;
 });
 
-const summaryItems = computed(() => [
-  {
-    label: gameRating.value.label,
-    value: gameRating.value.value || "No rating",
-    subtext: weightedRatingNote.value,
-    accent: gameRating.value.value ? "color: var(--rating-accent)" : "",
-    showStar: !!gameRating.value.value,
-  },
-  {
-    label: "Playtime",
-    value: formatPlaytime(props.game?.playtime_seconds),
-    subtext: "",
-    accent: "",
-    showStar: false,
-  },
-  {
-    label: "Last played",
-    value: formatLastPlayed(props.game?.last_played),
-    subtext: "",
-    accent: "",
-    showStar: false,
-  },
-]);
-
 // Overview shows the game's description read-only, four lines at first.
 // "Show more" shows only when the text is longer than that.
 const synopsisText = computed(() => overview.value.trim());
@@ -2149,21 +2140,30 @@ const displayedDevStatus = computed(() =>
   }),
 );
 
-const manualFactItems = computed(() => {
-  const items: { label: string; value: string; note?: string }[] = [];
-  if (publisher.value.trim()) items.push({ label: "Publisher", value: publisher.value.trim() });
-  if (releaseDate.value.trim()) items.push({ label: "Release date", value: releaseDate.value.trim() });
-  if (language.value.trim()) items.push({ label: "Languages", value: language.value.trim() });
-  const tr = parseTranslationStatus(translationStatus.value);
-  if (tr) items.push({ label: "Translation", value: TRANSLATION_STATUS_LABELS[tr] });
-  if (displayedDevStatus.value) {
-    items.push({
-      label: "Development",
-      value: displayedDevStatus.value.label,
-      note: displayedDevStatus.value.attribution,
-    });
-  }
-  return items;
+// The short facts at the top of Overview. The publisher is in the header line.
+const facts = computed<DetailFact[]>(() => {
+  const translation = parseTranslationStatus(translationStatus.value);
+  return detailFacts({
+    rating: { label: gameRating.value.label, value: gameRating.value.value, note: weightedRatingNote.value },
+    playtimeSeconds: props.game?.playtime_seconds,
+    lastPlayed: props.game?.last_played ? formatLastPlayed(props.game.last_played) : "",
+    releaseDate: releaseDate.value,
+    languages: language.value,
+    translation: translation ? TRANSLATION_STATUS_LABELS[translation] : "",
+    development: {
+      value: displayedDevStatus.value?.label ?? "",
+      note: displayedDevStatus.value?.attribution ?? "",
+    },
+    exeModified: executableModifiedAt.value ? executableModifiedDisplay.value : "",
+    threadUpdated: threadMainPostEditedDisplay.value === "Unknown" ? "" : threadMainPostEditedDisplay.value,
+  });
+});
+const otherTitlesState = computed(() => {
+  const count = aliasesText.value.split("\n").filter((line) => line.trim()).length;
+  return [
+    originalTitle.value.trim(),
+    count ? `${count} ${count === 1 ? "alias" : "aliases"}` : "",
+  ].filter(Boolean).join(" · ") || "Not set";
 });
 
 // Every field saves on its own: text fields on blur or Enter, switches,
@@ -2240,6 +2240,12 @@ const ratingsStatus = useSaveStatus();
 const tagsStatus = useSaveStatus();
 
 watch(displayedCover, () => { coverImageFailed.value = false; });
+// Wide covers fill the 16:9 frame; box art and square covers show whole.
+const coverFit = ref<"cover" | "contain">("cover");
+const onCoverLoad = (event: Event) => {
+  const image = event.currentTarget;
+  if (image instanceof HTMLImageElement) coverFit.value = detailCoverFit(image.naturalWidth, image.naturalHeight);
+};
 
 const steamState = ref<{success?: boolean; state?: string; marked?: boolean; mode?: string; eligible?: boolean; reason?: string}>({});
 const refreshSteamState = async () => {
@@ -2678,6 +2684,8 @@ watch(
         noteLinkError.value = "";
         notesEditing.value = false;
         newTag.value = "";
+        tagsEditing.value = false;
+        otherTitlesOpen.value = false;
         collectionMembership.value = [...(g.collections || [])];
         newCollectionName.value = "";
         collectionError.value = "";
@@ -3266,16 +3274,16 @@ const onTabKeydown = (event: KeyboardEvent, index: number) => {
 useModalKeyboard(
   modalRef,
   () => isOpen.value && !!props.game && !migrateReviewOpen.value,
-  // Escape (and controller Back) first leaves a source view opened from the
-  // Sources summary, focusing the control that opened it.
+  // Escape (and controller Back) first leaves an Info section opened from
+  // Overview, or closes Sources, focusing the control that opened it.
   () => {
     if (engineMenuOpen.value) engineMenuOpen.value = false;
-    else if (activeTab.value === "Info" && returnToSources()) return;
+    else if (activeTab.value === "Info" && returnFromInfo()) return;
     else if (
       activeTab.value === "Overview" &&
-      sourcesManageOpen.value &&
+      sourcesOpen.value &&
       !!document.activeElement?.closest("#detail-sources-manage")
-    ) closeSourcesManage();
+    ) backOutOfSources();
     else void requestClose();
   },
   // Focus starts on the selected tab: Tab goes into its panel, Shift+Tab to the
@@ -3316,23 +3324,24 @@ const applyAutoFilledFinishedVersion = (value: string) => {
 };
 
 // Ratings and tags: a failed save shows next to them and puts back the saved value.
-const saveQuickWithStatus = async (status: ReturnType<typeof useSaveStatus>, fields: Record<string, unknown>) => {
+const saveQuickWithStatus = async (status: ReturnType<typeof useSaveStatus>, fields: Record<string, unknown>): Promise<boolean> => {
   const gameId = props.game?.id;
-  if (typeof gameId !== "number") return;
+  if (typeof gameId !== "number") return false;
   const { tags_user_edited: _mark, ...baselineFields } = fields;
   const ok = await status.run(async () => {
     const res = await api.updateGame(gameId, fields);
     if (!res || res.success === false) throw new FieldSaveError(res?.error || "Could not save");
   });
-  if (!isCurrentGame(gameId)) return;
+  if (!isCurrentGame(gameId)) return ok;
   if (ok) {
     Object.assign(savedQuickFields.value, baselineFields);
-    return;
+    return true;
   }
   const current = quickFields();
   for (const [key, value] of Object.entries(baselineFields)) {
     if (sameValue(current[key], value)) quickSetters[key]?.(savedQuickFields.value[key]);
   }
+  return false;
 };
 
 const setOwnership = (value: string) => {
@@ -4084,23 +4093,95 @@ const requestUpdateCheck = () => {
   }
 };
 
+const tagList = useTemplateRef<HTMLElement>("tagList");
+const tagInput = useTemplateRef<HTMLInputElement>("tagInput");
+const tagButton = (key: string) => tagList.value?.querySelector<HTMLElement>(`[data-tag-key="${CSS.escape(key)}"]`);
+const toggleTagsEditing = () => {
+  tagsEditing.value = !tagsEditing.value;
+  if (tagsEditing.value) focusSoon(() => tagInput.value);
+};
+// The whole list is one Tab stop; the arrow keys, Home and End move inside it.
+const tagStop = ref("");
+const tagKeys = computed(() => tags.value.flatMap((tag) => (tagsEditing.value ? [`name:${tag}`, `remove:${tag}`] : [`name:${tag}`])));
+const tagTabIndex = (key: string) => (key === (tagKeys.value.includes(tagStop.value) ? tagStop.value : tagKeys.value[0]) ? 0 : -1);
+const onTagFocus = (event: FocusEvent) => {
+  const key = event.target instanceof HTMLElement ? event.target.dataset.tagKey : undefined;
+  if (key) tagStop.value = key;
+};
+const onTagKeydown = (event: KeyboardEvent) => {
+  const index = tagKeys.value.indexOf(event.target instanceof HTMLElement ? event.target.dataset.tagKey ?? "" : "");
+  if (index < 0 || event.altKey || event.ctrlKey || event.metaKey) return;
+  const next = rovingIndex(event.key, index, tagKeys.value.length);
+  if (next === null) return;
+  event.preventDefault();
+  tagButton(tagKeys.value[next]!)?.focus();
+};
+
+const saveTags = (): Promise<boolean> =>
+  saveQuickWithStatus(tagsStatus, { tags: tags.value.join(", "), tags_user_edited: true });
+
 const addTag = () => {
   const t = newTag.value.trim();
   newTag.value = "";
   if (t && !tags.value.includes(t)) {
     tags.value.push(t);
-    void saveQuickWithStatus(tagsStatus, { tags: tags.value.join(", "), tags_user_edited: true });
+    void saveTags();
   }
 };
 
-const removeTag = (tag: string) => {
-  tags.value = tags.value.filter((t) => t !== tag);
-  void saveQuickWithStatus(tagsStatus, { tags: tags.value.join(", "), tags_user_edited: true });
+// Removed tags that Undo can bring back, per game, newest last. One toast per
+// game: each Undo restores the newest tag and offers the one before it.
+const removedTags = new Map<number, { removed: RemovedTag[]; offer: number }>();
+let tagUndoOffers = 0;
+const offerTagUndo = (gameId: number) => {
+  const entry = removedTags.get(gameId);
+  if (!entry?.removed.length) {
+    removedTags.delete(gameId);
+    return;
+  }
+  // The new toast closes the older one, whose time must not end this offer.
+  const offer = ++tagUndoOffers;
+  entry.offer = offer;
+  notifyUndo(removedTagsMessage(entry.removed), () => undoTagRemoval(gameId), {
+    key: `removed-tags:${gameId}`,
+    onExpire: () => { if (removedTags.get(gameId)?.offer === offer) removedTags.delete(gameId); },
+  });
+};
+const undoTagRemoval = async (gameId: number) => {
+  const last = removedTags.get(gameId)?.removed.at(-1);
+  if (!last) return;
+  if (isOpen.value && isCurrentGame(gameId)) {
+    tags.value = restoreTag(tags.value, last);
+    if (!(await saveTags())) throw new Error(tagsStatus.error.value || "Could not save the tags");
+  } else {
+    // The dialog closed or shows another game: change that game's own tags.
+    const stored = gamesStore.games.value.find((game) => game.id === gameId);
+    if (!stored) throw new Error("The game is not in the library");
+    const result = await api.updateGame(gameId, {
+      tags: restoreTag(parseGameTags(stored.tags), last).join(", "),
+      tags_user_edited: true,
+    });
+    if (!result.success) throw new Error(result.error || "Could not save the tags");
+  }
+  removedTags.get(gameId)?.removed.pop();
+  offerTagUndo(gameId);
 };
 
-const formatPlaytime = (seconds: number | null | undefined): string => {
-  if (!seconds) return "0.0 hrs";
-  return (seconds / 3600).toFixed(1) + " hrs";
+const removeTag = async (tag: string) => {
+  const gameId = props.game?.id;
+  const place = tags.value.indexOf(tag);
+  if (typeof gameId !== "number" || place < 0) return;
+  const removed: RemovedTag = { tag, before: [...tags.value] };
+  tags.value = tags.value.filter((t) => t !== tag);
+  // Focus stays in the list, so the next tag can go too.
+  const next = tags.value[place] ?? tags.value[place - 1];
+  focusSoon(() => (next === undefined ? tagInput.value : tagButton(`remove:${next}`)));
+  const entry = removedTags.get(gameId) ?? { removed: [], offer: 0 };
+  entry.removed.push(removed);
+  removedTags.set(gameId, entry);
+  if (!(await saveTags())) entry.removed = entry.removed.filter((item) => item !== removed);
+  if (entry.removed.length) removedTags.set(gameId, entry);
+  offerTagUndo(gameId);
 };
 
 const formatLastPlayed = (dateString: string | null | undefined): string => {
@@ -4461,7 +4542,7 @@ const removeAttachment = async (name: string) => {
       <div ref="compactBar" class="detail-compact-bar" :class="{ 'is-visible': headerCompact }" :inert="!headerCompact" data-testid="game-detail-compact-bar">
         <button type="button" class="compact-identity" :aria-label="`Show the full header of ${title || game.title || 'this game'}`" title="Back to top" @click="scrollDetailToTop">
           <span class="compact-cover" aria-hidden="true">
-            <img v-if="hasCoverImage" :src="displayedCover" alt="" />
+            <img v-if="hasCoverImage" :src="displayedCover" alt="" :style="{ objectFit: coverFit }" />
             <CoverPlaceholder v-else :title="game.title" class="h-full w-full" />
           </span>
           <span class="compact-title">{{ title || game.title || 'Untitled game' }}</span>
@@ -4485,7 +4566,7 @@ const removeAttachment = async (name: string) => {
       <header ref="detailHeader" class="detail-header px-6 py-5">
         <div class="game-header">
           <div v-if="droppedCover" class="game-cover game-cover--dropped" data-testid="detail-dropped-cover">
-            <img :src="droppedCover.previewUrl" :alt="`New cover for ${title || game.title}`" />
+            <img :src="droppedCover.previewUrl" :alt="`New cover for ${title || game.title}`" :style="{ objectFit: coverFit }" @load="onCoverLoad" />
           </div>
           <button
             v-else-if="hasCoverImage && hasGallery"
@@ -4494,10 +4575,10 @@ const removeAttachment = async (name: string) => {
             aria-label="View cover and screenshots"
             @click="openLightboxAt(0)"
           >
-            <img :src="displayedCover" :alt="`${title || game.title} cover`" @error="onCoverError" />
+            <img :src="displayedCover" :alt="`${title || game.title} cover`" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
           </button>
           <div v-else class="game-cover">
-            <img v-if="hasCoverImage" :src="displayedCover" :alt="`${title || game.title} cover`" @error="onCoverError" />
+            <img v-if="hasCoverImage" :src="displayedCover" :alt="`${title || game.title} cover`" :style="{ objectFit: coverFit }" @load="onCoverLoad" @error="onCoverError" />
             <CoverPlaceholder v-else :title="game.title" class="h-full w-full" />
           </div>
           <div class="game-info">
@@ -4520,7 +4601,7 @@ const removeAttachment = async (name: string) => {
               >Use this cover</button>
               <button type="button" class="modal-btn" data-testid="detail-dropped-cover-cancel" @click="cancelDroppedCover">Cancel</button>
             </div>
-            <p v-else-if="droppedCoverError" role="alert" class="text-sm" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
+            <p v-else-if="droppedCoverError" role="alert" class="dropped-cover-bar" style="color: var(--danger-text)" data-testid="detail-dropped-cover-error">{{ droppedCoverError }}</p>
             <div class="game-badges">
               <span class="identity-badge" :style="selectedEngineStyle">{{ engine }}</span>
               <!-- Plain text, not a chip: it is no button. The button is in the footer. -->
@@ -4700,54 +4781,21 @@ const removeAttachment = async (name: string) => {
 
       <div class="detail-panels p-6">
         <section v-show="activeTab === 'Overview'" id="game-detail-panel-Overview" role="tabpanel" aria-labelledby="game-detail-tab-Overview" tabindex="0" class="detail-overview space-y-6">
-          <!-- In a wide dialog the facts stand in a column on the right (.detail-facts). -->
-          <div class="detail-facts grid grid-cols-2 gap-3 sm:grid-cols-3">
-            <div
-              v-for="(item, index) in summaryItems"
-              :key="item.label"
-              class="summary-card"
-              :class="{ 'col-span-2 sm:col-span-1': index === summaryItems.length - 1 && summaryItems.length % 2 === 1 }"
-            >
-              <div class="summary-card-head">
-                <p class="summary-label">{{ item.label }}</p>
-                <button
-                  v-if="index === 0"
-                  type="button"
-                  class="field-lock-btn field-lock-btn--compact"
-                  :class="{ 'field-lock-btn--active': lockStateOf('rating').locked }"
-                  data-testid="overview-lock-field-rating"
-                  :data-locked="lockStateOf('rating').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('rating').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('rating').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('rating', lockStateOf('rating'))"
-                  aria-describedby="detail-lock-desc-rating"
-                  :title="fieldLockDescription('rating', lockStateOf('rating'))"
-                  @click="toggleLock('rating')"
-                >
-                  <IconLock v-if="lockStateOf('rating').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('rating').locked ? "Locked" : "Lock" }}</span>
-                </button>
-              </div>
-              <p class="summary-value" :style="item.accent">
-                <IconStarFilled
-                  v-if="item.showStar"
-                  class="summary-star"
-                />
-                {{ item.value }}
-              </p>
-              <p v-if="item.subtext" class="summary-subtext">{{ item.subtext }}</p>
-              <FieldSaveFeedback
-                v-if="index === 0 && lockHasError('rating')"
-                v-bind="lockFeedbackOf('rating')"
-                class="mt-1"
-                data-testid="overview-lock-error-rating"
-              />
+          <!-- One line of facts; in a wide dialog they stand in a column on the right. -->
+          <dl v-if="facts.length" class="detail-facts" data-testid="detail-facts">
+            <div v-for="fact in facts" :key="fact.id" class="detail-fact" :class="{ 'detail-fact--wide-only': fact.wideOnly }" :data-fact="fact.id">
+              <dt class="detail-fact-label">
+                {{ fact.label }}
+                <FieldLockMark v-if="fact.id === 'rating'" field="rating" :state="lockStateOf('rating')" data-info-path="locks" @show="showLocks" />
+              </dt>
+              <dd class="detail-fact-value">
+                <span class="detail-fact-main" :class="{ 'detail-fact-main--rating': fact.id === 'rating' }">
+                  <IconStarFilled v-if="fact.id === 'rating'" class="detail-fact-star" aria-hidden="true" />{{ fact.value }}</span>
+                <span v-if="fact.note" class="detail-fact-note">{{ fact.note }}</span>
+              </dd>
             </div>
-          </div>
+          </dl>
 
-          <!-- Under the summary cards: the cards keep one place, and the text that varies in length comes after them. -->
           <section v-if="synopsisText" class="detail-synopsis" aria-labelledby="detail-synopsis-heading" data-testid="detail-synopsis">
             <h3 id="detail-synopsis-heading" class="detail-group-heading mb-2">About this game</h3>
             <p
@@ -4767,99 +4815,251 @@ const removeAttachment = async (name: string) => {
             >{{ synopsisExpanded ? "Show less" : "Show more" }}</button>
           </section>
 
-          <dl v-if="manualFactItems.length" class="detail-manual-facts" data-testid="detail-manual-facts">
-            <div v-for="fact in manualFactItems" :key="fact.label" class="detail-manual-fact">
-              <dt class="detail-manual-fact-label">{{ fact.label }}</dt>
-              <dd class="detail-manual-fact-value">
-                <span>{{ fact.value }}</span>
-                <span v-if="fact.note" class="detail-manual-fact-note">({{ fact.note }})</span>
-              </dd>
+          <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
+          <div v-if="game.f95_url || gameScreenshots.length || optionalGalleryMissing" data-testid="overview-screenshots">
+            <div class="overview-heading">
+              <h3 class="detail-group-heading">Screenshots</h3>
+              <FieldLockMark field="screenshots" :state="lockStateOf('screenshots')" data-info-path="locks" @show="showLocks" />
+              <button type="button" class="overview-heading-link" data-info-path="gallery" @click="openInfoPath('gallery', $event)">Where screenshots come from</button>
             </div>
-          </dl>
+            <div v-if="gameScreenshots.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
+              <button
+                v-for="(image, index) in gameScreenshots"
+                v-show="!failedScreenshots.has(image.full)"
+                :key="`${image.full}-${index}`"
+                type="button"
+                class="screenshot-thumb-button"
+                :aria-label="screenshotLabel(image, index)"
+                :data-content="image.content || undefined"
+                @click="openLightboxAt(index + (hasCoverImage ? 1 : 0))"
+              >
+                <img
+                  :src="fullFallbacks.has(image.full) ? image.full : image.thumb"
+                  :alt="`Screenshot ${index + 1}`"
+                  loading="lazy"
+                  class="screenshot-thumb"
+                  @error="markScreenshotFailed(image)"
+                />
+                <span v-if="contentLabel(image.content)" class="screenshot-content-badge" aria-hidden="true">
+                  {{ contentLabel(image.content) }}
+                </span>
+              </button>
+            </div>
+            <div v-else class="screenshot-empty">
+              <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
+                The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
+              </p>
+              <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
+                Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
+              </p>
+              <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
+              <button
+                v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
+                type="button"
+                class="modal-btn"
+                :disabled="updateCheckState.running"
+                @click="requestUpdateCheck"
+              >
+                {{ updateCheckState.running ? "Checking…" : "Check thread now" }}
+              </button>
+            </div>
+          </div>
+
+          <div class="lock-scope" :class="{ 'lock-scope--editing': tagsEditing }" data-testid="overview-tags">
+            <div class="overview-heading">
+              <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
+              <FieldLockMark field="tags" :state="lockStateOf('tags')" data-info-path="locks" @show="showLocks" />
+              <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" data-testid="tags-save-status" />
+              <span class="overview-heading-end">
+                <button type="button" class="overview-heading-link" data-info-path="tags" @click="openInfoPath('tags', $event)">Where tags come from</button>
+                <button type="button" class="source-action-btn" :aria-expanded="tagsEditing" aria-controls="detail-tag-editor" data-testid="tags-edit-toggle" @click="toggleTagsEditing">
+                  {{ tagsEditing ? "Done" : tags.length ? "Edit tags" : "Add tags" }}
+                </button>
+              </span>
+            </div>
+            <p v-if="!tags.length" class="text-xs" style="color: var(--text-muted)">No tags yet.</p>
+            <!-- One Tab stop: the arrow keys move inside the list. -->
+            <div v-else ref="tagList" role="toolbar" aria-label="Tags" class="flex flex-wrap gap-1.5" @focusin="onTagFocus" @keydown="onTagKeydown">
+              <span
+                v-for="tag in tags"
+                :key="tag"
+                class="tag-pill detail-tag-pill text-xs rounded-full flex items-center"
+                :class="{ 'detail-tag-pill--editing': tagsEditing }"
+                @contextmenu="openTagColorPicker($event, tag)"
+                :data-tag-color="colorForTag(tag)"
+                :style="colorForTag(tag) ? undefined : { background: 'var(--bg-raised)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }"
+              >
+                <button
+                  type="button"
+                  class="tag-name-button"
+                  :data-tag-key="`name:${tag}`"
+                  :tabindex="tagTabIndex(`name:${tag}`)"
+                  :aria-label="`Set color for ${tag}`"
+                  title="Set color"
+                  @click="openTagColorPicker($event, tag)"
+                  @keydown.shift.f10.prevent="openTagColorPicker($event, tag)"
+                >{{ tag }}</button>
+                <button
+                  v-if="tagsEditing"
+                  type="button"
+                  class="tag-remove-button"
+                  :data-tag-key="`remove:${tag}`"
+                  :tabindex="tagTabIndex(`remove:${tag}`)"
+                  :aria-label="`Remove tag ${tag}`"
+                  @click="removeTag(tag)"
+                >
+                  <IconX class="tag-remove-icon" aria-hidden="true" />
+                </button>
+              </span>
+            </div>
+            <div v-if="tagsEditing" id="detail-tag-editor" class="mt-2 flex gap-2">
+              <input
+                ref="tagInput"
+                v-model="newTag"
+                aria-label="New tag"
+                :aria-describedby="lockNoteId('tags')"
+                type="text"
+                placeholder="Add a tag…"
+                class="modal-input flex-1 !py-1.5 !text-xs"
+                @keydown.enter.prevent="addTag"
+              />
+              <button type="button" class="modal-btn" @click="addTag">Add tag</button>
+            </div>
+          </div>
+
+          <div>
+            <div class="instant-save-heading mb-3">
+              <h3 class="detail-group-heading">
+                Your ratings
+                <span v-if="personalRatingSummary" class="ml-2 text-xs font-mono font-normal" style="color: var(--text-muted)" data-testid="personal-rating-average">
+                  {{ personalRatingSummary.average }}
+                </span>
+              </h3>
+              <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" data-testid="ratings-save-status" />
+            </div>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div
+                v-for="cat in ratingCategories"
+                :key="cat.field"
+                class="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg p-3"
+                style="background: var(--bg-raised); border: 1px solid var(--border)"
+              >
+                <span class="rating-label col-span-2" style="color: var(--text-secondary)">
+                  <component :is="cat.icon" class="w-4 h-4 shrink-0" style="color: var(--brand)" />
+                  {{ cat.label }}
+                </span>
+                <div class="rating-stars" role="radiogroup" :aria-label="ratingGroupLabel(cat)">
+                  <button
+                    v-for="star in 5"
+                    :key="star"
+                    type="button"
+                    role="radio"
+                    :aria-checked="cat.rating.value === star"
+                    :tabindex="star === (cat.rating.value || 1) ? 0 : -1"
+                    @click="setRating(cat, star)"
+                    @keydown="onRatingKeydown($event, cat)"
+                    :aria-label="`Rate ${cat.label} ${star} of 5`"
+                    class="rating-star"
+                  >
+                    <IconStarFilled
+                      class="rating-star-icon"
+                      :class="{ 'rating-star-icon--empty': star > cat.rating.value }"
+                    />
+                  </button>
+                </div>
+                <span
+                  class="text-xs font-mono ml-auto"
+                  style="color: var(--text-muted)"
+                  aria-hidden="true"
+                  >{{ cat.rating.value }}/5</span
+                >
+              </div>
+            </div>
+          </div>
 
           <GameSeriesList v-if="game.series" :game="game" :games="libraryGames" @open="openSeriesGame" />
 
-          <div v-if="sourceLoadFailed || additionalSuggestions.length || showSourcesSection || showCatalogMatchChoices" class="space-y-3" data-testid="game-sources-section">
-            <div class="detail-heading-row">
-              <h3 class="detail-group-heading">Sources</h3>
-              <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
-              <div class="ml-auto flex items-center gap-2">
-                <span
-                  v-if="migrateDisabledReason"
-                  id="detail-migrate-reason"
-                  class="text-xs"
-                  style="color: var(--text-muted)"
-                  data-testid="migrate-disabled-reason"
-                >
-                  {{ migrateDisabledReason }}
-                </span>
-                <button
-                  type="button"
-                  class="source-action-btn"
-                  data-testid="migrate-source-btn"
-                  :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
-                  :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
-                  :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
-                  @click="openSingleMigrate"
-                >
-                  {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
-                </button>
-              </div>
+          <div v-if="personalBookmarks.length" data-testid="overview-personal-bookmarks">
+            <h3 class="detail-group-heading mb-2">Personal bookmarks</h3>
+            <div class="flex flex-wrap gap-2">
+              <button
+                v-for="bm in personalBookmarks"
+                :key="bm.url"
+                type="button"
+                class="modal-toolbar-action ui-action-btn"
+                :title="bm.url"
+                @click="openBookmark(bm.url)"
+              >
+                <IconExternalLinkFilled class="ui-action-icon" />{{ bookmarkDisplayLabel(bm) }}
+              </button>
             </div>
+          </div>
+          <p v-if="overviewTimestamps.length" class="detail-timestamps">
+            <span v-for="part in overviewTimestamps" :key="part">{{ part }}</span>
+          </p>
+
+          <!-- Last: one closed line. What needs the user (a load error, a gone or
+               missing source, a suggestion, a choice without a value) shows under
+               it without opening it. -->
+          <section v-if="sourceLoadFailed || additionalSuggestions.length || showSourcesSection || showCatalogMatchChoices" class="space-y-2" aria-labelledby="detail-sources-heading" data-testid="game-sources-section">
+            <h3 id="detail-sources-heading" class="detail-group-heading">
+              <button
+                type="button"
+                class="source-disclosure sources-line"
+                :aria-expanded="sourcesOpen"
+                aria-controls="detail-sources-manage"
+                data-testid="sources-manage-toggle"
+                @click="sourcesOpen ? closeSources() : openSources()"
+              >
+                <span class="source-disclosure-title">Sources</span>
+                <span class="sources-line-text" data-testid="sources-line">{{ sourcesLine }}</span>
+                <span class="sources-line-action">{{ sourcesOpen ? "Close" : "Manage" }}</span>
+                <IconChevronDown class="source-disclosure-chevron" aria-hidden="true" />
+              </button>
+            </h3>
             <p v-if="sourceLoadFailed" role="alert" class="detail-help-text">
               Could not load sources.
               <button type="button" class="source-action-btn" @click="loadGameSources()">Retry loading sources</button>
             </p>
-            <ul v-if="summaryRows.length" class="sources-list" data-testid="sources-summary" aria-label="Sources and their roles">
-              <li
-                v-for="row in summaryRows"
-                :key="`summary:${row.key}`"
-                class="source-row"
-                :class="{ 'source-row-ignored': row.inactive }"
-                :data-summary-site="row.site"
+            <div v-if="migrateInNotice" class="source-notice" data-testid="source-needed">
+              <p class="detail-help-text">{{ sourceGone ? "A source page of this game was removed from its site." : "This game has no source page. wLib cannot check for updates or fill in details." }}</p>
+              <button
+                type="button"
+                class="source-action-btn"
+                data-testid="migrate-source-btn"
+                :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
+                :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
+                :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
+                @click="openSingleMigrate"
               >
-                <div class="source-row-main">
-                  <span class="source-site-badge" :data-site="row.site">{{ row.displayName }}</span>
-                  <button
-                    type="button"
-                    class="source-link-btn"
-                    :title="row.url"
-                    :aria-label="`Open ${row.displayName} page ${row.externalId}`"
-                    @click="api.openInBrowser(row.url)"
-                  >
-                    <span class="truncate">{{ row.externalId }}</span>
-                    <IconExternalLinkFilled class="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
-                  </button>
-                  <span v-if="row.rating && !repeatsShownRating({ site: row.site, externalId: row.externalId })" class="source-rating">
-                    <IconStarFilled class="h-3 w-3 shrink-0" aria-hidden="true" />
-                    {{ row.rating }}
-                  </span>
-                  <span v-if="row.fromCatalog" class="source-catalog-badge">From catalog</span>
-                  <span
-                    v-if="sourceBenefitText({ site: row.site, externalId: row.externalId, canAttach: row.canAttach })"
-                    class="source-catalog-badge"
-                    data-summary-benefits
-                  >
-                    {{ sourceBenefitText({ site: row.site, externalId: row.externalId, canAttach: row.canAttach }) }}
-                  </span>
-                  <span v-if="row.inactiveLabel" class="source-catalog-badge">{{ row.inactiveLabel }}</span>
-                  <span v-else-if="row.primary" class="source-primary-badge ml-auto">Primary</span>
-                </div>
-                <div class="source-roles-line">
-                  <span class="source-roles" data-source-roles>{{ row.roleText }}</span>
-                  <button
-                    v-if="row.alternatesText"
-                    type="button"
-                    class="source-action-btn source-action-subtle"
-                    :aria-label="`${row.alternatesText} for ${row.displayName}`"
-                    data-summary-alternates
-                    @click="toggleSourcesManage($event, true)"
-                  >
-                    {{ row.alternatesText }}
-                  </button>
-                </div>
-              </li>
-            </ul>
+                {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
+              </button>
+              <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
+            </div>
+            <div v-if="sourceSiteOff" class="source-notice" data-testid="source-site-off">
+              <p class="detail-help-text">The site of this game is turned off in Settings, so wLib does not check for updates.</p>
+              <button type="button" class="source-action-btn" @click="closeAndNavigate('/settings#source-sites')">Open Settings</button>
+            </div>
+            <div
+              v-for="item in suggestedRows"
+              :key="`suggested:${item.site}:${item.externalId}`"
+              class="source-row"
+              data-testid="suggested-source"
+            >
+              <div class="source-row-main">
+                <span class="source-site-badge" :data-site="item.site">{{ item.displayName }}</span>
+                <span class="text-xs">{{ item.externalId }}</span>
+                <span class="source-catalog-badge" data-summary-benefits>{{ sourceBenefitText(item) }}</span>
+              </div>
+              <button
+                type="button"
+                class="source-action-btn"
+                :disabled="sourcesBusy"
+                :aria-label="`Save ${item.displayName} ${item.externalId} to game`"
+                data-source-attach
+                @click="attachSource(item)"
+              >Save to game</button>
+            </div>
             <div
               v-for="item in additionalSuggestions"
               :key="`suggestion:${item.site}:${item.externalId}`"
@@ -4868,7 +5068,7 @@ const removeAttachment = async (name: string) => {
             >
               <div class="source-row-main">
                 <span class="source-site-badge" :data-site="item.site">{{ item.displayName }}</span>
-                <span>{{ item.externalId }}</span>
+                <span class="text-xs">{{ item.externalId }}</span>
                 <span class="source-catalog-badge">{{ item.benefit }}</span>
               </div>
               <button
@@ -4879,9 +5079,6 @@ const removeAttachment = async (name: string) => {
                 @click="attachSource(item)"
               >Save to game</button>
             </div>
-            <p v-if="summaryCatalogMissing && summaryRows.length" class="detail-help-text" role="note" data-testid="sources-catalog-missing">
-              The game catalog is not available. Only this game's own links show.
-            </p>
             <p
               v-for="fallback in summaryFallbacks"
               :key="`fallback:${fallback.field}`"
@@ -4900,40 +5097,12 @@ const removeAttachment = async (name: string) => {
                 Open Settings
               </button>
             </p>
-            <div class="source-paths" role="group" aria-label="More source controls" data-testid="source-paths">
-              <button
-                v-if="sourceRows.length || ignoredSourceRows.length || listingGroups.length"
-                type="button"
-                class="source-action-btn"
-                :aria-expanded="sourcesManageOpen"
-                aria-controls="detail-sources-manage"
-                data-testid="sources-manage-toggle"
-                @click="toggleSourcesManage($event)"
-              >
-                {{ sourcesManageOpen ? "Hide source controls" : "Manage sources" }}
-              </button>
-              <button
-                v-if="otherListings"
-                type="button"
-                class="source-action-btn source-action-subtle"
-                data-testid="sources-listings-path"
-                @click="toggleSourcesManage($event, true)"
-              >
-                Other listings ({{ otherListings }})
-              </button>
-              <button
-                v-for="path in sourcePaths"
-                :key="path"
-                type="button"
-                class="source-action-btn source-action-subtle"
-                :data-source-path="path"
-                @click="openSourcePath(path, $event)"
-              >
-                {{ SOURCE_PATH_LABELS[path] }}
-              </button>
+            <div v-for="group in listingNotes" :key="`note:${group.site}`" class="source-notice" data-testid="source-listing-note">
+              <p class="detail-help-text" role="note">{{ group.note }}</p>
+              <button type="button" class="source-action-btn" @click="openListings($event)">Show listings</button>
             </div>
             <div
-              v-if="sourcesManageOpen"
+              v-if="sourcesOpen"
               id="detail-sources-manage"
               ref="sourcesManage"
               class="space-y-3"
@@ -4942,16 +5111,24 @@ const removeAttachment = async (name: string) => {
               aria-label="Source controls"
               data-testid="sources-manage"
             >
-              <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
-                wLib reads details and the rating from the primary source first.
-                "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
-                Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
+              <div class="source-notice">
+                <p v-if="sourceRows.length" id="detail-sources-help" class="detail-help-text" data-testid="sources-help">
+                  wLib reads details and the rating from the primary source first.
+                  "From catalog" means the wLib game catalog found the link: Ignore removes a wrong match.
+                  Turn off stops wLib from using one of your own threads or links for this game; it stays saved.
+                </p>
+                <SettingsHelpLink page="Getting-Started" anchor="sources-and-fields" topic="Sources" />
+              </div>
+              <p v-if="summaryCatalogMissing && sourceRows.length" class="detail-help-text" role="note" data-testid="sources-catalog-missing">
+                The game catalog is not available. Only this game's own links show.
               </p>
-              <div v-if="sourceRows.length" class="sources-list">
+              <div v-if="sourceRows.length" class="sources-list" role="group" aria-label="Sources and their roles" data-testid="sources-summary">
                 <div
                   v-for="source in sourceRows"
                   :key="`${source.site}:${source.externalId}`"
                   class="source-row"
+                  :class="{ 'source-row-ignored': sourceSummaryRow(source)?.inactive }"
+                  :data-summary-site="source.site"
                 >
                   <div class="source-row-main">
                     <span class="source-site-badge" :data-site="source.site">{{ source.displayName }}</span>
@@ -4959,6 +5136,7 @@ const removeAttachment = async (name: string) => {
                       type="button"
                       class="source-link-btn"
                       :title="source.url"
+                      :aria-label="`Open ${source.displayName} page ${source.externalId}`"
                       @click="api.openInBrowser(source.url)"
                     >
                       <span class="truncate">{{ source.externalId }}</span>
@@ -4970,7 +5148,7 @@ const removeAttachment = async (name: string) => {
                     </span>
                     <span v-if="source.statusLabel" class="source-catalog-badge">{{ source.statusLabel }}</span>
                     <span v-if="source.fromCatalog" class="source-catalog-badge">From catalog</span>
-                    <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-source-benefits>
+                    <span v-if="sourceBenefitText(source)" class="source-catalog-badge" data-summary-benefits>
                       {{ sourceBenefitText(source) }}
                     </span>
                   </div>
@@ -5020,6 +5198,18 @@ const removeAttachment = async (name: string) => {
                       Ignore
                     </button>
                   </div>
+                  <div v-if="sourceSummaryRow(source)" class="source-roles-line">
+                    <span class="source-roles" data-source-roles>{{ sourceSummaryRow(source)?.roleText }}</span>
+                    <button
+                      v-if="sourceSummaryRow(source)?.alternatesText"
+                      type="button"
+                      class="source-action-btn source-action-subtle"
+                      data-summary-alternates
+                      @click="openListings($event)"
+                    >
+                      {{ sourceSummaryRow(source)?.alternatesText }}
+                    </button>
+                  </div>
                   <p
                     v-if="source.observations.length"
                     class="source-observations"
@@ -5032,7 +5222,7 @@ const removeAttachment = async (name: string) => {
               </div>
 
               <details v-if="ignoredSourceRows.length" class="ignored-sources-disclosure">
-                <summary class="ignored-sources-summary">
+                <summary class="ignored-sources-summary" tabindex="0">
                   Ignored from catalog ({{ ignoredSourceRows.length }})
                 </summary>
                 <div class="sources-list mt-2">
@@ -5075,7 +5265,7 @@ const removeAttachment = async (name: string) => {
                 :open="sourceListingsOpen"
                 @toggle="sourceListingsOpen = ($event.target as HTMLDetailsElement).open"
               >
-                <summary class="ignored-sources-summary">Other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
+                <summary class="ignored-sources-summary" tabindex="0">All other listings<span v-if="otherListings"> ({{ otherListings }})</span></summary>
                 <p id="detail-listings-help" class="detail-help-text mt-2">
                   Some sites have more than one page for this game, such as a translation.
                   Use picks the page wLib reads details from. It does not add a link or change your threads.
@@ -5186,276 +5376,84 @@ const removeAttachment = async (name: string) => {
                   </div>
                 </div>
               </details>
-              <button
-                type="button"
-                class="source-action-btn source-action-subtle"
-                data-testid="sources-manage-done"
-                @click="closeSourcesManage"
-              >
-                Done
-              </button>
-            </div>
-
-            <div v-if="remainingStoreLinks.length" class="flex flex-wrap gap-2">
-              <button
-                v-for="link in remainingStoreLinks"
-                :key="`${link.source}:${link.id}`"
-                type="button"
-                class="modal-toolbar-action ui-action-btn"
-                @click="api.openInBrowser(link.url)"
-              >
-                <IconExternalLinkFilled class="ui-action-icon" />{{ storeLabel(link.source) }} · {{ link.id }}
-              </button>
-            </div>
-
-            <div v-if="showCatalogMatchChoices" class="space-y-1" data-testid="catalog-match-choices">
-              <label class="flex items-center justify-between gap-3 text-sm">
-                <span>Keep local only</span>
-                <input
-                  type="checkbox"
-                  role="switch"
-                  class="sandbox-switch"
-                  :checked="matchExcluded"
-                  :disabled="matchChoiceBusy"
-                  aria-describedby="detail-match-excluded-note"
-                  data-testid="match-excluded-toggle"
-                  @change="setMatchExcluded"
-                />
-              </label>
-              <p id="detail-match-excluded-note" class="detail-help-text">
-                Turn this on to stop automatic suggestions for this game. You can still use Find sources.
-              </p>
-              <div v-if="matchRejectionCount" class="flex items-center gap-2" data-testid="match-rejections">
-                <details class="detail-help-text min-w-0">
-                  <summary class="cursor-pointer">
-                    {{ matchRejectionCount === 1 ? "1 rejected catalog ID" : `${matchRejectionCount} rejected catalog IDs` }}
-                  </summary>
-                  <ul class="mt-1 max-h-40 overflow-y-auto break-words">
-                    <li v-for="id in rejectedIds" :key="id">{{ id }}</li>
-                  </ul>
-                  <p v-if="rejectedIds.length < matchRejectionCount">IDs from disabled sites are hidden.</p>
-                </details>
+              <div v-if="remainingStoreLinks.length" class="flex flex-wrap gap-2">
                 <button
+                  v-for="link in remainingStoreLinks"
+                  :key="`${link.source}:${link.id}`"
                   type="button"
-                  class="source-action-btn ml-auto"
-                  :disabled="matchChoiceBusy"
-                  data-testid="match-rejections-reset"
-                  @click="resetMatchRejections"
+                  class="modal-toolbar-action ui-action-btn"
+                  @click="api.openInBrowser(link.url)"
                 >
-                  Reset
+                  <IconExternalLinkFilled class="ui-action-icon" />{{ storeLabel(link.source) }} · {{ link.id }}
                 </button>
               </div>
-              <p v-if="matchChoiceError" class="text-xs" style="color: var(--danger-text, var(--text-primary))" role="alert">
-                {{ matchChoiceError }}
-              </p>
-            </div>
-          </div>
-          <div v-if="personalBookmarks.length" data-testid="overview-personal-bookmarks">
-            <h3 class="detail-group-heading mb-2">Personal bookmarks</h3>
-            <div class="flex flex-wrap gap-2">
-              <button
-                v-for="bm in personalBookmarks"
-                :key="bm.url"
-                type="button"
-                class="modal-toolbar-action ui-action-btn"
-                :title="bm.url"
-                @click="openBookmark(bm.url)"
-              >
-                <IconExternalLinkFilled class="ui-action-icon" />{{ bookmarkDisplayLabel(bm) }}
-              </button>
-            </div>
-          </div>
-          <!-- LC-only games have no F95 thread to load from, so they show the strip only when it has images. -->
-          <div v-if="game.f95_url || gameScreenshots.length || optionalGalleryMissing">
-            <div class="instant-save-heading mb-3">
-              <h3 class="detail-group-heading">Screenshots</h3>
-              <FieldSaveFeedback v-bind="lockStatusOf('screenshots')" class="ml-auto" />
-              <button
-                type="button"
-                class="field-lock-btn"
-                :class="{ 'field-lock-btn--active': lockStateOf('screenshots').locked }"
-                data-testid="overview-lock-field-screenshots"
-                :data-locked="lockStateOf('screenshots').locked ? 'true' : 'false'"
-                :data-lock-direct="lockStateOf('screenshots').direct ? 'true' : 'false'"
-                :aria-pressed="lockStateOf('screenshots').locked"
-                :disabled="metadataLocked || lockBusy || sourcesBusy"
-                :aria-label="fieldLockButtonLabel('screenshots', lockStateOf('screenshots'))"
-                aria-describedby="detail-lock-desc-screenshots"
-                :title="fieldLockDescription('screenshots', lockStateOf('screenshots'))"
-                @click="toggleLock('screenshots')"
-              >
-                <IconLock v-if="lockStateOf('screenshots').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{{ lockStateOf('screenshots').locked ? "Locked" : "Lock" }}</span>
-              </button>
-            </div>
-            <FieldSaveFeedback
-              v-if="lockHasError('screenshots')"
-              v-bind="lockFeedbackOf('screenshots')"
-              class="mb-2"
-              data-testid="overview-lock-error-screenshots"
-            />
-            <div v-if="gameScreenshots.length" class="screenshot-strip" role="group" aria-label="Game screenshots">
-              <button
-                v-for="(image, index) in gameScreenshots"
-                v-show="!failedScreenshots.has(image.full)"
-                :key="`${image.full}-${index}`"
-                type="button"
-                class="screenshot-thumb-button"
-                :aria-label="screenshotLabel(image, index)"
-                :data-content="image.content || undefined"
-                @click="openLightboxAt(index + (hasCoverImage ? 1 : 0))"
-              >
-                <img
-                  :src="fullFallbacks.has(image.full) ? image.full : image.thumb"
-                  :alt="`Screenshot ${index + 1}`"
-                  loading="lazy"
-                  class="screenshot-thumb"
-                  @error="markScreenshotFailed(image)"
-                />
-                <span v-if="contentLabel(image.content)" class="screenshot-content-badge" aria-hidden="true">
-                  {{ contentLabel(image.content) }}
-                </span>
-              </button>
-            </div>
-            <div v-else class="screenshot-empty">
-              <p v-if="galleryResponse?.restricted" class="text-xs" style="color: var(--text-muted)" data-gallery-restricted>
-                The screenshots of this game are hidden by the artwork content settings of this device (Settings → Sources).
-              </p>
-              <p v-else-if="optionalGalleryMissing && !inCatalog" class="text-xs" style="color: var(--text-muted)" data-optional-gallery-missing>
-                Store screenshots (itch.io, Steam, DLsite, VNDB) come with optional catalog data. Turn it on in Settings, Game catalog.
-              </p>
-              <p v-else class="text-xs" style="color: var(--text-muted)">{{ inCatalog ? "This thread has no screenshots." : "Screenshots load from the F95 thread." }}</p>
-              <button
-                v-if="!inCatalog && !optionalGalleryMissing && !galleryResponse?.restricted"
-                type="button"
-                class="modal-btn"
-                :disabled="updateCheckState.running"
-                @click="requestUpdateCheck"
-              >
-                {{ updateCheckState.running ? "Checking…" : "Check thread now" }}
-              </button>
-            </div>
-          </div>
 
-          <div>
-            <div class="instant-save-heading mb-3">
-              <h3 class="detail-group-heading">
-                Your ratings
-                <span v-if="personalRatingSummary" class="ml-2 text-xs font-mono font-normal" style="color: var(--text-muted)" data-testid="personal-rating-average">
-                  {{ personalRatingSummary.average }}
-                </span>
-              </h3>
-              <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" data-testid="ratings-save-status" />
-            </div>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div
-                v-for="cat in ratingCategories"
-                :key="cat.field"
-                class="grid grid-cols-[1fr_auto] items-center gap-2 rounded-lg p-3"
-                style="background: var(--bg-raised); border: 1px solid var(--border)"
-              >
-                <span class="rating-label col-span-2" style="color: var(--text-secondary)">
-                  <component :is="cat.icon" class="w-4 h-4 shrink-0" style="color: var(--brand)" />
-                  {{ cat.label }}
-                </span>
-                <div class="rating-stars" role="radiogroup" :aria-label="ratingGroupLabel(cat)">
+              <div v-if="showCatalogMatchChoices" class="space-y-1" data-testid="catalog-match-choices">
+                <label class="flex items-center justify-between gap-3 text-sm">
+                  <span>Keep local only</span>
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    class="sandbox-switch"
+                    :checked="matchExcluded"
+                    :disabled="matchChoiceBusy"
+                    aria-describedby="detail-match-excluded-note"
+                    data-testid="match-excluded-toggle"
+                    @change="setMatchExcluded"
+                  />
+                </label>
+                <p id="detail-match-excluded-note" class="detail-help-text">
+                  Turn this on to stop automatic suggestions for this game. You can still use Find sources.
+                </p>
+                <div v-if="matchRejectionCount" class="flex items-center gap-2" data-testid="match-rejections">
+                  <details class="detail-help-text min-w-0">
+                    <summary class="cursor-pointer" tabindex="0">
+                      {{ matchRejectionCount === 1 ? "1 rejected catalog ID" : `${matchRejectionCount} rejected catalog IDs` }}
+                    </summary>
+                    <ul class="mt-1 max-h-40 overflow-y-auto break-words">
+                      <li v-for="id in rejectedIds" :key="id">{{ id }}</li>
+                    </ul>
+                    <p v-if="rejectedIds.length < matchRejectionCount">IDs from disabled sites are hidden.</p>
+                  </details>
                   <button
-                    v-for="star in 5"
-                    :key="star"
                     type="button"
-                    role="radio"
-                    :aria-checked="cat.rating.value === star"
-                    :tabindex="star === (cat.rating.value || 1) ? 0 : -1"
-                    @click="setRating(cat, star)"
-                    @keydown="onRatingKeydown($event, cat)"
-                    :aria-label="`Rate ${cat.label} ${star} of 5`"
-                    class="rating-star"
+                    class="source-action-btn ml-auto"
+                    :disabled="matchChoiceBusy"
+                    data-testid="match-rejections-reset"
+                    @click="resetMatchRejections"
                   >
-                    <IconStarFilled
-                      class="rating-star-icon"
-                      :class="{ 'rating-star-icon--empty': star > cat.rating.value }"
-                    />
+                    Reset
                   </button>
                 </div>
-                <span
-                  class="text-xs font-mono ml-auto"
-                  style="color: var(--text-muted)"
-                  aria-hidden="true"
-                  >{{ cat.rating.value }}/5</span
-                >
+                <p v-if="matchChoiceError" class="text-xs" style="color: var(--danger-text, var(--text-primary))" role="alert">
+                  {{ matchChoiceError }}
+                </p>
               </div>
-            </div>
-          </div>
 
-          <div>
-            <div class="instant-save-heading mb-3">
-              <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
-              <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" data-testid="tags-save-status" />
-              <FieldSaveFeedback v-bind="lockStatusOf('tags')" class="ml-auto" />
-              <button
-                type="button"
-                class="field-lock-btn"
-                :class="{ 'field-lock-btn--active': lockStateOf('tags').locked }"
-                data-testid="overview-lock-field-tags"
-                :data-locked="lockStateOf('tags').locked ? 'true' : 'false'"
-                :data-lock-direct="lockStateOf('tags').direct ? 'true' : 'false'"
-                :aria-pressed="lockStateOf('tags').locked"
-                :disabled="metadataLocked || lockBusy || sourcesBusy"
-                :aria-label="fieldLockButtonLabel('tags', lockStateOf('tags'))"
-                aria-describedby="detail-lock-desc-tags"
-                :title="fieldLockDescription('tags', lockStateOf('tags'))"
-                @click="toggleLock('tags')"
-              >
-                <IconLock v-if="lockStateOf('tags').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{{ lockStateOf('tags').locked ? "Locked" : "Lock" }}</span>
-              </button>
-            </div>
-            <FieldSaveFeedback
-              v-if="lockHasError('tags')"
-              v-bind="lockFeedbackOf('tags')"
-              class="mb-2"
-              data-testid="overview-lock-error-tags"
-            />
-            <div>
-              <p v-if="!tags.length" class="text-xs mb-2" style="color: var(--text-muted)">No tags yet.</p>
-              <div class="flex flex-wrap gap-1.5 mb-2">
-                <span
-                  v-for="tag in tags"
-                  :key="tag"
-                  class="tag-pill detail-tag-pill text-xs rounded-full flex items-center"
-                  @contextmenu="openTagColorPicker($event, tag)"
-                  :data-tag-color="colorForTag(tag)"
-                  :style="colorForTag(tag) ? undefined : { background: 'var(--bg-raised)', border: '1px solid var(--border)', color: 'var(--text-secondary)' }"
-                >
-                  <button type="button" :aria-label="`Set color for ${tag}`" @click="openTagColorPicker($event, tag)" @keydown.shift.f10.prevent="openTagColorPicker($event, tag)" class="tag-name-button">{{ tag }}</button>
+              <div class="source-paths">
+                <template v-if="!migrateInNotice">
                   <button
                     type="button"
-                    @click="removeTag(tag)"
-                    :aria-label="`Remove tag ${tag}`"
-                    class="tag-remove-button"
+                    class="source-action-btn"
+                    data-testid="migrate-source-btn"
+                    :disabled="sourcesBusy || migrateBusy || !!migrateDisabledReason"
+                    :aria-describedby="migrateDisabledReason ? 'detail-migrate-reason' : undefined"
+                    :title="migrateDisabledReason || (gameIsUnlinked ? 'Search the game catalog for this game' : 'Find or switch this game’s source thread')"
+                    @click="openSingleMigrate"
                   >
-                    <IconX class="tag-remove-icon" aria-hidden="true" />
+                    {{ migrateBusy ? "Matching…" : gameIsUnlinked ? "Find sources…" : "Migrate…" }}
                   </button>
-                </span>
-              </div>
-              <div class="flex gap-2">
-                <input
-                  v-model="newTag"
-                  aria-label="New tag"
-                  type="text"
-                  placeholder="Add a tag…"
-                  @keydown.enter.prevent="addTag"
-                  class="modal-input flex-1 !py-1.5 !text-xs"
-                />
-                <button @click="addTag" class="modal-btn">Add tag</button>
+                  <span v-if="migrateDisabledReason" id="detail-migrate-reason" class="text-xs" style="color: var(--text-secondary)" data-testid="migrate-disabled-reason">{{ migrateDisabledReason }}</span>
+                </template>
+                <button type="button" class="source-action-btn source-action-subtle" data-info-path="data" @click="openInfoPath('data', $event)">
+                  Choose sources for fields, updates and downloads
+                </button>
+                <button type="button" class="source-action-btn source-action-subtle ml-auto" data-testid="sources-manage-done" @click="closeSources">
+                  Done
+                </button>
               </div>
             </div>
-          </div>
-          <p v-if="overviewTimestamps.length" class="detail-timestamps">
-            <span v-for="part in overviewTimestamps" :key="part">{{ part }}</span>
-          </p>
+          </section>
         </section>
 
         <section v-show="activeTab === 'Launch'" id="game-detail-panel-Launch" role="tabpanel" aria-labelledby="game-detail-tab-Launch" tabindex="0" class="launch-panel">
@@ -5821,7 +5819,8 @@ const removeAttachment = async (name: string) => {
             :open="integrationsOpen"
             @toggle="onIntegrationsToggle"
           >
-            <summary class="launch-advanced-summary">
+            <!-- tabindex: controller moves only visit elements in FOCUSABLE. -->
+            <summary class="launch-advanced-summary" tabindex="0">
               <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
               <span class="detail-group-heading">Integrations</span>
               <span class="launch-advanced-state" data-testid="launch-integrations-state">{{ integrationsSummaryText }}</span>
@@ -6073,7 +6072,7 @@ const removeAttachment = async (name: string) => {
             :open="advancedOpen"
             @toggle="onAdvancedToggle"
           >
-            <summary class="launch-advanced-summary">
+            <summary class="launch-advanced-summary" tabindex="0">
               <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
               <span class="detail-group-heading">Advanced</span>
               <span class="launch-advanced-state" data-testid="launch-advanced-state">{{ advancedActive.length ? `${advancedActive.length} changed: ${advancedActive.join(", ")}` : "All at default" }}</span>
@@ -6311,636 +6310,376 @@ const removeAttachment = async (name: string) => {
           </template>
         </section>
 
-        <section v-show="activeTab === 'Info'" id="game-detail-panel-Info" role="tabpanel" aria-labelledby="game-detail-tab-Info" tabindex="0" class="space-y-6">
-          <div class="metadata-lock-card" data-testid="metadata-protection-card">
-            <div class="metadata-lock-card-head">
-              <div class="min-w-0">
-                <h3 class="detail-group-heading">Metadata protection</h3>
-                <p id="detail-lock-all-desc" class="text-xs mt-1" style="color: var(--text-muted)">
-                  {{ lockAllSummary }}
-                </p>
-              </div>
-              <div class="flex items-center gap-2 shrink-0">
-                <FieldSaveFeedback v-bind="lockStatusOf('metadata_locked')" data-testid="lock-feedback-metadata_locked" />
-                <button
-                  type="button"
-                  role="switch"
-                  class="field-lock-btn field-lock-btn--master"
-                  :class="{ 'field-lock-btn--active': metadataLocked }"
-                  data-testid="lock-all-metadata-toggle"
-                  :aria-checked="metadataLocked"
-                  aria-describedby="detail-lock-all-desc"
-                  :disabled="lockBusy || sourcesBusy"
-                  @click="toggleLock('metadata_locked')"
-                >
-                  <IconLock v-if="metadataLocked" class="h-4 w-4" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-4 w-4" aria-hidden="true" />
-                  <span>{{ metadataLocked ? "All metadata locked" : "Lock all metadata" }}</span>
-                </button>
-              </div>
-            </div>
-            <FieldSaveFeedback
-              v-if="lockHasError('metadata_locked')"
-              v-bind="lockFeedbackOf('metadata_locked')"
-              class="mt-2"
-              data-testid="lock-error-metadata_locked"
-            />
-            <div class="metadata-lock-extra-row" role="group" aria-label="Additional metadata locks">
-              <div v-for="extraField in OVERVIEW_LOCK_FIELDS" :key="extraField" class="inline-flex flex-col">
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf(extraField).locked }"
-                  :data-testid="`lock-field-${extraField}`"
-                  :data-locked="lockStateOf(extraField).locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf(extraField).direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf(extraField).locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel(extraField, lockStateOf(extraField))"
-                  :aria-describedby="`detail-lock-desc-${extraField}`"
-                  :title="fieldLockDescription(extraField, lockStateOf(extraField))"
-                  @click="toggleLock(extraField)"
-                >
-                  <IconLock v-if="lockStateOf(extraField).locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockFieldLabel(extraField) }}</span>
-                </button>
-                <p :id="`detail-lock-desc-${extraField}`" class="sr-only">
-                  {{ fieldLockDescription(extraField, lockStateOf(extraField)) }}
-                </p>
-                <FieldSaveFeedback
-                  v-if="lockHasError(extraField)"
-                  v-bind="lockFeedbackOf(extraField)"
-                  class="mt-1"
-                  :data-testid="`lock-error-${extraField}`"
+        <section v-show="activeTab === 'Info'" id="game-detail-panel-Info" role="tabpanel" aria-labelledby="game-detail-tab-Info" tabindex="0" class="launch-panel">
+          <section class="launch-group space-y-4" aria-labelledby="info-main-heading">
+            <h3 id="info-main-heading" class="detail-group-heading">Main details</h3>
+            <div class="info-grid">
+              <div class="info-third">
+                <div class="field-label-row">
+                  <label for="detail-version" class="modal-label !mb-0">Version</label>
+                  <FieldSaveFeedback v-bind="statusOf('version')" />
+                </div>
+                <input
+                  v-model="version" id="detail-version"
+                  type="text"
+                  placeholder="v1.0"
+                  class="modal-input w-full font-mono"
+                  style="color: var(--brand-text)"
+                  :aria-invalid="invalidAttr('version')"
+                  @blur="commitText('version')"
+                  @keydown.enter.prevent="commitText('version')"
                 />
+                <FieldSaveFeedback v-if="hasError('version')" v-bind="feedbackOf('version')" class="mt-1" />
               </div>
-            </div>
-          </div>
 
-          <div class="grid grid-cols-2 gap-4">
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-title" class="modal-label !mb-0">Title</label>
-                <FieldSaveFeedback v-bind="statusOf('title')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('title').state !== 'idle'" v-bind="lockStatusOf('title')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('title').locked }"
-                  data-testid="lock-field-title"
-                  :data-locked="lockStateOf('title').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('title').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('title').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('title', lockStateOf('title'))"
-                  aria-describedby="detail-lock-desc-title"
-                  :title="fieldLockDescription('title', lockStateOf('title'))"
-                  @click="toggleLock('title')"
-                >
-                  <IconLock v-if="lockStateOf('title').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('title').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.title"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-title"
-                  :data-reset-locked="isFieldProtected('title') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('title')"
-                  :aria-describedby="isFieldProtected('title') ? 'detail-lock-desc-title' : undefined"
-                  :title="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
-                  :aria-label="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
-                  @click="resetFieldToSource('title')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-title" class="sr-only">{{ resetGuardReason('title') || fieldLockDescription('title', lockStateOf('title')) }}</p>
-              <input v-model="title" id="detail-title" type="text" class="modal-input w-full" :aria-invalid="invalidAttr('title')" @blur="commitText('title')" @keydown.enter.prevent="commitText('title')" />
-              <FieldSaveFeedback v-if="hasError('title')" v-bind="feedbackOf('title')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('title')" v-bind="lockFeedbackOf('title')" class="mt-1" data-testid="lock-error-title" />
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-developer" class="modal-label !mb-0">Developer</label>
-                <FieldSaveFeedback v-bind="statusOf('developer')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('developer').state !== 'idle'" v-bind="lockStatusOf('developer')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('developer').locked }"
-                  data-testid="lock-field-developer"
-                  :data-locked="lockStateOf('developer').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('developer').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('developer').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('developer', lockStateOf('developer'))"
-                  aria-describedby="detail-lock-desc-developer"
-                  :title="fieldLockDescription('developer', lockStateOf('developer'))"
-                  @click="toggleLock('developer')"
-                >
-                  <IconLock v-if="lockStateOf('developer').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('developer').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.developer"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-developer"
-                  :data-reset-locked="isFieldProtected('developer') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('developer')"
-                  :aria-describedby="isFieldProtected('developer') ? 'detail-lock-desc-developer' : undefined"
-                  :title="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
-                  :aria-label="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
-                  @click="resetFieldToSource('developer')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-developer" class="sr-only">{{ resetGuardReason('developer') || fieldLockDescription('developer', lockStateOf('developer')) }}</p>
-              <input v-model="developer" id="detail-developer" type="text" placeholder="Creator or studio" class="modal-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
-              <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('developer')" v-bind="lockFeedbackOf('developer')" class="mt-1" data-testid="lock-error-developer" />
-            </div>
-
-            <div class="col-span-2 sm:col-span-1">
-              <div class="field-label-row">
-                <label for="detail-publisher" class="modal-label !mb-0">Publisher</label>
-                <FieldSaveFeedback v-bind="statusOf('publisher')" class="ml-auto" />
-              </div>
-              <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="modal-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
-              <FieldSaveFeedback v-if="hasError('publisher')" v-bind="feedbackOf('publisher')" class="mt-1" />
-            </div>
-
-            <div class="col-span-2 sm:col-span-1">
-              <div class="field-label-row">
-                <label for="detail-release-date" class="modal-label !mb-0">Release date</label>
-                <FieldSaveFeedback v-bind="statusOf('release_date')" class="ml-auto" />
-              </div>
-              <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
-              <FieldSaveFeedback v-if="hasError('release_date')" v-bind="feedbackOf('release_date')" class="mt-1" />
-            </div>
-
-            <div class="col-span-2 sm:col-span-1">
-              <div class="field-label-row">
-                <label for="detail-translation-status" class="modal-label !mb-0">Translation status</label>
-                <FieldSaveFeedback v-bind="statusOf('translation_status')" class="ml-auto" />
-              </div>
-              <select v-model="translationStatus" id="detail-translation-status" class="modal-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
-                <option value="">Not set</option>
-                <option v-for="option in translationStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-              <FieldSaveFeedback v-if="hasError('translation_status')" v-bind="feedbackOf('translation_status')" class="mt-1" />
-            </div>
-
-            <div class="col-span-2 sm:col-span-1">
-              <div class="field-label-row">
-                <label for="detail-development-status" class="modal-label !mb-0">Development status</label>
-                <FieldSaveFeedback v-bind="statusOf('development_status')" class="ml-auto" />
-              </div>
-              <select v-model="developmentStatus" id="detail-development-status" class="modal-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
-                <option value="">Not set (use source status)</option>
-                <option v-for="option in developmentStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
-              </select>
-              <FieldSaveFeedback v-if="hasError('development_status')" v-bind="feedbackOf('development_status')" class="mt-1" />
-            </div>
-
-            <div class="col-span-2">
-              <GameSeriesFields class="detail-fields" :game="game" :suggestions="seriesSuggestions" />
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-original-title" class="modal-label !mb-0">Original title</label>
-                <FieldSaveFeedback v-bind="statusOf('original_title')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('original_title').state !== 'idle'" v-bind="lockStatusOf('original_title')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('original_title').locked }"
-                  data-testid="lock-field-original_title"
-                  :data-locked="lockStateOf('original_title').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('original_title').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('original_title').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('original_title', lockStateOf('original_title'))"
-                  aria-describedby="detail-lock-desc-original_title"
-                  :title="fieldLockDescription('original_title', lockStateOf('original_title'))"
-                  @click="toggleLock('original_title')"
-                >
-                  <IconLock v-if="lockStateOf('original_title').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('original_title').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.original_title"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-original_title"
-                  :data-reset-locked="isFieldProtected('original_title') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('original_title')"
-                  :aria-describedby="isFieldProtected('original_title') ? 'detail-lock-desc-original_title' : undefined"
-                  :title="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
-                  :aria-label="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
-                  @click="resetFieldToSource('original_title')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-original_title" class="sr-only">{{ resetGuardReason('original_title') || fieldLockDescription('original_title', lockStateOf('original_title')) }}</p>
-              <input v-model="originalTitle" id="detail-original-title" type="text" placeholder="Title in the original language" class="modal-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
-              <FieldSaveFeedback v-if="hasError('original_title')" v-bind="feedbackOf('original_title')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('original_title')" v-bind="lockFeedbackOf('original_title')" class="mt-1" data-testid="lock-error-original_title" />
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-aliases" class="modal-label !mb-0">Aliases</label>
-                <FieldSaveFeedback v-bind="statusOf('aliases')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('aliases').state !== 'idle'" v-bind="lockStatusOf('aliases')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('aliases').locked }"
-                  data-testid="lock-field-aliases"
-                  :data-locked="lockStateOf('aliases').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('aliases').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('aliases').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('aliases', lockStateOf('aliases'))"
-                  aria-describedby="detail-lock-desc-aliases"
-                  :title="fieldLockDescription('aliases', lockStateOf('aliases'))"
-                  @click="toggleLock('aliases')"
-                >
-                  <IconLock v-if="lockStateOf('aliases').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('aliases').locked ? "Locked" : "Lock" }}</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-aliases" class="sr-only">{{ fieldLockDescription('aliases', lockStateOf('aliases')) }}</p>
-              <textarea v-model="aliasesText" id="detail-aliases" rows="2" placeholder="Other titles, one per line" class="modal-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
-              <FieldSaveFeedback v-if="hasError('aliases')" v-bind="feedbackOf('aliases')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('aliases')" v-bind="lockFeedbackOf('aliases')" class="mt-1" data-testid="lock-error-aliases" />
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-language" class="modal-label !mb-0">Language</label>
-                <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('language').state !== 'idle'" v-bind="lockStatusOf('language')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('language').locked }"
-                  data-testid="lock-field-language"
-                  :data-locked="lockStateOf('language').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('language').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('language').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('language', lockStateOf('language'))"
-                  aria-describedby="detail-lock-desc-language"
-                  :title="fieldLockDescription('language', lockStateOf('language'))"
-                  @click="toggleLock('language')"
-                >
-                  <IconLock v-if="lockStateOf('language').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('language').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.language"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-language"
-                  :data-reset-locked="isFieldProtected('language') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('language')"
-                  :aria-describedby="isFieldProtected('language') ? 'detail-lock-desc-language' : undefined"
-                  :title="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
-                  :aria-label="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
-                  @click="resetFieldToSource('language')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-language" class="sr-only">{{ resetGuardReason('language') || fieldLockDescription('language', lockStateOf('language')) }}</p>
-              <input v-model="language" id="detail-language" type="text" placeholder="English, Japanese" class="modal-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
-              <FieldSaveFeedback v-if="hasError('language')" v-bind="feedbackOf('language')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('language')" v-bind="lockFeedbackOf('language')" class="mt-1" data-testid="lock-error-language" />
-              <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
-                Filter tags: {{ languageTags.join(", ") }}
-              </p>
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-overview" class="modal-label !mb-0">Overview</label>
-                <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('overview').state !== 'idle'" v-bind="lockStatusOf('overview')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('overview').locked }"
-                  data-testid="lock-field-overview"
-                  :data-locked="lockStateOf('overview').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('overview').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('overview').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('overview', lockStateOf('overview'))"
-                  aria-describedby="detail-lock-desc-overview"
-                  :title="fieldLockDescription('overview', lockStateOf('overview'))"
-                  @click="toggleLock('overview')"
-                >
-                  <IconLock v-if="lockStateOf('overview').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('overview').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.overview"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-overview"
-                  :data-reset-locked="isFieldProtected('overview') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('overview')"
-                  :aria-describedby="isFieldProtected('overview') ? 'detail-lock-desc-overview' : undefined"
-                  :title="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
-                  :aria-label="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
-                  @click="resetFieldToSource('overview')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-overview" class="sr-only">{{ resetGuardReason('overview') || fieldLockDescription('overview', lockStateOf('overview')) }}</p>
-              <textarea v-model="overview" id="detail-overview" rows="6" placeholder="What the game is about" class="modal-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
-              <FieldSaveFeedback v-if="hasError('overview')" v-bind="feedbackOf('overview')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('overview')" v-bind="lockFeedbackOf('overview')" class="mt-1" data-testid="lock-error-overview" />
-            </div>
-
-            <div>
-              <div class="field-label-row">
-                <label for="detail-version" class="modal-label !mb-0">Version</label>
-                <FieldSaveFeedback v-bind="statusOf('version')" />
-              </div>
-              <input
-                v-model="version" id="detail-version"
-                type="text"
-                placeholder="v1.0"
-                class="modal-input w-full font-mono"
-                style="color: var(--brand-text)"
-                :aria-invalid="invalidAttr('version')"
-                @blur="commitText('version')"
-                @keydown.enter.prevent="commitText('version')"
-              />
-              <FieldSaveFeedback v-if="hasError('version')" v-bind="feedbackOf('version')" class="mt-1" />
-            </div>
-
-            <div>
-              <div class="field-label-row">
-                <label for="detail-finished-version" class="modal-label !mb-0">Finished version</label>
-                <FieldSaveFeedback v-bind="statusOf('finished_version')" />
-              </div>
-              <input
-                v-model="finishedVersion" id="detail-finished-version"
-                type="text"
-                placeholder="Not finished"
-                class="modal-input w-full font-mono"
-                style="color: var(--brand-text)"
-                :aria-invalid="invalidAttr('finished_version')"
-                @blur="commitText('finished_version')"
-                @keydown.enter.prevent="commitText('finished_version')"
-              />
-              <FieldSaveFeedback v-if="hasError('finished_version')" v-bind="feedbackOf('finished_version')" class="mt-1" />
-            </div>
-
-            <div class="relative" ref="engineDropdownRef">
-              <div class="field-label-row">
-                <label for="detail-engine" class="modal-label !mb-0">Engine</label>
-                <FieldSaveFeedback v-bind="statusOf('engine')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('engine').state !== 'idle'" v-bind="lockStatusOf('engine')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('engine').locked }"
-                  data-testid="lock-field-engine"
-                  :data-locked="lockStateOf('engine').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('engine').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('engine').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('engine', lockStateOf('engine'))"
-                  aria-describedby="detail-lock-desc-engine"
-                  :title="fieldLockDescription('engine', lockStateOf('engine'))"
-                  @click="toggleLock('engine')"
-                >
-                  <IconLock v-if="lockStateOf('engine').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('engine').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.engine"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-engine"
-                  :data-reset-locked="isFieldProtected('engine') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || lockBusy || isFieldProtected('engine')"
-                  :aria-describedby="isFieldProtected('engine') ? 'detail-lock-desc-engine' : undefined"
-                  :title="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
-                  :aria-label="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
-                  @click="resetFieldToSource('engine')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
-              </div>
-              <p id="detail-lock-desc-engine" class="sr-only">{{ resetGuardReason('engine') || fieldLockDescription('engine', lockStateOf('engine')) }}</p>
-              <button
-                id="detail-engine"
-                type="button"
-                :aria-expanded="engineMenuOpen"
-                class="engine-select modal-input w-full"
-                @click="engineMenuOpen = !engineMenuOpen"
-              >
-                <span class="identity-badge" :style="selectedEngineStyle">
-                  {{ engine }}
-                </span>
-                <IconChevronDown
-                  class="h-4 w-4 shrink-0 transition-transform"
-                  :class="engineMenuOpen ? 'rotate-180' : ''"
-                  style="color: var(--text-muted)"
+              <div class="info-third">
+                <div class="field-label-row">
+                  <label for="detail-finished-version" class="modal-label !mb-0">Finished version</label>
+                  <FieldSaveFeedback v-bind="statusOf('finished_version')" />
+                </div>
+                <input
+                  v-model="finishedVersion" id="detail-finished-version"
+                  type="text"
+                  placeholder="Not finished"
+                  class="modal-input w-full font-mono"
+                  style="color: var(--brand-text)"
+                  :aria-invalid="invalidAttr('finished_version')"
+                  @blur="commitText('finished_version')"
+                  @keydown.enter.prevent="commitText('finished_version')"
                 />
-              </button>
-              <FieldSaveFeedback v-if="hasError('engine')" v-bind="feedbackOf('engine')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('engine')" v-bind="lockFeedbackOf('engine')" class="mt-1" data-testid="lock-error-engine" />
-              <div
-                v-if="engineMenuOpen"
-                class="engine-menu"
-              >
+                <FieldSaveFeedback v-if="hasError('finished_version')" v-bind="feedbackOf('finished_version')" class="mt-1" />
+              </div>
+
+              <div class="info-third relative lock-scope" ref="engineDropdownRef">
+                <div class="field-label-row">
+                  <label for="detail-engine" class="modal-label !mb-0">Engine</label>
+                  <FieldLockMark field="engine" :state="lockStateOf('engine')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('engine')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.engine"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-engine"
+                    :data-reset-locked="isFieldProtected('engine') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || lockBusy || isFieldProtected('engine')"
+                    :aria-describedby="isFieldProtected('engine') ? 'detail-lock-desc-engine' : undefined"
+                    :title="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
+                    :aria-label="resetGuardReason('engine') || resetTooltip('engine', sourceUserSet.engine)"
+                    @click="resetFieldToSource('engine')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-engine" class="sr-only">{{ resetGuardReason('engine') || fieldLockDescription('engine', lockStateOf('engine')) }}</p>
                 <button
-                  v-for="option in ENGINE_OPTIONS"
-                  :key="option"
+                  id="detail-engine" :aria-describedby="lockNoteId('engine')"
                   type="button"
-                  class="engine-menu-item"
-                  @click="selectEngine(option)"
+                  :aria-expanded="engineMenuOpen"
+                  class="engine-select modal-input w-full"
+                  @click="engineMenuOpen = !engineMenuOpen"
                 >
-                  <span class="identity-badge" :style="getEngineBadgeStyle(option)">
-                    {{ option }}
+                  <span class="identity-badge" :style="selectedEngineStyle">
+                    {{ engine }}
                   </span>
-                  <IconCheck
-                    v-if="engine === option"
-                    class="h-4 w-4 shrink-0"
-                    style="color: var(--text-secondary)"
+                  <IconChevronDown
+                    class="h-4 w-4 shrink-0 transition-transform"
+                    :class="engineMenuOpen ? 'rotate-180' : ''"
+                    style="color: var(--text-muted)"
                   />
                 </button>
-              </div>
-            </div>
-
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-cover" class="modal-label !mb-0">Cover image URL</label>
-                <FieldSaveFeedback v-bind="statusOf('cover_image')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('cover_image_path').state !== 'idle'" v-bind="lockStatusOf('cover_image_path')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('cover_image_path').locked }"
-                  data-testid="lock-field-cover_image_path"
-                  :data-locked="lockStateOf('cover_image_path').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('cover_image_path').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('cover_image_path').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('cover_image_path', lockStateOf('cover_image_path'))"
-                  aria-describedby="detail-lock-desc-cover_image_path"
-                  :title="fieldLockDescription('cover_image_path', lockStateOf('cover_image_path'))"
-                  @click="toggleLock('cover_image_path')"
+                <FieldSaveFeedback v-if="hasError('engine')" v-bind="feedbackOf('engine')" class="mt-1" />
+                <div
+                  v-if="engineMenuOpen"
+                  class="engine-menu"
                 >
-                  <IconLock v-if="lockStateOf('cover_image_path').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('cover_image_path').locked ? "Locked" : "Lock" }}</span>
-                </button>
-                <button
-                  v-if="sourceUserSet.cover_image_path"
-                  type="button"
-                  class="field-reset-btn"
-                  data-testid="reset-field-cover_image_path"
-                  :data-reset-locked="isFieldProtected('cover_image_path') ? 'true' : 'false'"
-                  :disabled="sourcesBusy || moving || isFieldProtected('cover_image_path')"
-                  :aria-describedby="isFieldProtected('cover_image_path') ? 'detail-lock-desc-cover_image_path' : undefined"
-                  :title="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
-                  :aria-label="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
-                  @click="resetFieldToSource('cover_image_path')"
-                >
-                  <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Reset</span>
-                </button>
+                  <button
+                    v-for="option in ENGINE_OPTIONS"
+                    :key="option"
+                    type="button"
+                    class="engine-menu-item"
+                    @click="selectEngine(option)"
+                  >
+                    <span class="identity-badge" :style="getEngineBadgeStyle(option)">
+                      {{ option }}
+                    </span>
+                    <IconCheck
+                      v-if="engine === option"
+                      class="h-4 w-4 shrink-0"
+                      style="color: var(--text-secondary)"
+                    />
+                  </button>
+                </div>
               </div>
-              <p id="detail-lock-desc-cover_image_path" class="sr-only">{{ resetGuardReason('cover_image_path') || fieldLockDescription('cover_image_path', lockStateOf('cover_image_path')) }}</p>
-              <input
-                v-model="coverImage" id="detail-cover"
-                type="text"
-                placeholder="https://..."
-                class="modal-input w-full"
-                :readonly="moving"
-                :aria-invalid="invalidAttr('cover_image')"
-                @blur="commitText('cover_image')"
-                @keydown.enter.prevent="commitText('cover_image')"
-              />
-              <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('cover_image_path')" v-bind="lockFeedbackOf('cover_image_path')" class="mt-1" data-testid="lock-error-cover_image_path" />
-              <div class="flex flex-wrap gap-2 mt-2">
-                <button type="button" class="modal-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
-                <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
+
+              <div class="info-full lock-scope">
+                <div class="field-label-row">
+                  <label for="detail-title" class="modal-label !mb-0">Title</label>
+                  <FieldLockMark field="title" :state="lockStateOf('title')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('title')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.title"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-title"
+                    :data-reset-locked="isFieldProtected('title') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || lockBusy || isFieldProtected('title')"
+                    :aria-describedby="isFieldProtected('title') ? 'detail-lock-desc-title' : undefined"
+                    :title="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
+                    :aria-label="resetGuardReason('title') || resetTooltip('title', sourceUserSet.title)"
+                    @click="resetFieldToSource('title')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-title" class="sr-only">{{ resetGuardReason('title') || fieldLockDescription('title', lockStateOf('title')) }}</p>
+                <input v-model="title" id="detail-title" :aria-describedby="lockNoteId('title')" type="text" class="modal-input w-full" :aria-invalid="invalidAttr('title')" @blur="commitText('title')" @keydown.enter.prevent="commitText('title')" />
+                <FieldSaveFeedback v-if="hasError('title')" v-bind="feedbackOf('title')" class="mt-1" />
               </div>
-              <GameCoverPicker
-                v-if="game && typeof game.id === 'number'"
-                class="mt-2"
-                :game-id="game.id"
-                :busy="coverBusy || moving || sourcesBusy"
-                @changed="void loadGameSources(game.id)"
-              />
-              <p v-if="coverError" role="alert" class="text-sm mt-2" style="color: var(--danger-text)">{{ coverError }}</p>
+
+              <div class="info-half lock-scope">
+                <div class="field-label-row">
+                  <label for="detail-developer" class="modal-label !mb-0">Developer</label>
+                  <FieldLockMark field="developer" :state="lockStateOf('developer')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('developer')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.developer"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-developer"
+                    :data-reset-locked="isFieldProtected('developer') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || lockBusy || isFieldProtected('developer')"
+                    :aria-describedby="isFieldProtected('developer') ? 'detail-lock-desc-developer' : undefined"
+                    :title="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
+                    :aria-label="resetGuardReason('developer') || resetTooltip('developer', sourceUserSet.developer)"
+                    @click="resetFieldToSource('developer')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-developer" class="sr-only">{{ resetGuardReason('developer') || fieldLockDescription('developer', lockStateOf('developer')) }}</p>
+                <input v-model="developer" id="detail-developer" :aria-describedby="lockNoteId('developer')" type="text" placeholder="Creator or studio" class="modal-input w-full" :aria-invalid="invalidAttr('developer')" @blur="commitText('developer')" @keydown.enter.prevent="commitText('developer')" />
+                <FieldSaveFeedback v-if="hasError('developer')" v-bind="feedbackOf('developer')" class="mt-1" />
+              </div>
+
+              <div class="info-half">
+                <div class="field-label-row">
+                  <label for="detail-publisher" class="modal-label !mb-0">Publisher</label>
+                  <FieldSaveFeedback v-bind="statusOf('publisher')" class="ml-auto" />
+                </div>
+                <input v-model="publisher" id="detail-publisher" type="text" placeholder="Publisher or distributor" class="modal-input w-full" :aria-invalid="invalidAttr('publisher')" @blur="commitText('publisher')" @keydown.enter.prevent="commitText('publisher')" />
+                <FieldSaveFeedback v-if="hasError('publisher')" v-bind="feedbackOf('publisher')" class="mt-1" />
+              </div>
             </div>
+          </section>
 
-            <div class="col-span-2">
-              <div class="field-label-row">
-                <label for="detail-user-screenshots" class="modal-label !mb-0">Screenshot URLs</label>
-                <FieldSaveFeedback v-bind="statusOf('user_screenshots')" class="ml-auto" />
+          <section class="launch-group space-y-4" aria-labelledby="info-more-heading">
+            <h3 id="info-more-heading" class="detail-group-heading">More details</h3>
+            <div class="info-grid">
+              <div class="info-full lock-scope">
+                <div class="field-label-row">
+                  <label for="detail-overview" class="modal-label !mb-0">Overview</label>
+                  <FieldLockMark field="overview" :state="lockStateOf('overview')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('overview')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.overview"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-overview"
+                    :data-reset-locked="isFieldProtected('overview') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || lockBusy || isFieldProtected('overview')"
+                    :aria-describedby="isFieldProtected('overview') ? 'detail-lock-desc-overview' : undefined"
+                    :title="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
+                    :aria-label="resetGuardReason('overview') || resetTooltip('overview', sourceUserSet.overview)"
+                    @click="resetFieldToSource('overview')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-overview" class="sr-only">{{ resetGuardReason('overview') || fieldLockDescription('overview', lockStateOf('overview')) }}</p>
+                <textarea v-model="overview" id="detail-overview" :aria-describedby="lockNoteId('overview')" rows="6" placeholder="What the game is about" class="modal-input w-full" :aria-invalid="invalidAttr('overview')" @blur="commitText('overview')" />
+                <FieldSaveFeedback v-if="hasError('overview')" v-bind="feedbackOf('overview')" class="mt-1" />
               </div>
-              <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
-              <p class="text-xs mt-1" style="color: var(--text-muted)">Your screenshot links stay separate from source screenshots and respect site settings.</p>
-              <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
+
+              <div class="info-full lock-scope">
+                <div class="field-label-row">
+                  <label for="detail-language" class="modal-label !mb-0">Language</label>
+                  <FieldLockMark field="language" :state="lockStateOf('language')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('language')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.language"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-language"
+                    :data-reset-locked="isFieldProtected('language') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || lockBusy || isFieldProtected('language')"
+                    :aria-describedby="isFieldProtected('language') ? 'detail-lock-desc-language' : undefined"
+                    :title="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
+                    :aria-label="resetGuardReason('language') || resetTooltip('language', sourceUserSet.language)"
+                    @click="resetFieldToSource('language')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-language" class="sr-only">{{ resetGuardReason('language') || fieldLockDescription('language', lockStateOf('language')) }}</p>
+                <input v-model="language" id="detail-language" :aria-describedby="lockNoteId('language')" type="text" placeholder="English, Japanese" class="modal-input w-full" :aria-invalid="invalidAttr('language')" @blur="commitText('language')" @keydown.enter.prevent="commitText('language')" />
+                <FieldSaveFeedback v-if="hasError('language')" v-bind="feedbackOf('language')" class="mt-1" />
+                <p v-if="languageTags.length" class="text-xs mt-1" style="color: var(--text-muted)">
+                  Filter tags: {{ languageTags.join(", ") }}
+                </p>
+              </div>
+
+              <div class="info-third">
+                <div class="field-label-row">
+                  <label for="detail-release-date" class="modal-label !mb-0">Release date</label>
+                  <FieldSaveFeedback v-bind="statusOf('release_date')" class="ml-auto" />
+                </div>
+                <input v-model="releaseDate" id="detail-release-date" type="text" inputmode="numeric" placeholder="YYYY-MM-DD" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('release_date')" @blur="commitText('release_date')" @keydown.enter.prevent="commitText('release_date')" />
+                <FieldSaveFeedback v-if="hasError('release_date')" v-bind="feedbackOf('release_date')" class="mt-1" />
+              </div>
+
+              <div class="info-third">
+                <div class="field-label-row">
+                  <label for="detail-development-status" class="modal-label !mb-0">Development status</label>
+                  <FieldSaveFeedback v-bind="statusOf('development_status')" class="ml-auto" />
+                </div>
+                <select v-model="developmentStatus" id="detail-development-status" class="modal-input w-full" :aria-invalid="invalidAttr('development_status')" @change="saveInstantField('development_status')">
+                  <option value="">Not set (use source status)</option>
+                  <option v-for="option in developmentStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <FieldSaveFeedback v-if="hasError('development_status')" v-bind="feedbackOf('development_status')" class="mt-1" />
+              </div>
+
+              <div class="info-third">
+                <div class="field-label-row">
+                  <label for="detail-translation-status" class="modal-label !mb-0">Translation status</label>
+                  <FieldSaveFeedback v-bind="statusOf('translation_status')" class="ml-auto" />
+                </div>
+                <select v-model="translationStatus" id="detail-translation-status" class="modal-input w-full" :aria-invalid="invalidAttr('translation_status')" @change="saveInstantField('translation_status')">
+                  <option value="">Not set</option>
+                  <option v-for="option in translationStatusOptions" :key="option.value" :value="option.value">{{ option.label }}</option>
+                </select>
+                <FieldSaveFeedback v-if="hasError('translation_status')" v-bind="feedbackOf('translation_status')" class="mt-1" />
+              </div>
+
+              <div class="info-full">
+                <GameSeriesFields class="detail-fields" :game="game" :suggestions="seriesSuggestions" />
+              </div>
             </div>
-          </div>
+            <details class="launch-advanced" data-testid="info-other-titles" :open="otherTitlesOpen || hasError('original_title') || hasError('aliases')" @toggle="otherTitlesOpen = ($event.target as HTMLDetailsElement).open">
+              <summary class="launch-advanced-summary" tabindex="0">
+                <IconChevronDown class="launch-advanced-chevron" aria-hidden="true" />
+                <span class="detail-group-heading">Other titles</span>
+                <span class="launch-advanced-state">{{ otherTitlesState }}</span>
+              </summary>
+              <div class="info-grid mt-3">
+                <div class="info-full lock-scope">
+                  <div class="field-label-row">
+                    <label for="detail-original-title" class="modal-label !mb-0">Original title</label>
+                    <FieldLockMark field="original_title" :state="lockStateOf('original_title')" @show="showLocks" />
+                    <FieldSaveFeedback v-bind="statusOf('original_title')" class="ml-auto" />
+                    <button
+                      v-if="sourceUserSet.original_title"
+                      type="button"
+                      class="field-reset-btn"
+                      data-testid="reset-field-original_title"
+                      :data-reset-locked="isFieldProtected('original_title') ? 'true' : 'false'"
+                      :disabled="sourcesBusy || lockBusy || isFieldProtected('original_title')"
+                      :aria-describedby="isFieldProtected('original_title') ? 'detail-lock-desc-original_title' : undefined"
+                      :title="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
+                      :aria-label="resetGuardReason('original_title') || resetTooltip('original_title', sourceUserSet.original_title)"
+                      @click="resetFieldToSource('original_title')"
+                    >
+                      <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Reset</span>
+                    </button>
+                  </div>
+                  <p id="detail-lock-desc-original_title" class="sr-only">{{ resetGuardReason('original_title') || fieldLockDescription('original_title', lockStateOf('original_title')) }}</p>
+                  <input v-model="originalTitle" id="detail-original-title" :aria-describedby="lockNoteId('original_title')" type="text" placeholder="Title in the original language" class="modal-input w-full" :aria-invalid="invalidAttr('original_title')" @blur="commitText('original_title')" @keydown.enter.prevent="commitText('original_title')" />
+                  <FieldSaveFeedback v-if="hasError('original_title')" v-bind="feedbackOf('original_title')" class="mt-1" />
+                </div>
 
-          <div v-if="sourcesReturn?.path === 'fields'" class="source-return-bar">
-            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
-              Back to Sources
-            </button>
-          </div>
-          <GameFieldSources
-            v-if="game && typeof game.id === 'number'"
-            :game-id="game.id"
-            :revision="sourcesRevision"
-            :busy="sourcesBusy || lockBusy || metadataLocked"
-            @changed="void loadGameSources(game.id)"
-            @toggle-lock="toggleLock"
-            @reset="resetFieldToSource"
-          />
+                <div class="info-full lock-scope">
+                  <div class="field-label-row">
+                    <label for="detail-aliases" class="modal-label !mb-0">Aliases</label>
+                    <FieldLockMark field="aliases" :state="lockStateOf('aliases')" @show="showLocks" />
+                    <FieldSaveFeedback v-bind="statusOf('aliases')" class="ml-auto" />
+                  </div>
+                  <p id="detail-lock-desc-aliases" class="sr-only">{{ fieldLockDescription('aliases', lockStateOf('aliases')) }}</p>
+                  <textarea v-model="aliasesText" id="detail-aliases" :aria-describedby="lockNoteId('aliases')" rows="2" placeholder="Other titles, one per line" class="modal-input w-full" :aria-invalid="invalidAttr('aliases')" @blur="commitText('aliases')" />
+                  <FieldSaveFeedback v-if="hasError('aliases')" v-bind="feedbackOf('aliases')" class="mt-1" />
+                </div>
+              </div>
+            </details>
+          </section>
 
-          <div v-if="sourcesReturn?.path === 'tags'" class="source-return-bar">
-            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
-              Back to Sources
-            </button>
-          </div>
-          <GameTagSources
-            v-if="game && typeof game.id === 'number'"
-            :game-id="game.id"
-            :revision="tagsRevision"
-            :busy="sourcesBusy || lockBusy"
-            @changed="onTagSourcesChanged"
-          />
+          <section class="launch-group space-y-4" aria-labelledby="info-artwork-heading">
+            <h3 id="info-artwork-heading" class="detail-group-heading">Artwork</h3>
+            <div class="info-grid">
+              <div class="info-full lock-scope">
+                <div class="field-label-row">
+                  <label for="detail-cover" class="modal-label !mb-0">Cover image URL</label>
+                  <FieldLockMark field="cover_image_path" :state="lockStateOf('cover_image_path')" @show="showLocks" />
+                  <FieldSaveFeedback v-bind="statusOf('cover_image')" class="ml-auto" />
+                  <button
+                    v-if="sourceUserSet.cover_image_path"
+                    type="button"
+                    class="field-reset-btn"
+                    data-testid="reset-field-cover_image_path"
+                    :data-reset-locked="isFieldProtected('cover_image_path') ? 'true' : 'false'"
+                    :disabled="sourcesBusy || moving || isFieldProtected('cover_image_path')"
+                    :aria-describedby="isFieldProtected('cover_image_path') ? 'detail-lock-desc-cover_image_path' : undefined"
+                    :title="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                    :aria-label="resetGuardReason('cover_image_path') || resetTooltip('cover_image_path', sourceUserSet.cover_image_path)"
+                    @click="resetFieldToSource('cover_image_path')"
+                  >
+                    <IconArrowBackUp class="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Reset</span>
+                  </button>
+                </div>
+                <p id="detail-lock-desc-cover_image_path" class="sr-only">{{ resetGuardReason('cover_image_path') || fieldLockDescription('cover_image_path', lockStateOf('cover_image_path')) }}</p>
+                <input
+                  v-model="coverImage" id="detail-cover" :aria-describedby="lockNoteId('cover_image_path')"
+                  type="text"
+                  placeholder="https://..."
+                  class="modal-input w-full"
+                  :readonly="moving"
+                  :aria-invalid="invalidAttr('cover_image')"
+                  @blur="commitText('cover_image')"
+                  @keydown.enter.prevent="commitText('cover_image')"
+                />
+                <FieldSaveFeedback v-if="hasError('cover_image')" v-bind="feedbackOf('cover_image')" class="mt-1" />
+                <div class="flex flex-wrap gap-2 mt-2">
+                  <button type="button" class="modal-btn" :disabled="coverBusy || moving" @click="changeLocalCover()">Choose image file…</button>
+                  <button v-if="localCoverName" type="button" class="modal-btn" :disabled="coverBusy" @click="changeLocalCover(true)">Remove local cover</button>
+                </div>
+                <GameCoverPicker
+                  v-if="game && typeof game.id === 'number'"
+                  class="mt-2"
+                  :game-id="game.id"
+                  :busy="coverBusy || moving || sourcesBusy"
+                  @changed="void loadGameSources(game.id)"
+                />
+                <p v-if="coverError" role="alert" class="text-sm mt-2" style="color: var(--danger-text)">{{ coverError }}</p>
+              </div>
 
-          <div v-if="sourcesReturn?.path === 'gallery'" class="source-return-bar">
-            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
-              Back to Sources
-            </button>
-          </div>
-          <GameGallerySources
-            v-if="game && typeof game.id === 'number'"
-            :game-id="game.id"
-            :gallery="galleryResponse"
-            :busy="sourcesBusy || lockBusy"
-            @changed="onGalleryChanged"
-          />
+              <div class="info-full">
+                <div class="field-label-row">
+                  <label for="detail-user-screenshots" class="modal-label !mb-0">Screenshot URLs</label>
+                  <FieldSaveFeedback v-bind="statusOf('user_screenshots')" class="ml-auto" />
+                </div>
+                <textarea v-model="userScreenshotsText" id="detail-user-screenshots" rows="3" placeholder="One http:// or https:// image URL per line" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('user_screenshots')" @blur="commitText('user_screenshots')" />
+                <p class="text-xs mt-1" style="color: var(--text-muted)">Your screenshot links stay separate from source screenshots and respect site settings.</p>
+                <FieldSaveFeedback v-if="hasError('user_screenshots')" v-bind="feedbackOf('user_screenshots')" class="mt-1" />
+              </div>
+            </div>
+          </section>
 
-          <div v-if="sourcesReturn?.path === 'tracking'" class="source-return-bar">
-            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
-              Back to Sources
-            </button>
-          </div>
-          <GameTrackingSources
-            v-if="game && typeof game.id === 'number'"
-            :game-id="game.id"
-            :busy="sourcesBusy"
-          />
-
-          <div v-if="sourcesReturn?.path === 'downloads'" class="source-return-bar">
-            <button type="button" class="source-action-btn" data-testid="sources-return" @click="returnToSources">
-              Back to Sources
-            </button>
-          </div>
-          <GameDownloadSources
-            v-if="game && typeof game.id === 'number'"
-            :game-id="game.id"
-            :busy="sourcesBusy"
-          />
-
-          <section class="info-links space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">
+          <section class="launch-group space-y-4" aria-labelledby="info-links-heading" data-testid="info-links">
             <h3 id="info-links-heading" class="detail-group-heading">Links</h3>
             <div>
               <div class="field-label-row">
@@ -7125,34 +6864,15 @@ const removeAttachment = async (name: string) => {
               <FieldSaveFeedback v-else-if="hasError('personal_bookmarks')" v-bind="feedbackOf('personal_bookmarks')" class="mt-2" />
             </div>
 
-            <div>
+            <div class="lock-scope">
               <div class="field-label-row">
                 <label for="detail-links" class="modal-label !mb-0">Developer links</label>
+                <FieldLockMark field="external_links" :state="lockStateOf('external_links')" @show="showLocks" />
                 <FieldSaveFeedback v-bind="statusOf('external_links')" class="ml-auto" />
-                <FieldSaveFeedback v-if="lockStatusOf('external_links').state !== 'idle'" v-bind="lockStatusOf('external_links')" />
-                <button
-                  type="button"
-                  class="field-lock-btn"
-                  :class="{ 'field-lock-btn--active': lockStateOf('external_links').locked }"
-                  data-testid="lock-field-external_links"
-                  :data-locked="lockStateOf('external_links').locked ? 'true' : 'false'"
-                  :data-lock-direct="lockStateOf('external_links').direct ? 'true' : 'false'"
-                  :aria-pressed="lockStateOf('external_links').locked"
-                  :disabled="metadataLocked || lockBusy || sourcesBusy"
-                  :aria-label="fieldLockButtonLabel('external_links', lockStateOf('external_links'))"
-                  aria-describedby="detail-lock-desc-external_links"
-                  :title="fieldLockDescription('external_links', lockStateOf('external_links'))"
-                  @click="toggleLock('external_links')"
-                >
-                  <IconLock v-if="lockStateOf('external_links').locked" class="h-3.5 w-3.5" aria-hidden="true" />
-                  <IconLockOpen2 v-else class="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{{ lockStateOf('external_links').locked ? "Locked" : "Lock" }}</span>
-                </button>
               </div>
               <p id="detail-lock-desc-external_links" class="sr-only">{{ fieldLockDescription('external_links', lockStateOf('external_links')) }}</p>
-              <textarea v-model="linksText" id="detail-links" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
+              <textarea v-model="linksText" id="detail-links" :aria-describedby="lockNoteId('external_links')" rows="3" placeholder="One URL per line: Patreon, itch.io, Discord…" class="modal-input w-full font-mono" :aria-invalid="invalidAttr('external_links')" @blur="commitText('external_links')" />
               <FieldSaveFeedback v-if="hasError('external_links')" v-bind="feedbackOf('external_links')" class="mt-1" />
-              <FieldSaveFeedback v-if="lockHasError('external_links')" v-bind="lockFeedbackOf('external_links')" class="mt-1" data-testid="lock-error-external_links" />
               <div v-if="detailLinks.length" class="flex flex-wrap gap-2 mt-2">
                 <button v-for="url in detailLinks" :key="url" type="button" class="modal-toolbar-action ui-action-btn" :title="url" @click="api.openInBrowser(url)">
                   <IconExternalLinkFilled class="ui-action-icon" />{{ linkLabel(url) }}
@@ -7160,6 +6880,61 @@ const removeAttachment = async (name: string) => {
               </div>
             </div>
           </section>
+
+          <section v-if="game && typeof game.id === 'number'" class="launch-group space-y-3" aria-labelledby="info-data-heading" data-testid="info-data">
+            <div v-if="infoReturn?.path === 'data'" class="source-return-bar">
+              <button type="button" class="source-action-btn" data-testid="info-return" @click="returnFromInfo">{{ infoReturnLabel }}</button>
+            </div>
+            <h3 id="info-data-heading" class="detail-group-heading">Where data comes from</h3>
+            <GameFieldSources
+              :game-id="game.id"
+              :revision="sourcesRevision"
+              :busy="sourcesBusy || lockBusy || metadataLocked"
+              @changed="void loadGameSources(game.id)"
+              @show-lock="showLocks"
+              @reset="resetFieldToSource"
+            />
+            <div v-if="infoReturn?.path === 'tags'" class="source-return-bar">
+              <button type="button" class="source-action-btn" data-testid="info-return" @click="returnFromInfo">{{ infoReturnLabel }}</button>
+            </div>
+            <GameTagSources
+              :game-id="game.id"
+              :revision="tagsRevision"
+              :busy="sourcesBusy || lockBusy"
+              @changed="onTagSourcesChanged"
+            />
+            <div v-if="infoReturn?.path === 'gallery'" class="source-return-bar">
+              <button type="button" class="source-action-btn" data-testid="info-return" @click="returnFromInfo">{{ infoReturnLabel }}</button>
+            </div>
+            <GameGallerySources
+              :game-id="game.id"
+              :gallery="galleryResponse"
+              :busy="sourcesBusy || lockBusy"
+              @changed="onGalleryChanged"
+            />
+            <GameTrackingSources
+              :game-id="game.id"
+              :busy="sourcesBusy"
+            />
+            <GameDownloadSources
+              :game-id="game.id"
+              :busy="sourcesBusy"
+            />
+          </section>
+
+          <div class="launch-group space-y-3">
+            <div v-if="infoReturn?.path === 'locks'" class="source-return-bar">
+              <button type="button" class="source-action-btn" data-testid="info-return" @click="returnFromInfo">{{ infoReturnLabel }}</button>
+            </div>
+            <GameMetadataLocks
+              ref="metadataLocks"
+              :metadata-locked="metadataLocked"
+              :locked-fields="lockedFields"
+              :busy="lockBusy || sourcesBusy"
+              :feedback="lockFeedback"
+              @toggle="toggleLock"
+            />
+          </div>
         </section>
 
         <section v-show="activeTab === 'Notes'" id="game-detail-panel-Notes" role="tabpanel" aria-labelledby="game-detail-tab-Notes" tabindex="0" class="space-y-6">
@@ -7468,12 +7243,6 @@ const removeAttachment = async (name: string) => {
   border-top: 1px solid var(--border);
 }
 
-/* Info > Links: thread pages, other site pages and developer links, after the game fields. */
-.info-links {
-  padding-top: 1.25rem;
-  border-top: 1px solid var(--border);
-}
-
 .journal-panel {
   color: var(--text-primary);
 }
@@ -7688,8 +7457,8 @@ const removeAttachment = async (name: string) => {
 .compact-cover {
   position: relative;
   flex-shrink: 0;
-  width: 2rem;
-  height: 2.5rem;
+  width: 4rem;
+  height: 2.25rem;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 0.375rem;
@@ -7700,7 +7469,6 @@ const removeAttachment = async (name: string) => {
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
 }
 .compact-title {
   min-width: 0;
@@ -7727,19 +7495,36 @@ const removeAttachment = async (name: string) => {
   }
 }
 
+/* The cover stands beside the title and the badges; the action row takes the full
+   width under both, so a wide cover never makes the actions wrap. */
 .game-header {
+  --detail-cover-w: 11rem;
   display: grid;
-  grid-template-columns: 7rem minmax(0, 1fr);
-  align-items: stretch;
-  gap: 1.25rem;
+  grid-template: auto auto 1fr auto / var(--detail-cover-w) minmax(0, 1fr);
+  column-gap: 1.25rem;
 }
-
-/* The cover takes the full height of the text column, so its top edge lines up with the title row
-   and its bottom edge with the action row. */
+/* Its rows are cells of the header grid. */
 .game-info {
-  display: flex;
-  flex-direction: column;
+  display: contents;
+}
+.game-cover {
+  grid-area: 1 / 1 / 4 / 2;
+  align-self: start;
+}
+.game-identity,
+.dropped-cover-bar,
+.game-badges {
+  grid-column: 2;
   min-width: 0;
+}
+.dropped-cover-bar { grid-row: 2; }
+.game-badges { grid-row: 3; align-self: start; }
+.game-actions { grid-area: 4 / 1 / 5 / 3; }
+/* A wide dialog has room for a larger cover with the actions beside it. */
+@container game-detail (min-width: 66rem) {
+  .game-header { --detail-cover-w: 16rem; }
+  .game-cover { grid-row-end: 5; }
+  .game-actions { grid-column-start: 2; }
 }
 
 /* The title keeps clear of the corner toolbar; the rows under it start below the toolbar. */
@@ -7786,19 +7571,18 @@ const removeAttachment = async (name: string) => {
   gap: 0.25rem;
 }
 
-/* margin-top: auto keeps the action row on the bottom edge of the cover when the text is short. */
 .game-actions {
-  margin-top: auto;
-  padding-top: 0.75rem;
+  margin-top: 0.75rem;
 }
 
+/* One 16:9 frame at the top, whatever the height of the text: most covers are wide
+   banners. A square or upright cover shows whole inside it (detailCoverFit). */
 .game-cover {
   position: relative;
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 7rem;
-  min-height: 8.75rem;
+  aspect-ratio: 16 / 9;
   overflow: hidden;
   border: 1px solid var(--border);
   border-radius: 0.625rem;
@@ -7806,13 +7590,12 @@ const removeAttachment = async (name: string) => {
   color: var(--text-muted);
 }
 
-/* Out of flow, so the image's own size never makes the header taller than the text. */
+/* Out of flow, so the image's own size never changes the frame. */
 .game-cover img {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
-  object-fit: cover;
 }
 
 .game-title {
@@ -7830,9 +7613,10 @@ const removeAttachment = async (name: string) => {
 }
 
 /* A low dialog (TV mode on a Steam Deck, a small window, a large interface scale):
-   the header takes less height, so the tab content gets the room. Title and developer
-   share the height of the corner toolbar, and the badges and the actions share one
-   row when they fit. Every control stays; the collection chips become a count. */
+   the header takes less height, so the tab content gets the room. The cover, the title
+   and the developer share the height of the corner toolbar, and the badges and the
+   actions share one row when they fit. Every control stays; the collection chips
+   become a count. */
 @container game-detail (max-height: 37.5rem) {
   .detail-header {
     padding-block: 0.75rem;
@@ -7844,27 +7628,26 @@ const removeAttachment = async (name: string) => {
     transform: translateY(calc((var(--detail-bar-h) - var(--detail-btn)) / 2 - 0.75rem));
   }
   .game-header {
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-    align-items: start;
-    gap: 1rem;
-  }
-  .game-cover {
-    width: 4.5rem;
-    height: 6rem;
-    min-height: 0;
-  }
-  .game-info {
+    --detail-cover-h: calc(var(--detail-btn) + 0.5rem);
+    --detail-cover-w: calc(var(--detail-cover-h) * 16 / 9);
+    display: flex;
     flex-flow: row wrap;
     align-items: center;
     gap: 0.5rem;
   }
-  .game-identity,
+  /* It uses a part of the header padding, so it costs no height. */
+  .game-cover {
+    align-self: center;
+    width: var(--detail-cover-w);
+    margin-block: -0.375rem -0.125rem;
+  }
   .dropped-cover-bar {
     flex: 0 0 100%;
     margin: 0;
   }
   .game-identity {
-    min-width: 0;
+    flex: 1 1 calc(100% - var(--detail-cover-w) - 1rem);
+    margin-left: 0.5rem;
     min-height: var(--detail-btn);
     padding-right: calc(3 * var(--detail-btn) + 1rem + 0.75rem);
   }
@@ -7881,8 +7664,8 @@ const removeAttachment = async (name: string) => {
   }
   .game-badges,
   .game-actions {
+    align-self: center;
     margin-top: 0;
-    padding-top: 0;
   }
   .game-badges .header-collection,
   .collection-label-roomy {
@@ -7899,19 +7682,25 @@ const removeAttachment = async (name: string) => {
   }
 }
 
-/* A narrow dialog: the title goes under the corner toolbar instead of beside it,
-   so it is not cut to a few letters. A low dialog has no height for that. */
+/* A narrow dialog: the cover stands beside the corner toolbar and the text goes under
+   both, so the title is not cut to a few letters. A low dialog has no height for that. */
 @container game-detail (max-width: 26rem) or ((max-width: 36rem) and (min-height: 37.51rem)) {
   .game-header {
-    grid-template-columns: 5rem minmax(0, 1fr);
-    gap: 1rem;
+    --detail-cover-w: 7rem;
+    display: flex;
+    flex-flow: row wrap;
+    gap: 0.5rem;
   }
   .game-cover {
-    width: 5rem;
-    min-height: 6.25rem;
+    width: var(--detail-cover-w);
+    margin-block: 0;
+  }
+  .game-info > * {
+    flex: 0 0 100%;
+    margin-inline: 0;
   }
   .game-title-row {
-    padding-top: calc(var(--detail-btn) + 0.5rem);
+    min-height: 0;
     padding-right: 0;
   }
   .game-identity {
@@ -8257,7 +8046,11 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 .detail-tag-pill .tag-name-button {
   min-height: var(--detail-target);
-  padding: 0 0.125rem 0 0.75rem;
+  padding: 0 0.75rem;
+  border-radius: 9999px;
+}
+.detail-tag-pill--editing .tag-name-button {
+  padding-right: 0.125rem;
   border-radius: 9999px 0 0 9999px;
 }
 .tag-remove-button {
@@ -8368,44 +8161,9 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 }
 
 @media (max-width: 640px) {
-  /* The info column dissolves into the grid, so the action row can use the full width under the cover. */
-  .game-header {
-    grid-template-columns: 4.5rem minmax(0, 1fr);
-    align-items: start;
-    column-gap: 0.75rem;
-    row-gap: 0;
-    padding-right: 2.875rem;
-  }
-
-  .game-info {
-    display: contents;
-  }
-
-  .game-info > * {
-    grid-column: 2;
-  }
-
-  .game-cover {
-    grid-row: 1 / span 3;
-    width: 4.5rem;
-    height: 6rem;
-    min-height: 0;
-  }
-
-  .game-info > .game-badges {
-    margin-top: 0.5rem;
-  }
-
-  .game-info > .game-actions {
-    grid-column: 1 / -1;
-    margin-right: -2.875rem;
-    padding-top: 0.75rem;
-  }
-
   .game-title {
     font-size: 1.125rem;
   }
-
 }
 
 .modal-content {
@@ -8538,6 +8296,7 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .source-paths {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 0.5rem;
 }
 
@@ -8761,87 +8520,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   background: var(--bg-overlay);
 }
 
-.summary-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.5rem;
-}
-
-.metadata-lock-card {
-  padding: 0.875rem 1rem;
-  border-radius: 0.75rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-}
-
-.metadata-lock-card-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 0.75rem;
-}
-
-.metadata-lock-extra-row {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.5rem;
-  margin-top: 0.75rem;
-  padding-top: 0.75rem;
-  border-top: 1px solid var(--border);
-}
-
-.field-lock-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.25rem;
-  min-height: var(--detail-target);
-  padding: 0.25rem 0.625rem;
-  border-radius: 0.375rem;
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-secondary);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.field-lock-btn--compact {
-  min-height: 1.75rem;
-  padding: 0.15rem 0.45rem;
-  font-size: 0.7rem;
-}
-
-.field-lock-btn--master {
-  padding: 0.35rem 0.75rem;
-  font-size: 0.8rem;
-}
-
-.field-lock-btn--active {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 55%, var(--border));
-  background: color-mix(in srgb, var(--brand) 14%, var(--bg-raised));
-}
-
-.field-lock-btn:hover:not(:disabled) {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 50%, var(--border));
-  background: var(--bg-overlay);
-}
-
-.field-lock-btn:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-
-.field-lock-btn:disabled {
-  color: var(--text-muted);
-  background: var(--bg-raised);
-  border: 1px dashed var(--border);
-  cursor: not-allowed;
-}
-
 .launch-target-row {
   display: flex;
   align-items: center;
@@ -9027,14 +8705,153 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   }
 }
 
+/* The facts at the top of Overview: label and value on one line, only what is known. */
+.detail-facts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.375rem 1.5rem;
+}
+.detail-fact {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  min-width: 0;
+}
+.detail-fact--wide-only {
+  display: none;
+}
+.detail-fact-label {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  gap: 0.125rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.detail-fact-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 0.5rem;
+  min-width: 0;
+  margin: 0;
+  font-size: 0.875rem;
+  color: var(--text-primary);
+  overflow-wrap: anywhere;
+}
+.detail-fact-main {
+  font-weight: 600;
+}
+.detail-fact-main--rating {
+  color: var(--rating-accent);
+}
+.detail-fact-star {
+  display: inline-block;
+  width: 0.85rem;
+  height: 0.85rem;
+  margin-right: 0.25rem;
+  vertical-align: -0.125em;
+}
+.detail-fact-note {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+
+/* A heading on Overview with its lock mark, save state and small links. */
+.overview-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 0.5rem;
+  min-height: var(--detail-target);
+  margin-bottom: 0.5rem;
+}
+.overview-heading-end {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+.overview-heading > .overview-heading-link {
+  margin-left: auto;
+}
+.overview-heading-link {
+  min-height: var(--detail-target);
+  padding-inline: 0.25rem;
+  border-radius: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+  text-decoration: underline;
+  text-decoration-color: var(--border-hover);
+  text-underline-offset: 3px;
+}
+.overview-heading-link:hover {
+  color: var(--text-primary);
+  text-decoration-color: currentColor;
+}
+.overview-heading-link:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+
+/* A locked field says what the lock means while it is edited. */
+.lock-scope:focus-within :deep(.field-lock-note),
+.lock-scope--editing :deep(.field-lock-note) {
+  display: block;
+}
+
+/* Sources, closed: one line. */
+.sources-line-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 0.8125rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sources-line-action {
+  flex-shrink: 0;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.source-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+.source-notice > .detail-help-text {
+  flex: 1 1 18rem;
+}
+
+/* Info fields: short values share a row, long ones take the full width. */
+.info-grid {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 1rem;
+}
+.info-grid > * { grid-column: span 6; }
+.info-grid > .info-third { grid-column: span 2; }
+.info-grid > .info-half { grid-column: span 3; }
+@container game-detail (max-width: 36rem) {
+  .info-grid > .info-third { grid-column: span 3; }
+  .info-grid > .info-third + .info-third + .info-third,
+  .info-grid > .info-half { grid-column: span 6; }
+}
+
 /* A wide dialog: the facts stand in their own column on the right, and the text and
    lists keep the line length they have in a narrower dialog. The facts cover all rows
    (rows with no section have no height, because margins make the space, not gaps). */
 @container game-detail (min-width: 66rem) {
-  .detail-overview {
+  .detail-overview:has(> .detail-facts) {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 16rem;
-    column-gap: 1.5rem;
+    grid-template-columns: minmax(0, 1fr) 18rem;
+    column-gap: 2rem;
     align-items: start;
   }
   .detail-overview > * {
@@ -9044,48 +8861,31 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   .detail-overview > .detail-facts {
     grid-column: 2;
     grid-row: 1 / span 30;
-    grid-template-columns: minmax(0, 1fr);
+    display: block;
     margin-block: 0;
+    padding: 0.375rem 1rem;
+    border: 1px solid var(--border);
+    border-radius: 0.75rem;
+    background: var(--bg-raised);
   }
-  .detail-facts > .summary-card {
-    grid-column: auto;
+  .detail-facts > .detail-fact,
+  .detail-facts > .detail-fact--wide-only {
+    display: grid;
+    grid-template-columns: 6.5rem minmax(0, 1fr);
+    gap: 0.75rem;
+    padding-block: 0.5rem;
   }
-}
-
-.summary-card {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: 0.625rem;
-  padding: 0.75rem 0.875rem;
-}
-
-.summary-label {
-  margin: 0;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-
-.summary-value {
-  margin: 0.25rem 0 0;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.35rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.summary-star {
-  width: 0.85rem;
-  height: 0.85rem;
-  color: var(--rating-accent);
-  flex-shrink: 0;
-}
-
-.summary-subtext {
-  margin: 0.2rem 0 0;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
+  .detail-fact + .detail-fact {
+    border-top: 1px solid var(--border);
+  }
+  .detail-fact-value {
+    flex-direction: column;
+    gap: 0.125rem;
+  }
+  /* The same times stand in the facts here. */
+  .detail-timestamps {
+    display: none;
+  }
 }
 
 /* A group heading with its user-guide link at the end of the line. The link keeps
@@ -9147,35 +8947,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
 .dev-status-attribution {
   font-size: 0.6875rem;
   font-weight: 500;
-  color: var(--text-muted);
-}
-
-.detail-manual-facts {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
-  gap: 0.75rem 1.25rem;
-  padding: 0.875rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--bg-raised);
-}
-.detail-manual-fact {
-  min-width: 0;
-}
-.detail-manual-fact-label {
-  font-size: 0.75rem;
-  font-weight: 500;
-  color: var(--text-muted);
-}
-.detail-manual-fact-value {
-  margin-top: 0.125rem;
-  font-size: 0.875rem;
-  color: var(--text-primary);
-  overflow-wrap: anywhere;
-}
-.detail-manual-fact-note {
-  margin-left: 0.25rem;
-  font-size: 0.75rem;
   color: var(--text-muted);
 }
 

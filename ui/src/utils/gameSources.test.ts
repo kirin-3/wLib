@@ -26,6 +26,7 @@ import {
   resetTooltip,
   siteLabel,
   sourceChoiceMessage,
+  sourcesLineText,
 } from "./gameSources.ts";
 
 const makeSource = (overrides: Partial<GameSource> = {}): GameSource => ({
@@ -365,8 +366,8 @@ test("the summary groups alternate listings and marks catalog partners", () => {
     makeProvider({ site: "animesharing", display_name: "Anime-Sharing", external_id: "5", origin: "group", alternates: 1 }),
   ]);
   assert.deepEqual(rows.map((row) => [row.site, row.fromCatalog, row.alternatesText]), [
-    ["dlsite", true, "2 other listings"],
-    ["animesharing", true, "1 other listing"],
+    ["dlsite", true, "2 more on DLsite"],
+    ["animesharing", true, "1 more on Anime-Sharing"],
   ]);
 });
 
@@ -436,4 +437,13 @@ test("a suggestion separates what is there now from what a site can add", () => 
   // An older answer without `observed` keeps the old wording.
   assert.equal(describeSuggestion(["metadata"]), "Adds game details");
   assert.equal(describeSuggestion([], []), "");
+});
+
+test("the closed Sources line names the main source in use and counts the others", () => {
+  const row = (displayName: string, over = {}) => ({ displayName, primary: false, turnedOff: false, siteOff: false, ...over });
+  assert.equal(sourcesLineText([]), "None");
+  assert.equal(sourcesLineText([row("F95Zone", { primary: true })]), "F95Zone");
+  assert.equal(sourcesLineText([row("F95Zone"), row("DLsite", { primary: true }), row("VNDB")]), "DLsite + 2 more");
+  assert.equal(sourcesLineText([row("F95Zone", { turnedOff: true }), row("VNDB")]), "VNDB");
+  assert.equal(sourcesLineText([row("F95Zone", { siteOff: true })]), "No source in use");
 });

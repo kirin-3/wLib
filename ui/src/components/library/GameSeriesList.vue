@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 // Game Detail's "In this series": every game of the series in series order.
+// A series with only the open game shows no list; the header names the series.
 // The open game is marked; choosing another game opens it.
 import { computed } from "vue";
 import { IconCircleCheck } from "@tabler/icons-vue";
@@ -21,7 +22,7 @@ const members = computed(() => gamesInSeries(props.games, props.game.series));
 </script>
 
 <template>
-  <div v-if="members.length" class="space-y-3" data-testid="game-series-list">
+  <div v-if="members.length > 1" class="space-y-3" data-testid="game-series-list">
     <h3 class="detail-group-heading mb-2">In this series</h3>
     <ol class="series-list" :aria-label="`Games in the series ${game.series}`">
       <li v-for="member in members" :key="member.id">

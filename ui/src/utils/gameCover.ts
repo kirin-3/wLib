@@ -71,3 +71,18 @@ export function coverAnimError(event: Event): void {
   const src = (event.currentTarget as HTMLImageElement | null)?.getAttribute("src");
   if (src) failedSources.add(src);
 }
+
+/** The frame of the game details cover: most covers are wide forum banners. */
+export const DETAIL_COVER_RATIO = 16 / 9;
+
+/** The part of an image (0 to 1) that shows when it fills a frame of another shape. */
+export function coverVisibleShare(width: number, height: number, frame = DETAIL_COVER_RATIO): number {
+  if (!(width > 0) || !(height > 0)) return 1;
+  const ratio = width / height;
+  return Math.min(ratio / frame, frame / ratio);
+}
+
+/** Fill the frame when that hides little of the image; else show the whole image (box art, square store covers). */
+export function detailCoverFit(width: number, height: number): "cover" | "contain" {
+  return coverVisibleShare(width, height) >= 0.75 ? "cover" : "contain";
+}

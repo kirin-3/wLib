@@ -125,7 +125,7 @@ async (page) => {
     const openSuggested = async () => {
       await page.locator('[data-game-id="5"]').first().click();
       const dialog = page.getByRole('dialog').first();
-      await dialog.locator('[data-summary-site="dlsite"]').waitFor();
+      await dialog.getByTestId('suggested-source').waitFor();
       return dialog;
     };
     // A failed review must not offer cached suggestions without a revision.
@@ -143,15 +143,16 @@ async (page) => {
       delete api.getGameSourceSummary;
     });
     await retry.click();
-    await detail.locator('[data-summary-site="dlsite"]').waitFor();
-    const benefit = detail.locator('[data-summary-site="dlsite"] [data-summary-benefits]');
+    // The suggestion and the choice without a value show while Sources is closed.
+    await detail.getByTestId('suggested-source').waitFor();
+    check(await detail.getByTestId('sources-manage').count() === 0, 'a suggestion does not open Sources');
+    const benefit = detail.locator('[data-summary-benefits]');
     check((await benefit.innerText()).trim() === 'Adds screenshots; can add downloads', `observed and potential benefits: ${await benefit.innerText()}`);
     const fallback = detail.locator('[data-source-fallback]');
     const fallbackText = (await fallback.innerText()).trim();
     check(fallbackText.startsWith('Cover image: your chosen source is not available on this device.'), `policy fallback: ${fallbackText}`);
     check(!/VNDB/.test(fallbackText), 'the fallback never names a site turned off');
     check(await fallback.getByRole('button', { name: 'Open Settings', exact: true }).count() === 1, 'the fallback offers Settings');
-    check(await detail.getByTestId('source-paths').locator('button').count() >= 6, 'paths shown');
 
     // Stale approval: the library changes after the review; nothing is saved.
     const manage = detail.getByTestId('sources-manage-toggle');

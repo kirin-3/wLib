@@ -139,6 +139,8 @@ async page => {
 
     await page.getByRole("row", { name: "CelSector", exact: true }).press("Enter");
     const detail = page.getByRole("dialog");
+    check(await detail.getByTestId("source-needed").count() === 0 && (await detail.getByTestId("sources-line").innerText()) === "Local only", "A game kept local gets no notice");
+    await detail.getByTestId("sources-manage-toggle").click();
     const choices = detail.getByTestId("catalog-match-choices");
     await choices.waitFor();
     const toggle = choices.getByTestId("match-excluded-toggle");
@@ -147,9 +149,14 @@ async page => {
     await toggle.focus();
     await page.keyboard.press("Space");
     await page.waitForFunction(() => JSON.parse(localStorage.getItem("wlib-mock-games") || "[]").find(item => item.id === 1)?.match_excluded === false);
+    // Without a source the notice stays in view while Sources is closed.
+    await page.keyboard.press("Escape");
+    await choices.waitFor({ state: "detached" });
+    check(await detail.getByTestId("source-needed").getByTestId("migrate-source-btn").isVisible(), "A game without a source offers Find sources in a notice");
     await page.keyboard.press("Escape");
 
     await page.getByRole("row", { name: "Eternum", exact: true }).press("Enter");
+    await page.getByRole("dialog").getByTestId("sources-manage-toggle").click();
     const rejections = page.getByRole("dialog").getByTestId("match-rejections");
     await rejections.waitFor();
     await rejections.locator("summary").click();
@@ -157,6 +164,7 @@ async page => {
     await rejections.getByTestId("match-rejections-reset").click();
     await page.waitForFunction(() => (JSON.parse(localStorage.getItem("wlib-mock-games") || "[]").find(item => item.id === 2)?.match_rejections || []).length === 0);
     await rejections.waitFor({ state: "detached" });
+    await page.getByRole("dialog").getByTestId("sources-manage-toggle").focus();
     await page.keyboard.press("Escape");
 
     // Unavailable catalog: no bar.

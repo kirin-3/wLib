@@ -24,6 +24,7 @@ async (page) => {
     // Open game details while catalog is off -> Migrate… is disabled with "Needs the game catalog".
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
     const migrateBtn = page.getByTestId('migrate-source-btn');
+    await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
     check(await migrateBtn.isDisabled(), 'Migrate disabled when catalog off');
     check((await page.getByTestId('migrate-disabled-reason').innerText()).trim() === 'Needs the game catalog', 'disabled reason catalog off');
@@ -35,6 +36,7 @@ async (page) => {
     });
     await page.reload();
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
+    await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
     check(await migrateBtn.isDisabled(), 'Migrate disabled when catalog preparing');
     check((await page.getByTestId('migrate-disabled-reason').innerText()).trim() === 'The catalog is still being prepared', 'disabled reason preparing');
@@ -45,6 +47,7 @@ async (page) => {
     });
     await page.reload();
     await page.getByRole('button', { name: 'Eternum', exact: true }).click();
+    await page.getByTestId('sources-manage-toggle').click();
     await migrateBtn.waitFor({ state: 'visible' });
     check(!(await migrateBtn.isDisabled()), 'Migrate enabled when catalog ready');
     await migrateBtn.click();

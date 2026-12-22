@@ -150,11 +150,14 @@ async (page) => {
     });
     // The compact summary shows roles; listings open only on request
     // (redesign-game-source-management).
+    await detail.getByTestId('sources-manage-toggle').click();
     const summaryRow = detail.locator('[data-summary-site="f95"]');
     await summaryRow.waitFor();
     check(await summaryRow.locator('.source-primary-badge').count() === 1 && (await summaryRow.locator('[data-source-roles]').innerText()).trim().length > 0, 'the summary names roles');
-    check(await listings.count() === 0, 'listings stay closed until asked for');
-    const alternates = detail.getByTestId('sources-listings-path');
+    check(await listings.evaluate(el => !el.open), 'listings stay closed until asked for');
+    const alternates = summaryRow.locator('[data-summary-alternates]');
+    check(/^\d+ more on F95Zone$/.test((await alternates.innerText()).trim()), 'the count of a row names its site');
+    check(/^All other listings\s*\(\d+\)$/.test((await listings.locator('summary').innerText()).trim()), 'the count of all sites says so');
     await alternates.focus();
     await page.keyboard.press('Enter');
     await listings.waitFor();
@@ -169,9 +172,8 @@ async (page) => {
     }, action);
     await listings.locator('[data-listing="animesharing:2090002"] [data-listing-use]').focus();
     await controller({ type: 'back' });
-    await listings.waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'sources-listings-path');
-    check(await detail.isVisible(), 'Back closes the source controls, not the dialog');
+    await page.waitForFunction(() => document.activeElement?.hasAttribute('data-summary-alternates'));
+    check(await listings.evaluate(el => !el.open) && await detail.isVisible(), 'Back closes the listings, not Sources or the dialog');
     check(await chosen() === null, 'backing out changes no preference');
     await page.evaluate(async () => (await import('/src/utils/inputModality.ts')).setInputModality('pointer'));
     // Migrate…: closing its review gives focus back to the button.
@@ -186,7 +188,7 @@ async (page) => {
     check(await detail.isVisible(), 'Escape closes only the migrate review');
     await alternates.focus();
     await page.keyboard.press('Enter');
-    await listings.waitFor();
+    await page.waitForFunction(() => document.activeElement?.matches('[data-testid="source-listings"] > summary'));
     const listingSite = listings.locator('[data-listing-site="animesharing"]');
     const ambiguous = listingSite.locator('[data-listing="animesharing:1990002"]');
     check(await ambiguous.locator('[data-listing-use]').count() === 0, 'an ambiguous listing has no Use');

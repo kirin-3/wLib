@@ -189,3 +189,18 @@ export const lockAllDescription = (
   }
   return "Stops automatic refreshes, catalog fills, and source changes from overwriting descriptive metadata. Manual edits, update checks, and play history still work.";
 };
+
+/** One line for the closed "Metadata protection" group. */
+export const lockListSummary = (
+  metadataLocked: boolean,
+  lockedFields: readonly LockableField[],
+): string => {
+  if (metadataLocked) return "All metadata is locked";
+  if (!lockedFields.length) return "Nothing is locked";
+  const names = lockedFields.slice(0, 3).map(lockFieldLabel).join(", ");
+  const more = lockedFields.length - 3;
+  return `Locked: ${names}${more > 0 ? ` and ${more} more` : ""}`;
+};
+
+/** What a lock means for someone who edits the field: the lock stops sources, not the user. */
+export const LOCKED_EDIT_NOTE = "Locked for sources. Your own edits still save.";

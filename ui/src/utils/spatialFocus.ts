@@ -33,8 +33,10 @@ export function scopeRoot(): HTMLElement {
 }
 // data-controller-skip marks keyboard-only controls (skip buttons that show on
 // Tab focus): a controller moves by position and never lands on them.
+// The content of a closed <details> has a box but cannot take focus: a move to
+// it would stop there. checkVisibility() knows it.
 export function focusCandidates(root: HTMLElement): HTMLElement[] {
-  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden" && !el.matches(':disabled, [aria-disabled="true"], [data-controller-skip]') && !el.closest('[inert], [aria-hidden="true"]'));
+  return [...root.querySelectorAll<HTMLElement>(FOCUSABLE)].filter(el => el.getClientRects().length > 0 && (typeof el.checkVisibility !== "function" || el.checkVisibility()) && getComputedStyle(el).visibility !== "hidden" && !el.matches(':disabled, [aria-disabled="true"], [data-controller-skip]') && !el.closest('[inert], [aria-hidden="true"]'));
 }
 export function primaryCandidate<T extends { primary: boolean }>(candidates: readonly T[]): T | null {
   return candidates.find(candidate => candidate.primary) ?? candidates[0] ?? null;

@@ -301,6 +301,16 @@ export const hasSourcesSection = (
   otherLinks: StoreLink[],
 ): boolean => activeRows.length > 0 || ignoredRows.length > 0 || otherLinks.length > 0;
 
+/** The closed Sources line: the main source in use and how many others, "F95Zone + 2 more". */
+export const sourcesLineText = (
+  rows: readonly Pick<SourceRowViewModel, "displayName" | "primary" | "turnedOff" | "siteOff">[],
+): string => {
+  const used = rows.filter((row) => !row.turnedOff && !row.siteOff);
+  const first = used.find((row) => row.primary) ?? used[0];
+  if (!first) return rows.length ? "No source in use" : "None";
+  return used.length > 1 ? `${first.displayName} + ${used.length - 1} more` : first.displayName;
+};
+
 /** The Undo toast text after a Turn off, Turn on, Ignore or Restore. */
 export const sourceChoiceMessage = (source: SourceRowViewModel, ignored: boolean): string => {
   if (source.origin === "own") {
@@ -443,7 +453,7 @@ export interface SourceSummaryRow {
   rating: string;
   /** "Details · Cover · Version checks"; "Not used now" when turned off. */
   roleText: string;
-  /** "1 other listing", "3 other listings" or "". */
+  /** "1 more on F95Zone", "3 more on DLsite" or "". */
   alternatesText: string;
   /** A catalog partner the user can save to the game. */
   canAttach: boolean;
@@ -480,7 +490,7 @@ export const buildSourceSummaryRows = (providers: readonly SourceSummaryProvider
         rating: inactive ? "" : item.rating,
         roleText: inactive ? "Not used now" : sourceRoleText(item.roles),
         alternatesText: item.alternates > 0
-          ? `${item.alternates} other listing${item.alternates === 1 ? "" : "s"}`
+          ? `${item.alternates} more on ${siteLabel(item.site, item.display_name)}`
           : "",
         canAttach: item.origin === "group" && item.attachable && !inactive,
       };
