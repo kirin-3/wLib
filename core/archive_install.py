@@ -29,6 +29,7 @@ from concurrent.futures import FIRST_EXCEPTION, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Self, cast, override
 
+from core import unpack_memory
 from core.archive_formats import ARCHIVE_SUFFIXES, TAR_COMPRESSION_MODULES
 from core.archive_formats import archive_family as _archive_family
 from core.archive_formats import archive_suffix as archive_suffix
@@ -1858,6 +1859,61 @@ def _tool_failure(
     return ArchiveInstallError(f"{what} ({detail})")
 
 
+def _unpack_memory(
+    tool: str, archive_path: str, password: str, env: dict[str, str] | None
+) -> int:
+    """The memory this archive's largest dictionary takes; 0 when unknown
+    (another tool, another method, or the listing failed)."""
+    base = _tool_basename(tool)
+    if "unrar" in base or "bsdtar" in base or base == "tar":
+        return 0
+    try:
+        listing = _run_tool(tool, ["l", "-slt", f"-p{password}", archive_path], env)
+    except OSError:
+        return 0
+    return unpack_memory.dictionary_size(listing.stdout or "")
+
+
+def _killed_failure(
+    completed: subprocess.CompletedProcess[str],
+    what: str,
+    tool: str,
+    archive_path: str,
+    password: str,
+    env: dict[str, str] | None,
+) -> ArchiveInstallError | None:
+    """The tool was ended by a signal: it printed no error of its own, and
+    its output so far is only 7-Zip's banner. SIGKILL almost always comes
+    from the kernel's out-of-memory killer (or a container's memory limit)."""
+    if completed.returncode >= 0:
+        return None
+    import signal
+
+    number = -completed.returncode
+    try:
+        name = signal.Signals(number).name
+    except ValueError:
+        name = f"signal {number}"
+    label = os.path.basename(tool)
+    if number != getattr(signal, "SIGKILL", 9):
+        return ArchiveInstallError(f"{what}: {label} was stopped ({name}).")
+    message = (
+        f"{what}: the system stopped {label} before it finished ({name}),"
+        + " most likely because the machine ran out of memory."
+    )
+    need = _unpack_memory(tool, archive_path, password, env)
+    if need >= 64 * unpack_memory.MiB:
+        message += (
+            f" This archive needs about {unpack_memory.describe(need)}"
+            + " of memory to unpack."
+        )
+    return ArchiveInstallError(
+        message
+        + " Free some memory, or give the machine (or its container) more,"
+        + " then install again."
+    )
+
+
 def _tool_basename(tool: str) -> str:
     return os.path.basename(tool).lower()
 
@@ -1946,6 +2002,7 @@ def _unrar_links(
     env: dict[str, str] | None,
     *,
     password: str = "",
+    listing: list[str] | None = None,
 ) -> list[tuple[str, str, bool]]:
     """Best-effort link list from `unrar lt` (Name/Type/Target blocks)."""
     pw_arg = f"-p{password}" if password else "-p-"
@@ -1955,6 +2012,8 @@ def _unrar_links(
         return []
     if completed.returncode != 0:
         return []
+    if listing is not None:
+        listing.append(completed.stdout or "")
     links: list[tuple[str, str, bool]] = []
     name = ""
     is_link = False
@@ -1979,12 +2038,14 @@ def list_tool_entries(
     links: list[tuple[str, str, bool]] | None = None,
     *,
     password: str = "",
+    listing: list[str] | None = None,
 ) -> list[str]:
     """List archive entries via the external tool (for the path pre-check).
 
     When ``links`` is given, link members the listing reports are appended to
     it as ``(path, target, is_hard_link)``. bsdtar is not asked: it refuses to extract
-    through or to escaping links on its own.
+    through or to escaping links on its own. When ``listing`` is given, the
+    technical listing (7-Zip's ``l -slt``, unrar's ``lt``) is appended to it.
     """
     base = _tool_basename(tool)
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
@@ -1996,7 +2057,11 @@ def list_tool_entries(
                 completed, "Could not list archive contents", password=password
             )
         if links is not None:
-            links.extend(_unrar_links(tool, archive_path, env, password=password))
+            links.extend(
+                _unrar_links(
+                    tool, archive_path, env, password=password, listing=listing
+                )
+            )
         return [
             line.strip()
             for line in (completed.stdout or "").splitlines()
@@ -2031,6 +2096,8 @@ def list_tool_entries(
         raise _tool_failure(
             completed, "Could not list archive contents", password=password
         )
+    if listing is not None:
+        listing.append(completed.stdout or "")
     entries = []
     archive_real = os.path.abspath(archive_path)
     current = ""
@@ -2315,7 +2382,10 @@ def extract_with_tool(
     is_seven_zip = "unrar" not in base and "bsdtar" not in base and base != "tar"
     allow_reserved = limit_names and (not is_windows or is_seven_zip)
     links: list[tuple[str, str, bool]] = []
-    entries = list_tool_entries(tool, archive_path, links, password=password)
+    listing: list[str] = []
+    entries = list_tool_entries(
+        tool, archive_path, links, password=password, listing=listing
+    )
     meaningful: list[str] = []
     for entry in entries:
         # 7z lists the archive itself as "." or empty in some outputs; skip those.
@@ -2337,6 +2407,61 @@ def extract_with_tool(
                     + "Install it to a folder on a different drive."
                 )
     env = None if tool == BUNDLED_7ZZ else build_host_open_env()
+    technical = "\n".join(listing)
+    dictionary = unpack_memory.dictionary_size(technical)
+    version = unpack_memory.seven_zip_version(technical)
+    threaded = is_seven_zip and unpack_memory.is_7z_archive(technical)
+    try:
+        with unpack_memory.budget(dictionary, cancel, InstallCancelled) as budget:
+            memory_args: list[str] = []
+            if budget is not None and threaded:
+                memory_args = unpack_memory.seven_zip_switches(version, budget)
+
+            def run(memory_args: list[str]) -> subprocess.CompletedProcess[str]:
+                return _run_extraction(
+                    tool,
+                    archive_path,
+                    staging_dir,
+                    cancel,
+                    env,
+                    meaningful=meaningful,
+                    entries=entries,
+                    password=password,
+                    memory_args=memory_args,
+                )
+
+            completed = run(memory_args)
+            if memory_args and completed.returncode == _SEVEN_ZIP_COMMAND_LINE_ERROR:
+                # A 7-Zip that does not know the memory switch: as before.
+                completed = run([])
+    except unpack_memory.NotEnoughMemory as exc:
+        raise ArchiveInstallError(
+            f"Not enough memory to unpack this archive: {exc}. Free some memory,"
+            + " or give the machine (or its container) more, then install again."
+        ) from None
+    if completed.returncode != 0:
+        raise _killed_failure(
+            completed, "Extraction failed", tool, archive_path, password, env
+        ) or _tool_failure(completed, "Extraction failed", password=password)
+    check_symlinks_inside_staging(staging_dir)
+    return len(meaningful)
+
+
+def _run_extraction(
+    tool: str,
+    archive_path: str,
+    staging_dir: str,
+    cancel: threading.Event | None,
+    env: dict[str, str] | None,
+    *,
+    meaningful: list[str],
+    entries: list[str],
+    password: str,
+    memory_args: list[str],
+) -> subprocess.CompletedProcess[str]:
+    """Run the extraction tool to the end, or until ``cancel``."""
+    base = _tool_basename(tool)
+    is_windows = _is_windows()
     if "unrar" in base:
         pw_arg = f"-p{password}" if password else "-p-"
         # UnRAR is case-sensitive on Unix. Use the spellings from the listing
@@ -2376,6 +2501,7 @@ def extract_with_tool(
             *(("-aou",) if is_windows else ()),
             f"-p{password}",
             "-ssc-",
+            *memory_args,
             *(f"-xr!{name}" for name in _JUNK_NAMES),
         ]
     argv = _tool_argv(tool, _tool_args(tool, args), env=env)
@@ -2385,10 +2511,7 @@ def extract_with_tool(
         except OSError as exc:
             detail = _sanitize_error_detail(str(exc), password)
             raise ArchiveInstallError(f"Extraction failed: {detail}") from exc
-        if completed.returncode != 0:
-            raise _tool_failure(completed, "Extraction failed", password=password)
-        check_symlinks_inside_staging(staging_dir)
-        return len(meaningful)
+        return completed
     try:
         process = subprocess.Popen(
             argv,
@@ -2412,11 +2535,7 @@ def extract_with_tool(
                 process.kill()
                 _ = process.communicate()
                 raise InstallCancelled() from None
-    completed = subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
-    if completed.returncode != 0:
-        raise _tool_failure(completed, "Extraction failed", password=password)
-    check_symlinks_inside_staging(staging_dir)
-    return len(meaningful)
+    return subprocess.CompletedProcess(argv, process.returncode, stdout, stderr)
 
 
 def apply_execute_bits(root: str) -> int:
