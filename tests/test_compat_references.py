@@ -69,14 +69,32 @@ def test_references_name_real_revisions(tools: ModuleType) -> None:
         pytest.skip("this clone has no release tags")
     reference = _git("rev-parse", f"{tools.PRE_MILESTONE_REF}^{{commit}}")
     assert reference == tools.PRE_MILESTONE_REF
-    # The reference is newer than the release it is measured beside.
+    # The reference is no release: it lies between v1.3.0 and v2.0.0.
     assert reference != baseline
+    before = _git("rev-parse", "v1.3.0^{commit}")
     result = subprocess.run(
-        ["git", "merge-base", "--is-ancestor", baseline, reference],
+        ["git", "merge-base", "--is-ancestor", before, reference],
         cwd=SCRIPTS.parent,
         check=False,
     )
     assert result.returncode == 0
+
+
+def test_release_at_least(tools: ModuleType) -> None:
+    assert tools.release_at_least("v2.0.0", "v2.0.0")
+    assert tools.release_at_least("v2.10.0", "v2.9.0")
+    assert not tools.release_at_least("v1.3.0", "v2.0.0")
+    assert not tools.release_at_least("current", "v2.0.0")
+
+
+def test_json_columns_compare_by_value(compat_check: ModuleType) -> None:
+    same = compat_check._same
+    assert same('{"title":"f95"}', '{"title": "f95"}')
+    assert same('["a","b"]', '["a", "b"]')
+    assert not same('["a","b"]', '["b", "a"]')
+    assert not same('{"title":"f95"}', '{"title": "lc"}')
+    assert not same('{"title":"f95"}', "")
+    assert not same("a b", "ab")
 
 
 def test_missing_baseline_fails_the_run(

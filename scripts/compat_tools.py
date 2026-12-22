@@ -33,7 +33,7 @@ EXPECTED_DIR = ROOT_DIR / "tests" / "compat" / "expected"
 #   release, and a compatibility check never uses it.
 # - DATASET_SEED: the seed of every generated benchmark library and catalog,
 #   so baseline and candidate runs measure identical inputs.
-BASELINE_TAG = "v1.3.0"
+BASELINE_TAG = "v2.0.0"
 OLDEST_TAG = "v0.4.0"
 PRE_MILESTONE_REF = "df961a554039e2dca36ccb56d4316ebba7b1ce8e"
 DATASET_SEED = 1
@@ -60,6 +60,14 @@ def _version(tag: str) -> tuple[int, int, int] | None:
         return None
     major, minor, patch = (int(part) for part in match.groups())
     return major, minor, patch
+
+
+def release_at_least(tag: str, minimum: str) -> bool:
+    """Whether `tag` is a stable release at or after `minimum`."""
+    version, floor = _version(tag), _version(minimum)
+    if floor is None:
+        raise ValueError("minimum must be a stable tag like v1.2.3")
+    return version is not None and version >= floor
 
 
 def stable_tags(oldest: str = OLDEST_TAG, newest: str = BASELINE_TAG) -> list[str]:

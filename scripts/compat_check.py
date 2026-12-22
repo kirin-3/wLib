@@ -41,8 +41,9 @@ network access, and checks:
    launch mode; a mixed-version folder sync keeps the series here.
 8. catalog patch: this tree's builder publishes two cores and a core patch to
    a local server (127.0.0.1, never the production bucket). The baseline
-   installs the second core from the full snapshot whether the manifest
-   advertises the patch or not; this tree installs the same bytes from the
+   installs the second core from the patch when it reads patches (v2.0.0 and
+   later), else from the full snapshot, and from the full snapshot when the
+   manifest advertises no patch; this tree installs the same bytes from the
    patch, and falls back to the full snapshot once when the patch is damaged
    or missing.
 9. source rich: a library with every per-game preference column of the
@@ -67,7 +68,7 @@ network access, and checks:
    baseline did not delete keeps its version, install folder and version kind,
    along with version events and both settings.
 
-Usage: python scripts/compat_check.py [--baseline v1.3.0] [--only NAME ...]
+Usage: python scripts/compat_check.py [--baseline v2.0.0] [--only NAME ...]
 """
 
 from __future__ import annotations
@@ -99,6 +100,7 @@ from compat_tools import (  # noqa: E402
     new_home,
     probe,
     probe_json,
+    release_at_least,
     release_tree,
 )
 
@@ -198,7 +200,21 @@ def _same(left: object, right: object) -> bool:
         return True
     # SQLite gives back 1 for a stored True and None for an empty JSON list.
     empty = (None, "", "[]", "{}", 0, False)
-    return left in empty and right in empty
+    if left in empty and right in empty:
+        return True
+    # An import writes JSON columns with other spacing than the app does.
+    left_json, right_json = _json_container(left), _json_container(right)
+    return left_json is not None and left_json == right_json
+
+
+def _json_container(value: object) -> object:
+    """The object or list in a JSON text; None for anything else."""
+    if not isinstance(value, str) or not value.startswith(("{", "[")):
+        return None
+    try:
+        return cast(object, json.loads(value))
+    except ValueError:
+        return None
 
 
 def _field_names(tree: Tree, home: Home, kinds: Sequence[str]) -> list[str]:
@@ -1535,6 +1551,11 @@ def _installed(home: Home) -> tuple[str, Mapping[str, object]]:
     return hashlib.sha256(data).hexdigest(), cast(Mapping[str, object], sidecar)
 
 
+# The first release that installs a core patch. Older ones ignore it and take
+# the full snapshot.
+CORE_PATCHES_SINCE = "v2.0.0"
+
+
 def check_catalog_patch(scratch: Path, baseline: Tree, current: Tree) -> list[str]:
     """Baseline and this tree install the same core from a manifest with a
     core patch; this tree recovers from a damaged or missing patch."""
@@ -1589,16 +1610,18 @@ def check_catalog_patch(scratch: Path, baseline: Tree, current: Tree) -> list[st
     _ = plain.pop("core_patches", None)
     without_patch = json.dumps(plain, indent=2).encode()
     full = ["/v1/manifest.json", "/" + fixture.snapshot_key]
+    patched = ["/v1/manifest.json", "/" + fixture.patch_key]
+    reads_patches = release_at_least(baseline.name, CORE_PATCHES_SINCE)
     try:
-        for label, manifest in (
-            ("with", fixture.second_manifest),
-            ("without", without_patch),
+        for label, manifest, want in (
+            ("with", fixture.second_manifest, patched if reads_patches else full),
+            ("without", without_patch, full),
         ):
             seen, digest, _ = update(baseline, f"patch-baseline-{label}", manifest)
-            if seen != full or digest != fixture.second_db_sha256:
+            if seen != want or digest != fixture.second_db_sha256:
                 problems.append(
-                    f"catalog patch: {baseline.name} {label} the patch requested {seen} "
-                    + f"and installed {digest[:12]}, not the full snapshot"
+                    f"catalog patch: {baseline.name} {label} the patch requested {seen}, "
+                    + f"not {want}, and installed {digest[:12]}"
                 )
         seen, digest, sidecar = update(
             current, "patch-current", fixture.second_manifest
@@ -1750,7 +1773,8 @@ def check_catalog_delivery(scratch: Path, baseline: Tree, current: Tree) -> list
     try:
         # The baseline: enriched publication, core only, legacy lookups work.
         seen, home, _ = install(baseline, "delivery-baseline", fixture.second_manifest)
-        if package_path in seen or patch_path in seen:
+        reads_patches = release_at_least(baseline.name, CORE_PATCHES_SINCE)
+        if package_path in seen or (patch_path in seen) != reads_patches:
             problems.append(f"catalog delivery: {baseline.name} requested {seen}")
         titles = {
             str(card.get("title"))
