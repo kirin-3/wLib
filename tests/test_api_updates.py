@@ -1255,10 +1255,12 @@ def test_thread_completion_write_reports_only_new_transition():
     ) == [game_id]
 
 
-def test_check_for_updates_reports_newly_finished_for_wishlist_only(monkeypatch):
+@pytest.mark.parametrize("off", [True, False])
+def test_check_for_updates_reports_newly_finished_for_wishlist_only(monkeypatch, off):
     api = Api()
     url = "https://f95zone.to/threads/wishlist.125/"
-    add_game("Wishlisted", "", f95_url=url, version="1.0")
+    game_id = add_game("Wishlisted", "", f95_url=url, version="1.0")
+    update_game(game_id, {"update_checks_off": off})
     monkeypatch.setattr(
         api.scraper,
         "get_thread_version",
@@ -1272,7 +1274,7 @@ def test_check_for_updates_reports_newly_finished_for_wishlist_only(monkeypatch)
     first = _check_saved_thread(api, url)
     second = _check_saved_thread(api, url)
     assert first["has_update"] is False
-    assert first["newly_finished"] is True
+    assert first["newly_finished"] is not off
     assert second["newly_finished"] is False
     assert get_all_games()[0]["thread_completed"] == 1
 
@@ -5977,14 +5979,16 @@ def test_import_check_includes_active_lc_only_games():
     ]
 
 
-def _archived_library():
+def _archived_library(off):
     active = add_game(
         "Active", "/a", f95_url="https://f95zone.to/threads/1/", version="0.7"
     )
     archived = add_game(
         "Archived", "/b", f95_url="https://f95zone.to/threads/2/", version="0.7"
     )
-    update_game(archived, {"play_status": "Archived"})
+    update_game(
+        archived, {"update_checks_off": True} if off else {"play_status": "Archived"}
+    )
     return active, archived
 
 
@@ -5993,13 +5997,14 @@ def _archived_library():
     [
         lambda api, ids: api.check_all_updates(),
         lambda api, ids: api.check_all_updates(automatic=True),
-        lambda api, ids: api.check_all_updates(ids, skip_archived=True),
+        lambda api, ids: api.check_all_updates(ids, skip_muted=True),
     ],
     ids=["check-all", "automatic", "sync"],
 )
-def test_library_wide_checks_leave_out_archived_games(monkeypatch, call):
+@pytest.mark.parametrize("off", [False, True])
+def test_library_wide_checks_leave_out_archived_games(monkeypatch, call, off):
     api = Api()
-    active, archived = _archived_library()
+    active, archived = _archived_library(off)
     monkeypatch.setattr("threading.Thread", _InlineThread)
     checked: list[str] = []
 
@@ -6016,9 +6021,12 @@ def test_library_wide_checks_leave_out_archived_games(monkeypatch, call):
     assert [entry["id"] for entry in api.get_update_status()["results"]] == [active]
 
 
-def test_check_for_chosen_games_includes_archived_and_hides_its_update(monkeypatch):
+@pytest.mark.parametrize("off", [False, True])
+def test_check_for_chosen_games_includes_archived_and_hides_its_update(
+    monkeypatch, off
+):
     api = Api()
-    active, archived = _archived_library()
+    active, archived = _archived_library(off)
     sender = MagicMock()
     monkeypatch.setattr("core.desktop_notify.send_notification", sender)
     monkeypatch.setattr("threading.Thread", _InlineThread)
@@ -6035,16 +6043,19 @@ def test_check_for_chosen_games_includes_archived_and_hides_its_update(monkeypat
     by_id = {entry["id"]: entry for entry in api.get_update_status()["results"]}
     assert by_id[archived]["latest_version"] == "0.8"
     assert by_id[archived]["has_update"] is False
-    assert by_id[archived]["archived"] is True
+    assert by_id[archived]["archived"] is not off
+    assert by_id[archived]["checks_off"] is off
+    assert api.get_games_by_ids([archived])["games"][0]["latest_version"] == "0.8"
     assert by_id[active]["has_update"] is True
     assert by_id[active]["archived"] is False
     # Only the active game counts as a new update.
     sender.assert_called_once_with("1 game update", "Active")
 
 
-def test_single_check_of_archived_game_reports_no_update(monkeypatch):
+@pytest.mark.parametrize("off", [False, True])
+def test_single_check_of_archived_game_reports_no_update(monkeypatch, off):
     api = Api()
-    _, archived = _archived_library()
+    _, archived = _archived_library(off)
     monkeypatch.setattr(
         api.scraper,
         "get_thread_version",
@@ -6053,9 +6064,11 @@ def test_single_check_of_archived_game_reports_no_update(monkeypatch):
     result = _check_saved_thread(api, "https://f95zone.to/threads/2/")
     assert result["version"] == "0.7.1"
     assert result["has_update"] is False
-    assert result["archived"] is True
+    assert result["archived"] is not off
+    assert result["checks_off"] is off
     assert result["changed_game_ids"] == [archived]
     full = {game["id"]: game for game in api.get_games()}
+    assert full[archived]["update_checks_off"] is off
     assert api.get_games_by_ids([archived])["games"] == [full[archived]]
     assert (
         next(g for g in get_all_games() if g["id"] == archived)["latest_version"]
@@ -6182,7 +6195,8 @@ def test_older_catalog_states_do_not_undo_a_page_read(monkeypatch):
     assert game["thread_states_at"] == "2026-11-20T05:00:00Z"
 
 
-def test_single_check_reports_newly_abandoned(monkeypatch):
+@pytest.mark.parametrize("off", [False, True])
+def test_single_check_reports_newly_abandoned(monkeypatch, off):
     api = Api()
     game_id = add_game(
         "Single", "/g", f95_url="https://f95zone.to/threads/43/", version="0.7"
@@ -6201,17 +6215,20 @@ def test_single_check_reports_newly_abandoned(monkeypatch):
             }
         ),
     )
+    update_game(game_id, {"update_checks_off": off})
     # A stale catalog entry never overwrites the page read.
     monkeypatch.setattr(
         "core.game_lookup.f95_thread_entries",
         lambda ids: {"43": {"thread_onhold": False, "thread_abandoned": False}},
     )
     result = _check_saved_thread(api, "https://f95zone.to/threads/43/")
-    assert result["newly_abandoned"] is True
+    assert result["newly_abandoned"] is not off
+    assert not result["newly_finished"]
     assert get_all_games()[0]["thread_abandoned"] == 1
 
 
-def test_lc_feed_records_states_for_lc_only_games(monkeypatch):
+@pytest.mark.parametrize("off", [False, True])
+def test_lc_feed_records_states_for_lc_only_games(monkeypatch, off):
     update_setting("lc_enabled", "true")
     api = Api()
     lc_only = add_game(
@@ -6234,12 +6251,14 @@ def test_lc_feed_records_states_for_lc_only_games(monkeypatch):
         ],
     )
     monkeypatch.setattr("threading.Thread", _InlineThread)
-    assert api.check_all_updates()["success"]
+    update_game(lc_only, {"update_checks_off": off})
+    assert api.check_all_updates([lc_only, on_hold, no_prefixes])["success"]
     results = {r["id"]: r for r in api.get_update_status()["results"]}
     stored = {
         g["id"]: (g["thread_onhold"], g["thread_abandoned"]) for g in get_all_games()
     }
-    assert results[lc_only]["newly_abandoned"] is True
+    assert results[lc_only]["newly_abandoned"] is not off
+    assert not results[lc_only]["newly_finished"]
     assert stored[lc_only] == (0, 1)
     assert results[on_hold]["newly_abandoned"] is False
     assert stored[on_hold] == (1, 0)

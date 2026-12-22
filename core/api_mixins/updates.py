@@ -166,6 +166,8 @@ class UpdatesMixin(ApiBase):
                     "success": True,
                     "version": "",
                     "has_update": False,
+                    "checks_off": bool(game.get("update_checks_off")),
+                    "archived": database.is_archived(game),
                     "no_version": True,
                     "note": "Checked VNDB; no version to compare.",
                     "changed_game_ids": [gid],

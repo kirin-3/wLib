@@ -15,6 +15,7 @@ export interface MoreMenuInput {
   /** Other thread pages of the game (the header shows only the primary one). */
   otherPages: readonly DetailPage[];
   canCheckUpdates: boolean;
+  checksOff?: boolean;
   checkingUpdates: boolean;
   /** An uninstalled game has no folder: no Open folder, Move or Uninstall. */
   hasFiles: boolean;
@@ -26,6 +27,7 @@ export interface MoreMenuInput {
 
 export type MoreMenuAction =
   | { kind: "check-updates" }
+  | { kind: "toggle-checks" }
   | { kind: "open"; url: string }
   | { kind: "copy"; url: string }
   | { kind: "open-folder"; path: string }
@@ -56,6 +58,9 @@ export function moreMenuItems(input: MoreMenuInput): MoreMenuItem[] {
       action: { kind: "check-updates" },
       disabled: input.checkingUpdates,
     });
+  }
+  if (input.canCheckUpdates || input.checksOff) {
+    safe.push({ id: "toggle-checks", label: input.checksOff ? "Resume update checks" : "Stop checking for updates", action: { kind: "toggle-checks" } });
   }
   if (input.primaryPage) {
     const page = input.primaryPage;

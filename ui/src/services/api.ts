@@ -339,6 +339,7 @@ export interface AddGameResponse extends ApiBasicResponse {
 export interface UpdateGameResponse extends ApiBasicResponse {
   finished_version?: string;
   skipped_version?: string;
+  update_checks_off?: boolean;
   bookmark_candidate?: BookmarkCandidate | undefined;
 }
 
@@ -719,6 +720,7 @@ export interface UpdateCheckResponse extends ApiBasicResponse {
   skipped?: boolean;
   // The game has the Archived play status, so its update is not offered.
   archived?: boolean;
+  checks_off?: boolean;
   success: boolean;
   version?: string;
   has_update?: boolean;
@@ -791,6 +793,7 @@ export interface BulkUpdateResultItem {
   skipped?: boolean;
   // The game has the Archived play status, so its update is not offered.
   archived?: boolean;
+  checks_off?: boolean;
   newly_finished?: boolean;
   newly_abandoned?: boolean;
   error: string;
@@ -2101,6 +2104,7 @@ export interface GameRecord {
   finished_version?: string;
   last_played_version?: string;
   skipped_version?: string;
+  update_checks_off?: boolean;
   playtime_seconds?: number;
   // Timestamps are nullable columns: a game that was never played reports
   // null for last_played, and older rows carry no date_added.

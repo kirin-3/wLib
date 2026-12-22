@@ -38,6 +38,7 @@ from core.sources.f95_checks import (
     build_scraper_error,
     fill_empty_tags,
     update_thread_edit_metadata,
+    status_check_fields,
     version_check_fields,
 )
 from core.sources.health import classify_failure
@@ -123,11 +124,11 @@ class LcVersionChecker:
             if not uses_source(game, "f95")
         }
         # A library-wide check saves the feed cursor, so it also stores the
-        # feed items of the Archived LC games it leaves out (no request, no
-        # result); else the cursor would hide them once they are unarchived.
-        archived_lc_games = {
+        # feed items of the muted LC games it leaves out (no request, no
+        # result); else the cursor would hide them when checks resume.
+        muted_lc_games = {
             int(str(game["id"])): game
-            for game in options.archived_games
+            for game in options.muted_games
             if options.game_ids is None
             and not options.refresh_info
             and isinstance(game.get("id"), int)
@@ -220,8 +221,9 @@ class LcVersionChecker:
                     "id": game_id,
                     "title": str(game.get("title") or ""),
                     **version_check_fields(current, version),
-                    "newly_finished": result.newly_finished,
-                    "newly_abandoned": result.newly_abandoned,
+                    **status_check_fields(
+                        current, result.newly_finished, result.newly_abandoned
+                    ),
                     "error": str(result.error) if result.error else "",
                     "error_code": error_code,
                 }
@@ -238,7 +240,7 @@ class LcVersionChecker:
                 ):
                     progress.append_result(entry)
                 progress.increment_checked()
-        for game_id, game in archived_lc_games.items():
+        for game_id, game in muted_lc_games.items():
             if progress.is_cancelled():
                 return CheckRunResult(game_results=lc_results)
             url = lewdcorner.normalize_thread_url(game.get("lc_url"))
@@ -340,6 +342,7 @@ class F95VersionChecker:
                     "skipped_version": str(game.get("skipped_version") or ""),
                     "thread_completed": bool(game.get("thread_completed")),
                     "play_status": str(game.get("play_status") or ""),
+                    "update_checks_off": bool(game.get("update_checks_off")),
                 }
             )
 
@@ -625,8 +628,11 @@ class F95VersionChecker:
                 "id": game["id"],
                 "title": game["title"],
                 **version_check_fields(current, winner),
-                "newly_finished": newly_finished,
-                "newly_abandoned": newly_abandoned or game["id"] in abandoned_ids,
+                **status_check_fields(
+                    current,
+                    newly_finished,
+                    newly_abandoned or game["id"] in abandoned_ids,
+                ),
                 "error": callback_error,
                 "error_code": callback_error_code,
             }

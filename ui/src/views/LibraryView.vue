@@ -220,7 +220,7 @@ import {
   type MatchReviewEntry,
 } from "../utils/matchReview";
 import {
-  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksNothingMessage, formatMigrateToast, isAutoApplyMatch, launchModeApplicable, launchModeSnapshot,
+  addTagCsv, applyBulkGameMatches, checksSnapshot, engineSnapshot, findLinksNothingMessage, formatMigrateToast, isAutoApplyMatch, launchModeApplicable, launchModeSnapshot,
   removeTagCsv, runBulk, runBulkSaveBackup, runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot,
   versionSnapshot, wineApplicable, type FindLinksCatalogState, type GameMatchApplyEntry,
 } from "../utils/bulkActions";
@@ -504,6 +504,7 @@ const collections: Array<{
   { value: "All", label: "No quick filter", icon: IconLayoutGridFilled },
   { value: "Favorites", label: "Favorites", icon: IconHeartFilled },
   { value: "Updates available", label: "Updates available", description: "A different release is available.", icon: IconArrowUp },
+  { value: "Update checks off", label: "Update checks off", description: "Games you stopped checking for updates.", icon: IconArrowUp },
   { value: "New since finished", label: "New since finished", description: "Version differs from the one you finished.", icon: IconSparkles },
   { value: "Unplayed update", label: "Unplayed update", description: "Installed version differs from the one you last played.", icon: IconCircleDot },
   { value: "Recently played", label: "Recently played", icon: IconHistory },
@@ -2195,6 +2196,14 @@ const bulkAction = async (action: string, value = "") => {
   if (action === "uninstall") { openUninstall(games, hiddenSelectedIds.value); return; }
   if (action === "move") { openMove(games, hiddenSelectedIds.value); return; }
   if (action === "backup-saves") { await bulkBackupSaves(games); return; }
+  if (action === "stop-checks" || action === "resume-checks") {
+    const off = action === "stop-checks";
+    await runBulkFields(games, (game) => {
+      if (off ? game.update_checks_off || !canCheckGame(game) : !game.update_checks_off) return null;
+      return bulkUpdate(game.id, { update_checks_off: off });
+    }, (game) => checksSnapshot(game, bulkUpdate));
+    return;
+  }
   if (action === "launch-mode") {
     const running = runningGameIds.value;
     await runBulkFields(games, (game) => launchModeApplicable(game, value, running) ? bulkUpdate(game.id, { launch_mode: value }) : null, (game) => launchModeSnapshot(game, bulkUpdate));
@@ -3465,6 +3474,10 @@ const runSingleGameUpdateCheck = async (game: GameRecord) => {
     const result = await api.checkGameForUpdates(game.id);
     if (result && result.success) {
       await loadGames();
+      if (result.checks_off) {
+        const latest = result.version ? ` Latest version: ${result.version}.` : "";
+        return { type: "success" as const, message: `${game.title}: Update checks are off for this game, so the update is not shown.${latest}` };
+      }
       if (result.no_version) {
         return {
           type: "success" as const,
@@ -4014,6 +4027,18 @@ const startGameUpdate = (game: GameRecord) => {
   }
 };
 
+const toggleUpdateChecks = async (game: GameRecord) => {
+  const off = !game.update_checks_off;
+  const result = await runBulk([game], item => bulkUpdate(item.id, { update_checks_off: off }),
+    item => checksSnapshot(item, bulkUpdate));
+  if (!result.changed) {
+    notifyError("Could not change update checks.");
+    return;
+  }
+  await loadGames([game.id]);
+  notifyUndo(`${game.title}: update checks ${off ? "stopped" : "resumed"}.`, result.undo);
+};
+
 const checkUpdate = async (game: GameRecord) => {
   if (updatingId.value !== null) return;
   const feedback = await runSingleGameUpdateCheck(game);
@@ -4129,6 +4154,7 @@ const runContextAction = async (
     | "download-update"
     | "check"
     | "mark-updated"
+    | "toggle-checks"
     | "skip-version"
     | "favorite"
     | "move"
@@ -4147,6 +4173,7 @@ const runContextAction = async (
     if (action === "download-update") { startGameUpdate(game); return; }
     if (action === "check") return await checkUpdate(game);
     if (action === "mark-updated") return await markAsUpdated(game);
+    if (action === "toggle-checks") return await toggleUpdateChecks(game);
     if (action === "skip-version") return await toggleSkippedVersion(game);
     if (action === "move") { openMove([game]); return; }
     if (action === "uninstall") { openUninstall([game]); return; }
@@ -6268,7 +6295,11 @@ onUnmounted(() => {
               Check update
             </button>
             <button
-              v-if="isUpdateSkipped(contextMenu.game) || hasAvailableUpdate(contextMenu.game)"
+              v-if="contextMenu.game.update_checks_off || canCheckGame(contextMenu.game)"
+              @click="runContextAction('toggle-checks')"
+            >{{ contextMenu.game.update_checks_off ? "Resume update checks" : "Stop checking for updates" }}</button>
+            <button
+              v-if="!contextMenu.game.update_checks_off && (isUpdateSkipped(contextMenu.game) || hasAvailableUpdate(contextMenu.game))"
               @click="runContextAction('skip-version')"
             >{{ isUpdateSkipped(contextMenu.game) ? `Stop skipping ${contextMenu.game.skipped_version}` : `Skip version ${contextMenu.game.latest_version}` }}</button>
             <button
@@ -6510,6 +6541,7 @@ onUnmounted(() => {
         :checking="bulkChecking"
         :saves-busy="bulkSavesBusy"
         :eligible-checks="eligibleChecks.length"
+        :can-stop-count="eligibleChecks.filter(game => !game.update_checks_off).length"
         :eligible-f95-refreshes="eligibleF95Refreshes.length"
         :eligible-updates="eligibleUpdates.length"
         :eligible-downloads="eligibleDownloads.size"
@@ -6582,6 +6614,7 @@ onUnmounted(() => {
         :is-running="!!selectedGame && runningGameIds.has(selectedGame.id)"
         :backing-up-saves="!!selectedGame && backingUpGameIds.has(selectedGame.id)"
         :update-check-state="shownModalUpdateState"
+        :toggle-update-checks="toggleUpdateChecks"
         :moving="!!selectedGame && !!gameMoves.moveStateFor(selectedGame.id).state"
         @remove="scheduleRemoval([$event])"
         @uninstall="(game, id) => openUninstall([game], undefined, id)"

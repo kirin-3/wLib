@@ -19,7 +19,7 @@ from core import database, lewdcorner, lewdcorner_updates, source_choices, ui_ev
 from core.controllers import ControllerWatcher
 from core.database import (
     init_db,
-    is_archived,
+    updates_muted,
 )
 from core.f95_tags import fill_empty_f95_tags, merge_f95_tags, split_tags
 from core.source_tags import (
@@ -1950,6 +1950,7 @@ class ApiBase:
                 "id",
                 "title",
                 "play_status",
+                "update_checks_off",
                 "f95_url",
                 "lc_url",
                 "lc_mode",
@@ -2258,12 +2259,12 @@ class ApiBase:
         allow_network_once: object = False,
         *,
         automatic: bool = False,
-        skip_archived: bool = False,
+        skip_muted: bool = False,
     ) -> dict[str, object]:
         """Start a background thread to check all games for updates.
 
         A library-wide check (no ``game_ids``), an ``automatic`` check and a
-        check with ``skip_archived`` (sync) leave out Archived games. A check
+        check with ``skip_muted`` (sync) leave out muted games. A check
         for games the user chose checks them too.
 
         With ``refresh_info`` the pass also reads each F95 thread and
@@ -2315,10 +2316,10 @@ class ApiBase:
                 if isinstance(game.get("id"), int)
                 and int(str(game.get("id"))) in wanted_ids
             ]
-        archived_games: list[dict[str, object]] = []
-        if game_ids is None or automatic or skip_archived:
-            archived_games = [game for game in all_games_raw if is_archived(game)]
-            all_games_raw = [game for game in all_games_raw if not is_archived(game)]
+        muted_games: list[dict[str, object]] = []
+        if game_ids is None or automatic or skip_muted:
+            muted_games = [game for game in all_games_raw if updates_muted(game)]
+            all_games_raw = [game for game in all_games_raw if not updates_muted(game)]
 
         lc_enabled = lewdcorner.setting_enabled(get_setting("lc_enabled"))
         catalog_enabled = self._catalog_enabled()
@@ -2397,7 +2398,7 @@ class ApiBase:
                     catalog_enabled=catalog_enabled,
                     refresh_info=bool(refresh_info),
                     automatic=bool(automatic),
-                    archived_games=archived_games,
+                    muted_games=muted_games,
                 )
                 feed_cursor = ""
                 batch_error_payload: Mapping[str, object] = {}

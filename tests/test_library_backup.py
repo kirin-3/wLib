@@ -3018,11 +3018,12 @@ def test_journal_export_import_and_older_reader(tmp_path, monkeypatch):
     game_id = add_game("Journal", "/game", version="0.7")
     session_id = database.start_play_session(game_id, "0.7")
     database.record_play_tick(game_id, session_id, 300, True)
-    update_game(game_id, {"skipped_version": "0.8"})
+    update_game(game_id, {"skipped_version": "0.8", "update_checks_off": True})
     backup = build_library_backup()
     state = backup["games"][0]["user_state"]
     assert state["last_played_version"] == "0.7"
     assert state["skipped_version"] == "0.8"
+    assert state["update_checks_off"] is True
     assert len(state["play_sessions"]) == 1
     assert set(state["play_sessions"][0]) == {
         "version",
@@ -3043,6 +3044,7 @@ def test_journal_export_import_and_older_reader(tmp_path, monkeypatch):
     assert Api().import_library_backup(str(path))["success"]
     imported = get_all_games()[0]
     assert imported["last_played_version"] == "0.7"
+    assert imported["update_checks_off"] is True
     assert database.get_play_sessions(imported["id"])[0]["duration_seconds"] == 300
 
     # The previous reader only picks its known scalar fields from user_state.
@@ -3052,7 +3054,8 @@ def test_journal_export_import_and_older_reader(tmp_path, monkeypatch):
         tuple(
             field
             for field in library_backup.USER_STATE_FIELDS
-            if field not in ("last_played_version", "skipped_version")
+            if field
+            not in ("last_played_version", "skipped_version", "update_checks_off")
         ),
     )
     fields = library_backup._import_fields_for_game(

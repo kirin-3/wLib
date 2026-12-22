@@ -1218,6 +1218,14 @@ def test_download_offers_skip_owned_archive_until_released(tmp_path, monkeypatch
     archive.write_bytes(b"archive")
     reading = read_download_folder(now=archive.stat().st_mtime + 60)
 
+    for mute, resume in [
+        ({"play_status": "Archived"}, {"play_status": "Playing"}),
+        ({"update_checks_off": True}, {"update_checks_off": False}),
+    ]:
+        db.update_game(game_id, mute)
+        assert match_download_offers(reading) == []
+        db.update_game(game_id, resume)
+        assert len(match_download_offers(reading)) == 1
     assert match_download_offers(reading, {str(archive)}) == []
     assert [offer["archive_path"] for offer in match_download_offers(reading)] == [
         str(archive)

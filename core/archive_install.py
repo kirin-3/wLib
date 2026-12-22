@@ -5406,7 +5406,7 @@ def match_download_offers(
     reading: DownloadFolderReading, owned_paths: set[str] | None = None
 ) -> list[dict[str, object]]:
     """Match the scan to installed games with pending updates."""
-    from core.database import get_all_games
+    from core.database import get_all_games, updates_muted
     from core.game_scan import guess_title_and_version
 
     if not reading.archives:
@@ -5429,7 +5429,7 @@ def match_download_offers(
             # and the library treats it as having no update.
             from core.ownership import is_game_installed
 
-            if not is_game_installed(game):
+            if updates_muted(game) or not is_game_installed(game):
                 continue
             installed = str(game.get("version") or "")
             latest = str(game.get("latest_version") or "")

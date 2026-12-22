@@ -89,6 +89,9 @@ test('gameMatchesFilterSet evaluates every filter kind and exclusion', () => {
   // Quick filters.
   assert.equal(gameMatchesFilterSet(baseGame({ is_favorite: 1 }), withRules({ filterCollection: 'Favorites' })), true);
   assert.equal(gameMatchesFilterSet(baseGame({ is_favorite: 0 }), withRules({ filterCollection: 'Favorites' })), false);
+  const off = withRules({ filterCollection: "Update checks off" });
+  assert.equal(gameMatchesFilterSet(baseGame(), off), false);
+  assert.equal(gameMatchesFilterSet(baseGame({ exe_path: "", update_checks_off: true }), off), true);
   assert.equal(gameMatchesFilterSet(baseGame({ version: '1.0', latest_version: '2.0' }), withRules({ filterCollection: 'Updates available' })), true);
   assert.equal(gameMatchesFilterSet(baseGame({ version: '2.0', latest_version: '2.0' }), withRules({ filterCollection: 'Updates available' })), false);
   assert.equal(gameMatchesFilterSet(baseGame({ version: '2.0', last_played_version: '1.0' }), withRules({ filterCollection: 'Unplayed update' })), true);

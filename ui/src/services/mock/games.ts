@@ -108,6 +108,7 @@ export const readMockGames = (): GameRecord[] => {
               ? game.metadata_personal_fields.filter((item): item is string => typeof item === "string")
               : null,
             match_excluded: game.match_excluded === true,
+            update_checks_off: game.update_checks_off === true,
             match_rejections: Array.isArray(game.match_rejections)
               ? game.match_rejections.filter((item): item is string => typeof item === "string")
               : [],

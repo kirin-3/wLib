@@ -2919,3 +2919,36 @@ def test_source_listing_sync_distinguishes_older_omission_from_clear(
     location.change(older)
     assert other.run()["state"] == "idle"
     assert database.get_all_games()[0]["source_listings"] == {}
+
+
+def test_update_checks_off_sync(tmp_path, monkeypatch):
+    location = MemoryLocation()
+    first = manager(location)
+    original = database.DB_PATH
+    game_id = database.add_game("Choice", "/game")
+    database.update_game(game_id, {"update_checks_off": True})
+    assert first.run()["state"] == "idle"
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "second.db"))
+    database.init_db()
+    database.add_game("Choice", "/other")
+    second = manager(location)
+    assert second.run()["state"] == "needs_choice"
+    assert second.run("merge-once")["state"] == "idle"
+    game = database.get_all_games()[0]
+    assert game["update_checks_off"] is True
+    database.update_game(game["id"], {"update_checks_off": False})
+    assert second.run()["state"] == "idle"
+    monkeypatch.setattr(database, "DB_PATH", original)
+    assert first.run()["state"] == "idle"
+    assert database.get_all_games()[0]["update_checks_off"] is False
+    database.update_game(game_id, {"update_checks_off": True})
+    assert first.run()["state"] == "idle"
+    older = json.loads(location.data)
+    del older["games"][0]["user_state"]["update_checks_off"]
+    older["games"][0]["metadata"]["title"] = "Renamed"
+    older["sync"]["modified_at"] = "2099-01-01T00:00:00Z"
+    location.change(older)
+    assert first.run()["state"] == "idle"
+    kept = database.get_all_games()[0]
+    assert kept["title"] == "Renamed"
+    assert kept["update_checks_off"] is True

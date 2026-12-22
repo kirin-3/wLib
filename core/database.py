@@ -261,6 +261,7 @@ TAG_COLOR_SWATCHES = (
 # Catalog match review (core/match_review.py). Portable user choices: exported
 # with the game metadata and synced.
 MATCH_EXCLUDED_COLUMN = "match_excluded"
+UPDATE_CHECKS_OFF_COLUMN = "update_checks_off"
 MATCH_REJECTIONS_COLUMN = "match_rejections"
 MATCH_REJECTIONS_MAX = 200
 
@@ -347,6 +348,7 @@ SYNC_GAME_COLUMNS = (
     FIELD_CHOICES_COLUMN,
     PERSONAL_FIELDS_COLUMN,
     MATCH_EXCLUDED_COLUMN,
+    UPDATE_CHECKS_OFF_COLUMN,
     MATCH_REJECTIONS_COLUMN,
     "series",
     "series_order",
@@ -564,6 +566,10 @@ ARCHIVED_PLAY_STATUS = "Archived"
 def is_archived(game: Mapping[str, object]) -> bool:
     """Whether a game has the Archived play status (or the former "Abandoned")."""
     return normalize_play_status(game.get("play_status")) == ARCHIVED_PLAY_STATUS
+
+
+def updates_muted(game: Mapping[str, object]) -> bool:
+    return is_archived(game) or bool(game.get(UPDATE_CHECKS_OFF_COLUMN))
 
 
 def _normalize_game_play_statuses(
@@ -1010,7 +1016,7 @@ def thread_state_fields(
         states.abandoned
         and old_abandoned is not None
         and not old_abandoned
-        and not is_archived(game)
+        and not updates_muted(game)
     )
     return fields, bool(newly_abandoned)
 
@@ -2321,6 +2327,7 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
         # Catalog match review (core/match_review.py): 1 keeps the game out of
         # unsolicited suggestions; the JSON list holds rejected "kind:id" keys.
         (MATCH_EXCLUDED_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
+        (UPDATE_CHECKS_OFF_COLUMN, "INTEGER NOT NULL DEFAULT 0"),
         (MATCH_REJECTIONS_COLUMN, "TEXT NOT NULL DEFAULT '[]'"),
         # One series per game and its position label (core/series.py).
         ("series", "TEXT NOT NULL DEFAULT ''"),
@@ -3496,6 +3503,9 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
         )
         game_dict[MATCH_EXCLUDED_COLUMN] = bool(
             _coerce_bool_int(game_dict.get(MATCH_EXCLUDED_COLUMN))
+        )
+        game_dict[UPDATE_CHECKS_OFF_COLUMN] = bool(
+            _coerce_bool_int(game_dict.get(UPDATE_CHECKS_OFF_COLUMN))
         )
         game_id = int(cast(int, row[id_index]))
         game_dict["launch_targets"] = targets_by_game.get(game_id, [])
@@ -4862,6 +4872,7 @@ def update_game(
         FIELD_CHOICES_COLUMN,
         PERSONAL_FIELDS_COLUMN,
         MATCH_EXCLUDED_COLUMN,
+        UPDATE_CHECKS_OFF_COLUMN,
         MATCH_REJECTIONS_COLUMN,
         "series",
         "series_order",
@@ -5054,6 +5065,10 @@ def update_game(
     if MATCH_EXCLUDED_COLUMN in safe_fields:
         safe_fields[MATCH_EXCLUDED_COLUMN] = _coerce_bool_int(
             safe_fields[MATCH_EXCLUDED_COLUMN]
+        )
+    if UPDATE_CHECKS_OFF_COLUMN in safe_fields:
+        safe_fields[UPDATE_CHECKS_OFF_COLUMN] = _coerce_bool_int(
+            safe_fields[UPDATE_CHECKS_OFF_COLUMN]
         )
 
     if "ownership" in safe_fields:
@@ -5476,6 +5491,10 @@ def update_game(
         )
     if MATCH_EXCLUDED_COLUMN in safe_fields:
         safe_fields[MATCH_EXCLUDED_COLUMN] = bool(safe_fields[MATCH_EXCLUDED_COLUMN])
+    if UPDATE_CHECKS_OFF_COLUMN in safe_fields:
+        safe_fields[UPDATE_CHECKS_OFF_COLUMN] = bool(
+            safe_fields[UPDATE_CHECKS_OFF_COLUMN]
+        )
     if LOCKED_FIELDS_COLUMN in safe_fields:
         safe_fields[LOCKED_FIELDS_COLUMN] = normalize_locked_fields(
             safe_fields[LOCKED_FIELDS_COLUMN]

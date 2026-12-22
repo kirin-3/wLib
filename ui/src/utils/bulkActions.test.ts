@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  addTagCsv, applyBulkGameMatches, engineSnapshot, findLinksDisabledReason, findLinksNothingMessage, isAutoApplyMatch,
+  addTagCsv, applyBulkGameMatches, checksSnapshot, engineSnapshot, findLinksDisabledReason, findLinksNothingMessage, isAutoApplyMatch,
   launchModeApplicable, launchModeSnapshot, removeTagCsv, runBulk, runBulkSaveBackup,
   runtimeSnapshot, sandboxSnapshot, statusSnapshot, tagsSnapshot, versionSnapshot, wineApplicable,
 } from "./bulkActions.ts";
@@ -160,4 +160,15 @@ test("applyBulkGameMatches handles mixed add, replace, unlink, version skips, an
     { id: 2, added: null, token: "tok-rep" },
     { id: 3, added: null, token: "tok-unlink" },
   ]);
+});
+
+test("Undo restores the original check choice only", async () => {
+  const item = { ...game(1), update_checks_off: true };
+  const restore = checksSnapshot(item, async (id, fields) => {
+    assert.equal(id, 1);
+    assert.deepEqual(fields, { update_checks_off: true });
+    return { success: true };
+  });
+  item.update_checks_off = false;
+  await restore();
 });

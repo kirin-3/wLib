@@ -340,3 +340,8 @@ export async function runBulkSaveBackup(
   }
   return counts;
 }
+
+export const checksSnapshot = (game: GameRecord, update: UpdateGame): Restore => {
+  const off = !!game.update_checks_off;
+  return () => update(game.id, { update_checks_off: off });
+};

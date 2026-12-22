@@ -334,7 +334,7 @@ class CheckSink(Protocol):
 class CheckOptions:
     """What one update check covers.
 
-    `archived_games` are left out of the check; the LC checker still stores
+    `muted_games` are left out of the check; the LC checker still stores
     their feed items. `earlier_results` holds each earlier checker's
     `CheckRunResult.game_results` by site (the F95 checker reads LC's).
     """
@@ -344,7 +344,7 @@ class CheckOptions:
     catalog_enabled: bool
     refresh_info: bool
     automatic: bool
-    archived_games: Sequence[Mapping[str, object]] = ()
+    muted_games: Sequence[Mapping[str, object]] = ()
     single: bool = False
     earlier_results: Mapping[str, Mapping[int, object]] = field(
         default_factory=lambda: dict[str, Mapping[int, object]]()

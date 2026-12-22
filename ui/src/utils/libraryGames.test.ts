@@ -771,6 +771,7 @@ test("LC source is independent of mode and supports inclusion and exclusion", ()
 
 test("an Archived game hides its update until it is un-archived", () => {
   const game = { exe_path: "/g", version: "0.5", latest_version: "0.6", skipped_version: "", play_status: "Archived" };
+  assert.equal(hasAvailableUpdate({ ...game, play_status: "Playing", update_checks_off: true }), false);
   assert.equal(hasAvailableUpdate(game), false);
   assert.equal(hasAvailableUpdate({ ...game, play_status: "Abandoned" }), false);
   assert.equal(hasAvailableUpdate({ ...game, play_status: "Playing" }), true);
@@ -891,6 +892,7 @@ test("no-results state names its cause", async () => {
     title: "No games match the rules of Binge",
     detail: "Edit its rules to widen the match, or view all games.",
   });
+  assert.match(describeLibraryNoResults({ ...base, quickFilter: "Update checks off" }).detail, /Stop checking for updates/);
   const favorites = describeLibraryNoResults({ ...base, quickFilter: "Favorites" });
   assert.equal(favorites.kind, "quick-filter-empty");
   assert.equal(favorites.title, "No favorites yet");

@@ -194,19 +194,21 @@ export const toggleExcludedFilterValue = (
 
 export const hasAvailableUpdate = (
   game: Pick<GameRecord, "version" | "latest_version"> &
-    { skipped_version?: GameRecord["skipped_version"]; play_status?: GameRecord["play_status"] } &
+    { update_checks_off?: boolean; skipped_version?: GameRecord["skipped_version"]; play_status?: GameRecord["play_status"] } &
     Partial<Pick<GameRecord, "exe_path">>,
 ): boolean => {
   if ("exe_path" in game && !isInstalled(game))
     return false;
-  // Archived games keep their found update hidden, like a skipped one.
-  if (isArchived(game)) return false;
+  if (updatesMuted(game)) return false;
   return hasNewerVersion(game.version, game.latest_version, game.skipped_version);
 };
 
 /** Whether a game has the Archived play status (or the former "Abandoned"). */
 export const isArchived = (game: { play_status?: GameRecord["play_status"] }): boolean =>
   normalizePlayStatus(game.play_status) === "Archived";
+
+export const updatesMuted = (game: { play_status?: string | undefined; update_checks_off?: boolean }): boolean =>
+  !!game.update_checks_off || isArchived(game);
 
 export const isUpdateSkipped = (
   game: Pick<GameRecord, "latest_version"> & { skipped_version?: string | undefined } & Partial<Pick<GameRecord, "exe_path">>,
@@ -589,6 +591,11 @@ const QUICK_FILTER_EMPTY: Record<Exclude<FilterCollection, "All">, { title: stri
     title: "No favorites yet",
     scoped: "No favorites in",
     detail: "Right-click a game and choose Favorite to add it here.",
+  },
+  "Update checks off": {
+    title: "No games with update checks off",
+    scoped: "No games with update checks off in",
+    detail: "Right-click a game and choose Stop checking for updates.",
   },
   "Updates available": {
     title: "No updates available",

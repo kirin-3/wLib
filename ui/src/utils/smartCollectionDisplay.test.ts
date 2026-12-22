@@ -35,6 +35,7 @@ test("locked smart collection rules override pill display and cannot be cleared 
     filterExcludedTags: ["Netorare"],
   });
 
+  assert.equal(isQuickFilterLocked(withRules({ filterCollection: "Update checks off" }), "Update checks off"), true);
   assert.equal(isQuickFilterLocked(rules, "Favorites"), true);
   assert.equal(isQuickFilterLocked(rules, "Updates available"), false);
   assert.equal(isQuickFilterLocked(null, "Favorites"), false);

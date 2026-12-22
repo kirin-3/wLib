@@ -132,7 +132,7 @@ const normalizeMockFilterGroup = (source: Record<string, unknown>): LibraryFilte
   return {
     filterCollection:
       typeof source.filterCollection === "string" &&
-      ["All", "Favorites", "Updates available", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
+      ["All", "Favorites", "Updates available", "Update checks off", "New since finished", "Unplayed update", "Recently played"].includes(source.filterCollection)
         ? (source.filterCollection as LibraryFilterPreset["filterCollection"])
         : "All",
     filterStatuses: Array.isArray(source.filterStatuses)

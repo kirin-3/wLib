@@ -3849,3 +3849,36 @@ def test_version_events_migration_idempotent_cascade_and_helpers():
     # Deleting the game cascades and removes all of its version events.
     delete_game(game_id)
     assert database.get_version_events(game_id) == []
+
+
+def test_update_checks_off_migration():
+    game_id = add_game("Older game", "/game")
+    with closing(get_connection()) as conn:
+        conn.execute("DROP TRIGGER sync_games_update")
+        conn.execute("ALTER TABLE games DROP COLUMN update_checks_off")
+        conn.commit()
+    init_db()
+    assert get_all_games()[0]["update_checks_off"] is False
+    update_game(game_id, {"update_checks_off": True})
+    with closing(get_connection()) as conn:
+        conn.execute("PRAGMA user_version = 0")  # Force another migration.
+        conn.commit()
+    init_db()
+    for fields in (
+        {"play_status": "Archived"},
+        {"play_status": "Playing"},
+        {"version": "2"},
+        {"f95_url": "https://f95zone.to/threads/123/"},
+    ):
+        update_game(game_id, fields)
+        assert get_all_games()[0]["update_checks_off"] is True
+
+
+@pytest.mark.parametrize("archived", [False, True])
+@pytest.mark.parametrize("off", [False, True])
+def test_updates_muted(archived, off):
+    from core.database import updates_muted
+
+    assert updates_muted(
+        {"play_status": "Archived" if archived else "Playing", "update_checks_off": off}
+    ) is (archived or off)

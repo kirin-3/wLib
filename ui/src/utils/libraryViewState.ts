@@ -24,6 +24,7 @@ export type FilterCollection =
   | "All"
   | "Favorites"
   | "Updates available"
+  | "Update checks off"
   | "New since finished"
   | "Unplayed update"
   | "Recently played";
@@ -328,6 +329,7 @@ const VALID_FILTER_COLLECTIONS = new Set<FilterCollection>([
   "All",
   "Favorites",
   "Updates available",
+  "Update checks off",
   "New since finished",
   "Unplayed update",
   "Recently played",

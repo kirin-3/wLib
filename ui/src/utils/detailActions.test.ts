@@ -21,6 +21,7 @@ test("safe actions come first, then a separator and the file actions", () => {
   const items = moreMenuItems(base);
   assert.deepEqual(items.map((item) => item.label), [
     "Check for updates",
+    "Stop checking for updates",
     "Copy F95 thread link",
     "Open LC thread",
     "Copy LC thread link",
@@ -38,7 +39,7 @@ test("a running check shows progress and is not the first focus", () => {
   const items = moreMenuItems({ ...base, checkingUpdates: true });
   assert.equal(items[0]?.label, "Checking for updates…");
   assert.equal(items[0]?.disabled, true);
-  assert.equal(initialMoreMenuItem(items)?.id, "copy-f95");
+  assert.equal(initialMoreMenuItem(items)?.id, "toggle-checks");
 });
 
 test("Open folder opens the game folder and needs a folder", () => {
@@ -51,8 +52,8 @@ test("Open folder opens the game folder and needs a folder", () => {
 
 test("a wishlisted game has no Open folder, Move or Uninstall", () => {
   const items = moreMenuItems({ ...base, hasFiles: false, otherPages: [] });
-  assert.deepEqual(items.map((item) => item.id), ["check-updates", "copy-f95", "remove"]);
-  assert.equal(items[2]?.separatorBefore, true);
+  assert.deepEqual(items.map((item) => item.id), ["check-updates", "toggle-checks", "copy-f95", "remove"]);
+  assert.equal(items[3]?.separatorBefore, true);
 });
 
 test("Uninstall never takes the first focus", () => {
@@ -77,4 +78,10 @@ test("the Integrations summary names what is set", () => {
   assert.equal(integrationsSummary({ ...none, beforeLaunch: "a", afterExit: "b" }), "Before launch and after exit commands");
   assert.equal(integrationsSummary({ ...none, beforeLaunch: "a", commandsUnderReview: true }), "Commands wait for review");
   assert.equal(integrationsSummary({ ...none, beforeLaunch: "  ", commandsUnderReview: true }), "Nothing set");
+});
+
+test("without a source only resuming is available", () => {
+  const input = { ...base, canCheckUpdates: false };
+  assert.equal(moreMenuItems(input).some(item => item.id === "toggle-checks"), false);
+  assert.equal(moreMenuItems({ ...input, checksOff: true })[0]?.label, "Resume update checks");
 });

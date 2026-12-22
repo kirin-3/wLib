@@ -140,6 +140,7 @@
   "title": "Alpha Local",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": "1.0"
@@ -257,6 +258,7 @@
   "title": "Beta Animated",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -388,6 +390,7 @@
   "title": "Delta Remote",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -502,6 +505,7 @@
   "title": "Epsilon Plain",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -616,6 +620,7 @@
   "title": "Eta Both",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -735,6 +740,7 @@
   "title": "Gamma Cached",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -856,6 +862,7 @@
   "title": "Zeta Off",
   "tracking_policy": null,
   "translation_status": "",
+  "update_checks_off": false,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""

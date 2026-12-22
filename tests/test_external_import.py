@@ -3376,9 +3376,7 @@ def test_api_import_lewdcorner_launcher_starts_check_and_respects_wishlist_optio
     api = Api()
     checked_calls: list[list[int]] = []
 
-    def fake_check_all_updates(
-        game_ids=None, *, skip_archived=False
-    ) -> dict[str, object]:
+    def fake_check_all_updates(game_ids=None, *, skip_muted=False) -> dict[str, object]:
         checked_calls.append(list(game_ids or []))
         return {"success": True}
 

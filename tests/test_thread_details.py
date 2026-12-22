@@ -256,15 +256,18 @@ def test_a_bad_baseline_in_a_backup_means_never_filled(value):
     assert _normalize_game_field(BASELINE_COLUMN, value) is None
 
 
+@pytest.mark.parametrize("off", [False, True])
 def test_catalog_fill_reports_a_newly_abandoned_game_once(
-    rating_catalog, tmp_path, monkeypatch
+    rating_catalog, tmp_path, monkeypatch, off
 ):
     _add_thread, sha = rating_catalog
     _details_catalog(tmp_path, 1)
     watched, archived, unknown = _game(1), _game(2), _game(3)
     for game_id in (watched, archived):
         _ = database.update_game(game_id, {"thread_onhold": 0, "thread_abandoned": 0})
-    _ = database.update_game(archived, {"play_status": "Archived"})
+    _ = database.update_game(
+        archived, {"update_checks_off": True} if off else {"play_status": "Archived"}
+    )
     entry = {
         "thread_onhold": False,
         "thread_abandoned": True,
@@ -281,7 +284,7 @@ def test_catalog_fill_reports_a_newly_abandoned_game_once(
     assert [
         _row(game_id)["thread_abandoned"] for game_id in (watched, archived, unknown)
     ] == [1, 1, 1]
-    # Only a known 0 -> 1 change of a game that is not Archived is reported.
+    # Only a known 0 -> 1 change of a game that is not muted is reported.
     assert api.take_abandoned_notices() == [{"id": watched, "title": "G"}]
     assert api.take_abandoned_notices() == []
     sha["value"] = "sha-2"

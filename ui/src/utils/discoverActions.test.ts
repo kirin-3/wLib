@@ -135,6 +135,7 @@ test("the Library's own update state wins over the catalog version", () => {
 
 test("skipped versions, archived games and versions wLib cannot order show no update", () => {
   assert.equal(discoverUpdate(installedRow({ latest_version: "0.5", skipped_version: "0.5" }), "0.5").state, "unknown");
+  assert.equal(discoverUpdate(installedRow({ update_checks_off: true }), "0.5").state, "unknown");
   assert.equal(discoverUpdate(installedRow({ play_status: "Archived" }), "0.5").state, "unknown");
   assert.equal(discoverUpdate(installedRow({ play_status: "Archived", latest_version: "0.5" }), "").state, "unknown");
   assert.equal(discoverUpdate(installedRow(), "Season 2").state, "unknown");

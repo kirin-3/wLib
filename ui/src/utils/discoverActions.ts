@@ -2,7 +2,7 @@
 // Which actions the Discover game preview offers, and when a game that
 // Discover added only for a download is removed again.
 import type { DiscoverGameDetails, GameRecord } from "../services/api";
-import { hasAvailableUpdate, isArchived, isInstalled } from "./libraryGames.ts";
+import { hasAvailableUpdate, updatesMuted, isInstalled } from "./libraryGames.ts";
 import { compareVersions, normalizeVersion, sameVersion } from "./versionOrder.ts";
 
 /** The words for a game's library state on Discover cards and previews. */
@@ -19,7 +19,7 @@ const DOWNLOAD_REASONS: Record<string, string> = {
 };
 
 /** The library row fields that say which version is installed and which is newer. */
-export type DiscoverLibraryRecord = Pick<GameRecord, "exe_path" | "version" | "latest_version" | "skipped_version" | "play_status">;
+export type DiscoverLibraryRecord = Pick<GameRecord, "exe_path" | "version" | "latest_version" | "skipped_version" | "play_status" | "update_checks_off">;
 
 /**
  * An installed game's version state in Discover.
@@ -51,7 +51,7 @@ export const discoverUpdate = (record: DiscoverLibraryRecord | undefined, catalo
   if (hasAvailableUpdate(record) && libraryLatest) return { state: "update", installed, latest: libraryLatest };
   if (!installed) return { state: "unknown", installed, latest: "" };
   const skipped = normalizeVersion(record.skipped_version);
-  if (catalog && !isArchived(record) && normalizeVersion(catalog) !== skipped && compareVersions(catalog, installed) === 1)
+  if (catalog && !updatesMuted(record) && normalizeVersion(catalog) !== skipped && compareVersions(catalog, installed) === 1)
     return { state: "update", installed, latest: catalog };
   // Up to date only when every known newest version is the installed one or older.
   const known = [libraryLatest, catalog].filter(Boolean);

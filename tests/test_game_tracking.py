@@ -412,7 +412,8 @@ def _forget_vndb_read(game_id: int) -> None:
         )
 
 
-def test_status_alerts_follow_the_selected_source_only(monkeypatch):
+@pytest.mark.parametrize("off", [True, False])
+def test_status_alerts_follow_the_selected_source_only(monkeypatch, off):
     sender = MagicMock()
     monkeypatch.setattr("core.desktop_notify.send_notification", sender)
     monkeypatch.setattr("threading.Thread", _InlineThread)
@@ -438,8 +439,14 @@ def test_status_alerts_follow_the_selected_source_only(monkeypatch):
         # VNDB reports it finished: one completion alert, then none.
         devstatus[0] = 0
         _forget_vndb_read(game_id)
-        _ = _run_check(api, monkeypatch, completed)
-        sender.assert_called_once_with("1 wishlist game completed", "Novel")
+        database.update_game(game_id, {"update_checks_off": off})
+        api.set_window_focused(False)
+        assert api.check_all_updates([game_id])["success"]
+        if off:
+            sender.assert_not_called()
+        else:
+            sender.assert_called_once_with("1 wishlist game completed", "Novel")
+        database.update_game(game_id, {"update_checks_off": False})
         sender.reset_mock()
         _forget_vndb_read(game_id)
         _ = _run_check(api, monkeypatch, completed)

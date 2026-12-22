@@ -85,6 +85,7 @@ export type FilterableGame = Pick<
   | 'finished_version'
   | 'last_played'
   | 'play_status'
+  | 'update_checks_off'
   | 'status'
   | 'f95_url'
   | 'lc_url'
@@ -126,6 +127,9 @@ export function gameMatchesFilterSet(game: FilterableGame, set: LibraryFilterSet
   switch (set.filterCollection) {
     case 'Favorites':
       if (!game.is_favorite) return false;
+      break;
+    case 'Update checks off':
+      if (!game.update_checks_off) return false;
       break;
     case 'Updates available':
       if (!hasAvailableUpdate(game)) return false;

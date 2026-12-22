@@ -187,7 +187,7 @@ def update_thread_edit_metadata(
         _ = cursor.execute(
             """SELECT id, f95_url, lc_url, lc_mode, thread_main_post_last_edit_at,
                       thread_main_post_checked_at, thread_completed, screenshots,
-                      thread_onhold, thread_abandoned, thread_states_at, play_status,
+                      thread_onhold, thread_abandoned, thread_states_at, play_status, update_checks_off,
                       lc_thread_completed, metadata_locked, locked_fields
                FROM games WHERE f95_url = ? AND """
             + F95_NOT_TURNED_OFF_SQL,
@@ -351,12 +351,12 @@ def version_check_fields(game: Mapping[str, object], version: str) -> dict[str, 
         "current_version": str(game.get("version") or ""),
         "latest_version": version,
         "latest_site": str(game.get("latest_site") or ""),
-        # An Archived game never has an available update, like a skipped one.
-        "has_update": not archived
+        "has_update": not database.updates_muted(game)
         and database.is_game_installed(game)
         and has_update(game.get("version"), version, game.get("skipped_version")),
         "skipped": bool(skipped) and skipped == normalize_version(version),
         "archived": archived,
+        "checks_off": bool(game.get("update_checks_off")),
     }
 
 
@@ -540,3 +540,13 @@ class F95PageStore:
             for key, value in old_values.items():
                 _ = game_changes.setdefault(key, value)
         return changes
+
+
+def status_check_fields(
+    game: Mapping[str, object], finished: bool, abandoned: bool
+) -> dict[str, bool]:
+    enabled = not game.get("update_checks_off")
+    return {
+        "newly_finished": enabled and finished,
+        "newly_abandoned": enabled and abandoned,
+    }

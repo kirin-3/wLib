@@ -38,6 +38,7 @@ const props = defineProps<{
   checking: boolean;
   savesBusy: boolean;
   eligibleChecks: number;
+  canStopCount: number;
   eligibleF95Refreshes: number;
   eligibleUpdates: number;
   eligibleDownloads: number;
@@ -242,6 +243,7 @@ const launchModes = [
 ];
 const launchModeDisabled = (mode: string) => !props.games.some((game) => launchModeApplicable(game, mode, props.runningIds));
 
+const canResumeCount = computed(() => props.games.filter(game => game.update_checks_off).length);
 const sandboxOnCount = computed(() => props.games.filter((game) => !game.sandbox_enabled).length);
 const sandboxOffCount = computed(() => props.games.filter((game) => game.sandbox_enabled).length);
 const savesDisabledReason = computed(() => (props.savesBusy ? "A save backup is running" : ""));
@@ -328,6 +330,8 @@ const sitesOff = useSitesOff();
             <span>Mark as updated<span :id="markHintId" class="bulk-note block" aria-hidden="true">Only changes the recorded version</span></span>
           </BulkMenuItem>
           <BulkMenuItem :reason="unavailable(!eligibleUpdates && 'No selected game has an available update')" @select="run('skip')">Skip version</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!canStopCount && 'No selected game has an active source with checks on')" @select="run('stop-checks')">Stop checking for updates ({{ canStopCount }})</BulkMenuItem>
+          <BulkMenuItem :reason="unavailable(!canResumeCount && 'Update checks are on for all selected games')" @select="run('resume-checks')">Resume update checks ({{ canResumeCount }})</BulkMenuItem>
         </template>
 
         <!-- Runtime (Linux only) -->

@@ -170,7 +170,8 @@ def test_cancel_during_the_f95_step_keeps_the_feed_cursor(monkeypatch):
     assert database.get_setting("lc_feed_read_at") == lewdcorner.timestamp_iso(MARK)
 
 
-def test_archived_lc_game_keeps_its_feed_item_after_the_cursor_moves(monkeypatch):
+@pytest.mark.parametrize("off", [False, True])
+def test_archived_lc_game_keeps_its_feed_item_after_the_cursor_moves(monkeypatch, off):
     api = Api()
     a = database.add_game("A", "/a", lc_url=LC_URL)
     archived = database.add_game("Archived", "/b", lc_url=LC_URL_2)
@@ -179,7 +180,9 @@ def test_archived_lc_game_keeps_its_feed_item_after_the_cursor_moves(monkeypatch
     _ = database.store_thread_update(
         archived, "lc", LC_URL_2, ("1.0", lewdcorner.timestamp_iso(MARK - 50))
     )
-    assert database.update_game(archived, {"play_status": "Archived"})
+    assert database.update_game(
+        archived, {"update_checks_off": True} if off else {"play_status": "Archived"}
+    )
     database.update_setting("lc_feed_read_at", lewdcorner.timestamp_iso(MARK))
 
     urls = _mock_lc(
@@ -187,7 +190,7 @@ def test_archived_lc_game_keeps_its_feed_item_after_the_cursor_moves(monkeypatch
     )
     assert api.check_all_updates()["success"]
     status = api.get_update_status()
-    # The Archived game is still left out of the check: not counted, no
+    # The muted game is still left out of the check: not counted, no
     # result and no request other than the feed read.
     assert status["total"] == 1
     assert [result["id"] for result in status["results"]] == [a]
@@ -196,8 +199,10 @@ def test_archived_lc_game_keeps_its_feed_item_after_the_cursor_moves(monkeypatch
         MARK + 200
     )
 
-    # The user unarchives the game; its feed item is now behind the cursor.
-    assert database.update_game(archived, {"play_status": "Playing"})
+    # The user resumes checks; its feed item is now behind the cursor.
+    assert database.update_game(
+        archived, {"play_status": "Playing", "update_checks_off": False}
+    )
     _ = _mock_lc(monkeypatch, [_item(1, "3.1", MARK + 300)])
     assert api.check_all_updates()["success"]
     assert database.get_game(archived)["lc_latest_version"] == "2.0"

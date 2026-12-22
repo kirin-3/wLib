@@ -6,7 +6,7 @@ import { downloadSites, normalizeLcThreadUrl } from "../../utils/lewdcorner.ts";
 import { hasCheckSource, sourceInUse } from "../../utils/gameSources.ts";
 import type { ApiErrorResult, ArchiveInstallStatus, BepInExInstalled, DownloadSite, BulkUpdateResultItem, CompanionTool, CompanionToolInput, GameRecord, GameScreenshotsResponse, GameToolEngine, GameToolsResponse, LaunchMode, LaunchTarget, LibraryBackupSection, LocaleEmulatorStatus, LibrarySyncStatus, PlaySession, RenpyConsoleState, RenpyExtractOptions, RgssExtractOptions, StoreLink, UpdateBuild, UpdateStatusResponse, VersionEvent } from "../api";
 import { LAUNCH_MODE_OPTIONS } from "../../utils/launchMode";
-import { hasAvailableUpdate, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
+import { hasAvailableUpdate, updatesMuted, isArchived, isInstalled, isInstalledPath, isUpdateSkipped, isWishlisted, normalizeVersion, parseOwnership, resolveOwnership } from "../../utils/libraryGames";
 import { CONSERVATIVE_PLATFORM_CAPABILITIES } from "../../utils/platformPolicy";
 import { normalizePlayStatus, validateCustomPlayStatuses } from "../../utils/playStatus";
 import { HTML_PLAYER_FIRST_USE_NOTICE, resolveWebPlayer } from "../../utils/webPlayer";
@@ -996,7 +996,7 @@ export class MockBackend {
           ownership: resolveOwnership(parsedOwnership, exePath),
           publisher: "", release_date: "", translation_status: "", development_status: "", user_screenshots: [],
           personal_bookmarks: personalBookmarks,
-          match_excluded: false, match_rejections: [],
+          update_checks_off: false, match_excluded: false, match_rejections: [],
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
           version: String(args[3] || ""), links,
@@ -2246,10 +2246,11 @@ export class MockBackend {
         if (method === "open_dev_tools") return undefined;
         if (method === "check_all_updates") {
           const refreshInfo = args[1] === true;
-          const total = readMockGames().filter((game) =>
+          const checkedGames = readMockGames().filter((game) =>
             (refreshInfo ? game.f95_url : hasCheckSource(game)) &&
-            (!Array.isArray(args[0]) || args[0].includes(game.id)),
-          ).length;
+            (Array.isArray(args[0]) ? args[0].includes(game.id) : !updatesMuted(game)),
+          );
+          const total = checkedGames.length;
           // A full check (no id list) runs too, so the Updates page can show
           // its checked states; only a completed full check records its time.
           if (total) {
@@ -2312,15 +2313,17 @@ export class MockBackend {
               let error = "";
               let showErrors = false;
               try { showErrors = localStorage.getItem("wlib-mock-update-errors") === "1"; } catch { /* No storage: no preview errors. */ }
-              if (!refreshInfo && !Array.isArray(args[0]) && showErrors) {
+              if (!refreshInfo) {
                 const failures: Pick<BulkUpdateResultItem, "error" | "error_code" | "browser_fallback">[] = [
                   { error: "Rate limited by F95Zone; try again later.", error_code: "rate_limited" },
                   { error: "Thread not found; it may have been deleted or moved", error_code: "not_found" },
                   { error: "Login is required to access this thread. The wLib browser extension is not connected; keep the browser where it is installed open and try again.", error_code: "login_required", browser_fallback: "unavailable" },
                   { error: "[Errno -3] Temporary failure in name resolution", error_code: "scraper_error" },
                 ];
-                results = readMockGames().filter((game) => hasCheckSource(game)).map((game, index) => ({
+                if (Array.isArray(args[0]) || !showErrors) failures.length = 0;
+                results = checkedGames.map((game, index) => ({
                   id: game.id, title: game.title, current_version: game.version || "", latest_version: index < failures.length ? "" : game.latest_version || game.version || "",
+                  archived: isArchived(game), checks_off: !!game.update_checks_off, newly_finished: false, newly_abandoned: false,
                   has_update: index >= failures.length && hasAvailableUpdate(game), error: "", error_code: "",
                   ...(failures[index] ?? {}),
                 }));
@@ -3026,7 +3029,7 @@ export class MockBackend {
         }
         if (!hasCheckSource({ ...game, links: (game.links ?? []).filter(link => link.source !== "vndb") })) {
           // Only VNDB: values and a status, no version (check_game_for_updates).
-          return { success: true, mock: true, version: "", has_update: false, no_version: true, note: "Checked VNDB; no version to compare." };
+          return { success: true, mock: true, version: "", has_update: false, checks_off: !!game.update_checks_off, archived: isArchived(game), no_version: true, note: "Checked VNDB; no version to compare." };
         }
         const url = game.f95_url || "";
         // Mock scraper fallback failures (mirrors _build_scraper_error_payload).
@@ -3059,12 +3062,12 @@ export class MockBackend {
         }
         const completedIds = JSON.parse(localStorage.getItem("wlib-mock-completed-threads") || "[]") as unknown;
         const completed = Array.isArray(completedIds) && completedIds.includes(game.id);
-        const newlyFinished = completed && !game.thread_completed && isWishlisted(game);
+        const newlyFinished = !game.update_checks_off && completed && !game.thread_completed && isWishlisted(game);
         // Games listed in "wlib-mock-abandoned-threads" read as Abandoned, like the backend
-        // rule: only a known not Abandoned (0) state on a game that is not Archived reports.
+        // rule: only a known not Abandoned (0) state on a game that is not muted reports.
         const abandonedIds = JSON.parse(localStorage.getItem("wlib-mock-abandoned-threads") || "[]") as unknown;
         const abandoned = Array.isArray(abandonedIds) && abandonedIds.includes(game.id);
-        const newlyAbandoned = abandoned && game.thread_abandoned === 0 && normalizePlayStatus(game.play_status) !== "Archived";
+        const newlyAbandoned = abandoned && game.thread_abandoned === 0 && !updatesMuted(game);
         const abandonedState = abandoned ? 1 : game.thread_abandoned ?? null;
         const needsScreenshots = !(game.screenshots && game.screenshots.length);
         if (completed !== Boolean(game.thread_completed) || needsScreenshots || abandonedState !== (game.thread_abandoned ?? null)) {
@@ -3093,7 +3096,8 @@ export class MockBackend {
           latest_site: activeLc ? game.latest_site || (game.f95_url ? "f95" : "lc") : game.f95_url ? "f95" : "ryuugames",
           has_update: hasAvailableUpdate({ ...game, latest_version: version }),
           skipped: isUpdateSkipped({ ...game, latest_version: version }),
-          archived: normalizePlayStatus(game.play_status) === "Archived",
+          archived: isArchived(game),
+          checks_off: !!game.update_checks_off,
           newly_finished: newlyFinished,
           newly_abandoned: newlyAbandoned,
           metadata_updated: 0,

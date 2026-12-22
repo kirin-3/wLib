@@ -120,6 +120,7 @@ class GameRecord(TypedDict):
     thread_onhold: NotRequired[int | None]
     thread_abandoned: NotRequired[int | None]
     play_status: NotRequired[str]
+    update_checks_off: NotRequired[bool]
     launch_mode: NotRequired[str]
     launch_targets: NotRequired[list[LaunchTargetRecord]]
     thread_main_post_last_edit_at: NotRequired[str | None]

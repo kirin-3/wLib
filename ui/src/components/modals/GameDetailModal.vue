@@ -248,6 +248,7 @@ const isOpen = defineModel<boolean>({ required: true });
 const props = defineProps<{
   game: GameRecord | null;
   updateCheckState: UpdateCheckState;
+  toggleUpdateChecks: (game: GameRecord) => Promise<void>;
   isRunning?: boolean;
   backingUpSaves?: boolean;
   /** The game is moving or waits in the move queue: its file fields are read-only. */
@@ -1634,6 +1635,7 @@ const moreItems = computed<MoreMenuItem[]>(() => moreMenuItems({
   primaryPage: primaryPage.value,
   otherPages: otherThreadPages.value,
   canCheckUpdates: canCheckUpdates.value,
+  checksOff: !!props.game?.update_checks_off,
   checkingUpdates: props.updateCheckState.running,
   hasFiles: !!props.game && isInstalled(props.game),
   folder: props.game ? gameFolder(props.game.exe_path || "") : "",
@@ -1644,6 +1646,11 @@ const runMoreItem = (item: MoreMenuItem) => {
   if (item.disabled) return;
   const action = item.action;
   // Move, Uninstall and Remove close the menu themselves; the others give focus back to More.
+  if (action.kind === "toggle-checks") {
+    closePopover("actions");
+    if (props.game) void props.toggleUpdateChecks(props.game);
+    return;
+  }
   if (action.kind === "check-updates" || action.kind === "open" || action.kind === "copy" || action.kind === "open-folder") closePopover("actions");
   if (action.kind === "check-updates") requestUpdateCheck();
   else if (action.kind === "open-folder") void openGameFolder(action.path);
@@ -1814,6 +1821,7 @@ const hasUpdate = computed(() => hasAvailableUpdate({
   version: version.value,
   latest_version: latestVersion.value,
   skipped_version: skippedVersion.value,
+  update_checks_off: !!props.game?.update_checks_off,
   play_status: playStatus.value,
 }));
 const updateSkipped = computed(() => isUpdateSkipped({
@@ -1841,6 +1849,15 @@ const toggleSkippedVersion = async () => {
   if (props.game?.id !== gameId) return;
   if (next && updateSkipped.value) void nextTick(() => stopSkippingButton.value?.focus());
   else if (!next && !updateSkipped.value) void nextTick(() => updateMenu.value?.focus());
+};
+const resumeChecks = async () => {
+  const game = props.game;
+  if (!game?.update_checks_off) return;
+  await props.toggleUpdateChecks(game);
+  await nextTick();
+  if (props.game?.id === game.id && !props.game.update_checks_off) {
+    (updateMenu.value ?? actionsButton.value)?.focus();
+  }
 };
 const stopSkippingButton = useTemplateRef<HTMLButtonElement>("stopSkippingButton");
 const updateMenu = ref<InstanceType<typeof MenuButton> | null>(null);
@@ -4457,7 +4474,11 @@ const removeAttachment = async (name: string) => {
                 </template>
               </MenuButton>
               <!-- The update split button sits in the footer next to Play. -->
-              <template v-else-if="updateSkipped && !hasUpdate">
+              <template v-if="game?.update_checks_off">
+                <span class="text-sm" style="color: var(--text-secondary)">Update checks off</span>
+                <button type="button" class="modal-toolbar-action ui-action-btn" @click="resumeChecks">Resume update checks</button>
+              </template>
+              <template v-else-if="updateSkipped && !hasUpdate && !needsSetup">
                 <span class="text-sm" style="color: var(--text-secondary)">Version {{ skippedVersion }} skipped</span>
                 <button ref="stopSkippingButton" type="button" @click="toggleSkippedVersion"
                   :disabled="savingSkip" class="modal-toolbar-action ui-action-btn"

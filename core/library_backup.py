@@ -196,6 +196,7 @@ USER_STATE_FIELDS = (
     "finished_version",
     "last_played_version",
     "skipped_version",
+    database.UPDATE_CHECKS_OFF_COLUMN,
     "is_favorite",
     "rating",
     "rating_count",
@@ -308,6 +309,7 @@ BOOLEAN_GAME_FIELDS = (
     "is_favorite",
     database.METADATA_LOCKED_COLUMN,
     database.MATCH_EXCLUDED_COLUMN,
+    database.UPDATE_CHECKS_OFF_COLUMN,
 )
 INTEGER_GAME_FIELDS = ("playtime_seconds",)
 REAL_GAME_FIELDS = (

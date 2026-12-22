@@ -71,6 +71,7 @@ test("new collections and sortable table columns survive persistence", () => {
   const storage = new MemoryStorage();
   for (const filterCollection of [
     "Updates available",
+    "Update checks off",
     "New since finished",
     "Unplayed update",
     "Recently played",

@@ -740,7 +740,8 @@ def _status_events(
     counts.
     """
     if (
-        not before.status_known
+        game.get("update_checks_off")
+        or not before.status_known
         or not after.status.site
         or after.status.stale
         or before.status_policy != after.status.policy

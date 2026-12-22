@@ -542,8 +542,8 @@ const TONE_COLOR: Record<UpdateCheckTone, string> = {
 };
 
 const gamesWithNotes = computed(() => status.value.results.filter((result) => result.note));
-// Archived games are checked only when chosen; their update is not offered.
-const archivedResults = computed(() => status.value.results.filter((result) => result.archived && !result.error));
+// Muted games are checked only when chosen; their update is not offered.
+const mutedResults = computed(() => status.value.results.filter((result) => (result.archived || result.checks_off) && !result.error));
 
 const persistedUpdates = computed(() => {
   return games.value.filter((game) => !isPendingRemoval(game.id) && hasAvailableUpdate(game));
@@ -1590,9 +1590,9 @@ onUnmounted(() => {
           </div>
         </div>
 
-        <ul v-if="archivedResults.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">
-          <li v-for="result in archivedResults" :key="`archived-${result.id}`">
-            <span class="font-medium">{{ result.title }}</span> · Archived, so the update is not shown.<template v-if="result.latest_version"> Latest version: {{ result.latest_version }}.</template>
+        <ul v-if="mutedResults.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">
+          <li v-for="result in mutedResults" :key="`muted-${result.id}`">
+            <span class="font-medium">{{ result.title }}</span> · {{ result.archived ? "Archived" : "Update checks off" }}, so the update is not shown.<template v-if="result.latest_version"> Latest version: {{ result.latest_version }}.</template>
           </li>
         </ul>
         <ul v-if="gamesWithNotes.length" class="mb-3 space-y-1 text-xs" style="color: var(--text-muted)">

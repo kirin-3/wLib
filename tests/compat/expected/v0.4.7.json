@@ -108,6 +108,7 @@
     "title": "Compat Archived",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -219,6 +220,7 @@
     "title": "Compat Both Tie",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.9"
@@ -341,6 +343,7 @@
     "title": "Compat DLsite And F95",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "2.0"
@@ -452,6 +455,7 @@
     "title": "Compat F95 Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.1"
@@ -563,6 +567,7 @@
     "title": "Compat LC Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -674,6 +679,7 @@
     "title": "Compat Local Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -791,6 +797,7 @@
     "title": "Compat Ryuugames Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -902,6 +909,7 @@
     "title": "Compat User State",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.5"
@@ -1013,6 +1021,7 @@
     "title": "Compat Wishlist",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -1135,6 +1144,7 @@
     "title": "Compat Archived",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -1246,6 +1256,7 @@
     "title": "Compat Both Tie",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.9"
@@ -1368,6 +1379,7 @@
     "title": "Compat DLsite And F95",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "2.0"
@@ -1479,6 +1491,7 @@
     "title": "Compat F95 Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.1"
@@ -1590,6 +1603,7 @@
     "title": "Compat LC Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -1701,6 +1715,7 @@
     "title": "Compat Local Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -1818,6 +1833,7 @@
     "title": "Compat Ryuugames Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -1929,6 +1945,7 @@
     "title": "Compat User State",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.5"
@@ -2040,6 +2057,7 @@
     "title": "Compat Wishlist",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -2162,6 +2180,7 @@
     "title": "Compat Archived",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -2273,6 +2292,7 @@
     "title": "Compat Both Tie",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.9"
@@ -2395,6 +2415,7 @@
     "title": "Compat DLsite And F95",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "2.0"
@@ -2506,6 +2527,7 @@
     "title": "Compat F95 Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.1"
@@ -2617,6 +2639,7 @@
     "title": "Compat LC Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -2728,6 +2751,7 @@
     "title": "Compat Local Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -2845,6 +2869,7 @@
     "title": "Compat Ryuugames Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -2956,6 +2981,7 @@
     "title": "Compat User State",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.5"
@@ -3067,6 +3093,7 @@
     "title": "Compat Wishlist",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -3189,6 +3216,7 @@
     "title": "Compat Archived",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -3300,6 +3328,7 @@
     "title": "Compat Both Tie",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.9"
@@ -3422,6 +3451,7 @@
     "title": "Compat DLsite And F95",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "2.0"
@@ -3533,6 +3563,7 @@
     "title": "Compat F95 Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.1"
@@ -3644,6 +3675,7 @@
     "title": "Compat LC Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -3755,6 +3787,7 @@
     "title": "Compat Local Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""
@@ -3872,6 +3905,7 @@
     "title": "Compat Ryuugames Only",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "1.0"
@@ -3983,6 +4017,7 @@
     "title": "Compat User State",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": "0.5"
@@ -4094,6 +4129,7 @@
     "title": "Compat Wishlist",
     "tracking_policy": "",
     "translation_status": "",
+    "update_checks_off": 0,
     "user_f95_tags": "",
     "user_screenshots": "[]",
     "version": ""

@@ -258,7 +258,7 @@ class SyncMixin(ApiBase):
             self.source_resolver.enqueue(game_ids)
         checkable_ids = self._game_ids_with_version_source(game_ids) if game_ids else []
         if checkable_ids:
-            check_result = self.check_all_updates(checkable_ids, skip_archived=True)
+            check_result = self.check_all_updates(checkable_ids, skip_muted=True)
             if check_result.get("success"):
                 payload["metadata_check"] = "started"
             else:
@@ -321,7 +321,7 @@ class SyncMixin(ApiBase):
             self.source_resolver.enqueue(added_ids)
             metadata_check = (
                 "started"
-                if self.check_all_updates(added_ids, skip_archived=True).get("success")
+                if self.check_all_updates(added_ids, skip_muted=True).get("success")
                 else "busy"
             )
         self._refresh_synced_library()
