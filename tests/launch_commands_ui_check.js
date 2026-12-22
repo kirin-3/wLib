@@ -50,7 +50,7 @@ async page => {
     check((await dialog.getByTestId('launch-integrations-state').textContent()) === 'Commands wait for review', 'The Integrations summary names the review');
     const beforeField = dialog.getByTestId('launch-command-pre_launch_command');
     check(await beforeField.inputValue() === 'rclone sync remote:saves %game_dir%/save', 'Before field shows the imported command');
-    check((await dialog.getByTestId('game-launch-commands').textContent()).includes('not in the sandbox'), 'Help line says the command runs on the host');
+    check((await dialog.getByTestId('game-launch-commands').textContent()).includes('outside the sandbox'), 'Help line says the command runs on the host');
     await banner.scrollIntoViewIfNeeded();
     if (shots) await dialog.getByTestId('game-launch-commands').screenshot({ path: `${shots}/launch-commands-review-dark.png` });
     await dialog.getByTestId('launch-commands-allow').click();

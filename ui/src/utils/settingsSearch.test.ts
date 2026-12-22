@@ -47,3 +47,12 @@ test("section names outrank incidental labels while specific queries keep their 
   assert.deepEqual(matchSettings(registry, "steam provider").rowIds, ["provider"]);
   assert.deepEqual(matchSettings(registry, "download catalog").rowIds, ["catalog"]);
 });
+
+test("a phrase in the keywords counts like the label", () => {
+  const running = [{ id: "running-games", title: "Running games", rows: [
+    { id: "runner", label: "Default runner (Wine / Proton)", keywords: "wine path proton path" },
+    { id: "prefix", label: "Default Wine prefix path", keywords: "" },
+  ] }];
+  assert.deepEqual(matchSettings(running, "wine path").rowIds, ["runner", "prefix"]);
+  assert.deepEqual(matchSettings(running, "path wine").rowIds, ["prefix", "runner"]);
+});

@@ -118,7 +118,7 @@ test("unsupported hosts preserve stored Wine and Proton overrides", () => {
   });
 });
 
-test("Auto detect resolved to the RPGMaker Linux runner hides only the RTP installer and labels the option", () => {
+test("Auto detect resolved to the RPG Maker Linux runner hides only the RTP installer and labels the option", () => {
   const resolved = getAutoWineControlsVisibility({
     wineProtonSupported: true,
     launchMode: "auto",
@@ -161,7 +161,7 @@ test("Auto detect resolved to the RPGMaker Linux runner hides only the RTP insta
     "auto",
     true,
   );
-  assert.equal(options[0]?.label, "Auto detect → RPGMaker Linux runner");
+  assert.equal(options[0]?.label, "Auto detect → RPG Maker Linux runner");
 });
 
 test("the RTP installer shows only for RPG Maker games", () => {

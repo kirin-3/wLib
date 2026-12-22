@@ -10,6 +10,7 @@ import { computed, ref, watch } from "vue";
 import { api, type DownloadSite, type GameDownloadPolicyResponse } from "../services/api";
 import { useEventListener } from "../composables/useEventListener";
 import {
+  DOWNLOAD_POLICY_SITE_NAMES,
   editableOrder,
   gameOrderChoice,
   gamePolicySummary,
@@ -22,7 +23,7 @@ import {
   type GamePurchaseChoice,
 } from "../utils/downloadPolicy";
 import { notifyError, notifyUndo } from "../utils/toast";
-import DownloadOrderEditor from "./DownloadOrderEditor.vue";
+import SourceOrderEditor from "./SourceOrderEditor.vue";
 
 const props = defineProps<{
   gameId: number;
@@ -161,7 +162,7 @@ const choosePurchase = (value: string) => {
             <option value="custom">Custom order for this game</option>
           </select>
           <div v-if="orderChoice === 'custom'" class="space-y-2">
-            <DownloadOrderEditor v-model:order="draft" :off="offSites" :disabled="disabled"
+            <SourceOrderEditor v-model:order="draft" :names="DOWNLOAD_POLICY_SITE_NAMES" :off="offSites" :disabled="disabled"
               labelledby="game-download-order-label" testid="game-download-order-list" />
             <div class="flex flex-wrap gap-2">
               <button type="button" class="ui-card-btn ui-card-btn--primary" data-testid="game-download-order-apply"

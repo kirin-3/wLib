@@ -3,7 +3,6 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
   ONBOARDING_STEPS,
-  SCOPE_LABEL,
   catalogStepCopy,
   compactRailFor,
   createOnboardingController,
@@ -102,11 +101,9 @@ test("all eight site switches show, in provider order, each with its line", () =
   );
 });
 
-test("scope indicators name shared and device settings", () => {
-  assert.equal(sitesScope(false), "shared");
+test("the site switches are synced, or for this device with its own list", () => {
+  assert.equal(sitesScope(false), "synced");
   assert.equal(sitesScope(true), "device");
-  assert.equal(SCOPE_LABEL.shared, "All your devices");
-  assert.equal(SCOPE_LABEL.device, "This device");
 });
 
 test("Find LewdCorner threads depends only on LewdCorner, and notes the catalog", () => {

@@ -1179,6 +1179,8 @@ class SettingsMixin(ApiBase):
             if queue_values:
                 self._download_queue.apply_settings()
         except (OSError, sqlite3.Error, TypeError, ValueError, OverflowError) as exc:
+            # The page shows plain words for common causes, so keep the raw one here.
+            print(f"[wLib] Could not save settings: {type(exc).__name__}: {exc}")
             return {"success": False, "error": str(exc) or "Could not save settings"}
         return {"success": True}
 

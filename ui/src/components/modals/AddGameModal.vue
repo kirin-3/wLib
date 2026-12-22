@@ -615,7 +615,7 @@ const loadRpgmakerLinuxRunnerStatus = async () => {
     rpgmakerLinuxRunnerAvailable.value =
       !!settings?.rpgmaker_linux_runner_status?.available;
   } catch (e) {
-    console.error("Failed to load RPGMaker Linux runner status", e);
+    console.error("Failed to load RPG Maker Linux runner status", e);
     rpgmakerLinuxRunnerAvailable.value = false;
   }
 };

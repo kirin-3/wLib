@@ -39,16 +39,6 @@ export const editableOrder = (order: readonly DownloadSite[] | undefined): Downl
   return [...first, ...DOWNLOAD_POLICY_SITES.filter(site => !first.includes(site))];
 };
 
-/** The order with `site` moved one step (`delta` -1 up, 1 down); unchanged at an end. */
-export function moveSite(order: readonly DownloadSite[], site: DownloadSite, delta: -1 | 1): DownloadSite[] {
-  const next = [...order];
-  const index = next.indexOf(site);
-  const target = index + delta;
-  if (index < 0 || target < 0 || target >= next.length) return next;
-  [next[index], next[target]] = [next[target] as DownloadSite, site];
-  return next;
-}
-
 export const sameOrder = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((site, index) => site === b[index]);
 

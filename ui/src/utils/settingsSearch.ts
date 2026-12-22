@@ -32,7 +32,8 @@ export function matchSettings(sections: SettingsSearchSection[], query: string) 
       const direct = label + " " + row.keywords.toLowerCase();
       const all = direct + " " + title + " " + (row.context || "").toLowerCase();
       if (!terms.every(term => all.includes(term))) continue;
-      const score = terms.every(term => label.includes(term)) ? 3 :
+      // A phrase in the keywords ("wine path") was put there for this row, so it counts like the label.
+      const score = terms.every(term => label.includes(term)) || (terms.length > 1 && row.keywords.toLowerCase().includes(phrase)) ? 3 :
         terms.every(term => direct.includes(term)) ? 2 : 0;
       matches.push({ id: row.id, score });
     }

@@ -4268,16 +4268,35 @@ def referenced_cover_local_names() -> set[str]:
         return {row[0] for row in rows}
 
 
-def set_sandbox_for_all_games(enabled: bool) -> int:
-    """Set the next-launch sandbox preference and count only changed games."""
+def set_sandbox_for_all_games(enabled: bool) -> list[int]:
+    """Set the next-launch sandbox preference; return the IDs of the changed games.
+
+    The preference is on or off, so these games had the opposite value before:
+    `set_sandbox_for_games(ids, not enabled)` restores exactly the old choices.
+    """
     value = _coerce_bool_int(enabled)
     with closing(get_connection()) as conn:
-        cursor = conn.execute(
-            "UPDATE games SET sandbox_enabled = ? WHERE sandbox_enabled IS NOT ?",
-            (value, value),
+        rows = cast(
+            list[tuple[int]],
+            conn.execute(
+                "UPDATE games SET sandbox_enabled = ? WHERE sandbox_enabled IS NOT ? RETURNING id",
+                (value, value),
+            ).fetchall(),
         )
         conn.commit()
-        return cursor.rowcount
+    return [row[0] for row in rows]
+
+
+def set_sandbox_for_games(game_ids: Sequence[int], enabled: bool) -> int:
+    """Set the next-launch sandbox preference of these games; return how many changed."""
+    value = _coerce_bool_int(enabled)
+    with closing(get_connection()) as conn:
+        cursor = conn.executemany(
+            "UPDATE games SET sandbox_enabled = ? WHERE id = ? AND sandbox_enabled IS NOT ?",
+            [(value, game_id, value) for game_id in game_ids],
+        )
+        conn.commit()
+        return max(cursor.rowcount, 0)
 
 
 def normalize_note_links(value: object) -> list[dict[str, str]]:
@@ -6952,6 +6971,22 @@ def list_steam_shortcuts(account_id: str) -> list[dict[str, object]]:
         return [
             {str(key): cast(object, row[key]) for key in row.keys()} for row in rows
         ]
+
+
+def count_steam_shortcuts(account_id: str) -> tuple[int, int]:
+    """Games with a shortcut in Steam now, and how many of them are not marked."""
+    with closing(get_connection()) as conn:
+        row = cast(
+            tuple[int, int | None],
+            conn.execute(
+                """SELECT COUNT(*), SUM(COALESCE(games.steam_shortcut, 0) = 0)
+                FROM steam_shortcuts JOIN games ON games.id = steam_shortcuts.game_id
+                WHERE account_id = ?
+                AND state IN ('linked', 'pending_update', 'pending_removal')""",
+                (account_id,),
+            ).fetchone(),
+        )
+    return row[0], row[1] or 0
 
 
 def put_steam_shortcut(

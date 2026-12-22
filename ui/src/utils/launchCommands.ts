@@ -116,13 +116,41 @@ export const launchCommandError = (value: string, windows: boolean): string => {
   return program.length && program[0]?.trim() ? "" : "The command names no program";
 };
 
-/** The help line under each command field. */
-export const LAUNCH_COMMAND_HELP =
-  "Runs on this computer, not in the sandbox or Wine, without a shell. %game_dir% and %game_exe% are replaced; WLIB_GAME_ID, WLIB_GAME_TITLE, WLIB_GAME_VERSION, WLIB_GAME_DIR and WLIB_GAME_EXE are set (After exit also WLIB_PLAY_SECONDS).";
+/** The help line of the command fields, in Settings (every game) and in Game Detail (one game). */
+export const LAUNCH_COMMAND_HELP = {
+  everyGame: "Start a program or script on this computer before and after every game, outside the sandbox and Wine.",
+  oneGame: "Start a program or script on this computer before and after this game, outside the sandbox and Wine.",
+} as const;
+
+/** Replaced in the command line; the same names as build_invocation() in core/launch_commands.py. */
+export const LAUNCH_COMMAND_PLACEHOLDERS = [
+  { name: "%game_dir%", text: "The folder of the game" },
+  { name: "%game_exe%", text: "The program file of the game" },
+] as const;
+
+/** Set in the environment of the started program; the same names as build_invocation(). */
+export const LAUNCH_COMMAND_ENVIRONMENT = [
+  { name: "WLIB_GAME_ID", text: "The number of the game in wLib" },
+  { name: "WLIB_GAME_TITLE", text: "Its title" },
+  { name: "WLIB_GAME_VERSION", text: "The version that you play" },
+  { name: "WLIB_GAME_DIR", text: "The same as %game_dir%" },
+  { name: "WLIB_GAME_EXE", text: "The same as %game_exe%" },
+  { name: "WLIB_PLAY_SECONDS", text: "How long you played, in seconds (only After exit)" },
+] as const;
+
+/** So that Settings search finds the command fields by a variable name. */
+export const LAUNCH_COMMAND_VARIABLE_KEYWORDS =
+  `variables ${[...LAUNCH_COMMAND_PLACEHOLDERS, ...LAUNCH_COMMAND_ENVIRONMENT].map((item) => item.name.toLowerCase()).join(" ")}`;
+
+/** An example command, shown in an empty field. */
+export const launchCommandExample = (field: "pre_launch_command" | "post_exit_command", windows: boolean): string => {
+  if (field === "pre_launch_command") return windows ? "C:\\Scripts\\mount-saves.bat" : "/home/me/mount-saves.sh";
+  return windows ? 'C:\\Scripts\\backup.bat "%game_dir%"' : '/home/me/backup.sh "%game_dir%"';
+};
 
 export interface LaunchCommandFailure {
   message: string;
-  /** "game": open the game's Launch tab; "settings": open Settings → Launch commands. */
+  /** "game": open the game's Launch tab; "settings": open Settings → Running games → Launch commands. */
   open: "game" | "settings" | null;
 }
 

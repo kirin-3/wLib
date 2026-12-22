@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+/** "Name (123456)": two accounts can have the same name. Only the number when Steam has no name for it. */
+export const steamAccountLabel = (account: string, names: Record<string, string> | undefined): string =>
+  names?.[account] ? `${names[account]} (${account})` : account;
+
 export const steamStateLabel = (state?: string): string => ({
   linked: "In Steam",
   pending_add: "Waiting for Steam to close",

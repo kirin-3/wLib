@@ -161,7 +161,7 @@ const onDrop = (event: DragEvent) => {
             </button>
           </div>
         </div>
-        <FieldSaveFeedback v-if="nameSave.state.value !== 'idle'" :state="nameSave.state.value" :error="nameSave.error.value" />
+        <FieldSaveFeedback v-if="nameSave.state.value !== 'idle'" :state="nameSave.state.value" :error="nameSave.error.value" :retry="nameSave.retry.value" />
         <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style="color: var(--text-muted)">
           <span class="inline-flex items-center gap-2">
             <label :for="madeForId">Made for</label>
@@ -179,7 +179,7 @@ const onDrop = (event: DragEvent) => {
           <span>{{ targetText(mod.target) }}</span>
           <span v-if="mod.recipe" data-testid="mod-recipe-name">From recipe: {{ mod.recipe.name }}</span>
         </div>
-        <FieldSaveFeedback v-if="madeForSave.state.value !== 'idle'" :state="madeForSave.state.value" :error="madeForSave.error.value" />
+        <FieldSaveFeedback v-if="madeForSave.state.value !== 'idle'" :state="madeForSave.state.value" :error="madeForSave.error.value" :retry="madeForSave.retry.value" />
         <!-- Notes and shared files in one tight block: the 36px summaries already space the lines. -->
         <div v-if="notes.length || mod.shares.length" class="mod-extra">
           <ul v-if="notes.length">

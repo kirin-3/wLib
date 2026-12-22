@@ -1,11 +1,13 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
 import { useSettingsRowVisibility } from "../utils/settingsVisibility";
-import { onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { IconCircleCheck, IconLoader2 } from "@tabler/icons-vue";
-import { api, onWebviewReady, type DownloadAccounts } from "../services/api";
+import { api, type DownloadAccounts } from "../services/api";
 import { notify, notifyError } from "../utils/toast";
+import { useSettingsGroupLoad } from "../composables/useSettingsGroupLoad";
 import { useSitesOff } from "../composables/useSitesOff";
+import { accountsSummary, type AccountHost } from "../utils/settingsSummary";
 import SettingsGroup from "./settings/SettingsGroup.vue";
 
 const settingsRowVisible = useSettingsRowVisibility();
@@ -18,7 +20,8 @@ const megaCode = ref("");
 const megaNeedsCode = ref(false);
 const rpdlUsername = ref("");
 const rpdlPassword = ref("");
-const busy = ref<"" | "pixeldrain" | "mega" | "rpdl" | "dlsite">("");
+const busy = ref<"" | AccountHost>("");
+const failed = ref<AccountHost[]>([]);
 // The DLsite row is hidden while DLsite is turned off in Settings → Sources.
 const sitesOff = useSitesOff();
 
@@ -27,10 +30,18 @@ const refresh = async () => {
   catch (error) { console.error("Could not load file host accounts", error); }
 };
 
-const run = async (host: "pixeldrain" | "mega" | "rpdl" | "dlsite", action: () => Promise<void>) => {
+const { failed: loadFailed } = useSettingsGroupLoad("File host accounts", async () => {
+  accounts.value = await api.getDownloadAccounts();
+});
+
+const run = async (host: AccountHost, action: () => Promise<void>) => {
   busy.value = host;
+  failed.value = failed.value.filter((name) => name !== host);
   try { await action(); }
-  catch (error) { notifyError(error instanceof Error ? error.message : String(error)); }
+  catch (error) {
+    failed.value = [...failed.value, host];
+    notifyError(error instanceof Error ? error.message : String(error));
+  }
   finally { busy.value = ""; await refresh(); }
 };
 
@@ -97,11 +108,27 @@ const openPage = async (url: string) => {
   }
 };
 
-onMounted(() => onWebviewReady(() => { void refresh(); }));
+// What a closed group must not hide: a sign-in that failed, waits for a code or was left half done.
+const unfinished = computed<AccountHost[]>(() => {
+  const typed: [AccountHost, string][] = [
+    ["pixeldrain", pixeldrainKey.value],
+    ["mega", megaPassword.value],
+    ["rpdl", rpdlPassword.value],
+  ];
+  return typed.filter(([host, text]) => text.trim() && !accounts.value?.[host]?.connected).map(([host]) => host);
+});
+const summary = computed(() => accountsSummary({
+  accounts: accounts.value,
+  failedToLoad: loadFailed.value,
+  unfinished: unfinished.value,
+  failed: failed.value,
+  megaNeedsCode: megaNeedsCode.value && !accounts.value?.mega.connected,
+  dlsiteOff: sitesOff.value.includes("dlsite"),
+}));
 </script>
 
 <template>
-  <SettingsGroup id="file-hosts" title="File host accounts">
+  <SettingsGroup id="file-hosts" title="File host accounts" :summary="summary.text" :attention="summary.attention">
     <p data-settings-row="file-hosts-intro" data-settings-bound v-show="settingsRowVisible('file-hosts-intro')" class="text-xs" style="color:var(--text-muted)">
       In-app update downloads use these accounts, so your premium speed and transfer quota apply. They stay on this device and are never included in backups or sync.
     </p>
@@ -113,16 +140,16 @@ onMounted(() => onWebviewReady(() => { void refresh(); }));
           <p v-if="accounts?.pixeldrain.connected" class="text-xs mt-1 flex items-center gap-1" style="color:var(--text-muted)">
             <IconCircleCheck class="w-3.5 h-3.5" />Connected as {{ accounts.pixeldrain.username }}
           </p>
-          <p v-else class="text-xs mt-1" style="color:var(--text-muted)">
+          <p v-else id="file-hosts-pixeldrain-help" class="text-xs mt-1" style="color:var(--text-muted)">
             Paste an API key from
             <button type="button" class="ui-card-btn ui-card-btn--link" @click="openPage('https://pixeldrain.com/user/api_keys')">pixeldrain.com/user/api_keys</button>.
           </p>
         </div>
-        <button v-if="accounts?.pixeldrain.connected" class="ui-card-btn" :disabled="busy === 'pixeldrain'" @click="disconnectPixeldrain">Disconnect</button>
+        <button v-if="accounts?.pixeldrain.connected" class="ui-card-btn" :disabled="busy === 'pixeldrain'" aria-label="Disconnect Pixeldrain" @click="disconnectPixeldrain">Disconnect</button>
       </div>
       <form v-if="accounts && !accounts.pixeldrain.connected" class="flex flex-wrap gap-2" @submit.prevent="connectPixeldrain">
-        <input v-model="pixeldrainKey" type="password" autocomplete="off" class="settings-input flex-1 min-w-[12rem] font-mono" placeholder="API key" aria-label="Pixeldrain API key" />
-        <button type="submit" class="ui-card-btn ui-card-btn--primary" :disabled="busy === 'pixeldrain' || !pixeldrainKey.trim()">
+        <input v-model="pixeldrainKey" type="password" autocomplete="off" class="settings-input flex-1 min-w-[12rem] font-mono" placeholder="API key" aria-label="Pixeldrain API key" aria-describedby="file-hosts-pixeldrain-help" />
+        <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Connect Pixeldrain" :disabled="busy === 'pixeldrain' || !pixeldrainKey.trim()">
           <IconLoader2 v-if="busy === 'pixeldrain'" class="w-3.5 h-3.5 animate-spin" />Connect
         </button>
       </form>
@@ -135,18 +162,18 @@ onMounted(() => onWebviewReady(() => { void refresh(); }));
           <p v-if="accounts?.mega.connected" class="text-xs mt-1 flex items-center gap-1" style="color:var(--text-muted)">
             <IconCircleCheck class="w-3.5 h-3.5" />Signed in as {{ accounts.mega.email }}
           </p>
-          <p v-else class="text-xs mt-1" style="color:var(--text-muted)">
+          <p v-else id="file-hosts-mega-help" class="text-xs mt-1" style="color:var(--text-muted)">
             wLib keeps only the session, not your password. Signing out ends the session.
           </p>
         </div>
-        <button v-if="accounts?.mega.connected" class="ui-card-btn" :disabled="busy === 'mega'" @click="disconnectMega">Sign out</button>
+        <button v-if="accounts?.mega.connected" class="ui-card-btn" :disabled="busy === 'mega'" aria-label="Sign out of MEGA" @click="disconnectMega">Sign out</button>
       </div>
       <form v-if="accounts && !accounts.mega.connected" class="grid gap-2 sm:grid-cols-2" @submit.prevent="connectMega">
         <input v-model="megaEmail" type="email" autocomplete="username" class="settings-input" placeholder="Email" aria-label="MEGA email" />
-        <input v-model="megaPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="MEGA password" />
+        <input v-model="megaPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="MEGA password" aria-describedby="file-hosts-mega-help" />
         <input v-if="megaNeedsCode" v-model="megaCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" class="settings-input font-mono" placeholder="6-digit code" aria-label="MEGA two-factor code" />
         <div class="flex items-center sm:col-span-2">
-          <button type="submit" class="ui-card-btn ui-card-btn--primary" :disabled="busy === 'mega' || !megaEmail.trim() || !megaPassword || (megaNeedsCode && megaCode.trim().length !== 6)">
+          <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Sign in to MEGA" :disabled="busy === 'mega' || !megaEmail.trim() || !megaPassword || (megaNeedsCode && megaCode.trim().length !== 6)">
             <IconLoader2 v-if="busy === 'mega'" class="w-3.5 h-3.5 animate-spin" />Sign in
           </button>
         </div>
@@ -164,17 +191,17 @@ onMounted(() => onWebviewReady(() => { void refresh(); }));
             Needed to download RPDL torrents. No account yet?
             <button type="button" class="ui-card-btn ui-card-btn--link" @click="openPage('https://dl.rpdl.net/register')">Sign up on RPDL</button>.
           </p>
-          <p class="text-xs mt-1" style="color:var(--text-muted)">
+          <p id="file-hosts-rpdl-help" class="text-xs mt-1" style="color:var(--text-muted)">
             wLib stores your RPDL password on this device, so it can renew the session without asking. Signing out removes it.
           </p>
         </div>
-        <button v-if="accounts?.rpdl?.connected" class="ui-card-btn" :disabled="busy === 'rpdl'" @click="disconnectRpdl">Sign out</button>
+        <button v-if="accounts?.rpdl?.connected" class="ui-card-btn" :disabled="busy === 'rpdl'" aria-label="Sign out of RPDL" @click="disconnectRpdl">Sign out</button>
       </div>
       <form v-if="accounts && !accounts.rpdl?.connected" class="grid gap-2 sm:grid-cols-2" @submit.prevent="connectRpdl">
         <input v-model="rpdlUsername" type="text" autocomplete="username" class="settings-input" placeholder="Username or email" aria-label="RPDL username" />
-        <input v-model="rpdlPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="RPDL password" />
+        <input v-model="rpdlPassword" type="password" autocomplete="current-password" class="settings-input" placeholder="Password" aria-label="RPDL password" aria-describedby="file-hosts-rpdl-help" />
         <div class="flex items-center sm:col-span-2">
-          <button type="submit" class="ui-card-btn ui-card-btn--primary" :disabled="busy === 'rpdl' || !rpdlUsername.trim() || !rpdlPassword">
+          <button type="submit" class="ui-card-btn ui-card-btn--primary" aria-label="Sign in to RPDL" :disabled="busy === 'rpdl' || !rpdlUsername.trim() || !rpdlPassword">
             <IconLoader2 v-if="busy === 'rpdl'" class="w-3.5 h-3.5 animate-spin" />Sign in
           </button>
         </div>
@@ -199,8 +226,8 @@ onMounted(() => onWebviewReady(() => { void refresh(); }));
           </p>
         </div>
         <div class="flex flex-wrap gap-2">
-          <button v-if="accounts?.dlsite?.connected || accounts?.dlsite?.expired" class="ui-card-btn" :disabled="busy === 'dlsite'" @click="disconnectDlsite">Sign out</button>
-          <button v-if="accounts && !accounts.dlsite?.connected" type="button" class="ui-card-btn ui-card-btn--primary" :disabled="busy === 'dlsite'" @click="connectDlsite">
+          <button v-if="accounts?.dlsite?.connected || accounts?.dlsite?.expired" class="ui-card-btn" :disabled="busy === 'dlsite'" aria-label="Sign out of DLsite" @click="disconnectDlsite">Sign out</button>
+          <button v-if="accounts && !accounts.dlsite?.connected" type="button" class="ui-card-btn ui-card-btn--primary" :aria-label="busy === 'dlsite' ? undefined : accounts.dlsite?.expired ? 'Sign in again to DLsite' : 'Sign in to DLsite'" :disabled="busy === 'dlsite'" @click="connectDlsite">
             <IconLoader2 v-if="busy === 'dlsite'" class="w-3.5 h-3.5 animate-spin" />{{ busy === 'dlsite' ? "Waiting for the sign-in window…" : accounts.dlsite?.expired ? "Sign in again" : "Sign in" }}
           </button>
         </div>

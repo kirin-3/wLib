@@ -8,6 +8,8 @@ import type { UmuStatus, UmuJobStatus } from '../services/api';
 import SettingsGroup from "./settings/SettingsGroup.vue";
 import SettingsHelpLink from "./settings/SettingsHelpLink.vue";
 import type { UmuReadiness } from "../utils/settingsReadiness";
+import { loadingSummary, type GroupSummary } from "../utils/settingsSummary";
+import { formatSize } from "../utils/torrentDownloads";
 
 const props = defineProps<{
   /** true when the default runner is a Proton build (umu is then needed to launch); null while unknown. */
@@ -21,6 +23,7 @@ const umu = ref<UmuStatus>({});
 const download = ref<UmuJobStatus>({});
 const runtime = ref<UmuJobStatus>({});
 const error = ref('');
+const loaded = ref(false);
 let timer: ReturnType<typeof setTimeout> | undefined;
 let disposed = false;
 const refresh = async () => {
@@ -30,6 +33,8 @@ const refresh = async () => {
     const [u, d, r] = await Promise.all([api.getUmuStatus(), api.getUmuDownloadStatus(), api.getUmuRuntimeStatus()]);
     if (disposed) return;
     umu.value = u; download.value = d; runtime.value = r;
+    loaded.value = true;
+    error.value = '';
     emit('status', { installed: !!u.path, python3: u.python3 !== false, runtimeReady: !!r.ready, busy: !!(d.running || r.running) });
     if (d.running || r.running) timer = setTimeout(() => { void refresh(); }, 1000);
   } catch (e) { error.value = String(e); }
@@ -43,7 +48,7 @@ const start = async (action: () => Promise<{ success?: boolean; error?: string }
   } catch (e) { error.value = String(e); }
 };
 const percent = (job: UmuJobStatus) => job.total ? Math.min(100, Math.round((job.done || 0) / job.total * 100)) : null;
-const bytes = (size: number | undefined) => `${((size || 0) / 1048576).toFixed(1)} MiB`;
+const bytes = (size: number | undefined) => formatSize(size || 0);
 const prepareMessages: Record<string, string> = {
   disk: 'Runtime preparation failed: not enough disk space.',
   network: 'Runtime preparation failed: no network connection. Connect to the internet and try again.',
@@ -58,16 +63,20 @@ const runtimeMessage = computed(() => {
 // The runtime that umu needs follows the default runner: the page calls this after the runner is saved.
 defineExpose({ refresh });
 // umu is optional while the default runner is Wine; warn only when Proton needs it.
-const summary = computed(() => {
-  if (download.value.running || runtime.value.running) return 'Setting up…';
-  if (error.value || download.value.error || runtime.value.error) return 'Setup failed';
-  if (umu.value.python3 === false) return 'Needs Python 3';
-  if (!umu.value.path) return props.required ? 'Setup required' : 'Optional · not installed';
-  return runtime.value.ready ? 'Ready' : 'Runtime not prepared';
+const summary = computed((): GroupSummary => {
+  const loading = loadingSummary(loaded.value, !!error.value);
+  if (loading) return loading;
+  if (download.value.running || runtime.value.running) return { text: 'Setting up…', attention: false };
+  if (error.value || download.value.error || runtime.value.error) return { text: 'Setup failed', attention: true };
+  if (umu.value.path && runtime.value.ready && umu.value.python3 !== false) return { text: 'Ready', attention: false };
+  const text = umu.value.python3 === false ? 'Needs Python 3'
+    : umu.value.path ? 'Runtime not prepared' : props.required ? 'Setup required' : 'Optional · not installed';
+  return { text, attention: !!props.required };
 });
-const umuTone = computed(() => umu.value.path ? 'ok' : props.required ? 'warn' : '');
+const umuTone = computed(() => umu.value.path ? 'ok' : props.required && loaded.value ? 'warn' : '');
 const umuText = computed(() => {
   if (umu.value.path) return `${umu.value.source === 'system' ? 'System' : 'wLib download'}: ${umu.value.path}${umu.value.version ? ` (${umu.value.version})` : ''}`;
+  if (!loaded.value) return error.value ? 'Could not check.' : 'Checking…';
   return props.required ? 'Not installed. Your Proton runner needs it.' : 'Optional · not installed. Only needed for Proton.';
 });
 onMounted(() => onWebviewReady(() => { void refresh(); }));
@@ -75,18 +84,18 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 </script>
 
 <template>
-  <SettingsGroup id="umu" title="Proton (umu)" :summary="summary">
+  <SettingsGroup id="umu" title="Proton (umu)" :summary="summary.text" :attention="summary.attention">
     <template #description>umu-launcher runs Proton outside Steam. Wine games do not need it.</template>
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="proton-through-umu-launcher" /></template>
 
-    <div data-settings-row="umu-static-0" data-settings-bound v-show="settingsRowVisible('umu-static-0')" class="grid gap-3 sm:grid-cols-2">
+    <div data-settings-row="umu-static-0" data-settings-bound v-show="settingsRowVisible('umu-static-0')" class="settings-columns gap-3">
       <div class="flex items-start gap-3 min-w-0">
         <span class="ui-status-badge" :class="umuTone ? `ui-status-badge--${umuTone}` : ''" aria-hidden="true">
           <IconCircleCheck v-if="umu.path" class="w-4 h-4" /><IconAlertTriangle v-else-if="umuTone === 'warn'" class="w-4 h-4" /><IconDownload v-else class="w-4 h-4" />
         </span>
         <div class="min-w-0">
           <h5 class="text-sm font-medium" style="color:var(--text-primary)">umu-launcher</h5>
-          <p class="text-xs mt-1 break-all" style="color:var(--text-muted)">
+          <p class="text-xs mt-1 [overflow-wrap:anywhere]" style="color:var(--text-muted)">
             {{ umuText }}
           </p>
         </div>
@@ -136,8 +145,8 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
         <IconLoader2 v-if="download.running" class="w-3.5 h-3.5 animate-spin" /><IconDownload v-else class="w-3.5 h-3.5" />{{ download.running ? 'Downloading…' : 'Download umu' }}
       </button>
       <button class="ui-card-btn" :class="{ 'ui-card-btn--primary': required && !!umu.path && !runtime.ready }" :data-readiness-target="umu.path ? '' : undefined" :disabled="!umu.path || runtime.running || download.running" @click="start(() => api.prepareUmuRuntime())">{{ runtime.ready ? 'Update runtime' : 'Prepare runtime' }}</button>
-      <button v-if="runtime.running" class="ui-card-btn" @click="start(() => api.cancelUmuRuntimePrepare())">Cancel</button>
-      <button class="ui-card-btn" @click="refresh"><IconRefresh class="w-3.5 h-3.5" />Recheck</button>
+      <button v-if="runtime.running" class="ui-card-btn" aria-label="Cancel: Prepare runtime" @click="start(() => api.cancelUmuRuntimePrepare())">Cancel</button>
+      <button class="ui-card-btn" aria-label="Check again: umu-launcher and runtime" @click="refresh"><IconRefresh class="w-3.5 h-3.5" />Check again</button>
     </div>
   </SettingsGroup>
 </template>

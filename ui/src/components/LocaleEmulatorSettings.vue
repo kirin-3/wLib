@@ -1,10 +1,12 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref } from 'vue';
 import { IconAlertTriangle, IconDownload, IconCircleCheck, IconExternalLink, IconLoader2, IconRefresh } from '@tabler/icons-vue';
-import { api, onWebviewReady } from '../services/api';
+import { api } from '../services/api';
 import type { LocaleEmulatorStatus } from '../services/api';
 import { LOCALE_EMULATOR_RELEASES_URL, localeEmulatorStatusMessage, saveLocaleEmulatorPath } from '../utils/localeEmulator';
+import { useSettingsGroupLoad } from '../composables/useSettingsGroupLoad';
+import { loadingSummary } from '../utils/settingsSummary';
 import { useSettingsRowVisibility } from '../utils/settingsVisibility';
 import { notifyError } from '../utils/toast';
 import SettingsGroup from './settings/SettingsGroup.vue';
@@ -47,21 +49,21 @@ const choosePath = async () => {
 };
 const openPage = () => { void api.openInBrowser(LOCALE_EMULATOR_RELEASES_URL); };
 
-onMounted(() => onWebviewReady(() => {
-  void (async () => {
-    try {
-      const [state, settings] = await Promise.all([api.getLocaleEmulatorStatus(), api.getSettings()]);
-      if (disposed) return;
-      status.value = state;
-      customPath.value = settings.locale_emulator_path;
-    } catch (e) { notifyError(String(e)); }
-  })();
-}));
+const { failed } = useSettingsGroupLoad('Japanese locale', async () => {
+  const [state, settings] = await Promise.all([api.getLocaleEmulatorStatus(), api.getSettings()]);
+  if (disposed) return;
+  status.value = state;
+  customPath.value = settings.locale_emulator_path;
+});
+const summary = computed(() => loadingSummary(!!status.value, failed.value) ?? {
+  text: statusTone.value === 'ok' ? 'Locale Emulator ready' : statusTone.value === 'warn' ? 'Check Locale Emulator' : 'Locale Emulator not installed',
+  attention: statusTone.value === 'warn',
+});
 onUnmounted(() => { disposed = true; });
 </script>
 
 <template>
-  <SettingsGroup id="windows-tools" title="Japanese locale" :summary="!status ? 'Checking…' : status.status === 'ready' ? 'Locale Emulator ready' : status.status === 'missing' ? 'Locale Emulator not detected' : 'Check Locale Emulator'">
+  <SettingsGroup id="windows-tools" title="Japanese locale" :summary="summary.text" :attention="summary.attention">
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="windows" /></template>
     <div data-settings-row="windows-tools-static-1" data-settings-bound data-keywords="locale emulator japanese leproc mojibake" v-show="settingsRowVisible('windows-tools-static-1')"
       class="ui-card-row space-y-3">
@@ -79,20 +81,20 @@ onUnmounted(() => { disposed = true; });
               Starts games that have "Run with Locale Emulator" on with a Japanese locale, so their text shows correctly.
               Some 64-bit games do not work with it; turn the option off for a game that does not start.
             </p>
-            <p class="text-xs mt-1 break-all" style="color: var(--text-muted)" data-testid="locale-emulator-status">{{ statusText }}</p>
+            <p class="text-xs mt-1 [overflow-wrap:anywhere]" style="color: var(--text-muted)" data-testid="locale-emulator-status">{{ statusText }}</p>
           </div>
         </div>
-        <button class="ui-card-btn shrink-0" :disabled="busy" @click="recheck"><IconRefresh class="w-3.5 h-3.5" />Check again</button>
+        <button class="ui-card-btn shrink-0" aria-label="Check again: Locale Emulator" :disabled="busy" @click="recheck"><IconRefresh class="w-3.5 h-3.5" />Check again</button>
       </div>
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div class="min-w-0">
           <h5 class="text-sm font-medium" style="color: var(--text-primary)">LEProc.exe</h5>
           <p class="text-xs mt-1 font-mono break-all" style="color: var(--text-muted)" data-testid="locale-emulator-path">{{ customPath || 'Use the detected installation' }}</p>
         </div>
-        <div class="flex flex-wrap gap-2 shrink-0">
-          <button class="ui-card-btn" @click="openPage"><IconExternalLink class="w-3.5 h-3.5" />Open official page</button>
+        <div class="flex flex-wrap gap-2">
+          <button class="ui-card-btn" aria-label="Open official page: Locale Emulator" @click="openPage"><IconExternalLink class="w-3.5 h-3.5" />Open official page</button>
           <button class="ui-card-btn" :disabled="busy" @click="choosePath">Choose LEProc.exe</button>
-          <button v-if="customPath" class="ui-card-btn" :disabled="busy" @click="savePath('')">Clear</button>
+          <button v-if="customPath" class="ui-card-btn" aria-label="Clear the custom LEProc.exe" :disabled="busy" @click="savePath('')">Clear</button>
         </div>
       </div>
     </div>

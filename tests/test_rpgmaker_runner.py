@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Tests for RPGMaker Linux runner install folder, engine rules, and installers."""
+"""Tests for RPG Maker Linux runner install folder, engine rules, and installers."""
 
 from __future__ import annotations
 
@@ -27,7 +27,7 @@ from core.rpgmaker_runner import (
 
 # The runner is Linux-only. These tests use HOME, POSIX paths and exec bits.
 pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="RPGMaker Linux runner is Linux-only"
+    sys.platform == "win32", reason="RPG Maker Linux runner is Linux-only"
 )
 
 
@@ -702,7 +702,7 @@ def test_api_rpgmaker_runner_install_concurrency_stage_and_error(
 
     def fake_install_runner(progress=None):
         if progress:
-            progress("Downloading RPGMaker Linux runner v1.1.9", 50, 100)
+            progress("Downloading RPG Maker Linux runner v1.1.9", 50, 100)
         entered.set()
         release.wait(timeout=5)
         raise RuntimeError("boom hash mismatch")
@@ -717,7 +717,7 @@ def test_api_rpgmaker_runner_install_concurrency_stage_and_error(
     assert running_status["success"] is True
     assert running_status["running"] is True
     assert running_status["target"] == "runner"
-    assert running_status["stage"] == "Downloading RPGMaker Linux runner v1.1.9"
+    assert running_status["stage"] == "Downloading RPG Maker Linux runner v1.1.9"
 
     second = api.install_rpgmaker_linux_runner()
     assert second["success"] is False

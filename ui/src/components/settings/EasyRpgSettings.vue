@@ -2,14 +2,16 @@
 <script setup lang="ts">
 // Settings → Running games → EasyRPG Player: where the player is, the
 // official download on the user's click, the player path and the RTP folders.
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onUnmounted, ref } from "vue";
 import { IconFolderOpen } from "@tabler/icons-vue";
 import PathStatus from "../PathStatus.vue";
 import SettingRow from "./SettingRow.vue";
 import SettingsGroup from "./SettingsGroup.vue";
 import SettingsHelpLink from "./SettingsHelpLink.vue";
 import { useFieldAutosave } from "../../composables/useFieldAutosave";
+import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { api, type EasyRpgInstallStatus, type EasyRpgStatus } from "../../services/api";
+import { loadingSummary } from "../../utils/settingsSummary";
 import { useSettingsRowVisibility } from "../../utils/settingsVisibility";
 import { errorReason, notify, notifyError } from "../../utils/toast";
 
@@ -49,9 +51,11 @@ const playerSave = makeSave("easyrpg_player_path", playerPath);
 const rtp2000Save = makeSave("easyrpg_rtp_2000", rtp2000);
 const rtp2003Save = makeSave("easyrpg_rtp_2003", rtp2003);
 
-onMounted(async () => {
-  const settings = await api.getSettings();
-  if (settings) {
+const { failed } = useSettingsGroupLoad("EasyRPG Player", async () => {
+  // Retry after a failed status read must not replace a path typed since.
+  if (!loaded.value) {
+    const settings = await api.getSettings();
+    if (!settings) throw new Error("Settings response was empty");
     playerPath.value = settings.easyrpg_player_path || "";
     rtp2000.value = settings.easyrpg_rtp_2000 || "";
     rtp2003.value = settings.easyrpg_rtp_2003 || "";
@@ -60,7 +64,7 @@ onMounted(async () => {
     rtp2003Save.resetSaved(rtp2003.value);
     loaded.value = true;
   }
-  await refresh();
+  status.value = await api.getEasyrpgStatus();
   const current = await api.getEasyrpgInstallStatus().catch(() => null);
   if (current?.state === "running") { job.value = current; void poll(); }
 });
@@ -92,6 +96,11 @@ const install = async () => {
   }
 };
 
+const summary = computed(() => {
+  if (installing.value) return { text: "Installing…", attention: false };
+  return loadingSummary(!!status.value, failed.value) ?? { text: status.value?.available ? "Ready" : "Not available", attention: false };
+});
+
 const progressText = computed(() => {
   const current = job.value;
   if (!current || current.state !== "running") return "";
@@ -101,7 +110,7 @@ const progressText = computed(() => {
 
 const statusText = computed(() => {
   const value = status.value;
-  if (!value) return "Checking…";
+  if (!value) return failed.value ? "Could not check for the player. Use Retry at the top of the page." : "Checking…";
   if (!value.available) return value.reason || "EasyRPG Player is not installed.";
   if (value.source === "settings") return "Uses the program set below.";
   if (value.source === "host") return "Uses EasyRPG Player installed on this computer.";
@@ -119,12 +128,12 @@ const browseFolder = async (target: typeof rtp2000, save: typeof rtp2000Save) =>
 
 const rtpRows = computed(() => [
   { key: "easyrpg_rtp_2000" as const, row: "easyrpg-rtp-2000", label: "RPG Maker 2000 RTP folder", model: rtp2000, save: rtp2000Save, placeholder: "Not set", help: "Only for games that need RTP files they do not ship." },
-  { key: "easyrpg_rtp_2003" as const, row: "easyrpg-rtp-2003", label: "RPG Maker 2003 RTP folder", model: rtp2003, save: rtp2003Save, placeholder: status.value?.rtp_2003_default ? `Default: ${status.value.rtp_2003_default}` : "Not set", help: props.windows ? "Only for games that need RTP files they do not ship." : "Empty uses the 2003 RTP in the default Wine prefix, when it is installed there." },
+  { key: "easyrpg_rtp_2003" as const, row: "easyrpg-rtp-2003", label: "RPG Maker 2003 RTP folder", model: rtp2003, save: rtp2003Save, placeholder: status.value?.rtp_2003_default ? "Auto" : "Not set", help: props.windows ? "Only for games that need RTP files they do not ship." : `Only for games that need RTP files they do not ship. Leave empty to use the one in the default Wine prefix${status.value?.rtp_2003_default ? ` (${status.value.rtp_2003_default})` : ", when it is installed there"}.` },
 ]);
 </script>
 
 <template>
-  <SettingsGroup id="easyrpg" title="EasyRPG Player" :summary="installing ? 'Installing…' : !status ? 'Checking…' : status.available ? 'Ready' : 'Not available'" data-keywords="easyrpg rpg maker 2000 2003 rm2k rm2k3 rtp player">
+  <SettingsGroup id="easyrpg" title="EasyRPG Player" :summary="summary.text" :attention="summary.attention" data-keywords="easyrpg rpg maker 2000 2003 rm2k rm2k3 rtp player">
     <template #description>
       <template v-if="windows">Runs RPG Maker 2000 and 2003 games in place of RPG_RT.exe. Turn on "Play with EasyRPG" on a game's Launch tab.</template>
       <template v-else>Runs RPG Maker 2000 and 2003 games without Wine. Auto detect uses it when it is available.</template>
@@ -149,23 +158,23 @@ const rtpRows = computed(() => [
     </SettingRow>
     <SettingRow data-settings-row="easyrpg-player-path" data-settings-bound data-keywords="player program path executable"
       v-show="settingsRowVisible('easyrpg-player-path')" layout="stacked" label="Player program" control-id="settings-easyrpg-player-path"
-      help="Optional. Empty finds the player by itself." :save-state="playerSave.state.value" :save-error="playerSave.error.value">
-      <div class="flex gap-2">
-        <input id="settings-easyrpg-player-path" v-model="playerPath" type="text" class="settings-input flex-1 font-mono" :disabled="!loaded"
-          :placeholder="windows ? 'C:\\Tools\\EasyRPG\\Player.exe' : '/usr/bin/easyrpg-player'" autocomplete="off" spellcheck="false"
+      help="Leave empty to find the player automatically." :save-state="playerSave.state.value" :save-error="playerSave.error.value" :save-retry="playerSave.retry.value">
+      <div class="settings-field-line">
+        <input id="settings-easyrpg-player-path" v-model="playerPath" type="text" class="settings-input font-mono" :disabled="!loaded"
+          placeholder="Auto" autocomplete="off" spellcheck="false"
           data-testid="settings-easyrpg-player-path" @blur="void playerSave.commit()" @keydown.enter.prevent="void playerSave.commit()" />
-        <button type="button" class="ui-card-btn" :disabled="!loaded" @click="browsePlayer"><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
+        <button type="button" class="ui-card-btn" aria-label="Browse for the EasyRPG Player program" :disabled="!loaded" @click="browsePlayer"><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
       </div>
       <PathStatus :path="playerPath" kind="file" />
     </SettingRow>
     <SettingRow v-for="row in rtpRows" :key="row.key" :data-settings-row="row.row" data-settings-bound data-keywords="rtp run time package folder"
       v-show="settingsRowVisible(row.row)" layout="stacked" :label="row.label" :control-id="`settings-${row.key}`" :help="row.help"
-      :save-state="row.save.state.value" :save-error="row.save.error.value">
-      <div class="flex gap-2">
-        <input :id="`settings-${row.key}`" v-model="row.model.value" type="text" class="settings-input flex-1 font-mono" :disabled="!loaded"
+      :save-state="row.save.state.value" :save-error="row.save.error.value" :save-retry="row.save.retry.value">
+      <div class="settings-field-line">
+        <input :id="`settings-${row.key}`" v-model="row.model.value" type="text" class="settings-input font-mono" :disabled="!loaded"
           :placeholder="row.placeholder" autocomplete="off" spellcheck="false" :data-testid="`settings-${row.key}`"
           @blur="void row.save.commit()" @keydown.enter.prevent="void row.save.commit()" />
-        <button type="button" class="ui-card-btn" :disabled="!loaded" @click="browseFolder(row.model, row.save)"><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
+        <button type="button" class="ui-card-btn" :aria-label="`Browse for the ${row.label}`" :disabled="!loaded" @click="browseFolder(row.model, row.save)"><IconFolderOpen class="w-3.5 h-3.5" aria-hidden="true" />Browse</button>
       </div>
       <PathStatus :path="row.model.value" kind="dir" />
     </SettingRow>

@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""RPGMaker Linux runner detection, engine rules, and pinned installers."""
+"""RPG Maker Linux runner detection, engine rules, and pinned installers."""
 
 from __future__ import annotations
 
@@ -291,7 +291,7 @@ def runner_installability(
             "supported": False,
             "can_install": False,
             "missing_tools": [],
-            "reason": "RPGMaker Linux runner is only available on Linux.",
+            "reason": "RPG Maker Linux runner is only available on Linux.",
         }
     arch = (platform.machine() if machine is None else machine).strip()
     if arch != "x86_64":
@@ -399,11 +399,11 @@ def _find_extracted_install_script(scratch_dir: str) -> str:
 
 
 def install_runner(progress: ProgressCallback | None = None) -> dict[str, object]:
-    """Download, verify, extract, and run the pinned upstream RPGMaker Linux runner installer."""
+    """Download, verify, extract, and run the pinned upstream RPG Maker Linux runner installer."""
     notify: ProgressCallback = progress or _noop_progress
     if not is_linux():
         raise ValueError(
-            "RPGMaker Linux runner installation is only available on Linux."
+            "RPG Maker Linux runner installation is only available on Linux."
         )
     arch = platform.machine().strip()
     if arch != "x86_64":
@@ -411,7 +411,7 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
             f"Automatic runner installation is only supported on x86_64 Linux (found {arch or 'unknown'})."
         )
     if _default_runner_available():
-        raise ValueError("RPGMaker Linux runner is already installed.")
+        raise ValueError("RPG Maker Linux runner is already installed.")
     for tool in ("bash", "file"):
         if not host_which(tool):
             raise ValueError(
@@ -426,7 +426,7 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
             RUNNER_TARBALL_SHA256_X86_64,
             dest_dir=get_data_subdir("downloads"),
             prefix="rpgm-runner-",
-            stage=f"Downloading RPGMaker Linux runner v{RUNNER_VERSION}",
+            stage=f"Downloading RPG Maker Linux runner v{RUNNER_VERSION}",
             progress=notify,
         )
         scratch_parent = get_data_subdir("install-scratch")
@@ -440,7 +440,7 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
         notify("Running upstream installer", 0, 0)
         clean_env = _clean_host_env(dict(os.environ))
         command = host_command(["bash", install_script], env=clean_env)
-        _log.info("Running RPGMaker Linux runner installer: %s", command)
+        _log.info("Running RPG Maker Linux runner installer: %s", command)
         result = subprocess.run(
             command,
             env=clean_env,
@@ -452,9 +452,9 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
             check=False,
         )
         if result.stdout:
-            _log.info("RPGMaker runner install.sh stdout:\n%s", result.stdout.strip())
+            _log.info("RPG Maker runner install.sh stdout:\n%s", result.stdout.strip())
         if result.stderr:
-            _log.info("RPGMaker runner install.sh stderr:\n%s", result.stderr.strip())
+            _log.info("RPG Maker runner install.sh stderr:\n%s", result.stderr.strip())
         if result.returncode != 0:
             detail = (result.stderr or result.stdout or "").strip().splitlines()
             tail = detail[-1] if detail else f"exit code {result.returncode}"
@@ -467,7 +467,7 @@ def install_runner(progress: ProgressCallback | None = None) -> dict[str, object
         if not status.get("available"):
             raise RuntimeError(
                 str(status.get("error") or "")
-                or "RPGMaker Linux runner was not detected after running install.sh."
+                or "RPG Maker Linux runner was not detected after running install.sh."
             )
         return status
     finally:
@@ -506,7 +506,7 @@ def install_mkxpz(progress: ProgressCallback | None = None) -> MkxpzStatus:
             f"Automatic mkxp-z installation is only supported on x86_64 Linux (found {arch or 'unknown'})."
         )
     if not _default_runner_available():
-        raise ValueError("Install the RPGMaker Linux runner before installing mkxp-z.")
+        raise ValueError("Install the RPG Maker Linux runner before installing mkxp-z.")
     install_dir = runner_install_dir()
     target_dir = mkxpz_dir(install_dir)
     if mkxpz_status(install_dir=install_dir, machine=arch)["installed"]:

@@ -180,6 +180,46 @@ class FieldPreferencesMixin(ApiBase):
             "fields": _orders_payload(after),
         }
 
+    def set_metadata_field_orders(self, orders: object) -> dict[str, object]:
+        """Save the orders of several fields as one change with one Undo token.
+
+        `orders` is `{field: [provider, ...]}`; an empty list resets that field
+        and fields that are not in it keep their orders. One bad order refuses
+        the whole change.
+        """
+        if not isinstance(orders, dict) or not orders:
+            return {
+                "success": False,
+                "error": "The orders must list at least one field.",
+                "error_code": "invalid_order",
+            }
+        changes: dict[str, list[str]] = {}
+        for field, order in cast(dict[object, object], orders).items():
+            parsed = self._parse_order_request(field, order)
+            if isinstance(parsed, dict):
+                return parsed
+            changes[parsed[0]] = parsed[1]
+        written = write_field_orders(changes)
+        if written is None:  # pragma: no cover - no expectation was given
+            return {"success": False, "error": "Could not save the orders"}
+        before, after = written
+        changed = [
+            field for field in changes if before.get(field, []) != after.get(field, [])
+        ]
+        token = ""
+        if changed:
+            token = self._remember_order_undo(
+                {field: after.get(field, []) for field in changed},
+                {field: before.get(field, []) for field in changed},
+            )
+            self._field_orders_changed()
+        return {
+            "success": True,
+            "changed": bool(changed),
+            "undo_token": token,
+            "fields": _orders_payload(after),
+        }
+
     def reset_metadata_field_orders(self) -> dict[str, object]:
         """Reset every field to the automatic order. Returns an Undo token."""
         written = write_field_orders({field: [] for field in ORDERABLE_FIELDS})

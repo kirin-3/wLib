@@ -224,7 +224,10 @@ def _maybe_backup_saves_before_switch(
 REVIEW_GAME_ERROR = (
     "This game has launch commands from a backup. Review them in Game Detail → Launch."
 )
-REVIEW_GLOBAL_ERROR = "Launch commands for every game came from a backup. Review them in Settings → Launch."
+REVIEW_GLOBAL_ERROR = (
+    "Launch commands for every game came from a backup. "
+    "Review them in Settings → Running games → Launch commands."
+)
 
 
 def _review_error(game: Mapping[str, object], settings: Mapping[str, str]) -> str:

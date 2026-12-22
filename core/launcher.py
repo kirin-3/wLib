@@ -68,7 +68,7 @@ def wrap_performance_tools(
 
 
 def _uses_cicpoffs_mount(command: Sequence[str]) -> bool:
-    """Whether an RPGMaker Linux runner argv selects the cicpoffs FUSE mount."""
+    """Whether an RPG Maker Linux runner argv selects the cicpoffs FUSE mount."""
     for index, arg in enumerate(command):
         if arg == "--mounttype=cicpoffs":
             return True
@@ -1522,13 +1522,13 @@ class Launcher:
             return (
                 False,
                 candidate_path,
-                f"RPGMaker Linux runner was not found at {candidate_path}",
+                f"RPG Maker Linux runner was not found at {candidate_path}",
             )
         if not os.access(candidate_path, os.X_OK):
             return (
                 False,
                 candidate_path,
-                f"RPGMaker Linux runner is not executable: {candidate_path}",
+                f"RPG Maker Linux runner is not executable: {candidate_path}",
             )
         return True, candidate_path, ""
 
@@ -1555,13 +1555,13 @@ class Launcher:
                 "path": "",
                 "source": "",
                 "configured_path": str(configured_path or "").strip(),
-                "error": "RPGMaker Linux runner is only available on Linux.",
+                "error": "RPG Maker Linux runner is only available on Linux.",
                 "mkxpz": {"installed": False, "path": ""},
                 "installable": {
                     "supported": False,
                     "can_install": False,
                     "missing_tools": [],
-                    "reason": "RPGMaker Linux runner is only available on Linux.",
+                    "reason": "RPG Maker Linux runner is only available on Linux.",
                 },
             }
 
@@ -1645,7 +1645,7 @@ class Launcher:
             "path": "",
             "source": "",
             "configured_path": "",
-            "error": "RPGMaker Linux runner is not installed or configured.",
+            "error": "RPG Maker Linux runner is not installed or configured.",
             "mkxpz": mkxpz,
             "installable": rpgmaker_runner.runner_installability(),
         }
@@ -1747,7 +1747,7 @@ class Launcher:
         enable_logging = get_setting("enable_logging") == "true"
         game_dir = path_module.dirname(exe_path)
         # HTML is exempt only when the launch opens the system browser. Custom
-        # Command, the RPGMaker runner and a forced Wine/Proton launch run a
+        # Command, the RPG Maker runner and a forced Wine/Proton launch run a
         # real process even when the selected target happens to be an .html
         # file, so those still get the sandbox.
         from .web_launch import resolve_web_player
@@ -2566,7 +2566,7 @@ class Launcher:
                 return {
                     "success": False,
                     "error": runner_status["error"]
-                    or "RPGMaker Linux runner is not available.",
+                    or "RPG Maker Linux runner is not available.",
                 }
 
             if launch_mode != "rpgmaker_linux" and any(
@@ -2604,7 +2604,7 @@ class Launcher:
                     "success": False,
                     "code": "rpgmaker_cicpoffs_sandbox",
                     "error": (
-                        "The RPGMaker Linux runner's cicpoffs mount (--mounttype cicpoffs) "
+                        "The RPG Maker Linux runner's cicpoffs mount (--mounttype cicpoffs) "
                         "does not work in the sandbox. Remove --mounttype cicpoffs from "
                         "the launch arguments, or turn off Run in sandbox for this game."
                     ),
@@ -2624,7 +2624,7 @@ class Launcher:
                             "Turn off Run in sandbox for this game."
                         ),
                     }
-            print(f"Executing via RPGMaker Linux runner: {' '.join(command)}")
+            print(f"Executing via RPG Maker Linux runner: {' '.join(command)}")
             return execute_process(
                 command,
                 build_host_tool_env("runner"),

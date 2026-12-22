@@ -100,22 +100,17 @@ export const orderError = (field: OrderField, order: readonly string[]): string 
   return "";
 };
 
-/** Move one provider up (-1) or down (+1) in the full order. */
-export const moveProvider = (
-  field: OrderField,
+/**
+ * One field's order used for every field: what to store per field. A field takes
+ * only the sites that can give it. Its other sites follow, in the order they have now.
+ */
+export const orderForAllFields = (
   order: readonly string[],
-  site: string,
-  delta: -1 | 1,
-): string[] => {
-  const full = effectiveOrder(field, order);
-  const from = full.indexOf(site);
-  const to = from + delta;
-  if (from < 0 || to < 0 || to >= full.length) return full;
-  const next = [...full];
-  next.splice(from, 1);
-  next.splice(to, 0, site);
-  return next;
-};
+  current: (field: OrderField) => readonly string[],
+): Record<OrderField, string[]> => Object.fromEntries(ORDERABLE_FIELDS.map((field) => {
+  const own = effectiveOrder(field, current(field));
+  return [field, storedOrder(field, effectiveOrder(field, [...order, ...own]))];
+})) as Record<OrderField, string[]>;
 
 /**
  * The order to store for a full order: [] when it equals the automatic

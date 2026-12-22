@@ -461,12 +461,34 @@ def test_additional_target_uses_stored_display_server(monkeypatch):
     assert captured == [("/extra.exe", "x11"), ("/extra.exe", "wayland")]
 
 
+def test_failed_settings_save_keeps_the_raw_cause_in_the_log(monkeypatch, capsys):
+    import sqlite3
+
+    from core import database
+
+    def locked(*_args, **_kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    api = Api()
+    monkeypatch.setattr(database, "update_settings", locked)
+    result = api.save_settings({"urm_rpa_path": ""})
+    assert result == {"success": False, "error": "database is locked"}
+    assert "OperationalError: database is locked" in capsys.readouterr().out
+
+
 def test_sandbox_bulk_api_and_custom_path_validation():
     api = Api()
-    add_game("One", "/one")
-    assert api.set_sandbox_for_all_games(True) == {"success": True, "changed": 1}
+    one = add_game("One", "/one")
+    assert api.set_sandbox_for_all_games(True) == {
+        "success": True,
+        "changed": 1,
+        "undo_ids": [one],
+    }
     assert api.set_sandbox_for_all_games(True)["changed"] == 0
     assert not api.set_sandbox_for_all_games("yes")["success"]
+    assert api.set_sandbox_for_games([one], False) == {"success": True, "changed": 1}
+    for bad in (("1", False), ([one], "no"), (["x"], False), (None, True)):
+        assert not api.set_sandbox_for_games(*bad)["success"]
     assert api.save_settings({"sandboxie_custom_path": r"C:\Sandboxie\Start.exe"})[
         "success"
     ]
@@ -791,6 +813,40 @@ def test_gamescope_status_install_hint(monkeypatch):
         "package_manager": "",
         "nixos": False,
     }
+
+
+def test_performance_tool_hints_cover_only_missing_tools(monkeypatch):
+    import core.host_platform as host_platform
+
+    installed = {"dnf"}
+    calls: list[str] = []
+    patch_api_name(monkeypatch, "is_windows", lambda: False)
+    patch_api_name(
+        monkeypatch,
+        "host_which",
+        lambda name: calls.append(name) or (name if name in installed else None),
+    )
+    monkeypatch.setattr(host_platform, "host_system_layout", lambda: (False, {}))
+    api = Api()
+    hints = api.get_performance_tool_hints()
+    assert hints == {
+        tool: {
+            "command": f"sudo dnf install {tool}",
+            "package_manager": "dnf",
+            "nixos": False,
+        }
+        for tool in ("gamemode", "mangohud")
+    }
+    # Each package manager is looked up once for both tools.
+    assert calls.count("dnf") == 1
+    installed.add("gamemoderun")
+    api.get_performance_tools(True)
+    assert list(api.get_performance_tool_hints()) == ["mangohud"]
+    installed.add("mangohud")
+    api.get_performance_tools(True)
+    assert api.get_performance_tool_hints() == {}
+    patch_api_name(monkeypatch, "is_windows", lambda: True)
+    assert Api().get_performance_tool_hints() == {}
 
 
 def test_performance_overrides_passed_to_launcher(monkeypatch):

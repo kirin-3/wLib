@@ -450,6 +450,7 @@
   "get_move_status": [],
   "get_onboarding_state": [],
   "get_ownership_review": [],
+  "get_performance_tool_hints": [],
   "get_performance_tools": [
     "refresh"
   ],
@@ -481,7 +482,6 @@
   "get_steam_status": [],
   "get_storage_state": [],
   "get_sync_status": [],
-  "get_system_deps_command": [],
   "get_tracking_policy": [],
   "get_umu_download_status": [],
   "get_umu_runtime_status": [],
@@ -970,6 +970,9 @@
     "field",
     "order"
   ],
+  "set_metadata_field_orders": [
+    "orders"
+  ],
   "set_onboarding_step": [
     "step"
   ],
@@ -997,6 +1000,10 @@
     "target_id"
   ],
   "set_sandbox_for_all_games": [
+    "enabled"
+  ],
+  "set_sandbox_for_games": [
+    "game_ids",
     "enabled"
   ],
   "set_steam_account": [

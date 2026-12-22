@@ -72,7 +72,7 @@ async page => {
       });
       await policy({sources_off: ['lc'], effective_sources_off: ['vndb'], local_only: true});
       check(!await page.locator('#settings-site-lc').isChecked(), platform + ' stale shared sites');
-      await page.getByRole('button', {name: 'Use shared sites'}).click({timeout: 5000});
+      await page.getByRole('button', {name: 'Use the synced list'}).click({timeout: 5000});
       await waitSettings({sources_override_enabled: false, sources_off: ['lc'], local_only: true});
       await page.evaluate(() => {
         localStorage.setItem('wlib-mock-games', JSON.stringify([{

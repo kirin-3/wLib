@@ -11,6 +11,7 @@ import {
   resolveOldVersionChoice,
   mergeArchiveFields,
   preselectLibraryFolder,
+  folderSpaceText,
   formatLibraryFreeSpace,
   createInstallPreview,
   knownInstallVersion,
@@ -126,6 +127,12 @@ test("folder preselection follows inspection until the user chooses a disk", () 
   assert.equal(preselectLibraryFolder("/default", undefined, false), "/default");
   assert.equal(formatLibraryFreeSpace(null), "Unavailable");
   assert.equal(formatLibraryFreeSpace(1024 ** 3), "1.0 GiB free");
+  assert.equal(folderSpaceText(undefined, true), "Checking free space…");
+  assert.equal(folderSpaceText(undefined, false), "Free space unknown");
+  assert.equal(folderSpaceText({ available: true, free_bytes: 1024 ** 3 }, false), "1.0 GiB free");
+  assert.equal(folderSpaceText({ available: true, free_bytes: 0 }, true), "0.0 B free");
+  assert.equal(folderSpaceText({ available: true, free_bytes: null }, true), "Free space unknown");
+  assert.equal(folderSpaceText({ available: false, free_bytes: 5 }, true), "Free space unknown");
 });
 
 test("only staged archives default to deletion", () => {

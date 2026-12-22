@@ -420,7 +420,7 @@ A simple generic key-value store for application-wide persistence.
 | `key` | `TEXT` | Primary Key string matching a setting name (e.g. `proton_path`). |
 | `value` | `TEXT` | Setting string value. Rehydrated in Python/Vue depending on type. |
 
-Notable launcher settings include `proton_path`, `wine_prefix_path`, `enable_logging` (per-game launch output, default `false`), and `rpgmaker_linux_runner_path`. The RPGMaker Linux runner path is optional; when empty, wLib detects common external install locations at runtime instead of storing a derived path.
+Notable launcher settings include `proton_path`, `wine_prefix_path`, `enable_logging` (per-game launch output, default `false`), and `rpgmaker_linux_runner_path`. The RPG Maker Linux runner path is optional; when empty, wLib detects common external install locations at runtime instead of storing a derived path.
 
 The global launch commands are the settings `pre_launch_command` and `post_exit_command` (exported with the machine settings in `PATH_SETTINGS_KEYS`, not checked against the host, never synced) and `launch_commands_review` (`"1"` while imported global commands wait for Allow; device-local). The EasyRPG settings `easyrpg_player_path`, `easyrpg_rtp_2000` and `easyrpg_rtp_2003` are machine paths in `PATH_SETTINGS_KEYS`; empty means the host player or wLib's own copy, and the default RTP.
 
@@ -434,7 +434,8 @@ backups include it when selected, while foreign-host paths are reported and
 skipped on import.
 
 `set_sandbox_for_all_games(enabled)` updates the preference in one `UPDATE` and
-returns the number of games whose value changed. Like other launch configuration,
+returns the IDs of the games whose value changed; `set_sandbox_for_games(ids, enabled)`
+sets it for some games, which gives an exact Undo. Like other launch configuration,
 this preference does not advance the shared metadata sync timestamp. Sandbox
 storage under `<data dir>/sandbox/<game id>/` is excluded from JSON backups and
 sync. Missing sandbox fields in older backups preserve a matched game's local

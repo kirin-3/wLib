@@ -80,7 +80,7 @@ const sectionOptions: SectionOption[] = [
   {
     id: "settings_paths",
     label: "Machine-specific settings paths",
-    description: "Includes Proton, Wine prefix, and RPGMaker runner paths.",
+    description: "Includes Proton, Wine prefix, and RPG Maker runner paths.",
     icon: IconFolderCog,
   },
 ];

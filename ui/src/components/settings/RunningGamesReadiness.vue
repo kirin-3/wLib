@@ -1,15 +1,18 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- The setup summary at the top of Settings > Running games (Linux): what
-     Windows games need now, and how many optional tools are installed. The
-     next action jumps to the group that does it. The statuses come from the
+<!-- The setup summary at the top of Settings > Running games: whether games are
+     blocked now and, on Linux, what Windows games need and how many optional
+     tools are installed. The next action jumps to the group that does it. The statuses come from the
      page and its groups; nothing here calls the backend. -->
 <script setup lang="ts">
 import { IconAlertTriangle, IconCircleCheck, IconCircleDashed, IconLoader2 } from "@tabler/icons-vue";
 import type { OptionalToolsSummary, ReadinessTarget, WindowsReadiness } from "../../utils/settingsReadiness";
 
 defineProps<{
-  windows: WindowsReadiness;
-  optional: OptionalToolsSummary;
+  /** Launch commands from a backup wait for review: no game starts. */
+  blocked: boolean;
+  /** Linux only; null elsewhere. */
+  windows: WindowsReadiness | null;
+  optional: OptionalToolsSummary | null;
 }>();
 const emit = defineEmits<{ go: [target: ReadinessTarget] }>();
 </script>
@@ -19,21 +22,32 @@ const emit = defineEmits<{ go: [target: ReadinessTarget] }>();
     <h4 id="settings-readiness-heading" class="readiness-title">Setup</h4>
     <div role="status" aria-labelledby="settings-readiness-heading">
     <ul class="readiness-list">
-      <li class="readiness-item">
-        <IconCircleCheck class="readiness-icon readiness-icon--ok" aria-hidden="true" />
+      <li v-if="blocked" class="readiness-item" data-readiness-blocked>
+        <IconAlertTriangle class="readiness-icon readiness-icon--warn" aria-hidden="true" />
+        <span class="min-w-0">
+          <strong class="readiness-strong">Games are blocked.</strong> Launch commands from a backup wait for your review.
+          <button type="button" class="ui-card-btn ui-card-btn--link ui-card-btn--inline readiness-action" data-readiness-review
+            @click="emit('go', 'launch-commands')">Review commands</button>
+        </span>
+      </li>
+      <li v-if="windows" class="readiness-item">
+        <!-- No green check while nothing can start. -->
+        <IconCircleDashed v-if="blocked" class="readiness-icon" aria-hidden="true" />
+        <IconCircleCheck v-else class="readiness-icon readiness-icon--ok" aria-hidden="true" />
         <span>Linux, Ren'Py and HTML games: nothing to set up.</span>
       </li>
-      <li class="readiness-item" :data-readiness-windows="windows.tone">
+      <li v-if="windows" class="readiness-item" :data-readiness-windows="windows.tone">
         <IconLoader2 v-if="windows.tone === 'checking'" class="readiness-icon animate-spin" aria-hidden="true" />
+        <IconCircleDashed v-else-if="windows.tone === 'ready' && blocked" class="readiness-icon" aria-hidden="true" />
         <IconCircleCheck v-else-if="windows.tone === 'ready'" class="readiness-icon readiness-icon--ok" aria-hidden="true" />
         <IconAlertTriangle v-else class="readiness-icon readiness-icon--warn" aria-hidden="true" />
         <span class="min-w-0">
           {{ windows.text }}
-          <button v-if="windows.action" type="button" class="ui-card-btn ui-card-btn--link readiness-action" data-readiness-action
+          <button v-if="windows.action" type="button" class="ui-card-btn ui-card-btn--link ui-card-btn--inline readiness-action" data-readiness-action
             @click="emit('go', windows.action.target)">{{ windows.action.label }}</button>
         </span>
       </li>
-      <li class="readiness-item" data-readiness-optional>
+      <li v-if="optional" class="readiness-item" data-readiness-optional>
         <IconLoader2 v-if="optional.tone === 'checking'" class="readiness-icon animate-spin" aria-hidden="true" />
         <IconCircleDashed v-else class="readiness-icon" aria-hidden="true" />
         <span class="min-w-0">
@@ -62,9 +76,11 @@ const emit = defineEmits<{ go: [target: ReadinessTarget] }>();
   line-height: 1.25rem;
   color: var(--text-secondary);
 }
+.readiness-item > span { max-width: var(--help-measure); }
 .readiness-icon { width: 1rem; height: 1rem; margin-top: 0.125rem; flex-shrink: 0; color: var(--text-muted); }
 .readiness-icon--ok { color: var(--success-text); }
 .readiness-icon--warn { color: var(--warning-text); }
+.readiness-strong { font-weight: 600; color: var(--text-primary); }
 .readiness-muted { color: var(--text-muted); }
-.readiness-action { margin-left: 0.375rem; vertical-align: baseline; font-size: inherit; }
+.readiness-action { margin-left: 0.375rem; }
 </style>

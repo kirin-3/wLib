@@ -2,8 +2,11 @@
 <script setup lang="ts">
 import { useSettingsRowVisibility } from "../utils/settingsVisibility";
 import { confirmAction } from "../utils/confirm";
-import { onMounted, ref } from "vue";
+import { computed, ref } from "vue";
 import { api, type CompanionTool, type CompanionToolInput } from "../services/api";
+import { useSettingsGroupLoad } from "../composables/useSettingsGroupLoad";
+import { loadingSummary } from "../utils/settingsSummary";
+import PathText from "./PathText.vue";
 import SettingsGroup from "./settings/SettingsGroup.vue";
 import SettingsHelpLink from "./settings/SettingsHelpLink.vue";
 
@@ -35,7 +38,7 @@ const save = async () => {
   finally { busy.value = false; }
 };
 const remove = async (tool: CompanionTool) => {
-  if (!(await confirmAction({ title: 'Delete companion tool', message: `Delete '${tool.name}' and its per-game overrides?`, confirmLabel: 'Delete', danger: true }))) return;
+  if (!(await confirmAction({ title: 'Delete custom tool', message: `Delete '${tool.name}' and its per-game overrides?`, confirmLabel: 'Delete', danger: true }))) return;
   busy.value = true;
   error.value = "";
   try {
@@ -53,13 +56,13 @@ const browse = async () => {
     if (path && draft.value) draft.value.path = path;
   } catch (cause) { error.value = String(cause instanceof Error ? cause.message : cause); }
 };
-onMounted(async () => {
-  try { await load(); } catch (cause) { error.value = String(cause); }
-});
+const { loaded, failed } = useSettingsGroupLoad("Custom tools", load);
+const summary = computed(() => loadingSummary(loaded.value, failed.value)
+  ?? { text: draft.value ? "Editing tool" : !tools.value.length ? "No tools" : tools.value.length === 1 ? "1 tool" : `${tools.value.length} tools`, attention: false });
 </script>
 
 <template>
-  <SettingsGroup id="custom-tools" title="Custom tools" :summary="draft ? 'Editing tool' : tools.length === 1 ? '1 tool' : tools.length + ' tools'" class="companion-settings"
+  <SettingsGroup id="custom-tools" title="Custom tools" :summary="summary.text" :attention="summary.attention" class="companion-settings"
     description="Open helpers from a running game's right-click menu. Wine tools use the game's runner and prefix and close with it. Native and Command tools keep running.">
     <template #actions>
       <span class="flex items-center gap-3 shrink-0">
@@ -67,15 +70,15 @@ onMounted(async () => {
         <button type="button" class="ui-card-btn shrink-0" :disabled="busy" @click="edit()">Add tool</button>
       </span>
     </template>
-    <p data-settings-row="custom-tools-static-0" data-settings-bound v-show="settingsRowVisible('custom-tools-static-0')" v-if="!tools.length" class="help text-xs">No custom tools yet.</p>
+    <p data-settings-row="custom-tools-static-0" data-settings-bound v-show="settingsRowVisible('custom-tools-static-0')" v-if="!tools.length" class="help text-xs">{{ loaded ? "No custom tools yet." : failed ? "Could not load your tools." : "Checking…" }}</p>
     <ul data-settings-row="custom-tools-static-1" data-settings-bound v-show="settingsRowVisible('custom-tools-static-1')" v-if="tools.length" class="space-y-2">
-      <li v-for="tool in tools" :key="tool.id" class="ui-card-row flex items-center justify-between gap-3">
-        <div class="min-w-0">
-          <p class="font-medium break-words">{{ tool.name }} <span class="help text-xs capitalize">{{ tool.kind }}</span></p>
-          <p class="help text-xs truncate">{{ tool.kind === 'command' ? tool.arguments : tool.path }}</p>
+      <li v-for="tool in tools" :key="tool.id" class="ui-card-row settings-list-item">
+        <div class="settings-list-name">
+          <p class="font-medium">{{ tool.name }} <span class="help text-xs capitalize">{{ tool.kind }}</span></p>
+          <p class="help text-xs font-mono"><template v-if="tool.kind === 'command'">{{ tool.arguments }}</template><PathText v-else :path="tool.path" /></p>
           <p class="help text-xs">{{ tool.show_on_all_games ? 'Shown on all games by default' : 'Opt in per game' }}</p>
         </div>
-        <div class="flex gap-2 shrink-0">
+        <div class="settings-list-actions">
           <button type="button" class="ui-card-btn" :aria-label="`Edit ${tool.name}`" :disabled="busy" @click="edit(tool)">Edit</button>
           <button type="button" class="ui-card-btn ui-card-btn--danger" :aria-label="`Delete ${tool.name}`" :disabled="busy" @click="remove(tool)">Delete</button>
         </div>
@@ -90,14 +93,14 @@ onMounted(async () => {
         </label>
         <div v-if="draft.kind !== 'command'">
           <label for="companion-tool-path" class="settings-field-label mb-1">Executable path</label>
-          <div class="flex gap-2"><input id="companion-tool-path" v-model="draft.path" class="settings-input min-w-0 flex-1" required /><button type="button" class="ui-card-btn" @click="browse">Browse</button></div>
+          <div class="settings-field-line"><input id="companion-tool-path" v-model="draft.path" class="settings-input" required /><button type="button" class="ui-card-btn" aria-label="Browse for the tool program" @click="browse">Browse</button></div>
         </div>
         <label class="settings-field-label">{{ draft.kind === 'command' ? 'Command line' : 'Arguments (optional)' }}
           <input v-model="draft.arguments" class="settings-input mt-1 w-full font-mono" :required="draft.kind === 'command'" aria-describedby="companion-arguments-help" />
         </label>
         <p id="companion-arguments-help" class="help text-xs">Use %game_dir% and %game_exe% for the running game's folder and executable. Leading VAR=value entries set environment variables. Quote arguments with spaces; commands run directly without shell operators.</p>
-        <label class="flex items-center justify-between gap-3 text-sm cursor-pointer">Show on all games<span class="relative inline-flex shrink-0"><input v-model="draft.show_on_all_games" type="checkbox" role="switch" class="sr-only peer" /><span class="ui-toggle"></span></span></label>
-        <div class="flex gap-2"><button type="submit" class="ui-card-btn ui-card-btn--primary">{{ busy ? 'Saving…' : 'Save tool' }}</button><button type="button" class="ui-card-btn" @click="draft = null; error = ''">Cancel</button></div>
+        <label class="settings-switch-line text-sm"><span>Show on all games</span><span class="relative inline-flex shrink-0"><input v-model="draft.show_on_all_games" type="checkbox" role="switch" class="sr-only peer" /><span class="ui-toggle"></span></span></label>
+        <div class="flex gap-2"><button type="submit" class="ui-card-btn ui-card-btn--primary">{{ busy ? 'Saving…' : 'Save tool' }}</button><button type="button" class="ui-card-btn" aria-label="Cancel: Custom tool" @click="draft = null; error = ''">Cancel</button></div>
       </fieldset>
     </form>
     <p data-settings-row="custom-tools-static-3" data-settings-bound v-show="settingsRowVisible('custom-tools-static-3')" v-if="error" role="alert" class="text-sm" style="color: var(--danger-text)">{{ error }}</p>

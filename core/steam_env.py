@@ -35,18 +35,79 @@ def accounts(root: Path) -> list[str]:
     )
 
 
-def most_recent_account(root: Path) -> str | None:
+_VDF_TOKEN = re.compile(r'"((?:[^"\\]|\\.)*)"|([{}])|//[^\n]*|([^\s{}"]+)', re.DOTALL)
+_VDF_ESCAPE = re.compile(r"\\(.)", re.DOTALL)
+_VDF_ESCAPES = {"n": "\n", "t": "\t"}
+
+
+def _login_users(root: Path) -> dict[str, dict[str, str]]:
+    """The accounts in Steam's `loginusers.vdf`: account ID to its fields.
+
+    The field names are in lower case. A missing or damaged file gives what
+    could be read. The values are personal data: never log them.
+    """
     try:
-        text = (root / "config/loginusers.vdf").read_text(encoding="utf-8")
+        data = (root / "config/loginusers.vdf").read_bytes()
     except OSError:
-        return None
-    # Each user is a single block in loginusers.vdf. Match quoted strings,
-    # allowing Steam's whitespace and comments between entries.
-    for match in re.finditer(r'"(\d{17,})"\s*\{([^{}]*)\}', text, re.DOTALL):
-        if re.search(r'"MostRecent"\s*"1"', match.group(2), re.IGNORECASE):
-            account = str(int(match.group(1)) & 0xFFFFFFFF)
-            if account in accounts(root):
-                return account
+        return {}
+    users: dict[str, dict[str, str]] = {}
+    path: list[str] = []
+    key: str | None = None
+    for match in _VDF_TOKEN.finditer(data.decode("utf-8-sig", errors="replace")):
+        quoted, brace, bare = match.groups()
+        if brace == "{":
+            path.append(key or "")
+            key = None
+        elif brace == "}":
+            if path:
+                _ = path.pop()
+            key = None
+        elif quoted is None and bare is None:
+            continue  # A comment.
+        else:
+            text = (
+                _VDF_ESCAPE.sub(
+                    lambda m: _VDF_ESCAPES.get(m.group(1), m.group(1)), quoted
+                )
+                if quoted is not None
+                else bare
+            )
+            if key is None:
+                key = text
+                continue
+            # users > SteamID64 > field. The account ID is its low 32 bits.
+            if len(path) == 2 and re.fullmatch(r"[0-9]{17,20}", path[1]):
+                account = str(int(path[1]) & 0xFFFFFFFF)
+                users.setdefault(account, {})[key.lower()] = text
+            key = None
+    return users
+
+
+def account_names(root: Path) -> dict[str, str]:
+    """The name Steam shows for each account that has one, by account ID.
+
+    `PersonaName` is the profile name the user sees in Steam. `AccountName` is
+    the sign-in name, so it is only the fallback.
+    """
+    names: dict[str, str] = {}
+    known = set(accounts(root))
+    for account, fields in _login_users(root).items():
+        if account not in known:
+            continue
+        for field in ("personaname", "accountname"):
+            text = " ".join(fields.get(field, "").split())
+            name = "".join(char for char in text if char.isprintable()).strip()
+            if name:
+                names[account] = name[:64]
+                break
+    return names
+
+
+def most_recent_account(root: Path) -> str | None:
+    known = accounts(root)
+    for account, fields in _login_users(root).items():
+        if fields.get("mostrecent") == "1" and account in known:
+            return account
     return None
 
 

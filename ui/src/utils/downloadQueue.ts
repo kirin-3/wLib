@@ -556,13 +556,12 @@ export function clampLimitKib(value: unknown): number {
   return Math.min(MAX_LIMIT_KIB, Math.round(number));
 }
 
-/** A KiB/s limit in the MB/s that people know (1024 KiB/s = 1 MB/s). 0 or less is no limit. */
-export function limitInMegabytes(kib: unknown): string {
+/** A KiB/s limit as MiB/s, the unit of the speeds on the Downloads page. 0 or less is no limit. */
+export function limitInMebibytes(kib: unknown): string {
   const value = typeof kib === "number" ? kib : Number(kib);
   if (!Number.isFinite(value) || value <= 0) return "No limit";
-  const mb = value / 1024;
-  const text = mb >= 10 ? String(Math.round(mb)) : mb >= 0.1 ? mb.toFixed(1).replace(/\.0$/, "") : mb.toFixed(2);
-  return `${text} MB/s`;
+  const mebibytes = value / 1024;
+  return `${mebibytes.toFixed(mebibytes >= 0.1 ? 1 : 2).replace(/\.0$/, "")} MiB/s`;
 }
 
 /**

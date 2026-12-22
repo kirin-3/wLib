@@ -18,7 +18,7 @@ const baseStatus = (
   path: "",
   source: "",
   configured_path: "",
-  error: "RPGMaker Linux runner is not installed or configured.",
+  error: "RPG Maker Linux runner is not installed or configured.",
   mkxpz: { installed: false, path: "" },
   installable: {
     supported: true,
@@ -120,14 +120,14 @@ test("disables installs and surfaces stage while running, and error once stopped
     baseInstall({
       running: true,
       target: "runner",
-      stage: "Downloading RPGMaker Linux runner v1.1.9",
+      stage: "Downloading RPG Maker Linux runner v1.1.9",
       done: 50 * 1024 * 1024,
       total: 220 * 1024 * 1024,
     }),
   );
   assert.equal(running.installing, true);
   assert.equal(running.installDisabled, true);
-  assert.equal(running.stageText, "Downloading RPGMaker Linux runner v1.1.9 (50 / 220 MB)");
+  assert.equal(running.stageText, "Downloading RPG Maker Linux runner v1.1.9 (50.0 MiB / 220 MiB)");
   assert.equal(running.errorText, "");
 
   const failed = getRpgmakerRunnerUiState(

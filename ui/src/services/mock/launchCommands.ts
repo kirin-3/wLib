@@ -83,7 +83,7 @@ export const mockLaunchCommandRefusal = (game: GameRecord | undefined): Record<s
     return { success: false, code: "launch_commands_review", error: "This game has launch commands from a backup. Review them in Game Detail → Launch." };
   }
   if (settings.launch_commands_review && (settings.pre_launch_command || settings.post_exit_command)) {
-    return { success: false, code: "launch_commands_review", error: "Launch commands for every game came from a backup. Review them in Settings → Launch." };
+    return { success: false, code: "launch_commands_review", error: "Launch commands for every game came from a backup. Review them in Settings → Running games → Launch commands." };
   }
   if (lines(game, settings, "before").some(fails)) {
     return { success: false, code: "launch_command_failed", error: "Before launch command failed (exit code 1)" };

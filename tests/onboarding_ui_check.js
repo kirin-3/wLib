@@ -134,7 +134,7 @@ async (page) => {
     check(await sw("Download the game catalog").isChecked(), "Catalog switch must start on");
     check(await sw("Local only").count() === 1 && await sw("Use different sites on this device").count() === 1, "Device switches");
     check((await page.getByTestId("onboarding-scope-catalog").textContent())?.trim() === "This device", "Catalog scope");
-    check((await page.getByTestId("onboarding-scope-sites").textContent())?.trim() === "All your devices", "Shared sites scope");
+    check((await page.getByTestId("onboarding-scope-sites").textContent())?.trim() === "Synced", "Shared sites scope");
     // Cancel a confirmation above the overlay, then change several sites at once.
     await toggle("onboarding-site-f95");
     await page.getByRole("button", { name: "Cancel", exact: true }).click();
@@ -168,7 +168,7 @@ async (page) => {
     await waitFor(async () => (await settings()).sources_off_override?.includes("vndb"), "Override site change must save in sources_off_override");
     check(!(await settings()).sources_off?.includes("vndb"), "Override change must not touch the synced list");
     await toggle("onboarding-override");
-    await waitFor(async () => (await page.getByTestId("onboarding-scope-sites").textContent())?.trim() === "All your devices", "Override off");
+    await waitFor(async () => (await page.getByTestId("onboarding-scope-sites").textContent())?.trim() === "Synced", "Override off");
     // Catalog off: the LC note shows; nothing was released.
     await toggle("onboarding-catalog-enabled");
     await page.getByTestId("lc-catalog-off-note").waitFor();

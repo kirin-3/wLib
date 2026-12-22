@@ -36,7 +36,7 @@ async page => {
     await keep.selectOption('custom');
     await custom.press('Tab');
     await page.locator('#keep-error').waitFor();
-    await page.getByRole('button', {name: 'Cancel', exact: true}).click();
+    await page.getByRole('button', {name: 'Cancel: Save backups to keep per game', exact: true}).click();
     if (await keep.inputValue() !== 'all') throw Error('Custom changed Keep all');
     await keep.selectOption('custom');
     await custom.fill('17'); await custom.press('Tab');
@@ -90,7 +90,7 @@ async page => {
     await page.evaluate(() => { window.pywebview.api.browse_directory = () => '/existing'; });
     await page.getByRole('button',{name:'Add library folder'}).click();
     await page.getByText('That folder is already a library folder.').waitFor();
-    if (await page.getByLabel('/existing',{exact:true}).count() !== 1) throw Error('Duplicate folder was added');
+    if (await page.locator('#library').getByText('/existing',{exact:true}).count() !== 1) throw Error('Duplicate folder was added');
     step = 'leave flush';
     await page.getByLabel('Library folder pattern').fill('{title}/new');
     await page.evaluate(() => { window.location.hash = '#/'; });

@@ -79,6 +79,7 @@ import {
   mockResetMetadataFieldOrders,
   mockSetGameFieldChoice,
   mockSetMetadataFieldOrder,
+  mockSetMetadataFieldOrders,
   mockUndoMetadataFieldOrder,
   undoMockFields,
 } from "./fieldPreferences";
@@ -176,6 +177,15 @@ const mockSystemWine = (): boolean => {
     return localStorage.getItem("wlib-mock-wine") !== "missing";
   } catch {
     return true;
+  }
+};
+
+/** UI checks set "wlib-mock-performance-tools" to the installed tools, such as "gamemode mangohud". */
+const mockPerformanceTool = (tool: "gamemode" | "mangohud"): boolean => {
+  try {
+    return (localStorage.getItem("wlib-mock-performance-tools") || "").split(" ").includes(tool);
+  } catch {
+    return false;
   }
 };
 
@@ -1496,7 +1506,7 @@ export class MockBackend {
               path: "",
               source: "",
               configured_path: "",
-              error: "RPGMaker Linux runner is not installed or configured.",
+              error: "RPG Maker Linux runner is not installed or configured.",
               mkxpz: { installed: false, path: "" },
               installable: { supported: true, can_install: true, missing_tools: [], reason: "" },
             },
@@ -3161,6 +3171,7 @@ export class MockBackend {
           rtps: { running: false, done: 0, total: 0, current: "", error: "" },
           dlls_installed: false,
           rtps_installed: false,
+          prefix: String(args[0] || "") || "/home/user/.local/share/wLib/prefix",
         };
       case "get_rpgmaker_runner_install_status": {
         const mockPlatform =
@@ -3172,7 +3183,7 @@ export class MockBackend {
           return {
             success: false,
             code: "unsupported_platform",
-            error: "RPGMaker Linux runner installation is only available on Linux.",
+            error: "RPG Maker Linux runner installation is only available on Linux.",
             running: false,
             target: "",
             stage: "",
@@ -3239,7 +3250,7 @@ export class MockBackend {
             success: true,
             running: true,
             target: "runner",
-            stage: "Downloading RPGMaker Linux runner v1.1.9",
+            stage: "Downloading RPG Maker Linux runner v1.1.9",
             done: 85 * 1024 * 1024,
             total: 220 * 1024 * 1024,
             error: "",
@@ -3270,7 +3281,7 @@ export class MockBackend {
           return {
             success: false,
             code: "unsupported_platform",
-            error: "RPGMaker Linux runner installation is only available on Linux.",
+            error: "RPG Maker Linux runner installation is only available on Linux.",
           };
         }
         const target = method === "install_rpgmaker_linux_runner" ? "runner" : "mkxpz";
@@ -3279,13 +3290,13 @@ export class MockBackend {
           try {
             const parsed = JSON.parse(currentRaw) as { running?: boolean };
             if (parsed.running) {
-              return { success: false, error: "Another RPGMaker Linux runner install is already running. Wait for it to finish." };
+              return { success: false, error: "Another RPG Maker Linux runner install is already running. Wait for it to finish." };
             }
           } catch (_err) {
             // ignore
           }
         }
-        const stage = target === "runner" ? "Downloading RPGMaker Linux runner v1.1.9" : "Downloading mkxp-z";
+        const stage = target === "runner" ? "Downloading RPG Maker Linux runner v1.1.9" : "Downloading mkxp-z";
         localStorage.setItem(
           "wlib-mock-rpgm-runner-install",
           JSON.stringify({
@@ -3301,7 +3312,10 @@ export class MockBackend {
         return { success: true };
       }
       case "get_performance_tools":
-        return { gamemode: false, mangohud: false, gamescope: mockGamescopeInstalled() };
+        return { gamemode: mockPerformanceTool("gamemode"), mangohud: mockPerformanceTool("mangohud"), gamescope: mockGamescopeInstalled() };
+      case "get_performance_tool_hints":
+        return Object.fromEntries((["gamemode", "mangohud"] as const).filter((tool) => !mockPerformanceTool(tool)).map((tool) =>
+          [tool, { command: `sudo pacman -S ${tool}`, package_manager: "pacman", nixos: false }]));
       case "get_gamescope_status":
         return mockGamescopeInstalled()
           ? { installed: true, command: "", package_manager: "", nixos: false }
@@ -3381,10 +3395,21 @@ export class MockBackend {
       case "open_web_player_exports_folder":
         return { success: false, error: "Opening exports folders requires the desktop app." };
       case "set_sandbox_for_all_games": {
+        const undoIds: number[] = [];
+        const games = readMockGames().map((game) => {
+          if (!!game.sandbox_enabled !== !!args[0]) undoIds.push(game.id);
+          return { ...game, sandbox_enabled: !!args[0] };
+        });
+        localStorage.setItem("wlib-mock-games", JSON.stringify(games));
+        return { success: true, changed: undoIds.length, undo_ids: undoIds };
+      }
+      case "set_sandbox_for_games": {
+        const ids = new Set(args[0] as number[]);
         let changed = 0;
         const games = readMockGames().map((game) => {
-          if (!!game.sandbox_enabled !== !!args[0]) changed++;
-          return { ...game, sandbox_enabled: !!args[0] };
+          if (!ids.has(game.id) || !!game.sandbox_enabled === !!args[1]) return game;
+          changed++;
+          return { ...game, sandbox_enabled: !!args[1] };
         });
         localStorage.setItem("wlib-mock-games", JSON.stringify(games));
         return { success: true, changed };
@@ -3410,16 +3435,6 @@ export class MockBackend {
         };
         return { ...CONSERVATIVE_PLATFORM_CAPABILITIES };
       }
-      case "get_system_deps_command":
-        return {
-          detected: false,
-          package_manager: "unknown",
-          distro: "Unknown",
-          command:
-            "# Backend unavailable in browser mode. Run this in the desktop app.",
-          error: "System dependency detection requires the desktop app runtime.",
-          code: "unsupported_platform",
-        };
       case "get_extension_service_status":
         // get_extension_service_status only reports reachability; the read itself
         // succeeds even when the extension server is down.
@@ -3495,7 +3510,7 @@ export class MockBackend {
       case "stop_seeding":
         return this._mockDownloads.command(method, args);
       case "get_steam_status":
-        return { success: true, found: true, flatpak_steam: false, accounts: ["123456"], account_id: "123456", running: false, deck: false, gaming_mode: false, mode: localStorage.getItem("wlib-mock-steam-mode") || "off", sync: { running: false } };
+        return { success: true, found: true, flatpak_steam: false, accounts: ["123456", "7891011"], account_names: { "123456": "Mock Player" }, account_id: "123456", running: false, deck: false, gaming_mode: false, mode: localStorage.getItem("wlib-mock-steam-mode") || "off", shortcuts: Number(localStorage.getItem("wlib-mock-steam-shortcuts") || 0), shortcuts_unmarked: Number(localStorage.getItem("wlib-mock-steam-unmarked") || 0), sync: { running: false } };
       case "get_game_steam_state":
         return { success: true, state: "not_in_steam", marked: localStorage.getItem(`wlib-mock-steam-${args[0]}`) === "true", mode: localStorage.getItem("wlib-mock-steam-mode") || "off", eligible: true, reason: "" };
       case "set_steam_games_mode":
@@ -4026,6 +4041,8 @@ export class MockBackend {
         return mockPreviewMetadataFieldOrder(args[0], args[1]);
       case "set_metadata_field_order":
         return mockSetMetadataFieldOrder(args[0], args[1]);
+      case "set_metadata_field_orders":
+        return mockSetMetadataFieldOrders(args[0]);
       case "reset_metadata_field_orders":
         return mockResetMetadataFieldOrders();
       case "undo_metadata_field_order":

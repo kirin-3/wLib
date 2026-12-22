@@ -205,3 +205,14 @@ test("siteHealthStatusLine hides cleared sites and turned-off sites", () => {
   assert.equal(siteHealthStatusLine("lc", rows, true), null);
   assert.equal(siteHealthStatusLine("vndb", rows, false), null);
 });
+
+test("only a failure that the user can fix has an action", () => {
+  const line = (site: string, state: SourceHealthState) => siteHealthStatusLine(site, [{
+    site, operation: "versions", state, code: "", first_failed_at: "", last_failed_at: "2026-12-20T14:02:00Z",
+    last_success_at: "", retry_at: "", game_ids: [], pending: false,
+  }], false)?.action;
+  assert.deepEqual(line("lc", "sign_in_required"), { label: "Open LewdCorner", url: "https://lewdcorner.com/" });
+  assert.deepEqual(line("f95", "browser_check"), { label: "Open F95Zone", url: "https://f95zone.to/" });
+  assert.deepEqual(line("f95", "extension_required"), { label: "Set up the extension", route: "/extension" });
+  for (const state of ["cooldown", "unreachable", "server_error"] as const) assert.equal(line("f95", state), null);
+});

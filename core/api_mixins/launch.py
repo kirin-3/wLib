@@ -183,7 +183,24 @@ class LaunchMixin(ApiBase):
 
         if not isinstance(enabled, bool):
             return {"success": False, "error": "Sandbox preference must be a boolean."}
-        return {"success": True, "changed": set_sandbox_for_all_games(enabled)}
+        changed = set_sandbox_for_all_games(enabled)
+        return {"success": True, "changed": len(changed), "undo_ids": changed}
+
+    def set_sandbox_for_games(
+        self, game_ids: object, enabled: object
+    ) -> dict[str, object]:
+        """Set the sandbox preference of some games (Undo of the change above)."""
+        from core.database import set_sandbox_for_games
+
+        if not isinstance(enabled, bool):
+            return {"success": False, "error": "Sandbox preference must be a boolean."}
+        if not isinstance(game_ids, list):
+            return {"success": False, "error": "Game IDs must be a list."}
+        ids = [self._coerce_db_id(value) for value in cast(list[object], game_ids)]
+        known = [value for value in ids if value is not None]
+        if len(known) != len(ids):
+            return {"success": False, "error": "Invalid game ID."}
+        return {"success": True, "changed": set_sandbox_for_games(known, enabled)}
 
     def open_game_sandbox_folder(self, game_id: int) -> dict[str, object]:
         from core.database import get_game
@@ -942,6 +959,28 @@ class LaunchMixin(ApiBase):
         hint = gamescope.install_hint(host_which, nixos)
         return {"installed": False, **hint}
 
+    def get_performance_tool_hints(self) -> dict[str, object]:
+        """The install commands for the missing GameMode and MangoHud, by tool."""
+        if is_windows():
+            return {}
+        from core import gamescope
+        from core.host_platform import host_system_layout
+
+        tools = self.get_performance_tools()
+        missing = [name for name in ("gamemode", "mangohud") if not tools.get(name)]
+        if not missing:
+            return {}
+        nixos, _links = host_system_layout()
+        # In Flatpak each lookup starts a host process: find each manager once.
+        found: dict[str, str | None] = {}
+
+        def which(manager: str) -> str | None:
+            if manager not in found:
+                found[manager] = host_which(manager)
+            return found[manager]
+
+        return {name: gamescope.install_hint(which, nixos, name) for name in missing}
+
     def launch_game(
         self,
         game_id: int | None = None,
@@ -1186,6 +1225,11 @@ class LaunchMixin(ApiBase):
 
         result = environment()
         result["success"] = True
+        # Games that have a wLib shortcut in Steam now: turning the mode off removes
+        # them, and "Only marked games" removes the ones that are not marked.
+        result["shortcuts"], result["shortcuts_unmarked"] = (
+            database.count_steam_shortcuts(str(result.get("account_id") or ""))
+        )
         result["sync"] = (
             self.steam_sync.status() if self.steam_sync else {"running": False}
         )

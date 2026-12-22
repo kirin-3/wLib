@@ -215,13 +215,13 @@ RUNNER_INSTALL_CONFIG_REL = os.path.join(".config", "defrpgmakerlinuxpath.txt")
 
 
 def runner_install_config_path(home: str | None = None) -> str:
-    """Path to the upstream RPGMaker Linux runner's custom install folder file."""
+    """Path to the upstream RPG Maker Linux runner's custom install folder file."""
     base_home = os.path.expanduser("~") if home is None else home
     return os.path.join(base_home, RUNNER_INSTALL_CONFIG_REL)
 
 
 def runner_install_dir(home: str | None = None) -> str:
-    """The RPGMaker Linux runner's install folder: `~/.config/defrpgmakerlinuxpath.txt` or `~/desktopapps`."""
+    """The RPG Maker Linux runner's install folder: `~/.config/defrpgmakerlinuxpath.txt` or `~/desktopapps`."""
     base_home = os.path.expanduser("~") if home is None else home
     default_dir = os.path.abspath(os.path.join(base_home, "desktopapps"))
     config_path = runner_install_config_path(base_home)
@@ -245,7 +245,7 @@ def runner_install_dir(home: str | None = None) -> str:
 
 
 def mkxpz_dir(install_dir: str | None = None, *, home: str | None = None) -> str:
-    """Path to the RPGMaker Linux runner's mkxp-z module folder."""
+    """Path to the RPG Maker Linux runner's mkxp-z module folder."""
     base_dir = runner_install_dir(home=home) if install_dir is None else install_dir
     return os.path.join(base_dir, "mkxp-z")
 

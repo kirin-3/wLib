@@ -29,7 +29,7 @@ export interface WindowsReadinessInput {
 }
 
 export type ReadinessTone = "ready" | "action" | "checking";
-export type ReadinessTarget = "umu" | "wine-proton";
+export type ReadinessTarget = "umu" | "wine-proton" | "launch-commands";
 
 export interface WindowsReadiness {
   tone: ReadinessTone;
@@ -73,12 +73,37 @@ export function runnerLabel(runner: string, runners: RunnerOption[]): string {
   return file || runner;
 }
 
+/** The "Custom path…" choice of the runner select. It is never saved. */
+export const CUSTOM_RUNNER = "custom:";
+
+/** What the default runner select shows for a saved value. A path that is not in the list is Custom. */
+export function runnerChoiceOf(saved: string, runners: RunnerOption[] | null): string {
+  if (!isRunnerPath(saved)) return saved.trim();
+  // While the list loads, the path has its own option (runnerChoices): it may be a detected build.
+  return !runners || runners.some(option => option.path === saved) ? saved : CUSTOM_RUNNER;
+}
+
+/** The options of the default runner select. The values are the stored `proton_path` values; "" is automatic. */
+export function runnerChoices(saved: string, runners: RunnerOption[] | null): { value: string; label: string }[] {
+  const systemWine = runners?.some(option => option.path === "wine");
+  const choices = [{ value: "", label: runners ? `Automatic (${systemWine ? "System Wine" : "UMU-Proton"})` : "Automatic" }];
+  if (systemWine || saved.trim() === "wine") choices.push({ value: "wine", label: runners && !systemWine ? "System Wine (not installed)" : "System Wine" });
+  choices.push({ value: "UMU-Proton", label: "UMU-Proton" }, { value: "GE-Proton", label: "GE-Proton (latest)" });
+  for (const option of runners ?? []) if (!NAMED_RUNNERS.has(option.path)) choices.push({ value: option.path, label: option.name });
+  if (!runners && isRunnerPath(saved)) choices.push({ value: saved, label: runnerLabel(saved, []) });
+  choices.push({ value: CUSTOM_RUNNER, label: "Custom path…" });
+  return choices;
+}
+
 export function windowsReadiness(input: WindowsReadinessInput): WindowsReadiness {
   const typed = input.runner.trim();
   if (!input.runners) return { tone: "checking", text: "Windows games: checking…", action: null, usesProton: null };
   const systemWine = input.runners.some(option => option.path === "wine");
   const runner = typed || (systemWine ? "wine" : "UMU-Proton");
   const usesProton = isProtonRunner(runner);
+  if (typed === "wine" && !systemWine) {
+    return { tone: "action", text: "Windows games: System Wine is not installed.", action: { label: "Choose a runner", target: "wine-proton" }, usesProton };
+  }
   if (isRunnerPath(runner)) {
     if (input.runnerPathOk === null) return { tone: "checking", text: "Windows games: checking…", action: null, usesProton };
     if (!input.runnerPathOk) {

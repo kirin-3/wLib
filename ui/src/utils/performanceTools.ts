@@ -13,6 +13,6 @@ export function performanceToolState(tool: PerformanceTool, installed: boolean, 
   if (!installed) return { disabled: true, note: `${TOOL_NAMES[tool]} is not installed.` };
   if (tool === "gamemode" && sandboxEnabled) return { disabled: true, note: "GameMode does not work in the sandbox." };
   // Not greyed out: launch targets in other modes still use the setting.
-  if (tool === "mangohud" && launchMode === "rpgmaker_linux") return { disabled: false, note: "MangoHud is not used with the RPGMaker Linux runner." };
+  if (tool === "mangohud" && launchMode === "rpgmaker_linux") return { disabled: false, note: "MangoHud is not used with the RPG Maker Linux runner." };
   return { disabled: false, note: "" };
 }

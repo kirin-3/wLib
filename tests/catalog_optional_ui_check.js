@@ -60,7 +60,11 @@ async page => {
       step = `${tag}: settings switch`;
       await page.goto(new URL('/#/settings', url).toString()); await page.reload();
       const toggle = page.locator('#catalog .settings-group-toggle');
-      if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      const openCatalog = async () => {
+        await toggle.waitFor();
+        if ((await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      };
+      await openCatalog();
       const optional = page.locator('#catalog-optional');
       await optional.waitFor({ state: 'attached' });
       await page.waitForFunction(() => !document.querySelector('#catalog-optional').disabled);
@@ -92,10 +96,10 @@ async page => {
 
       step = `${tag}: remove from settings`;
       await page.goto(new URL('/#/settings', url).toString()); await page.reload();
-      if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await openCatalog();
       await status.getByRole('button', { name: 'Remove' }).click();
       const dialog = page.getByRole('dialog');
-      await dialog.getByText(/Remove 3\.\d MB of optional catalog data\?/).waitFor();
+      await dialog.getByText(/Remove 3\.\d MiB of optional catalog data\?/).waitFor();
       await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
       await page.waitForFunction(() => !document.querySelector('#catalog-optional').checked);
       await page.waitForFunction(() => !document.querySelector('[data-settings-row="catalog-optional-status"]'));
@@ -110,17 +114,17 @@ async page => {
         localStorage.setItem('wlib-mock-catalog-optional', 'stale');
       });
       await page.goto(new URL('/#/settings', url).toString()); await page.reload();
-      if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await openCatalog();
       await status.getByText('Waiting for data that matches the installed catalog.').waitFor();
       await page.evaluate(() => localStorage.setItem('wlib-mock-catalog-optional', 'error'));
       await page.reload();
-      if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await openCatalog();
       await page.locator('[data-settings-row="catalog-optional-error"]').getByText(/failed its checksum/).waitFor();
 
       step = `${tag}: switch locked while catalog is off`;
       await page.evaluate(() => localStorage.setItem('wlib-mock-settings', JSON.stringify({ catalog_enabled: false, catalog_optional_data: false })));
       await page.reload();
-      if (await toggle.count() && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+      await openCatalog();
       await page.waitForFunction(() => document.querySelector('#catalog-optional')?.disabled === true);
     }
     return 'catalog optional UI check passed';

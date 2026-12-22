@@ -32,6 +32,8 @@
    and toCssPx() for pointer/rectangle coordinates written to CSS positions. */
 html { zoom: var(--ui-scale, 1); }
 :root {
+  /* Help and notes in Settings. A ch unit resolves where it is used, so it follows the font size there. */
+  --help-measure: 57ch;
   --app-vw: calc(100vw / var(--ui-scale, 1));
   --app-vh: calc(100dvh / var(--ui-scale, 1));
   color-scheme: dark;
@@ -68,6 +70,9 @@ html { zoom: var(--ui-scale, 1); }
   --brand-glow-strong: color-mix(in srgb, var(--brand) 30%, transparent);
   /* The accent as text on its own glow (the active app nav link): 4.5:1 or more for every accent preset. */
   --brand-text: color-mix(in srgb, var(--brand) 85%, #fff);
+  /* The accent as a thin mark (the edge of the chosen option): 3:1 or more on surface, raised and glow fills, also
+     for a custom accent. Below, an accent that is too dark (light theme: too light) gets another lightness. */
+  --brand-mark: var(--brand);
 
   --bg-base: #0f0f14;
   --bg-surface: #1a1a22;
@@ -198,6 +203,7 @@ html { zoom: var(--ui-scale, 1); }
   --brand-glow: color-mix(in srgb, var(--brand) 10%, transparent);
   --brand-glow-strong: color-mix(in srgb, var(--brand) 20%, transparent);
   --brand-text: color-mix(in srgb, var(--brand) 85%, #000);
+  --brand-mark: var(--brand);
 
   --bg-base: #f3f4f6;
   --bg-surface: #ffffff;
@@ -318,6 +324,11 @@ html { zoom: var(--ui-scale, 1); }
 :root.light[data-accent="rose"] { --brand: #e11d48; --on-brand: #ffffff; }
 :root[data-accent="orange"] { --brand: #fb923c; --on-brand: #0f0f14; }
 :root.light[data-accent="orange"] { --brand: #c2410c; --on-brand: #ffffff; }
+
+@supports (color: oklch(from red l c h)) {
+  :root { --brand-mark: oklch(from var(--brand) max(l, 0.66) c h); }
+  :root.light { --brand-mark: oklch(from var(--brand) min(l, 0.56) c h); }
+}
 
 /* ========== GLOBAL STYLES ========== */
 
@@ -691,6 +702,8 @@ label:has(.peer:disabled + .ui-toggle) {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+/* A link button inside a sentence keeps the line height of the text around it. */
+.ui-card-btn.ui-card-btn--inline { min-height: 0 !important; vertical-align: baseline; font-size: inherit; line-height: inherit; }
 .ui-card-btn--link:hover:not(:disabled) { background: transparent; color: var(--text-primary); }
 
 /* A disabled button of any kind is flat and gets a dashed edge, like a disabled field.
@@ -809,9 +822,101 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
   color: var(--danger-text);
   overflow-wrap: anywhere;
 }
+/* With "Try again": the button follows the reason and wraps under it when the row is narrow. */
+.save-status-error--retry { flex-wrap: wrap; align-items: center; column-gap: 0.5rem; }
+.save-status-error--retry > span { flex: 0 1 auto; max-width: calc(100% - 1.5rem); }
 @keyframes save-status-in { from { opacity: 0; } to { opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .save-status > * { animation: none; } }
 .motion-off .save-status > * { animation: none; }
+
+/* "What the installer changes" and similar: long details stay one click away. Native <details>, so
+   Enter and Space open it. Settings search opens one whose text matches. */
+.settings-disclosure > summary {
+  width: fit-content;
+  padding-block: calc((var(--settings-target, var(--detail-target, 36px)) - 1rem) / 2);
+  cursor: pointer;
+  font-size: 0.75rem;
+  line-height: 1rem;
+  font-weight: 500;
+  color: var(--text-secondary);
+  border-radius: 0.25rem;
+}
+.settings-disclosure > summary:hover { color: var(--text-primary); }
+.settings-disclosure > summary:focus-visible { outline: 2px solid var(--text-primary); outline-offset: 2px; }
+.settings-disclosure-body {
+  margin-top: 0.375rem;
+  font-size: 0.75rem;
+  line-height: 1.125rem;
+  color: var(--text-secondary);
+}
+
+/* The one measure for help and notes in Settings: 80 characters a line at most. In Inter, 1ch (the "0") is about
+   1.45 average letters. Paths, code, errors and callouts keep the full width. .settings-note is for a note that
+   is not a <p>. */
+:is(.setting-row-help, .settings-group-description, .settings-disclosure-body, .settings-note),
+.settings-page p:not(.font-mono, .ui-callout, .save-status-error) {
+  max-width: var(--help-measure);
+}
+/* A note that is a row itself draws the line above it, so the box keeps its width and only the text gets shorter. */
+.settings-page p[data-settings-row]:not(.ui-callout) {
+  max-width: none;
+  padding-inline-end: max(0px, 100% - var(--help-measure));
+}
+
+.setting-row-help { overflow-wrap: anywhere; }
+
+/* Two columns, or one when a column would get less than 17rem (also with large text or a large scale). */
+.settings-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
+
+/* A text field with its buttons (Browse, Clear, Add). The buttons go under the field when it would get too small. */
+.settings-field-line { display: flex; flex-wrap: wrap; gap: 0.75rem; }
+.settings-field-line > .settings-input { flex: 1 1 12rem; }
+
+/* One item of a list in Settings: a folder, a status, a collection, a tool. The name always has a readable width:
+   when the row is small, the buttons go under it. */
+.settings-list-item {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 0.75rem;
+}
+.settings-list-name { flex: 1 1 10rem; min-width: 0; overflow-wrap: anywhere; }
+.settings-list-name--path { flex-basis: 24rem; }
+.settings-list-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.375rem;
+  margin-inline-start: auto;
+}
+.settings-list-item > .ui-card-btn { margin-inline-start: auto; }
+/* In a list the path status stands on the line of the text beside it. */
+.settings-list-status { margin-top: 0; }
+
+/* A label with its switch at the end of the line. The whole line is the target. */
+.settings-switch-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  /* With the 0.75rem between two lines, each switch gets its full target and the targets do not overlap. */
+  min-height: calc(var(--settings-target, 36px) - 0.75rem);
+  cursor: pointer;
+}
+.settings-switch-line > :first-child { flex: 1 1 10rem; min-width: 0; }
+.settings-switch-line > :last-child { margin-inline-start: auto; }
+/* The clickable area of a switch is as high as a button. It lies over the row's free space, so nothing moves. */
+.settings-page label:has(input.sr-only + .ui-toggle) { position: relative; }
+.settings-page label:has(input.sr-only + .ui-toggle)::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 50%;
+  height: max(100%, var(--settings-target, 36px));
+  transform: translateY(-50%);
+}
 
 .ui-callout {
   display: flex;

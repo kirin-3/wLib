@@ -107,57 +107,6 @@ class RuntimesMixin(ApiBase):
         except (OSError, ValueError) as exc:
             return {"success": False, "error": str(exc)}
 
-    def get_system_deps_command(self) -> dict[str, object]:
-        """Detects the system package manager and returns the command to install 32-bit GStreamer/multimedia dependencies."""
-        if not is_linux():
-            return {
-                "detected": False,
-                "package_manager": "unsupported",
-                "distro": "Windows",
-                "command": "",
-                "error": "Linux multimedia dependencies are not used on Windows.",
-                "code": "unsupported_platform",
-            }
-
-        commands = {
-            "dnf": {
-                "name": "Fedora / RHEL",
-                "command": "sudo dnf install -y gstreamer1-plugins-base.i686 gstreamer1-plugins-good.i686 gstreamer1-plugins-bad-free.i686 gstreamer1.i686 libvpx.i686 opus.i686 libvorbis.i686 libtheora.i686 libogg.i686 flac-libs.i686 speex.i686 libjpeg-turbo.i686 libsndfile.i686 libwebp.i686",
-            },
-            "apt": {
-                "name": "Debian / Ubuntu",
-                "command": "sudo dpkg --add-architecture i386 && sudo apt update && sudo apt install -y libgstreamer1.0-0:i386 gstreamer1.0-plugins-base:i386 gstreamer1.0-plugins-good:i386 gstreamer1.0-plugins-bad:i386 libvpx-dev:i386 libopus0:i386 libvorbis0a:i386 libtheora0:i386 libogg0:i386 libflac8:i386 libspeex1:i386 libjpeg62-turbo:i386 libsndfile1:i386 libwebp-dev:i386",
-            },
-            "pacman": {
-                "name": "Arch Linux",
-                "command": "sudo pacman -S --noconfirm lib32-gstreamer lib32-gst-plugins-base lib32-gst-plugins-good lib32-gst-plugins-bad-libs lib32-libvpx lib32-opus lib32-libvorbis lib32-libtheora lib32-libogg lib32-flac lib32-speex lib32-libjpeg-turbo lib32-libsndfile lib32-libwebp",
-            },
-            "zypper": {
-                "name": "openSUSE",
-                "command": "sudo zypper install -y gstreamer-plugins-base-32bit gstreamer-plugins-good-32bit gstreamer-plugins-bad-32bit libvpx-32bit libopus0-32bit libvorbis-32bit libtheora-32bit libogg-32bit libFLAC8-32bit speex-32bit libjpeg62-32bit libsndfile1-32bit libwebp-32bit",
-            },
-            "xbps-install": {
-                "name": "Void Linux",
-                "command": "sudo xbps-install -y gst-plugins-base1-32bit gst-plugins-good1-32bit gst-plugins-bad1-32bit libvpx-32bit libopus-32bit libvorbis-32bit libtheora-32bit libogg-32bit libflac-32bit speex-32bit libjpeg-turbo-32bit libsndfile-32bit libwebp-32bit",
-            },
-        }
-
-        for pkg_mgr, info in commands.items():
-            if host_which(pkg_mgr):
-                return {
-                    "detected": True,
-                    "package_manager": pkg_mgr,
-                    "distro": info["name"],
-                    "command": info["command"],
-                }
-
-        return {
-            "detected": False,
-            "package_manager": "unknown",
-            "distro": "Unknown",
-            "command": "# Could not detect your package manager. Please install 32-bit GStreamer plugins manually.",
-        }
-
     def get_umu_status(self) -> dict[str, object]:
         if not is_linux():
             return unsupported_on_host("umu-launcher")

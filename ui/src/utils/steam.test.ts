@@ -1,6 +1,6 @@
 import { strict as assert } from "node:assert";
 import { test } from "node:test";
-import { showSteamGameControl, steamIneligibleNote, steamStateLabel } from "./steam.ts";
+import { showSteamGameControl, steamAccountLabel, steamIneligibleNote, steamStateLabel } from "./steam.ts";
 
 test("Steam shortcut states have clear labels", () => {
   assert.equal(steamStateLabel("linked"), "In Steam");
@@ -18,4 +18,11 @@ test("game control shows on Linux for non-wishlisted games", () => {
   assert.equal(showSteamGameControl("windows", { success: true }), false);
   assert.match(steamIneligibleNote("missing_file"), /not found/);
   assert.equal(steamIneligibleNote(""), "");
+});
+
+test("an account shows its name beside the number", () => {
+  const names = { "1": "Player" };
+  assert.equal(steamAccountLabel("1", names), "Player (1)");
+  assert.equal(steamAccountLabel("2", names), "2");
+  assert.equal(steamAccountLabel("2", undefined), "2");
 });

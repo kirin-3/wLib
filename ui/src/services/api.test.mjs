@@ -132,8 +132,6 @@ test("browser mock payloads keep the desktop contract for every bridge method", 
     const extensionService = await api.getExtensionServiceStatus();
     assert.equal(extensionService.success, true);
     assert.equal(extensionService.reachable, false);
-    const systemDeps = await api.getSystemDepsCommand();
-    assert.equal(systemDeps.code, "unsupported_platform");
 
     const missingGame = await api.checkGameForUpdates(999999);
     assert.equal(missingGame.success, false);

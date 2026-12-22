@@ -5,7 +5,7 @@ export const LAUNCH_MODE_OPTIONS = [
   { value: "auto", label: "Auto detect" },
   { value: "native", label: "Linux native" },
   { value: "wine_proton", label: "Wine / Proton" },
-  { value: "rpgmaker_linux", label: "RPGMaker Linux runner" },
+  { value: "rpgmaker_linux", label: "RPG Maker Linux runner" },
   { value: "custom", label: "Custom command" },
 ] as const;
 
@@ -121,7 +121,7 @@ export const getLaunchModeOptions = (
       option.value === current && !supported.has(option.value)
         ? `${option.label} (Unavailable on this platform)`
         : option.value === "auto" && autoResolvedToRpgmakerLinux
-          ? "Auto detect → RPGMaker Linux runner"
+          ? "Auto detect → RPG Maker Linux runner"
           : option.label,
   }));
 };
@@ -130,7 +130,7 @@ const LAUNCH_MODE_HELP: Record<LaunchMode, string> = {
   auto: "Auto detect picks how to run the game.",
   native: "Linux native runs a Linux build directly.",
   wine_proton: "Wine / Proton runs a Windows build.",
-  rpgmaker_linux: "RPGMaker Linux runner runs an RPG Maker MV or MZ game natively.",
+  rpgmaker_linux: "RPG Maker Linux runner runs an RPG Maker MV or MZ game natively.",
   custom: "Custom command runs your command in the game folder.",
 };
 

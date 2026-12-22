@@ -5,9 +5,10 @@
      the saves (utils/onboarding.ts trackSave). -->
 <script setup lang="ts">
 import { computed } from "vue";
-import { IconCheck, IconDevices, IconMinus, IconShieldCheck, IconWorld } from "@tabler/icons-vue";
+import { IconCheck, IconMinus, IconShieldCheck, IconWorld } from "@tabler/icons-vue";
 import { api, type SettingsPayload } from "../../services/api";
 import { useSaveStatus } from "../../composables/useSaveStatus";
+import { repeatChange } from "../../utils/saveError";
 import { useOnboarding } from "../../composables/useOnboarding";
 import { setNetworkPolicy } from "../../composables/useSitesOff";
 import { confirmAction } from "../../utils/confirm";
@@ -15,19 +16,18 @@ import { PROVIDER_ORDER } from "../../utils/gameSources";
 import { F95_OFF_CONFIRM, siteSwitches, withSiteOn } from "../../utils/sourceSites";
 import {
   CATALOG_SENDS,
-  SCOPE_LABEL,
   catalogStepCopy,
   lcThreadsState,
   sitesScope,
-  type SettingScope,
 } from "../../utils/onboarding";
 import SettingRow from "../settings/SettingRow.vue";
+import SettingsScopeMark from "../settings/SettingsScopeMark.vue";
 import StepShell from "./StepShell.vue";
 
 const onboarding = useOnboarding();
 
 const sites = computed(() => siteSwitches(onboarding.providers.value));
-const scope = computed<SettingScope>(() => sitesScope(onboarding.overrideEnabled.value));
+const scope = computed(() => sitesScope(onboarding.overrideEnabled.value));
 const effectiveOff = computed(() => onboarding.effectiveSitesOff());
 const lcThreads = computed(() =>
   lcThreadsState(!effectiveOff.value.includes("lc"), onboarding.catalogEnabled.value),
@@ -61,8 +61,9 @@ const change = (label: string, run: () => Promise<boolean>): Promise<boolean> =>
 const onCatalog = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
-  void change("The game catalog", async () => {
-    const ok = await catalogStatus.run(() => save({ catalog_enabled: next }, "Could not save the catalog setting."));
+  const again = repeatChange(event, onCatalog);
+  return change("The game catalog", async () => {
+    const ok = await catalogStatus.run(() => save({ catalog_enabled: next }, "Could not save the catalog setting."), again);
     if (ok) {
       onboarding.catalogEnabled.value = next;
       // Turning the catalog off deletes the local copy.
@@ -76,19 +77,21 @@ const onCatalog = (event: Event) => {
 
 const siteOn = (id: string) => !effectiveOff.value.includes(id);
 
-const onSite = async (site: string, label: string, event: Event) => {
+const onSite = async (site: string, label: string, event: Event, confirmed = false) => {
   const input = event.target as HTMLInputElement;
   const on = input.checked;
-  if (!on && site === "f95" && !(await confirmAction({ ...F95_OFF_CONFIRM }))) {
+  if (!on && !confirmed && site === "f95" && !(await confirmAction({ ...F95_OFF_CONFIRM }))) {
     input.checked = true;
     return;
   }
+  const again = repeatChange(event, (e) => onSite(site, label, e, true));
   const device = onboarding.overrideEnabled.value;
-  void change(device ? `${label} on this device` : label, async () => {
+  await change(device ? `${label} on this device` : label, async () => {
     const list = device ? onboarding.sitesOffOverride : onboarding.sitesOff;
     const next = withSiteOn(list.value, site, on);
     const ok = await siteStatusOf(site).run(() =>
       save(device ? { sources_off_override: next } : { sources_off: next }, "Could not save the site setting."),
+      again,
     );
     if (ok) {
       list.value = next;
@@ -103,8 +106,9 @@ const onSite = async (site: string, label: string, event: Event) => {
 const onLcThreads = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
-  void change("Find LewdCorner threads", async () => {
-    const ok = await lcStatus.run(() => save({ lc_enabled: next }, "Could not save the LewdCorner setting."));
+  const again = repeatChange(event, onLcThreads);
+  return change("Find LewdCorner threads", async () => {
+    const ok = await lcStatus.run(() => save({ lc_enabled: next }, "Could not save the LewdCorner setting."), again);
     if (ok) onboarding.lcEnabled.value = next;
     else input.checked = onboarding.lcEnabled.value;
     return ok;
@@ -114,9 +118,11 @@ const onLcThreads = (event: Event) => {
 const onOverride = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
-  void change("Use different sites on this device", async () => {
+  const again = repeatChange(event, onOverride);
+  return change("Use different sites on this device", async () => {
     const ok = await overrideStatus.run(() =>
       save({ sources_override_enabled: next }, "Could not save the device sites setting."),
+      again,
     );
     if (ok) {
       onboarding.overrideEnabled.value = next;
@@ -131,8 +137,9 @@ const onOverride = (event: Event) => {
 const onLocalOnly = (event: Event) => {
   const input = event.target as HTMLInputElement;
   const next = input.checked;
-  void change("Local only", async () => {
-    const ok = await localOnlyStatus.run(() => save({ local_only: next }, "Could not save Local only."));
+  const again = repeatChange(event, onLocalOnly);
+  return change("Local only", async () => {
+    const ok = await localOnlyStatus.run(() => save({ local_only: next }, "Could not save Local only."), again);
     if (ok) {
       onboarding.localOnly.value = next;
       syncUiPolicy();
@@ -155,9 +162,7 @@ const onLocalOnly = (event: Event) => {
     <section class="step-card" aria-labelledby="onboarding-catalog-heading" data-testid="onboarding-catalog-section">
       <div class="step-card-head">
         <h3 id="onboarding-catalog-heading" class="step-card-title">Game catalog</h3>
-        <span class="scope-chip" data-scope="device" data-testid="onboarding-scope-catalog">
-          <IconDevices class="w-3.5 h-3.5" aria-hidden="true" />{{ SCOPE_LABEL.device }}
-        </span>
+        <SettingsScopeMark scope="device" data-testid="onboarding-scope-catalog" />
       </div>
       <SettingRow
         label="Download the game catalog"
@@ -167,7 +172,7 @@ const onLocalOnly = (event: Event) => {
         :help="catalogCopy.help"
         layout="inline"
         :save-state="catalogStatus.state.value"
-        :save-error="catalogStatus.error.value"
+        :save-error="catalogStatus.error.value" :save-retry="catalogStatus.retry.value"
       >
         <label class="relative inline-flex items-center cursor-pointer shrink-0">
           <input
@@ -220,10 +225,7 @@ const onLocalOnly = (event: Event) => {
     <section class="step-card" aria-labelledby="onboarding-sites-heading" data-testid="onboarding-sites-section">
       <div class="step-card-head">
         <h3 id="onboarding-sites-heading" class="step-card-title">Sites</h3>
-        <span class="scope-chip" :data-scope="scope" data-testid="onboarding-scope-sites">
-          <component :is="scope === 'device' ? IconDevices : IconWorld" class="w-3.5 h-3.5" aria-hidden="true" />
-          {{ SCOPE_LABEL[scope] }}
-        </span>
+        <SettingsScopeMark :scope="scope" data-testid="onboarding-scope-sites" />
       </div>
       <template v-for="site in sites" :key="site.id">
         <SettingRow
@@ -235,7 +237,7 @@ const onLocalOnly = (event: Event) => {
           layout="inline"
           :data-testid="`onboarding-site-${site.id}`"
           :save-state="siteStatusOf(site.id).state.value"
-          :save-error="siteStatusOf(site.id).error.value"
+          :save-error="siteStatusOf(site.id).error.value" :save-retry="siteStatusOf(site.id).retry.value"
         >
           <label class="relative inline-flex items-center cursor-pointer shrink-0">
             <input
@@ -263,7 +265,7 @@ const onLocalOnly = (event: Event) => {
           layout="inline"
           data-testid="onboarding-lc-threads"
           :save-state="lcStatus.state.value"
-          :save-error="lcStatus.error.value"
+          :save-error="lcStatus.error.value" :save-retry="lcStatus.retry.value"
         >
           <template #help>
             {{ lcThreads.help }}
@@ -291,21 +293,19 @@ const onLocalOnly = (event: Event) => {
     <!-- This device -->
     <section class="step-card" aria-labelledby="onboarding-device-heading" data-testid="onboarding-device-section">
       <div class="step-card-head">
-        <h3 id="onboarding-device-heading" class="step-card-title">Network on this device</h3>
-        <span class="scope-chip" data-scope="device" data-testid="onboarding-scope-device">
-          <IconDevices class="w-3.5 h-3.5" aria-hidden="true" />{{ SCOPE_LABEL.device }}
-        </span>
+        <h3 id="onboarding-device-heading" class="step-card-title">Network</h3>
+        <SettingsScopeMark scope="device" data-testid="onboarding-scope-device" />
       </div>
       <SettingRow
         label="Use different sites on this device"
         label-id="onboarding-override-label"
         control-id="onboarding-override"
         help-id="onboarding-override-help"
-        help="The site switches above then apply to this computer alone. Turn this off to use the synced sites again."
+        help="The site switches above then change this device only. Turn it off to use the synced list again."
         layout="inline"
         data-testid="onboarding-override"
         :save-state="overrideStatus.state.value"
-        :save-error="overrideStatus.error.value"
+        :save-error="overrideStatus.error.value" :save-retry="overrideStatus.retry.value"
       >
         <label class="relative inline-flex items-center cursor-pointer shrink-0">
           <input
@@ -331,7 +331,7 @@ const onLocalOnly = (event: Event) => {
         layout="inline"
         data-testid="onboarding-local-only"
         :save-state="localOnlyStatus.state.value"
-        :save-error="localOnlyStatus.error.value"
+        :save-error="localOnlyStatus.error.value" :save-retry="localOnlyStatus.retry.value"
       >
         <label class="relative inline-flex items-center cursor-pointer shrink-0">
           <input
@@ -383,24 +383,6 @@ const onLocalOnly = (event: Event) => {
 
 .sub-row {
   margin-left: 1.25rem;
-}
-
-.scope-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.3rem;
-  padding: 0.125rem 0.5rem;
-  border-radius: 999px;
-  font-size: 0.75rem;
-  font-weight: 600;
-  border: 1px solid var(--border-hover);
-  color: var(--text-secondary);
-  background: var(--bg-inset);
-}
-
-.scope-chip[data-scope="device"] {
-  color: var(--brand-text);
-  border-color: color-mix(in srgb, var(--brand) 45%, var(--border));
 }
 
 .explain-grid {

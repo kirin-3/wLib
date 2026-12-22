@@ -8,6 +8,7 @@ import { IconChevronDown, IconLock, IconLockOpen2 } from "@tabler/icons-vue";
 import { computed, nextTick, ref, useTemplateRef } from "vue";
 import FieldSaveFeedback from "./FieldSaveFeedback.vue";
 import type { FieldSaveState } from "../composables/useFieldAutosave";
+import type { SaveRetry } from "../composables/useSaveStatus";
 import {
   LOCKABLE_FIELDS,
   fieldLockButtonLabel,
@@ -25,7 +26,7 @@ const props = defineProps<{
   lockedFields: LockableField[];
   busy: boolean;
   /** The save state of each lock. */
-  feedback: Record<LockKey, { state: FieldSaveState; error: string }>;
+  feedback: Record<LockKey, { state: FieldSaveState; error: string; retry: SaveRetry }>;
 }>();
 const emit = defineEmits<{ toggle: [key: LockKey] }>();
 
@@ -80,9 +81,9 @@ defineExpose({ show, close: () => { open.value = false; } });
             <IconLockOpen2 v-else class="lock-icon" aria-hidden="true" />
             {{ metadataLocked ? "All metadata locked" : "Lock all metadata" }}
           </button>
-          <FieldSaveFeedback v-if="feedback.metadata_locked.state !== 'error'" v-bind="feedback.metadata_locked" data-testid="lock-feedback-metadata_locked" />
+          <FieldSaveFeedback part="status" v-bind="feedback.metadata_locked" data-testid="lock-feedback-metadata_locked" />
         </div>
-        <FieldSaveFeedback v-if="feedback.metadata_locked.state === 'error'" v-bind="feedback.metadata_locked" class="mt-1" data-testid="lock-error-metadata_locked" />
+        <FieldSaveFeedback part="error" v-bind="feedback.metadata_locked" class="mt-1" data-testid="lock-error-metadata_locked" />
       </div>
       <ul class="lock-list" aria-label="Field locks">
         <li v-for="{ field, state } in rows" :key="field" class="lock-row">
@@ -110,7 +111,7 @@ defineExpose({ show, close: () => { open.value = false; } });
             v-if="feedback[field].state !== 'idle'"
             v-bind="feedback[field]"
             class="mt-1"
-            :data-testid="feedback[field].state === 'error' ? `lock-error-${field}` : `lock-feedback-${field}`"
+            :data-testid="feedback[field].error ? `lock-error-${field}` : `lock-feedback-${field}`"
           />
         </li>
       </ul>

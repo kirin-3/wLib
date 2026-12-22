@@ -2,8 +2,7 @@
 import { reactive, ref } from "vue";
 import { api, type GamescopeSettings, type GamescopeStatus } from "../services/api";
 import { argsError, fpsLimitError, normalizeResolution, resolutionError } from "../utils/gamescope";
-import { copyText } from "../utils/copyText";
-import { notify, notifyError } from "../utils/toast";
+import { notifyError } from "../utils/toast";
 import { useSaveStatus } from "./useSaveStatus";
 
 export type GamescopeTextField =
@@ -47,6 +46,7 @@ export function useGamescopeSettings() {
   const errors = reactive<Partial<Record<keyof GamescopeSettings, string>>>({});
   const status = ref<GamescopeStatus | null>(null);
   const checking = ref(false);
+  const checkFailed = ref(false);
 
   const apply = (data: Partial<GamescopeSettings>) => {
     Object.assign(values, GAMESCOPE_DEFAULTS, Object.fromEntries(
@@ -67,6 +67,9 @@ export function useGamescopeSettings() {
     const saved = await saveStatus.run(async () => {
       const result = await api.saveSettings({ [key]: value });
       if (!result.success) throw new Error(result.error || "Unknown error");
+    }, () => {
+      if (key in drafts) drafts[key as GamescopeTextField] = String(value ?? "");
+      return save(key, value);
     });
     if (!saved) {
       // Put back the old value so the row shows what is saved.
@@ -99,21 +102,16 @@ export function useGamescopeSettings() {
 
   const loadStatus = async (refresh = false) => {
     checking.value = true;
+    checkFailed.value = false;
     try {
       status.value = await api.getGamescopeStatus(refresh);
     } catch (error) {
+      checkFailed.value = true;
       notifyError(`Could not check for gamescope: ${String(error)}`);
     } finally {
       checking.value = false;
     }
   };
 
-  const copyInstallCommand = async () => {
-    const command = status.value?.command;
-    if (!command) return;
-    if (await copyText(command)) notify("Install command copied", "success");
-    else notifyError("Could not copy the install command.");
-  };
-
-  return { values, drafts, errors, status, checking, saveStatus, apply, save, commitText, checkText, loadStatus, copyInstallCommand };
+  return { values, drafts, errors, status, checking, checkFailed, saveStatus, apply, save, commitText, checkText, loadStatus };
 }

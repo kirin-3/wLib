@@ -169,6 +169,12 @@ export function preselectLibraryFolder(current: string, suggested: string | unde
   return edited ? current : suggested || current;
 }
 
+/** The free space line of a library folder in Settings. `pending`: its answer can still come. */
+export function folderSpaceText(folder: { available: boolean; free_bytes: number | null } | undefined, pending: boolean): string {
+  if (!folder) return pending ? "Checking free space…" : "Free space unknown";
+  return folder.available && folder.free_bytes !== null ? formatLibraryFreeSpace(folder.free_bytes) : "Free space unknown";
+}
+
 export function formatLibraryFreeSpace(bytes: number | null): string {
   if (bytes === null) return "Unavailable";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

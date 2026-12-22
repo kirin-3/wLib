@@ -13,7 +13,7 @@ import {
   addedNotice,
   chartPoints,
   clampLimitKib,
-  limitInMegabytes,
+  limitInMebibytes,
   downloadPollMs,
   moveOrder,
   runQueueCommand,
@@ -335,13 +335,14 @@ test("the speed limit field accepts whole KiB/s and 0 for none", () => {
   assert.equal(clampLimitKib(1e12), 10_485_760);
 });
 
-test("a KiB/s limit also reads as MB/s", () => {
-  assert.equal(limitInMegabytes(0), "No limit");
-  assert.equal(limitInMegabytes(""), "No limit");
-  assert.equal(limitInMegabytes(1024), "1 MB/s");
-  assert.equal(limitInMegabytes(2560), "2.5 MB/s");
-  assert.equal(limitInMegabytes(64), "0.06 MB/s");
-  assert.equal(limitInMegabytes(20480), "20 MB/s");
+test("a KiB/s limit also reads as MiB/s", () => {
+  assert.equal(limitInMebibytes(0), "No limit");
+  assert.equal(limitInMebibytes(""), "No limit");
+  assert.equal(limitInMebibytes(1024), "1 MiB/s");
+  assert.equal(limitInMebibytes(2560), "2.5 MiB/s");
+  assert.equal(limitInMebibytes(64), "0.06 MiB/s");
+  assert.equal(limitInMebibytes(20480), "20 MiB/s");
+  assert.equal(limitInMebibytes(10752), "10.5 MiB/s");
 });
 
 test("the added notice says when the download waits for the game", () => {

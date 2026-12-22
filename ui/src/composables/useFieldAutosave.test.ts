@@ -51,3 +51,26 @@ test("uses the normalized persisted value as the new baseline", async () => {
   await field.commit();
   assert.equal(calls, 1);
 });
+
+test("retry saves the kept value again; an invalid value has no retry", async () => {
+  const value = ref("a");
+  let works = false;
+  const saved: string[] = [];
+  const field = useFieldAutosave({
+    value,
+    validate: (text) => (text ? undefined : "Enter a name."),
+    save: async (text) => { if (!works) throw new Error("no"); saved.push(text); return text; },
+  });
+  value.value = "";
+  await field.commit();
+  assert.equal(field.state.value, "error");
+  assert.equal(field.retry.value, null);
+  value.value = "b";
+  await field.commit();
+  assert.equal(field.state.value, "error");
+  works = true;
+  await field.retry.value!();
+  assert.deepEqual(saved, ["b"]);
+  assert.equal(field.error.value, "");
+  assert.equal(field.retry.value, null);
+});

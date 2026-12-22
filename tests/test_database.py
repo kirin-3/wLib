@@ -51,6 +51,7 @@ from core.database import (
     reorder_collections,
     set_game_collections,
     set_sandbox_for_all_games,
+    set_sandbox_for_games,
     _coerce_sort_order,
     _read_collections,
     link_match_allowed,
@@ -603,17 +604,34 @@ def test_new_games_follow_sandbox_default_with_explicit_override(default):
     assert get_all_games() == list(games.values())
 
 
+@pytest.mark.parametrize("enabled", [True, False])
+def test_bulk_sandbox_undo_restores_each_games_choice(enabled):
+    before = {
+        add_game(f"Game {index}", "/game", sandbox_enabled=index % 3 == 0): index % 3
+        == 0
+        for index in range(9)
+    }
+    changed = set_sandbox_for_all_games(enabled)
+    assert sorted(changed) == sorted(
+        game_id for game_id, was in before.items() if was != enabled
+    )
+    assert set_sandbox_for_games(changed, not enabled) == len(changed)
+    after = {game["id"]: bool(game["sandbox_enabled"]) for game in get_all_games()}
+    assert after == before
+    assert set_sandbox_for_games([], enabled) == 0
+
+
 def test_bulk_sandbox_updates_only_changed_games():
-    assert set_sandbox_for_all_games(True) == 0
+    assert set_sandbox_for_all_games(True) == []
     for index in range(40):
         add_game(f"Game {index}", "/game", sandbox_enabled=index < 5)
     update_setting("sync_local_modified_at", "2000-01-01T00:00:00Z")
-    assert set_sandbox_for_all_games(True) == 35
+    assert len(set_sandbox_for_all_games(True)) == 35
     assert all(game["sandbox_enabled"] == 1 for game in get_all_games())
-    assert set_sandbox_for_all_games(True) == 0
-    assert set_sandbox_for_all_games(False) == 40
+    assert set_sandbox_for_all_games(True) == []
+    assert len(set_sandbox_for_all_games(False)) == 40
     assert all(game["sandbox_enabled"] == 0 for game in get_all_games())
-    assert set_sandbox_for_all_games(False) == 0
+    assert set_sandbox_for_all_games(False) == []
     # Launch configuration stays local and does not mark shared metadata changed.
     assert get_setting("sync_local_modified_at") == "2000-01-01T00:00:00Z"
 

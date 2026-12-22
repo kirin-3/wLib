@@ -2,14 +2,18 @@
 <script setup lang="ts">
 import { useSettingsRowVisibility } from "../utils/settingsVisibility";
 import { confirmAction } from "../utils/confirm";
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onUnmounted, ref } from 'vue';
 import { IconAlertTriangle, IconCircleCheck, IconCopy, IconDownload, IconExternalLink, IconLoader2, IconRefresh } from '@tabler/icons-vue';
-import { api, onWebviewReady } from '../services/api';
+import { api } from '../services/api';
 import type { SandboxStatus, SandboxInstallInfo } from '../services/api';
 import { sandboxStatusMessage } from '../utils/sandbox';
 import { copyText } from '../utils/copyText';
-import { notify, notifyError } from '../utils/toast';
+import { errorReason, notify, notifyError, notifyUndo } from '../utils/toast';
 import { useSaveStatus } from '../composables/useSaveStatus';
+import { useSettingsGroupLoad } from '../composables/useSettingsGroupLoad';
+import { gamesStore } from '../composables/useGamesStore';
+import { repeatChange } from '../utils/saveError';
+import { loadingSummary } from '../utils/settingsSummary';
 import SettingRow from './settings/SettingRow.vue';
 import SettingsGroup from './settings/SettingsGroup.vue';
 import SettingsHelpLink from './settings/SettingsHelpLink.vue';
@@ -29,11 +33,13 @@ const error = ref('');
 // The sandbox is optional: a missing tool only blocks games that use it. Warn when it is unusable,
 // or when new games start sandboxed; otherwise show a neutral "Optional" state.
 const summary = computed(() => {
-  if (installing.value) return 'Installing…';
-  if (!status.value) return 'Checking…';
-  if (status.value.status === 'missing') return 'Not installed';
-  if (status.value.status !== 'ready') return 'Unavailable';
-  return defaultEnabled.value ? 'On for new games' : 'Ready · off for new games';
+  if (installing.value) return { text: 'Installing…', attention: false };
+  const loading = loadingSummary(loaded.value || !!status.value, failed.value);
+  if (loading) return loading;
+  const text = status.value?.status === 'missing' ? 'Not installed'
+    : status.value?.status !== 'ready' ? 'Unavailable'
+      : defaultEnabled.value ? 'On for new games' : 'Ready · off for new games';
+  return { text, attention: statusTone.value === 'warn' };
 });
 const statusTone = computed(() => !status.value ? 'pending' : status.value.status === 'ready' ? 'ok'
   : status.value.status === 'unusable' || defaultEnabled.value ? 'warn' : 'optional');
@@ -68,27 +74,56 @@ const saveDefault = async (event: Event) => {
   busy.value = true;
   const saved = await defaultStatus.run(async () => {
     const result = await api.saveSettings({sandbox_new_games: enabled});
-    if (!result.success) throw new Error(result.error);
-  });
+    if (!result.success) throw new Error(result.error || 'Could not save setting.');
+  }, repeatChange(event, saveDefault));
   if (saved) defaultEnabled.value = enabled;
   else input.checked = defaultEnabled.value;
   busy.value = false;
 };
+const gamesText = (count: number) => `${count} game${count === 1 ? '' : 's'}`;
 const setAll = async (enabled: boolean) => {
-  if (!(await confirmAction({ title: `${enabled ? 'Enable' : 'Disable'} sandboxing`, message: `${enabled ? 'Enable' : 'Disable'} sandboxing for every library game? Running games keep their current mode until their next launch.`, confirmLabel: enabled ? 'Enable' : 'Disable' }))) return;
+  let count: number | null = null;
+  try {
+    if (await gamesStore.refresh()) count = gamesStore.games.value.filter(game => !!game.sandbox_enabled !== enabled).length;
+  } catch { /* The question also works without the count. */ }
+  if (count === 0) {
+    notify(enabled ? 'Every game already runs in the sandbox.' : 'No game uses the sandbox.', 'info');
+    return;
+  }
+  const what = count === null ? 'every game that has it ' + (enabled ? 'off' : 'on') : gamesText(count);
+  const one = count === 1;
+  if (!(await confirmAction({
+    title: enabled ? 'Enable sandboxing for all games?' : 'Disable sandboxing for all games?',
+    message: (enabled
+      ? `This turns the sandbox on for ${what}. ${one ? 'It gets its' : 'They get their'} own separate profile storage from the next launch.`
+      : `This turns the sandbox off for ${what}. From the next launch ${one ? 'it runs' : 'they run'} without isolation and can read and change your files.`)
+      + ` It replaces the choice you made for each game. You can undo it right after.`,
+    confirmLabel: enabled ? 'Enable for all games' : 'Disable for all games',
+    danger: !enabled,
+  }))) return;
   busy.value = true;
   try {
     const result = await api.setSandboxForAllGames(enabled);
-    if (!result.success) throw new Error(result.error);
-    notify(`Sandbox preference changed for ${result.changed ?? 0} games.`, 'success');
-  } catch (e) { notifyError(String(e)); }
+    if (!result.success) throw new Error(result.error || 'Could not change the games.');
+    const ids = result.undo_ids ?? [];
+    const message = `Sandbox turned ${enabled ? 'on' : 'off'} for ${gamesText(result.changed ?? ids.length)}.`;
+    // The changed games had the opposite value, so this gives each one its own choice back.
+    if (ids.length) notifyUndo(message, async () => {
+      const undone = await api.setSandboxForGames(ids, !enabled);
+      if (!undone.success) throw new Error(undone.error || 'Could not restore the games.');
+    });
+    else notify(message, 'success');
+  } catch (e) { notifyError(errorReason(e), 'Could not change the sandbox setting of your games'); }
   finally { busy.value = false; }
 };
+const pathStatus = useSaveStatus();
 const savePath = async (path: string) => {
-  const result = await api.saveSettings({sandboxie_custom_path: path});
-  if (!result.success) { notifyError(result.error || 'Could not save Sandboxie path.'); return; }
+  if (!(await pathStatus.run(async () => {
+    const result = await api.saveSettings({sandboxie_custom_path: path});
+    if (!result.success) throw new Error(result.error || 'Could not save Sandboxie path.');
+  }, () => savePath(path)))) return;
   customPath.value = path;
-  await recheck();
+  await recheck().catch(e => notifyError(errorReason(e), 'Could not check the sandbox tool'));
 };
 const choosePath = async () => {
   const path = await api.browseFile(customPath.value);
@@ -98,23 +133,22 @@ const copyCommand = async () => {
   if (info.value && await copyText(info.value.command)) notify('Install command copied.', 'success');
   else notifyError('Could not copy the command.');
 };
-onMounted(() => onWebviewReady(() => {
-  void (async () => {
-    try {
-      const [state, installInfo, settings, capabilities] = await Promise.all([api.getSandboxStatus(),api.getSandboxInstallInfo(),api.getSettings(),api.getPlatformCapabilities()]);
-      if (disposed) return;
-      status.value = state; info.value = installInfo; platform.value = capabilities.platform;
-      emit('status', state);
-      defaultEnabled.value = settings.sandbox_new_games; customPath.value = settings.sandboxie_custom_path;
-      await poll();
-    } catch (e) { error.value = String(e); }
-  })();
-}));
+const { loaded, failed } = useSettingsGroupLoad('Sandbox', async () => {
+  try {
+    const [state, installInfo, settings, capabilities] = await Promise.all([api.getSandboxStatus(),api.getSandboxInstallInfo(),api.getSettings(),api.getPlatformCapabilities()]);
+    if (disposed) return;
+    error.value = '';
+    status.value = state; info.value = installInfo; platform.value = capabilities.platform;
+    emit('status', state);
+    defaultEnabled.value = settings.sandbox_new_games; customPath.value = settings.sandboxie_custom_path;
+  } catch (e) { error.value = String(e); throw e; }
+  await poll();
+});
 onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 </script>
 
 <template>
-  <SettingsGroup id="sandbox" title="Sandbox" :summary="summary">
+  <SettingsGroup id="sandbox" title="Sandbox" :summary="summary.text" :attention="summary.attention">
     <template #description>Runs a game in an isolated space. Only games with Run in sandbox need the sandbox tool.</template>
     <template #actions><SettingsHelpLink page="Launching-Games" anchor="sandbox" /></template>
 
@@ -131,7 +165,7 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
           <p class="text-xs mt-1 break-words" style="color: var(--text-muted)">{{ statusText }}</p>
         </div>
       </div>
-      <button class="ui-card-btn shrink-0" :disabled="installing" @click="recheck().catch(e => notifyError(String(e)))"><IconRefresh class="w-3.5 h-3.5" />Recheck</button>
+      <button class="ui-card-btn shrink-0" aria-label="Check again: Sandbox tool" :disabled="installing" @click="recheck().catch(e => notifyError(String(e)))"><IconRefresh class="w-3.5 h-3.5" />Check again</button>
     </div>
 
     <p data-settings-row="sandbox-static-1" data-settings-bound v-show="settingsRowVisible('sandbox-static-1')" class="settings-row-attached text-xs" style="color: var(--text-muted)">Sandboxing gives each game separate profile storage. Saves inside the game folder still write to that folder.</p>
@@ -139,11 +173,11 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
 
     <div data-settings-row="sandbox-static-3" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-3')" v-if="status?.status === 'missing' && info" class="ui-card-row space-y-3">
       <h5 class="text-sm font-medium" style="color: var(--text-primary)">Install the sandbox tool</h5>
-      <div v-if="info.command" class="command flex items-center gap-2 rounded-lg pl-3 pr-1 py-1">
+      <div v-if="info.command" class="command flex items-center gap-2 rounded-lg pl-3">
         <code class="text-xs font-mono break-all flex-1 min-w-0">{{ info.command }}</code>
-        <button class="icon-btn" title="Copy command" aria-label="Copy install command" @click="copyCommand"><IconCopy class="w-4 h-4" /></button>
+        <button type="button" class="ui-icon-btn command-copy" title="Copy command" aria-label="Copy command for the sandbox tool" @click="copyCommand"><IconCopy class="w-4 h-4" /></button>
       </div>
-      <p v-else-if="platform === 'linux'" class="text-xs" style="color: var(--text-muted)">Install bubblewrap (the sandbox tool for Linux) with your system package manager, then choose Recheck.</p>
+      <p v-else-if="platform === 'linux'" class="text-xs" style="color: var(--text-muted)">Install bubblewrap (the sandbox tool for Linux) with your system package manager, then choose Check again.</p>
       <div v-if="info.can_install || info.download_url" class="flex flex-wrap gap-2">
         <button v-if="info.can_install" class="ui-card-btn" :class="{ 'ui-card-btn--primary': statusTone === 'warn' }" :disabled="installing" @click="install">
           <IconLoader2 v-if="installing" class="w-3.5 h-3.5 animate-spin" />{{ installing ? 'Installing…' : 'Install' }}
@@ -162,15 +196,16 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
     </p>
 
     <SettingRow data-settings-row="sandbox-static-6" data-settings-context data-settings-bound v-show="settingsRowVisible('sandbox-static-6')" v-if="platform === 'windows'"
-      label="Custom Sandboxie Start.exe">
+      label="Custom Sandboxie Start.exe"
+      :save-state="pathStatus.state.value" :save-error="pathStatus.error.value" :save-retry="pathStatus.retry.value">
       <template #help><span class="font-mono break-all">{{ customPath || 'Use the detected installation' }}</span></template>
       <button class="ui-card-btn" @click="choosePath">Choose Start.exe</button>
-      <button v-if="customPath" class="ui-card-btn" @click="savePath('')">Clear</button>
+      <button v-if="customPath" class="ui-card-btn" aria-label="Clear the custom Start.exe" @click="savePath('')">Clear</button>
     </SettingRow>
 
     <SettingRow data-settings-row="sandbox-static-7" data-settings-bound v-show="settingsRowVisible('sandbox-static-7')"
       label="Sandbox new games" control-id="sandbox-new-games" help="Games you add from now on start with sandboxing turned on."
-      :save-state="defaultStatus.state.value" :save-error="defaultStatus.error.value">
+      :save-state="defaultStatus.state.value" :save-error="defaultStatus.error.value" :save-retry="defaultStatus.retry.value">
       <label class="relative inline-flex items-center cursor-pointer shrink-0">
         <input id="sandbox-new-games" type="checkbox" role="switch" class="sr-only peer" aria-label="Sandbox new games" :checked="defaultEnabled" :disabled="busy" @change="saveDefault" />
         <div class="ui-toggle"></div>
@@ -178,15 +213,15 @@ onUnmounted(() => { disposed = true; if (timer) clearTimeout(timer); });
     </SettingRow>
 
     <SettingRow data-settings-row="sandbox-static-8" data-settings-bound v-show="settingsRowVisible('sandbox-static-8')"
-      label="Existing games" help="Change sandboxing for every game in your library at once.">
-      <button class="ui-card-btn" :disabled="busy" @click="setAll(true)">Enable for all games</button>
-      <button class="ui-card-btn" :disabled="busy" @click="setAll(false)">Disable for all games</button>
+      label="Existing games" help="Change sandboxing for every game in your library at once. This replaces the choice made for each game.">
+      <button class="ui-card-btn" aria-label="Enable for all games: Sandbox" :disabled="busy" @click="setAll(true)">Enable for all games</button>
+      <button class="ui-card-btn ui-card-btn--danger" aria-label="Disable for all games: Sandbox" :disabled="busy" @click="setAll(false)">Disable for all games</button>
     </SettingRow>
   </SettingsGroup>
 </template>
 
 <style scoped>
 .command { background: var(--bg-inset); border: 1px solid var(--border); color: var(--text-primary); }
-.icon-btn { display: inline-flex; padding: 0.4rem; border-radius: 0.375rem; color: var(--text-muted); }
-.icon-btn:hover { color: var(--text-primary); background: var(--bg-overlay); }
+.command-copy { flex-shrink: 0; border-radius: 0.375rem; color: var(--text-muted); }
+.command-copy:hover { color: var(--text-primary); background: var(--bg-overlay); }
 </style>

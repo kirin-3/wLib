@@ -104,7 +104,7 @@ export function lcPlusDetectedText(tier: LcPlusTier): string {
   return tier === "plus" ? "Detected: Plus" : tier === "standard" ? "Detected: Standard" : "Not detected yet";
 }
 
-/** Why "Check now" is disabled, or "" when it can run. */
+/** Why "Check again" is disabled, or "" when it can run. */
 export function lcPlusCheckReason(check: LcPlusCheck, lcEnabled: boolean): string {
   if (!lcEnabled) return "Turn on Find LewdCorner threads to check LC Plus.";
   if (check === "no_catalog") return "The game catalog must be on to check LC Plus.";

@@ -75,7 +75,7 @@ watch(
       <datalist :id="`${id}-series-names`">
         <option v-for="name in suggestions" :key="name" :value="name" />
       </datalist>
-      <FieldSaveFeedback :state="seriesSave.state.value" :error="seriesSave.error.value" />
+      <FieldSaveFeedback :state="seriesSave.state.value" :error="seriesSave.error.value" :retry="seriesSave.retry.value" />
     </div>
     <div class="min-w-0">
       <label :for="`${id}-position`" class="settings-field-label mb-1">Position</label>
@@ -92,7 +92,7 @@ watch(
         @blur="focused = ''; void positionSave.commit()"
         @keydown.enter.prevent="void positionSave.commit()"
       />
-      <FieldSaveFeedback :state="positionSave.state.value" :error="positionSave.error.value" />
+      <FieldSaveFeedback :state="positionSave.state.value" :error="positionSave.error.value" :retry="positionSave.retry.value" />
     </div>
   </div>
 </template>

@@ -31,7 +31,30 @@ export interface SiteHealthStatusLine {
   message: string;
   failedAt: string;
   timeLabel: string;
+  /** Where the user fixes it; null when there is nothing to do but wait. */
+  action: SiteHealthAction | null;
 }
+
+/** `route` is a page of wLib; `url` opens in the user's browser. */
+export type SiteHealthAction = { label: string; route: string } | { label: string; url: string };
+
+const SITE_PAGES: Record<string, string> = {
+  f95: "https://f95zone.to/",
+  lc: "https://lewdcorner.com/",
+  dlsite: "https://www.dlsite.com/",
+  vndb: "https://vndb.org/",
+  steam: "https://store.steampowered.com/",
+  itch: "https://itch.io/",
+  ryuugames: "https://www.ryuugames.com/",
+  animesharing: "https://www.anime-sharing.com/",
+};
+
+const healthAction = (site: string, state: SourceHealthState): SiteHealthAction | null => {
+  if (state === "extension_required") return { label: "Set up the extension", route: "/extension" };
+  if (state !== "sign_in_required" && state !== "browser_check") return null;
+  const url = SITE_PAGES[site];
+  return url ? { label: `Open ${siteLabel(site)}`, url } : { label: "Open the Extension page", route: "/extension" };
+};
 
 const PROVIDER_INDEX = new Map<string, number>(
   PROVIDER_ORDER.map((site, index) => [site, index]),
@@ -259,5 +282,6 @@ export const siteHealthStatusLine = (
     message: sourceStateText(siteKey, primary.state, primary.retry_at, nowMs),
     failedAt: primary.last_failed_at,
     timeLabel: formatHealthTime(primary.last_failed_at),
+    action: healthAction(siteKey, primary.state),
   };
 };

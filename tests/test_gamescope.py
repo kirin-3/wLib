@@ -320,6 +320,36 @@ def test_install_hint_nixos_and_unknown():
     }
 
 
+@pytest.mark.parametrize(
+    ("manager", "gamemode", "mangohud"),
+    [
+        (
+            "rpm-ostree",
+            "rpm-ostree install gamemode",
+            "rpm-ostree install mangohud",
+        ),
+        ("pacman", "sudo pacman -S gamemode", "sudo pacman -S mangohud"),
+        # Void names this package with capitals.
+        (
+            "xbps-install",
+            "sudo xbps-install gamemode",
+            "sudo xbps-install MangoHud",
+        ),
+    ],
+)
+def test_install_hint_other_tools(manager: str, gamemode: str, mangohud: str):
+    def which(name: str) -> str | None:
+        return "/usr/bin/x" if name == manager else None
+
+    assert install_hint(which, False, "gamemode")["command"] == gamemode
+    assert install_hint(which, False, "mangohud")["command"] == mangohud
+    nixos = [install_hint(which, True, tool) for tool in ("gamemode", "mangohud")]
+    assert [hint["command"] for hint in nixos] == [
+        "programs.gamemode.enable = true;",
+        "environment.systemPackages = [ pkgs.mangohud ];",
+    ]
+
+
 def test_in_gamescope_session(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.delenv("GAMESCOPE_WAYLAND_DISPLAY", raising=False)
     monkeypatch.setenv("XDG_CURRENT_DESKTOP", "KDE")

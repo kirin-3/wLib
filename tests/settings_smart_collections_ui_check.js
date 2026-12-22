@@ -45,7 +45,7 @@ async (page) => {
     // Return to Settings: rename refuses manual clash and accepts unique name; remove works.
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await smartGroup.waitFor();
-    await smartGroup.locator(".ui-card-row").first().getByRole("button", { name: "Rename", exact: true }).click();
+    await smartGroup.locator(".ui-card-row").first().getByRole("button", { name: "Rename smart collection Binge", exact: true }).click();
     const renameInput = smartGroup.getByLabel("Rename smart collection Binge");
     await renameInput.fill("Backlog");
     await smartGroup.getByRole("button", { name: "Save", exact: true }).click();

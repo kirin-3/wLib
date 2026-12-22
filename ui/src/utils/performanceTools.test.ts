@@ -15,10 +15,10 @@ test('gamescope works in the sandbox and names itself', () => {
   assert.equal(performanceToolName('gamescope'), 'Gamescope');
 });
 
-test('mangohud notes the RPGMaker Linux runner without greying out', () => {
+test('mangohud notes the RPG Maker Linux runner without greying out', () => {
   assert.deepEqual(performanceToolState('mangohud', true, false, 'rpgmaker_linux'), {
     disabled: false,
-    note: 'MangoHud is not used with the RPGMaker Linux runner.',
+    note: 'MangoHud is not used with the RPG Maker Linux runner.',
   });
   assert.deepEqual(performanceToolState('mangohud', true, true, 'rpgmaker_linux').disabled, false);
   assert.equal(performanceToolState('mangohud', true, false, 'auto').note, '');

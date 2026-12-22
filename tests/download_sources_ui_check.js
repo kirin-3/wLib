@@ -109,10 +109,10 @@ async page => {
       await noSideOverflow(page.locator('#downloads'), `${label} settings`);
       await group.getByTestId('download-order-toggle').click();
       const list = group.getByTestId('download-order-list');
-      const lcUp = list.getByRole('button', { name: 'Move LewdCorner up' });
+      const lcUp = list.getByRole('button', { name: 'Up: LewdCorner' });
       await lcUp.focus();
       await page.keyboard.press('Enter');
-      check(await list.getByRole('button', { name: 'Move LewdCorner down' }).evaluate(el => document.activeElement === el)
+      check(await list.getByRole('button', { name: 'Down: LewdCorner' }).evaluate(el => document.activeElement === el)
         || await lcUp.evaluate(el => document.activeElement === el), `${label}: focus stays on the moved site`);
       check((await list.locator('li').first().getAttribute('data-site')) === 'lc', `${label}: LewdCorner moved first`);
       await group.getByTestId('download-order-apply').click();

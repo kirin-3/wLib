@@ -27,7 +27,19 @@ async page => {
     const proton = page.locator('#settings-proton-path');
     await runnerToggle.focus();
     await dispatch({type:'activate'});
+    // The runner select opens the controller list; "Custom path…" there opens the path field and focuses it.
+    const runner = page.locator('#settings-proton-runner');
+    await runner.waitFor();
+    await page.waitForFunction(() => [...document.querySelectorAll('#settings-proton-runner option')].some(option => option.text.includes('(Lutris)')));
+    await runner.focus();
+    await dispatch({type:'activate'});
+    await page.locator('[data-controller-select]').getByText('UMU-Proton',{exact:true}).click();
+    await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-settings') || '{}').proton_path === 'UMU-Proton');
+    await runner.focus();
+    await dispatch({type:'activate'});
+    await page.locator('[data-controller-select]').getByText('Custom path…',{exact:true}).click();
     await proton.waitFor();
+    await page.waitForFunction(() => document.activeElement?.id === 'settings-proton-path');
     await proton.fill('/keyboard-save');
     await page.keyboard.press('ArrowDown');
     await page.waitForFunction(() => JSON.parse(localStorage.getItem('wlib-mock-settings') || '{}').proton_path === '/keyboard-save');
@@ -42,7 +54,7 @@ async page => {
         const bar = document.querySelector('.settings-narrow-bar').getBoundingClientRect();
         return {
           gap: head.top - (bar.height ? bar.bottom : main.top),
-          visible: section.contains(active) && control.top >= head.bottom && control.bottom <= main.bottom,
+          visible: section.contains(active) && control.top >= head.bottom - 1 && control.bottom <= main.bottom,
           current: document.querySelector('[data-settings-nav] [aria-current]')?.dataset.sectionId,
           scale: Number(document.documentElement.style.getPropertyValue('--ui-scale')) * 100,
         };

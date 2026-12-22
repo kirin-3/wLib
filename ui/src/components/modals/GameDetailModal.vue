@@ -45,7 +45,7 @@ import FieldSaveFeedback from "../FieldSaveFeedback.vue";
 import { headerSettleTop, isHeaderCompact, scrollTopForTabChange, tabRevealScrollLeft } from "../../utils/detailHeader";
 import { tvModeActive } from "../../utils/tvMode";
 import { useFieldAutosave, type FieldSaveState } from "../../composables/useFieldAutosave";
-import { useSaveStatus } from "../../composables/useSaveStatus";
+import { useSaveStatus, type SaveRetry } from "../../composables/useSaveStatus";
 import {
   IconArrowBackUp,
   IconBookFilled,
@@ -1423,8 +1423,8 @@ const clearLockStates = () => {
 
 // Shown in the lock list, the only place that changes a lock.
 const lockFeedback = computed(() => Object.fromEntries(
-  Object.entries(lockStatus).map(([key, status]) => [key, { state: status.state.value, error: status.error.value }]),
-) as Record<LockKey, { state: FieldSaveState; error: string }>);
+  Object.entries(lockStatus).map(([key, status]) => [key, { state: status.state.value, error: status.error.value, retry: status.retry.value }]),
+) as Record<LockKey, { state: FieldSaveState; error: string; retry: SaveRetry }>);
 
 const lockStateOf = (field: LockableField) =>
   fieldLockState(metadataLocked.value, lockedFields.value, field);
@@ -1450,7 +1450,7 @@ const toggleLock = async (key: LockKey) => {
   const saved = await lockStatus[key].run(async () => {
     const result = await api.updateGame(gameId, patch);
     if (!result.success) throw new Error(result.error || "Could not save metadata lock.");
-  });
+  }, () => (isCurrentGame(gameId) ? toggleLock(key) : undefined));
   if (generation !== lockGeneration || !isCurrentGame(gameId)) return;
   if (!saved) {
     if (key === "metadata_locked") metadataLocked.value = previousMaster;
@@ -1772,7 +1772,7 @@ const runtimeModeHint = computed(() => {
   if (platformCapabilities.value.platform === "windows")
     return launchMode.value === "auto" ? "Auto detect launches Windows games directly without Wine or Proton." : "";
   if (launchMode.value === "native") return "Linux native runs the selected file directly.";
-  if (launchMode.value === "rpgmaker_linux") return "RPGMaker Linux runner plays the game with the runner set in Settings.";
+  if (launchMode.value === "rpgmaker_linux") return "RPG Maker Linux runner plays the game with the runner set in Settings.";
   return "";
 });
 // Launch > Advanced is collapsed by default. It lists the options in it that
@@ -2563,6 +2563,7 @@ function setBaseline(key: PendingField, value: unknown) {
 
 const commitText = (key: TextField) => { void textSavers[key].commit(); };
 
+const LIST_FIELDS: ReadonlySet<InstantField> = new Set(["links", "personal_bookmarks", "collections", "note_links"]);
 /**
  * Save a switch, select or list at once. Resolves false when the save failed:
  * the field shows why and goes back to its saved value.
@@ -2571,7 +2572,14 @@ const saveInstantField = async (key: InstantField): Promise<boolean> => {
   const gameId = props.game?.id;
   if (typeof gameId !== "number" || !isOpen.value) return false;
   const value = copyValue(formFields()[key]);
-  const ok = await instantStatus[key].run(() => persistField(gameId, key, value));
+  // "Try again" puts the choice back and saves it. The lists have their own way back:
+  // a failed add returns the text to its field.
+  const again = LIST_FIELDS.has(key) ? null : () => {
+    if (!isCurrentGame(gameId)) return false;
+    formSetters[key](copyValue(value));
+    return saveInstantField(key);
+  };
+  const ok = await instantStatus[key].run(() => persistField(gameId, key, value), again);
   if (!isCurrentGame(gameId)) return ok;
   if (ok) setBaseline(key, value);
   else if (sameValue(formFields()[key], value)) formSetters[key](copyValue(savedFields[key]));
@@ -2580,15 +2588,17 @@ const saveInstantField = async (key: InstantField): Promise<boolean> => {
 
 // The save state of a field for FieldSaveFeedback. "Saving…" and "Saved" show
 // in the label row; an error shows under the control.
-const feedbackOf = (key: PendingField): { state: FieldSaveState; error: string } => {
+type FieldFeedback = { state: FieldSaveState; error: string; retry?: SaveRetry };
+const feedbackOf = (key: PendingField): FieldFeedback => {
   const saver = isTextField(key) ? textSavers[key] : instantStatus[key];
-  return { state: saver.state.value, error: saver.error.value };
+  return { state: saver.state.value, error: saver.error.value, retry: saver.retry.value };
 };
-const statusOf = (key: PendingField): { state: FieldSaveState; error: string } => {
-  const feedback = feedbackOf(key);
-  return feedback.state === "error" ? { state: "idle", error: "" } : feedback;
+// The error stays under the control while the save runs again.
+const hasError = (key: PendingField): boolean => {
+  const { state, error } = feedbackOf(key);
+  return state === "error" || (state === "saving" && !!error);
 };
-const hasError = (key: PendingField): boolean => feedbackOf(key).state === "error";
+const statusOf = (key: PendingField): FieldFeedback => (hasError(key) ? { state: "idle", error: "" } : feedbackOf(key));
 const invalidAttr = (key: PendingField): "true" | undefined => (hasError(key) ? "true" : undefined);
 
 // A new game: its loaded values are the saved ones, and no old state shows.
@@ -2599,6 +2609,7 @@ const resetFieldSaves = () => {
     saver.resetSaved(String(savedFields[key] ?? ""));
     saver.state.value = "idle";
     saver.error.value = "";
+    saver.retry.value = null;
   }
   for (const key of INSTANT_FIELDS) instantStatus[key].clear();
   ratingsStatus.clear();
@@ -2789,7 +2800,7 @@ watch(
         .catch(console.error);
       // Start every read that doesn't depend on the platform at once. The
       // capability check only decides which controls are shown and gates the
-      // RPGMaker runner status; it must not delay the Cheat Engine check.
+      // RPG Maker runner status; it must not delay the Cheat Engine check.
       const loaders = [
         loadExecutableModifiedTime(),
         loadLaunchTargets(),
@@ -2823,7 +2834,7 @@ watch(
           path: "",
           source: "",
           configured_path: "",
-          error: "RPGMaker Linux runner is unavailable on this platform.",
+          error: "RPG Maker Linux runner is unavailable on this platform.",
         });
       }
     } else {
@@ -3361,6 +3372,10 @@ const saveQuickWithStatus = async (status: ReturnType<typeof useSaveStatus>, fie
   const ok = await status.run(async () => {
     const res = await api.updateGame(gameId, fields);
     if (!res || res.success === false) throw new FieldSaveError(res?.error || "Could not save");
+  }, () => {
+    if (!isCurrentGame(gameId)) return false;
+    for (const [key, value] of Object.entries(baselineFields)) quickSetters[key]?.(value);
+    return saveQuickWithStatus(status, fields);
   });
   if (!isCurrentGame(gameId)) return ok;
   if (ok) {
@@ -3537,9 +3552,9 @@ const loadRpgmakerLinuxRunnerStatus = async () => {
     const settings = await api.getSettings();
     syncRpgmakerLinuxRunnerStatus(settings?.rpgmaker_linux_runner_status);
   } catch (e) {
-    console.error("Failed to load RPGMaker Linux runner status", e);
+    console.error("Failed to load RPG Maker Linux runner status", e);
     rpgmakerLinuxRunnerAvailable.value = false;
-    rpgmakerLinuxRunnerError.value = "Failed to check RPGMaker Linux runner status.";
+    rpgmakerLinuxRunnerError.value = "Failed to check RPG Maker Linux runner status.";
     rpgmakerLinuxRunnerLoaded.value = true;
   }
 };
@@ -4908,7 +4923,7 @@ const removeAttachment = async (name: string) => {
             <div class="overview-heading">
               <h3 class="detail-group-heading">Tags ({{ tags.length }})</h3>
               <FieldLockMark field="tags" :state="lockStateOf('tags')" data-info-path="locks" @show="showLocks" />
-              <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" data-testid="tags-save-status" />
+              <FieldSaveFeedback :state="tagsStatus.state.value" :error="tagsStatus.error.value" :retry="tagsStatus.retry.value" data-testid="tags-save-status" />
               <span class="overview-heading-end">
                 <button type="button" class="overview-heading-link" data-info-path="tags" @click="openInfoPath('tags', $event)">Where tags come from</button>
                 <button type="button" class="source-action-btn" :aria-expanded="tagsEditing" aria-controls="detail-tag-editor" data-testid="tags-edit-toggle" @click="toggleTagsEditing">
@@ -4974,7 +4989,7 @@ const removeAttachment = async (name: string) => {
                   {{ personalRatingSummary.average }}
                 </span>
               </h3>
-              <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" data-testid="ratings-save-status" />
+              <FieldSaveFeedback :state="ratingsStatus.state.value" :error="ratingsStatus.error.value" :retry="ratingsStatus.retry.value" data-testid="ratings-save-status" />
             </div>
             <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div
@@ -5920,7 +5935,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2 font-medium"
                 style="color: var(--success-text)"
               >
-                Auto detect → RPGMaker Linux runner
+                Auto detect → RPG Maker Linux runner
               </p>
               <p
                 v-else-if="launchMode === 'auto' && autoLaunchRuntime?.runtime === 'easyrpg'"
@@ -5961,7 +5976,7 @@ const removeAttachment = async (name: string) => {
                 class="text-xs mt-2"
                 style="color: var(--warning-text)"
               >
-                This game is set to the RPGMaker Linux runner, but wLib cannot find the runner.
+                This game is set to the RPG Maker Linux runner, but wLib cannot find the runner.
                 Install it or set the runner path in Settings before launching.
                 {{ rpgmakerLinuxRunnerError }}
               </p>

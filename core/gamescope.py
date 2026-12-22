@@ -302,23 +302,43 @@ def gamescope_argv(
 
 # rpm-ostree first: immutable Fedora also ships dnf.
 INSTALL_COMMANDS: tuple[tuple[str, str], ...] = (
-    ("rpm-ostree", "rpm-ostree install gamescope"),
-    ("pacman", "sudo pacman -S gamescope"),
-    ("apt", "sudo apt install gamescope"),
-    ("dnf", "sudo dnf install gamescope"),
-    ("zypper", "sudo zypper install gamescope"),
-    ("xbps-install", "sudo xbps-install gamescope"),
+    ("rpm-ostree", "rpm-ostree install"),
+    ("pacman", "sudo pacman -S"),
+    ("apt", "sudo apt install"),
+    ("dnf", "sudo dnf install"),
+    ("zypper", "sudo zypper install"),
+    ("xbps-install", "sudo xbps-install"),
 )
-NIXOS_INSTALL = "programs.gamescope.enable = true;"
+# The distributions name the packages like the tools, except these.
+PACKAGE_NAMES: dict[tuple[str, str], str] = {("xbps-install", "mangohud"): "MangoHud"}
+NIXOS_INSTALL: dict[str, str] = {
+    "gamescope": "programs.gamescope.enable = true;",
+    "gamemode": "programs.gamemode.enable = true;",
+    "mangohud": "environment.systemPackages = [ pkgs.mangohud ];",
+}
 
 
-def install_hint(which: Callable[[str], str | None], nixos: bool) -> InstallHint:
-    """The install command for the first package manager `which` finds."""
+def install_hint(
+    which: Callable[[str], str | None], nixos: bool, tool: str = "gamescope"
+) -> InstallHint:
+    """The install command for gamescope, GameMode or MangoHud.
+
+    It uses the first package manager that `which` finds.
+    """
     if nixos:
-        return {"command": NIXOS_INSTALL, "package_manager": "nixos", "nixos": True}
+        return {
+            "command": NIXOS_INSTALL[tool],
+            "package_manager": "nixos",
+            "nixos": True,
+        }
     for manager, command in INSTALL_COMMANDS:
         if which(manager):
-            return {"command": command, "package_manager": manager, "nixos": False}
+            package = PACKAGE_NAMES.get((manager, tool), tool)
+            return {
+                "command": f"{command} {package}",
+                "package_manager": manager,
+                "nixos": False,
+            }
     return {"command": "", "package_manager": "", "nixos": False}
 
 

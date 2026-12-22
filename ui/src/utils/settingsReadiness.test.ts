@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { isProtonRunner, isRunnerPath, optionalToolsSummary, runnerLabel, windowsReadiness, type UmuReadiness } from "./settingsReadiness.ts";
+import { CUSTOM_RUNNER, runnerChoiceOf, runnerChoices, isProtonRunner, isRunnerPath, optionalToolsSummary, runnerLabel, windowsReadiness, type UmuReadiness } from "./settingsReadiness.ts";
 
 const wine = [{ name: "System Wine", path: "wine" }, { name: "GE-Proton (latest)", path: "GE-Proton" }, { name: "UMU-Proton", path: "UMU-Proton" }];
 const noWine = wine.slice(1);
@@ -67,4 +67,30 @@ test("optional tools count what is installed and name what is not", () => {
   assert.deepEqual(optionalToolsSummary([{ name: "GameMode", installed: true }, { name: "MangoHud", installed: false }, { name: "Gamescope", installed: false }]),
     { tone: "ready", text: "Optional tools: 1 of 3 installed.", missing: ["MangoHud", "Gamescope"] });
   assert.equal(optionalToolsSummary([{ name: "GameMode", installed: null }]).tone, "checking");
+});
+
+test("System Wine that is not installed is not ready", () => {
+  const result = windowsReadiness({ runner: "wine", runners: noWine, runnerPathOk: null, umu: umuReady });
+  assert.equal(result.tone, "action");
+  assert.equal(result.action?.target, "wine-proton");
+});
+
+test("the runner select shows every stored value and never loses a path", () => {
+  const build = { name: "GE-Proton9-20", path: "/data/proton/GE-Proton9-20/proton" };
+  const runners = [...wine, build];
+  assert.deepEqual(runnerChoices("", runners).map(({ value }) => value), ["", "wine", "UMU-Proton", "GE-Proton", build.path, CUSTOM_RUNNER]);
+  assert.equal(runnerChoices("", wine)[0]!.label, "Automatic (System Wine)");
+  assert.equal(runnerChoices("", noWine)[0]!.label, "Automatic (UMU-Proton)");
+  assert.equal(runnerChoices("", null)[0]!.label, "Automatic");
+  assert.ok(runnerChoices("wine", noWine).some(({ label }) => label === "System Wine (not installed)"));
+  // Each value the select can show is one of its options, before and after the list loads.
+  for (const saved of ["", "wine", "GE-Proton", "UMU-Proton", build.path, "/opt/other/proton"]) {
+    for (const list of [null, noWine, runners]) {
+      const choice = runnerChoiceOf(saved, list);
+      assert.ok(runnerChoices(saved, list).some(({ value }) => value === choice), `${saved} in ${list?.length}`);
+      assert.ok(choice === saved || (choice === CUSTOM_RUNNER && !!list), saved);
+    }
+  }
+  assert.equal(runnerChoiceOf("/opt/other/proton", runners), CUSTOM_RUNNER);
+  assert.equal(runnerChoiceOf(build.path, runners), build.path);
 });

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Where keyboard and controller focus goes after a row of a list is removed.
+// Where keyboard and controller focus goes when the control that had it goes away.
 import { nextTick } from "vue";
 
 /**
@@ -21,4 +21,13 @@ export async function focusAfterRemoval(
   if (active && active !== document.body && !active.matches(":disabled, [role='dialog']")) return;
   const rows = [...container.querySelectorAll<HTMLElement>(buttons)];
   (rows[Math.min(index, rows.length - 1)] ?? container.querySelector<HTMLElement>(fallback))?.focus();
+}
+
+/**
+ * Focuses `target` when the control that had the focus is gone, for example a button that its own
+ * action removed. Focus that the user moved to another control stays there.
+ */
+export async function focusIfLost(target: () => HTMLElement | null | undefined): Promise<void> {
+  await nextTick();
+  if (!document.activeElement || document.activeElement === document.body) target()?.focus({ preventScroll: true });
 }

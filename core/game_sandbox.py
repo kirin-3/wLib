@@ -350,7 +350,7 @@ def runner_overlay_supported(bwrap: str, root: str) -> bool:
         return supported
 
 
-# Version-folder entries the RPGMaker Linux runner replaces on every launch.
+# Version-folder entries the RPG Maker Linux runner replaces on every launch.
 # In the fallback (no overlayfs), leaving them out lets the runner create them
 # inside the version folder's tmpfs without hitting EBUSY on a bind mount.
 _RUNNER_EPHEMERAL_ENTRIES = frozenset({"www", "package.json"})
@@ -362,7 +362,7 @@ def runner_root_mounts(
     *,
     overlay: bool | None = None,
 ) -> list[str]:
-    """bwrap mount arguments for the RPGMaker Linux runner's root folder.
+    """bwrap mount arguments for the RPG Maker Linux runner's root folder.
 
     Uses a temporary writable overlay when supported; otherwise binds `root`
     read-only and puts a writable tmpfs over each `<root>/nwjs/<version>`
@@ -628,7 +628,7 @@ def build_bwrap_argv(
 ) -> list[str]:
     """Build bubblewrap argv; optional host paths are handled by try flags.
 
-    `runner_root` mounts the RPGMaker Linux runner's folder through
+    `runner_root` mounts the RPG Maker Linux runner's folder through
     `runner_root_mounts()` (a temporary writable overlay, or read-only with
     writable version-folder tmpfs mounts when overlayfs is unavailable).
 
@@ -1200,7 +1200,7 @@ def install_sandbox_tool(tool: str) -> None:
         executable = host_which(manager) if manager else None
         if not pkexec or not executable:
             raise RuntimeError(
-                "Install bubblewrap with your system package manager, then choose Recheck."
+                "Install bubblewrap with your system package manager, then choose Check again."
             )
         _install_command(host_command([pkexec, executable, *PACKAGE_INSTALLS[manager]]))
         return
@@ -1374,7 +1374,7 @@ def check_readonly_mounts(paths: tuple[str, ...], home: str) -> None:
     """Refuse read-only mounts that would still reveal HOME or wLib's data.
 
     A runtime folder can resolve to HOME when the configured Wine/Proton
-    executable or RPGMaker runner sits directly in the home folder. Mounting it
+    executable or RPG Maker runner sits directly in the home folder. Mounting it
     read-only is not a safe substitute: the game could read every file there.
     The wLib data dir is protected for the same reason: it holds the library
     database, sync settings and every game's sandbox storage.
@@ -1390,7 +1390,7 @@ def check_readonly_mounts(paths: tuple[str, ...], home: str) -> None:
 
 
 def runtime_folder(executable: str, home: str | None = None) -> str:
-    """Include Wine's sibling libraries and the RPGMaker runner's package files."""
+    """Include Wine's sibling libraries and the RPG Maker runner's package files."""
     folder = os.path.dirname(os.path.realpath(executable))
     if os.path.basename(folder).lower() not in ("bin", "packagefiles"):
         return folder

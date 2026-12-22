@@ -919,7 +919,7 @@ const discoverSiteOptions = computed(() => DISCOVER_SITES.filter((site) => !site
         <p class="text-sm mt-2" style="color: var(--text-secondary)">
           {{ catalogOff
             ? "Discover shows the games in the wLib game catalog. Turn on the catalog in Settings to use Discover."
-            : "wLib downloads it in the background. To get it now, open the catalog settings and click Check now." }}
+            : "wLib downloads it in the background. To get it now, open the catalog settings and click Check again." }}
         </p>
         <button type="button" class="ui-setup-btn mt-4 px-4 py-2 rounded-lg text-sm font-semibold" data-controller-primary @click="router.push('/settings#catalog')">Open catalog settings</button>
       </div>

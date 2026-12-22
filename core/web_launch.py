@@ -22,7 +22,7 @@ def resolve_web_player(
 ) -> str | None:
     """Return "builtin", "browser" or None (not a web target) for a launch target.
 
-    Custom Command, Wine/Proton and the RPGMaker runner start real processes on
+    Custom Command, Wine/Proton and the RPG Maker runner start real processes on
     Linux, so an HTML target launched that way is not a web launch. A .swf file
     always uses the built-in player; an HTML file follows the per-game choice,
     then the setting (absent reads as on).

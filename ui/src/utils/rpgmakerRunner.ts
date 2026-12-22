@@ -3,6 +3,7 @@ import type {
   RpgmakerLinuxRunnerStatus,
   RpgmakerRunnerInstallStatus,
 } from "../services/api";
+import { formatSize } from "./torrentDownloads.ts";
 
 export interface RpgmakerRunnerUiState {
   showRunnerInstall: boolean;
@@ -19,7 +20,6 @@ export interface RpgmakerRunnerUiState {
   errorText: string;
 }
 
-const formatMb = (bytes: number): number => Math.round(bytes / 1024 / 1024);
 
 export const formatRpgmakerInstallStage = (
   installStatus: RpgmakerRunnerInstallStatus | null | undefined,
@@ -27,7 +27,7 @@ export const formatRpgmakerInstallStage = (
   if (!installStatus || !installStatus.running) return "";
   const base = installStatus.stage || "Installing…";
   if (installStatus.total > 0 && installStatus.done > 0) {
-    return `${base} (${formatMb(installStatus.done)} / ${formatMb(installStatus.total)} MB)`;
+    return `${base} (${formatSize(installStatus.done)} / ${formatSize(installStatus.total)})`;
   }
   return base;
 };

@@ -54,7 +54,7 @@ async page => {
     await page.locator('#settings-game-display-server').waitFor();
     step = 'gamescope hidden until installed';
     check(await page.locator('#performance select, #performance input[type="text"]').count() === 0, 'Gamescope fields show while it is not installed');
-    check(await page.getByRole('button', { name: 'Copy command' }).count() === 1, 'Gamescope install hint is missing');
+    check(await page.getByRole('button', { name: 'Copy command' }).count() === 3, 'GameMode, MangoHud and gamescope do not each give an install command');
 
     step = 'LC Plus hidden while LewdCorner is off';
     check(await page.locator('[data-testid="settings-lc-plus"]').count() === 0, 'LC Plus shows while LewdCorner is off');
@@ -116,6 +116,21 @@ async page => {
     check(await page.locator('[data-testid="settings-readiness"]').count() === 0, 'Windows shows the Linux setup summary');
     check((await toggle('windows-tools').innerText()).includes('Locale Emulator'), 'Missing Windows summary');
     check(!await page.locator('#running-games .settings-group-toggle[aria-expanded=true]').count(), 'Windows groups start expanded');
+    for (const platform of ['linux', 'windows']) {
+      step = `launch commands wait for review on ${platform}`;
+      await open({ platform, settings: { post_exit_command: 'backup.sh', launch_commands_review: true } });
+      const first = page.locator('[data-testid="settings-readiness"] li').first();
+      await first.getByText('Games are blocked.').waitFor();
+      check(/wait for your review/.test(await first.textContent()), 'The first line does not say why games are blocked');
+      check(await page.locator('[data-testid="settings-readiness"] .readiness-icon--ok').count() === 0, 'A blocked state shows a green check');
+      await first.getByRole('button', { name: 'Review commands' }).click();
+      await page.waitForFunction(() => document.activeElement?.id === 'settings-post_exit_command');
+      check(await page.locator('[data-testid="settings-launch-commands-review"]').isVisible(), 'The review banner is not visible after the jump');
+      await page.getByTestId('settings-launch-commands-allow').click();
+      await page.locator('[data-readiness-blocked]').waitFor({ state: 'detached' });
+      await page.waitForFunction(() => document.activeElement?.id === 'settings-pre_launch_command');
+      check(await page.locator('[data-testid="settings-readiness"]').count() === (platform === 'linux' ? 1 : 0), 'Setup shows on Windows without a reason');
+    }
     return 'PASS: setup summary (Wine, Proton without umu, no Wine, ready), neutral optional tools, hidden gamescope fields and LC Plus, search opens disclosures';
   } catch (error) { throw new Error(`${step}: ${error}`);
   } finally {

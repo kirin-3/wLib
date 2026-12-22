@@ -36,3 +36,26 @@ test("an older save cannot replace the state of a newer one", async () => {
   assert.equal(status.state.value, "saved");
   assert.equal(status.error.value, "");
 });
+
+test("Try again repeats the change, and the reason stays until it is saved", async () => {
+  const status = useSaveStatus();
+  let works = false;
+  const change = (): Promise<boolean> => status.run(async () => { if (!works) throw new Error("no"); }, change);
+  await change();
+  assert.equal(status.retry.value, change);
+  works = true;
+  const again = status.retry.value!() as Promise<boolean>;
+  assert.equal(status.state.value, "saving");
+  assert.equal(status.error.value, "No.");
+  assert.equal(await again, true);
+  assert.equal(status.error.value, "");
+  assert.equal(status.retry.value, null);
+});
+
+test("fail shows an error without a save", () => {
+  const status = useSaveStatus();
+  status.fail("turn on one site");
+  assert.equal(status.state.value, "error");
+  assert.equal(status.error.value, "Turn on one site.");
+  assert.equal(status.retry.value, null);
+});

@@ -265,11 +265,17 @@ export interface SteamStatus extends ApiBasicResponse {
   found: boolean;
   flatpak_steam: boolean;
   accounts: string[];
+  /** Account ID to the name that Steam shows. An account without a known name is left out. */
+  account_names: Record<string, string>;
   account_id: string;
   running: boolean;
   deck: boolean;
   gaming_mode: boolean;
   mode: SteamMode;
+  /** Games with a wLib shortcut in Steam now (this account). */
+  shortcuts: number;
+  /** The ones of them that are not marked: "Only marked games" removes their shortcuts. */
+  shortcuts_unmarked: number;
   sync: ApiBasicResponse & { running: boolean; added?: number; updated?: number; removed?: number; pending?: number };
 }
 export interface SteamCoverConversion {
@@ -864,16 +870,8 @@ export interface InstallStatusResponse extends ApiBasicResponse {
   rtps: InstallProgressStatus;
   dlls_installed: boolean;
   rtps_installed: boolean;
-}
-
-export interface SystemDepsCommandResponse {
-  detected: boolean;
-  package_manager: string;
-  distro: string;
-  command: string;
-  // Hosts without Linux runtime installers report why, with an error code.
-  error?: string;
-  code?: string;
+  /** The Wine prefix that the installers write to. */
+  prefix?: string;
 }
 
 export interface DownloadProtonResponse extends ApiBasicResponse {
@@ -2285,13 +2283,21 @@ export type GamescopeWindowMode = "fullscreen" | "borderless" | "windowed";
 export type GamescopeScaler = "auto" | "integer" | "fit" | "fill" | "stretch";
 export type GamescopeFilter = "linear" | "nearest" | "fsr" | "nis" | "pixel";
 
-/** Gamescope on the host, and the install command when it is missing. */
-export interface GamescopeStatus {
-  installed: boolean;
-  /** Empty when installed, or when no known package manager was found. */
+/** How to install a missing host tool. */
+export interface ToolInstallHint {
+  /** Empty when no known package manager was found. */
   command: string;
   package_manager: string;
+  /** The command is a line for the NixOS configuration. */
   nixos: boolean;
+}
+
+/** The missing tools only. */
+export type PerformanceToolHints = Partial<Record<"gamemode" | "mangohud", ToolInstallHint>>;
+
+/** Gamescope on the host, and the install command when it is missing (empty when installed). */
+export interface GamescopeStatus extends ToolInstallHint {
+  installed: boolean;
 }
 
 /** Global gamescope settings. Resolutions are `WxH` or "" (Auto); FPS limit "" is Off. */
@@ -4999,6 +5005,10 @@ class ApiService {
     return this.invoke("get_performance_tools", refresh);
   }
 
+  async getPerformanceToolHints(): Promise<PerformanceToolHints> {
+    return this.invoke<PerformanceToolHints>("get_performance_tool_hints");
+  }
+
   async getGamescopeStatus(refresh = false): Promise<GamescopeStatus> {
     return this.invoke<GamescopeStatus>("get_gamescope_status", refresh);
   }
@@ -5036,8 +5046,13 @@ class ApiService {
     return this.invoke<InstallProgressStatus>("get_sandbox_install_status");
   }
 
-  async setSandboxForAllGames(enabled: boolean): Promise<ApiBasicResponse & {changed?: number}> {
+  /** `undo_ids`: the changed games. They had the opposite value, so setSandboxForGames(undo_ids, !enabled) is the exact Undo. */
+  async setSandboxForAllGames(enabled: boolean): Promise<ApiBasicResponse & {changed?: number; undo_ids?: number[]}> {
     return this.invokeLibraryChange("set_sandbox_for_all_games", enabled);
+  }
+
+  async setSandboxForGames(gameIds: number[], enabled: boolean): Promise<ApiBasicResponse & {changed?: number}> {
+    return this.invokeLibraryChange("set_sandbox_for_games", gameIds, enabled);
   }
 
   async openGameSandboxFolder(gameId: number): Promise<ApiBasicResponse> {
@@ -5744,10 +5759,6 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("open_game_save_backup", gameId, backupName);
   }
 
-  async getSystemDepsCommand(): Promise<SystemDepsCommandResponse> {
-    return this.invoke<SystemDepsCommandResponse>("get_system_deps_command");
-  }
-
   async getStorageState(): Promise<StorageStateResponse> {
     return this.invoke<StorageStateResponse>("get_storage_state");
   }
@@ -5966,6 +5977,11 @@ class ApiService {
   /** Save one field's order ([] resets it); other fields keep theirs. */
   async setMetadataFieldOrder(field: OrderableField, order: string[]): Promise<FieldOrderChangeResponse> {
     return this.invokeLibraryChange<FieldOrderChangeResponse>("set_metadata_field_order", field, order);
+  }
+
+  /** Save the orders of several fields as one change with one Undo ([] resets a field). */
+  async setMetadataFieldOrders(orders: Partial<Record<OrderableField, string[]>>): Promise<FieldOrderChangeResponse> {
+    return this.invokeLibraryChange<FieldOrderChangeResponse>("set_metadata_field_orders", orders);
   }
 
   async resetMetadataFieldOrders(): Promise<FieldOrderChangeResponse> {

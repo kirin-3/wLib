@@ -4,9 +4,11 @@
      heading block as one row, adds the group title to its keywords, and hides
      the group when none of its rows match. -->
 <script setup lang="ts">
-import { IconChevronRight } from "@tabler/icons-vue";
+import { IconAlertTriangle, IconChevronRight } from "@tabler/icons-vue";
 import { computed, inject, provide, toRef } from "vue";
+import { groupScopeMark } from "../../utils/settingsScope";
 import { settingsDisclosures, settingsGroupTitle } from "../../utils/settingsVisibility";
+import SettingsScopeMark from "./SettingsScopeMark.vue";
 
 const props = defineProps<{
   id: string;
@@ -14,10 +16,15 @@ const props = defineProps<{
   description?: string;
   /** A summary makes the group collapsible. Keep rows mounted for search and autosave. */
   summary?: string;
+  /** The summary reports something that the user must do or fix: it gets a warning icon and colour. */
+  attention?: boolean;
 }>();
 const disclosures = inject(settingsDisclosures, null);
 const collapsible = computed(() => props.summary !== undefined && !!disclosures);
 const expanded = computed(() => !collapsible.value || disclosures?.expanded(props.id));
+const scope = computed(() => groupScopeMark(props.id));
+const describedBy = computed(() =>
+  [scope.value && `${props.id}-scope`, !expanded.value && `${props.id}-summary`].filter(Boolean).join(" ") || undefined);
 provide(settingsGroupTitle, toRef(props, "title"));
 </script>
 
@@ -28,12 +35,19 @@ provide(settingsGroupTitle, toRef(props, "title"));
         <h4 class="settings-group-title">
           <button v-if="collapsible" type="button" class="settings-group-toggle" :aria-expanded="expanded"
             :aria-disabled="disclosures?.locked(id) || undefined" :aria-labelledby="`${id}-heading`"
-            :aria-describedby="!expanded ? `${id}-summary` : undefined" @click="disclosures?.toggle(id)">
-            <IconChevronRight class="size-4 shrink-0" aria-hidden="true" />
-            <span data-group-title :id="`${id}-heading`">{{ title }}</span>
-            <span v-if="!expanded" :id="`${id}-summary`" class="settings-group-summary">{{ summary }}</span>
+            :aria-describedby="describedBy" @click="disclosures?.toggle(id)">
+            <IconChevronRight class="settings-group-chevron size-4 shrink-0" aria-hidden="true" />
+            <span class="settings-group-name">
+              <span data-group-title :id="`${id}-heading`">{{ title }}</span>
+              <SettingsScopeMark v-if="scope" :id="`${id}-scope`" :scope="scope" />
+            </span>
+            <span v-if="!expanded" :id="`${id}-summary`" class="settings-group-summary" :class="{ 'settings-group-summary--attention': attention }">
+              <IconAlertTriangle v-if="attention" class="size-4 shrink-0" aria-hidden="true" />{{ summary }}</span>
           </button>
-          <span v-else data-group-title :id="`${id}-heading`">{{ title }}</span>
+          <span v-else class="settings-group-name">
+            <span data-group-title :id="`${id}-heading`">{{ title }}</span>
+            <SettingsScopeMark v-if="scope" :scope="scope" />
+          </span>
         </h4>
         <p v-if="expanded && (description || $slots.description)" class="settings-group-description"><slot name="description">{{ description }}</slot></p>
       </div>
@@ -46,10 +60,7 @@ provide(settingsGroupTitle, toRef(props, "title"));
 <style>
 /* Not scoped: the rows come from the slot and from child components. */
 .settings-group-collapsed > :not([data-settings-subheading]) { display: none !important; }
-.settings-group-collapsed > .settings-group-head {
-  margin-block-end: 0;
-  container: settings-heading / inline-size;
-}
+.settings-group-collapsed > .settings-group-head { margin-block-end: 0; }
 .settings-group-toggle {
   display: flex;
   align-items: center;
@@ -59,27 +70,40 @@ provide(settingsGroupTitle, toRef(props, "title"));
   text-align: left;
   border-radius: 0.25rem;
 }
-.settings-group-toggle[aria-expanded="true"] svg { transform: rotate(90deg); }
+.settings-group-toggle[aria-expanded="true"] { flex-wrap: nowrap; }
+.settings-group-toggle[aria-expanded="true"] > .settings-group-name { min-width: 0; }
+.settings-group-toggle[aria-expanded="true"] > .settings-group-chevron { transform: rotate(90deg); }
+/* A title without a toggle is as high as one with it, so Help stands on its line. */
+.settings-group-title > .settings-group-name { min-height: var(--settings-target, 0); }
 .settings-group-toggle:not([aria-disabled]):hover { color: var(--brand-text); }
+/* The summary sits at the right end of the row. When the list is narrower than 28rem, the title takes the whole
+   first line, so every summary goes under its title together. Plain flex wrapping, no container query: Qt WebEngine
+   (Chromium 140) gives a query container that is inserted late a height of 0, which hid whole groups. */
+.settings-group-collapsed .settings-group-toggle > .settings-group-name {
+  flex: 1 1 max(16rem, (28rem - 100%) * 999);
+  min-width: 0;
+  max-width: calc(100% - 1.5rem);
+}
+.settings-group-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.125rem 0.5rem;
+}
 .settings-group-summary {
-  margin-inline-start: auto;
-
+  /* Lines up with the title (icon and gap) when it wraps. */
+  margin-inline-start: 1.5rem;
   font-size: 0.8125rem;
   font-weight: 400;
   line-height: 1.25rem;
   color: var(--text-secondary);
   overflow-wrap: anywhere;
 }
-/* Stack the current values under their labels together when the list gets narrow. */
-@container settings-heading (max-width: 28rem) {
-  .settings-group-collapsed .settings-group-toggle {
-    display: grid;
-    grid-template-columns: 1rem minmax(0, 1fr);
-  }
-  .settings-group-summary {
-    grid-column: 2;
-    margin-inline-start: 0;
-  }
+.settings-group-summary--attention {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  color: var(--warning-text);
 }
 .settings-group-head {
   display: flex;
@@ -97,7 +121,6 @@ provide(settingsGroupTitle, toRef(props, "title"));
   color: var(--text-primary);
 }
 .settings-group-description {
-  max-width: 65ch;
   margin-top: 0.125rem;
   font-size: 0.75rem;
   line-height: 1rem;
@@ -112,10 +135,13 @@ provide(settingsGroupTitle, toRef(props, "title"));
 /* A note sits closer to the row it explains (0.75rem instead of the 1.25rem row gap; margins collapse). */
 .settings-group > .settings-row-attached { margin-top: -0.5rem; }
 /* The first visible row after the heading draws no line: the line above the group already separates it.
-   Settings search and v-show hide rows with an inline display: none, so a hidden first row does not count. */
+   Settings search and v-show hide rows with an inline display: none, so a hidden first row does not count.
+   A callout is a box: it keeps its own border and padding also as the first row. */
 .settings-group.settings-group > :nth-child(1 of :not([data-settings-subheading]):not(:empty):not([style*="display: none"])) {
+  margin-top: 0;
+}
+.settings-group.settings-group > :nth-child(1 of :not([data-settings-subheading]):not(:empty):not([style*="display: none"])):not(.ui-callout) {
   border-top: 0;
   padding-top: 0;
-  margin-top: 0;
 }
 </style>

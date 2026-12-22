@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import type { CatalogStatusResponse } from "../services/api";
-import { formatStorageBytes } from "./storage.ts";
+import { formatSize } from "./torrentDownloads.ts";
 
 export const CATALOG_SOURCE_LABELS: Record<string, string> = {
   f95: "F95Zone",
@@ -71,7 +71,7 @@ export const catalogOptionalSummary = (status: CatalogStatusResponse | null): st
   }
   if (parts.length) {
     const size = (gallery?.active ? gallery.size : 0) + (releases?.active ? releases.size : 0);
-    return `${parts.join("; ")}, ${formatStorageBytes(size)}.`;
+    return `${parts.join("; ")}, ${formatSize(size)}.`;
   }
   if (gallery || releases) return "Waiting for data that matches the installed catalog.";
   if (status.checking) return "Downloading optional data…";

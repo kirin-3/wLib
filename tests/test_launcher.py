@@ -1619,7 +1619,7 @@ def test_rpgmaker_linux_runner_status_reports_stale_configured_path_without_fall
     assert status["source"] == "configured"
     assert status["configured_path"] == "/missing/stale-runner"
     assert status["error"] == (
-        "RPGMaker Linux runner was not found at /missing/stale-runner"
+        "RPG Maker Linux runner was not found at /missing/stale-runner"
     )
 
 
@@ -4383,7 +4383,7 @@ def test_unsandboxed_rpgmaker_runner_allows_cicpoffs(monkeypatch, tmp_path):
 
 
 @pytest.mark.skipif(
-    sys.platform == "win32", reason="RPGMaker Linux runner runs only on Linux hosts"
+    sys.platform == "win32", reason="RPG Maker Linux runner runs only on Linux hosts"
 )
 def test_performance_rpgmaker_runner_keeps_user_mangohud(tmp_path, monkeypatch):
     exe = tmp_path / "game.exe"

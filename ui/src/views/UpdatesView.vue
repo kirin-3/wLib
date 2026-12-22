@@ -10,7 +10,8 @@ import { ref, useTemplateRef, onMounted, onUnmounted, computed, watch, nextTick 
 import { useEventListener } from "../composables/useEventListener";
 import MenuButton, { type MenuButtonItem } from "../components/MenuButton.vue";
 import UpdateSettingsDialog from "../components/UpdateSettingsDialog.vue";
-import { useRouter } from "vue-router";
+import { useRoute, useRouter } from "vue-router";
+import { UPDATE_SETTINGS_HASH } from "../utils/settingsPointers";
 import {
   IconAlertTriangle,
   IconArrowUp,
@@ -88,6 +89,7 @@ interface AppUpdateState {
 }
 
 const router = useRouter();
+const route = useRoute();
 const games = gamesStore.games;
 const markingUpdatedIds = ref(new Set<number>());
 const recheckingIds = ref(new Set<number>());
@@ -785,6 +787,12 @@ watch(() => updateDownloads.selectedGame.value?.id, async (now, previous) => {
 });
 
 const settingsOpen = ref(false);
+// Settings search links to this dialog. Drop the hash, so Back does not open it again.
+watch(() => route.hash, (hash) => {
+  if (hash !== UPDATE_SETTINGS_HASH || route.path !== "/updates") return;
+  settingsOpen.value = true;
+  void router.replace({ path: "/updates" });
+}, { immediate: true });
 const frequencyLabel = computed(() => autoCheckText(autoCheckFreq.value));
 const hasStatusContent = computed(() =>
   bulkDownloading.value

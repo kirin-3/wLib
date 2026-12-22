@@ -1,0 +1,554 @@
+{
+ "library": {
+  "scope": "device",
+  "rows": {
+   "library-downloads-static-1": {
+    "scope": "device",
+    "keys": [
+     "library_folder",
+     "library_folders"
+    ]
+   },
+   "library-downloads-static-2": {
+    "scope": "device",
+    "keys": [
+     "library_folder_pattern"
+    ]
+   },
+   "general-static-2": {
+    "scope": "synced",
+    "keys": [
+     "custom_play_statuses"
+    ]
+   },
+   "general-static-3": {
+    "scope": "synced",
+    "keys": [
+     "collections",
+     "library_filter_presets"
+    ]
+   },
+   "general-static-1": {
+    "scope": "synced",
+    "keys": [
+     "save_backup_keep"
+    ]
+   },
+   "general-backup-saves-version-switch": {
+    "scope": "synced",
+    "keys": [
+     "backup_saves_on_version_switch"
+    ]
+   },
+   "general-previous-versions-keep": {
+    "scope": "device",
+    "keys": [
+     "previous_versions_keep"
+    ]
+   },
+   "library-downloads-storage-recount": {
+    "scope": "device",
+    "keys": [
+     "storage_recount_after_changes"
+    ]
+   }
+  }
+ },
+ "downloads": {
+  "scope": "device",
+  "rows": {
+   "library-downloads-static-3": {
+    "scope": "device",
+    "keys": [
+     "downloads_folder"
+    ]
+   },
+   "in-app-download-folder": {
+    "scope": "device",
+    "keys": [
+     "in_app_download_folder"
+    ]
+   },
+   "library-downloads-static-4": {
+    "scope": "device",
+    "keys": [
+     "download_detection_enabled"
+    ]
+   },
+   "library-downloads-queue": {
+    "scope": "device",
+    "keys": [
+     "download_limit_kib",
+     "download_max_active",
+     "download_pause_while_playing",
+     "download_pause_on_battery"
+    ]
+   }
+  },
+  "groups": {
+   "download-sources": {
+    "scope": "synced",
+    "rows": {
+     "download-order": {
+      "scope": "synced",
+      "keys": [
+       "download_policy"
+      ]
+     },
+     "download-prefer-purchases": {
+      "scope": "synced",
+      "keys": [
+       "download_policy"
+      ]
+     }
+    }
+   },
+   "file-hosts": {
+    "scope": "device",
+    "rows": {
+     "file-hosts-pixeldrain": {
+      "scope": "device",
+      "keys": [
+       "pixeldrain_api_key",
+       "pixeldrain_username"
+      ]
+     },
+     "file-hosts-mega": {
+      "scope": "device",
+      "keys": [
+       "mega_session",
+       "mega_email"
+      ]
+     },
+     "file-hosts-rpdl": {
+      "scope": "device",
+      "keys": [
+       "rpdl_username",
+       "rpdl_password",
+       "rpdl_token"
+      ]
+     },
+     "file-hosts-dlsite": {
+      "scope": "device",
+      "keys": [
+       "dlsite_session",
+       "dlsite_session_state"
+      ]
+     }
+    }
+   },
+   "torrents": {
+    "scope": "device",
+    "rows": {
+     "torrents-seed-mode": {
+      "scope": "synced",
+      "keys": [
+       "torrent_seed_mode"
+      ]
+     },
+     "torrents-seed-limits": {
+      "scope": "synced",
+      "keys": [
+       "torrent_seed_ratio",
+       "torrent_seed_hours"
+      ]
+     },
+     "torrents-watch-folder": {
+      "scope": "device",
+      "keys": [
+       "torrent_watch_folder"
+      ]
+     },
+     "torrents-network": {
+      "scope": "device",
+      "keys": [
+       "torrent_upload_limit_kib",
+       "torrent_port_mapping"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "running-games": {
+  "scope": "device",
+  "rows": {},
+  "groups": {
+   "wine-proton": {
+    "scope": "device",
+    "rows": {
+     "wine-proton-static-2": {
+      "scope": "device",
+      "keys": [
+       "proton_path"
+      ]
+     },
+     "wine-proton-static-3": {
+      "scope": "device",
+      "keys": [
+       "wine_prefix_path"
+      ]
+     }
+    }
+   },
+   "umu": {
+    "scope": "device",
+    "rows": {}
+   },
+   "windows-tools": {
+    "scope": "device",
+    "rows": {
+     "windows-tools-static-1": {
+      "scope": "device",
+      "keys": [
+       "locale_emulator_path"
+      ]
+     }
+    }
+   },
+   "tools": {
+    "scope": "device",
+    "rows": {
+     "wine-proton-static-5": {
+      "scope": "device",
+      "keys": [
+       "rpgmaker_linux_runner_path"
+      ]
+     },
+     "renpy-static-0": {
+      "scope": "device",
+      "keys": [
+       "urm_rpa_path"
+      ]
+     }
+    }
+   },
+   "display": {
+    "scope": "device",
+    "rows": {
+     "game-display-server": {
+      "scope": "device",
+      "keys": [
+       "game_display_server"
+      ]
+     }
+    }
+   },
+   "performance": {
+    "scope": "synced",
+    "rows": {
+     "performance-gamemode-mangohud": {
+      "scope": "synced",
+      "keys": [
+       "gamemode_enabled",
+       "mangohud_enabled"
+      ]
+     },
+     "wine-proton-static-6": {
+      "scope": "synced",
+      "keys": [
+       "gamescope_enabled",
+       "gamescope_window_mode",
+       "gamescope_output_resolution",
+       "gamescope_game_resolution",
+       "gamescope_scaler",
+       "gamescope_filter",
+       "gamescope_fps_limit",
+       "gamescope_args"
+      ]
+     }
+    }
+   },
+   "html-games": {
+    "scope": "synced",
+    "rows": {
+     "general-static-5": {
+      "scope": "synced",
+      "keys": [
+       "html_builtin_player"
+      ]
+     }
+    }
+   },
+   "sandbox": {
+    "scope": "device",
+    "rows": {
+     "sandbox-static-6": {
+      "scope": "device",
+      "keys": [
+       "sandboxie_custom_path"
+      ]
+     },
+     "sandbox-static-7": {
+      "scope": "synced",
+      "keys": [
+       "sandbox_new_games"
+      ]
+     },
+     "sandbox-static-8": {
+      "scope": "device",
+      "kept": "games.sandbox_enabled"
+     }
+    }
+   },
+   "launch-commands": {
+    "scope": "device",
+    "rows": {
+     "launch-commands-before": {
+      "scope": "device",
+      "keys": [
+       "pre_launch_command"
+      ]
+     },
+     "launch-commands-after": {
+      "scope": "device",
+      "keys": [
+       "post_exit_command"
+      ]
+     }
+    }
+   },
+   "easyrpg": {
+    "scope": "device",
+    "rows": {
+     "easyrpg-player-path": {
+      "scope": "device",
+      "keys": [
+       "easyrpg_player_path"
+      ]
+     },
+     "easyrpg-rtp-2000": {
+      "scope": "device",
+      "keys": [
+       "easyrpg_rtp_2000"
+      ]
+     },
+     "easyrpg-rtp-2003": {
+      "scope": "device",
+      "keys": [
+       "easyrpg_rtp_2003"
+      ]
+     }
+    }
+   },
+   "custom-tools": {
+    "scope": "device",
+    "rows": {
+     "custom-tools-static-1": {
+      "scope": "device",
+      "kept": "companion_tools table"
+     }
+    }
+   }
+  }
+ },
+ "sources": {
+  "scope": "synced",
+  "rows": {},
+  "groups": {
+   "catalog": {
+    "scope": "device",
+    "rows": {
+     "catalog-static-0": {
+      "scope": "device",
+      "keys": [
+       "catalog_enabled"
+      ]
+     },
+     "catalog-optional": {
+      "scope": "device",
+      "keys": [
+       "catalog_optional_data"
+      ]
+     }
+    }
+   },
+   "network-policy": {
+    "scope": "device",
+    "rows": {
+     "local_only": {
+      "scope": "device",
+      "keys": [
+       "local_only"
+      ]
+     },
+     "sources_override_enabled": {
+      "scope": "device",
+      "keys": [
+       "sources_override_enabled"
+      ]
+     },
+     "site-override-*": {
+      "scope": "device",
+      "keys": [
+       "sources_off_override"
+      ]
+     }
+    }
+   },
+   "source-sites": {
+    "scope": "synced",
+    "rows": {
+     "site-*": {
+      "scope": "synced",
+      "keys": [
+       "sources_off"
+      ]
+     }
+    }
+   },
+   "lewdcorner": {
+    "scope": "synced",
+    "rows": {
+     "lc_enabled": {
+      "scope": "synced",
+      "keys": [
+       "lc_enabled"
+      ]
+     },
+     "lc_plus": {
+      "scope": "synced",
+      "keys": [
+       "lc_plus_mode"
+      ]
+     }
+    }
+   },
+   "field-sources": {
+    "scope": "synced",
+    "rows": {
+     "field-order-*": {
+      "scope": "synced",
+      "keys": [
+       "metadata_field_order"
+      ]
+     }
+    }
+   },
+   "update-tracking": {
+    "scope": "synced",
+    "rows": {
+     "tracking-*": {
+      "scope": "synced",
+      "keys": [
+       "game_tracking_policy"
+      ]
+     }
+    }
+   },
+   "source-tags": {
+    "scope": "synced",
+    "rows": {
+     "source_tags_enabled": {
+      "scope": "synced",
+      "keys": [
+       "source_tags_enabled"
+      ]
+     }
+    }
+   },
+   "artwork-content": {
+    "scope": "device",
+    "rows": {
+     "artwork_show_mature": {
+      "scope": "device",
+      "keys": [
+       "artwork_show_mature"
+      ]
+     },
+     "artwork_show_unclassified": {
+      "scope": "device",
+      "keys": [
+       "artwork_show_unclassified"
+      ]
+     }
+    }
+   }
+  }
+ },
+ "appearance": {
+  "scope": "device",
+  "rows": {
+   "appearance-static-0": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-1": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-2": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-3": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-4": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-5": {
+    "scope": "device",
+    "kept": "browser storage"
+   },
+   "appearance-static-6": {
+    "scope": "device",
+    "kept": "browser storage"
+   }
+  }
+ },
+ "steam": {
+  "scope": "device",
+  "rows": {
+   "steam-account": {
+    "scope": "device",
+    "keys": [
+     "steam_account_id"
+    ]
+   },
+   "steam-mode": {
+    "scope": "device",
+    "keys": [
+     "steam_games_mode"
+    ]
+   }
+  }
+ },
+ "advanced": {
+  "scope": "device",
+  "rows": {
+   "general-static-0": {
+    "scope": "synced",
+    "keys": [
+     "enable_logging"
+    ]
+   },
+   "general-static-6": {
+    "scope": "synced",
+    "keys": [
+     "web_player_devtools"
+    ]
+   },
+   "advanced-graphics-rendering": {
+    "scope": "device",
+    "keys": [
+     "graphics_rendering"
+    ]
+   },
+   "advanced-link-browser": {
+    "scope": "device",
+    "keys": [
+     "link_browser",
+     "link_browser_name",
+     "link_private_window"
+    ]
+   },
+   "library-downloads-static-0": {
+    "scope": "device",
+    "kept": "cover cache folder"
+   }
+  }
+ }
+}

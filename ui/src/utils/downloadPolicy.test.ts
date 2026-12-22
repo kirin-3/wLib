@@ -9,7 +9,6 @@ import {
   gamePolicySummary,
   gamePurchaseChoice,
   inheritOrderLabel,
-  moveSite,
   normalizeOrder,
   orderSummary,
   rankDownloadSites,
@@ -18,11 +17,9 @@ import {
 
 const option = (site: DownloadSiteOption["site"], version = ""): DownloadSiteOption => ({ site, version, older: false });
 
-test("order helpers keep known sites and move one step", () => {
+test("order helpers keep known sites", () => {
   assert.deepEqual(normalizeOrder(["itch", "lc", "lc", "f95"]), ["lc", "f95"]);
   assert.deepEqual(editableOrder(["ryuugames"]), ["ryuugames", "f95", "lc", "dlsite"]);
-  assert.deepEqual(moveSite(["f95", "lc", "dlsite"], "lc", -1), ["lc", "f95", "dlsite"]);
-  assert.deepEqual(moveSite(["f95", "lc"], "f95", -1), ["f95", "lc"]);
   assert.equal(orderSummary([]), "Automatic: the site with the tracked version comes first");
   assert.equal(orderSummary(["lc", "f95"]), "LewdCorner, then F95Zone");
   assert.equal(inheritOrderLabel(["lc"]), "Use the library order (LewdCorner)");

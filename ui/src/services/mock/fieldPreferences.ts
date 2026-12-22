@@ -144,6 +144,29 @@ export const mockSetMetadataFieldOrder = (field: unknown, order: unknown): Field
   };
 };
 
+export const mockSetMetadataFieldOrders = (changes: unknown): FieldOrderChangeResponse => {
+  if (!changes || typeof changes !== "object" || Array.isArray(changes) || !Object.keys(changes).length) {
+    return { success: false, error: "The orders must list at least one field.", error_code: "invalid_order" };
+  }
+  const entries = Object.entries(changes as Record<string, unknown>);
+  for (const [field, order] of entries) {
+    const error = invalid(field, order);
+    if (error) return error;
+  }
+  const orders = readMockFieldOrders();
+  const snapshot: Partial<Record<OrderField, [string[], string[]]>> = {};
+  for (const [field, order] of entries as [OrderField, string[]][]) {
+    const before = orders[field] ?? [];
+    if (JSON.stringify(before) === JSON.stringify(order)) continue;
+    snapshot[field] = [[...order], before];
+    if (order.length) orders[field] = [...order];
+    else delete orders[field];
+  }
+  writeMockFieldOrders(orders);
+  const changed = Object.keys(snapshot).length > 0;
+  return { success: true, changed, undo_token: changed ? remember(snapshot) : "", fields: rows(orders) };
+};
+
 export const mockResetMetadataFieldOrders = (): FieldOrderChangeResponse => {
   const before = readMockFieldOrders();
   writeMockFieldOrders({});

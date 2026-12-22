@@ -86,7 +86,7 @@ async (page) => {
     await page.getByRole("link", { name: "Settings", exact: true }).click();
     await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
     await page.locator('#tools .settings-group-toggle').click();
-    await page.getByRole("heading", { name: "RPGMaker Linux Runner", exact: true }).waitFor();
+    await page.getByLabel("RPG Maker Linux runner", { exact: true }).waitFor();
     for (const theme of ["light", "dark"]) {
       await page.evaluate(theme => document.documentElement.classList.toggle("light", theme === "light"), theme);
       await measure(theme, [".ui-card-row p.copyable-feedback"]);

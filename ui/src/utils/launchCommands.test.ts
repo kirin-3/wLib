@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { LAUNCH_COMMAND_MAX, launchCommandError, launchCommandLaunchError, splitPosix, splitWindows } from "./launchCommands.ts";
+import { LAUNCH_COMMAND_MAX, launchCommandError, launchCommandExample, launchCommandLaunchError, splitPosix, splitWindows } from "./launchCommands.ts";
 
 test("POSIX split matches shlex for common cases", () => {
   assert.deepEqual(splitPosix(`cp -r "%game_dir%/save" /backup`), ["cp", "-r", "%game_dir%/save", "/backup"]);
@@ -35,5 +35,13 @@ test("a refused launch names where to review the commands", () => {
     message: "Before launch command failed (exit code 2)", open: null,
   });
   assert.equal(launchCommandLaunchError("launch_commands_review", "Review them in Game Detail → Launch.")?.open, "game");
-  assert.equal(launchCommandLaunchError("launch_commands_review", "Review them in Settings → Launch.")?.open, "settings");
+  assert.equal(launchCommandLaunchError("launch_commands_review", "Launch commands for every game came from a backup. Review them in Settings → Running games → Launch commands.")?.open, "settings");
+});
+
+test("the example commands can be saved", () => {
+  for (const windows of [true, false]) {
+    for (const field of ["pre_launch_command", "post_exit_command"] as const) {
+      assert.equal(launchCommandError(launchCommandExample(field, windows), windows), "");
+    }
+  }
 });

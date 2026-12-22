@@ -11,6 +11,7 @@ import type {
   OnboardingStepResponse,
   SettingsResponse,
 } from "../services/api";
+import type { SettingsScope } from "./settingsScope";
 
 export interface OnboardingStepMeta {
   id: OnboardingStepId;
@@ -102,17 +103,9 @@ export function compactRailFor(windowCssWidth: number, rootFontPx: number, tvMod
 // ---------------------------------------------------------------------------
 // Information sources
 
-/** Where a setting applies: every synced device, or only this one. */
-export type SettingScope = "shared" | "device";
-
-export const SCOPE_LABEL: Readonly<Record<SettingScope, string>> = {
-  shared: "All your devices",
-  device: "This device",
-};
-
 /** The site switches edit the synced list, or the device list while the override is on. */
-export function sitesScope(overrideEnabled: boolean): SettingScope {
-  return overrideEnabled ? "device" : "shared";
+export function sitesScope(overrideEnabled: boolean): SettingsScope {
+  return overrideEnabled ? "device" : "synced";
 }
 
 export interface LcThreadsState {

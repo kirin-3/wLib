@@ -225,9 +225,9 @@ async (page) => {
     const integrations = dialog.getByTestId("launch-integrations");
     check(!await integrations.evaluate(el => el.open), "Integrations must start collapsed");
     check(await integrations.getByTestId("launch-integrations-state").textContent() === "Nothing set", "Integrations must say that nothing in it is set");
-    await integrations.locator("summary").click();
+    await integrations.locator("> summary").click();
     await integrations.getByTestId("game-launch-commands").waitFor();
-    await integrations.locator("summary").click();
+    await integrations.locator("> summary").click();
     await tab("Compatibility").click();
     await dialog.getByLabel("Runtime mode").waitFor();
     check(!await dialog.getByLabel("Executable path", { exact: true }).isVisible(), "Compatibility must not show the executable");

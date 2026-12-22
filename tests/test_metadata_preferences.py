@@ -499,6 +499,40 @@ def test_undo_never_replaces_a_later_order_change():
         api.source_resolver.shutdown()
 
 
+def test_one_order_for_all_fields_is_one_change_with_one_undo():
+    api = _api()
+    try:
+        assert api.set_metadata_field_order("title", ["vndb"])["success"]
+        before = read_field_orders()
+
+        # One bad order refuses the whole change.
+        for bad in (
+            {"title": ["lc"], "engine": ["vndb"]},
+            {"title": ["lc"], "tags": ["f95"]},
+            {},
+            ["title"],
+            None,
+        ):
+            assert api.set_metadata_field_orders(bad)["success"] is False
+            assert read_field_orders() == before
+
+        saved = api.set_metadata_field_orders(
+            {"title": ["lc", "f95"], "engine": ["lc", "f95"], "rating": []}
+        )
+        assert saved["success"] and saved["changed"]
+        assert read_field_orders() == {"title": ["lc", "f95"], "engine": ["lc", "f95"]}
+
+        # One Undo puts every earlier order back, the automatic ones included.
+        assert api.undo_metadata_field_order(saved["undo_token"])["success"]
+        assert read_field_orders() == before
+
+        same = api.set_metadata_field_orders({"title": ["vndb"]})
+        assert same["success"] and not same["changed"] and same["undo_token"] == ""
+        assert api.source_resolver.wait_idle()
+    finally:
+        api.source_resolver.shutdown()
+
+
 def test_follow_choice_stays_dormant_while_unavailable_and_resumes():
     api = _api()
     try:

@@ -58,7 +58,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
     path: "",
     source: "",
     configured_path: "",
-    error: "RPGMaker Linux runner is not installed or configured.",
+    error: "RPG Maker Linux runner is not installed or configured.",
     mkxpz: { installed: false, path: "" },
     installable: {
       supported: true,

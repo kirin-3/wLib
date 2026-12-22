@@ -64,6 +64,67 @@ def test_linux_bridge_sets_mode_mark_and_retries(monkeypatch):
     api.steam_sync.schedule.assert_called_with(0, retry_removed=True)
 
 
+def test_status_counts_the_shortcuts_that_off_would_remove(monkeypatch):
+    from core import database, steam_sync
+
+    api = Api()
+    patch_api_name(monkeypatch, "is_linux", lambda: True)
+    monkeypatch.setattr(steam_sync, "environment", lambda: {"account_id": "123"})
+    assert api.get_steam_status()["shortcuts"] == 0
+    states = ("linked", "pending_update", "pending_removal", "pending_add")
+    for index, state in enumerate((*states, "user_removed")):
+        game = database.add_game(f"Game {index}", "/example")
+        database.put_steam_shortcut("123", game, index + 1, state)
+    other = database.add_game("Other account", "/example")
+    database.put_steam_shortcut("999", other, 9, "linked")
+    status = api.get_steam_status()
+    assert (status["shortcuts"], status["shortcuts_unmarked"]) == (3, 3)
+
+
+def test_marked_mode_removes_the_shortcuts_the_status_counts(monkeypatch, tmp_path):
+    """`shortcuts_unmarked` is what a change to "Only marked games" removes."""
+    from core import database, steam_shortcuts, steam_sync
+
+    api = Api()
+    patch_api_name(monkeypatch, "is_linux", lambda: True)
+    monkeypatch.setattr(steam_sync, "environment", lambda: {"account_id": "123"})
+    exe = tmp_path / "game.sh"
+    exe.write_text("")
+    for index, marked in enumerate((True, False, False)):
+        game = database.add_game(f"Game {index}", str(exe))
+        database.update_game(game, {"steam_shortcut": marked})
+        database.put_steam_shortcut("123", game, index + 1, "linked")
+    status = api.get_steam_status()
+    assert (status["shortcuts"], status["shortcuts_unmarked"]) == (3, 2)
+
+    links = {
+        int(str(link["game_id"])): link for link in database.list_steam_shortcuts("123")
+    }
+    desired = steam_shortcuts.desired_games(
+        database.get_all_games(), "marked", tmp_path / "wlib-steam"
+    )
+    records = {game_id: {} for game_id in links}
+    actions = steam_shortcuts.plan(desired, links, records, False)
+    assert list(actions.values()).count("remove") == 2
+
+
+def test_status_has_the_account_names_beside_the_ids(monkeypatch, tmp_path):
+    from core import steam_env, steam_sync
+
+    root = tmp_path / "Steam"
+    for account in ("1", "2"):
+        (root / "userdata" / account / "config").mkdir(parents=True)
+    (root / "config").mkdir()
+    (root / "config/loginusers.vdf").write_text(
+        '"users" { "76561197960265729" { "PersonaName" "Player" "MostRecent" "1" } }'
+    )
+    monkeypatch.setattr(steam_env, "steam_root", lambda home=None: root)
+    status = steam_sync.environment()
+    assert status["accounts"] == ["1", "2"]
+    assert status["account_names"] == {"1": "Player"}
+    assert status["account_id"] == "1"
+
+
 def test_game_steam_state_reports_why_a_game_is_ineligible(monkeypatch, tmp_path):
     from core import database, steam_sync
 

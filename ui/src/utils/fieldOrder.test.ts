@@ -7,12 +7,13 @@ import {
   choiceMatches,
   effectiveOrder,
   eligibleProviders,
-  moveProvider,
   orderError,
+  orderForAllFields,
   orderSummary,
   reasonText,
   storedOrder,
 } from "./fieldOrder.ts";
+import { moveTo } from "./moveTo.ts";
 
 test("the effective order puts the user's providers first, then the rest built-in", () => {
   assert.deepEqual(effectiveOrder("engine", []), ["f95", "lc"]);
@@ -23,15 +24,33 @@ test("the effective order puts the user's providers first, then the rest built-i
 });
 
 test("moving providers and storing the automatic order as a reset", () => {
-  const moved = moveProvider("engine", [], "lc", -1);
+  const moved = moveTo(effectiveOrder("engine", []), "lc", 0);
   assert.deepEqual(moved, ["lc", "f95"]);
   assert.deepEqual(storedOrder("engine", moved), ["lc", "f95"]);
-  const back = moveProvider("engine", moved, "lc", 1);
+  const back = moveTo(moved, "lc", 1);
   // Back to the built-in order: nothing to store, the field is automatic.
   assert.deepEqual(storedOrder("engine", back), []);
   // The first item cannot go up and the last cannot go down.
-  assert.deepEqual(moveProvider("engine", [], "f95", -1), ["f95", "lc"]);
-  assert.deepEqual(moveProvider("engine", [], "lc", 1), ["f95", "lc"]);
+  assert.deepEqual(moveTo(["f95", "lc"], "f95", -1), ["f95", "lc"]);
+  assert.deepEqual(moveTo(["f95", "lc"], "lc", 2), ["f95", "lc"]);
+  // "To top" is one step from any rank; an unknown site changes nothing.
+  assert.deepEqual(moveTo(["f95", "lc", "dlsite", "vndb"], "vndb", 0), ["vndb", "f95", "lc", "dlsite"]);
+  assert.deepEqual(moveTo(["f95", "lc"], "steam", 0), ["f95", "lc"]);
+});
+
+test("one order for all fields keeps only valid sites and the other sites' own order", () => {
+  const now: Record<string, string[]> = { title: ["animesharing", "itch"], rating: ["steam"] };
+  const all = orderForAllFields(["dlsite", "f95", "lc", "vndb", "ryuugames"], (field) => now[field] ?? []);
+  // Title keeps its own order for the sites that the new order does not have.
+  assert.deepEqual(all.title, ["dlsite", "f95", "lc", "vndb", "ryuugames", "animesharing", "itch", "steam"]);
+  assert.deepEqual(all.rating, ["dlsite", "f95", "lc", "vndb", "steam"]);
+  // The engine comes from two sites only, already in this order: automatic.
+  assert.deepEqual(all.engine, []);
+  assert.deepEqual(all.language, []);
+  for (const [field, order] of Object.entries(all)) assert.equal(orderError(field as "title", order), "");
+  // The automatic order everywhere resets every field.
+  const reset = orderForAllFields(effectiveOrder("title", []), () => []);
+  assert.ok(Object.values(reset).every((order) => order.length === 0));
 });
 
 test("order errors match the bridge checks", () => {

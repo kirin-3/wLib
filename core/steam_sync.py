@@ -28,6 +28,8 @@ def environment() -> dict[str, object]:
         "found": root is not None,
         "flatpak_steam": steam_env.flatpak_steam_only(),
         "accounts": accounts,
+        # Account ID to the name Steam shows; an account without one is left out.
+        "account_names": steam_env.account_names(root) if root else {},
         "account_id": account,
         "running": steam_env.steam_running(root) if root else False,
         "deck": steam_env.is_deck(),

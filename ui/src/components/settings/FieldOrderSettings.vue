@@ -1,27 +1,34 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Settings → Sources → Field sources: the global source order of each field.
      Each field is one searchable row, collapsed to a summary. "Change order"
-     opens an ordered list with Move up / Move down buttons; a change shows a
-     preview of what it does to the library before Apply. Apply offers Undo.
+     opens an ordered list (SourceOrderEditor); a change shows a preview of what
+     it does to the library before Apply. "Use this order for all fields" saves
+     every field at once. Both offer Undo.
      Errors show in the row, not in a toast. -->
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from "vue";
-import { api, onWebviewReady, type FieldOrderPreviewResponse, type FieldOrderRow } from "../../services/api";
+import { computed, onUnmounted, ref } from "vue";
+import { api, type FieldOrderPreviewResponse, type FieldOrderRow } from "../../services/api";
 import { useSaveStatus } from "../../composables/useSaveStatus";
+import { useSettingsGroupLoad } from "../../composables/useSettingsGroupLoad";
 import { useEventListener } from "../../composables/useEventListener";
 import { useSettingsRowVisibility } from "../../utils/settingsVisibility";
 import {
   FIELD_ORDER_GROUPS,
   FIELD_ORDER_LABELS,
+  ORDERABLE_FIELDS,
   PROVIDER_NAMES,
   effectiveOrder,
-  moveProvider,
   orderError,
+  orderForAllFields,
   orderSummary,
   storedOrder,
   type OrderField,
 } from "../../utils/fieldOrder";
-import { notifyError, notifyUndo } from "../../utils/toast";
+import { focusIfLost } from "../../utils/removalFocus";
+import { saveErrorText } from "../../utils/saveError";
+import { loadingSummary } from "../../utils/settingsSummary";
+import { errorReason, notify, notifyUndo } from "../../utils/toast";
+import SourceOrderEditor from "../SourceOrderEditor.vue";
 import SettingRow from "./SettingRow.vue";
 import SettingsGroup from "./SettingsGroup.vue";
 import SettingsHelpLink from "./SettingsHelpLink.vue";
@@ -43,16 +50,19 @@ const resetAllStatus = useSaveStatus();
 
 const rowFor = (field: OrderField): FieldOrderRow | undefined => rows.value.find((row) => row.field === field);
 const stored = (field: OrderField): string[] => rowFor(field)?.order ?? [];
-const offSites = (field: OrderField): Set<string> =>
-  new Set((rowFor(field)?.providers ?? []).filter((item) => !item.enabled).map((item) => item.site));
+const offSites = (field: OrderField): string[] =>
+  (rowFor(field)?.providers ?? []).filter((item) => !item.enabled).map((item) => item.site);
 const anyCustom = computed(() => rows.value.some((row) => !row.automatic));
-const groupSummary = computed(() => {
-  const custom = rows.value.filter((row) => !row.automatic).length;
-  return custom ? `${custom} of ${rows.value.length} fields use your order` : "Automatic";
-});
 const draftChanged = computed(() => {
   if (!open.value) return false;
   return JSON.stringify(storedOrder(open.value, draft.value)) !== JSON.stringify(stored(open.value));
+});
+
+// What "Use this order for all fields" would store, and whether that changes anything.
+const forAll = computed(() => (open.value ? orderForAllFields(draft.value, stored) : null));
+const forAllChanges = computed(() => {
+  const all = forAll.value;
+  return !!all && ORDERABLE_FIELDS.some((field) => JSON.stringify(all[field]) !== JSON.stringify(stored(field)));
 });
 
 const load = async () => {
@@ -66,7 +76,15 @@ const load = async () => {
   }
 };
 
-onMounted(() => onWebviewReady(() => void load()));
+const { loaded, failed } = useSettingsGroupLoad("Field sources", async () => {
+  await load();
+  if (loadError.value) throw new Error(loadError.value);
+});
+const groupSummary = computed(() => {
+  const custom = rows.value.filter((row) => !row.automatic).length;
+  return loadingSummary(loaded.value, failed.value)
+    ?? { text: custom ? `${custom} of ${rows.value.length} fields use your order` : "Automatic", attention: false };
+});
 // Sync and imports can change the orders: read them again.
 useEventListener(window, "wlib-field-orders-changed", () => void load());
 useEventListener(window, "wlib-refresh-library", () => {
@@ -74,61 +92,59 @@ useEventListener(window, "wlib-refresh-library", () => {
 });
 
 let previewGeneration = 0;
-const toggle = (field: OrderField) => {
+// A preview reads the whole library, so fast presses share one: it runs when they stop.
+const PREVIEW_DELAY_MS = 400;
+let previewTimer: ReturnType<typeof setTimeout> | undefined;
+onUnmounted(() => clearTimeout(previewTimer));
+const dropPreview = () => {
   ++previewGeneration;
+  clearTimeout(previewTimer);
   previewing.value = false;
+  preview.value = null;
+};
+const toggle = (field: OrderField) => {
+  dropPreview();
+  // Opening and closing both drop the draft, and an error about it. "Try again" would save the draft of another field.
+  statuses[field].clear();
+  if (open.value) statuses[open.value].clear();
   if (open.value === field) {
     open.value = "";
-    preview.value = null;
     return;
   }
   open.value = field;
   draft.value = effectiveOrder(field, stored(field));
-  preview.value = null;
-  statuses[field].clear();
 };
 
 const runPreview = async (field: OrderField) => {
   const generation = ++previewGeneration;
-  previewing.value = false;
-  preview.value = null;
-  statuses[field].clear();
-  const order = storedOrder(field, draft.value);
-  if (JSON.stringify(order) === JSON.stringify(stored(field))) {
-    preview.value = null;
-    return;
-  }
   previewing.value = true;
   try {
-    const result = await api.previewMetadataFieldOrder(field, order);
+    const result = await api.previewMetadataFieldOrder(field, storedOrder(field, draft.value));
     if (generation !== previewGeneration) return;
     if (!result.success) throw new Error(result.error || "Could not preview the order");
     preview.value = result;
   } catch (error) {
     if (generation !== previewGeneration) return;
-    statuses[field].error.value = error instanceof Error ? error.message : String(error);
-    statuses[field].state.value = "error";
+    statuses[field].fail(errorReason(error), () => editDraft(field, draft.value, 0));
   } finally {
     if (generation === previewGeneration) previewing.value = false;
   }
 };
 
-const move = async (field: OrderField, site: string, delta: -1 | 1, event: Event) => {
-  const list = (event.currentTarget as HTMLElement | null)?.closest("ol");
-  draft.value = moveProvider(field, draft.value, site, delta);
-  void runPreview(field);
-  // Keep focus on the moved provider: its row moved, and at the top or the
-  // bottom the pressed button is now disabled.
-  await nextTick();
-  const label = delta < 0 ? "up" : "down";
-  const again = list?.querySelector<HTMLButtonElement>(`[data-move="${site}-${label}"]:not(:disabled)`)
-    ?? list?.querySelector<HTMLButtonElement>(`[data-move^="${site}-"]:not(:disabled)`);
-  again?.focus();
+const editDraft = (field: OrderField, order: string[], delay = PREVIEW_DELAY_MS) => {
+  draft.value = order;
+  dropPreview();
+  statuses[field].clear();
+  if (!draftChanged.value) return;
+  previewing.value = true; // Also while it waits, so Apply stays off until the numbers are in.
+  previewTimer = setTimeout(() => void runPreview(field), delay);
 };
 
-const useAutomatic = (field: OrderField) => {
-  draft.value = effectiveOrder(field, []);
-  void runPreview(field);
+/** Close the order after a save. Its buttons go away, so the row's button gets the focus. */
+const closeSaved = (field: OrderField) => {
+  open.value = "";
+  dropPreview();
+  return focusIfLost(() => document.querySelector<HTMLElement>(`[data-testid="field-order-${field}-toggle"]`));
 };
 
 const offerUndo = (message: string, token: string | undefined) => {
@@ -144,8 +160,7 @@ const apply = async (field: OrderField) => {
   const order = storedOrder(field, draft.value);
   const problem = orderError(field, order);
   if (problem) {
-    statuses[field].error.value = problem;
-    statuses[field].state.value = "error";
+    statuses[field].fail(problem);
     return;
   }
   busy.value = true;
@@ -155,13 +170,29 @@ const apply = async (field: OrderField) => {
     if (!result.success) throw new Error(result.error || "Could not save the order");
     rows.value = result.fields ?? rows.value;
     token = result.undo_token;
-  });
+  }, () => apply(field));
   busy.value = false;
   if (!saved) return;
-  open.value = "";
-  preview.value = null;
+  await closeSaved(field);
   const label = FIELD_ORDER_LABELS[field];
   offerUndo(order.length ? `${label} order saved.` : `${label} uses the automatic order again.`, token);
+};
+
+const applyToAll = async (field: OrderField) => {
+  const orders = forAll.value;
+  if (!orders) return;
+  busy.value = true;
+  let token: string | undefined;
+  const saved = await statuses[field].run(async () => {
+    const result = await api.setMetadataFieldOrders(orders);
+    if (!result.success) throw new Error(result.error || "Could not save the orders");
+    rows.value = result.fields ?? rows.value;
+    token = result.undo_token;
+  }, () => applyToAll(field));
+  busy.value = false;
+  if (!saved) return;
+  await closeSaved(field);
+  offerUndo(`All ${ORDERABLE_FIELDS.length} fields use this order now.`, token);
 };
 
 const resetAll = async () => {
@@ -175,11 +206,14 @@ const resetAll = async () => {
   });
   busy.value = false;
   if (!saved) {
-    notifyError("Could not reset the field orders.");
+    notify(saveErrorText(resetAllStatus.error.value), "error", "Could not reset the field orders", { label: "Try again", run: () => void resetAll() });
     return;
   }
+  if (open.value) statuses[open.value].clear();
   open.value = "";
-  preview.value = null;
+  dropPreview();
+  // The button goes away when every field is automatic.
+  await focusIfLost(() => document.querySelector<HTMLElement>("#field-sources .settings-group-toggle"));
   offerUndo("Every field uses the automatic order again.", token);
 };
 
@@ -194,10 +228,10 @@ const previewText = (result: FieldOrderPreviewResponse | null): string => {
 </script>
 
 <template>
-  <SettingsGroup id="field-sources" title="Field sources (synced with library)" :summary="groupSummary"
+  <SettingsGroup id="field-sources" title="Field sources" :summary="groupSummary.text" :attention="groupSummary.attention"
     data-keywords="field order priority prefer">
     <template #actions>
-      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="field-orders-reset-all"
+      <button v-if="anyCustom" type="button" class="ui-card-btn" data-testid="field-orders-reset-all" aria-label="Reset all to automatic: Field sources"
         :disabled="busy" @click="resetAll">Reset all to automatic</button>
       <SettingsHelpLink page="Getting-Started" anchor="field-sources" />
     </template>
@@ -215,32 +249,18 @@ const previewText = (result: FieldOrderPreviewResponse | null): string => {
         v-show="settingsRowVisible(`field-order-${field}`)" :data-testid="`field-order-${field}`"
         layout="stacked" :label="`${group.label}: ${FIELD_ORDER_LABELS[field]}`" :label-id="`field-order-${field}-label`"
         :help="orderSummary(field, stored(field))" :help-id="`field-order-${field}-summary`"
-        :save-state="statuses[field].state.value" :save-error="statuses[field].error.value">
+        :save-state="statuses[field].state.value" :save-error="statuses[field].error.value" :save-retry="statuses[field].retry.value">
         <template #actions>
           <button type="button" class="ui-card-btn" :aria-expanded="open === field"
-            :aria-controls="`field-order-${field}-panel`" :aria-describedby="`field-order-${field}-label field-order-${field}-summary`"
+            :aria-controls="open === field ? `field-order-${field}-panel` : undefined"
+            :aria-label="`${open === field ? 'Close' : 'Change order'}: ${group.label}: ${FIELD_ORDER_LABELS[field]}`" :aria-describedby="`field-order-${field}-summary`"
             :data-testid="`field-order-${field}-toggle`" :disabled="!rows.length || busy" @click="toggle(field)">
             {{ open === field ? "Close" : "Change order" }}
           </button>
         </template>
         <div v-if="open === field" :id="`field-order-${field}-panel`" class="field-order-panel space-y-3">
-          <ol class="field-order-list" :aria-labelledby="`field-order-${field}-label`">
-            <li v-for="(site, index) in draft" :key="site" class="field-order-item" :data-site="site">
-              <span class="field-order-rank" aria-hidden="true">{{ index + 1 }}</span>
-              <span class="field-order-name">
-                {{ PROVIDER_NAMES[site] ?? site }}
-                <span v-if="offSites(field).has(site)" class="field-order-off">Off on this device: skipped</span>
-              </span>
-              <span class="field-order-moves">
-                <button type="button" class="ui-card-btn field-order-move" :data-move="`${site}-up`"
-                  :aria-label="`Move ${PROVIDER_NAMES[site] ?? site} up`" :disabled="index === 0 || busy"
-                  @click="void move(field, site, -1, $event)">Up</button>
-                <button type="button" class="ui-card-btn field-order-move" :data-move="`${site}-down`"
-                  :aria-label="`Move ${PROVIDER_NAMES[site] ?? site} down`" :disabled="index === draft.length - 1 || busy"
-                  @click="void move(field, site, 1, $event)">Down</button>
-              </span>
-            </li>
-          </ol>
+          <SourceOrderEditor :order="draft" :names="PROVIDER_NAMES" :off="offSites(field)" :disabled="busy"
+            :labelledby="`field-order-${field}-label`" @update:order="editDraft(field, $event)" />
           <p class="text-xs" role="status" :data-testid="`field-order-${field}-preview`" style="color: var(--text-secondary)">
             <template v-if="previewing">Checking your library…</template>
             <template v-else-if="draftChanged">{{ previewText(preview) }}</template>
@@ -251,9 +271,11 @@ const previewText = (result: FieldOrderPreviewResponse | null): string => {
             </li>
           </ul>
           <div class="flex flex-wrap gap-2">
-            <button type="button" class="ui-card-btn ui-card-btn--primary" :data-testid="`field-order-${field}-apply`"
+            <button type="button" class="ui-card-btn ui-card-btn--primary" :data-testid="`field-order-${field}-apply`" :aria-label="`Apply: ${group.label}: ${FIELD_ORDER_LABELS[field]}`"
               :disabled="!draftChanged || busy || previewing || !preview" @click="apply(field)">Apply</button>
-            <button type="button" class="ui-card-btn" :disabled="busy" @click="useAutomatic(field)">Use automatic order</button>
+            <button type="button" class="ui-card-btn" :aria-label="`Use automatic order: ${group.label}: ${FIELD_ORDER_LABELS[field]}`" :disabled="busy" @click="editDraft(field, effectiveOrder(field, []))">Use automatic order</button>
+            <button type="button" class="ui-card-btn" :data-testid="`field-order-${field}-apply-all`"
+              :disabled="!forAllChanges || busy" @click="applyToAll(field)">Use this order for all fields</button>
           </div>
         </div>
       </SettingRow>
@@ -262,46 +284,6 @@ const previewText = (result: FieldOrderPreviewResponse | null): string => {
 </template>
 
 <style scoped>
-.field-order-list {
-  display: grid;
-  gap: 0.375rem;
-  list-style: none;
-  margin: 0;
-  padding: 0;
-}
-.field-order-item {
-  display: flex;
-  align-items: center;
-  gap: 0.75rem;
-  padding: 0.375rem 0.5rem;
-  border: 1px solid var(--border);
-  border-radius: 0.5rem;
-  background: var(--bg-inset);
-}
-.field-order-rank {
-  min-width: 1.5rem;
-  color: var(--text-muted);
-  font-variant-numeric: tabular-nums;
-  font-size: 0.75rem;
-}
-.field-order-name {
-  flex: 1;
-  min-width: 0;
-  color: var(--text-primary);
-  font-size: 0.875rem;
-}
-.field-order-off {
-  display: block;
-  color: var(--text-muted);
-  font-size: 0.75rem;
-}
-.field-order-moves {
-  display: inline-flex;
-  gap: 0.375rem;
-}
-.field-order-move {
-  min-height: 2.25rem;
-}
 .field-order-samples {
   color: var(--text-secondary);
   list-style: disc;

@@ -44,6 +44,7 @@ async (page) => {
   const gmSwitch = page.getByRole("switch", { name: "GameMode" });
   await page.waitForFunction(() => { const el = document.querySelector('input[aria-label="GameMode"]'); return el && !el.disabled; });
   await page.locator("#settings-prefix-path").fill("/tmp/unsaved-prefix");
+  await page.locator("#settings-proton-runner").selectOption({ label: "Custom path…" });
   await page.locator("#settings-proton-path").fill("/tmp/unsaved-runner");
   await page.getByRole("button", { name: "Winecfg" }).click();
   await page.getByRole("button", { name: "Winetricks" }).click();

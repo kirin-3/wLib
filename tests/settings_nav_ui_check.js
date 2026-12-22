@@ -23,7 +23,7 @@ async page => {
       await page.goto(new URL('/#/settings#' + id,url).toString());
       await page.waitForFunction(section => document.querySelector(`nav [data-section-id="${section}"]`)?.getAttribute('aria-current') === 'location', section);
       await page.waitForTimeout(100);
-      if (section === 'running-games' && !await page.locator('#' + id).evaluate(el => el.closest('[data-settings-group]').querySelector('.settings-group-toggle').ariaExpanded === 'true'))
+      if ((section === 'running-games' || ['catalog','file-hosts','torrents'].includes(id)) && !await page.locator('#' + id).evaluate(el => el.closest('[data-settings-group]').querySelector('.settings-group-toggle').ariaExpanded === 'true'))
         throw Error(`#${id} did not expand its group`);
       const gap = await page.evaluate(([id, section]) => {
         const target = document.getElementById(section === id || ['general','library-downloads'].includes(id) ? section : id);
@@ -70,7 +70,7 @@ async page => {
     for (const query of ["renpy", "ren'py"]) {
       await search.fill(query);
       if (await page.locator('#tools [data-settings-row="wine-proton-static-5"], #tools [data-settings-row="tools-static-0"]').filter({visible: true}).count()) {
-        throw Error(`${query} left unrelated RPGMaker tools visible`);
+        throw Error(`${query} left unrelated RPG Maker tools visible`);
       }
       await page.waitForFunction(() => {
         const input = document.getElementById('urm-source').getBoundingClientRect();
@@ -79,7 +79,7 @@ async page => {
       });
     }
     await search.fill('zzzz-no-setting');
-    await page.getByText('No settings match.',{exact:false}).waitFor();
+    await page.getByText('No settings match “zzzz-no-setting”.',{exact:true}).waitFor();
     if (await page.locator('[data-settings-nav]').isVisible()) throw Error('Empty section list remains visible');
     await page.getByRole('button',{name:'Clear search'}).click();
     await page.locator('#settings-proton-path').waitFor({state:'visible'});
