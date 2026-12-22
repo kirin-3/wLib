@@ -1017,6 +1017,7 @@ Ren'Py builds before 7.5 use their bundled SDL defaults in Wayland mode. Their S
 2. **System Certificate Fallback**: Checks standard system paths (`/etc/ssl/certs/ca-certificates.crt`, `/etc/ssl/cert.pem`) if certifi is unavailable
 3. **Environment Variable Setup**: Sets `SSL_CERT_FILE`, `REQUESTS_CA_BUNDLE`, and `CURL_CA_BUNDLE` to the selected certificate bundle
 4. **AppImage Configuration**: The AppRun script performs parallel certificate setup for the AppImage runtime context
+5. **Paths From Another wLib**: A restart after an in-app update inherits the environment of the old version, whose AppImage mount disappears when it exits. The launcher and `main.py` ignore an inherited `.../_internal/certifi/cacert.pem` that is not their own, and `spawn_detached()` does not pass such a path on. Paths the user set stay
 
 Windows releases bundle certifi and use the same certificate-selection flow. The `/etc/ssl/...` fallbacks and AppImage setup apply to Linux; HTTPS verification remains enabled on both platforms.
 

@@ -125,6 +125,7 @@ from core.host_platform import (  # noqa: E402
     get_data_dir,
     get_legacy_browser_dirs,
     is_linux,
+    is_packaged_ca_bundle,
     is_windows,
     mark_wlib_owned,
 )
@@ -430,6 +431,13 @@ def configure_ssl_certificates() -> str | None:
     ):
         if value and not os.path.isfile(value):
             print(f"[wLib] Ignoring missing {env_name}: {value}")
+            _ = os.environ.pop(env_name, None)
+        # After an in-app update, older versions pass on the path inside their
+        # own AppImage mount. It still exists now but is gone once they exit.
+        elif is_packaged_ca_bundle(value) and os.path.realpath(
+            value
+        ) != os.path.realpath(bundled_certifi_path):
+            print(f"[wLib] Ignoring {env_name} from another wLib: {value}")
             _ = os.environ.pop(env_name, None)
     existing_cert_file = (os.environ.get("SSL_CERT_FILE") or "").strip()
     existing_requests_bundle = (os.environ.get("REQUESTS_CA_BUNDLE") or "").strip()

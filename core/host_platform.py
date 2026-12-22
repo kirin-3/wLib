@@ -354,6 +354,28 @@ def host_tool_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
     return clean
 
 
+# Startup points all three at one CA file (configure_ssl_certificates in main.py).
+CA_BUNDLE_VARS = ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE")
+
+
+def is_packaged_ca_bundle(path: str) -> bool:
+    """True for the certifi file inside a packaged wLib, this one or another."""
+    return path.replace("\\", "/").endswith("/_internal/certifi/cacert.pem")
+
+
+def without_packaged_ca_bundle(environ: Mapping[str, str]) -> dict[str, str]:
+    """`environ` without CA paths inside a wLib package; the user's own stay.
+
+    An AppImage's files disappear when it exits, so a process that outlives
+    this wLib must not inherit them.
+    """
+    return {
+        name: value
+        for name, value in environ.items()
+        if name not in CA_BUNDLE_VARS or not is_packaged_ca_bundle(value.strip())
+    }
+
+
 # Names of the variables that wLib set and the user did not, comma separated.
 # The launcher scripts, main.py and the web player launch write it; host
 # programs must not inherit those values (see host_open_env).

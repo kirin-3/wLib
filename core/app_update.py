@@ -1230,7 +1230,11 @@ def release_update_fields(
 
 def spawn_detached(command: list[str]) -> int:
     """Start a process that outlives wLib, with no console window; returns its pid."""
-    from core.host_platform import host_tool_env, no_console_window
+    from core.host_platform import (
+        host_tool_env,
+        no_console_window,
+        without_packaged_ca_bundle,
+    )
 
     if sys.platform == "win32":
         flags = (  # pyright: ignore[reportUnreachable]
@@ -1254,6 +1258,6 @@ def spawn_detached(command: list[str]) -> int:
             stderr=subprocess.DEVNULL,
             close_fds=True,
             start_new_session=True,
-            env=host_tool_env(),
+            env=without_packaged_ca_bundle(host_tool_env()),
         )
     return process.pid

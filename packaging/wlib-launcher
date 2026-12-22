@@ -181,7 +181,18 @@ configure_ssl_certificates() {
     local bundled_certifi="$APP_DIR/_internal/certifi/cacert.pem"
     local host_certificates="/etc/ssl/certs/ca-certificates.crt"
     local host_cert_pem="/etc/ssl/cert.pem"
-    local configured_cert_file="${SSL_CERT_FILE:-}"
+    local configured_cert_file name
+
+    # An updated AppImage inherits the path inside the old version's mount. It
+    # still exists now but is gone once the old wLib exits.
+    for name in SSL_CERT_FILE REQUESTS_CA_BUNDLE CURL_CA_BUNDLE; do
+        case "${!name:-}" in
+            */_internal/certifi/cacert.pem)
+                [ "${!name}" -ef "$bundled_certifi" ] || unset "$name"
+                ;;
+        esac
+    done
+    configured_cert_file="${SSL_CERT_FILE:-}"
 
     if [ -n "$configured_cert_file" ] && [ ! -f "$configured_cert_file" ]; then
         unset SSL_CERT_FILE

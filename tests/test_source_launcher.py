@@ -289,3 +289,46 @@ def test_packaged_launcher_keeps_an_old_guard_for_wlib(tmp_path):
 
     assert result.returncode == 0
     assert (data_dir / ".gpu_crash_guard").read_text(encoding="utf-8") == "1234\n"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or BASH is None, reason="bash launcher")
+@pytest.mark.parametrize("inherited", ["other-wlib", "user"])
+def test_packaged_launcher_ignores_the_ca_bundle_of_another_wlib(tmp_path, inherited):
+    app_dir = tmp_path / "new"
+    own = app_dir / "_internal" / "certifi" / "cacert.pem"
+    old = tmp_path / ".mount_old" / "_internal" / "certifi" / "cacert.pem"
+    user = tmp_path / "corporate-ca.pem"
+    for path in (own, old, user):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("certificate", encoding="utf-8")
+    shutil.copy2(REPOSITORY_ROOT / "packaging" / "wlib-launcher", app_dir / "wlib")
+    fake_binary = app_dir / "wlib-bin"
+    fake_binary.write_text(
+        "#!/bin/sh\n"
+        'printf "%s\\n" "$SSL_CERT_FILE" "$REQUESTS_CA_BUNDLE" "$CURL_CA_BUNDLE"'
+        " > seen-ca\n",
+        encoding="utf-8",
+    )
+    fake_binary.chmod(0o755)
+    value = str(old if inherited == "other-wlib" else user)
+
+    result = subprocess.run(
+        [str(app_dir / "wlib")],
+        env={
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(tmp_path),
+            "WLIB_DATA_DIR": str(tmp_path / "data"),
+            "SSL_CERT_FILE": value,
+            "REQUESTS_CA_BUNDLE": value,
+            "CURL_CA_BUNDLE": value,
+        },
+        capture_output=True,
+        text=True,
+        timeout=30,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = str(own if inherited == "other-wlib" else user)
+    seen = (app_dir / "seen-ca").read_text(encoding="utf-8").splitlines()
+    assert seen == [expected] * 3

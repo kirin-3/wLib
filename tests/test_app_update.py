@@ -816,3 +816,27 @@ def test_read_installed_version(tmp_path):
     assert au.read_installed_version(str(tmp_path)) == ""
     (tmp_path / "VERSION").write_text("v1.2.0\n")
     assert au.read_installed_version(str(tmp_path)) == "1.2.0"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows inherits the environment")
+def test_spawn_detached_passes_on_only_the_users_ca_bundle(monkeypatch):
+    seen = {}
+
+    class FakeProcess:
+        pid = 7
+
+    def fake_popen(_command, **kwargs):
+        seen.update(kwargs["env"])
+        return FakeProcess()
+
+    monkeypatch.setattr(au.subprocess, "Popen", fake_popen)
+    packaged = "/tmp/.mount_wLib-vOLD/usr/bin/_internal/certifi/cacert.pem"
+    monkeypatch.setenv("SSL_CERT_FILE", packaged)
+    monkeypatch.setenv("REQUESTS_CA_BUNDLE", packaged)
+    monkeypatch.setenv("CURL_CA_BUNDLE", "/etc/corporate-ca.pem")
+
+    assert au.spawn_detached(["wLib.AppImage"]) == 7
+
+    assert "SSL_CERT_FILE" not in seen
+    assert "REQUESTS_CA_BUNDLE" not in seen
+    assert seen["CURL_CA_BUNDLE"] == "/etc/corporate-ca.pem"

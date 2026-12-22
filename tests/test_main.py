@@ -174,6 +174,30 @@ def test_configure_ssl_certificates_uses_a_valid_requests_bundle(monkeypatch, tm
     assert os.environ["CURL_CA_BUNDLE"] == str(bundle)
 
 
+def _packaged_ca_bundle(root) -> str:
+    path = root / "_internal" / "certifi" / "cacert.pem"
+    path.parent.mkdir(parents=True)
+    path.write_text("certificate", encoding="utf-8")
+    return str(path)
+
+
+def test_configure_ssl_certificates_ignores_the_bundle_of_another_wlib(
+    monkeypatch, tmp_path
+):
+    """After an in-app update the old AppImage mount is still there at startup (#164)."""
+    old = _packaged_ca_bundle(tmp_path / ".mount_wLib-vOLD" / "usr" / "bin")
+    new_dir = tmp_path / ".mount_wLib-vNEW" / "usr" / "bin"
+    new = _packaged_ca_bundle(new_dir)
+    monkeypatch.setattr(main.sys, "executable", str(new_dir / "wlib-bin"))
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        monkeypatch.setenv(name, old)
+
+    assert main.configure_ssl_certificates() == new
+
+    for name in ("SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "CURL_CA_BUNDLE"):
+        assert os.environ[name] == new
+
+
 def test_cleanup_legacy_browser_data_removes_owned_dirs_only(monkeypatch, tmp_path):
     data = tmp_path / "data"
     monkeypatch.setenv("WLIB_DATA_DIR", str(data))
