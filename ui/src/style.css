@@ -685,8 +685,6 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
 .space-y-4 > * { --row-gap: 1rem; }
 .space-y-5 > * { --row-gap: 1.25rem; }
 
-/* The Settings button set. Secondary is the default; add one modifier for the other kinds:
-   --primary (the main action of a row), --play (starts or updates a game), --danger (removes or deletes), --link (a text action). */
 /* The card frame of the Library and Discover: the cover has the corners, the edge and the
    rings; the text stands under it on the page. Focus goes around the whole card. */
 .ui-cover-card { position: relative; border-radius: 0.75rem; color: var(--text-primary); }
@@ -717,6 +715,8 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
 .ui-flat-rows > * { border-top: 1px solid transparent; }
 .ui-flat-rows > * + * { border-top-color: var(--border); }
 
+/* The Settings button set. Secondary is the default; add one modifier for the other kinds:
+   --primary (the main action of a row), --play (starts or updates a game), --danger (removes or deletes), --link (a text action). */
 .ui-card-btn {
   display: inline-flex;
   align-items: center;
