@@ -28,7 +28,7 @@ import re
 import sys
 import threading
 from collections.abc import Callable, Generator, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import cast
 
 MiB = 1024**2
@@ -205,7 +205,7 @@ class Room:
     """Memory an extraction can use now."""
 
     free: int  # RAM, counting cache the kernel can drop
-    possible: int  # free plus free swap
+    possible: int  # free plus free swap and ZFS's cache
     container: bool  # a cgroup limit is the tighter bound
     # Linux kills a process that runs out of memory. Windows refuses the
     # allocation instead (7-Zip then says so), and can grow its page file,
@@ -213,9 +213,12 @@ class Room:
     kills: bool = True
 
     def tighter(self, other: Room | None) -> Room:
-        if other is None or other.possible >= self.possible:
+        """Both bounds hold at once: the least of each figure. One can have
+        less RAM free and the other less with swap counted."""
+        if other is None:
             return self
-        return other
+        tightest = other if other.possible < self.possible else self
+        return replace(tightest, free=min(self.free, other.free))
 
 
 def _read(path: str) -> str | None:
@@ -256,9 +259,24 @@ def _droppable_cache(stats: dict[str, int], prefix: str) -> int:
     return max(0, cache - waiting)
 
 
-def _meminfo(path: str = "/proc/meminfo") -> tuple[Room | None, int]:
+def _zfs_cache(path: str) -> int:
+    """What ZFS's cache (the ARC) can give back. Linux counts it as used, not
+    in MemAvailable, though it shrinks when memory runs short."""
+    values: dict[str, int] = {}
+    for line in (_read(path) or "").splitlines():
+        parts = line.split()
+        if len(parts) == 3 and parts[2].isdigit():
+            values[parts[0]] = int(parts[2])
+    return max(0, values.get("size", 0) - values.get("c_min", 0))
+
+
+def _meminfo(
+    path: str = "/proc/meminfo", arcstats: str = "/proc/spl/kstat/zfs/arcstats"
+) -> tuple[Room | None, int]:
     """The machine's free memory, and its free swap. MemAvailable already
-    counts the page cache the kernel can drop."""
+    counts the page cache the kernel can drop. ZFS's cache shrinks more
+    slowly, so it only keeps an archive from being refused: 7-Zip's threads
+    are not planned on it."""
     values: dict[str, int] = {}
     for line in (_read(path) or "").splitlines():
         name, _, rest = line.partition(":")
@@ -269,7 +287,8 @@ def _meminfo(path: str = "/proc/meminfo") -> tuple[Room | None, int]:
         return None, 0
     swap = values.get("SwapFree", 0)
     free = values["MemAvailable"]
-    return Room(free, free + swap, container=False), swap
+    possible = free + swap + _zfs_cache(arcstats)
+    return Room(free, possible, container=False), swap
 
 
 def _cgroup_dirs(proc_cgroup: str, root: str) -> Iterator[tuple[int, str]]:

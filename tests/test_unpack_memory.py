@@ -186,9 +186,37 @@ def test_meminfo(tmp_path):
         "MemTotal: 2048000 kB\nMemAvailable: 1024000 kB\n"
         + "SwapTotal: 512000 kB\nSwapFree: 256000 kB\n",
     )
-    room, swap = um._meminfo(str(meminfo))  # pyright: ignore[reportPrivateUsage]
+    arcstats = tmp_path / "arcstats"
+    room, swap = um._meminfo(str(meminfo), str(arcstats))  # pyright: ignore[reportPrivateUsage]
     assert room == um.Room(1024000 * 1024, 1280000 * 1024, container=False)
     assert swap == 256000 * 1024
+
+
+def test_zfs_cache_keeps_an_archive_from_being_refused(tmp_path):
+    """MemAvailable leaves out ZFS's cache, which shrinks on demand."""
+    meminfo = tmp_path / "meminfo"
+    _write(meminfo, f"MemAvailable: {500 * 1024} kB\nSwapFree: 0 kB\n")
+    arcstats = tmp_path / "arcstats"
+    _write(
+        arcstats,
+        "13 1 0x01 147 39984 8210915349 906311586\n"
+        + "name                            type data\n"
+        + f"c_min                           4    {512 * MiB}\n"
+        + f"size                            4    {4608 * MiB}\n",
+    )
+    room, swap = um._meminfo(str(meminfo), str(arcstats))  # pyright: ignore[reportPrivateUsage]
+    assert room == um.Room(500 * MiB, 4596 * MiB, container=False)
+    assert swap == 0
+    # Not refused, and one thread: the cache is not planned on.
+    assert um.budget_for(1536 * MiB, room) == 1536 * MiB + um.OVERHEAD
+
+
+def test_the_tighter_bound_takes_the_least_of_each_figure():
+    host = um.Room(1024 * MiB, 20480 * MiB, container=False)
+    container = um.Room(8192 * MiB, 10240 * MiB, container=True)
+    expected = um.Room(1024 * MiB, 10240 * MiB, container=True)
+    assert host.tighter(container) == container.tighter(host) == expected
+    assert host.tighter(None) == host
 
 
 def test_cgroup_v2_limit_counts_cache_and_swap(tmp_path):

@@ -15,6 +15,7 @@ import os
 import posixpath
 import re
 import shutil
+import signal
 import stat
 import subprocess
 import sys
@@ -1859,37 +1860,27 @@ def _tool_failure(
     return ArchiveInstallError(f"{what} ({detail})")
 
 
-def _unpack_memory(
-    tool: str, archive_path: str, password: str, env: dict[str, str] | None
-) -> int:
-    """The memory this archive's largest dictionary takes; 0 when unknown
-    (another tool, another method, or the listing failed)."""
-    base = _tool_basename(tool)
-    if "unrar" in base or "bsdtar" in base or base == "tar":
-        return 0
-    try:
-        listing = _run_tool(tool, ["l", "-slt", f"-p{password}", archive_path], env)
-    except OSError:
-        return 0
-    return unpack_memory.dictionary_size(listing.stdout or "")
+def _ending_signal(returncode: int, tool: str) -> int:
+    """The signal that ended the tool; 0 when it ended by itself."""
+    if returncode < 0:
+        return -returncode
+    # flatpak-spawn reports a signal on the host as 128 + its number.
+    if is_flatpak() and tool != BUNDLED_7ZZ and 128 < returncode <= 192:
+        return returncode - 128
+    return 0
 
 
 def _killed_failure(
-    completed: subprocess.CompletedProcess[str],
-    what: str,
-    tool: str,
-    archive_path: str,
-    password: str,
-    env: dict[str, str] | None,
+    completed: subprocess.CompletedProcess[str], what: str, tool: str, need: int
 ) -> ArchiveInstallError | None:
     """The tool was ended by a signal: it printed no error of its own, and
     its output so far is only 7-Zip's banner. SIGKILL almost always comes
-    from the kernel's out-of-memory killer (or a container's memory limit)."""
-    if completed.returncode >= 0:
+    from the kernel's out-of-memory killer (or a container's memory limit).
+    ``need`` is the memory the archive's largest dictionary takes, 0 when
+    unknown."""
+    number = _ending_signal(completed.returncode, tool)
+    if not number:
         return None
-    import signal
-
-    number = -completed.returncode
     try:
         name = signal.Signals(number).name
     except ValueError:
@@ -1901,7 +1892,6 @@ def _killed_failure(
         f"{what}: the system stopped {label} before it finished ({name}),"
         + " most likely because the machine ran out of memory."
     )
-    need = _unpack_memory(tool, archive_path, password, env)
     if need >= 64 * unpack_memory.MiB:
         message += (
             f" This archive needs about {unpack_memory.describe(need)}"
@@ -2441,7 +2431,7 @@ def extract_with_tool(
         ) from None
     if completed.returncode != 0:
         raise _killed_failure(
-            completed, "Extraction failed", tool, archive_path, password, env
+            completed, "Extraction failed", tool, dictionary
         ) or _tool_failure(completed, "Extraction failed", password=password)
     check_symlinks_inside_staging(staging_dir)
     return len(meaningful)
