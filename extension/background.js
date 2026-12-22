@@ -372,7 +372,8 @@ const F95_BATCH_FETCH_RE = /^https:\/\/f95zone\.to\/sam\/checker\.php\?threads=\
 const F95_WATCHED_LIST_RE = /^https:\/\/f95zone\.to\/watched\/threads\?tab=games&unread=0&sort=title&page=([1-9]\d{0,2})$/;
 const F95_BOOKMARK_LIST_RE = /^https:\/\/f95zone\.to\/watched\/threads\?tab=bookmarks&bm=games&sort=title&page=([1-9]\d{0,2})$/;
 const F95_LIST_MAX_PAGE = 200;
-const LC_FETCH_RE = /^https:\/\/lewdcorner\.com\/(?:(?:threads\/\d+\/)|(?:latest-updates\/api\?page=(?:[1-9]|10)&per_page=90&cat=Games&sort=date))$/;
+// Update feed categories: "AI+" only as AI%2B, because a plain + means a space in a query.
+const LC_FETCH_RE = /^https:\/\/lewdcorner\.com\/(?:(?:threads\/\d+\/)|(?:latest-updates\/api\?page=(?:[1-9]|10)&per_page=90&cat=(?:Games|AI|AI%2B)&sort=date))$/;
 const LC_ORIGIN = "https://lewdcorner.com/*";
 // LC attachment images only (covers and screenshots), never proxied or masked links.
 const LC_IMAGE_RE = /^https:\/\/lewdcorner\.com\/attachments\/[^/?#\s]+\.\d+\/$/;
@@ -844,12 +845,12 @@ async function bridgeGetCanFetch(origin = "https://f95zone.to/*") {
 function bridgeGetVersion() {
     try {
         if (typeof chrome !== "undefined" && chrome.runtime && chrome.runtime.getManifest) {
-            return String(chrome.runtime.getManifest().version || "1.3.4");
+            return String(chrome.runtime.getManifest().version || "1.3.5");
         }
     } catch (error) {
         console.warn("wLib extension: version read failed.", error);
     }
-    return "1.3.4";
+    return "1.3.5";
 }
 
 // Firefox suspends an idle event page after 30 seconds, and WebSocket traffic
@@ -932,6 +933,7 @@ async function bridgeSendHello() {
             f95_user_handoff: true,
             can_open_downloads: true,
             can_fetch_lists: true,
+            can_fetch_lc_ai: true,
             extension_version: bridgeGetVersion(),
             ...capabilities,
         }));

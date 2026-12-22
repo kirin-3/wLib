@@ -135,6 +135,8 @@ class BridgeConnection:
         self.can_resolve_lc = False
         self.can_fetch_lc_images = False
         self.can_fetch_lists = False
+        # Accepts the LC AI feed categories; the site permission is can_fetch_lc.
+        self.can_fetch_lc_ai = False
         self.eligible = False
         self.closed = False
         self.extension_version = ""
@@ -165,8 +167,10 @@ class BridgeConnection:
         can_resolve_lc: object = False,
         can_fetch_lc_images: object = False,
         can_fetch_lists: object = False,
+        can_fetch_lc_ai: object = False,
     ) -> None:
         self._hello_ok = protocol in (1, 2)
+        self.can_fetch_lc_ai = self._hello_ok and can_fetch_lc_ai is True
         self.can_fetch_lists = self._hello_ok and can_fetch_lists is True
         self.can_fetch = bool(can_fetch) if isinstance(can_fetch, bool) else False
         self.can_fetch_lc = self._hello_ok and can_fetch_lc is True
@@ -595,6 +599,9 @@ def status_snapshot() -> dict[str, object]:
             "can_fetch_lists": any(
                 conn.eligible and conn.can_fetch_lists for conn in open_connections
             ),
+            "can_fetch_lc_ai": any(
+                conn.can_fetch_lc and conn.can_fetch_lc_ai for conn in open_connections
+            ),
             "connected_seconds": (round(now - newest.opened_at) if newest else None),
             "disconnects": _disconnects,
             "last_connection_seconds": (
@@ -635,9 +642,10 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             can_resolve_lc=message.get("can_resolve_lc"),
             can_fetch_lc_images=message.get("can_fetch_lc_images"),
             can_fetch_lists=message.get("can_fetch_lists"),
+            can_fetch_lc_ai=message.get("can_fetch_lc_ai"),
         )
         logger.info(
-            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, f95_user_handoff: %s, can_open_downloads: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s)",
+            "Browser extension connected (pairing %s, version %s, protocol %s, can fetch F95Zone: %s, LewdCorner: %s, f95_user_handoff: %s, can_open_downloads: %s, can_resolve_lc: %s, can_fetch_lc_images: %s, can_fetch_lists: %s, can_fetch_lc_ai: %s)",
             conn.pairing_id or "none",
             conn.extension_version or "unknown",
             message.get("protocol"),
@@ -648,6 +656,7 @@ def _handle_message(conn: BridgeConnection, message: object) -> None:
             conn.can_resolve_lc,
             conn.can_fetch_lc_images,
             conn.can_fetch_lists,
+            conn.can_fetch_lc_ai,
         )
         if conn.can_fetch_lc_images:
             _notify_lc_images_available()
@@ -865,6 +874,38 @@ def fetch(
             _wait_lc_gap()
             return _fetch(url, timeout, site)
     return _fetch(url, timeout, site)
+
+
+def _newest_lc_ai_fetcher() -> BridgeConnection | None:
+    with _lock:
+        return next(
+            (
+                conn
+                for conn in _connections
+                if not conn.closed and conn.can_fetch_lc and conn.can_fetch_lc_ai
+            ),
+            None,
+        )
+
+
+def can_fetch_lc_ai_feed() -> bool:
+    """True when a connected extension can fetch the LC AI feed categories."""
+    return _newest_lc_ai_fetcher() is not None
+
+
+def fetch_lc_ai_feed(url: str, timeout: float = 30) -> BridgeResponse:
+    """Fetch one LC `AI` / `AI+` feed page through the newest extension that
+    reports support for them, with the same pacing as other LC requests."""
+    message = "no extension with LewdCorner AI feed support connected"
+    if not can_fetch_lc_ai_feed():
+        raise BridgeUnavailable(message)
+    with _lc_request_lock:
+        _wait_lc_gap()
+        # The wait can outlast a connection.
+        conn = _newest_lc_ai_fetcher()
+        if conn is None:
+            raise BridgeUnavailable(message)
+        return _fetch(url, timeout, "lc", conn)
 
 
 def _newest_list_fetcher() -> BridgeConnection | None:

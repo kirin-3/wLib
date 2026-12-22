@@ -362,7 +362,8 @@ class CheckOptions:
 class CheckRunResult:
     """What a checker hands back to the caller of an update check."""
 
-    feed_cursor: str = ""
+    # New LC feed cursors by setting key, saved when the whole check finished.
+    feed_cursors: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
     batch_error_payload: Mapping[str, object] = field(
         default_factory=lambda: dict[str, object]()
     )

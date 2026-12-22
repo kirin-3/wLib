@@ -1188,3 +1188,123 @@ def test_background_lc_page_fetch_keeps_the_lc_gap(monkeypatch):
     sends.clear()
     _ = bridge.fetch("https://lewdcorner.com/threads/2/", site="lc", background=True)
     assert now[0] - start == pytest.approx(bridge.LC_GAP_SECONDS)
+
+
+LC_AI_FEED = (
+    "https://lewdcorner.com/latest-updates/api?page=1&per_page=90&cat=AI&sort=date"
+)
+LC_GAMES_FEED = LC_AI_FEED.replace("cat=AI", "cat=Games")
+
+
+def _lc_feed_connection(sent, **hello):
+    """A connected extension that answers every fetch and records it in `sent`."""
+
+    def send(raw):
+        message = json.loads(raw)
+        sent.append(message)
+        bridge._handle_message(
+            conn,
+            {"type": "fetch_result", "id": message["id"], "ok": True, "body": "ok"},
+        )
+
+    conn = BridgeConnection(send)
+    bridge._register_connection(conn)
+    bridge._handle_message(conn, {"type": "hello", "protocol": 2, **hello})
+    return conn
+
+
+@pytest.mark.parametrize(
+    ("hello", "flag", "usable"),
+    [
+        ({"can_fetch_lc": True}, False, False),
+        ({"can_fetch_lc": True, "can_fetch_lc_ai": "yes"}, False, False),
+        ({"can_fetch_lc": True, "can_fetch_lc_ai": True}, True, True),
+        ({"can_fetch_lc": True, "can_fetch_lc_ai": True, "protocol": 1}, True, True),
+        ({"can_fetch_lc": True, "can_fetch_lc_ai": True, "protocol": 3}, False, False),
+        ({"can_fetch_lc": False, "can_fetch_lc_ai": True}, True, False),
+    ],
+)
+def test_lc_ai_feed_flag(hello, flag, usable):
+    conn = _lc_feed_connection([], **hello)
+    assert conn.can_fetch_lc_ai is flag
+    assert bridge.can_fetch_lc_ai_feed() is usable
+    assert bridge.status_snapshot()["can_fetch_lc_ai"] is usable
+
+
+def test_lc_ai_feed_follows_the_lc_access_status():
+    conn = _lc_feed_connection([], can_fetch_lc=False, can_fetch_lc_ai=True)
+    bridge._handle_message(conn, {"type": "status", "can_fetch_lc": True})
+    assert bridge.can_fetch_lc_ai_feed()
+    assert bridge.status_snapshot()["can_fetch_lc_ai"] is True
+    # `status` does not change what the extension's code accepts.
+    bridge._handle_message(
+        conn, {"type": "status", "can_fetch_lc": True, "can_fetch_lc_ai": False}
+    )
+    assert bridge.can_fetch_lc_ai_feed()
+    bridge._handle_message(conn, {"type": "status", "can_fetch_lc": False})
+    assert not bridge.can_fetch_lc_ai_feed()
+
+
+def test_lc_ai_snapshot_needs_both_flags_on_one_connection():
+    _ = _lc_feed_connection([], can_fetch_lc=True)
+    _ = _lc_feed_connection([], can_fetch_lc=False, can_fetch_lc_ai=True)
+    assert bridge.status_snapshot()["can_fetch_lc_ai"] is False
+    assert not bridge.can_fetch_lc_ai_feed()
+
+
+def test_lc_ai_feed_uses_the_newest_capable_connection():
+    older, capable, newest_old = [], [], []
+    _ = _lc_feed_connection(older, can_fetch_lc=True, can_fetch_lc_ai=True)
+    _ = _lc_feed_connection(capable, can_fetch_lc=True, can_fetch_lc_ai=True)
+    _ = _lc_feed_connection(newest_old, can_fetch_lc=True)
+    assert bridge.fetch_lc_ai_feed(LC_AI_FEED).body == "ok"
+    assert [(message["url"], message["site"]) for message in capable] == [
+        (LC_AI_FEED, "lc")
+    ]
+    assert not older and not newest_old
+
+
+def test_lc_ai_feed_without_support_sends_nothing():
+    sent = []
+    with pytest.raises(BridgeUnavailable):
+        bridge.fetch_lc_ai_feed(LC_AI_FEED)
+    _ = _lc_feed_connection(sent, can_fetch_lc=True)
+    with pytest.raises(BridgeUnavailable):
+        bridge.fetch_lc_ai_feed(LC_AI_FEED)
+    assert not sent
+    assert bridge.fetch(LC_GAMES_FEED, site="lc").body == "ok"
+
+
+def test_lc_ai_feed_shares_the_lc_gap_and_lock(monkeypatch):
+    now = [100.0]
+    monkeypatch.setattr(bridge.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(
+        bridge.time, "sleep", lambda delay: now.__setitem__(0, now[0] + delay)
+    )
+    starts = []
+
+    class _Sent(list[dict[str, object]]):
+        def append(self, message):
+            assert bridge._lc_request_lock.locked()
+            starts.append(now[0])
+
+    _ = _lc_feed_connection(_Sent(), can_fetch_lc=True, can_fetch_lc_ai=True)
+    _ = bridge.fetch(LC_GAMES_FEED, site="lc")
+    _ = bridge.fetch_lc_ai_feed(LC_AI_FEED)
+    _ = bridge.fetch(LC_GAMES_FEED, site="lc")
+    assert starts == [100.0, 102.0, 104.0]
+    assert not bridge._lc_request_lock.locked()
+
+
+def test_lc_ai_feed_respects_the_network_policy():
+    from core import database
+    from core.network_policy import NetworkPolicyBlockedError
+
+    sent = []
+    _ = _lc_feed_connection(sent, can_fetch_lc=True, can_fetch_lc_ai=True)
+    database.init_db()
+    database.update_setting("local_only", "true")
+    with pytest.raises(NetworkPolicyBlockedError, match="Local only"):
+        bridge.fetch_lc_ai_feed(LC_AI_FEED)
+    assert not sent
+    assert not bridge._lc_request_lock.locked()

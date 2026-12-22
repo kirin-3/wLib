@@ -133,7 +133,7 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
 - **Protocol (JSON text messages):** the current extension sends protocol 2; the app also accepts protocol 1 for older clients.
   ```json
   // ext -> app (on connect, and on permission change)
-  {"type": "hello", "protocol": 2, "extension_version": "1.3.4", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_resolve": true, "f95_user_handoff": true, "can_open_downloads": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
+  {"type": "hello", "protocol": 2, "extension_version": "1.3.5", "can_fetch": true, "can_fetch_lists": true, "can_fetch_lc": true, "can_fetch_lc_ai": true, "can_resolve": true, "f95_user_handoff": true, "can_open_downloads": true, "can_resolve_lc": true, "can_fetch_lc_images": true}
   {"type": "status", "can_fetch": false, "can_fetch_lc": true, "can_resolve_lc": false, "can_fetch_lc_images": true}
   {"type": "ping"}
   // app -> ext
@@ -164,9 +164,10 @@ Lets a running browser retry a challenged or login-gated F95 request with its ow
 - **Fetch diagnostics:** extensions newer than 1.2.13 add `via` to `fetch_result` for F95 and LC page fetches: `background` or `tab`. When a background answer was signed out and the extension kept it, `tab_retry` says why: `no_tab` (no open tab of the site), `failed` (the tab fetch failed) or `no_time` (the 25-second budget ran out). wLib writes these to `logs/wlib.log` when the signed-in state of a site changes.
 - **LewdCorner fetches:** `can_fetch_lc` in `hello` and `status` reports the optional `https://lewdcorner.com/*` permission. A missing flag means LC is unavailable. F95 eligibility still uses `can_fetch`. The app sends `site: "lc"` to the newest LC-capable connection and spaces requests at least two seconds apart. The browser extension fetches from its background context first and accepts only these URLs:
   - `https://lewdcorner.com/threads/<thread id>/`
-  - `https://lewdcorner.com/latest-updates/api?page=<1 to 10>&per_page=90&cat=Games&sort=date`
+  - `https://lewdcorner.com/latest-updates/api?page=<1 to 10>&per_page=90&cat=<category>&sort=date`, where `<category>` is exactly `Games`, `AI` or `AI%2B` (LC's `AI+`). The extension refuses a plain `AI+` (a `+` means a space there), a lowercase `%2b` and every other category.
 
   The extension rejects responses that redirect outside `lewdcorner.com`. Firefox-based browsers can send the background fetch without the LC login, for example when the user signed in to LC in a container tab (Zen workspaces often use containers) or under strict cookie settings. When a thread page comes back as a guest page (`data-logged-in="false"`) or a managed challenge, or the update feed answers with HTML, a JSON string or a JSON `error`, the extension repeats the fetch once from an open, non-discarded `lewdcorner.com` tab, with that tab's cookies, and then uses a tab first for later LC fetches while one is open.
+- **LewdCorner AI feeds:** `can_fetch_lc_ai: true` in `hello` (extension 1.3.5 and later) says the extension accepts the `AI` and `AI%2B` feed categories. It says nothing about the site permission, and `status` neither carries nor changes it. wLib sends these URLs (`extension_bridge.fetch_lc_ai_feed`) only to the newest connection that has both this flag and `can_fetch_lc`. A connection without the flag stays eligible for LC thread pages and the `Games` feed, and wLib sends no AI feed request when no connection has it.
 - **LewdCorner images:** `can_fetch_lc_images` in `hello` and `status` is true when the extension holds `https://lewdcorner.com/*` (the same check as `can_fetch_lc`). A connection that does not send it, such as an older extension, gets no image requests. The app sends `fetch_image` only for LC attachment URLs; the extension refuses any URL that does not match `^https://lewdcorner\.com/attachments/<name>.<number>/$` or contains white space, without a network request (so `/proxy.php`, `/masked/`, thread pages and `/data/attachments/` thumbnails are refused). It fetches in its background context with `credentials: "include"`, never through a tab. A redirect may stay on `lewdcorner.com` (for example to `/data/attachments/...`); one that leaves it fails with `offsite_redirect`.
   - The first `fetch_image_chunk` (`index` 0) carries `ok`, `status`, `content_type` and `final_url`. The body comes only for an `image/*` answer of at most 20 MiB; any other answer, such as an HTTP 500 HTML page, sends `data: ""` with its status and content type. A larger image (by `Content-Length` or while streaming) fails with `too_large`.
   - Each chunk carries at most 4 MiB of image data as base64 (about 5.4 MiB), under the 8 MiB message limit. Chunks come in `index` order and the last one has `last: true`. wLib fails the request for a missing or out-of-order chunk, a total over 20 MiB, bad base64 or no answer in 60 seconds.
@@ -188,7 +189,7 @@ Each returns a small static HTML completion page with `Cache-Control: no-store` 
 
 ## Installed Extension Files
 
-The bundled manifest is `1.3.4` and targets wLib `2.0.0`.
+The bundled manifest is `1.3.5` and targets wLib `2.0.0`.
 
 Extension version `1.1.0` adds the fetch-fallback bridge: `host_permissions` gains `https://f95zone.to/*` and `permissions` gains `alarms` (manifest `storage, alarms`; hosts `http://localhost:8183/*`, `https://f95zone.to/*`; no `tabs` or `cookies`). It keeps a WebSocket to `GET /api/bridge`, sends `hello` with `can_fetch` from `permissions.contains`, pings every 20 seconds, and reconnects on a 1-minute alarm with 5–60 second backoff. Firefox shows a host-permission prompt when updating from `1.0.x` to `1.1.0`; declining leaves `can_fetch=false`, so fallback reports `unavailable` with no errors on F95 pages. `MIN_APP_VERSION` stays `0.3.9`: older apps return 404 for `/api/bridge` and the extension backs off, with all other behavior unchanged.
 
@@ -284,6 +285,10 @@ Extension `1.3.4` advertises `can_open_downloads: true` in `hello` so wLib can
 open any `http:`/`https:` download link (without credentials) in a kept
 extension window, not only F95 `/dl/` links. It raises the minimum wLib
 version to `2.0.0`.
+
+Extension `1.3.5` accepts the LewdCorner `AI` and `AI+` feed categories and
+advertises `can_fetch_lc_ai: true` in `hello`. The minimum wLib version stays
+`2.0.0`, which ignores the new flag.
 
 ### Download resolution bridge messages
 

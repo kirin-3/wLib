@@ -5,23 +5,46 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from core import database, extension_bridge, lewdcorner as lc, lewdcorner_plus
 from core.versions import actionable_remote_version, normalize_version
 
 logger = logging.getLogger(__name__)
+# The cursor of each feed category: the newest item time of its last full read.
 FEED_READ_AT = "lc_feed_read_at"
+AI_FEED_READ_AT = "lc_feed_read_at_ai"
+AI_PLUS_FEED_READ_AT = "lc_feed_read_at_ai_plus"
 _FEED_URL = (
-    "https://lewdcorner.com/latest-updates/api?page={}&per_page=90&cat=Games&sort=date"
+    "https://lewdcorner.com/latest-updates/api?page={}&per_page=90&cat={}&sort=date"
 )
+_FEED_PAGES = 10
 
 
-def _fetch(url: str) -> extension_bridge.BridgeResponse:
+@dataclass(frozen=True)
+class _Category:
+    name: str
+    # The category as the feed URL has it: a plain "+" would mean a space.
+    query: str
+    cursor_key: str
+
+
+_GAMES = _Category("Games", "Games", FEED_READ_AT)
+_AI = _Category("AI", "AI", AI_FEED_READ_AT)
+_AI_PLUS = _Category("AI+", "AI%2B", AI_PLUS_FEED_READ_AT)
+
+
+class _CategoryRefused(Exception):
+    """An answer for an AI category that is not that category."""
+
+
+def _fetch(url: str, *, ai_feed: bool = False) -> extension_bridge.BridgeResponse:
     from core.network_policy import NetworkPolicyBlockedError, assert_network_allowed
 
     try:
         assert_network_allowed(site="lc", url=url)
+        if ai_feed:
+            return extension_bridge.fetch_lc_ai_feed(url)
         return extension_bridge.fetch(url, site="lc")
     except NetworkPolicyBlockedError as exc:
         raise lc.LcUpdateError(exc.code) from exc
@@ -33,31 +56,67 @@ def _fetch(url: str) -> extension_bridge.BridgeResponse:
 
 @dataclass(frozen=True)
 class FeedRead:
+    items: Mapping[str, lc.LcVersion]
+    # The new cursors by setting key; a category whose cursor must not move
+    # is not in it.
+    cursors: Mapping[str, str] = field(default_factory=lambda: dict[str, str]())
+
+
+@dataclass(frozen=True)
+class _CategoryRead:
     items: dict[str, lc.LcVersion]
     # The new cursor; empty when the read must not move it.
-    cursor: str = ""
+    cursor: str
+    total: int | None
 
 
-def read_feed(cancelled: Callable[[], bool]) -> FeedRead:
-    """Read one newest-first pass and find its new cursor.
+def _check_ai_page(category: _Category, page: lc.FeedPage, games_total: int) -> None:
+    """Refuse an answer that is not the category's own.
 
-    The caller saves `cursor` with `save_feed_cursor` only after a check of
-    every LC game applied `items`; a cursor saved before that would hide the
-    feed items of the games it did not check.
+    For a category name LC does not know it sends every thread, without an
+    error. The catalog builder has the same rules (`_check_category` there).
     """
-    mark = database.get_setting(FEED_READ_AT) or ""
+    if page.total is None:
+        raise _CategoryRefused("the answer has no total")
+    if page.total * 2 >= games_total:
+        raise _CategoryRefused(
+            f"{page.total} threads next to {games_total} in Games; "
+            + "LewdCorner may no longer know this category"
+        )
+    if category is _AI_PLUS and any(not item.premium for item in page.items.values()):
+        raise _CategoryRefused("it lists a thread that is not Plus")
+    if not page.total and (page.items or category is not _AI_PLUS):
+        # Without Plus, `AI+` is empty; `AI` never is.
+        raise _CategoryRefused("the answer has a total of 0")
+
+
+def _read_category(
+    category: _Category, cancelled: Callable[[], bool], games_total: int | None = None
+) -> _CategoryRead | None:
+    """Read one category newest first and find its new cursor.
+
+    Returns None when the check was cancelled. `games_total` is the reference
+    for the answers of an AI category.
+    """
+    mark = database.get_setting(category.cursor_key) or ""
     newest = mark
     # Without a cursor the first read is only a baseline.
     reached = not mark
     items: dict[str, lc.LcVersion] = {}
-    logger.info("Reading LewdCorner update feed through the browser extension")
-    for number in range(1, 11):
+    total: int | None = None
+    for number in range(1, _FEED_PAGES + 1):
         if cancelled():
-            return FeedRead({})
-        response = _fetch(_FEED_URL.format(number))
+            return None
+        response = _fetch(
+            _FEED_URL.format(number, category.query), ai_feed=category is not _GAMES
+        )
         page = lc.parse_feed_page(response.body)
         if response.status != 200:
             raise lc.LcUpdateError("lc_extract_failed")
+        if games_total is not None:
+            _check_ai_page(category, page, games_total)
+        if number == 1:
+            total = page.total
         for thread_id, item in page.items.items():
             _ = items.setdefault(thread_id, item)
         newest = max(newest, page.newest_at)
@@ -66,15 +125,73 @@ def read_feed(cancelled: Callable[[], bool]) -> FeedRead:
             reached = True
             break
     if cancelled():
-        return FeedRead({})
+        return None
     # A read the page limit stopped early keeps the old cursor, so the
     # unread gap is not marked as read.
-    return FeedRead(items, newest if reached and newest > mark else "")
+    return _CategoryRead(items, newest if reached and newest > mark else "", total)
 
 
-def save_feed_cursor(cursor: str) -> None:
-    if cursor:
-        database.update_setting(FEED_READ_AT, cursor)
+def read_feed(cancelled: Callable[[], bool]) -> FeedRead:
+    """Read the feed categories: `Games`, then `AI` and `AI+`.
+
+    A failed `Games` read raises. A failed AI category only leaves out its own
+    items and cursor: the catalog covers its games, so it is no error for the
+    user.
+
+    The caller saves `cursors` with `save_feed_cursors` only after a check of
+    every LC game applied `items`; a cursor saved before that would hide the
+    feed items of the games it did not check.
+    """
+    logger.info("Reading LewdCorner update feed through the browser extension")
+    games = _read_category(_GAMES, cancelled)
+    if games is None:
+        return FeedRead({})
+    items = games.items
+    cursors = {_GAMES.cursor_key: games.cursor} if games.cursor else {}
+    if not extension_bridge.can_fetch_lc_ai_feed():
+        logger.info(
+            "No connected browser extension can read the LewdCorner AI update feeds; "
+            + "AI games use the catalog"
+        )
+        return FeedRead(items, cursors)
+    if not games.total:
+        # An AI answer could not be checked without it.
+        logger.warning(
+            "LewdCorner sent no total for Games; the AI update feeds are not read"
+        )
+        return FeedRead(items, cursors)
+    for category in (_AI, _AI_PLUS):
+        try:
+            read = _read_category(category, cancelled, games.total)
+        except _CategoryRefused as exc:
+            logger.warning(
+                "LewdCorner update feed %s refused: %s. Its games use the catalog",
+                category.name,
+                exc,
+            )
+            continue
+        except lc.LcUpdateError as exc:
+            # The next category would probably fail too, after another timeout.
+            logger.warning(
+                "LewdCorner update feed %s failed: %s (%s). The AI games use the catalog",
+                category.name,
+                exc,
+                exc.code,
+            )
+            break
+        if read is None:
+            return FeedRead({})
+        for thread_id, item in read.items.items():
+            _ = items.setdefault(thread_id, item)
+        if read.cursor:
+            cursors[category.cursor_key] = read.cursor
+    return FeedRead(items, cursors)
+
+
+def save_feed_cursors(cursors: Mapping[str, str]) -> None:
+    for key, cursor in cursors.items():
+        if cursor:
+            database.update_setting(key, cursor)
 
 
 def matching_catalog_time(version: str, entry: Mapping[str, object]) -> str:

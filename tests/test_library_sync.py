@@ -2208,7 +2208,9 @@ def test_folder_sync_matches_lc_thread_between_devices(tmp_path, monkeypatch):
     local_db = database.DB_PATH
     local_id = database.add_game("Local title", "/local.sh", lc_url=lc)
     local_uid = database.get_game(local_id)["sync_uid"]
-    database.update_setting("lc_feed_read_at", "2026-11-01T00:00:00Z")
+    cursors = ("lc_feed_read_at", "lc_feed_read_at_ai", "lc_feed_read_at_ai_plus")
+    for key in cursors:
+        database.update_setting(key, "2026-11-01T00:00:00Z")
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "other-device.db"))
     database.init_db()
     remote_id = database.add_game("Other title", "", lc_url=lc, lc_mode="off")
@@ -2221,7 +2223,8 @@ def test_folder_sync_matches_lc_thread_between_devices(tmp_path, monkeypatch):
         "latest_site": "lc",
     }
     database.update_game(remote_id, versions)
-    database.update_setting("lc_feed_read_at", versions["lc_latest_at"])
+    for key in cursors:
+        database.update_setting(key, versions["lc_latest_at"])
     remote_uid = database.get_game(remote_id)["sync_uid"]
     assert remote_uid != local_uid
     backup = build_sync_backup(utc_now(), "other-device")
@@ -2230,8 +2233,8 @@ def test_folder_sync_matches_lc_thread_between_devices(tmp_path, monkeypatch):
     assert sync.run()["state"] == "needs_choice"
     assert sync.run("merge-once")["state"] == "idle"
     assert len(database.get_all_games()) == 1
-    assert "lc_feed_read_at" not in backup["settings"]["general"]
-    assert database.get_setting("lc_feed_read_at") == "2026-11-01T00:00:00Z"
+    assert "lc_feed_read_at" not in json.dumps(backup)
+    assert {database.get_setting(key) for key in cursors} == {"2026-11-01T00:00:00Z"}
     assert {key: database.get_game(local_id)[key] for key in versions} == versions
     assert database.get_game(local_id)["lc_mode"] == "off"
     assert database.get_game(local_id)["exe_path"] == "/local.sh"

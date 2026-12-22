@@ -116,7 +116,39 @@ test('bridge fetch refuses a list URL with a bad page without a network request'
   assert.deepEqual(fetchCalls, [`${BOOKMARKS}3`]);
 });
 
-test('bridge hello reports list-fetch and user-driven F95 hand-off support', async () => {
+const lcFeed = (page, category) => `https://lewdcorner.com/latest-updates/api?page=${page}&per_page=90&cat=${category}&sort=date`;
+
+test('LC feed allowlist accepts the three categories on pages 1-10', async () => {
+  const { context, fetchCalls } = makeContext();
+  const urls = ['Games', 'AI', 'AI%2B'].flatMap((category) => [lcFeed(1, category), lcFeed(10, category)]);
+  for (const url of urls) {
+    const result = await vm.runInContext(`bridgeFetchUrl(${JSON.stringify(url)}, 1000, 'lc')`, context);
+    assert.equal(result.ok, true, url);
+  }
+  assert.deepEqual(fetchCalls, urls);
+});
+
+test('LC feed allowlist refuses other categories, pages and parameters without a request', async () => {
+  const { context, fetchCalls } = makeContext();
+  const refused = [
+    ...['AI+', 'AI%2b', 'AI%20', 'ai', 'games', 'Comics', '', 'AI%2BX', 'Games,AI'].map((category) => lcFeed(1, category)),
+    ...['Games', 'AI', 'AI%2B'].flatMap((category) => ['0', '01', '11', '100', ''].map((page) => lcFeed(page, category))),
+    'https://lewdcorner.com/latest-updates/api?page=1&per_page=90&sort=date',
+    'https://lewdcorner.com/latest-updates/api?per_page=90&page=1&cat=AI&sort=date',
+    'https://lewdcorner.com/latest-updates/api?page=1&per_page=90&sort=date&cat=AI',
+    `${lcFeed(1, 'AI')}&extra=1`,
+    `${lcFeed(1, 'AI')}#top`,
+    lcFeed(1, 'AI&cat=Comics'),
+    lcFeed(1, 'AI').replace('per_page=90', 'per_page=100'),
+  ];
+  for (const url of refused) {
+    const result = await vm.runInContext(`bridgeFetchUrl(${JSON.stringify(url)}, 1000, 'lc')`, context);
+    assert.deepEqual({ ...result }, { ok: false, error: 'refused' }, url);
+  }
+  assert.equal(fetchCalls.length, 0);
+});
+
+test('bridge hello reports list-fetch, LC AI feed and user-driven F95 hand-off support', async () => {
   const { context, sent, instances } = makeContext();
   vm.runInContext('ensureBridge()', context);
   instances[0].readyState = 1;
@@ -130,6 +162,14 @@ test('bridge hello reports list-fetch and user-driven F95 hand-off support', asy
   assert.equal(hello.f95_user_handoff, true);
   assert.equal(hello.can_open_downloads, true);
   assert.equal(hello.extension_version, '1.2.13');
+  assert.equal(hello.protocol, 2);
+  assert.equal(hello.can_fetch_lc_ai, true);
+  await vm.runInContext('bridgeSendStatus()', context);
+  const status = JSON.parse(sent.at(-1));
+  assert.equal(status.type, 'status');
+  assert.equal('can_fetch_lc_ai' in status, false);
+  assert.equal(vm.runInContext('MIN_APP_VERSION', context), '2.0.0');
+  assert.equal(vm.runInContext('MIN_LC_APP_VERSION', context), '2.0.0');
 });
 
 // bridgeTabFetch runs as a content script, so it is tested on its own.

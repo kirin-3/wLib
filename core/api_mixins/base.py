@@ -2406,12 +2406,12 @@ class ApiBase:
                     automatic=bool(automatic),
                     muted_games=muted_games,
                 )
-                feed_cursor = ""
+                feed_cursors: dict[str, str] = {}
                 batch_error_payload: Mapping[str, object] = {}
                 earlier: dict[str, Mapping[int, object]] = {}
 
                 def _run_checkers() -> None:
-                    nonlocal feed_cursor, batch_error_payload
+                    nonlocal batch_error_payload
                     for checker, selected in selected_by_checker:
                         if self._update_cancelled_now():
                             return
@@ -2425,7 +2425,7 @@ class ApiBase:
                         earlier[checker.site] = run.game_results
                         if not getattr(checker, "adds_results", True):
                             live_read_ids.update(run.game_results)
-                        feed_cursor = run.feed_cursor or feed_cursor
+                        feed_cursors.update(run.feed_cursors)
                         if run.batch_error:
                             batch_error_payload = run.batch_error_payload
 
@@ -2444,10 +2444,10 @@ class ApiBase:
                     )
                 batch_error = bool(batch_error_payload)
 
-                # A cancelled check keeps the old cursor, so the next check
+                # A cancelled check keeps the old cursors, so the next check
                 # reads the same feed items again.
                 if not self._update_cancelled_now():
-                    lewdcorner_updates.save_feed_cursor(feed_cursor)
+                    lewdcorner_updates.save_feed_cursors(feed_cursors)
 
                 # A full pass postpones the next automatic check as long as at least
                 # one game was checked; a deleted thread or one timeout must not make

@@ -4386,6 +4386,13 @@ def test_blank_setting_in_a_sync_mirror_restores_the_default():
     assert html_builtin_player_enabled()
 
 
+LC_FEED_CURSORS = (
+    "lc_feed_read_at",
+    "lc_feed_read_at_ai",
+    "lc_feed_read_at_ai_plus",
+)
+
+
 def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
     lc = "https://lewdcorner.com/threads/21/"
     dismissed = "https://lewdcorner.com/threads/22/"
@@ -4402,7 +4409,8 @@ def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
     assert get_all_games()[0]["lc_mode"] == "on"
     update_game(game_id, {"lc_mode": "off"})
     update_game(game_id, versions)
-    update_setting("lc_feed_read_at", versions["lc_latest_at"])
+    for key in LC_FEED_CURSORS:
+        update_setting(key, versions["lc_latest_at"])
     update_setting("lc_enabled", "1")
     update_setting("lc_plus", "1")
     update_setting("lc_plus_mode", "yes")
@@ -4411,7 +4419,8 @@ def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
     )
     assert backup["games"][0]["metadata"]["lc_dismissed"] == "22"
     assert backup["settings"]["general"]["lc_plus"] == "1"
-    assert "lc_feed_read_at" not in backup["settings"]["general"]
+    assert not set(LC_FEED_CURSORS) & set(backup["settings"]["general"])
+    assert "lc_feed_read_at" not in json.dumps(backup)
 
     monkeypatch.setattr("core.database.DB_PATH", str(tmp_path / "restored.db"))
     init_db()
@@ -4421,7 +4430,7 @@ def test_lc_backup_round_trip_merge_and_restore(tmp_path, monkeypatch):
     assert result["created"] == 1
     restored = get_all_games()[0]
     assert {key: restored[key] for key in versions} == versions
-    assert get_setting("lc_feed_read_at") is None
+    assert [get_setting(key) for key in LC_FEED_CURSORS] == [None, None, None]
     assert restored["lc_url"] == lc
     assert restored["lc_mode"] == "off"
     assert restored["lc_dismissed"] == "22"

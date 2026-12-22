@@ -123,9 +123,9 @@ class LcVersionChecker:
             for game_id, game in lc_games.items()
             if not uses_source(game, "f95")
         }
-        # A library-wide check saves the feed cursor, so it also stores the
+        # A library-wide check saves the feed cursors, so it also stores the
         # feed items of the muted LC games it leaves out (no request, no
-        # result); else the cursor would hide them when checks resume.
+        # result); else the cursors would hide them when checks resume.
         muted_lc_games = {
             int(str(game["id"])): game
             for game in options.muted_games
@@ -250,9 +250,9 @@ class LcVersionChecker:
                     game_id, url, game.get("lc_latest_version"), item
                 )
         # Only a check of every LC game applied the whole feed; the
-        # cursor is saved once the whole check has finished.
+        # cursors are saved once the whole check has finished.
         return CheckRunResult(
-            feed_cursor=feed_read.cursor if options.game_ids is None else "",
+            feed_cursors=feed_read.cursors if options.game_ids is None else {},
             game_results=lc_results,
         )
 
