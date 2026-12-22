@@ -261,13 +261,13 @@ defineExpose({ focus: () => toggleButton.value?.focus(), close: closeMenu });
 .menu-button-trigger {
   display: inline-flex; align-items: center; justify-content: center; gap: .4rem;
   min-width: 2.25rem; min-height: 2.375rem; padding: .5rem .75rem; white-space: nowrap;
-  border: 1px solid var(--border); border-radius: .5rem;
-  background: var(--bg-raised); color: var(--text-primary);
+  border: 1px solid var(--border-hover); border-radius: .5rem;
+  background: var(--bg-overlay); color: var(--text-primary);
   font-size: .75rem; font-weight: 500;
   transition: background-color .15s ease, border-color .15s ease, color .15s ease;
 }
-.menu-button-trigger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--bg-overlay); border-color: var(--border-hover); }
-.menu-button--open .menu-button-toggle { background: var(--bg-overlay); border-color: var(--border-hover); }
+.menu-button-trigger:hover:not(:disabled, [aria-disabled="true"]) { background: var(--border-hover); }
+.menu-button--open .menu-button-toggle { background: var(--border-hover); }
 /* Disabled: flat, muted text and a dashed edge (DESIGN.md), never faded. */
 .menu-button-trigger:disabled, .menu-button-trigger[aria-disabled="true"] {
   background: var(--bg-raised);

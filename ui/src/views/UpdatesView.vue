@@ -2,9 +2,7 @@
 <script setup lang="ts">
 import { refreshEventGameIds } from "../utils/libraryRefresh";
 import { useSitesOff } from "../composables/useSitesOff";
-import { gameCoverSrc } from "../utils/gameCover";
-import CoverImage from "../components/CoverImage.vue";
-import CoverPlaceholder from "../components/CoverPlaceholder.vue";
+import RowCover from "../components/RowCover.vue";
 import { refreshRunningGames } from "../composables/useRunningGames";
 import { ref, useTemplateRef, onMounted, onUnmounted, computed, watch, nextTick } from "vue";
 import { useEventListener } from "../composables/useEventListener";
@@ -1418,18 +1416,15 @@ onUnmounted(() => {
             <span v-if="bulkRecheckReason" id="bulk-recheck-reason" :class="bulkDisabledReason ? 'sr-only' : undefined">{{ bulkRecheckReason }}</span>
           </p>
         </div>
-        <TransitionGroup name="list" tag="div" class="space-y-2">
+        <TransitionGroup name="list" tag="div" class="ui-flat-rows">
           <div
             v-for="game in persistedUpdates"
             :key="game.id"
             :data-update-row="game.id"
-            class="update-row flex flex-wrap items-center gap-x-3 gap-y-2 rounded-lg px-4 py-3"
+            class="update-row flex flex-wrap items-center gap-x-3 gap-y-2 py-3"
           >
             <label class="flex items-center"><input type="checkbox" :aria-label="`Select ${game.title}`" :checked="selectedUpdateIds.has(game.id)" @change="cancelReview(); ($event.target as HTMLInputElement).checked ? selectedUpdateIds.add(game.id) : selectedUpdateIds.delete(game.id)" /></label>
-            <span v-if="gameCoverSrc(game)" class="cover-thumb w-10 h-10 shrink-0">
-              <CoverImage :game="game" img-class="w-10 h-10 rounded-lg object-cover" />
-            </span>
-            <CoverPlaceholder v-else :title="game.title" class="w-10 h-10 rounded-lg shrink-0" />
+            <RowCover :game="game" :title="game.title" />
             <div class="min-w-[10rem] flex-1">
               <p class="flex flex-wrap items-baseline gap-x-3 gap-y-0.5 text-base">
                 <button
@@ -1821,10 +1816,6 @@ onUnmounted(() => {
   :deep([data-update-row-action] .menu-button-main) { flex: 1 1 auto; min-width: 0; }
 }
 
-.update-row {
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
-}
 .update-entry { color: var(--text-primary); }
 .update-entry:hover { color: var(--brand); }
 .update-entry:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
@@ -1856,5 +1847,6 @@ onUnmounted(() => {
 }
 .list-leave-active {
   position: absolute;
+  width: 100%;
 }
 </style>

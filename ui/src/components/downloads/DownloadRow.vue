@@ -8,8 +8,7 @@ import {
   IconExternalLink, IconFolderOpen, IconCheck, IconX,
 } from '@tabler/icons-vue';
 import type {DownloadQueueJob, GameRecord} from '../../services/api';
-import CoverImage from '../CoverImage.vue';
-import {gameCoverSrc} from '../../utils/gameCover';
+import RowCover from '../RowCover.vue';
 import {
   FAILURE_ACTION_LABELS, awaitsSeedAnswer, failureInfo, installLabel, percentOf, progressText, rowActions,
   sectionOf, sourceLabel, stateText, type RowAction,
@@ -80,7 +79,6 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
 <template>
   <li
     class="row"
-    :class="{ attention: needsAttention }"
     :data-job-id="job.job_id"
     data-testid="download-row"
     :draggable="draggable"
@@ -89,10 +87,7 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
   >
     <div class="flex items-start gap-3">
       <IconGripVertical v-if="draggable" class="grip w-4 h-4 mt-1 shrink-0" aria-hidden="true" />
-      <div v-if="job.kind === 'browser'" class="w-10 h-14 rounded overflow-hidden shrink-0 bg-[var(--bg-overlay)]" aria-hidden="true">
-        <CoverImage v-if="game && gameCoverSrc(game)" :game="game" img-class="w-full h-full object-cover" />
-        <IconPackage v-else class="w-5 h-5 mx-auto mt-4" style="color: var(--text-muted)" />
-      </div>
+      <RowCover :game="game" :title="job.title" />
       <div class="min-w-0 flex-1">
         <div class="flex items-center gap-2 flex-wrap min-w-0">
           <span class="font-semibold truncate" style="color: var(--text-primary)" :title="job.title">{{ job.title || 'Unknown game' }}</span>
@@ -148,16 +143,25 @@ const disabled = (action: RowAction) => action === 'install' && props.gameRunnin
 
 <style scoped>
 .row {
+  position: relative;
   list-style: none;
-  padding: 0.85rem 1rem;
-  border-radius: 0.75rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
+  padding-block: 0.85rem;
 }
-.row.attention { border-color: var(--danger-border); }
 .row[draggable="true"] { cursor: grab; }
 .row.dragging { opacity: 0.5; }
-.row.drop-before { box-shadow: 0 -3px 0 0 var(--brand); }
+/* The drop mark lies on the line between two rows. */
+.row.drop-before::before,
+.row.drop-after::after {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  height: 3px;
+  border-radius: 9999px;
+  background: var(--brand);
+  pointer-events: none;
+}
+.row.drop-before::before { top: -2px; }
+.row.drop-after::after { bottom: -2px; }
 .grip { color: var(--text-muted); }
 .chip {
   padding: 0.05rem 0.45rem;

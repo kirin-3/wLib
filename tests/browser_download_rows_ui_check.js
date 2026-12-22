@@ -2,7 +2,7 @@
 async page => {
   const check = (condition, message) => { if (!condition) throw new Error(message); };
   const originalUrl = page.url();
-  const keys = ['wlib-mock-games', 'wlib-theme', 'wlib-ui-motion', 'wlib-mock-platform', 'wlib-mock-browser-download-rows'];
+  const keys = ['wlib-mock-games', 'wlib-theme', 'wlib-ui-motion', 'wlib-mock-platform', 'wlib-mock-browser-download-rows', 'wlib-mock-download-demo'];
   const original = await page.evaluate(keys => keys.map(key => [key, localStorage.getItem(key)]), keys);
   const row = (section, title) => page.getByTestId(`section-${section}`).getByTestId('download-row').filter({ hasText: title });
   const button = (scope, name) => scope.getByRole('button', { name, exact: true });
@@ -11,7 +11,86 @@ async page => {
   };
   // F95Zone gives no version for the mock build, and now the picker knows the tracked version, so wLib asks before it adds the row.
   const acceptUnknownVersion = () => button(page.getByRole('dialog', { name: 'Download from F95Zone?' }), 'Download this build').click();
+  const coverRoute = '**/__rows/*.svg';
+  await page.route(coverRoute, handler => handler.fulfill({ contentType: 'image/svg+xml', body: '<svg xmlns="http://www.w3.org/2000/svg" width="640" height="360"><rect width="640" height="360" fill="#36a"/></svg>' }));
+  const rowFacts = () => {
+    const probe = document.createElement('i');
+    document.body.append(probe);
+    const color = name => { probe.style.color = `var(${name})`; return getComputedStyle(probe).color; };
+    const colors = { danger: color('--danger-text'), dangerEdge: color('--danger-border') };
+    probe.remove();
+    return {
+      colors,
+      sections: [...document.querySelectorAll('[data-testid^="section-"]')].map(section => ({
+        id: section.dataset.testid.slice(8), edge: getComputedStyle(section.querySelector('ul')).borderTopColor,
+        rows: [...section.querySelectorAll('ul > li')].map(row => {
+          const style = getComputedStyle(row), cover = row.querySelector('[data-testid=row-cover]'), box = cover.getBoundingClientRect();
+          const state = row.querySelector('[data-testid=download-state]');
+          return {
+            text: row.innerText.replace(/\s+/g, ' '), fill: style.backgroundColor, sides: `${style.borderLeftWidth}${style.borderBottomWidth}`, line: style.borderTopColor,
+            width: Math.round(box.width), height: Math.round(box.height), image: !!cover.querySelector('img'),
+            initials: cover.querySelector('.cover-placeholder-initials')?.textContent ?? '', swatch: cover.querySelector('.cover-placeholder')?.dataset.tagColor ?? '',
+            state: state && getComputedStyle(state).color, icon: !!state?.querySelector('svg'),
+          };
+        }),
+      })),
+    };
+  };
+  const clear = 'rgba(0, 0, 0, 0)';
   try {
+    // Every kind of download has the same wide cover or its initials, in flat rows inside one card per section.
+    for (const theme of ['light', 'dark']) {
+      await page.evaluate(theme => {
+        for (const [key, value] of Object.entries({ 'wlib-theme': theme, 'wlib-ui-motion': 'off', 'wlib-mock-platform': 'linux', 'wlib-mock-browser-download-rows': '1', 'wlib-mock-download-demo': '1' })) localStorage.setItem(key, value);
+        localStorage.setItem('wlib-mock-games', JSON.stringify(Array.from({ length: 10 }, (_, index) => ({
+          id: 71 + index, title: `Row ${String.fromCharCode(65 + index)}`, exe_path: '/g', version: '1', latest_version: '1',
+          cover_image_path: index === 2 ? '' : '/__rows/cover.svg', f95_url: `https://f95zone.to/threads/${71 + index}/`,
+        }))));
+      }, theme);
+      await page.goto(new URL('/#/downloads', originalUrl).toString());
+      await page.reload();
+      await page.getByTestId('section-seeding').waitFor();
+      // Row B leaves the library while its downloads stay.
+      await page.evaluate(() => {
+        localStorage.setItem('wlib-mock-games', JSON.stringify(JSON.parse(localStorage.getItem('wlib-mock-games')).filter(game => game.id !== 72)));
+        window.dispatchEvent(new CustomEvent('wlib-refresh-library'));
+      });
+      await page.waitForFunction(() => [...document.querySelectorAll('[data-testid=download-row]')].filter(row => row.innerText.includes('Row B')).every(row => !row.querySelector('img')));
+      const { colors, sections } = await page.evaluate(rowFacts);
+      const all = sections.flatMap(section => section.rows);
+      check(sections.map(section => section.id).join() === 'needs,downloading,upnext,paused,browser,ready,seeding', `${theme}: sections ${sections.map(section => section.id)}`);
+      check(all.every(item => item.width === 112 && item.height === 63), `${theme}: one cover size (${all.map(item => `${item.width}x${item.height}`)})`);
+      for (const item of all) {
+        const missing = /Row [BC]/.exec(item.text)?.[0];
+        check(item.image === !missing && (item.initials !== '') === !!missing, `${theme}: cover or initials in "${item.text.slice(0, 40)}"`);
+        check(item.fill === clear && item.sides === '0px0px', `${theme}: row has no box (${item.fill})`);
+      }
+      const swatches = title => new Set(all.filter(item => item.text.includes(title)).map(item => item.swatch));
+      check(swatches('Row B').size === 1 && swatches('Row C').size === 1, `${theme}: a title keeps its colors`);
+      for (const section of sections) {
+        check(section.rows.every((item, index) => (item.line === clear) === (index === 0)), `${theme}: lines in ${section.id}`);
+        check((section.edge === colors.dangerEdge) === (section.id === 'needs'), `${theme}: card edge of ${section.id}`);
+      }
+      check(sections[0].rows.length >= 2 && sections[0].rows.every(item => item.icon && item.state === colors.danger), `${theme}: rows that need the user have the icon and the danger text`);
+
+      // Dragging in "Up next": the mark lies on the line where the row will land.
+      const mark = (from, over) => page.evaluate(({ from, over }) => {
+        const rows = [...document.querySelectorAll('[data-testid=section-upnext] [data-testid=download-row]')];
+        const transfer = new DataTransfer();
+        rows[from].dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }));
+        rows[over].dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }));
+        return new Promise(resolve => requestAnimationFrame(() => {
+          const marks = rows.flatMap((item, index) => ['::before', '::after'].filter(part => getComputedStyle(item, part).height === '3px').map(part => `${index}${part}`));
+          rows[from].dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: transfer }));
+          resolve(marks.join());
+        }));
+      }, { from, over });
+      check(await mark(1, 0) === '0::before', `${theme}: dragging up marks the line above`);
+      check(await mark(0, 1) === '1::after', `${theme}: dragging down marks the line below`);
+      check(await mark(0, 0) === '', `${theme}: no mark on the row itself`);
+      await page.evaluate(() => localStorage.removeItem('wlib-mock-download-demo'));
+    }
+
     for (const theme of ['light', 'dark']) {
       await page.evaluate(theme => {
         localStorage.setItem('wlib-theme', theme);
@@ -85,6 +164,7 @@ async page => {
     }
     return 'Browser download sections, actions, and picker close passed in light and dark themes.';
   } finally {
+    await page.unroute(coverRoute);
     await page.evaluate(items => {
       for (const [key, value] of items) {
         if (value === null) localStorage.removeItem(key);

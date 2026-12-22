@@ -687,6 +687,12 @@ main:has(.ui-page-column) { scrollbar-gutter: stable; }
 
 /* The Settings button set. Secondary is the default; add one modifier for the other kinds:
    --primary (the main action of a row), --play (starts or updates a game), --danger (removes or deletes), --link (a text action). */
+/* Rows inside one card: a line between them, no box of their own. The line belongs to the row
+   below it, so a row that leaves takes its line along. */
+.ui-flat-rows { position: relative; }
+.ui-flat-rows > * { border-top: 1px solid transparent; }
+.ui-flat-rows > * + * { border-top-color: var(--border); }
+
 .ui-card-btn {
   display: inline-flex;
   align-items: center;

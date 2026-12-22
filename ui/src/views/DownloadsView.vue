@@ -10,6 +10,7 @@ import {
 import {api, type DownloadOffer, type DownloadQueueJob, type DownloadRootStatus, type UpdateDownloadJob} from '../services/api';
 import {useUpdateDownloads} from '../composables/useUpdateDownloads';
 import {gamesStore} from '../composables/useGamesStore';
+import RowCover from '../components/RowCover.vue';
 import DownloadRow from '../components/downloads/DownloadRow.vue';
 import DownloadSpeedSummary from '../components/downloads/DownloadSpeedSummary.vue';
 import DownloadQuickSettings from '../components/downloads/DownloadQuickSettings.vue';
@@ -201,6 +202,11 @@ async function onDrop(index: number) {
   if (!job || waitingIds.value.indexOf(job.job_id) === index) return;
   await move(job, index, 'up');
 }
+// A row dragged down lands after the row under the pointer, a row dragged up before it.
+function dropMark(section: {id: string; jobs: DownloadQueueJob[]}, index: number) {
+  const from = section.id === 'upnext' && dropIndex.value === index ? waitingIds.value.indexOf(draggedId.value ?? '') : -1;
+  return {'drop-before': from > index, 'drop-after': from >= 0 && from < index};
+}
 function onDragEnd() { draggedId.value = null; dropIndex.value = null; }
 
 function offerInstallLabel(offer: DownloadOffer): string {
@@ -338,13 +344,13 @@ onBeforeUnmount(() => {
         <h3 :id="`section-${section.id}`" class="text-sm font-semibold mb-2 uppercase tracking-wide" style="color: var(--text-secondary)">
           {{ sectionHeading(section, queue ?? undefined) }}
         </h3>
-        <ul class="space-y-2" @dragleave.self="dropIndex = null">
+        <ul class="section-rows ui-flat-rows" :class="{ attention: section.id === 'needs' }" @dragleave.self="dropIndex = null">
           <DownloadRow
             v-for="(job, index) in section.jobs"
             :key="job.job_id"
-            :class="{ dragging: draggedId === job.job_id, 'drop-before': section.id === 'upnext' && dropIndex === index && draggedId !== job.job_id }"
+            :class="{ dragging: draggedId === job.job_id, ...dropMark(section, index) }"
             :job="job"
-            :game="job.kind === 'browser' ? gameFor(job.game_id) : undefined"
+            :game="gameFor(job.game_id)"
             :free-bytes="freeBytes"
             :game-running="runningGames.includes(job.game_id)"
             :can-move-up="section.id === 'upnext' && index > 0"
@@ -359,12 +365,15 @@ onBeforeUnmount(() => {
           />
 
           <li v-for="offer in section.offers" :key="offer.key" class="plain-row" data-testid="download-offer">
-            <div class="min-w-0">
-              <p class="font-semibold truncate" style="color: var(--text-primary)">{{ offer.game_title }}</p>
-              <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)" :title="offer.archive_path">
-                Found in your browser downloads folder · version {{ offer.archive_version || offer.latest_version }}
-              </p>
-              <p v-if="offerRunning(offer)" class="text-xs mt-1" style="color: var(--text-muted)">Close the game to install the update.</p>
+            <div class="flex items-start gap-3">
+              <RowCover :game="gameFor(offer.game_id)" :title="offer.game_title" />
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold truncate" style="color: var(--text-primary)">{{ offer.game_title }}</p>
+                <p class="text-xs mt-0.5 truncate" style="color: var(--text-muted)" :title="offer.archive_path">
+                  Found in your browser downloads folder · version {{ offer.archive_version || offer.latest_version }}
+                </p>
+                <p v-if="offerRunning(offer)" class="text-xs mt-1" style="color: var(--text-muted)">Close the game to install the update.</p>
+              </div>
             </div>
             <div class="flex flex-wrap gap-2 mt-3">
               <button type="button" class="tool-btn primary" :disabled="offerRunning(offer)" :title="offerRunning(offer) ? 'Close the game to install the update' : offerInstallLabel(offer)" @click="installOffer(offer)"><IconPackage class="w-4 h-4" />{{ offerInstallLabel(offer) }}</button>
@@ -373,9 +382,12 @@ onBeforeUnmount(() => {
           </li>
 
           <li v-for="torrent in section.seeding" :key="torrent.job_id" class="plain-row" data-testid="seeding-row">
-            <div class="min-w-0">
-              <p class="font-semibold truncate" style="color: var(--text-primary)">{{ torrent.title || 'Torrent' }}</p>
-              <p class="text-xs mt-0.5 font-mono" style="color: var(--text-muted)">{{ seedText(torrent) }}</p>
+            <div class="flex items-start gap-3">
+              <RowCover :game="gameFor(torrent.game_id)" :title="torrent.title || 'Torrent'" />
+              <div class="min-w-0 flex-1">
+                <p class="font-semibold truncate" style="color: var(--text-primary)">{{ torrent.title || 'Torrent' }}</p>
+                <p class="text-xs mt-0.5 font-mono" style="color: var(--text-muted)">{{ seedText(torrent) }}</p>
+              </div>
             </div>
             <div class="flex gap-2 mt-3">
               <button type="button" class="tool-btn" @click="downloads.stopSeeding(torrent.job_id)"><IconTrash class="w-4 h-4" />Stop seeding</button>
@@ -422,11 +434,16 @@ onBeforeUnmount(() => {
   border-radius: 0.75rem;
   border: 1px dashed var(--border-hover);
 }
+/* One card per section; its rows are flat. */
+.section-rows {
+  padding: 0.25rem 1rem;
+  border-radius: 0.75rem;
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+}
+.section-rows.attention { border-color: var(--danger-border); }
 .plain-row {
   list-style: none;
-  padding: 0.85rem 1rem;
-  border-radius: 0.75rem;
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
+  padding-block: 0.85rem;
 }
 </style>
