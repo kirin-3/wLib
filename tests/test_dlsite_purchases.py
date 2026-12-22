@@ -402,3 +402,20 @@ def test_purchase_table_is_device_local() -> None:
         ]
     assert triggers == []
     _ = threading
+
+
+def test_only_new_purchases_join_the_collection_for_new_games(
+    tmp_path, monkeypatch
+) -> None:
+    _catalog(tmp_path, monkeypatch)
+    linked = _add_game("Group game", links=["https://vndb.org/v77"])
+    _ = database.create_collection("Inbox")
+    database.update_setting("new_game_collection", "Inbox")
+    purchases = {
+        workno: dlsite_purchases.purchase_row(_work(workno, en=title), "t")
+        for workno, title in (("RJ01234567", "Linked"), ("RJ00000030", "New game"))
+    }
+    result = dlsite_import.import_purchases(purchases, list(purchases))
+    assert result["added"] == 1 and result["linked_ids"] == [linked]
+    games = {game["title"]: game["collections"] for game in database.get_all_games()}
+    assert games == {"Group game": [], "New game": ["Inbox"]}

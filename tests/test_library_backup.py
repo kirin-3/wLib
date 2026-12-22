@@ -21,6 +21,7 @@ from core.database import (
     delete_game,
     get_all_games,
     get_collections,
+    get_new_game_collection,
     get_connection,
     get_setting,
     init_db,
@@ -6033,3 +6034,43 @@ def test_version_events_never_export_sync_or_bump_sync_timestamp():
         assert events[0]["id"] == event_id
 
     assert database.get_setting("sync_local_modified_at") == before
+
+
+def test_new_game_collection_is_exported_and_restored(tmp_path):
+    create_collection("Inbox")
+    update_setting("new_game_collection", "Inbox")
+    backup = build_library_backup({"sections": [SECTION_SETTINGS_GENERAL]})
+    general = backup["settings"]["general"]
+    assert general["new_game_collection"] == "Inbox"
+
+    update_setting("new_game_collection", "")
+    update_setting("collections", "[]")
+    apply_library_backup(backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_new_game_collection() == "Inbox"
+
+    # A file with no choice (an older wLib, or None there) keeps the local one.
+    del general["new_game_collection"]
+    apply_library_backup(backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_new_game_collection() == "Inbox"
+    general["new_game_collection"] = ""
+    apply_library_backup(backup, {"sections": [SECTION_SETTINGS_GENERAL]})
+    assert get_new_game_collection() == "Inbox"
+
+
+@pytest.mark.parametrize("sync", [False, True])
+def test_restored_and_synced_games_skip_the_new_game_collection(sync):
+    create_collection("Inbox")
+    create_collection("Backlog")
+    update_setting("new_game_collection", "Inbox")
+    backup = base_backup(
+        [
+            {"metadata": {"title": "Plain"}, "user_state": {}},
+            {
+                "metadata": {"title": "Sorted"},
+                "user_state": {"collections": ["Backlog"]},
+            },
+        ]
+    )
+    assert apply_library_backup(backup, None, sync=sync)["created"] == 2
+    games = {game["title"]: game["collections"] for game in get_all_games()}
+    assert games == {"Plain": [], "Sorted": ["Backlog"]}

@@ -3419,3 +3419,17 @@ def test_api_import_lewdcorner_launcher_starts_check_and_respects_wishlist_optio
         )
     finally:
         api.cover_cache.stop()
+
+
+def test_playnite_import_skips_the_new_game_collection(tmp_path, monkeypatch):
+    from core import database
+
+    monkeypatch.setattr(database, "DATA_DIR", str(tmp_path / "data"))
+    database.create_collection("Inbox")
+    update_setting("new_game_collection", "Inbox")
+    result = import_external_library("playnite", str(PLAYNITE_FIXTURE / "games.db"))
+    assert result["created"] == 146
+    games = get_all_games()
+    novel = next(game for game in games if game["title"] == "Fixture novel")
+    assert novel["collections"] == ["Favorites VN", "Backlog"]
+    assert not any("Inbox" in game["collections"] for game in games)

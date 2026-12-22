@@ -5,6 +5,8 @@ import type { GameOwnership, OldVersionChoice, PersonalBookmark, StoreLink } fro
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
   ownership?: GameOwnership;
+  /** Set only when they differ from the collection for new games. */
+  collections?: string[];
   links?: (StoreLink | string)[];
   personalBookmarks?: PersonalBookmark[];
   title: string;
@@ -51,6 +53,8 @@ export function formatInstallError(res: { error?: string | undefined; error_code
   if (res?.error_code === "archive_password_wrong") {
     return "The archive password is wrong. Check the password and install again.";
   }
+  // The draft has the ticks, so only Add game can change them.
+  if (res?.error_code === "unknown_collection") return `${res.error} Close this window to choose the collections again.`;
   return res?.error || "Install failed.";
 }
 

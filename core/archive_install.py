@@ -4040,6 +4040,7 @@ def install_archive(
     lc_url: str = "",
     lc_dismissed: str = "",
     ownership: str = "",
+    collections: Sequence[str] | None = None,
     screenshots: Sequence[str] = (),
     game_id: int | None = None,
     target_id: int | None = None,
@@ -4065,6 +4066,8 @@ def install_archive(
     (total 0 when the archive does not say). Setting `cancel` stops the
     install with InstallCancelled at any point before the new version moves
     into place; after that it has no effect.
+
+    `collections` applies to a new game only (see `database.add_game`).
 
     `exe_relpath` is the launch file inside the extracted archive that an
     update uses when the automatic pick found none (see NoLauncherChosenError).
@@ -4905,6 +4908,7 @@ def install_archive(
                 lc_url=lc_url,
                 lc_dismissed=lc_dismissed,
                 ownership=ownership,
+                collections=collections,
                 screenshots=screenshots,
                 last_installed_at=last_installed_at,
             )

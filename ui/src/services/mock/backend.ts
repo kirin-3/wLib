@@ -25,7 +25,7 @@ import {
   validateLockedFieldsInput,
 } from "../../utils/metadataLocks";
 import { mockAttachmentList, readMockAttachments, writeMockAttachments } from "./attachments";
-import { rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
+import { checkMockNewGameCollections, rewriteMockGameCollections, validateMockCollectionList, writeMockCollections } from "./collections";
 import { readMockCompanions, writeMockCompanions } from "./companions";
 import { MOCK_CATALOG_SOURCES, MOCK_DIAGNOSTICS, MOCK_DIAGNOSTICS_REPORT, MOCK_DIAGNOSTICS_TOOLS, MOCK_SCREENSHOT_SET_B } from "./fixtures";
 import { withMockChangedGameIds } from "./changedGames";
@@ -934,6 +934,8 @@ export class MockBackend {
           const problem = validateMockAddMatch(args[28], games);
           if (problem) return problem;
         }
+        const chosen = checkMockNewGameCollections(args[33]);
+        if (chosen.problem) return chosen.problem;
         const lcInput = normalizeLcThreadUrl(args[17]);
         if (args[17] && !lcInput) {
           return { success: false, error_code: "invalid_lc_url", error: "The URL is not a LewdCorner thread" };
@@ -985,6 +987,12 @@ export class MockBackend {
               game.personal_bookmarks = mergedBookmarks.bookmarks;
             }
             game.f95_url = f95Url;
+            if (chosen.sent) {
+              // Only the collections ticked by hand, as the backend does.
+              const newGames = readMockSettings().new_game_collection;
+              const own = game.collections ?? [];
+              game.collections = [...own, ...chosen.names.filter((name) => name !== newGames && !own.includes(name))];
+            }
             if (lcUrl && !game.lc_url) game.lc_url = lcUrl;
             game.links = [...(game.links || []), ...links.filter((link) => !(game.links || []).some((stored) => stored.source === link.source && stored.id === link.id))];
             localStorage.setItem("wlib-mock-games", JSON.stringify(games));
@@ -1012,7 +1020,7 @@ export class MockBackend {
         const game: GameRecord = { id, title: String(args[0]), exe_path: exePath,
           ownership: resolveOwnership(parsedOwnership, exePath),
           publisher: "", release_date: "", translation_status: "", development_status: "", user_screenshots: [],
-          personal_bookmarks: personalBookmarks,
+          personal_bookmarks: personalBookmarks, collections: chosen.names,
           update_checks_off: false, match_excluded: false, match_rejections: [],
           f95_url: f95Url, lc_url: lcUrl,
           lc_mode: lcUrl ? args[18] === "off" ? "off" : "on" : "",
@@ -1753,7 +1761,7 @@ export class MockBackend {
           return { success: false, mock: true, error: `A collection named '${trimmed}' already exists` };
         }
         collections[index] = trimmed;
-        writeMockCollections(collections);
+        writeMockCollections(collections, { from: oldName.trim(), to: trimmed });
         rewriteMockGameCollections((names) =>
           names.map((name) => (name.toLowerCase() === oldKey ? trimmed : name)),
         );
@@ -1766,7 +1774,7 @@ export class MockBackend {
           return { success: false, mock: true, error: `Collection '${args[0]}' does not exist` };
         }
         const remaining = collections.filter((name) => name.toLowerCase() !== key);
-        writeMockCollections(remaining);
+        writeMockCollections(remaining, { from: key, to: "" });
         rewriteMockGameCollections((names) => names.filter((name) => name.toLowerCase() !== key));
         return { success: true, mock: true, collections: remaining };
       }
@@ -1886,6 +1894,17 @@ export class MockBackend {
         // UI checks: a setting key named here fails to save (a locked database).
         const failKey = localStorage.getItem("wlib-mock-save-settings-fail") || "";
         if (failKey && failKey in payload) return { success: false, error: "database is locked" };
+        if (Object.prototype.hasOwnProperty.call(payload, "new_game_collection")) {
+          const raw = payload.new_game_collection;
+          if (typeof raw !== "string") {
+            return { success: false, field: "new_game_collection", error: "The collection for new games must be a name" };
+          }
+          const known = readMockSettings().collections.find((name) => name.toLowerCase() === raw.trim().toLowerCase());
+          if (raw.trim() && !known) {
+            return { success: false, field: "new_game_collection", error: `Collection '${raw.trim()}' does not exist` };
+          }
+          payload.new_game_collection = known ?? "";
+        }
         const commandSettingsError = applyMockLaunchCommandSettings(payload);
         if (commandSettingsError) return commandSettingsError;
         if (Array.isArray(payload.custom_play_statuses)) {
@@ -2840,6 +2859,8 @@ export class MockBackend {
         if (options.game_id == null && options.ownership != null && !parseOwnership(options.ownership)) {
           return { success: false, error: "Ownership must be owned, wishlist, or unknown", error_code: "invalid_ownership" };
         }
+        const chosen = checkMockNewGameCollections(options.game_id == null ? options.collections : null);
+        if (chosen.problem) return chosen.problem;
         const total = 300 * 1024 ** 2;
         if (/ambiguous/i.test(String(options.archive_path || "")) && !options.exe_relpath) {
           // Mimics an update whose archive holds launch files but no clear pick.
@@ -2876,6 +2897,7 @@ export class MockBackend {
               localStorage.setItem("wlib-mock-games", JSON.stringify([...games, {
                 id: gameId, title: options.title, exe_path: options.archive_path, version: options.version,
                 developer: options.creator, engine: options.engine, ownership: options.ownership ?? "owned",
+                collections: chosen.names,
               }]));
               coverError = saveMockDraftCover(options.dropped_cover_stage, gameId, false);
             }

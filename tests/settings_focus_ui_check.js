@@ -32,7 +32,7 @@ async page => {
     }, scale);
     await page.goto(new URL('/#/settings', url).toString()); await page.reload();
     await page.waitForFunction(() => document.querySelectorAll('#running-games [data-settings-group]').length === 10);
-    await page.locator('#collections').getByText('Three', { exact: true }).waitFor();
+    await page.locator('#collections .settings-list-name', { hasText: /^Three$/ }).waitFor();
     await page.waitForTimeout(300);
   };
   try {

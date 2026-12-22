@@ -48,8 +48,8 @@ async page => {
 
     // Down from the top: every field in form order, Title and the executable included.
     const order = [await activeName()];
-    for (let i = 0; i < 10; i++) { await dispatch({ type: 'move', direction: 'down' }); order.push(await activeName()); }
-    const expected = ['Title, game link or code', 'Game title Required', 'Path to executable', 'Ownership', 'Developer', 'Engine', 'Installed version', 'Tags', 'Cover image URL', 'Choose image file', 'Launch options'];
+    for (let i = 0; i < 11; i++) { await dispatch({ type: 'move', direction: 'down' }); order.push(await activeName()); }
+    const expected = ['Title, game link or code', 'Game title Required', 'Path to executable', 'Ownership', 'Developer', 'Engine', 'Installed version', 'Tags', 'Cover image URL', 'Choose image file', 'Collections', 'Launch options'];
     for (const [i, name] of expected.entries()) if (!order[i]?.startsWith(name)) fail(`D-pad order: ${JSON.stringify(order)}`);
     if (order[2]?.includes('Required')) fail(`Executable must not be marked Required: ${order[2]}`);
 

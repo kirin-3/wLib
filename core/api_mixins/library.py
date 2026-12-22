@@ -340,6 +340,36 @@ def _cleared_add_fields(raw: object) -> dict[str, str] | None:
     return cleared
 
 
+def _checked_collections(
+    raw: object,
+) -> tuple[list[str] | None, dict[str, object] | None]:
+    """Collection names sent with a new game, or the refusal to return.
+
+    None means the request names no choice (the default for new games applies)."""
+    if raw is None:
+        return None, None
+    items = cast(list[object], raw) if isinstance(raw, list) else None
+    if items is None or not all(isinstance(item, str) for item in items):
+        return None, {
+            "success": False,
+            "error": "The collections are not valid.",
+            "error_code": "invalid_collections",
+        }
+    known = database.get_collections()
+    names: list[str] = []
+    for item in cast(list[str], items):
+        name = database.registered_collection(item, known)
+        if not name:
+            return None, {
+                "success": False,
+                "error": f"The collection '{item}' does not exist.",
+                "error_code": "unknown_collection",
+                "collection": item,
+            }
+        names.append(name)
+    return names, None
+
+
 def _entered_identity_keys(raw: object) -> list[str] | None:
     if raw is None:
         return []
@@ -1310,6 +1340,7 @@ class LibraryMixin(ApiBase):
         request_id: object = None,
         entered_identities: object = None,
         dropped_cover_stage: object = None,
+        collections: object = None,
         *,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
@@ -1326,6 +1357,9 @@ class LibraryMixin(ApiBase):
           adds nothing; one that is still running is refused.
         - ``entered_identities``: ``site:id`` keys the user chose. Each must
           be in the submission and its site must not be turned off now.
+        - ``collections``: the ticked collections, sent only when they differ
+          from the default. None keeps the default for a new game and changes
+          nothing on a game the add attaches to.
         """
         request_key = _add_request_key(request_id)
         if request_key is None:
@@ -1378,6 +1412,7 @@ class LibraryMixin(ApiBase):
                 catalog_match=catalog_match,
                 cleared_fields=cleared_fields,
                 entered_identities=entered_identities,
+                collections=collections,
                 fetch_metadata=fetch_metadata,
                 match_links=match_links,
             )
@@ -1441,6 +1476,7 @@ class LibraryMixin(ApiBase):
         *,
         cleared_fields: object = None,
         entered_identities: object = None,
+        collections: object = None,
         fetch_metadata: bool = True,
         match_links: Sequence[Mapping[str, str]] = (),
     ) -> dict[str, object]:
@@ -1502,6 +1538,9 @@ class LibraryMixin(ApiBase):
                 "error": "The chosen links are not valid.",
                 "error_code": "invalid_entered_identities",
             }
+        chosen_collections, problem = _checked_collections(collections)
+        if problem:
+            return problem
 
         try:
             entered_threads, manual_links = _manual_site_links(
@@ -1734,6 +1773,8 @@ class LibraryMixin(ApiBase):
                         "user",
                         [*database.get_game_links(attach_lc_id), *manual_links],
                     )
+                if chosen_collections:
+                    database.add_chosen_collections(attach_lc_id, chosen_collections)
                 self.source_resolver.enqueue([attach_lc_id])
                 self._refresh_synced_library()
                 return {
@@ -1780,6 +1821,8 @@ class LibraryMixin(ApiBase):
                         )
                     else:
                         _ = update_game(attach_id, attach_fields)
+                if chosen_collections:
+                    database.add_chosen_collections(attach_id, chosen_collections)
                 game_id = attach_id
             else:
                 game_id = add_game_fn(
@@ -1810,6 +1853,7 @@ class LibraryMixin(ApiBase):
                     else [],
                     original_title=str(original_title or "").strip(),
                     ownership=parsed_ownership,
+                    collections=chosen_collections,
                     **(
                         {"personal_bookmarks": validated_bookmarks}
                         if validated_bookmarks is not None

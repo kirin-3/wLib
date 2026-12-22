@@ -595,6 +595,7 @@ The UI uses Tailwind utility classes plus CSS variables in `ui/src/style.css` fo
 - The selected tab (`activeCollection` + `activeCollectionKind` (`"manual" | "smart"`, missing or invalid defaults to `"manual"`) in `utils/libraryViewState.ts`, `""` means All) scopes the library before search, user filters, and sort. Manual and smart counts ignore search and user filters. Deleting the open tab falls back to All; unknown saved names for the stored kind also fall back to All. If a sync or older backup leaves a manual and smart collection with the same name, both tabs stay shown (the smart one marked) and stay distinct for selection, counts, rename, and delete.
 - Membership is edited from the game right-click menu (Collections checklist view with toggles, New collection that also adds the game, and Back), the bulk action bar, and the Collections chip picker in `GameDetailModal.vue` (saved with the modal's Save; closing without saving changes nothing). Those pickers list only manual collections.
 - Settings lists Collections in two groups — **Manual** and **Smart** — each with inline rename, move up/down within its own group, and delete with confirmation; the tab order follows Settings.
+- **Add new games to** (`#settings-new-game-collection`) stands at the end of the Manual group: **None** and each manual collection, saved at once as `new_game_collection` with its own status and error line (`FieldSaveFeedback`). After a rename or delete the page changes its copy with the same rule as the backend.
 - Quick filters show the label and any applicable count or lock. Updates available, Unplayed update and New since finished provide their explanations through `aria-description` for screen readers.
 - Thread state: `GameCard.vue` and `GameRow.vue` show read-only pills on every game, installed or wishlisted: "Finished" (`thread_completed`), "On hold" (`thread_onhold === 1`, warning tone) and "Abandoned" (`thread_abandoned === 1`, danger tone). Unknown (`null`) and not set (`0`) show nothing. The filters pane has a collapsible "Thread state" section (`FilterSections.threadStates`) after Rating, with checkboxes Finished, On hold, Abandoned and Ongoing (`filterThreadStates`: `finished`, `onhold`, `abandoned`, `ongoing`; labels in `THREAD_STATE_FILTER_LABELS`). A game matches when it matches any checked value (`matchesThreadStateFilter` in `utils/libraryGames.ts`); "Ongoing" needs an F95 or LC thread and none of the three states. The section counts as one group in the filter count, shows "Thread state: <label>" chips, is cleared by Clear all, persists in the view state and is saved in smart collections. `App.vue` shows "<title> was abandoned by its developer" once per game and check run for a bulk result with `newly_abandoned` (`notifiedAbandonedIds`), and the single-game checks in `LibraryView.vue` and `UpdatesView.vue` show the same toast.
 - **Muted games.** Use `hasAvailableUpdate()` for UI actions and counts. It shares `updatesMuted()` with Discover to hide updates for Archived games and games with `update_checks_off` throughout the library, including Game Detail. It uses `utils/versionOrder.ts` to hide lower versions and alternate spellings of the installed version for every game. A different release with no clear order can still count as an update. The Updates page "Last check results" lists chosen Archived games as "<title> · Archived, so the update is not shown. Latest version: <version>." from the result `archived` flag. The `checks_off` flag gives the reason "Update checks off" unless Archived takes precedence.
@@ -798,7 +799,8 @@ pages field (or in the footer for read-only store links) naming the existing
 game with "Open the game" when the backend or `gamesStore` identifies it,
 `invalid_title` under Title, `invalid_exe_path` under the executable,
 `invalid_ownership` under Ownership, `invalid_f95_url` under F95,
-`invalid_lc_url` under LC, `unknown_site` and
+`invalid_lc_url` under LC, `unknown_collection` in the Collections group (which
+opens), `unknown_site` and
 `thread_conflict` under Other site pages, anything else and exceptions in the
 footer. A failed browse or path inspection shows under the executable field.
 The F95 and LC link errors show once the field loses focus (or Save points to
@@ -823,6 +825,19 @@ wishlist save the version that an empty field saves (`versionToSave`). The
 launch mode row is hidden when the platform offers one mode (Windows); its
 help names only the offered modes (`launchModeHelp()`), and the arguments
 example has no `gamemoderun` on Windows (`commandLineArgsPlaceholder()`).
+**Collections** is a closed group. Its heading shows the ticked names or
+"None". `loadCollections()` reads the list and `new_game_collection` from
+`getSettings()` each time the dialog opens, and ticks that collection. Inside
+are one toggle button per manual collection (`.collection-chip`,
+`aria-pressed`), **New collection** with **Add** (it creates the collection at
+once through `createCollection()` and ticks it; Save with a name still in the
+field asks to add or clear it), and a line about smart collections when there
+are some. `chosenCollections()` (`utils/addGameForm.ts`) gives the names to
+send only when they differ from the default, so a failed load ("Could not load
+the collections", with **Try again**) can never remove the default. The choice
+goes with a single add, with each row of pasted separate games, and in
+`InstallArchiveSeed.collections`. A missing collection (`unknown_collection`)
+opens the group, shows the message, unticks the name and reads the list again.
 After a successful add LibraryView shows a toast, "Added “Title”." or "Added
 “Title” to your wishlist." (`addedGameMessage()`), says when the collection
 tab, the search or the filters hide the new game, and offers Open (Game
@@ -831,8 +846,8 @@ Detail).
 Layout, in order: **Links** (F95, LC when enabled or filled, the lookup line,
 Other site pages, read-only store-link chips), the game (a preview, Title,
 executable), details (Developer; Version, Tags and Cover image URL once a
-lookup, an import or store links give values) and a **Launch options**
-toggle. The dialog opens with focus in the F95 field (`useModalKeyboard`
+lookup, an import or store links give values), a **Collections** toggle and a
+**Launch options** toggle. The dialog opens with focus in the F95 field (`useModalKeyboard`
 `initialFocus`). Every field uses one label, one 0.5rem gap to its hint or
 error, 0.75rem between fields and 1.5rem between groups. The preview
 (`.add-game-preview`) shows after a found lookup or when a cover URL is set:
@@ -862,13 +877,13 @@ raised, overlay and inset fills in both themes) and, on focus, an accent
 border plus a 1px accent ring; controller and TV mode add their outline and
 halo from `style.css`. Typed links use `--text-primary`. The F95 field has `data-controller-primary`, so
 the first D-pad press lands there; Down walks F95, (LC,) Other site pages,
-Title, executable, Ownership, Developer, (Version, Tags, Cover,) Launch options. The
+Title, executable, Ownership, Developer, (Version, Tags, Cover,) Collections, Launch options. The
 dialog registers a controller scope (`useControllerActions`): Menu runs the
 same `attemptSave()` as the Save button (it saves, or focuses the field to fix
 and the reason line says why), and the hints bar shows
 `ADD_GAME_CONTROLLER_HINTS` (A Select, B Back, Menu Save). Close is a
 `.ui-icon-btn` (36px, 44px on coarse pointers); on coarse pointers the fields,
-Browse, the Launch options toggle, "Open the game" and the footer buttons are
+Browse, the Collections and Launch options toggles, the collection buttons, "Open the game" and the footer buttons are
 44px high. `tests/add_game_controller_ui_check.js` checks the controller path.
 
 Browser mocks: `wlib-mock-add-game` = `no-store-links` (an F95 catalog entry

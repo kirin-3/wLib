@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, ref, useTemplateRef, watch, type Ref } from "vue";
 import { useRoute, useRouter } from "vue-router";
-import { IconArchive, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } from "@tabler/icons-vue";
+import { IconArchive, IconCheck, IconChevronDown, IconLibraryPlus, IconStarFilled, IconX } from "@tabler/icons-vue";
 import {
   api,
   CONSERVATIVE_PLATFORM_CAPABILITIES,
@@ -63,10 +63,14 @@ import {
   addGameSaveBlock,
   addGameVersionHint,
   catalogFilledNames,
+  chosenCollections,
+  collectionsDraftValue,
+  collectionsSummary,
   displayVersion,
   f95ThreadId,
   f95UrlError,
   findMatchingTitles,
+  keepKnownCollections,
   launchOptionsChanged,
   launchOptionsSummary,
   normalizeTitleKey,
@@ -153,6 +157,8 @@ interface AddGamePayload {
   entered_identities?: string[];
   /** A cover image dropped on the draft; applied to the new game after the add. */
   dropped_cover_stage?: string;
+  /** The ticked collections, only when they differ from the collection for new games. */
+  collections?: string[];
 }
 
 // saving: the parent is still adding (it fetches F95 metadata, which can take minutes).
@@ -203,6 +209,11 @@ watch(
   () => props.error,
   (error) => {
     if (error) isSubmitting.value = false;
+    collectionsErrorSeen.value = false;
+    if (error?.field === "collections") {
+      if (error.collection) dropLostCollection(error.collection);
+      void openGroup(collectionsOpen, collectionsGroup);
+    }
     dismissedBookmarkCandidateUrl.value = "";
     pendingBookmarkLabel.value = "";
     pendingBookmarkError.value = "";
@@ -418,6 +429,7 @@ const shownError = computed(() => {
   const error = archiveLinkError.value ?? props.error;
   if (error?.field === "site" && submittedPages.value !== otherSitePages.value) return null;
   if (!error) return null;
+  if (error.field === "collections" && collectionsErrorSeen.value) return null;
   if (error.field === "title" && error.value !== undefined && title.value.trim() !== error.value) return null;
   if (error.field === "exe" && error.value !== undefined && exePath.value.trim() !== error.value) return null;
   if (error.field === "ownership" && error.value !== undefined && ownership.value !== error.value) return null;
@@ -577,6 +589,96 @@ const developer = draftField("developer");
 const engine = draftField("engine");
 const launchMode = ref<LaunchMode>("auto");
 const commandLineArgs = ref("");
+// Collections: the one for new games (Settings) is ticked when the form opens.
+const collectionOptions = ref<string[]>([]);
+const newGameCollection = ref("");
+const tickedCollections = ref<string[]>([]);
+const hasSmartCollections = ref(false);
+const collectionsState = ref<"loading" | "ready" | "failed">("loading");
+const collectionsOpen = ref(false);
+const newCollectionName = ref("");
+const newCollectionInput = useTemplateRef<HTMLInputElement>("newCollectionInput");
+const newCollectionError = ref("");
+const creatingCollection = ref(false);
+// A changed tick answers the error of the last add.
+const collectionsErrorSeen = ref(false);
+let collectionsRequest = 0;
+const collectionsToSend = computed(() =>
+  collectionsState.value === "ready" ? chosenCollections(tickedCollections.value, newGameCollection.value) : undefined,
+);
+const collectionsStateText = computed(() => {
+  if (collectionsState.value === "loading") return "Loading…";
+  return collectionsState.value === "failed" ? "Could not load" : collectionsSummary(tickedCollections.value);
+});
+
+const loadCollections = async (settings = api.getSettings()) => {
+  const request = ++collectionsRequest;
+  if (collectionsState.value !== "ready") collectionsState.value = "loading";
+  try {
+    const loaded = await settings;
+    if (request !== collectionsRequest || !isOpen.value) return;
+    // Ticks the user changed stay (also in a draft that comes back from the archive installer).
+    const changed = chosenCollections(tickedCollections.value, newGameCollection.value) !== undefined;
+    collectionOptions.value = loaded.collections ?? [];
+    newGameCollection.value = loaded.new_game_collection ?? "";
+    hasSmartCollections.value = !!loaded.library_filter_presets?.length;
+    tickedCollections.value = keepKnownCollections(
+      changed ? tickedCollections.value : [newGameCollection.value], collectionOptions.value,
+    );
+    collectionsState.value = "ready";
+  } catch (error) {
+    console.error("Could not load the collections", error);
+    if (request === collectionsRequest && collectionsState.value !== "ready") collectionsState.value = "failed";
+  }
+};
+
+// Sync or another window removed a ticked collection: untick it and read the list again.
+const dropLostCollection = (name: string) => {
+  const key = name.trim().toLowerCase();
+  const keep = (entry: string) => entry.toLowerCase() !== key;
+  collectionOptions.value = collectionOptions.value.filter(keep);
+  tickedCollections.value = tickedCollections.value.filter(keep);
+  void loadCollections();
+};
+
+const toggleCollection = (name: string) => {
+  collectionsErrorSeen.value = true;
+  tickedCollections.value = tickedCollections.value.includes(name)
+    ? tickedCollections.value.filter((entry) => entry !== name)
+    : keepKnownCollections([...tickedCollections.value, name], collectionOptions.value);
+};
+
+const addCollection = async () => {
+  if (creatingCollection.value) return;
+  const name = newCollectionName.value.trim();
+  if (!name) {
+    newCollectionError.value = "Enter a collection name.";
+    return;
+  }
+  const draft = draftRequestId;
+  creatingCollection.value = true;
+  newCollectionError.value = "";
+  try {
+    const result = await api.createCollection(name);
+    if (draft !== draftRequestId) return;
+    if (!result?.success) {
+      newCollectionError.value = result?.error || "Could not create the collection.";
+      return;
+    }
+    // A list that is still loading does not have the new collection.
+    collectionsRequest++;
+    collectionOptions.value = result.collections ?? [...collectionOptions.value, name];
+    tickedCollections.value = keepKnownCollections([...tickedCollections.value, name], collectionOptions.value);
+    collectionsErrorSeen.value = true;
+    newCollectionName.value = "";
+  } catch (error) {
+    console.error("Could not create the collection", error);
+    if (draft === draftRequestId) newCollectionError.value = "Could not create the collection.";
+  } finally {
+    creatingCollection.value = false;
+  }
+};
+watch(newCollectionName, () => { newCollectionError.value = ""; });
 // "Launch options" is closed unless it holds a change from the default.
 const launchOpen = ref(false);
 const rpgmakerLinuxRunnerAvailable = ref(false);
@@ -778,19 +880,26 @@ const draftKey = () => addGameDraftKey({
   lcUrl: lcUrl.value, version: version.value, coverImage: coverImage.value, tags: tags.value,
   rating: rating.value, developer: developer.value, engine: engine.value,
   launchMode: launchMode.value, commandLineArgs: commandLineArgs.value,
+  collections: collectionsDraftValue(tickedCollections.value, newGameCollection.value),
 });
 const cleanDraft = ref("");
 const hasNewBookmark = computed(() => !!(newBookmarkUrl.value.trim() || newBookmarkLabel.value.trim()));
 const isDirty = computed(() =>
-  draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null || pasteRows.value !== null || droppedCover.value !== null,
+  draftKey() !== cleanDraft.value || hasNewBookmark.value || editingBookmarkIndex.value !== null || pasteRows.value !== null || droppedCover.value !== null
+  || !!newCollectionName.value.trim(),
 );
 watch([newBookmarkUrl, newBookmarkLabel], () => { newBookmarkError.value = ""; });
 
-// A bookmark requires explicit confirmation. Never silently drop its inputs on Save.
-const unfinishedBookmark = () => {
+// A bookmark and a new collection need their own Add. Never silently drop their inputs on Save.
+const unfinishedInput = () => {
   if (editingBookmarkIndex.value !== null) {
     editBookmarkError.value ||= "Save or cancel this bookmark edit first.";
     editBookmarkLabelInput.value?.[0]?.focus();
+    return true;
+  }
+  if (newCollectionName.value.trim()) {
+    newCollectionError.value ||= "Add this collection or clear its name first.";
+    void openGroup(collectionsOpen, collectionsGroup).then(() => newCollectionInput.value?.focus());
     return true;
   }
   if (!hasNewBookmark.value) return false;
@@ -874,7 +983,9 @@ watch(
   () => isOpen.value,
   (isOpen) => {
     if (isOpen) {
-      void api.getSettings().then(settings => { lcEnabled.value = !!settings.lc_enabled; }).catch(console.error);
+      const settings = api.getSettings();
+      void settings.then(loaded => { lcEnabled.value = !!loaded.lc_enabled; }).catch(console.error);
+      void loadCollections(settings);
       void loadRpgmakerLinuxRunnerStatus();
       return;
     }
@@ -942,6 +1053,15 @@ function resetForm() {
   launchMode.value = "auto";
   commandLineArgs.value = "";
   launchOpen.value = false;
+  collectionsRequest++;
+  collectionOptions.value = [];
+  newGameCollection.value = "";
+  tickedCollections.value = [];
+  hasSmartCollections.value = false;
+  collectionsState.value = "loading";
+  collectionsOpen.value = false;
+  newCollectionName.value = "";
+  newCollectionError.value = "";
   lastCatalogFill = {};
   inspectRequest++;
   lookup.value = null;
@@ -998,7 +1118,7 @@ const closeFromBackdrop = () => {
 
 const installFromArchive = async () => {
   if (pasteRows.value || props.saving || isSubmitting.value || lcError.value || f95Error.value || findingPartner.value) return;
-  if (unfinishedBookmark()) return;
+  if (unfinishedInput()) return;
   // Resolve unfamiliar addresses here while the user can still confirm or fix them.
   const pages = otherSitePages.value;
   for (const url of submittedSiteLinks.value) {
@@ -1020,6 +1140,7 @@ const installFromArchive = async () => {
   const seed = {
     ...(droppedCover.value ? { droppedCoverStage: droppedCover.value.stageId } : {}),
     ...(ownershipUserChosen.value ? { ownership: ownership.value } : {}),
+    ...(collectionsToSend.value ? { collections: collectionsToSend.value } : {}),
     links: [...links.value, ...submittedSiteLinks.value],
     ...(personalBookmarks.value.length ? { personalBookmarks: personalBookmarks.value.map((item) => ({ ...item })) } : {}),
     title: title.value, version: version.value, creator: developer.value,
@@ -1265,14 +1386,22 @@ const previewStates = computed(() => threadStateFacts({
   onhold: threadOnhold.value,
   abandoned: threadAbandoned.value,
 }));
-// Opening "Launch options" at the end of a scrolled form brings its fields into view.
+// Opening a group at the end of a scrolled form brings its fields into view.
 const launchOptions = useTemplateRef<HTMLElement>("launchOptions");
-const toggleLaunchOptions = async () => {
-  launchOpen.value = !launchOpen.value;
-  if (!launchOpen.value) return;
+const collectionsGroup = useTemplateRef<HTMLElement>("collectionsGroup");
+async function openGroup(open: Ref<boolean>, group: Readonly<Ref<HTMLElement | null>>) {
+  open.value = true;
   await nextTick();
-  const reduce = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-  launchOptions.value?.scrollIntoView({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+  const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+  group.value?.scrollIntoView?.({ block: "nearest", behavior: reduce ? "auto" : "smooth" });
+}
+const toggleLaunchOptions = () => {
+  if (launchOpen.value) launchOpen.value = false;
+  else void openGroup(launchOpen, launchOptions);
+};
+const toggleCollections = () => {
+  if (collectionsOpen.value) collectionsOpen.value = false;
+  else void openGroup(collectionsOpen, collectionsGroup);
 };
 const argsPlaceholder = computed(() => commandLineArgsPlaceholder(launchMode.value, platformCapabilities.value.platform));
 
@@ -1657,7 +1786,10 @@ const submitPastedRow = (item: PasteRow): Promise<AddGameResponse> => {
     thread ? [] : [identity.url], identity.site === "lc" ? identity.url : "", "", "",
     undefined, [], undefined, undefined, "", "", "wishlist", undefined,
     candidate ? { key: candidate.key, selected: [identity.key] } : undefined,
-    { request_id: requestId, entered_identities: [identity.key] },
+    {
+      request_id: requestId, entered_identities: [identity.key],
+      ...(collectionsToSend.value ? { collections: collectionsToSend.value } : {}),
+    },
   );
 };
 
@@ -1711,6 +1843,8 @@ const confirmPaste = async () => {
         item.status = "failed";
         item.error = result?.error || "Could not add this game. Try again.";
         if (typeof result?.existing_game_id === "number") item.gameId = result.existing_game_id;
+        // A retry of the row then works without the lost collection.
+        if (result?.collection) dropLostCollection(result.collection);
       }
     }
   } finally {
@@ -1804,7 +1938,7 @@ const removeSelected = async (item: SelectedItem) => {
 };
 
 const save = () => {
-  if (!canSave.value || unfinishedBookmark()) return;
+  if (!canSave.value || unfinishedInput()) return;
   const blanks = deliberateBlanks(layers.value);
   const entered = enteredIdentityKeys();
   archiveLinkError.value = null;
@@ -1838,6 +1972,7 @@ const save = () => {
     request_id: draftRequestId,
     ...(entered.length ? { entered_identities: entered } : {}),
     ...(droppedCover.value ? { dropped_cover_stage: droppedCover.value.stageId } : {}),
+    ...(collectionsToSend.value ? { collections: collectionsToSend.value } : {}),
   });
 };
 
@@ -2521,6 +2656,67 @@ defineExpose({ acceptsDrops, hasGameFile: () => !!exePath.value.trim(), useDropp
           </div>
         </section>
 
+        <section class="add-game-launch" aria-label="Collections" data-add-game-collections>
+          <button
+            type="button"
+            class="add-game-disclosure"
+            :aria-expanded="collectionsOpen"
+            aria-controls="add-game-collections"
+            @click="toggleCollections"
+          >
+            <IconChevronDown class="add-game-disclosure-chevron" aria-hidden="true" />
+            <span class="detail-group-heading">Collections</span>
+            <span class="add-game-hint add-game-collections-summary">{{ collectionsStateText }}</span>
+          </button>
+          <div id="add-game-collections" ref="collectionsGroup" :hidden="!collectionsOpen">
+            <div class="add-game-section pt-3">
+              <p v-if="fieldError('collections')" class="add-game-error" role="alert">{{ fieldError('collections')?.message }}</p>
+              <p v-if="collectionsState === 'loading'" class="add-game-hint" role="status">Loading the collections…</p>
+              <div v-else-if="collectionsState === 'failed'" class="add-game-error" role="alert">
+                <span>Could not load the collections. You can still save: the game goes into the collection for new games, if Settings has one.</span>
+                <button type="button" class="ui-card-btn" @click="loadCollections()">Try again</button>
+              </div>
+              <template v-else>
+                <div v-if="collectionOptions.length" class="add-game-collection-list" role="group" aria-label="Collections of this game">
+                  <button
+                    v-for="name in collectionOptions"
+                    :key="name"
+                    type="button"
+                    class="collection-chip"
+                    :class="{ 'collection-chip-active': tickedCollections.includes(name) }"
+                    :aria-pressed="tickedCollections.includes(name)"
+                    :disabled="pasteBusy"
+                    @click="toggleCollection(name)"
+                  >
+                    <IconCheck v-if="tickedCollections.includes(name)" class="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span class="min-w-0 truncate leading-normal">{{ name }}</span>
+                  </button>
+                </div>
+                <p v-else class="add-game-hint">No collections yet.</p>
+                <div>
+                  <label for="add-game-new-collection" class="add-game-label settings-field-label">New collection</label>
+                  <div class="flex gap-2">
+                    <input
+                      id="add-game-new-collection"
+                      ref="newCollectionInput"
+                      v-model="newCollectionName"
+                      type="text"
+                      autocomplete="off"
+                      class="settings-input min-w-0 flex-1"
+                      :aria-invalid="!!newCollectionError"
+                      :aria-describedby="newCollectionError ? 'add-game-new-collection-error' : undefined"
+                      @keydown.enter.prevent="addCollection"
+                    />
+                    <button type="button" class="ui-card-btn" aria-label="Add collection" :disabled="pasteBusy" @click="addCollection">Add</button>
+                  </div>
+                  <p v-if="newCollectionError" id="add-game-new-collection-error" class="add-game-error" role="alert">{{ newCollectionError }}</p>
+                </div>
+              </template>
+              <p v-if="hasSmartCollections" class="add-game-hint">Smart collections are not listed: they fill themselves from their rules.</p>
+            </div>
+          </div>
+        </section>
+
         <section class="add-game-launch" aria-label="Launch options">
           <button
             type="button"
@@ -2653,6 +2849,7 @@ html.tv-mode .add-game-dialog {
 @media (pointer: coarse) {
   .settings-input:not(textarea),
   .add-game-disclosure,
+  .add-game-collection-list .collection-chip,
   .add-game-error .ui-card-btn,
   .add-game-footer .ui-card-btn {
     min-height: 2.75rem;
@@ -2935,6 +3132,19 @@ html.tv-mode .add-game-dialog {
 .add-game-disclosure:focus-visible {
   outline: 2px solid var(--brand);
   outline-offset: 2px;
+}
+.add-game-collections-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.add-game-collection-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+.add-game-collection-list .collection-chip {
+  gap: 0.375rem;
+  max-width: 100%;
 }
 .add-game-disclosure-chevron {
   width: 1rem;

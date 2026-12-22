@@ -972,3 +972,67 @@ test("Locale Emulator status methods call their bridge names", async () => {
     delete globalThis.window;
   }
 });
+
+test("addGame sends the collections as the last argument, after the dropped cover", async () => {
+  const calls = [];
+  globalThis.window = { pywebview: { api: { add_game: async (...args) => { calls.push(args); return { success: true, id: 1 }; } } }, dispatchEvent() {} };
+  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  try {
+    const { api } = await server.ssrLoadModule("/src/services/api.ts");
+    const add = (extra) => api.addGame("Game", "", "", "", "", "", "", "", "", false, false, false, "", "", "auto", "",
+      [], "", "", "", undefined, [], undefined, undefined, "", "", "", undefined, undefined, extra);
+    await add({ request_id: "r" });
+    await add({ request_id: "r", dropped_cover_stage: "stage" });
+    await add({ request_id: "r", collections: ["Backlog"] });
+    await add({ request_id: "r", dropped_cover_stage: "stage", collections: [] });
+    // dropped_cover_stage is argument 32 and collections 33 (counted from 0).
+    const { readFileSync } = await import("node:fs");
+    const surface = JSON.parse(readFileSync(new URL("../../../tests/fixtures/js_api_surface.json", import.meta.url), "utf8"));
+    const names = Object.values(surface).find((methods) => methods?.add_game)?.add_game ?? surface.add_game;
+    assert.deepEqual(names.slice(32), ["dropped_cover_stage", "collections"]);
+    assert.deepEqual(calls.map((args) => args.slice(32)), [[], ["stage"], [null, ["Backlog"]], ["stage", []]]);
+    for (const args of calls) assert.equal(args[30], "r");
+  } finally { await server.close(); delete globalThis.window; }
+});
+
+test("browser mock collections for new games follow the backend rules", async () => {
+  const data = new Map();
+  const storage = { getItem: (k) => data.has(k) ? data.get(k) : null, setItem: (k, v) => data.set(k, String(v)), removeItem: (k) => data.delete(k) };
+  globalThis.localStorage = storage;
+  globalThis.window = { localStorage: storage, dispatchEvent() {}, addEventListener() {}, navigator: { userAgent: "node" } };
+  storage.setItem("wlib-mock-games", "[]");
+  const server = await createServer({ server: { middlewareMode: true }, appType: "custom" });
+  try {
+    const { api } = await server.ssrLoadModule("/src/services/api.ts");
+    const chosen = async () => (await api.getSettings()).new_game_collection;
+    const add = async (title, extra = {}, links = [], f95 = "") => {
+      const result = await api.addGame(title, "", f95, "", "", "", "", "", "", false, false, false, "", "", "auto", "",
+        links, "", "", "", undefined, [], undefined, undefined, "", "", "", undefined, undefined, extra);
+      const game = (await api.getGames()).find((entry) => entry.id === result.id);
+      return { ...result, members: game?.collections };
+    };
+    for (const name of ["Inbox", "Backlog", "Best of"]) await api.createCollection(name);
+    assert.equal((await api.saveSettings({ new_game_collection: "Ghost" })).success, false);
+    assert.equal(await chosen(), "");
+    assert.equal((await api.saveSettings({ new_game_collection: "inbox" })).success, true);
+    assert.equal(await chosen(), "Inbox");
+
+    assert.deepEqual((await add("Default")).members, ["Inbox"]);
+    assert.deepEqual((await add("None", { collections: [] })).members, []);
+    const refused = await add("Lost", { collections: ["Gone"] });
+    assert.equal(refused.error_code, "unknown_collection");
+    assert.equal(refused.collection, "Gone");
+    const page = "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html";
+    await add("Work", { collections: ["Backlog"] }, [page]);
+    const attached = await add("Page", { collections: ["Inbox", "Best of"] }, [page], "https://f95zone.to/threads/5/");
+    assert.equal(attached.attached, true);
+    assert.deepEqual(attached.members, ["Backlog", "Best of"]);
+
+    await api.renameCollection("Inbox", "New");
+    assert.equal(await chosen(), "New");
+    await api.deleteCollection("Backlog");
+    assert.equal(await chosen(), "New");
+    await api.deleteCollection("New");
+    assert.equal(await chosen(), "");
+  } finally { await server.close(); delete globalThis.window; delete globalThis.localStorage; }
+});

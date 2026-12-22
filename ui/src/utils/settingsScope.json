@@ -25,6 +25,7 @@
     "scope": "synced",
     "keys": [
      "collections",
+     "new_game_collection",
      "library_filter_presets"
     ]
    },

@@ -2952,3 +2952,54 @@ def test_update_checks_off_sync(tmp_path, monkeypatch):
     kept = database.get_all_games()[0]
     assert kept["title"] == "Renamed"
     assert kept["update_checks_off"] is True
+
+
+def test_new_game_collection_syncs_between_data_directories(tmp_path, monkeypatch):
+    folder = tmp_path / "shared"
+    folder.mkdir()
+    paths = {name: tmp_path / name / "wlib.db" for name in ("a", "b")}
+    managers = {name: SyncManager() for name in paths}
+
+    def use(name):
+        monkeypatch.setattr(database, "DB_PATH", str(paths[name]))
+        return managers[name]
+
+    def sync(name):
+        assert use(name).run()["success"]
+
+    for name, path in paths.items():
+        path.parent.mkdir()
+        manager = use(name)
+        database.init_db()
+        manager.set_folder(str(folder))
+    _ = use("a")
+    database.create_collection("Backlog", database.add_game("Sorted", ""))
+    database.create_collection("Inbox")
+    database.update_setting("new_game_collection", "Inbox")
+    sync("a")
+    sync("b")
+    assert database.get_new_game_collection() == "Inbox"
+    # A game that sync brings keeps its own collections.
+    assert database.get_all_games()[0]["collections"] == ["Backlog"]
+    database.add_game("From B", "", collections=[])
+    sync("b")
+    sync("a")
+    games = {game["title"]: game["collections"] for game in database.get_all_games()}
+    assert games == {"Sorted": ["Backlog"], "From B": []}
+
+    # None on one device reaches the other.
+    assert Api().save_settings({"new_game_collection": ""})["success"]
+    sync("a")
+    sync("b")
+    assert database.get_setting("new_game_collection") == ""
+
+    # A file of an older wLib does not carry the choice.
+    database.update_setting("new_game_collection", "Inbox")
+    sync("b")
+    payload = build_sync_backup("2099-01-01T00:00:00Z", "older-device")
+    del payload["settings"]["general"]["new_game_collection"]
+    (sync_file,) = folder.glob("*.json")
+    sync_file.write_text(json.dumps(payload), encoding="utf-8")
+    sync("b")
+    assert database.get_setting("sync_last_device") == "older-device"
+    assert database.get_new_game_collection() == "Inbox"

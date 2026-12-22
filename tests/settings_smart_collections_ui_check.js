@@ -7,6 +7,7 @@ async (page) => {
     "wlib-mock-settings",
     "wlib-mock-smart-collections",
     "wlib-library-view-state",
+    "wlib-mock-save-settings-fail",
   ];
   const previous = await page.evaluate((ks) => ks.map((k) => [k, localStorage.getItem(k)]), keys);
 
@@ -26,7 +27,7 @@ async (page) => {
     const smartGroup = page.getByRole("group", { name: "Smart" });
     await manualGroup.waitFor();
     await smartGroup.waitFor();
-    check(await manualGroup.getByText("Backlog", { exact: true }).count() === 1, "Manual group lists Backlog");
+    check(await manualGroup.locator(".settings-list-name", { hasText: /^Backlog$/ }).count() === 1, "Manual group lists Backlog");
     check(await smartGroup.getByText("Ren'Py now", { exact: true }).count() === 1, "Smart group lists Ren'Py now");
     check(await smartGroup.getByText("Binge", { exact: true }).count() === 1, "Smart group lists Binge");
 
@@ -68,7 +69,59 @@ async (page) => {
     }
     await searchInput.fill("");
 
-    return "PASS: Settings Manual/Smart collection groups, reorder, rename, delete, and search keywords";
+    // "Add new games to": None and the manual collections, never a smart one.
+    const openSettings = async () => {
+      await page.reload();
+      await page.getByRole("heading", { name: "Settings", exact: true }).waitFor();
+      await manualGroup.waitFor();
+    };
+    const select = manualGroup.getByLabel("Add new games to", { exact: true });
+    const options = () => select.locator("option").allTextContents();
+    const chosen = async (expected, when) => {
+      await page.waitForFunction((value) => document.querySelector("#settings-new-game-collection")?.value === value, expected)
+        .catch(async () => { throw new Error(`${when}: chosen ${JSON.stringify(await select.inputValue())}, expected ${JSON.stringify(expected)}`); });
+    };
+    check(JSON.stringify(await options()) === JSON.stringify(["None", "Backlog"]), `Choices: ${JSON.stringify(await options())}`);
+    await chosen("", "Default");
+    await select.selectOption("Backlog");
+    await manualGroup.getByText("Saved", { exact: true }).waitFor();
+    await openSettings();
+    await chosen("Backlog", "After a reload");
+
+    // The choice follows a rename, on the page and in the stored settings.
+    await manualGroup.getByRole("button", { name: "Rename Backlog", exact: true }).click();
+    await manualGroup.getByLabel("Rename Backlog").fill("Inbox");
+    await manualGroup.getByRole("button", { name: "Save", exact: true }).click();
+    await manualGroup.getByRole("button", { name: "Rename Inbox", exact: true }).waitFor();
+    await chosen("Inbox", "After a rename");
+    await openSettings();
+    await chosen("Inbox", "After a rename and a reload");
+
+    // A failed save shows at the control, keeps the earlier choice, and can run again.
+    await page.evaluate(() => localStorage.setItem("wlib-mock-save-settings-fail", "new_game_collection"));
+    await select.selectOption("");
+    const retry = manualGroup.getByRole("button", { name: /Try again/ });
+    await retry.waitFor();
+    await chosen("Inbox", "After a failed save");
+    check(await select.getAttribute("aria-invalid") === "true", "A failed save must mark the select");
+    await page.evaluate(() => localStorage.removeItem("wlib-mock-save-settings-fail"));
+    await retry.click();
+    await manualGroup.getByText("Saved", { exact: true }).waitFor();
+    await chosen("", "After Try again");
+    await select.selectOption("Inbox");
+    await manualGroup.getByText("Saved", { exact: true }).waitFor();
+
+    // Removing the chosen collection sets None, which is then the only choice.
+    await manualGroup.getByRole("button", { name: "Remove collection Inbox", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Remove", exact: true }).click();
+    await manualGroup.getByText("No manual collections yet.").waitFor();
+    await chosen("", "After a removal");
+    await openSettings();
+    await chosen("", "After a removal and a reload");
+    check(JSON.stringify(await options()) === JSON.stringify(["None"]), `Only None without manual collections: ${JSON.stringify(await options())}`);
+    check(await smartGroup.getByText("Ren'Py now", { exact: true }).count() === 1, "The smart collection is still there");
+
+    return "PASS: Settings Manual/Smart collection groups, reorder, rename, delete, search keywords, and Add new games to";
   } finally {
     await page.evaluate((items) => {
       for (const [key, value] of items) {

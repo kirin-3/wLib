@@ -4994,3 +4994,48 @@ def test_archive_install_succeeds_when_version_event_write_fails(
     assert res2["success"] is True
     assert len(db.list_game_launch_targets(gid)) == 1
     assert "Failed to record version event" in caplog.text
+
+
+def test_install_puts_only_a_new_game_in_collections(tmp_path, monkeypatch):
+    db = _isolated_db(tmp_path, monkeypatch)
+    from core.archive_install import install_archive
+
+    for name in ("Inbox", "Backlog", "Best of"):
+        db.create_collection(name)
+    db.update_setting("new_game_collection", "Inbox")
+
+    def install(title, version="1.0", **kwargs):
+        archive = tmp_path / f"{title}-{version}.zip"
+        _write_game_zip(archive, {f"{title}.exe": b"x"})
+        result = install_archive(
+            str(archive),
+            library_folder=str(tmp_path / "lib"),
+            pattern="{title}/{version}",
+            title=title,
+            version=version,
+            **kwargs,
+        )
+        assert result["success"] is True
+        return result["game_id"]
+
+    def members(game_id):
+        games = {game["id"]: game["collections"] for game in db.get_all_games()}
+        return games[game_id]
+
+    default = install("Default")
+    assert members(default) == ["Inbox"]
+    assert members(install("Empty", collections=[])) == []
+
+    def delete_backlog(stage):
+        if stage == "extracting" and "Backlog" in db.get_collections():
+            db.delete_collection("Backlog")
+
+    lost = install(
+        "Lost", collections=["Backlog", "Best of"], progress_cb=delete_backlog
+    )
+    assert db.get_collections() == ["Inbox", "Best of"]
+    assert members(lost) == ["Best of"]
+
+    # An update leaves the collections alone.
+    assert install("Default", "2.0", game_id=default, collections=["Best of"])
+    assert members(default) == ["Inbox"]

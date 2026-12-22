@@ -535,6 +535,8 @@ def test_extension_wishlist_saves_without_executable_and_rejects_duplicate(
 
     monkeypatch.setattr("core.database.DB_PATH", str(tmp_path / "wishlist.db"))
     api = Api()
+    assert api.create_collection("Inbox")["success"]
+    assert api.save_settings({"new_game_collection": "Inbox"})["success"]
     monkeypatch.setattr(
         api.scraper, "get_thread_metadata", lambda *_args: {"success": False}
     )
@@ -579,6 +581,7 @@ def test_extension_wishlist_saves_without_executable_and_rejects_duplicate(
     assert game["exe_path"] == ""
     assert game["engine"] == "Ren'Py"
     assert game["tags"] == "sandbox"
+    assert game["collections"] == ["Inbox"]
     assert ("wlib-refresh-library", None) in posted_events
 
     status, payload = send()

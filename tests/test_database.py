@@ -3900,3 +3900,38 @@ def test_updates_muted(archived, off):
     assert updates_muted(
         {"play_status": "Archived" if archived else "Playing", "update_checks_off": off}
     ) is (archived or off)
+
+
+def test_new_games_join_the_chosen_collection():
+    from core.database import create_collection, insert_wishlist_game
+
+    def members(game_id):
+        return next(g for g in get_all_games() if g["id"] == game_id)["collections"]
+
+    def wishlist(title):
+        with closing(get_connection()) as conn, conn:
+            return insert_wishlist_game(conn.cursor(), title=title, f95_url="")
+
+    create_collection("Inbox")
+    create_collection("Best of")
+    old = add_game("Before", "")
+    assert members(old) == []
+    assert members(wishlist("Before too")) == []
+
+    update_setting("new_game_collection", "inbox")
+    assert members(add_game("Default", "")) == ["Inbox"]
+    assert members(add_game("Installed", "/game")) == ["Inbox"]
+    assert members(wishlist("Wishlist")) == ["Inbox"]
+    assert members(add_game("List", "", collections=["best of", "Best of"])) == [
+        "Best of"
+    ]
+    assert members(add_game("Empty list", "", collections=[])) == []
+    assert members(add_game("Lost name", "", collections=["Gone", "Best of"])) == [
+        "Best of"
+    ]
+    assert members(old) == []
+
+    # A later change leaves the games where they are.
+    update_setting("new_game_collection", "")
+    assert members(add_game("None", "")) == []
+    assert sum(g["collections"] == ["Inbox"] for g in get_all_games()) == 3

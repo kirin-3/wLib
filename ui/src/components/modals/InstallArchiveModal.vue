@@ -638,6 +638,7 @@ const install = async (exeRelpath = "") => {
       rating: rating.value,
       f95_url: addingVersion.value ? "" : f95Url.value.trim(),
       ownership: target.value ? undefined : requestSeed.value?.ownership,
+      collections: target.value ? undefined : requestSeed.value?.collections,
       lc_url: target.value ? undefined : requestSeed.value?.lcUrl,
       lc_dismissed: target.value ? undefined : requestSeed.value?.lcDismissed,
       screenshots: target.value ? undefined : requestSeed.value?.screenshots,

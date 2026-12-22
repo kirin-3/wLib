@@ -63,7 +63,7 @@ export function addGameDraftKey(
   );
 }
 
-export type AddGameErrorField = "title" | "exe" | "ownership" | "f95" | "lc" | "site" | "bookmarks" | "form";
+export type AddGameErrorField = "title" | "exe" | "ownership" | "f95" | "lc" | "site" | "bookmarks" | "collections" | "form";
 
 /** A failed add, shown at the field it belongs to ("form": the dialog footer). */
 export interface AddGameError {
@@ -75,6 +75,8 @@ export interface AddGameError {
   value?: string | undefined;
   /** Unknown host candidate offered for explicit bookmark confirmation. */
   bookmarkCandidate?: BookmarkCandidate | undefined;
+  /** The ticked collection that no longer exists. */
+  collection?: string | undefined;
 }
 
 export interface AddGameAttempt {
@@ -115,6 +117,7 @@ export function addGameErrorFromResult(
     existing_game_id?: number | undefined;
     existing_title?: string | undefined;
     bookmark_candidate?: BookmarkCandidate | undefined;
+    collection?: string | undefined;
   },
   attempt: AddGameAttempt,
   games: readonly LibraryGame[],
@@ -142,6 +145,13 @@ export function addGameErrorFromResult(
   if (code === "invalid_personal_bookmarks") {
     return { field: "bookmarks", message: result.error || "Check your personal bookmarks." };
   }
+  if (code === "unknown_collection" || code === "invalid_collections") {
+    return {
+      field: "collections",
+      message: result.error || "A collection no longer exists.",
+      ...(result.collection ? { collection: result.collection } : {}),
+    };
+  }
   if (code === "invalid_f95_url") {
     return { field: "f95", message: F95_URL_ERROR, value: (attempt.f95_url ?? "").trim() };
   }
@@ -164,6 +174,35 @@ export function addGameErrorFromResult(
     };
   }
   return { field: "form", message: result.error ? `Could not add the game: ${result.error}` : ADD_GAME_FAILED };
+}
+
+const collectionKeys = (names: readonly string[]): string[] =>
+  [...new Set(names.map((name) => name.trim().toLowerCase()).filter(Boolean))].sort();
+
+/** The names of `ticked` that `list` still has, written and ordered as in `list`. */
+export function keepKnownCollections(ticked: readonly string[], list: readonly string[]): string[] {
+  const wanted = new Set(collectionKeys(ticked));
+  return list.filter((name) => wanted.has(name.trim().toLowerCase()));
+}
+
+/**
+ * The collections to send with a new game: undefined while the ticked names equal
+ * the collection for new games ("" for none), so the backend applies it itself.
+ */
+export function chosenCollections(ticked: readonly string[], newGameCollection: string): string[] | undefined {
+  const same = collectionKeys(ticked).join("\n") === collectionKeys([newGameCollection]).join("\n");
+  return same ? undefined : [...ticked];
+}
+
+/** The draft key entry of the collections: "" while they equal the default. */
+export function collectionsDraftValue(ticked: readonly string[], newGameCollection: string): string {
+  const chosen = chosenCollections(ticked, newGameCollection);
+  return chosen ? JSON.stringify(collectionKeys(chosen)) : "";
+}
+
+/** The state beside the closed "Collections" toggle. */
+export function collectionsSummary(ticked: readonly string[]): string {
+  return ticked.join(", ") || "None";
 }
 
 /** Normalize a title for advisory same-name comparisons in the loaded library. */

@@ -332,6 +332,7 @@ interface AddGamePayload {
   request_id?: string;
   entered_identities?: string[];
   dropped_cover_stage?: string;
+  collections?: string[];
 }
 
 interface PlaytimeTickDetail {
@@ -3923,6 +3924,7 @@ const handleAddGame = async (gameData: AddGamePayload) => {
         request_id: gameData.request_id,
         entered_identities: gameData.entered_identities,
         dropped_cover_stage: gameData.dropped_cover_stage,
+        collections: gameData.collections,
       },
     );
     if (result && result.success === false) {

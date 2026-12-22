@@ -154,6 +154,9 @@ const collectionList = ref<string[]>([]);
 const smartCollectionList = ref<LibraryFilterPreset[]>([]);
 const smartCollectionsLoaded = ref(false);
 const newCollectionName = ref("");
+// "Add new games to": one manual collection, "" for None. Rename and delete follow it, as in the backend.
+const newGameCollection = ref("");
+const newGameCollectionStatus = useSaveStatus();
 const collectionError = ref("");
 const renamingCollection = ref<{ kind: CollectionTabKind; name: string } | null>(null);
 const renameCollectionDraft = ref("");
@@ -1095,6 +1098,7 @@ const applySettings = (data: SettingsResponse) => {
   collectionList.value = [...(data.collections || [])];
   smartCollectionList.value = [...(data.library_filter_presets || [])];
   smartCollectionsLoaded.value = true;
+  if (newGameCollectionStatus.state.value !== "saving") newGameCollection.value = data.new_game_collection || "";
   urmPath.value = data.urm_rpa_path || "";
   protonPath.value = data.proton_path || "";
   prefixPath.value = data.wine_prefix_path || "";
@@ -1858,6 +1862,17 @@ const applyCollectionsResult = (result: CollectionsResponse) => {
   if (result.collections) collectionList.value = [...result.collections];
 };
 
+const saveNewGameCollection = async (event: Event) => {
+  const value = (event.target as HTMLSelectElement).value;
+  const previous = newGameCollection.value;
+  newGameCollection.value = value;
+  const saved = await saveNow(newGameCollectionStatus, { new_game_collection: value }, repeatChange(event, saveNewGameCollection));
+  if (!saved && newGameCollection.value === value) newGameCollection.value = previous;
+};
+const followNewGameCollection = (from: string, to: string) => {
+  if (newGameCollection.value.toLowerCase() === from.toLowerCase()) newGameCollection.value = to;
+};
+
 const addCollection = async () => {
   const name = newCollectionName.value.trim();
   if (!name) {
@@ -1962,6 +1977,7 @@ const commitCollectionRename = async () => {
   }
   const index = collectionIndex("manual", oldName);
   applyCollectionsResult(result);
+  followNewGameCollection(oldName, newName);
   closeCollectionRename(index);
 };
 
@@ -2034,6 +2050,7 @@ const removeCollection = async (name: string) => {
   }
   const index = collectionIndex("manual", name);
   applyCollectionsResult(result);
+  followNewGameCollection(name, "");
   collectionError.value = "";
   await focusAfterCollectionRemoval("manual", index);
 };
@@ -2736,7 +2753,7 @@ const browseUrm = async () => {
           </div>
         </SettingRow>
 
-        <SettingRow id="collections" data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves" v-show="settingsRowVisible('general-static-3')"
+        <SettingRow id="collections" data-settings-row="general-static-3" data-settings-bound data-keywords="smart collection smart collections saved filter saved filters tabs shelves new games default inbox" v-show="settingsRowVisible('general-static-3')"
           layout="stacked" label="Collections" control-id="settings-new-collection"
           help="Manual and smart collections, shown as tabs above the library. Changes apply right away.">
           <div class="space-y-4">
@@ -2815,6 +2832,20 @@ const browseUrm = async () => {
                     </button>
                   </div>
                 </template>
+              </div>
+              <div class="space-y-1">
+                <div class="flex items-center justify-between gap-2">
+                  <label for="settings-new-game-collection" class="settings-field-label">Add new games to</label>
+                  <FieldSaveFeedback part="status" :state="newGameCollectionStatus.state.value" :error="newGameCollectionStatus.error.value" />
+                </div>
+                <select id="settings-new-game-collection" class="settings-input w-full" :value="newGameCollection"
+                  :aria-invalid="newGameCollectionStatus.error.value ? 'true' : undefined" aria-describedby="settings-new-game-collection-help"
+                  :disabled="!!settingsLoadError || settingsLoading" @change="saveNewGameCollection">
+                  <option value="">None</option>
+                  <option v-for="name in collectionList" :key="name" :value="name">{{ name }}</option>
+                </select>
+                <p id="settings-new-game-collection-help" class="text-xs" style="color: var(--text-muted)">Every game you add goes into this collection, installed or not. Use it as an inbox and take games out when they are sorted. Games from sync, a backup or another launcher keep their own collections.</p>
+                <FieldSaveFeedback part="error" :state="newGameCollectionStatus.state.value" :error="newGameCollectionStatus.error.value" :retry="newGameCollectionStatus.retry.value" subject="Add new games to" />
               </div>
             </div>
 

@@ -9039,44 +9039,6 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   border-radius: 0.5rem;
 }
 
-.collection-chip {
-  display: inline-flex;
-  align-items: center;
-  min-height: 1.75rem;
-  line-height: 1;
-  padding: 0.3rem 0.55rem;
-  border: 1px dashed var(--border-hover);
-  border-radius: 0.5rem;
-  background: transparent;
-  color: var(--text-secondary);
-  font-size: 0.75rem;
-  font-weight: 600;
-  transition: background-color 0.15s ease, color 0.15s ease,
-    border-color 0.15s ease;
-}
-button.collection-chip {
-  min-height: var(--detail-target);
-  padding-inline: 0.75rem;
-}
-.collection-chip:hover {
-  background: var(--bg-overlay);
-  color: var(--text-primary);
-}
-.collection-chip:focus-visible {
-  outline: 2px solid var(--brand);
-  outline-offset: 2px;
-}
-.collection-chip-active {
-  background: var(--brand-glow);
-  border-style: solid;
-  border-color: color-mix(in srgb, var(--brand) 40%, transparent);
-  color: var(--brand-text);
-}
-.collection-chip-active:hover {
-  background: var(--brand-glow);
-  color: var(--brand-text);
-}
-
 .launch-btn {
   display: inline-flex;
   align-items: center;

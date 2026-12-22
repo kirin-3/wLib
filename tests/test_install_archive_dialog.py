@@ -2,10 +2,17 @@
 import os
 import shutil
 import subprocess
+import zipfile
 from pathlib import Path
 
 import pytest
 
+from core import database
+from core.api import Api
+from core.api_mixins.base import (
+    SOURCES_RESOLVED_ONCE_SETTING,
+    SOURCE_TAGS_MERGED_ONCE_SETTING,
+)
 from core.downloads import manager as download_manager
 
 UI = Path(__file__).resolve().parents[1] / "ui"
@@ -245,3 +252,71 @@ def test_release_typed_home_path_allows_deleting_staged_archive(
     manager.release("~/Game.zip")
     assert manager.delete_archive(str(archive))
     assert not archive.exists()
+
+
+@pytest.fixture
+def install_api(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[Api, dict[str, object]]:
+    database.init_db()
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    monkeypatch.setattr(Api, "_fetch_added_game_metadata", lambda *_args: None)
+    library = tmp_path / "library"
+    library.mkdir()
+    database.update_setting("library_folder", str(library))
+    for name in ("Inbox", "Backlog"):
+        _ = database.create_collection(name)
+    database.update_setting("new_game_collection", "Inbox")
+    archive = tmp_path / "Game.zip"
+    with zipfile.ZipFile(archive, "w") as game_zip:
+        game_zip.writestr("Game.exe", b"game")
+    return Api(), {"archive_path": str(archive), "title": "Game"}
+
+
+@pytest.mark.parametrize(
+    ("fields", "expected"),
+    [
+        ({}, ["Inbox"]),
+        ({"collections": []}, []),
+        ({"collections": ["backlog"]}, ["Backlog"]),
+    ],
+)
+def test_install_archive_gives_a_new_game_its_collections(
+    install_api: tuple[Api, dict[str, object]],
+    fields: dict[str, object],
+    expected: list[str],
+) -> None:
+    api, options = install_api
+    result = api.install_archive({**options, **fields})
+    assert result["success"] is True, result
+    assert database.get_all_games()[0]["collections"] == expected
+
+
+@pytest.mark.parametrize(
+    ("collections", "code"),
+    [(["Backlog", "Gone"], "unknown_collection"), ("Backlog", "invalid_collections")],
+)
+def test_install_archive_refuses_wrong_collections_before_unpacking(
+    install_api: tuple[Api, dict[str, object]], collections: object, code: str
+) -> None:
+    api, options = install_api
+    result = api.install_archive({**options, "collections": collections})
+    assert result["success"] is False
+    assert result["error_code"] == code
+    library = Path(database.get_setting("library_folder") or "")
+    assert list(library.iterdir()) == []
+    assert database.get_all_games() == []
+
+
+def test_install_archive_keeps_the_collections_of_an_existing_game(
+    install_api: tuple[Api, dict[str, object]],
+) -> None:
+    api, options = install_api
+    game_id = database.add_game("Game", "", collections=["Inbox"])
+    result = api.install_archive(
+        {**options, "game_id": game_id, "collections": ["Backlog", "Gone"]}
+    )
+    assert result["success"] is True, result
+    (game,) = database.get_all_games()
+    assert game["id"] == game_id and game["collections"] == ["Inbox"]

@@ -379,7 +379,7 @@ remains usable on its own. `add_game()` rechecks the selection at submit.
 
 ### Add game submit
 
-`add_game()` takes three more optional bridge arguments after
+`add_game()` takes more optional bridge arguments after
 `catalog_match` (older callers send none and are unchanged):
 
 - `cleared_fields`: `{field: hidden value}` for fields the user emptied on
@@ -400,6 +400,19 @@ remains usable on its own. `add_game()` rechecks the selection at submit.
   turned off now (`error_code: "site_off"` with `site`), and each key must be
   in the submission (`stale_selection`). Two different work IDs for the same
   site fail with `identity_conflict`. Site checks ignore case.
+- `dropped_cover_stage`: see "Desktop drops".
+- `collections` (last): the collections the user ticked, sent only when they
+  differ from the collection for new games. None means that default, an empty
+  list means no collection. Anything but a list of texts returns
+  `error_code: "invalid_collections"`. A name that does not exist returns
+  `unknown_collection` with the name in `collection`. Both are checked before
+  anything is written. When the add attaches to a library game (F95 or LC
+  thread), `add_chosen_collections()` adds the sent names except the
+  collection for new games and removes nothing; None changes nothing there.
+
+`install_archive()` reads the same `collections` key with the same checks,
+before it unpacks, and only without a `game_id`. An install into an existing
+game never changes its collections.
 
 An executable with no known installed version keeps that value empty.
 A catalog release can supply a reference version for a wishlist entry.
@@ -408,6 +421,23 @@ A catalog release can supply a reference version for a wishlist entry.
 eligible sites, LC rules and conflicts). Personal bookmarks are validated
 again (`validate_personal_bookmarks()`). Duplicates of an exact identity
 return `duplicate_url` with `existing_game_id`.
+
+### Collections of new games
+
+New `games` rows come from three places. The first two put the game in the
+collection chosen for new games (`new_game_collection`), read with the cursor
+of their own transaction. A new way to add games that uses one of them needs
+no extra code.
+
+- `database.add_game(collections=None)`: the bridge `add_game` (Add game,
+  pasted links, folder import, Discover, the extension) and archive installs.
+  A list replaces the default. Names that no longer exist are left out, so a
+  collection deleted during a long install does not fail the install.
+- `database.insert_wishlist_game()`: the F95 account import and the DLsite
+  purchase import. It always uses the default.
+- `_insert_game()` in `core/library_backup.py`: sync, restore and imports from
+  other launchers. It has no default, because these games bring their own
+  collections.
 
 ### Catalog match review
 

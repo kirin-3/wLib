@@ -36,7 +36,8 @@
     "cleared_fields",
     "request_id",
     "entered_identities",
-    "dropped_cover_stage"
+    "dropped_cover_stage",
+    "collections"
   ],
   "add_game_attachment": [
     "game_id",

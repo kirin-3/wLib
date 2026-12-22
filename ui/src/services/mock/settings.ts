@@ -47,6 +47,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   tag_colors: {},
   custom_play_statuses: [],
   collections: [],
+  new_game_collection: "",
   library_filter_presets: [],
   urm_rpa_path: "",
   proton_path: "",
@@ -249,6 +250,8 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     tag_colors: typeof source.tag_colors === "object" && source.tag_colors !== null
       ? Object.fromEntries(Object.entries(source.tag_colors).filter(([name, swatch]) => name.trim() && typeof swatch === "string" && ["red", "orange", "yellow", "green", "teal", "blue", "purple", "pink"].includes(swatch)).map(([name, swatch]) => [name.trim().toLowerCase(), swatch])) : {},
     collections: Array.isArray(source.collections) ? source.collections.filter((name): name is string => typeof name === "string") : [],
+    new_game_collection: Array.isArray(source.collections) && typeof source.new_game_collection === "string" && source.collections.includes(source.new_game_collection)
+      ? source.new_game_collection : "",
     library_filter_presets: normalizeMockFilterPresets(source.library_filter_presets),
     urm_rpa_path: typeof source.urm_rpa_path === "string" ? source.urm_rpa_path : "",
     proton_path: typeof source.proton_path === "string" ? source.proton_path : DEFAULT_MOCK_SETTINGS.proton_path,

@@ -868,6 +868,45 @@ fieldset:disabled .settings-field-label { color: var(--text-muted); }
 /* Two columns, or one when a column would get less than 17rem (also with large text or a large scale). */
 .settings-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); }
 
+/* A collection of a game: a label in the game window, a toggle button in Add game. */
+.collection-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 1.75rem;
+  line-height: 1;
+  padding: 0.3rem 0.55rem;
+  border: 1px dashed var(--border-hover);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.75rem;
+  font-weight: 600;
+  transition: background-color 0.15s ease, color 0.15s ease,
+    border-color 0.15s ease;
+}
+button.collection-chip {
+  min-height: var(--detail-target, 2.25rem);
+  padding-inline: 0.75rem;
+}
+.collection-chip:hover {
+  background: var(--bg-overlay);
+  color: var(--text-primary);
+}
+.collection-chip:focus-visible {
+  outline: 2px solid var(--brand);
+  outline-offset: 2px;
+}
+.collection-chip-active {
+  background: var(--brand-glow);
+  border-style: solid;
+  border-color: color-mix(in srgb, var(--brand) 40%, transparent);
+  color: var(--brand-text);
+}
+.collection-chip-active:hover {
+  background: var(--brand-glow);
+  color: var(--brand-text);
+}
+
 /* A text field with its buttons (Browse, Clear, Add). The buttons go under the field when it would get too small. */
 .settings-field-line { display: flex; flex-wrap: wrap; gap: 0.75rem; }
 .settings-field-line > .settings-input { flex: 1 1 12rem; }

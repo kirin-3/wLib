@@ -174,6 +174,7 @@ DEFAULT_LIBRARY_FOLDER_PATTERN = "{creator}/{title}/{version}"
 OWNERSHIP_REVIEW_CAPTURED_SETTING = "ownership_review_captured"
 OWNERSHIP_REVIEW_CANDIDATES_SETTING = "ownership_review_candidates"
 OWNERSHIP_REVIEW_DISMISSED_SETTING = "ownership_review_dismissed"
+NEW_GAME_COLLECTION_SETTING = "new_game_collection"
 GENERAL_SETTINGS_KEYS = (
     *lewdcorner.LC_SETTINGS,
     lewdcorner.LC_PLUS_MODE,
@@ -182,6 +183,9 @@ GENERAL_SETTINGS_KEYS = (
     "update_notifications",
     "custom_play_statuses",
     "collections",
+    # The collection that new games join: one name of `collections`, blank: none.
+    # wLib 1.3 and older ignore it.
+    NEW_GAME_COLLECTION_SETTING,
     "library_filter_presets",
     "tag_colors",
     "save_backup_keep",
@@ -2573,7 +2577,13 @@ def add_game(
     user_links: Sequence[Mapping[str, object]] = (),
     personal_bookmarks: object = None,
     ownership: str = "",
+    collections: Sequence[str] | None = None,
 ) -> int | None:
+    """Insert a game and return its ID.
+
+    ``collections``: None puts the game in the collection chosen for new games,
+    a list in exactly those collections. Names that no longer exist are left
+    out, so a long archive install still finishes."""
     # tags might be a list, so convert to comma-separated string if needed
     if isinstance(tags, list):
         tags = ", ".join(str(tag) for tag in tags)
@@ -2610,8 +2620,9 @@ def add_game(
             if personal_bookmarks is not None
             else "[]"
         )
+        stored_collections = json.dumps(_new_row_collections(cursor, collections))
         _ = cursor.execute(
-            "INSERT INTO games (title, original_title, exe_path, ownership, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots, personal_bookmarks) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO games (title, original_title, exe_path, ownership, f95_url, lc_url, lc_mode, lc_dismissed, version, cover_image_path, tags, rating, developer, engine, run_japanese_locale, run_wayland, auto_inject_ce, custom_prefix, proton_version, launch_mode, date_added, last_installed_at, play_status, command_line_args, sandbox_enabled, block_network, screenshots, personal_bookmarks, collections) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 title,
                 thread_detail_column_value("original_title", original_title),
@@ -2641,6 +2652,7 @@ def add_game(
                 _coerce_bool_int(block_network),
                 json.dumps(list(screenshots)),
                 stored_bookmarks,
+                stored_collections,
             ),
         )
         game_id = cursor.lastrowid
@@ -2686,6 +2698,7 @@ def insert_wishlist_game(
 
     ``f95_tags`` (the thread's tags, possibly empty) is the game's F95 tag
     baseline, so ``extra_tags`` count as user-added tags on later refreshes.
+    The game joins the collection chosen for new games.
     Raises ``sqlite3.IntegrityError`` when the thread is already in the library."""
     normalized_url = normalize_thread_url(f95_url)
     if normalized_url and find_matching_game_row(cursor, normalized_url) is not None:
@@ -2698,7 +2711,7 @@ def insert_wishlist_game(
     sandbox_enabled = _coerce_bool_int(sandbox_row[0] if sandbox_row else None)
     stored_ownership = parse_ownership(ownership) or OWNERSHIP_WISHLIST
     _ = cursor.execute(
-        "INSERT INTO games (title, exe_path, ownership, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
+        "INSERT INTO games (title, exe_path, ownership, f95_url, lc_url, lc_mode, version, cover_image_path, tags, f95_tags, rating, developer, engine, launch_mode, date_added, play_status, sandbox_enabled, thread_completed, collections, screenshots) VALUES (?, '', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '[]')",
         (
             title,
             stored_ownership,
@@ -2717,6 +2730,7 @@ def insert_wishlist_game(
             DEFAULT_PLAY_STATUS,
             sandbox_enabled,
             1 if thread_completed else 0,
+            json.dumps(_new_row_collections(cursor, None)),
         ),
     )
     game_id = cursor.lastrowid
@@ -6325,6 +6339,72 @@ def get_collections() -> list[str]:
     return _validated_collection_list(get_setting("collections"))
 
 
+def registered_collection(name: object, collections: Sequence[str]) -> str:
+    """The name as the collection list writes it, or "" when it is not there."""
+    key = str(name or "").strip().casefold()
+    return next((other for other in collections if other.casefold() == key), "")
+
+
+def get_new_game_collection() -> str:
+    """The collection that new games join; "" for none or a leftover name."""
+    return registered_collection(
+        get_setting(NEW_GAME_COLLECTION_SETTING), get_collections()
+    )
+
+
+def _stored_new_game_collection(cursor: sqlite3.Cursor) -> str:
+    _ = cursor.execute(
+        "SELECT value FROM settings WHERE key = ?", (NEW_GAME_COLLECTION_SETTING,)
+    )
+    row = cast(tuple[object, ...] | None, cursor.fetchone())
+    return "" if row is None else str(row[0] or "").strip()
+
+
+def _follow_new_game_collection(
+    cursor: sqlite3.Cursor, old_key: str, new_name: str
+) -> None:
+    """Keep the choice for new games on a renamed (or, with "", deleted) collection."""
+    if _stored_new_game_collection(cursor).casefold() == old_key:
+        _ = cursor.execute(
+            "UPDATE settings SET value = ? WHERE key = ?",
+            (new_name, NEW_GAME_COLLECTION_SETTING),
+        )
+
+
+def _new_row_collections(
+    cursor: sqlite3.Cursor, names: Sequence[str] | None
+) -> list[str]:
+    """Collections of a new row; None means the collection chosen for new games."""
+    collections = _read_collections(cursor)
+    if names is None:
+        names = [_stored_new_game_collection(cursor)]
+    found = (registered_collection(name, collections) for name in names)
+    return list(dict.fromkeys(name for name in found if name))
+
+
+def add_chosen_collections(game_id: int, names: Sequence[str]) -> None:
+    """Add a library game to the collections ticked for an add that attached to it.
+
+    The collection chosen for new games is left out, because the game is not
+    new. The game stays in every collection it is in."""
+    with closing(get_connection()) as conn:
+        _ = conn.execute("BEGIN IMMEDIATE")
+        cursor = conn.cursor()
+        members = _read_game_collections(cursor, game_id)
+        if members is None:
+            return
+        skipped = {name.casefold() for name in members}
+        skipped.update(name.casefold() for name in _new_row_collections(cursor, None))
+        added = [
+            name
+            for name in _new_row_collections(cursor, names)
+            if name.casefold() not in skipped
+        ]
+        if added:
+            _write_game_collections(cursor, game_id, [*members, *added])
+            conn.commit()
+
+
 def _validate_new_collection_name(name: object, collections: Sequence[str]) -> str:
     normalized = str(name or "").strip()
     if not 1 <= len(normalized) <= 40:
@@ -6479,6 +6559,7 @@ def rename_collection(old_name: object, new_name: object) -> list[str]:
                 new_normalized if name.casefold() == old_key else name for name in names
             ],
         )
+        _follow_new_game_collection(cursor, old_key, new_normalized)
         conn.commit()
     return collections
 
@@ -6498,6 +6579,7 @@ def delete_collection(name: object) -> list[str]:
         _rewrite_game_collection_memberships(
             cursor, lambda names: [name for name in names if name.casefold() != key]
         )
+        _follow_new_game_collection(cursor, key, "")
         conn.commit()
     return remaining
 

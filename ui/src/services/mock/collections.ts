@@ -31,6 +31,34 @@ export const rewriteMockGameCollections = (
   }
 };
 
-export const writeMockCollections = (collections: string[]): void => {
-  writeMockSettings({ ...readMockSettings(), collections });
+/** `renamed`: the collection for new games follows a renamed (or, with "", deleted) collection. */
+export const writeMockCollections = (collections: string[], renamed?: { from: string; to: string }): void => {
+  const settings = readMockSettings();
+  const follows = renamed && settings.new_game_collection.toLowerCase() === renamed.from.toLowerCase();
+  writeMockSettings({ ...settings, collections, ...(follows ? { new_game_collection: renamed.to } : {}) });
+};
+
+/** Mirrors `_checked_collections`: the collections of a new game, or the refusal. */
+export const checkMockNewGameCollections = (
+  raw: unknown,
+): { names: string[]; sent: boolean; problem?: Record<string, unknown> } => {
+  const { collections, new_game_collection } = readMockSettings();
+  if (raw === undefined || raw === null) {
+    return { names: new_game_collection ? [new_game_collection] : [], sent: false };
+  }
+  if (!Array.isArray(raw) || !raw.every((name): name is string => typeof name === "string")) {
+    return { names: [], sent: true, problem: { success: false, error: "The collections are not valid.", error_code: "invalid_collections" } };
+  }
+  const names: string[] = [];
+  for (const name of raw) {
+    const known = collections.find((entry) => entry.toLowerCase() === name.trim().toLowerCase());
+    if (!known) {
+      return {
+        names: [], sent: true,
+        problem: { success: false, error: `The collection '${name}' does not exist.`, error_code: "unknown_collection", collection: name },
+      };
+    }
+    if (!names.includes(known)) names.push(known);
+  }
+  return { names, sent: true };
 };

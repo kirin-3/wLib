@@ -616,3 +616,15 @@ def test_premium_metadata_stays_out_of_previews_and_drafts_without_access(
         )
     finally:
         api.source_resolver.shutdown()
+
+
+def test_a_discover_add_joins_the_collection_for_new_games(
+    tmp_path, monkeypatch
+) -> None:
+    api = _api(tmp_path, monkeypatch)
+    _ = database.create_collection("Inbox")
+    update_setting("new_game_collection", "Inbox")
+    result = api.add_discover_game("f95:100")
+    assert result["success"] and result["created"] is True
+    game = next(g for g in database.get_all_games() if g["id"] == result["game_id"])
+    assert game["collections"] == ["Inbox"]

@@ -8,6 +8,7 @@ from core.api import Api
 from core.database import (
     add_game,
     get_library_filter_presets,
+    get_new_game_collection,
     get_setting,
     init_db,
     update_setting,
@@ -255,3 +256,69 @@ def test_backup_settings_group_round_trips_collection_list():
     update_setting("collections", json.dumps(["Backlog", "Best of"]))
     payload = _get_settings_payload(("collections",))
     assert payload == {"collections": json.dumps(["Backlog", "Best of"])}
+
+
+def _choose_new_game_collection(api: Api, *names: str) -> None:
+    """Create the collections and choose the first one for new games."""
+    for name in names:
+        assert api.create_collection(name)["success"] is True
+    assert api.save_settings({"new_game_collection": names[0]})["success"] is True
+
+
+def test_the_new_game_collection_follows_rename_and_delete():
+    api = Api()
+    _choose_new_game_collection(api, "Inbox", "Backlog")
+    assert get_new_game_collection() == "Inbox"
+
+    # A change of letter case only, then a new name.
+    for name in ("INBOX", "New"):
+        assert api.rename_collection(get_new_game_collection(), name)["success"]
+        assert get_setting("new_game_collection") == name
+        assert api.get_settings()["new_game_collection"] == name
+    assert api.rename_collection("Backlog", "Later")["success"] is True
+    assert api.delete_collection("Later")["success"] is True
+    assert get_new_game_collection() == "New"
+
+    assert api.delete_collection("new")["success"] is True
+    assert get_setting("new_game_collection") == ""
+    assert api.get_settings()["new_game_collection"] == ""
+
+
+def test_a_leftover_new_game_collection_counts_as_none():
+    api = Api()
+    _choose_new_game_collection(api, "Inbox")
+    # What a sync with an older wLib leaves: the list changed, the choice did not.
+    update_setting("collections", json.dumps(["Backlog"]))
+    assert get_new_game_collection() == ""
+    assert api.get_settings()["new_game_collection"] == ""
+    game_id = add_game("Later", "")
+    games = {game["id"]: game for game in api.get_games()}
+    assert games[game_id]["collections"] == []
+
+
+def test_saving_the_new_game_collection():
+    api = Api()
+    assert api.get_settings()["new_game_collection"] == ""
+    _choose_new_game_collection(api, "Inbox", "Backlog")
+    # Stored with the letter case of the list.
+    assert api.save_settings({"new_game_collection": " backLOG "})["success"] is True
+    assert get_setting("new_game_collection") == "Backlog"
+    # A save of something else leaves the choice alone.
+    assert api.save_settings({"enable_logging": True})["success"] is True
+    assert get_setting("new_game_collection") == "Backlog"
+    assert api.save_settings({"new_game_collection": ""})["success"] is True
+    assert get_setting("new_game_collection") == ""
+
+
+@pytest.mark.parametrize("bad", ["Ghost", "Ren'Py now", 5, None, ["Inbox"]])
+def test_an_invalid_new_game_collection_writes_nothing(bad):
+    api = Api()
+    _choose_new_game_collection(api, "Inbox")
+    # A smart collection is a saved filter, not a collection games can join.
+    assert api.save_library_filter_presets([{"name": "Ren'Py now"}])["success"]
+    before = get_setting("enable_logging")
+    result = api.save_settings({"enable_logging": True, "new_game_collection": bad})
+    assert result["success"] is False
+    assert result["field"] == "new_game_collection"
+    assert get_setting("new_game_collection") == "Inbox"
+    assert get_setting("enable_logging") == before

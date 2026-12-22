@@ -238,3 +238,93 @@ def test_remote_lc_version_is_not_an_installed_version(
     assert result["success"] is True
     row = get_game(cast(int, result["id"]))
     assert row is not None and not row["version"]
+
+
+# --- Collections --------------------------------------------------------------
+
+
+@pytest.fixture
+def sorted_api(api: Api) -> Api:
+    """Collections "Inbox" (chosen for new games), "Backlog" and "Best of"."""
+    for name in ("Inbox", "Backlog", "Best of"):
+        assert api.create_collection(name)["success"]
+    update_setting("new_game_collection", "Inbox")
+    return api
+
+
+def _members(game_id: object) -> object:
+    return next(g for g in get_all_games() if g["id"] == game_id)["collections"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        ({}, ["Inbox"]),
+        ({"collections": None}, ["Inbox"]),
+        ({"collections": []}, []),
+        ({"collections": ["best OF", "Backlog", "Backlog"]}, ["Best of", "Backlog"]),
+    ],
+)
+def test_a_new_game_gets_the_ticked_collections(
+    sorted_api: Api, sent: dict[str, object], expected: list[str]
+) -> None:
+    result = _add(sorted_api, **sent)
+    assert result["success"] is True
+    assert _members(result["id"]) == expected
+
+
+@pytest.mark.parametrize("bad", ["Backlog", {"Backlog": True}, [1], ["Backlog", None]])
+def test_collections_are_checked(sorted_api: Api, bad: object) -> None:
+    result = _add(sorted_api, collections=bad)
+    assert result["error_code"] == "invalid_collections"
+    assert get_all_games() == []
+
+
+def test_an_unknown_collection_adds_no_game_and_can_be_sent_again(
+    sorted_api: Api,
+) -> None:
+    result = _add(sorted_api, collections=["Backlog", "Gone"], request_id="draft-c")
+    assert result["error_code"] == "unknown_collection"
+    assert result["collection"] == "Gone"
+    assert "Gone" in str(result["error"])
+    assert get_all_games() == []
+
+    first = _add(sorted_api, collections=["Backlog"], request_id="draft-c")
+    assert _members(first["id"]) == ["Backlog"]
+    # A retry of the same request returns the first result and changes nothing.
+    again = _add(sorted_api, collections=["Best of"], request_id="draft-c")
+    assert again["repeated"] is True and again["id"] == first["id"]
+    assert _members(first["id"]) == ["Backlog"]
+
+
+@pytest.mark.parametrize(
+    ("sent", "expected"),
+    [
+        ({}, ["Backlog"]),
+        ({"collections": []}, ["Backlog"]),
+        ({"collections": ["Inbox"]}, ["Backlog"]),
+        ({"collections": ["Inbox", "Best of", "Backlog"]}, ["Backlog", "Best of"]),
+    ],
+)
+@pytest.mark.parametrize("site", ["f95", "lc"])
+def test_an_attached_game_only_gains_the_collections_ticked_by_hand(
+    sorted_api: Api,
+    monkeypatch: pytest.MonkeyPatch,
+    site: str,
+    sent: dict[str, object],
+    expected: list[str],
+) -> None:
+    link = {"url": "https://www.dlsite.com/maniax/work/=/product_id/RJ123.html"}
+    thread = "https://f95zone.to/threads/101/"
+    if site == "f95":
+        existing = _add(sorted_api, "Work", links=[link], collections=["Backlog"])
+        result = _add(sorted_api, "Page", f95_url=thread, links=[link], **sent)
+    else:
+        monkeypatch.setattr("core.game_lookup.f95_for_lc", lambda _lc_id: "101")
+        existing = _add(sorted_api, "Work", f95_url=thread, collections=["Backlog"])
+        lc_url = "https://lewdcorner.com/threads/21/"
+        result = _add(sorted_api, "Page", lc_url=lc_url, **sent)
+        assert result["attached_lc"] is True
+    assert result["success"] is True and result["attached"] is True
+    assert result["id"] == existing["id"]
+    assert _members(existing["id"]) == expected

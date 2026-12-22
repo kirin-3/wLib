@@ -199,3 +199,10 @@ test("the old version choice never keeps a version the user did not pick", () =>
   assert.equal(resolveOldVersionChoice({ ...box, removable: false }), "leave");
   assert.equal(resolveOldVersionChoice({ ...box, choice: "keep" }), "remove");
 });
+
+test("a collection that is gone sends the user back to Add game", () => {
+  assert.equal(
+    formatInstallError({ error: "The collection 'Backlog' does not exist.", error_code: "unknown_collection" }),
+    "The collection 'Backlog' does not exist. Close this window to choose the collections again.",
+  );
+});

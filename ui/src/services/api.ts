@@ -338,6 +338,8 @@ export interface AddGameResponse extends ApiBasicResponse {
   existing_title?: string | undefined;
   /** Candidate bookmark returned when `error_code` is `unknown_site`. */
   bookmark_candidate?: BookmarkCandidate | undefined;
+  /** The missing collection when `error_code` is `unknown_collection`. */
+  collection?: string | undefined;
 }
 
 // finished_version is present only when the backend auto-filled it by
@@ -1377,6 +1379,8 @@ export interface ArchiveInstallOptions extends InstallModeOptions {
   expected_destination?: string | undefined;
   dropped_cover_stage?: string | undefined;
   ownership?: GameOwnership | undefined;
+  /** Collections of a new game; without it the game joins the collection for new games. */
+  collections?: string[] | undefined;
   target_id?: number | null | undefined;
   links?: (StoreLink | string)[] | undefined;
   personal_bookmarks?: PersonalBookmark[] | undefined;
@@ -2361,6 +2365,7 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   torrent_export_warning_accepted?: boolean;
   custom_play_statuses?: string[];
   collections?: string[];
+  new_game_collection?: string;
   library_filter_presets?: LibraryFilterPreset[];
   urm_rpa_path?: string;
   proton_path?: string;
@@ -2705,6 +2710,8 @@ export interface SettingsResponse extends GamescopeSettings {
   update_notifications?: boolean;
   custom_play_statuses: string[];
   collections: string[];
+  /** The manual collection that new games join; "" for none. In backups and sync. */
+  new_game_collection: string;
   library_filter_presets: LibraryFilterPreset[];
   urm_rpa_path: string;
   proton_path: string;
@@ -3798,6 +3805,8 @@ export interface AddGameExtra {
   request_id?: string | undefined;
   /** `site:id` keys the user chose in the shared input; each must still be allowed. */
   entered_identities?: string[] | undefined;
+  /** The ticked collections, only when they differ from the collection for new games. */
+  collections?: string[] | undefined;
 }
 
 /** How the shared Add game input was read (`lookup_add_game_input`). */
@@ -4367,7 +4376,8 @@ class ApiService {
           extra.cleared_fields ?? null,
           extra.request_id ?? null,
           extra.entered_identities ?? null,
-          ...(extra.dropped_cover_stage ? [extra.dropped_cover_stage] : []),
+          ...(extra.collections ? [extra.dropped_cover_stage || null, extra.collections]
+            : extra.dropped_cover_stage ? [extra.dropped_cover_stage] : []),
         ]
         : catalog_match ? [personal_bookmarks ?? null, catalog_match] :
           personal_bookmarks !== undefined ? [personal_bookmarks] : []),

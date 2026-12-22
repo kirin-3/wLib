@@ -1470,6 +1470,7 @@ class DownloadsMixin(ApiBase):
         # Share normal-add validation without changing the bridge's API surface.
         from core.api_mixins.library import (
             _SiteLinkError,  # pyright: ignore[reportPrivateUsage]
+            _checked_collections,  # pyright: ignore[reportPrivateUsage]
             _existing_site_links,  # pyright: ignore[reportPrivateUsage]
             _manual_site_links,  # pyright: ignore[reportPrivateUsage]
         )
@@ -1547,6 +1548,12 @@ class DownloadsMixin(ApiBase):
                 "error": "Ownership must be owned, wishlist, or unknown",
                 "error_code": "invalid_ownership",
             }
+        # The same goes for the collections of an existing game.
+        collections, problem = _checked_collections(
+            payload.get("collections") if game_id is None else None
+        )
+        if problem:
+            return problem
 
         title = str(payload.get("title") or "").strip()
         version = str(payload.get("version") or "").strip()
@@ -1659,6 +1666,7 @@ class DownloadsMixin(ApiBase):
                 rating=str(payload.get("rating") or ""),
                 lc_url=lc_url,
                 ownership=ownership,
+                collections=collections,
                 lc_dismissed=lc_dismissed
                 if lc_dismissed.isascii() and lc_dismissed.isdigit()
                 else "",

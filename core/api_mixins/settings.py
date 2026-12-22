@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, cast
 
 from core.database import (
+    NEW_GAME_COLLECTION_SETTING,
     RPGMAKER_LINUX_RUNNER_SETTING,
 )
 from core.host_platform import (
@@ -172,6 +173,7 @@ class SettingsMixin(ApiBase):
             get_custom_play_statuses,
             get_library_filter_presets,
             get_library_folders,
+            get_new_game_collection,
             get_previous_versions_keep,
             get_save_backup_keep,
             get_setting,
@@ -199,6 +201,7 @@ class SettingsMixin(ApiBase):
                 "wine_prefix_path": str(get_setting_fn("wine_prefix_path") or ""),
                 "custom_play_statuses": get_custom_play_statuses(),
                 "collections": get_collections(),
+                NEW_GAME_COLLECTION_SETTING: get_new_game_collection(),
                 "library_filter_presets": get_library_filter_presets(),
                 "tag_colors": get_tag_colors(),
                 "save_backup_keep": get_save_backup_keep() or "all",
@@ -502,8 +505,10 @@ class SettingsMixin(ApiBase):
             PREVIOUS_VERSIONS_KEEP_MAX,
             PREVIOUS_VERSIONS_KEEP_SETTING,
             SAVE_BACKUP_KEEP_MAX,
+            get_collections,
             get_setting,
             normalize_play_status,
+            registered_collection,
             update_settings,
         )
 
@@ -545,6 +550,24 @@ class SettingsMixin(ApiBase):
                     "error": "Graphics rendering must be Automatic or Software",
                 }
             rendering_value = cast(str, raw_rendering)
+        new_game_collection: str | None = None
+        if NEW_GAME_COLLECTION_SETTING in settings_map:
+            raw_collection = settings_map[NEW_GAME_COLLECTION_SETTING]
+            if not isinstance(raw_collection, str):
+                return {
+                    "success": False,
+                    "field": NEW_GAME_COLLECTION_SETTING,
+                    "error": "The collection for new games must be a name",
+                }
+            new_game_collection = registered_collection(
+                raw_collection, get_collections()
+            )
+            if raw_collection.strip() and not new_game_collection:
+                return {
+                    "success": False,
+                    "field": NEW_GAME_COLLECTION_SETTING,
+                    "error": f"Collection '{raw_collection.strip()}' does not exist",
+                }
         # Device-local link browser settings (design D8): length limit, no
         # control characters, boolean/"true"/"false" for the private switch.
         link_browser_updates: dict[str, str] = {}
@@ -1113,6 +1136,8 @@ class SettingsMixin(ApiBase):
             pending.update(gamescope_values)
             if display_value is not None:
                 pending[display_key] = display_value
+            if new_game_collection is not None:
+                pending[NEW_GAME_COLLECTION_SETTING] = new_game_collection
             update_settings(
                 pending,
                 custom_play_statuses=custom_statuses

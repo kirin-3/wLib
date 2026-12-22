@@ -16,8 +16,12 @@ import {
   addGameVersionHint,
   addedGameMessage,
   catalogFilledNames,
+  chosenCollections,
+  collectionsDraftValue,
+  collectionsSummary,
   displayVersion,
   joinNames,
+  keepKnownCollections,
   launchOptionsChanged,
   launchOptionsSummary,
   normalizeTitleKey,
@@ -304,4 +308,47 @@ test("the Add game controller hints name Menu as Save", () => {
     { button: "Menu", label: "Save" },
   );
   assert.deepEqual(ADD_GAME_CONTROLLER_HINTS.map((hint) => hint.button), ["A", "B", "Menu"]);
+});
+
+test("collections are sent only when they differ from the collection for new games", () => {
+  assert.equal(chosenCollections([], ""), undefined);
+  assert.equal(chosenCollections(["Inbox"], "inbox"), undefined);
+  // An unticked default is a choice: an empty list, not "nothing".
+  assert.deepEqual(chosenCollections([], "Inbox"), []);
+  assert.deepEqual(chosenCollections(["Backlog"], ""), ["Backlog"]);
+  assert.deepEqual(chosenCollections(["Inbox", "Backlog"], "Inbox"), ["Inbox", "Backlog"]);
+});
+
+test("the draft value of the collections changes only with a real change", () => {
+  assert.equal(collectionsDraftValue([], ""), "");
+  assert.equal(collectionsDraftValue(["Inbox"], "INBOX"), "");
+  assert.notEqual(collectionsDraftValue([], "Inbox"), "");
+  assert.equal(collectionsDraftValue(["B", "a"], ""), collectionsDraftValue(["A", "b"], ""));
+  const key = (ticked: string[]) => addGameDraftKey({ title: "", collections: collectionsDraftValue(ticked, "Inbox") });
+  assert.equal(key(["Inbox"]), addGameDraftKey({ title: "", collections: "" }));
+  assert.notEqual(key(["Inbox"]), key(["Inbox", "Backlog"]));
+});
+
+test("lost collections are dropped and the rest follow the list", () => {
+  assert.deepEqual(keepKnownCollections(["best of", "Gone", "Backlog"], ["Backlog", "Inbox", "Best of"]), ["Backlog", "Best of"]);
+  assert.deepEqual(keepKnownCollections([""], ["Backlog"]), []);
+});
+
+test("collectionsSummary names the ticked collections", () => {
+  assert.equal(collectionsSummary([]), "None");
+  assert.equal(collectionsSummary(["Inbox"]), "Inbox");
+  assert.equal(collectionsSummary(["Inbox", "Best of"]), "Inbox, Best of");
+});
+
+test("a missing collection shows at the Collections group", () => {
+  assert.deepEqual(
+    addGameErrorFromResult(
+      { error: "The collection 'Backlog' does not exist.", error_code: "unknown_collection", collection: "Backlog" }, {}, [],
+    ),
+    { field: "collections", message: "The collection 'Backlog' does not exist.", collection: "Backlog" },
+  );
+  assert.deepEqual(
+    addGameErrorFromResult({ error: "The collections are not valid.", error_code: "invalid_collections" }, {}, []),
+    { field: "collections", message: "The collections are not valid." },
+  );
 });

@@ -1417,11 +1417,13 @@ async function mountModal(stubs: StubApi) {
   await router.push("/");
   await router.isReady();
   const isOpen = ref(true);
+  const error = ref<Record<string, unknown> | null>(null);
   const saved: Record<string, unknown>[] = [];
   const Host = defineComponent({
     setup() {
       return () => h(AddGameModal, {
         modelValue: isOpen.value,
+        error: error.value,
         "onUpdate:modelValue": (value: boolean) => { isOpen.value = value; },
         onSave: (payload: Record<string, unknown>) => { saved.push(payload); },
       });
@@ -1461,7 +1463,7 @@ async function mountModal(stubs: StubApi) {
   };
   const archiveRequests = () => events.filter((event) => event.type === "wlib-install-archive") as CustomEvent<InstallArchiveRequest>[];
   return {
-    root, findById, setInput, key, optionLabels, save, saved, isOpen, handoff, archiveRequests,
+    root, findById, setInput, key, optionLabels, save, saved, isOpen, error, handoff, archiveRequests,
     cleanup: async () => {
       app.unmount();
       await server.close();
@@ -1853,6 +1855,226 @@ test("AddGameModal blocks normal Save during a paste and lets the user repair on
     await pasteConfirm(ctx.root);
     assert.deepEqual(sent, [["https://store.steampowered.com/app/1/"], ["https://vndb.org/v2"], ["https://vndb.org/v3"]]);
     assert.deepEqual(rowStatus(ctx.root), ["added", "added", "idle", "idle"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+// --- Collections ---------------------------------------------------------------
+
+const collectionSettings = {
+  lc_enabled: false,
+  collections: ["Inbox", "Backlog", "Best of"],
+  new_game_collection: "Inbox",
+  library_filter_presets: [],
+};
+
+// The form reads the collections when it opens, so open it again after the mount.
+async function reopen(ctx: Awaited<ReturnType<typeof mountModal>>) {
+  ctx.isOpen.value = false;
+  await nextTick();
+  ctx.isOpen.value = true;
+  await nextTick();
+  await sleep(10);
+}
+const collectionGroup = (root: NodeStub) => walkNodes(root).find((node) => "data-add-game-collections" in node.props)!;
+const collectionToggle = (root: NodeStub) => walkNodes(collectionGroup(root)).find((node) => "aria-expanded" in node.props)!;
+const collectionChips = (root: NodeStub) => walkNodes(collectionGroup(root)).filter((node) => "aria-pressed" in node.props);
+// The name is the last child; before it stands the check mark or its empty placeholder.
+const chipName = (chip: NodeStub) => textOf(chip.children.at(-1)!).trim();
+const ticked = (root: NodeStub) =>
+  collectionChips(root).filter((node) => node.props["aria-pressed"] === true).map(chipName);
+const clickChip = async (root: NodeStub, name: string) => {
+  const chip = collectionChips(root).find((node) => chipName(node) === name);
+  assert.ok(chip, `collection ${name}`);
+  (chip.props.onClick as () => void)();
+  await nextTick();
+};
+
+test("AddGameModal ticks the collection for new games and sends only a changed choice", async () => {
+  const ctx = await mountModal({ get_settings: async () => collectionSettings });
+  try {
+    await reopen(ctx);
+    assert.equal(collectionToggle(ctx.root).props["aria-expanded"], false);
+    assert.equal(textOf(collectionToggle(ctx.root)).trim(), "CollectionsInbox");
+    assert.deepEqual(ticked(ctx.root), ["Inbox"]);
+
+    const saveAs = async (title: string) => {
+      ctx.setInput(ctx.findById("add-game-title")!, title);
+      await nextTick();
+      await ctx.save();
+      const payload = ctx.saved.at(-1)!;
+      assert.equal(payload.title, title);
+      // LibraryView closes the form after a successful add.
+      await reopen(ctx);
+      assert.deepEqual(ticked(ctx.root), ["Inbox"], "each new draft starts with the default");
+      return payload;
+    };
+    assert.equal("collections" in (await saveAs("Unchanged")), false);
+
+    await clickChip(ctx.root, "Inbox");
+    assert.equal(textOf(collectionToggle(ctx.root)).trim(), "CollectionsNone");
+    assert.deepEqual((await saveAs("Unticked")).collections, []);
+
+    await clickChip(ctx.root, "Best of");
+    await clickChip(ctx.root, "Backlog");
+    assert.deepEqual((await saveAs("Three")).collections, ["Inbox", "Backlog", "Best of"]);
+
+    // Ticked and unticked again: nothing to send.
+    await clickChip(ctx.root, "Backlog");
+    await clickChip(ctx.root, "Backlog");
+    assert.equal("collections" in (await saveAs("Back to the default")), false);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal sends the ticked collections with each pasted row", async () => {
+  const sent: unknown[][] = [];
+  const ctx = await mountModal({
+    get_settings: async () => collectionSettings,
+    lookup_add_game_input: async () => pasteRowsReply,
+    add_game: async (...args: unknown[]) => { sent.push(args); return { success: true, id: sent.length }; },
+  });
+  try {
+    await reopen(ctx);
+    await clickChip(ctx.root, "Backlog");
+    await openPaste(ctx);
+    await pasteMode(ctx.root, "separate");
+    for (const input of walkNodes(ctx.root).filter((n) => String(n.props["aria-label"]).startsWith("Title for"))) ctx.setInput(input, "Game");
+    await nextTick();
+    await pasteConfirm(ctx.root);
+    assert.equal(sent.length, 2);
+    for (const args of sent) assert.deepEqual(args[33], ["Inbox", "Backlog"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal gives the ticks to the archive installer and gets them back", async () => {
+  let settings = collectionSettings;
+  const ctx = await mountModal({ get_settings: async () => settings });
+  const install = async () => {
+    const button = walkNodes(ctx.root).find((node) => node.type === "button" && textOf(node).includes("Install from archive"))!;
+    await (button.props.onClick as () => Promise<void>)();
+    await nextTick();
+    return ctx.archiveRequests().at(-1)!.detail.seed;
+  };
+  try {
+    await reopen(ctx);
+    ctx.setInput(ctx.findById("add-game-title")!, "Game");
+    await nextTick();
+    const unchanged = await install();
+    assert.ok(unchanged && !("collections" in unchanged), "the default is left to the backend");
+    ctx.handoff(false);
+    await sleep(10);
+
+    await clickChip(ctx.root, "Inbox");
+    await clickChip(ctx.root, "Backlog");
+    assert.deepEqual((await install())?.collections, ["Backlog"]);
+    ctx.handoff(false);
+    await sleep(10);
+    assert.equal(ctx.isOpen.value, true);
+    assert.deepEqual(ticked(ctx.root), ["Backlog"]);
+    assert.equal(ctx.findById("add-game-title")?.value, "Game");
+
+    // A collection that was deleted during the install is not ticked any more.
+    await clickChip(ctx.root, "Best of");
+    await install();
+    settings = { ...collectionSettings, collections: ["Inbox", "Best of"] };
+    ctx.handoff(false);
+    await sleep(10);
+    assert.deepEqual(ticked(ctx.root), ["Best of"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal can save when the collections do not load, and never sends a list then", async () => {
+  let fails = true;
+  const ctx = await mountModal({
+    get_settings: async () => {
+      if (fails) throw new Error("bridge");
+      return collectionSettings;
+    },
+  });
+  try {
+    await reopen(ctx);
+    assert.match(textOf(collectionGroup(ctx.root)), /Could not load the collections/);
+    ctx.setInput(ctx.findById("add-game-title")!, "Game");
+    await nextTick();
+    await ctx.save();
+    assert.equal(ctx.saved.length, 1);
+    assert.equal("collections" in ctx.saved[0]!, false);
+
+    fails = false;
+    const retry = walkNodes(collectionGroup(ctx.root)).find((node) => textOf(node) === "Try again")!;
+    (retry.props.onClick as () => void)();
+    await sleep(10);
+    assert.deepEqual(ticked(ctx.root), ["Inbox"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal creates and ticks a collection, and keeps an unfinished name", async () => {
+  const created: unknown[] = [];
+  const ctx = await mountModal({
+    get_settings: async () => ({ ...collectionSettings, library_filter_presets: [{ name: "Ren'Py now" }] }),
+    create_collection: async (name: string) => {
+      created.push(name);
+      return name === "backlog"
+        ? { success: false, error: "A collection named 'backlog' already exists" }
+        : { success: true, collections: [...collectionSettings.collections, name] };
+    },
+  });
+  try {
+    await reopen(ctx);
+    assert.match(textOf(collectionGroup(ctx.root)), /Smart collections are not listed/);
+    ctx.setInput(ctx.findById("add-game-title")!, "Game");
+    const add = async (name: string) => {
+      ctx.setInput(ctx.findById("add-game-new-collection")!, name);
+      await nextTick();
+      ctx.key(ctx.findById("add-game-new-collection")!, "Enter");
+      await sleep(5);
+    };
+    await add("backlog");
+    assert.match(textOf(ctx.findById("add-game-new-collection-error")!), /already exists/);
+    assert.equal(ctx.findById("add-game-title")?.value, "Game");
+    // Save does not drop the typed name.
+    await ctx.save();
+    assert.equal(ctx.saved.length, 0);
+
+    await add("To translate");
+    assert.deepEqual(created, ["backlog", "To translate"]);
+    assert.deepEqual(ticked(ctx.root), ["Inbox", "To translate"]);
+    assert.equal(ctx.findById("add-game-new-collection")?.value, "");
+    await ctx.save();
+    assert.deepEqual(ctx.saved[0]!.collections, ["Inbox", "To translate"]);
+  } finally {
+    await ctx.cleanup();
+  }
+});
+
+test("AddGameModal shows a missing collection, unticks it and saves without it", async () => {
+  let settings = collectionSettings;
+  const ctx = await mountModal({ get_settings: async () => settings });
+  try {
+    await reopen(ctx);
+    ctx.setInput(ctx.findById("add-game-title")!, "Game");
+    await clickChip(ctx.root, "Backlog");
+    await clickChip(ctx.root, "Best of");
+    await ctx.save();
+    settings = { ...collectionSettings, collections: ["Inbox", "Best of", "Fresh"] };
+    ctx.error.value = { field: "collections", message: "The collection 'Backlog' does not exist.", collection: "Backlog" };
+    await nextTick();
+    await sleep(10);
+    assert.equal(collectionToggle(ctx.root).props["aria-expanded"], true);
+    assert.match(textOf(collectionGroup(ctx.root)), /The collection 'Backlog' does not exist\./);
+    assert.deepEqual(collectionChips(ctx.root).map(chipName), ["Inbox", "Best of", "Fresh"]);
+    assert.equal(ctx.findById("add-game-title")?.value, "Game");
+    await ctx.save();
+    assert.deepEqual(ctx.saved.at(-1)!.collections, ["Inbox", "Best of"]);
   } finally {
     await ctx.cleanup();
   }
