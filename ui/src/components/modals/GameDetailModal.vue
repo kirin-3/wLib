@@ -22,8 +22,9 @@ import GameMetadataLocks from "../GameMetadataLocks.vue";
 import FieldLockMark from "../FieldLockMark.vue";
 import GameCoverPicker from "../GameCoverPicker.vue";
 import { contentLabel } from "../../utils/galleryChoice";
+import CoverBackdrop, { type LoadedCover } from "../CoverBackdrop.vue";
 import CoverPlaceholder from "../CoverPlaceholder.vue";
-import { ref, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Component, type Ref } from "vue";
+import { ref, shallowRef, useTemplateRef, watch, computed, nextTick, onMounted, onBeforeUnmount, type Component, type Ref } from "vue";
 import { useEventListener } from "../../composables/useEventListener";
 import { useRouter } from "vue-router";
 import { sandboxSwitchState, networkSwitchState } from "../../utils/sandbox";
@@ -2095,7 +2096,8 @@ const getEngineBadgeStyle = (value: EngineOption): string => {
     return "background: var(--bg-overlay); border: 1px solid var(--border); color: var(--text-secondary)";
   }
   const rgb = ENGINE_HUES[value];
-  return `background: rgba(${rgb}, 0.16); border: 1px solid rgba(${rgb}, 0.36); color: color-mix(in srgb, rgb(${rgb}) 55%, var(--text-primary))`;
+  // Solid, because the chip stands on the cover backdrop.
+  return `background: color-mix(in srgb, rgb(${rgb}) 16%, var(--bg-surface)); border: 1px solid rgba(${rgb}, 0.36); color: color-mix(in srgb, rgb(${rgb}) 55%, var(--text-primary))`;
 };
 
 const selectedEngineStyle = computed(() => getEngineBadgeStyle(engine.value));
@@ -2286,8 +2288,16 @@ watch(displayedCover, () => { coverImageFailed.value = false; });
 const coverFit = ref<"cover" | "contain">("cover");
 const onCoverLoad = (event: Event) => {
   const image = event.currentTarget;
-  if (image instanceof HTMLImageElement) coverFit.value = detailCoverFit(image.naturalWidth, image.naturalHeight);
+  if (!(image instanceof HTMLImageElement)) return;
+  coverFit.value = detailCoverFit(image.naturalWidth, image.naturalHeight);
+  // A dropped cover is only a preview until "Use this cover".
+  if (!droppedCover.value) loadedCover.value = { image, src: displayedCover.value };
 };
+// The header backdrop: only for the cover that shows now, so a failed or missing cover leaves the plain window color.
+const loadedCover = shallowRef<LoadedCover | null>(null);
+const backdropCover = computed(() =>
+  hasCoverImage.value && loadedCover.value?.src === displayedCover.value ? loadedCover.value : null,
+);
 
 const steamState = ref<{success?: boolean; state?: string; marked?: boolean; mode?: string; eligible?: boolean; reason?: string}>({});
 const refreshSteamState = async () => {
@@ -4613,7 +4623,6 @@ const removeAttachment = async (name: string) => {
           aria-label="Close"
           title="Close (Esc)"
           class="modal-close-btn transition-colors"
-          style="color: var(--text-muted); background: var(--bg-raised); border: 1px solid var(--border)"
         >
           <IconX class="ui-action-icon" />
         </button>
@@ -4646,6 +4655,7 @@ const removeAttachment = async (name: string) => {
       </div>
 
       <header ref="detailHeader" class="detail-header px-6 py-5">
+        <CoverBackdrop :cover="backdropCover" />
         <div class="game-header">
           <div v-if="droppedCover" class="game-cover game-cover--dropped" data-testid="detail-dropped-cover">
             <img :src="droppedCover.previewUrl" :alt="`New cover for ${title || game.title}`" :style="{ objectFit: coverFit }" @load="onCoverLoad" />
@@ -7237,9 +7247,10 @@ const removeAttachment = async (name: string) => {
 
 <style scoped>
 .favorite-toggle { display: inline-flex; align-items: center; justify-content: center; min-width: 2.375rem; padding-inline: .5rem; color: var(--text-muted); }
-.favorite-toggle--on { color: var(--favorite); border-color: color-mix(in srgb, var(--favorite) 45%, transparent); background: color-mix(in srgb, var(--favorite) 14%, transparent); }
-.play-status-menu :deep(.menu-button-toggle) { border-color: var(--ui-status-border, var(--border)); background: var(--ui-status-bg, var(--bg-raised)); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
-.play-status-menu :deep(.menu-button-toggle:hover:not(:disabled)) { border-color: var(--ui-status-text, var(--border-hover)); background: var(--ui-status-bg, var(--bg-overlay)); }
+.favorite-toggle--on { color: var(--favorite); background: color-mix(in srgb, var(--favorite) 14%, var(--bg-surface)); }
+/* The tint lies on a solid fill: the menu stands on the cover backdrop. */
+.play-status-menu :deep(.menu-button-toggle) { border-color: var(--ui-status-border, var(--border)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-surface); color: var(--ui-status-text, var(--text-secondary)); font-weight: 600; }
+.play-status-menu :deep(.menu-button-toggle:hover:not(:disabled)) { border-color: var(--ui-status-text, var(--border-hover)); background: linear-gradient(var(--ui-status-bg, transparent), var(--ui-status-bg, transparent)), var(--bg-raised); }
 .header-popover-anchor { position: relative; }
 .header-popover { position: absolute; z-index: 30; top: calc(100% + .3rem); padding: .5rem; min-width: 14rem; border: 1px solid var(--border); border-radius: .5rem; background: var(--bg-surface); box-shadow: 0 6px 20px #0003; }
 .actions-popover { right: 0; }
@@ -7268,11 +7279,12 @@ const removeAttachment = async (name: string) => {
   padding: 0.25rem 0.625rem;
   border: 1px solid var(--border);
   border-radius: 0.375rem;
+  background: var(--bg-surface);
   font-size: 0.75rem;
   color: var(--text-secondary);
 }
-.update-check-status--success { border-color: var(--success-border); background: var(--success-bg); color: var(--success-text); }
-.update-check-status--error { border-color: var(--danger-border); background: var(--danger-bg); color: var(--danger-text); }
+.update-check-status--success { border-color: var(--success-border); background: linear-gradient(var(--success-bg), var(--success-bg)), var(--bg-surface); color: var(--success-text); }
+.update-check-status--error { border-color: var(--danger-border); background: linear-gradient(var(--danger-bg), var(--danger-bg)), var(--bg-surface); color: var(--danger-text); }
 .update-check-status-icon { width: 0.875rem; height: 0.875rem; flex-shrink: 0; }
 
 /* Launch > Integrations: three small groups inside one disclosure. */
@@ -7372,11 +7384,36 @@ const removeAttachment = async (name: string) => {
 .journal-event-date {
   color: var(--text-secondary);
 }
-.detail-header,
+.detail-header {
+  position: relative;
+  flex-shrink: 0;
+}
 .detail-tabs {
   flex-shrink: 0;
   border-bottom: 1px solid var(--border);
 }
+
+/* Controls on the cover backdrop: solid fills, and an edge of 3:1 or more on the brightest (light theme: darkest)
+   backdrop. --border-control only reaches 3:1 on the plain fills. The toolbar keeps them over the compact bar. */
+.detail-header,
+.detail-toolbar {
+  --header-edge: var(--text-muted);
+}
+.detail-toolbar :is(.modal-toolbar-action, .modal-close-btn),
+.game-actions .modal-toolbar-action,
+.game-actions button.collection-chip {
+  border: 1px solid var(--header-edge);
+  background-color: var(--bg-raised);
+}
+.detail-toolbar :is(.modal-toolbar-action, .modal-close-btn):hover,
+.game-actions :is(.modal-toolbar-action, button.collection-chip):hover {
+  border-color: var(--text-secondary);
+  background-color: var(--bg-overlay);
+}
+.detail-toolbar .modal-close-btn { color: var(--text-secondary); }
+.game-actions .ownership-menu :deep(.menu-button-trigger) { border-color: var(--header-edge); }
+.game-actions .play-status-menu :deep(.menu-button-toggle) { border-color: color-mix(in srgb, var(--ui-status-text, var(--header-edge)) 80%, var(--text-primary)); }
+.game-badges .header-collection { background: linear-gradient(var(--brand-glow), var(--brand-glow)), var(--bg-surface); }
 
 /* Sizes the header layout reads. Coarse pointers and TV mode get 44px targets. */
 .detail-modal {
@@ -7542,7 +7579,9 @@ const removeAttachment = async (name: string) => {
 /* The cover stands beside the title and the badges; the action row takes the full
    width under both, so a wide cover never makes the actions wrap. */
 .game-header {
-  --detail-cover-w: 11rem;
+  /* Over the backdrop, and no stacking context, so the menus still open over the tabs. */
+  position: relative;
+  --detail-cover-w: 12rem;
   display: grid;
   grid-template: auto auto 1fr auto / var(--detail-cover-w) minmax(0, 1fr);
   column-gap: 1.25rem;
@@ -7564,9 +7603,9 @@ const removeAttachment = async (name: string) => {
 .dropped-cover-bar { grid-row: 2; }
 .game-badges { grid-row: 3; align-self: start; }
 .game-actions { grid-area: 4 / 1 / 5 / 3; }
-/* A wide dialog has room for a larger cover with the actions beside it. */
+/* A wide dialog has room for a larger cover and title, with the actions beside the cover. */
 @container game-detail (min-width: 66rem) {
-  .game-header { --detail-cover-w: 16rem; }
+  .game-header { --detail-cover-w: 20rem; }
   .game-cover { grid-row-end: 5; }
   .game-actions { grid-column-start: 2; }
 }
@@ -7644,16 +7683,23 @@ const removeAttachment = async (name: string) => {
 
 .game-title {
   /* Centers the first line on the 2.375rem favorite and actions buttons. */
-  padding-top: 0.3rem;
-  font-size: 1.375rem;
+  padding-top: 0.25rem;
+  font-size: 1.5rem;
   font-weight: 700;
-  line-height: 1.3;
+  line-height: 1.25;
   color: var(--text-primary);
   overflow-wrap: anywhere;
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+@container game-detail (min-width: 66rem) {
+  .game-title {
+    padding-top: 0;
+    font-size: 1.875rem;
+  }
 }
 
 /* A low dialog (TV mode on a Steam Deck, a small window, a large interface scale):
@@ -7773,6 +7819,13 @@ const removeAttachment = async (name: string) => {
   color: var(--text-secondary);
 }
 
+/* Red text needs a solid fill on the cover backdrop. */
+p.dropped-cover-bar {
+  padding: 0.375rem 0.625rem;
+  border-radius: 0.375rem;
+  background: var(--bg-surface);
+}
+
 /* "0.8.2 → 0.9.1", as in the Updates rows: text only, so it does not look like a
    button. A long version wraps to two lines before it is cut; the title has it all. */
 .version-change {
@@ -7799,7 +7852,7 @@ const removeAttachment = async (name: string) => {
   color: var(--success-text);
 }
 .version-change-arrow {
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 
 /* What the last update check found, with Check now beside it. */
@@ -7820,7 +7873,7 @@ const removeAttachment = async (name: string) => {
   width: 1.625rem;
   height: 1.625rem;
   border-radius: 0.375rem;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
 /* The full target size without a taller badge row. */
 .check-now::after {
