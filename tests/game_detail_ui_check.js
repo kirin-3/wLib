@@ -83,7 +83,7 @@ async (page) => {
     check(JSON.stringify((await headerRow.getByRole("button").allInnerTexts()).map(text => text.trim())) === JSON.stringify(["Not started", "Owned", "Open F95 thread"]), "The header row must hold only play status, ownership and Open F95 thread");
     await dialog.getByRole("button", { name: "More actions" }).click();
     const moreItems = (await dialog.getByRole("menu", { name: "Game actions" }).getByRole("menuitem").allInnerTexts()).map(text => text.trim());
-    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Copy F95 thread link", "Open folder", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
+    check(JSON.stringify(moreItems) === JSON.stringify(["Check for updates", "Stop checking for updates", "Copy F95 thread link", "Open folder", "Move…", "Uninstall…", "Remove from library"]), `More menu items: ${moreItems}`);
     check(await page.evaluate(() => document.activeElement?.textContent?.trim()) === "Check for updates", "The first safe item must take focus");
     await dialog.getByRole("menuitem", { name: "Check for updates" }).click();
     const checkStatus = dialog.getByTestId("update-check-status");
