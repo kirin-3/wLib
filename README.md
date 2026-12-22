@@ -118,6 +118,7 @@ For games linked to F95Zone, LewdCorner or Ryuugames, check the whole library on
 
 - **Downloads** puts file hosts, RPDL torrents and files you’re getting through your browser in one queue. Reorder downloads, cap their speed or pause them while you play or run on battery.
 - **Archive installs** work with ZIP, 7z, RAR and tar, including multipart and password-protected builds. wLib can spot matching files in your Downloads folder and fill in passwords from the thread.
+- **[Game versions](https://github.com/kirin-3/wLib/wiki/Game-Versions)** let you keep the old version when you update, or install a second build next to it. Both stay under one library card, and wLib backs up your saves before you switch.
 - **After an update**, wLib moves your saves across and keeps your mods switched off. It shows which mods replace files the update changed so you can review them before turning them back on.
 
 <details>
@@ -190,18 +191,18 @@ Based on the December 2026 comparison for wLib 1.2.0. The Atlas comparison dates
 | Proton / umu-launcher | Yes | Yes | Manual | Manual | Yes |
 | Sandbox and per-game internet block | Yes | Yes (sandbox Windows only) | No | No | Partial (sandbox Windows only, internet block Linux only) |
 | Controller / Steam Deck UI | Yes | Yes | No | No | Yes |
-| Add games to Steam | Yes (Linux) | Yes | No | No | No |
+| Add games to Steam | Yes (Linux) | Yes | No | No | Yes |
 | Ren'Py and RPG Maker tools | Yes | No | No | No | Yes |
 | Save editor, RPG Maker plugin manager | Yes | No | No | No | Save editor only |
-| Mods and patches, with undo | Yes | Yes | No | No | No |
+| Mods and patches, with undo | Yes | Yes | No | No | Yes |
 | GameMode, MangoHud, Winetricks | Yes | No | No | No | Yes |
-| Cloud sync | Folder, Dropbox, Google Drive | Google Drive | No | No | No |
+| Cloud sync | Folder, Dropbox, Google Drive | Google Drive | No | No | Folder only |
 | LewdCorner | Yes | Yes | Yes | No | No |
 | Steam and itch.io game data | Yes | Yes | Steam library only | No | No |
 | Browse the full catalog | Yes | Yes | Yes | No | Yes (sign-in needed) |
-| Import from other apps | 8 apps | 4 apps | 2 apps | None | 3 apps (+ CSV) |
+| Import from other apps | 8 apps | 4 apps | 2 apps | None | 5 apps (+ CSV) |
 
-The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers more apps and features wLib lacks, including machine translation and keeping multiple versions of a game.
+The [full comparison](https://github.com/kirin-3/wLib/wiki/Comparison) covers more apps and features wLib lacks, such as machine translation.
 
 </details>
 
