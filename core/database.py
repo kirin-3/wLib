@@ -252,6 +252,11 @@ BACKUP_SAVES_ON_VERSION_SWITCH_SETTING = "backup_saves_on_version_switch"
 PREVIOUS_VERSIONS_KEEP_SETTING = "previous_versions_keep"
 PREVIOUS_VERSIONS_KEEP_MAX = 99
 PREVIOUS_VERSIONS_KEEP_DEFAULT = 1
+# Device-local: preselected old-version choice in Install Update
+# ("remove", "try", or "keep", default "remove"). Never exported or synced.
+UPDATE_OLD_VERSION_SETTING = "update_old_version"
+UPDATE_OLD_VERSION_CHOICES = ("remove", "try", "keep")
+UPDATE_OLD_VERSION_DEFAULT = "remove"
 TAG_COLOR_SWATCHES = (
     "red",
     "orange",
@@ -425,8 +430,17 @@ class LaunchTarget(TypedDict):
     version: str
     install_root: str
     version_kind: str
+    trial_root: str
+    trial_seconds: int
     created_at: str
     updated_at: str
+
+
+class UpdateTrial(TypedDict):
+    target_id: int
+    version: str
+    old_version: str
+    old_label: str
 
 
 class SourceHealthRow(TypedDict):
@@ -777,6 +791,22 @@ def _normalize_launch_target_optional_text(value: object, field_name: str) -> st
     return value.strip()
 
 
+def _coerce_trial_seconds(value: object) -> int:
+    try:
+        if isinstance(value, bool):
+            return 1 if value else 0
+        if isinstance(value, int):
+            return max(0, value)
+        if isinstance(value, float):
+            return max(0, int(value))
+        text = str(value or "").strip()
+        if not text:
+            return 0
+        return max(0, int(float(text)))
+    except (TypeError, ValueError, OverflowError):
+        return 0
+
+
 def _row_to_launch_target(row: sqlite3.Row) -> LaunchTarget:
     keys = row.keys()
     return {
@@ -796,8 +826,66 @@ def _row_to_launch_target(row: sqlite3.Row) -> LaunchTarget:
             if "version_kind" in keys
             else ""
         ),
+        "trial_root": (
+            str(cast(object, row["trial_root"] or "")) if "trial_root" in keys else ""
+        ),
+        "trial_seconds": (
+            _coerce_trial_seconds(cast(object, row["trial_seconds"]))
+            if "trial_seconds" in keys
+            else 0
+        ),
         "created_at": str(cast(object, row["created_at"] or "")),
         "updated_at": str(cast(object, row["updated_at"] or "")),
+    }
+
+
+def _path_inside_root(path: object, root: object) -> bool:
+    raw_path = str(path or "").strip()
+    raw_root = str(root or "").strip()
+    if not raw_path or not raw_root or "://" in raw_path or "://" in raw_root:
+        return False
+    path_real = os.path.normcase(_resolved_path(raw_path))
+    root_real = os.path.normcase(_resolved_path(raw_root))
+    if path_real == root_real:
+        return True
+    prefix = root_real.rstrip(os.sep) + os.sep
+    return path_real.startswith(prefix)
+
+
+def find_open_update_trial_target(
+    exe_path: object, targets: Sequence[LaunchTarget]
+) -> LaunchTarget | None:
+    """Return the kept version target whose trial question is open for `exe_path`."""
+    candidates = [
+        target
+        for target in targets
+        if target["version_kind"] == "kept" and target["trial_root"].strip()
+    ]
+    if not candidates:
+        return None
+    raw_exe = str(exe_path or "").strip()
+    if not raw_exe or "://" in raw_exe:
+        return None
+    for target in candidates:
+        if _path_inside_root(raw_exe, target["trial_root"]):
+            return target
+    return None
+
+
+def build_update_trial(
+    game_version: object,
+    exe_path: object,
+    targets: Sequence[LaunchTarget],
+) -> UpdateTrial | None:
+    """Build the open update-trial payload for a game, or None when none is open."""
+    target = find_open_update_trial_target(exe_path, targets)
+    if target is None:
+        return None
+    return {
+        "target_id": target["id"],
+        "version": str(game_version or "").strip(),
+        "old_version": str(target["version"] or "").strip(),
+        "old_label": str(target["label"] or "").strip(),
     }
 
 
@@ -2000,6 +2088,16 @@ def _migrate_schema(conn: sqlite3.Connection) -> None:
             _ = cursor.execute(
                 f"ALTER TABLE game_launch_targets ADD COLUMN {column} TEXT NOT NULL DEFAULT ''"
             )
+    # Device-local update-trial question state (try-update-before-removing-old).
+    # Older wLib ignores these columns and treats the row as a normal kept version.
+    if "trial_root" not in launch_target_columns:
+        _ = cursor.execute(
+            "ALTER TABLE game_launch_targets ADD COLUMN trial_root TEXT NOT NULL DEFAULT ''"
+        )
+    if "trial_seconds" not in launch_target_columns:
+        _ = cursor.execute(
+            "ALTER TABLE game_launch_targets ADD COLUMN trial_seconds INTEGER NOT NULL DEFAULT 0"
+        )
     _ = cursor.execute("""
         CREATE TABLE IF NOT EXISTS game_links (
             id INTEGER PRIMARY KEY,
@@ -3092,6 +3190,8 @@ def _insert_game_launch_target(
     version: object = "",
     install_root: object = "",
     version_kind: object = "",
+    trial_root: object = "",
+    trial_seconds: object = 0,
 ) -> LaunchTarget:
     target_label = _normalize_launch_target_label(label)
     target_path = _normalize_launch_target_path(exe_path)
@@ -3100,6 +3200,10 @@ def _insert_game_launch_target(
         install_root, "install folder"
     )
     target_version_kind = validate_launch_target_version_kind(version_kind)
+    target_trial_root = _normalize_launch_target_optional_text(
+        trial_root, "trial folder"
+    )
+    target_trial_seconds = _coerce_trial_seconds(trial_seconds)
     now_iso = local_now_iso()
 
     conn.row_factory = sqlite3.Row
@@ -3115,7 +3219,7 @@ def _insert_game_launch_target(
         target_order = _coerce_sort_order(sort_order)
 
     _ = cursor.execute(
-        "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         (
             game_id,
             target_label,
@@ -3124,6 +3228,8 @@ def _insert_game_launch_target(
             target_version,
             target_install_root,
             target_version_kind,
+            target_trial_root,
+            target_trial_seconds,
             now_iso,
             now_iso,
         ),
@@ -3145,6 +3251,8 @@ def add_game_launch_target(
     version: object = "",
     install_root: object = "",
     version_kind: object = "",
+    trial_root: object = "",
+    trial_seconds: object = 0,
 ) -> LaunchTarget:
     with closing(get_connection()) as conn:
         target = _insert_game_launch_target(
@@ -3156,6 +3264,8 @@ def add_game_launch_target(
             version=version,
             install_root=install_root,
             version_kind=version_kind,
+            trial_root=trial_root,
+            trial_seconds=trial_seconds,
         )
         conn.commit()
     return target
@@ -3560,7 +3670,11 @@ def _read_game_records(game_ids: Sequence[int] | None) -> list[dict[str, object]
             _coerce_bool_int(game_dict.get(UPDATE_CHECKS_OFF_COLUMN))
         )
         game_id = int(cast(int, row[id_index]))
-        game_dict["launch_targets"] = targets_by_game.get(game_id, [])
+        game_targets = targets_by_game.get(game_id, [])
+        game_dict["launch_targets"] = game_targets
+        game_dict["update_trial"] = build_update_trial(
+            game_dict.get("version"), game_dict.get("exe_path"), game_targets
+        )
         game_dict["links"] = links_by_game.get(game_id, [])
         result.append(game_dict)
     return result
@@ -4107,21 +4221,43 @@ def repoint_game_paths(game_id: int, old_root: str, new_root: str) -> dict[str, 
         targets = cast(
             list[sqlite3.Row],
             conn.execute(
-                "SELECT id, exe_path, install_root, version_kind FROM game_launch_targets WHERE game_id = ?",
+                "SELECT id, exe_path, install_root, version_kind, trial_root FROM game_launch_targets WHERE game_id = ?",
                 (game_id,),
             ).fetchall(),
         )
         moved_targets = 0
         for target in targets:
-            moved = _moved_path(cast(object, target["exe_path"]), old_root, new_root)
-            if moved is None:
+            moved_exe = _moved_path(
+                cast(object, target["exe_path"]), old_root, new_root
+            )
+            old_trial_root = str(cast(object, target["trial_root"]) or "")
+            moved_trial_root = (
+                _moved_path(old_trial_root, old_root, new_root)
+                if old_trial_root
+                else None
+            )
+            if moved_exe is None and moved_trial_root is None:
                 continue
+            exe_path = (
+                moved_exe
+                if moved_exe is not None
+                else str(cast(object, target["exe_path"]) or "")
+            )
             install_root = str(cast(object, target["install_root"]) or "")
-            if cast(object, target["version_kind"]):
+            if moved_exe is not None and cast(object, target["version_kind"]):
                 install_root = _moved_path(install_root, old_root, new_root) or new_root
+            trial_root = (
+                moved_trial_root if moved_trial_root is not None else old_trial_root
+            )
             _ = conn.execute(
-                "UPDATE game_launch_targets SET exe_path = ?, install_root = ?, updated_at = ? WHERE id = ?",
-                (moved, install_root, now_iso, cast(object, target["id"])),
+                "UPDATE game_launch_targets SET exe_path = ?, install_root = ?, trial_root = ?, updated_at = ? WHERE id = ?",
+                (
+                    exe_path,
+                    install_root,
+                    trial_root,
+                    now_iso,
+                    cast(object, target["id"]),
+                ),
             )
             moved_targets += 1
     return {"game": changed, "targets": moved_targets}
@@ -4860,6 +4996,7 @@ def update_game(
     snapshot_screenshots: Sequence[str] | None = None,
     kept_version_target: Mapping[str, object] | None = None,
     kept_target_out: list[LaunchTarget] | None = None,
+    update_trial_action: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     """Update arbitrary fields on a game row. `fields` is a dict of column->value.
 
@@ -5500,6 +5637,30 @@ def update_game(
             if sources_change
             else frozenset[tuple[str, str]]()
         )
+        prev_exe_for_trial = ""
+        existing_targets_for_trial: list[LaunchTarget] = []
+        trial_mode = ""
+        trial_follow_root = ""
+        if update_trial_action is not None:
+            trial_mode = str(update_trial_action.get("mode") or "").strip()
+            if trial_mode not in {"clear", "follow"}:
+                raise ValueError("Invalid update trial action mode")
+            if trial_mode == "follow":
+                trial_follow_root = _normalize_launch_target_optional_text(
+                    update_trial_action.get("trial_root", ""), "trial folder"
+                )
+                prev_row = cast(
+                    sqlite3.Row | None,
+                    conn.execute(
+                        "SELECT exe_path FROM games WHERE id = ?", (game_id,)
+                    ).fetchone(),
+                )
+                if prev_row is not None:
+                    prev_exe_for_trial = str(cast(object, prev_row["exe_path"]) or "")
+                existing_targets_for_trial = _list_launch_targets_for_games(
+                    conn, [game_id]
+                ).get(game_id, [])
+
         set_clause = ", ".join([f"{k} = ?" for k in safe_fields.keys()])
         values: tuple[object, ...] = tuple(safe_fields.values()) + (game_id,)
         _ = cursor.execute(f"UPDATE games SET {set_clause} WHERE id = ?", values)
@@ -5540,6 +5701,33 @@ def update_game(
                     (game_id,),
                 )
                 safe_fields.update(never_checked)
+            if trial_mode == "clear":
+                _ = conn.execute(
+                    "UPDATE game_launch_targets SET trial_root = '', trial_seconds = 0 "
+                    + "WHERE game_id = ? AND (trial_root != '' OR trial_seconds != 0)",
+                    (game_id,),
+                )
+            elif trial_mode == "follow":
+                open_trial_target = find_open_update_trial_target(
+                    prev_exe_for_trial, existing_targets_for_trial
+                )
+                if open_trial_target is not None and trial_follow_root:
+                    _ = conn.execute(
+                        "UPDATE game_launch_targets SET trial_root = '', trial_seconds = 0 "
+                        + "WHERE game_id = ? AND id != ? AND (trial_root != '' OR trial_seconds != 0)",
+                        (game_id, open_trial_target["id"]),
+                    )
+                    _ = conn.execute(
+                        "UPDATE game_launch_targets SET trial_root = ?, trial_seconds = 0 "
+                        + "WHERE id = ? AND game_id = ?",
+                        (trial_follow_root, open_trial_target["id"], game_id),
+                    )
+                else:
+                    _ = conn.execute(
+                        "UPDATE game_launch_targets SET trial_root = '', trial_seconds = 0 "
+                        + "WHERE game_id = ? AND (trial_root != '' OR trial_seconds != 0)",
+                        (game_id,),
+                    )
             if kept_version_target is not None:
                 created_target = _insert_game_launch_target(
                     conn,
@@ -5549,6 +5737,8 @@ def update_game(
                     version=kept_version_target.get("version", ""),
                     install_root=kept_version_target.get("install_root", ""),
                     version_kind=kept_version_target.get("version_kind", "kept"),
+                    trial_root=kept_version_target.get("trial_root", ""),
+                    trial_seconds=kept_version_target.get("trial_seconds", 0),
                 )
                 if kept_target_out is not None:
                     kept_target_out.append(created_target)
@@ -5743,6 +5933,9 @@ def start_play_session(game_id: int, version: str) -> int:
         return session_id
 
 
+PLAYED_THRESHOLD_SECONDS = 300
+
+
 def record_play_tick(
     game_id: int,
     session_id: int,
@@ -5797,7 +5990,7 @@ def record_play_tick(
                     for row in rows
                     if normalize_version(cast(object, row["version"])) == version
                 )
-                if duration >= 300:
+                if duration >= PLAYED_THRESHOLD_SECONDS:
                     _ = conn.execute(
                         "UPDATE games SET last_played_version = ? WHERE id = ?",
                         (session["version"], game_id),
@@ -5809,6 +6002,88 @@ def record_play_tick(
             ).fetchone(),
         )
         return str(row[0] or "") if row else ""
+
+
+def record_update_trial_tick(
+    game_id: int,
+    launched_exe: object,
+    delta: int,
+) -> UpdateTrial | None:
+    """Add `delta` seconds to the game's open trial when `launched_exe` is inside `trial_root`.
+
+    Returns the open UpdateTrial payload only when this call crosses
+    `PLAYED_THRESHOLD_SECONDS`, otherwise None.
+    """
+    clamped_delta = max(0, int(delta))
+    if clamped_delta <= 0:
+        return None
+    raw_launched = str(launched_exe or "").strip()
+    if not raw_launched or "://" in raw_launched:
+        return None
+    with closing(get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        _ = conn.execute("BEGIN IMMEDIATE")
+        game_row = cast(
+            sqlite3.Row | None,
+            conn.execute(
+                "SELECT version, exe_path FROM games WHERE id = ?", (game_id,)
+            ).fetchone(),
+        )
+        if game_row is None:
+            return None
+        targets = _list_launch_targets_for_games(conn, [game_id]).get(game_id, [])
+        open_target = find_open_update_trial_target(
+            cast(object, game_row["exe_path"]), targets
+        )
+        if open_target is None:
+            return None
+        if not _path_inside_root(raw_launched, open_target["trial_root"]):
+            return None
+        before = open_target["trial_seconds"]
+        after = before + clamped_delta
+        _ = conn.execute(
+            "UPDATE game_launch_targets SET trial_seconds = trial_seconds + ? WHERE id = ? AND game_id = ?",
+            (clamped_delta, open_target["id"], game_id),
+        )
+        if before < PLAYED_THRESHOLD_SECONDS <= after:
+            return {
+                "target_id": open_target["id"],
+                "version": str(cast(object, game_row["version"]) or "").strip(),
+                "old_version": str(open_target["version"] or "").strip(),
+                "old_label": str(open_target["label"] or "").strip(),
+            }
+        return None
+
+
+def get_open_update_trial(game_id: int) -> UpdateTrial | None:
+    """The game's open update-trial question, read from the current rows."""
+    game = get_game(game_id)
+    if game is None:
+        return None
+    return build_update_trial(
+        game.get("version"), game.get("exe_path"), list_game_launch_targets(game_id)
+    )
+
+
+def close_update_trial(game_id: int, target_id: int) -> LaunchTarget | None:
+    """Clear the update-trial question on a target belonging to `game_id`."""
+    with closing(get_connection()) as conn, conn:
+        conn.row_factory = sqlite3.Row
+        cursor = conn.execute(
+            "UPDATE game_launch_targets SET trial_root = '', trial_seconds = 0 "
+            + "WHERE id = ? AND game_id = ?",
+            (target_id, game_id),
+        )
+        if cursor.rowcount == 0:
+            return None
+        row = cast(
+            sqlite3.Row | None,
+            conn.execute(
+                "SELECT * FROM game_launch_targets WHERE id = ? AND game_id = ?",
+                (target_id, game_id),
+            ).fetchone(),
+        )
+        return _row_to_launch_target(row) if row is not None else None
 
 
 def get_play_sessions(game_id: int) -> list[dict[str, object]]:
@@ -6231,6 +6506,17 @@ def get_previous_versions_keep() -> int | None:
         if 1 <= keep <= PREVIOUS_VERSIONS_KEEP_MAX:
             return keep
     return PREVIOUS_VERSIONS_KEEP_DEFAULT
+
+
+def get_update_old_version() -> str:
+    """Preselected old-version choice for Install Update ('remove', 'try', or 'keep').
+
+    Missing or invalid stored values default to 'remove'.
+    """
+    raw = str(get_setting(UPDATE_OLD_VERSION_SETTING) or "").strip().lower()
+    if raw in UPDATE_OLD_VERSION_CHOICES:
+        return raw
+    return UPDATE_OLD_VERSION_DEFAULT
 
 
 def _validated_custom_play_statuses(raw: object) -> list[str]:

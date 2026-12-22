@@ -5908,6 +5908,64 @@ def test_previous_versions_keep_setting_is_device_local_and_validates(tmp_path):
     assert PREVIOUS_VERSIONS_KEEP_SETTING not in sync_general
 
 
+def test_update_old_version_setting_is_device_local_and_validates(tmp_path):
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+    from core.database import (
+        UPDATE_OLD_VERSION_SETTING,
+        get_update_old_version,
+        update_setting,
+    )
+    from core.library_backup import (
+        SECTION_SETTINGS_GENERAL,
+        SECTION_SETTINGS_PATHS,
+        build_library_backup,
+        build_sync_backup,
+    )
+
+    update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    api = Api()
+    # Default is "remove".
+    assert get_update_old_version() == "remove"
+    assert api.get_settings()["update_old_version"] == "remove"
+
+    for valid in ("try", "keep", "remove"):
+        assert api.save_settings({"update_old_version": valid})["success"] is True
+        assert get_update_old_version() == valid
+        assert api.get_settings()["update_old_version"] == valid
+
+    # Invalid inputs refused on save.
+    for bad in ("leave", "auto", "", 1, True, False, None):
+        res = api.save_settings({"update_old_version": bad})
+        assert res["success"] is False, f"expected failure for {bad!r}"
+
+    # Invalid stored values read as "remove".
+    for bad_stored in ("", "leave", "invalid", "1"):
+        update_setting(UPDATE_OLD_VERSION_SETTING, bad_stored)
+        assert get_update_old_version() == "remove"
+        assert api.get_settings()["update_old_version"] == "remove"
+
+    # Device-local: absent from exports and sync files.
+    update_setting(UPDATE_OLD_VERSION_SETTING, "try")
+    exported = build_library_backup(
+        {"sections": [SECTION_SETTINGS_GENERAL, SECTION_SETTINGS_PATHS]}
+    )
+    settings_section = cast(dict[str, object], exported.get("settings", {}))
+    general = cast(dict[str, object], settings_section.get("general", {}))
+    paths = cast(dict[str, object], settings_section.get("paths", {}))
+    assert UPDATE_OLD_VERSION_SETTING not in general
+    assert UPDATE_OLD_VERSION_SETTING not in paths
+
+    sync_payload = build_sync_backup("2026-12-21T00:00:00Z", "dev-a")
+    sync_settings = cast(dict[str, object], sync_payload.get("settings", {}))
+    sync_general = cast(dict[str, object], sync_settings.get("general", {}))
+    assert UPDATE_OLD_VERSION_SETTING not in sync_general
+
+
 def test_backup_saves_on_version_switch_setting_default_export_sync_and_blank_backup():
     from core.api import Api
     from core.api_mixins.base import (
@@ -6074,3 +6132,74 @@ def test_restored_and_synced_games_skip_the_new_game_collection(sync):
     assert apply_library_backup(backup, None, sync=sync)["created"] == 2
     games = {game["title"]: game["collections"] for game in get_all_games()}
     assert games == {"Plain": [], "Sorted": ["Backlog"]}
+
+
+def test_update_trial_columns_stay_device_local_and_survive_same_machine_import(
+    tmp_path,
+):
+    v08_dir = tmp_path / "TrialBackupGame" / "0.8"
+    v09_dir = tmp_path / "TrialBackupGame" / "0.9"
+    v08_dir.mkdir(parents=True)
+    v09_dir.mkdir(parents=True)
+    v08_exe = v08_dir / "Game.sh"
+    v09_exe = v09_dir / "Game.sh"
+    v08_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    v09_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = add_game(
+        "Trial Backup Game",
+        str(v09_exe),
+        version="0.9",
+        f95_url="https://f95zone.to/threads/trial-backup.901/",
+    )
+    assert game_id is not None
+    add_game_launch_target(
+        game_id,
+        "v0.8",
+        str(v08_exe),
+        version="0.8",
+        install_root=str(v08_dir),
+        version_kind="kept",
+        trial_root=str(v09_dir),
+        trial_seconds=185,
+    )
+
+    backup = build_library_backup(
+        {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    sync_payload = build_sync_backup("2026-12-20T00:00:00Z", "dev-a")
+    exported_game = backup["games"][0]
+    assert "update_trial" not in exported_game
+    assert "update_trial" not in exported_game["metadata"]
+    assert len(exported_game[SECTION_LAUNCH_TARGETS]) == 1
+    exported_target = exported_game[SECTION_LAUNCH_TARGETS][0]
+    assert "trial_root" not in exported_target
+    assert "trial_seconds" not in exported_target
+    for payload in (backup, sync_payload):
+        dumped = json.dumps(payload)
+        assert "trial_root" not in dumped
+        assert "trial_seconds" not in dumped
+
+    # Import on the same computer keeps the open question by executable.
+    _ = apply_library_backup(
+        backup, {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    same_targets = list_game_launch_targets(game_id)
+    assert len(same_targets) == 1
+    assert same_targets[0]["trial_root"] == str(v09_dir)
+    assert same_targets[0]["trial_seconds"] == 185
+    assert get_all_games()[0]["update_trial"] is not None
+
+    # Import into an empty library has no question.
+    delete_game(game_id)
+    assert get_all_games() == []
+    _ = apply_library_backup(
+        backup, {"sections": [SECTION_METADATA, SECTION_LAUNCH_TARGETS]}
+    )
+    fresh_game = get_all_games()[0]
+    fresh_targets = list_game_launch_targets(int(str(fresh_game["id"])))
+    assert len(fresh_targets) == 1
+    assert fresh_targets[0]["version_kind"] == "kept"
+    assert fresh_targets[0]["trial_root"] == ""
+    assert fresh_targets[0]["trial_seconds"] == 0
+    assert fresh_game["update_trial"] is None

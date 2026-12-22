@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-import type { LaunchTarget, LaunchTargetVersionKind } from "../api";
+import type { LaunchTarget, LaunchTargetVersionKind, UpdateTrial } from "../api";
 import { isRecord } from "./games";
 
 const MOCK_LAUNCH_TARGETS_STORAGE_KEY = "wlib-mock-launch-targets";
@@ -48,6 +48,11 @@ const normalizeMockLaunchTarget = (value: unknown): LaunchTarget | null => {
     version: typeof value.version === "string" ? value.version.trim() : "",
     install_root: typeof value.install_root === "string" ? value.install_root.trim() : "",
     version_kind: normalizeMockLaunchTargetVersionKind(value.version_kind),
+    trial_root: typeof value.trial_root === "string" ? value.trial_root.trim() : "",
+    trial_seconds:
+      typeof value.trial_seconds === "number" && Number.isFinite(value.trial_seconds)
+        ? Math.max(0, Math.trunc(value.trial_seconds))
+        : 0,
     created_at: typeof value.created_at === "string" ? value.created_at : "",
     updated_at: typeof value.updated_at === "string" ? value.updated_at : "",
   };
@@ -112,4 +117,43 @@ export const nextMockLaunchTargetId = (targets: LaunchTarget[]): number => {
 
 export const sortMockLaunchTargets = (targets: LaunchTarget[]): LaunchTarget[] => {
   return [...targets].sort((a, b) => a.sort_order - b.sort_order || a.id - b.id);
+};
+
+const normMockPath = (value: string): string => value.trim().replace(/\\/g, "/").replace(/\/+$/, "");
+
+export const mockPathInsideRoot = (pathValue: string, rootValue: string): boolean => {
+  const path = normMockPath(pathValue);
+  const root = normMockPath(rootValue);
+  if (!path || !root || path.includes("://") || root.includes("://")) return false;
+  return path === root || path.startsWith(`${root}/`);
+};
+
+export const findOpenMockUpdateTrialTarget = (
+  exePath: string,
+  targets: LaunchTarget[],
+): LaunchTarget | null => {
+  const rawExe = (exePath || "").trim();
+  if (!rawExe || rawExe.includes("://")) return null;
+  for (const target of targets) {
+    if (target.version_kind !== "kept") continue;
+    const trialRoot = (target.trial_root || "").trim();
+    if (!trialRoot) continue;
+    if (mockPathInsideRoot(rawExe, trialRoot)) return target;
+  }
+  return null;
+};
+
+export const buildMockUpdateTrial = (
+  version: string,
+  exePath: string,
+  targets: LaunchTarget[],
+): UpdateTrial | null => {
+  const target = findOpenMockUpdateTrialTarget(exePath, targets);
+  if (!target) return null;
+  return {
+    target_id: target.id,
+    version: (version || "").trim(),
+    old_version: (target.version || "").trim(),
+    old_label: (target.label || "").trim(),
+  };
 };

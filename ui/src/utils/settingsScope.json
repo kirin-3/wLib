@@ -41,6 +41,12 @@
      "backup_saves_on_version_switch"
     ]
    },
+   "general-update-old-version": {
+    "scope": "device",
+    "keys": [
+     "update_old_version"
+    ]
+   },
    "general-previous-versions-keep": {
     "scope": "device",
     "keys": [

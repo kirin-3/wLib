@@ -198,6 +198,10 @@
   "close_update_download_links": [
     "game_id"
   ],
+  "close_update_trial": [
+    "game_id",
+    "target_id"
+  ],
   "connect_dlsite_account": [],
   "connect_dropbox": [],
   "connect_gdrive": [],

@@ -100,6 +100,7 @@ import GameLaunchCommands from "../library/GameLaunchCommands.vue";
 import GameSeriesList from "../library/GameSeriesList.vue";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { gamesStore } from "../../composables/useGamesStore";
+import { rollbackSkipCandidate, updateTrialCardText } from "../../utils/updateTrial";
 import { seriesFilterOptions, NO_SERIES_FILTER } from "../../utils/series";
 import { copyLink } from "../../utils/copyLink";
 import { footerAction, INSTALL_UPDATE_LABEL, initialMoreMenuItem, isUpdateShortcut, moreMenuItems, updateKind, type FooterAction, type MoreMenuItem, type UpdateKind } from "../../utils/detailActions";
@@ -140,7 +141,7 @@ import { awaitsSeedAnswer, gameDownloadStatus, isUnfinished, jobHasVersion } fro
 import { gameCheckLine, updateKeepsText, updateModsNote } from "../../utils/gameUpdateStatus";
 const updateDownloads = useUpdateDownloads();
 import { modalStack, rovingIndex, useModalKeyboard } from "../../utils/modalKeyboard";
-import { focusAfterRemoval } from "../../utils/removalFocus";
+import { focusAfterRemoval, focusIfLost } from "../../utils/removalFocus";
 import ScreenshotLightbox from "../ScreenshotLightbox.vue";
 import { displayScreenshots, type ScreenshotUrls } from "../../utils/screenshots";
 import type { GameScreenshot, GameScreenshotsResponse } from "../../services/api";
@@ -3891,6 +3892,106 @@ const applyVersionDefaultResult = (
 
 const { makingDefaultTargetId, makeVersionTargetDefault } = useVersionDefault(applyVersionDefaultResult);
 
+const closingUpdateTrial = ref(false);
+const activeUpdateTrial = computed(() => {
+  const id = props.game?.id;
+  if (typeof id !== "number") return null;
+  const fromStore = gamesStore.games.value.find((item) => item.id === id);
+  return fromStore ? (fromStore.update_trial ?? null) : (props.game?.update_trial ?? null);
+});
+const updateTrialText = computed(() =>
+  activeUpdateTrial.value ? updateTrialCardText(activeUpdateTrial.value) : null,
+);
+const updateTrialBusy = computed(
+  () => closingUpdateTrial.value || makingDefaultTargetId.value !== null,
+);
+
+// An answer removes the card with its button: focus stays in the window. A refused answer keeps the button.
+const focusAfterTrialAnswer = (testId: string) =>
+  void focusIfLost(() => inDialog(`[data-testid="${testId}"]`) ?? inDialog("#game-detail-panel-Overview"));
+
+const removeTrialOldVersion = () => {
+  const trial = activeUpdateTrial.value;
+  if (!trial || updateTrialBusy.value) return;
+  fileAction("uninstall", trial.target_id);
+};
+
+const skipBrokenVersionAfterRollback = async (gameId: number, versionToSkip: string) => {
+  try {
+    const res = await api.updateGame(gameId, { skipped_version: versionToSkip });
+    if (res && res.success === false) {
+      notifyError(res.error || "Could not skip this version.");
+      return;
+    }
+    gamesStore.patch(gameId, { skipped_version: versionToSkip });
+    if (isCurrentGame(gameId)) {
+      skippedVersion.value = versionToSkip;
+    }
+    notify(`Skipping version ${versionToSkip}.`, "success", "", undefined, { key: `skip-version:${gameId}` });
+  } catch (error) {
+    notifyError("Could not skip this version: " + String(error));
+  }
+};
+
+const rollbackTrialVersion = async () => {
+  const trial = activeUpdateTrial.value;
+  const currentGame = props.game;
+  if (!trial || !currentGame || typeof currentGame.id !== "number" || updateTrialBusy.value) return;
+  const gameId = currentGame.id;
+  const fromStore = gamesStore.games.value.find((item) => item.id === gameId);
+  const target =
+    launchTargets.value.find((item) => item.id === trial.target_id) ||
+    fromStore?.launch_targets?.find((item) => item.id === trial.target_id) ||
+    currentGame.launch_targets?.find((item) => item.id === trial.target_id);
+  if (!target) {
+    notifyError("Could not find the previous version target.");
+    return;
+  }
+  const latestGame = fromStore ?? currentGame;
+  const skipOffer = rollbackSkipCandidate(
+    {
+      latest_version: latestGame.latest_version,
+      skipped_version: isCurrentGame(gameId) ? skippedVersion.value : latestGame.skipped_version,
+      update_checks_off: latestGame.update_checks_off,
+    },
+    trial.version || version.value,
+  );
+  await makeVersionTargetDefault(
+    target,
+    false,
+    skipOffer
+      ? {
+          action: {
+            label: skipOffer.label,
+            run: () => void skipBrokenVersionAfterRollback(gameId, skipOffer.version),
+          },
+        }
+      : undefined,
+  );
+  if (isCurrentGame(gameId)) focusAfterTrialAnswer("update-trial-rollback");
+};
+
+const keepBothTrialVersions = async () => {
+  const trial = activeUpdateTrial.value;
+  const currentGame = props.game;
+  if (!trial || !currentGame || typeof currentGame.id !== "number" || updateTrialBusy.value) return;
+  const gameId = currentGame.id;
+  closingUpdateTrial.value = true;
+  try {
+    const res = await api.closeUpdateTrial(gameId, trial.target_id);
+    if (!res?.success) {
+      notifyError(res?.error || "Could not keep both versions.");
+      return;
+    }
+    gamesStore.patch(gameId, { update_trial: null });
+  } catch (error) {
+    notifyError("Could not keep both versions: " + String(error));
+  } finally {
+    closingUpdateTrial.value = false;
+    if (isCurrentGame(gameId)) focusAfterTrialAnswer("update-trial-keep-both");
+  }
+};
+
 const deleteLaunchTarget = async (target: LaunchTarget) => {
   if (deletingTargetId.value !== null) return;
   const place = orderedLaunchTargets.value.findIndex((item) => item.id === target.id);
@@ -4845,6 +4946,40 @@ const removeAttachment = async (name: string) => {
 
       <div class="detail-panels p-6">
         <section v-show="activeTab === 'Overview'" id="game-detail-panel-Overview" role="tabpanel" aria-labelledby="game-detail-tab-Overview" tabindex="0" class="detail-overview space-y-6">
+          <section
+            v-if="activeUpdateTrial && updateTrialText"
+            class="update-trial-card"
+            aria-labelledby="update-trial-heading"
+            data-testid="update-trial-card"
+          >
+            <h3 id="update-trial-heading" class="update-trial-heading">{{ updateTrialText.heading }}</h3>
+            <p class="update-trial-body">{{ updateTrialText.body }}</p>
+            <p class="update-trial-note">{{ updateTrialText.savesNote }}</p>
+            <div class="update-trial-actions">
+              <button
+                type="button"
+                class="ui-card-btn detail-target"
+                data-testid="update-trial-remove"
+                :disabled="updateTrialBusy"
+                @click="removeTrialOldVersion"
+              >{{ updateTrialText.removeLabel }}</button>
+              <button
+                type="button"
+                class="ui-card-btn detail-target"
+                data-testid="update-trial-rollback"
+                :disabled="updateTrialBusy"
+                @click="rollbackTrialVersion"
+              >{{ updateTrialText.rollbackLabel }}</button>
+              <button
+                type="button"
+                class="ui-card-btn detail-target"
+                data-testid="update-trial-keep-both"
+                :disabled="updateTrialBusy"
+                @click="keepBothTrialVersions"
+              >{{ updateTrialText.keepBothLabel }}</button>
+            </div>
+          </section>
+
           <!-- One line of facts; in a wide dialog they stand in a column on the right. -->
           <dl v-if="facts.length" class="detail-facts" data-testid="detail-facts">
             <div v-for="fact in facts" :key="fact.id" class="detail-fact" :class="{ 'detail-fact--wide-only': fact.wideOnly }" :data-fact="fact.id">
@@ -8764,6 +8899,39 @@ html[data-input="controller"] .detail-modal:not(.detail-modal--tv) .detail-tabs 
   .launch-target-form-actions {
     justify-content: flex-start;
   }
+}
+
+/* The open question about a new version, first in Overview. */
+.update-trial-card {
+  padding: 1rem 1.125rem;
+  border: 1px solid var(--border);
+  border-radius: 0.75rem;
+  background: var(--bg-raised);
+  display: flex;
+  flex-direction: column;
+  gap: 0.375rem;
+}
+.update-trial-heading {
+  font-size: 1rem;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+.update-trial-body {
+  font-size: 0.875rem;
+  color: var(--text-secondary);
+  margin: 0;
+}
+.update-trial-note {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin: 0;
+}
+.update-trial-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-top: 0.5rem;
 }
 
 /* The facts at the top of Overview: label and value on one line, only what is known. */

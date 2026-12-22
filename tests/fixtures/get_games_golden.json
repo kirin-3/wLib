@@ -54,6 +54,8 @@
     "install_root": "",
     "label": "Config",
     "sort_order": 0,
+    "trial_root": "",
+    "trial_seconds": 0,
     "updated_at": "<time>",
     "version": "",
     "version_kind": ""
@@ -66,6 +68,8 @@
     "install_root": "",
     "label": "Part two",
     "sort_order": 1,
+    "trial_root": "",
+    "trial_seconds": 0,
     "updated_at": "<time>",
     "version": "",
     "version_kind": ""
@@ -143,6 +147,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": "1.0"
@@ -263,6 +268,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -397,6 +403,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -514,6 +521,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -631,6 +639,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -753,6 +762,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""
@@ -877,6 +887,7 @@
   "update_check_failed_at": "",
   "update_checked_at": "",
   "update_checks_off": false,
+  "update_trial": null,
   "user_f95_tags": "",
   "user_screenshots": [],
   "version": ""

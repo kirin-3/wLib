@@ -4047,7 +4047,7 @@ def extract_archive(
     _remove_staging_junk(staging)
 
 
-OLD_VERSION_CHOICES = frozenset({"remove", "keep", "leave"})
+OLD_VERSION_CHOICES = frozenset({"remove", "try", "keep", "leave"})
 
 
 def resolve_old_version_choice(
@@ -4058,7 +4058,7 @@ def resolve_old_version_choice(
         choice = str(old_version).strip().lower()
         if choice not in OLD_VERSION_CHOICES:
             raise ArchiveInstallError(
-                "Invalid old version choice. Use 'remove', 'keep', or 'leave'."
+                "Invalid old version choice. Use 'remove', 'try', 'keep', or 'leave'."
             )
         return choice
     return "remove" if remove_old else "leave"
@@ -4870,7 +4870,7 @@ def install_archive(
     kept_mods_restore_error = ""
     kept_version_target: LaunchTarget | None = None
     keeping_old = (
-        old_version_choice == "keep"
+        old_version_choice in {"keep", "try"}
         and game_id is not None
         and bool(old_exe)
         and can_keep_old_version(target_id, old_install, destination)
@@ -5081,7 +5081,18 @@ def install_archive(
                     "version": old_version_text,
                     "install_root": old_install,
                     "version_kind": "kept",
+                    "trial_root": destination if old_version_choice == "try" else "",
+                    "trial_seconds": 0,
                 }
+            update_trial_action: dict[str, object] | None = None
+            if target_id is None:
+                if keeping_old:
+                    update_trial_action = {"mode": "clear"}
+                else:
+                    update_trial_action = {
+                        "mode": "follow",
+                        "trial_root": destination,
+                    }
             kept_targets_created: list[LaunchTarget] = []
             _ = _db.update_game(
                 int(game_id),
@@ -5089,6 +5100,7 @@ def install_archive(
                 respect_locks=True,
                 kept_version_target=kept_target_spec,
                 kept_target_out=kept_targets_created,
+                update_trial_action=update_trial_action,
             )
             if kept_targets_created:
                 kept_version_target = kept_targets_created[0]

@@ -37,7 +37,9 @@ import { mockDiagnosticsSourceStatus, mockMarkSourceHealthSeen, mockSourceHealth
 import { isRecord, readMockGames } from "./games";
 import { recordMockUpdateChecks } from "./updateCheckTimes";
 import {
+  buildMockUpdateTrial,
   detectMockLaunchTargetRoot,
+  findOpenMockUpdateTrialTarget,
   formatMockVersionTargetLabel,
   nextMockLaunchTargetId,
   readMockLaunchTargets,
@@ -900,11 +902,15 @@ export class MockBackend {
         // order as get_launch_targets(); the library launch menu reads them there.
         const targets = readMockLaunchTargets();
         const trackingPolicy = readMockTrackingPolicy();
-        return readMockGames().map((game) => ({
-          ...applyMockTracking(game, trackingPolicy),
-          launch_targets: sortMockLaunchTargets(targets.filter((target) => target.game_id === game.id)),
-          ...(this._mockPendingMetadata.has(game.id) ? { metadata_pending: true } : {}),
-        }));
+        return readMockGames().map((game) => {
+          const gameTargets = sortMockLaunchTargets(targets.filter((target) => target.game_id === game.id));
+          return {
+            ...applyMockTracking(game, trackingPolicy),
+            launch_targets: gameTargets,
+            update_trial: buildMockUpdateTrial(game.version || "", game.exe_path || "", gameTargets),
+            ...(this._mockPendingMetadata.has(game.id) ? { metadata_pending: true } : {}),
+          };
+        });
       }
       case "get_games_by_ids": {
         // Same records as get_games, for the asked ids only (design D8).
@@ -2815,12 +2821,17 @@ export class MockBackend {
           gameId !== null && targetId === null && typeof prevKeepLimit === "number"
             ? Math.max(0, keptTargetsSorted.length + 1 - prevKeepLimit)
             : 0;
+        const openTrialTarget =
+          gameId !== null && targetId === null && game
+            ? findOpenMockUpdateTrialTarget(game.exe_path || "", gameTargets)
+            : null;
         const pruneVersions = keptTargetsSorted.slice(0, pruneCount).map((t) => ({
           id: t.id,
           label: t.label,
           version: t.version || "",
           exe_path: t.exe_path,
           install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
+          is_update_trial: Boolean(openTrialTarget && t.id === openTrialTarget.id),
         }));
         const gameDir = String(game?.exe_path || "").split(/[/\\]/).slice(0, -1).join("/");
         const replacesModFolder = Boolean(game && gameDir && (targetId === null || oldFolder === gameDir));
@@ -2844,6 +2855,7 @@ export class MockBackend {
           removable: !!game,
           remove_reason: game ? "" : "No previous install.",
           can_keep_old_version: canKeepOldVersion,
+          old_version_default: settings.update_old_version,
           prune_versions: pruneVersions,
           mismatched_mods: replacesModFolder ? this._mockGameMods.mismatchedEnabledMods(game, version) : [],
         };
@@ -2934,48 +2946,79 @@ export class MockBackend {
                 : options.remove_old === true
                   ? "remove"
                   : "leave";
+            const keepingOld = oldVersionChoice === "keep" || oldVersionChoice === "try";
             let keptVersionTarget: LaunchTarget | null = null;
             let prunedVersions: Array<{ id: number; label: string; version: string; exe_path: string; install_root: string }> = [];
-            if (typeof options.game_id === "number" && oldVersionChoice === "keep" && options.target_id == null) {
+            let installedDestination = "";
+            let installedExe = String(options.archive_path || "");
+            if (typeof options.game_id === "number" && options.target_id == null) {
               const games = readMockGames();
               const existingGame = games.find((entry) => entry.id === options.game_id);
               if (existingGame && existingGame.exe_path) {
+                const { destination } = mockInstallDestination(options);
+                installedDestination = destination;
+                installedExe = `${destination}/${options.exe_relpath || "Game.exe"}`;
                 const allTargets = readMockLaunchTargets();
-                const nextId = Math.max(100, ...allTargets.map((item) => item.id)) + 1;
-                const oldVer = (existingGame.version || "").trim();
-                const oldDir = existingGame.exe_path.split(/[/\\]/).slice(0, -1).join("/");
-                const nowIso = new Date().toISOString();
-                keptVersionTarget = {
-                  id: nextId,
-                  game_id: existingGame.id,
-                  label: oldVer ? (oldVer.startsWith("v") || oldVer.startsWith("V") ? `v${oldVer.slice(1)}` : `v${oldVer}`) : "Previous version",
-                  exe_path: existingGame.exe_path,
-                  sort_order: allTargets.filter((item) => item.game_id === existingGame.id).length,
-                  version: oldVer,
-                  install_root: oldDir,
-                  version_kind: "kept",
-                  created_at: nowIso,
-                  updated_at: nowIso,
-                };
-                const updatedAll = [...allTargets, keptVersionTarget];
-                const keepLimit = readMockSettings().previous_versions_keep;
-                if (typeof keepLimit === "number") {
-                  const keptForGame = updatedAll
-                    .filter((t) => t.game_id === existingGame.id && t.version_kind === "kept")
-                    .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "") || a.id - b.id);
-                  const overflow = Math.max(0, keptForGame.length - keepLimit);
-                  const toPrune = keptForGame.slice(0, overflow).filter((t) => t.id !== keptVersionTarget?.id);
-                  const pruneIds = new Set(toPrune.map((t) => t.id));
-                  prunedVersions = toPrune.map((t) => ({
-                    id: t.id,
-                    label: t.label,
-                    version: t.version || "",
-                    exe_path: t.exe_path,
-                    install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
-                  }));
-                  writeMockLaunchTargets(updatedAll.filter((t) => !pruneIds.has(t.id)));
+                const gameTargets = allTargets.filter((item) => item.game_id === existingGame.id);
+                const openTrial = findOpenMockUpdateTrialTarget(existingGame.exe_path, gameTargets);
+                const newVer = String(options.version || existingGame.version || "").trim();
+                const nextGames = games.map((entry) =>
+                  entry.id === existingGame.id
+                    ? { ...entry, exe_path: installedExe, version: newVer }
+                    : entry,
+                );
+                localStorage.setItem("wlib-mock-games", JSON.stringify(nextGames));
+                if (keepingOld) {
+                  const nextId = Math.max(100, ...allTargets.map((item) => item.id)) + 1;
+                  const oldVer = (existingGame.version || "").trim();
+                  const oldDir = existingGame.exe_path.split(/[/\\]/).slice(0, -1).join("/");
+                  const nowIso = new Date().toISOString();
+                  keptVersionTarget = {
+                    id: nextId,
+                    game_id: existingGame.id,
+                    label: oldVer ? (oldVer.startsWith("v") || oldVer.startsWith("V") ? `v${oldVer.slice(1)}` : `v${oldVer}`) : "Previous version",
+                    exe_path: existingGame.exe_path,
+                    sort_order: gameTargets.length,
+                    version: oldVer,
+                    install_root: oldDir,
+                    version_kind: "kept",
+                    trial_root: oldVersionChoice === "try" ? destination : "",
+                    trial_seconds: 0,
+                    created_at: nowIso,
+                    updated_at: nowIso,
+                  };
+                  const clearedAll = allTargets.map((item) =>
+                    item.game_id === existingGame.id ? { ...item, trial_root: "", trial_seconds: 0 } : item,
+                  );
+                  const updatedAll = [...clearedAll, keptVersionTarget];
+                  const keepLimit = readMockSettings().previous_versions_keep;
+                  if (typeof keepLimit === "number") {
+                    const keptForGame = updatedAll
+                      .filter((t) => t.game_id === existingGame.id && t.version_kind === "kept")
+                      .sort((a, b) => (a.created_at || "").localeCompare(b.created_at || "") || a.id - b.id);
+                    const overflow = Math.max(0, keptForGame.length - keepLimit);
+                    const toPrune = keptForGame.slice(0, overflow).filter((t) => t.id !== keptVersionTarget?.id);
+                    const pruneIds = new Set(toPrune.map((t) => t.id));
+                    prunedVersions = toPrune.map((t) => ({
+                      id: t.id,
+                      label: t.label,
+                      version: t.version || "",
+                      exe_path: t.exe_path,
+                      install_root: t.install_root || t.exe_path.split(/[/\\]/).slice(0, -1).join("/"),
+                    }));
+                    writeMockLaunchTargets(updatedAll.filter((t) => !pruneIds.has(t.id)));
+                  } else {
+                    writeMockLaunchTargets(updatedAll);
+                  }
                 } else {
-                  writeMockLaunchTargets(updatedAll);
+                  const nextTargets = allTargets.map((item) => {
+                    if (item.game_id !== existingGame.id) return item;
+                    if (openTrial && item.id === openTrial.id) {
+                      return { ...item, trial_root: destination, trial_seconds: 0 };
+                    }
+                    return { ...item, trial_root: "", trial_seconds: 0 };
+                  });
+                  writeMockLaunchTargets(nextTargets);
                 }
               }
             }
@@ -2985,8 +3028,8 @@ export class MockBackend {
               mock: true,
               ...(coverError ? { cover_error: coverError } : {}),
               game_id: gameId,
-              exe_path: String(options.archive_path || ""),
-              destination: "",
+              exe_path: installedExe,
+              destination: installedDestination,
               unmoved_targets: [],
               kept_old_folder_reason: "",
               kept_version_target: keptVersionTarget,
@@ -3879,14 +3922,39 @@ export class MockBackend {
         });
         localStorage.setItem("wlib-mock-version-events", JSON.stringify(existingEvents));
         const gameTargets = nextTargets.filter((item) => item.game_id === gameId);
+        const gameWithTrial: GameRecord = {
+          ...updatedGame,
+          update_trial: buildMockUpdateTrial(updatedGame.version || "", updatedGame.exe_path || "", gameTargets),
+        };
         return {
           success: true,
           mock: true,
-          game: updatedGame,
+          game: gameWithTrial,
           target: updatedTarget,
           targets: gameTargets,
           relocated_targets: relocated,
         };
+      }
+      case "close_update_trial": {
+        const gameId = Number(args[0]);
+        const targetId = Number(args[1]);
+        const games = readMockGames();
+        if (!games.some((item) => item.id === gameId)) {
+          return { success: false, mock: true, error: "Game was not found", error_code: "game_not_found" };
+        }
+        const targets = readMockLaunchTargets();
+        const idx = targets.findIndex((item) => item.id === targetId && item.game_id === gameId);
+        if (idx === -1) {
+          return { success: false, mock: true, error: "Launch target was not found", error_code: "target_not_found" };
+        }
+        const updated: LaunchTarget = {
+          ...targets[idx]!,
+          trial_root: "",
+          trial_seconds: 0,
+        };
+        const nextTargets = targets.map((item, i) => (i === idx ? updated : item));
+        writeMockLaunchTargets(nextTargets);
+        return { success: true, mock: true, target: updated };
       }
       case "reorder_launch_targets": {
         const gameId = Number(args[0]);

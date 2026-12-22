@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { normalizeGraphicsFallback, normalizeGraphicsRendering } from "../../utils/renderingMode";
-import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingProfile, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse } from "../api";
+import type { GamescopeSettings, LcPlusMode, LcPlusTier, OnboardingProfile, OnboardingStatus, OnboardingStepId, RpgmakerLinuxRunnerStatus, SaveBackupKeep, SettingsResponse, UpdateOldVersionSetting } from "../api";
 import { FILTER_OPTIONS, SCALER_OPTIONS, WINDOW_MODE_OPTIONS, argsError, fpsLimitError, normalizeResolution } from "../../utils/gamescope";
 import type { LibraryFilterSet } from "../../utils/libraryFilters";
 import type { LibraryFilterPreset } from "../../utils/libraryViewState";
@@ -80,6 +80,7 @@ export const DEFAULT_MOCK_SETTINGS: SettingsResponse = {
   save_backup_keep: "all",
   backup_saves_on_version_switch: true,
   previous_versions_keep: 1,
+  update_old_version: "remove",
   catalog_enabled: true,
   catalog_optional_data: false,
   sources_off: [],
@@ -304,6 +305,12 @@ export const normalizeMockSettings = (value: unknown): SettingsResponse => {
     save_backup_keep: isSaveBackupKeep(source.save_backup_keep) ? source.save_backup_keep : "all",
     backup_saves_on_version_switch: source.backup_saves_on_version_switch !== false,
     previous_versions_keep: isSaveBackupKeep(source.previous_versions_keep) ? source.previous_versions_keep : 1,
+    update_old_version:
+      source.update_old_version === "remove" ||
+      source.update_old_version === "try" ||
+      source.update_old_version === "keep"
+        ? (source.update_old_version as UpdateOldVersionSetting)
+        : "remove",
     catalog_enabled: source.catalog_enabled !== false,
     catalog_optional_data: source.catalog_optional_data === true,
     // Like the backend: known provider ids only, in provider order.

@@ -5046,3 +5046,326 @@ def test_install_puts_only_a_new_game_in_collections(tmp_path, monkeypatch):
     # An update leaves the collections alone.
     assert install("Default", "2.0", game_id=default, collections=["Best of"])
     assert members(default) == ["Inbox"]
+
+
+def test_update_with_try_keeps_version_mods_events_and_limit_like_keep(
+    tmp_path, monkeypatch
+):
+    from core import game_mods, game_mods_staging
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    db.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    db.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+    db.update_setting("library_folder_pattern", "{title}/{version}")
+    db.update_setting("previous_versions_keep", "1")
+
+    # Existing kept v0.7 and current v0.8 with an enabled mod.
+    v07_root = lib / "TryGame" / "0.7"
+    v07_root.mkdir(parents=True)
+    (v07_root / "Game.exe").write_bytes(b"0.7")
+    v08_root = lib / "TryGame" / "0.8"
+    v08_root.mkdir(parents=True)
+    (v08_root / "Game.exe").write_bytes(b"0.8")
+    (v08_root / "data.txt").write_text("orig", encoding="utf-8")
+
+    gid = db.add_game("TryGame", str(v08_root / "Game.exe"), version="0.8")
+    assert gid is not None
+
+    mod_src = tmp_path / "mod_src"
+    mod_src.mkdir()
+    (mod_src / "data.txt").write_text("modded", encoding="utf-8")
+    staged = game_mods_staging.stage_folder(str(v08_root), str(mod_src))
+    _ = game_mods.add_staged_mod(
+        str(v08_root),
+        gid,
+        staged,
+        mod_root="",
+        target="",
+        name="PatchMod",
+        made_for="0.8",
+        source="PatchMod",
+        added_at="2026-12-01T10:00:00",
+        enable=True,
+    )
+    assert (v08_root / "data.txt").read_text(encoding="utf-8") == "modded"
+    v07_target = db.add_game_launch_target(
+        gid,
+        "v0.7",
+        str(v07_root / "Game.exe"),
+        version="0.7",
+        install_root=str(v07_root),
+        version_kind="kept",
+    )
+
+    v09_zip = tmp_path / "TryGame-0.9.zip"
+    _make_zip(v09_zip, {"Game.exe": b"0.9", "data.txt": b"new-orig"})
+
+    api = Api()
+    res = api.install_archive(
+        {
+            "archive_path": str(v09_zip),
+            "game_id": gid,
+            "title": "TryGame",
+            "version": "0.9",
+            "library_folder": str(lib),
+            "old_version": "try",
+        }
+    )
+    assert res["success"] is True, res
+    kept = res["kept_version_target"]
+    assert kept is not None
+    assert kept["version"] == "0.8"
+    assert kept["version_kind"] == "kept"
+    assert kept["trial_root"] == str(lib / "TryGame" / "0.9")
+    assert kept["trial_seconds"] == 0
+
+    # Limit 1 pruned v0.7 just like keep does.
+    pruned = cast(list[dict[str, object]], res["pruned_versions"])
+    assert [p["id"] for p in pruned] == [v07_target["id"]]
+    assert not v07_root.exists()
+
+    # Mods copied to 0.9 (disabled) and restored in kept 0.8.
+    assert (v08_root / "data.txt").read_text(encoding="utf-8") == "modded"
+    assert game_mods.has_mod_state(str(lib / "TryGame" / "0.9"))
+    assert (lib / "TryGame" / "0.9" / "data.txt").read_text(
+        encoding="utf-8"
+    ) == "new-orig"
+
+    # History events recorded kept + installed.
+    events = [(e["kind"], e["version"]) for e in db.get_version_events(gid)]
+    assert ("kept", "0.8") in events
+    assert ("installed", "0.9") in events
+
+    # Game record exposes open update_trial.
+    game_rec = db.get_games_by_ids([gid])[0]
+    assert game_rec["update_trial"] == {
+        "target_id": kept["id"],
+        "version": "0.9",
+        "old_version": "0.8",
+        "old_label": "v0.8",
+    }
+
+
+@pytest.mark.parametrize("choice", ["try", "keep", "remove", "leave", "same_folder"])
+@pytest.mark.parametrize("prior", ["none", "open", "paused"])
+def test_update_trial_transition_matrix(tmp_path, monkeypatch, choice, prior):
+    from core.archive_install import install_archive
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+    db.update_setting("previous_versions_keep", "all")
+
+    v08_root = lib / "Matrix" / "0.8"
+    v09_root = lib / "Matrix" / "0.9"
+    other_root = lib / "Matrix" / "other"
+    for root, label in ((v08_root, b"0.8"), (v09_root, b"0.9"), (other_root, b"o")):
+        root.mkdir(parents=True)
+        (root / "Game.exe").write_bytes(label)
+
+    gid = db.add_game("Matrix", str(v09_root / "Game.exe"), version="0.9")
+    assert gid is not None
+
+    prior_target = None
+    if prior != "none":
+        prior_target = db.add_game_launch_target(
+            gid,
+            "v0.8",
+            str(v08_root / "Game.exe"),
+            version="0.8",
+            install_root=str(v08_root),
+            version_kind="kept",
+            trial_root=str(v09_root if prior == "open" else other_root),
+            trial_seconds=250,
+        )
+
+    v10_zip = tmp_path / "Matrix-1.0.zip"
+    _make_zip(v10_zip, {"Game.exe": b"1.0"})
+
+    if choice == "same_folder":
+        pattern = "{title}/0.9"
+        old_version_arg = "remove"
+        expected_dest = str(v09_root)
+    else:
+        pattern = "{title}/{version}"
+        old_version_arg = choice
+        expected_dest = str(lib / "Matrix" / "1.0")
+
+    res = install_archive(
+        str(v10_zip),
+        library_folder=str(lib),
+        pattern=pattern,
+        title="Matrix",
+        version="1.0",
+        game_id=gid,
+        old_version=old_version_arg,
+    )
+    assert res["success"] is True, res
+    targets = db.list_game_launch_targets(gid)
+    game_rec = db.get_games_by_ids([gid])[0]
+
+    if choice == "try":
+        # Older open/paused cleared; new kept row has trial_root = dest, trial_seconds = 0.
+        if prior_target is not None:
+            old_row = db.get_game_launch_target(prior_target["id"])
+            assert old_row is not None
+            assert old_row["trial_root"] == ""
+            assert old_row["trial_seconds"] == 0
+        kept = res["kept_version_target"]
+        assert kept is not None
+        assert kept["trial_root"] == expected_dest
+        assert kept["trial_seconds"] == 0
+        assert game_rec["update_trial"] == {
+            "target_id": kept["id"],
+            "version": "1.0",
+            "old_version": "0.9",
+            "old_label": "v0.9",
+        }
+    elif choice == "keep":
+        # Older open/paused cleared; new kept row has no question.
+        assert all(t["trial_root"] == "" and t["trial_seconds"] == 0 for t in targets)
+        assert game_rec["update_trial"] is None
+    else:
+        # remove, leave, same_folder: open follows to new destination with trial_seconds = 0; paused cleared.
+        if prior == "open":
+            assert prior_target is not None
+            refreshed = db.get_game_launch_target(prior_target["id"])
+            assert refreshed is not None
+            assert refreshed["trial_root"] == expected_dest
+            assert refreshed["trial_seconds"] == 0
+            assert game_rec["update_trial"] == {
+                "target_id": prior_target["id"],
+                "version": "1.0",
+                "old_version": "0.8",
+                "old_label": "v0.8",
+            }
+        else:
+            assert all(
+                t["trial_root"] == "" and t["trial_seconds"] == 0 for t in targets
+            )
+            assert game_rec["update_trial"] is None
+
+
+def test_failed_library_write_leaves_update_trial_unchanged(tmp_path, monkeypatch):
+    import sqlite3
+    from core.archive_install import install_archive
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+
+    v08_root = lib / "FailTrial" / "0.8"
+    v09_root = lib / "FailTrial" / "0.9"
+    for root, b in ((v08_root, b"0.8"), (v09_root, b"0.9")):
+        root.mkdir(parents=True)
+        (root / "Game.exe").write_bytes(b)
+
+    gid = db.add_game("FailTrial", str(v09_root / "Game.exe"), version="0.9")
+    assert gid is not None
+    kept = db.add_game_launch_target(
+        gid,
+        "v0.8",
+        str(v08_root / "Game.exe"),
+        version="0.8",
+        install_root=str(v08_root),
+        version_kind="kept",
+        trial_root=str(v09_root),
+        trial_seconds=180,
+    )
+
+    # Make the insert inside update_game fail so the transaction rolls back.
+    def boom(*_args, **_kwargs):
+        raise sqlite3.OperationalError("simulated failure")
+
+    monkeypatch.setattr(db, "_insert_game_launch_target", boom)
+    v10_zip = tmp_path / "FailTrial-1.0.zip"
+    _make_zip(v10_zip, {"Game.exe": b"1.0"})
+
+    with pytest.raises(sqlite3.OperationalError):
+        install_archive(
+            str(v10_zip),
+            library_folder=str(lib),
+            pattern="{title}/{version}",
+            title="FailTrial",
+            version="1.0",
+            game_id=gid,
+            old_version="try",
+        )
+
+    after = db.get_game_launch_target(kept["id"])
+    assert after is not None
+    assert after["trial_root"] == str(v09_root)
+    assert after["trial_seconds"] == 180
+    assert db.get_games_by_ids([gid])[0]["update_trial"] is not None
+
+
+def test_inspect_archive_returns_old_version_default_and_marks_open_trial_in_prune(
+    tmp_path, monkeypatch
+):
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    db = _isolated_db(tmp_path, monkeypatch)
+    db.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    db.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    db.update_setting("library_folders", json.dumps([str(lib)]))
+    db.update_setting("library_folder", str(lib))
+    db.update_setting("library_folder_pattern", "{title}/{version}")
+
+    v08_root = lib / "TrialInspect" / "0.8"
+    v09_root = lib / "TrialInspect" / "0.9"
+    for root, b in ((v08_root, b"0.8"), (v09_root, b"0.9")):
+        root.mkdir(parents=True)
+        (root / "Game.exe").write_bytes(b)
+
+    gid = db.add_game("TrialInspect", str(v09_root / "Game.exe"), version="0.9")
+    assert gid is not None
+    v08 = db.add_game_launch_target(
+        gid,
+        "v0.8",
+        str(v08_root / "Game.exe"),
+        version="0.8",
+        install_root=str(v08_root),
+        version_kind="kept",
+        trial_root=str(v09_root),
+        trial_seconds=60,
+    )
+
+    v091_zip = tmp_path / "TrialInspect-0.9.1.zip"
+    _make_zip(v091_zip, {"Game.exe": b"0.9.1"})
+    api = Api()
+
+    # Default setting is remove; changing setting updates old_version_default.
+    db.update_setting("previous_versions_keep", "1")
+    info_1 = api.inspect_archive(str(v091_zip), gid)
+    assert info_1["success"] is True
+    assert info_1["old_version_default"] == "remove"
+    pruned_1 = cast(list[dict[str, object]], info_1["prune_versions"])
+    assert len(pruned_1) == 1
+    assert pruned_1[0]["id"] == v08["id"]
+    assert pruned_1[0]["is_update_trial"] is True
+
+    # Limit 3 -> nothing pruned, and old_version_default reflects updated setting.
+    db.update_setting("previous_versions_keep", "3")
+    db.update_setting("update_old_version", "try")
+    info_3 = api.inspect_archive(str(v091_zip), gid)
+    assert info_3["old_version_default"] == "try"
+    assert info_3["prune_versions"] == []

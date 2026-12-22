@@ -1016,6 +1016,7 @@ def plan_kept_versions_to_prune(
     limit: int | None,
     *,
     adding: int = 1,
+    open_trial_target_id: int | None = None,
 ) -> list[dict[str, object]]:
     """Oldest `kept` version targets that exceed `limit` (ordered oldest first).
 
@@ -1040,17 +1041,22 @@ def plan_kept_versions_to_prune(
         return []
     planned: list[dict[str, object]] = []
     for target in kept[:overflow]:
+        target_id = int(str(target.get("id") or 0))
         exe = absolute_game_path(target.get("exe_path"))
         root = absolute_game_path(target.get("install_root")) or (
             os.path.dirname(exe) if exe else ""
         )
         planned.append(
             {
-                "id": int(str(target.get("id") or 0)),
+                "id": target_id,
                 "label": str(target.get("label") or ""),
                 "version": str(target.get("version") or ""),
                 "exe_path": str(target.get("exe_path") or ""),
                 "install_root": root,
+                "is_update_trial": bool(
+                    open_trial_target_id is not None
+                    and target_id == open_trial_target_id
+                ),
             }
         )
     return planned

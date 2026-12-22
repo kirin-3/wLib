@@ -2236,11 +2236,11 @@ def _replace_launch_targets(
     existing_rows = cast(
         list[sqlite3.Row],
         cursor.execute(
-            "SELECT exe_path, version, install_root, version_kind FROM game_launch_targets WHERE game_id = ?",
+            "SELECT exe_path, version, install_root, version_kind, trial_root, trial_seconds FROM game_launch_targets WHERE game_id = ?",
             (game_id,),
         ).fetchall(),
     )
-    existing_by_exe: dict[str, tuple[str, str, str]] = {}
+    existing_by_exe: dict[str, tuple[str, str, str, str, int]] = {}
     for row in existing_rows:
         exe = str(cast(object, row[0]) or "").strip()
         if exe and exe not in existing_by_exe:
@@ -2248,6 +2248,8 @@ def _replace_launch_targets(
                 str(cast(object, row[1]) or ""),
                 str(cast(object, row[2]) or ""),
                 database.normalize_launch_target_version_kind(cast(object, row[3])),
+                str(cast(object, row[4]) or ""),
+                max(0, int(str(cast(object, row[5]) or 0))),
             )
     _ = cursor.execute("DELETE FROM game_launch_targets WHERE game_id = ?", (game_id,))
     for target in targets:
@@ -2270,8 +2272,10 @@ def _replace_launch_targets(
             if target["_has_version_kind"]
             else (local[2] if local is not None else "")
         )
+        trial_root = local[3] if local is not None else ""
+        trial_seconds = local[4] if local is not None else 0
         _ = cursor.execute(
-            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            "INSERT INTO game_launch_targets (game_id, label, exe_path, sort_order, version, install_root, version_kind, trial_root, trial_seconds, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
             (
                 game_id,
                 target["label"],
@@ -2280,6 +2284,8 @@ def _replace_launch_targets(
                 version,
                 install_root,
                 version_kind,
+                trial_root,
+                trial_seconds,
                 target["created_at"],
                 target["updated_at"],
             ),

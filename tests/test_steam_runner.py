@@ -314,3 +314,43 @@ def test_steam_runner_backs_up_saves_before_version_switch_and_reports_failure(
     assert notifications[0][0] == "Game launch failed"
     assert "No space left on device" in notifications[0][1]
     assert "Launch the game from wLib" in notifications[0][1]
+
+
+def test_steam_runner_counts_update_trial_playtime(monkeypatch, tmp_path):
+    from core import database, launcher
+
+    v08_dir = tmp_path / "Game" / "0.8"
+    v09_dir = tmp_path / "Game" / "0.9"
+    v08_dir.mkdir(parents=True)
+    v09_dir.mkdir(parents=True)
+    v08_exe = v08_dir / "game.sh"
+    v09_exe = v09_dir / "game.sh"
+    v08_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+    v09_exe.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    game_id = database.add_game("SteamTrial", str(v09_exe), version="0.9")
+    assert game_id is not None
+    kept = database.add_game_launch_target(
+        game_id,
+        "v0.8",
+        str(v08_exe),
+        version="0.8",
+        install_root=str(v08_dir),
+        version_kind="kept",
+        trial_root=str(v09_dir),
+        trial_seconds=0,
+    )
+
+    monkeypatch.setattr("core.host_platform.is_windows", lambda: False)
+    monkeypatch.setattr(steam_runner, "_window_request", lambda *_: None)
+
+    class FakeLauncher:
+        def launch(self, *args, **kwargs):
+            kwargs["on_exit_callback"](320, True)
+            return {"success": True}
+
+    monkeypatch.setattr(launcher, "Launcher", FakeLauncher)
+    assert steam_runner.run(game_id) == 0
+    refreshed = database.get_game_launch_target(kept["id"])
+    assert refreshed is not None
+    assert refreshed["trial_seconds"] == 320

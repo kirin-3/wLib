@@ -178,6 +178,7 @@ class SettingsMixin(ApiBase):
             get_save_backup_keep,
             get_setting,
             get_tag_colors,
+            get_update_old_version,
             settings_snapshot,
         )
         from core.downloads import roots as download_roots
@@ -211,6 +212,7 @@ class SettingsMixin(ApiBase):
                 "previous_versions_keep": (
                     "all" if previous_versions_keep is None else previous_versions_keep
                 ),
+                "update_old_version": get_update_old_version(),
                 "urm_rpa_path": str(get_setting_fn("urm_rpa_path") or ""),
                 "enable_logging": get_setting_fn("enable_logging") == "true",
                 "sandbox_new_games": get_setting_fn("sandbox_new_games") == "true",
@@ -504,6 +506,8 @@ class SettingsMixin(ApiBase):
             DEFAULT_LIBRARY_FOLDER_PATTERN,
             PREVIOUS_VERSIONS_KEEP_MAX,
             PREVIOUS_VERSIONS_KEEP_SETTING,
+            UPDATE_OLD_VERSION_CHOICES,
+            UPDATE_OLD_VERSION_SETTING,
             SAVE_BACKUP_KEEP_MAX,
             get_collections,
             get_setting,
@@ -856,6 +860,19 @@ class SettingsMixin(ApiBase):
                     "error": f"Previous versions to keep must be 'all' or 1–{PREVIOUS_VERSIONS_KEEP_MAX}",
                 }
 
+        update_old_version: str | None = None
+        if UPDATE_OLD_VERSION_SETTING in settings_map:
+            raw_old_ver = settings_map[UPDATE_OLD_VERSION_SETTING]
+            if isinstance(raw_old_ver, str):
+                candidate = raw_old_ver.strip().lower()
+                if candidate in UPDATE_OLD_VERSION_CHOICES:
+                    update_old_version = candidate
+            if update_old_version is None:
+                return {
+                    "success": False,
+                    "error": "Old version after an update must be 'remove', 'try', or 'keep'",
+                }
+
         for key in (
             "proton_path",
             "wine_prefix_path",
@@ -1099,6 +1116,8 @@ class SettingsMixin(ApiBase):
                 update_setting_fn(
                     PREVIOUS_VERSIONS_KEEP_SETTING, previous_versions_keep
                 )
+            if update_old_version is not None:
+                update_setting_fn(UPDATE_OLD_VERSION_SETTING, update_old_version)
             policy_before = current_policy()
             if sources_off is not None:
                 pending[SOURCES_OFF_SETTING] = json.dumps(sources_off)

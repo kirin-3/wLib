@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import threading
 from collections.abc import Callable, Generator, Mapping
@@ -15,6 +16,8 @@ from core.display_server import DisplayMode
 from core.gamescope import GamescopeOptions
 from core.launcher import Launcher
 from core.web_launch import resolve_web_player as resolve_web_player
+
+_log = logging.getLogger(__name__)
 
 
 class _OptionalLaunchOptions(TypedDict, total=False):
@@ -332,8 +335,11 @@ def launch_tracked(
     )
 
     from core.database import (
+        UpdateTrial,
         get_all_games,
+        get_open_update_trial,
         record_play_tick,
+        record_update_trial_tick,
         start_play_session,
         update_playtime,
     )
@@ -474,8 +480,10 @@ def launch_tracked(
     session_failed = False
     session_lock = threading.Lock()
     pending_ticks: list[tuple[int, bool]] = []
+    crossed_update_trial: UpdateTrial | None = None
 
     def save_tick(delta: int, is_final: bool) -> None:
+        nonlocal crossed_update_trial
         if game_id is None:
             return
         last_played_version: str | None = None
@@ -506,16 +514,39 @@ def launch_tracked(
                     }
                 )
             raise
-        if on_tick is not None:
-            on_tick(
-                {
-                    "gameId": game_id,
-                    "delta": max(int(delta), 0),
-                    "isFinal": bool(is_final),
-                    "lastPlayedVersion": last_played_version,
-                    "sessionId": session_id,
-                }
+        try:
+            crossed = record_update_trial_tick(game_id, target_path, delta)
+            if crossed is not None:
+                crossed_update_trial = crossed
+            if is_final and crossed_update_trial is not None:
+                # The user can answer while the game still runs.
+                still_open = get_open_update_trial(game_id)
+                if (
+                    still_open is None
+                    or still_open["target_id"] != crossed_update_trial["target_id"]
+                ):
+                    crossed_update_trial = None
+        except Exception as exc:
+            _log.warning(
+                "Failed to update trial playtime for game %s: %s", game_id, exc
             )
+        if on_tick is not None:
+            detail: dict[str, object] = {
+                "gameId": game_id,
+                "delta": max(int(delta), 0),
+                "isFinal": bool(is_final),
+                "lastPlayedVersion": last_played_version,
+                "sessionId": session_id,
+            }
+            if is_final and crossed_update_trial is not None:
+                detail["updateTrial"] = {
+                    "targetId": crossed_update_trial["target_id"],
+                    "version": crossed_update_trial["version"],
+                    "oldVersion": crossed_update_trial["old_version"],
+                    "oldLabel": crossed_update_trial["old_label"],
+                }
+                crossed_update_trial = None
+            on_tick(detail)
 
     def on_exit(delta: int, is_final: bool = True) -> None:
         nonlocal launch_ended, run_seconds, final_seen

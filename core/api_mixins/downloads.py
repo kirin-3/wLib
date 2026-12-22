@@ -1108,8 +1108,10 @@ class DownloadsMixin(ApiBase):
             )
 
         from core.database import (
+            find_open_update_trial_target,
             get_library_folders,
             get_previous_versions_keep,
+            get_update_old_version,
             is_version_launch_target,
             list_game_launch_targets,
         )
@@ -1281,8 +1283,20 @@ class DownloadsMixin(ApiBase):
         mismatched_mods = preview_update_mismatched_mods(
             int(game_id) if game_id is not None else None, target_id, version
         )
+        open_trial_target = (
+            find_open_update_trial_target(old_exe, targets)
+            if game_id is not None and target_id is None
+            else None
+        )
         prune_versions = (
-            plan_kept_versions_to_prune(targets, get_previous_versions_keep(), adding=1)
+            plan_kept_versions_to_prune(
+                targets,
+                get_previous_versions_keep(),
+                adding=1,
+                open_trial_target_id=(
+                    open_trial_target["id"] if open_trial_target is not None else None
+                ),
+            )
             if game_id is not None and target_id is None
             else []
         )
@@ -1309,6 +1323,7 @@ class DownloadsMixin(ApiBase):
             "removable": guard.get("removable", False),
             "remove_reason": guard.get("reason", ""),
             "can_keep_old_version": can_keep,
+            "old_version_default": get_update_old_version(),
             "prune_versions": prune_versions,
             "mismatched_mods": mismatched_mods,
         }

@@ -721,3 +721,165 @@ def test_version_switch_backs_up_the_detected_folder_of_the_launched_version(
     assert len(backups) == 1
     copied = os.path.join(backup_dir, backups[0], "file1.rpgsave")
     assert open(copied, encoding="utf-8").read() == "0.8"
+
+
+def test_update_trial_playtime_counting_threshold_and_error_isolation(
+    tmp_path, monkeypatch, posted_events
+):
+    import sqlite3
+    from core import database
+    from core.api import Api
+    from core.api_mixins.base import (
+        SOURCE_TAGS_MERGED_ONCE_SETTING,
+        SOURCES_RESOLVED_ONCE_SETTING,
+    )
+
+    database.init_db()
+    database.update_setting(SOURCES_RESOLVED_ONCE_SETTING, "1")
+    database.update_setting(SOURCE_TAGS_MERGED_ONCE_SETTING, "1")
+    v08_root = tmp_path / "Game" / "0.8"
+    v09_root = tmp_path / "Game" / "0.9"
+    v08_root.mkdir(parents=True)
+    v09_root.mkdir(parents=True)
+    v08_exe = v08_root / "Game.sh"
+    v09_exe = v09_root / "Game.sh"
+    for p in (v08_exe, v09_exe):
+        p.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    gid = database.add_game("TrialLaunch", str(v09_exe), version="0.9")
+    assert gid is not None
+    kept = database.add_game_launch_target(
+        gid,
+        "v0.8",
+        str(v08_exe),
+        version="0.8",
+        install_root=str(v08_root),
+        version_kind="kept",
+        trial_root=str(v09_root),
+        trial_seconds=0,
+    )
+
+    def _make_launcher(ticks: list[tuple[int, bool]]):
+        class _L:
+            shutting_down = False
+
+            def launch(self, *args, **kwargs):
+                cb = kwargs["on_exit_callback"]
+                for d, is_fin in ticks:
+                    cb(d, is_fin)
+                return {"success": True}
+
+        return _L()
+
+    # 1. Launching the kept version does NOT count trial_seconds.
+    events_kept: list[dict[str, object]] = []
+    res = launch_tracked(
+        _make_launcher([(600, True)]),
+        gid,
+        {"exe_path": str(v08_exe)},
+        events_kept.append,
+    )
+    assert res["success"] is True
+    assert database.get_game_launch_target(kept["id"])["trial_seconds"] == 0
+    assert "updateTrial" not in events_kept[-1]
+
+    # 2. Several sessions of the default version add up (120 + 120 = 240 < 300).
+    for _ in range(2):
+        ev: list[dict[str, object]] = []
+        assert (
+            launch_tracked(
+                _make_launcher([(120, True)]),
+                gid,
+                {"exe_path": str(v09_exe)},
+                ev.append,
+            )["success"]
+            is True
+        )
+        assert "updateTrial" not in ev[-1]
+    assert database.get_game_launch_target(kept["id"])["trial_seconds"] == 240
+
+    # 3. Third session with intermediate tick crossing 300 emits updateTrial ONLY on final tick (via Api & posted_events).
+    api = Api()
+    api.window = object()
+    posted_events.clear()
+    monkeypatch.setattr(
+        api,
+        "launcher",
+        _make_launcher([(100, False), (50, True)]),
+    )
+    res_api = api.launch_game(gid, str(v09_exe))
+    assert res_api["success"] is True
+    tick_events = [
+        detail for name, detail in posted_events if name == "wlib-playtime-tick"
+    ]
+    assert len(tick_events) == 2
+    assert tick_events[0]["isFinal"] is False
+    assert "updateTrial" not in tick_events[0]
+    assert tick_events[1]["isFinal"] is True
+    assert tick_events[1]["updateTrial"] == {
+        "targetId": kept["id"],
+        "version": "0.9",
+        "oldVersion": "0.8",
+        "oldLabel": "v0.8",
+    }
+    assert database.get_game_launch_target(kept["id"])["trial_seconds"] == 390
+
+    # 4. Later session does NOT emit updateTrial again.
+    ev_later: list[dict[str, object]] = []
+    assert (
+        launch_tracked(
+            _make_launcher([(600, True)]),
+            gid,
+            {"exe_path": str(v09_exe)},
+            ev_later.append,
+        )["success"]
+        is True
+    )
+    assert "updateTrial" not in ev_later[-1]
+    assert database.get_game_launch_target(kept["id"])["trial_seconds"] == 990
+
+    # 5. "Keep both" while the game still runs: no reminder when it closes.
+    with database.closing(database.get_connection()) as conn:
+        conn.execute(
+            "UPDATE game_launch_targets SET trial_seconds = 0 WHERE id = ?",
+            (kept["id"],),
+        )
+        conn.commit()
+
+    callbacks = []
+
+    class _StillRunning:
+        shutting_down = False
+
+        def launch(self, *args, **kwargs):
+            callbacks.append(kwargs["on_exit_callback"])
+            return {"success": True}
+
+    ev_answered: list[dict[str, object]] = []
+    launch_tracked(_StillRunning(), gid, {"exe_path": str(v09_exe)}, ev_answered.append)
+    callbacks[0](400, False)
+    assert database.get_game_launch_target(kept["id"])["trial_seconds"] == 400
+    assert database.close_update_trial(gid, kept["id"]) is not None
+    callbacks[0](10, True)
+    assert ev_answered[-1]["isFinal"] is True
+    assert "updateTrial" not in ev_answered[-1]
+
+    # 6. A database error in record_update_trial_tick does not lose playtime or the final tick.
+    playtime_before = int(str(database.get_game(gid)["playtime_seconds"]))
+    ev_err: list[dict[str, object]] = []
+    with monkeypatch.context() as mp:
+        mp.setattr(
+            database,
+            "record_update_trial_tick",
+            lambda *_a, **_kw: (_ for _ in ()).throw(
+                sqlite3.OperationalError("trial db locked")
+            ),
+        )
+        res_err = launch_tracked(
+            _make_launcher([(45, True)]), gid, {"exe_path": str(v09_exe)}, ev_err.append
+        )
+    assert res_err["success"] is True
+    assert len(ev_err) == 1
+    assert ev_err[0]["isFinal"] is True
+    assert ev_err[0]["delta"] == 45
+    assert int(str(database.get_game(gid)["playtime_seconds"])) == playtime_before + 45

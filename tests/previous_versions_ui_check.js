@@ -98,6 +98,8 @@ async (page) => {
               version: "0.8",
               install_root: "/games/Dev/Versioned Quest/0.8",
               version_kind: "kept",
+              trial_root: "/games/Dev/Versioned Quest/0.9",
+              trial_seconds: 60,
               created_at: "2026-01-01T00:00:00Z",
               updated_at: "2026-01-01T00:00:00Z",
             },
@@ -137,77 +139,97 @@ async (page) => {
   try {
     await page.setViewportSize({ width: 1280, height: 800 });
 
-    // --- Part 1: InstallArchiveModal keep choices & checkbox fallback (keyboard + controller) ---
-    await seed({ theme: "dark" });
-    await page.evaluate(() => {
-      window.dispatchEvent(
-        new CustomEvent("wlib-install-archive", {
-          detail: { gameId: 91, archivePath: "/downloads/Versioned_Quest-1.0.zip" },
-        }),
+    // --- Part 1: InstallArchiveModal keep/try/remove choices & checkbox fallback (keyboard + controller, dark + light) ---
+    for (const theme of ["dark", "light"]) {
+      await seed({ theme });
+      await page.evaluate(() => {
+        window.dispatchEvent(
+          new CustomEvent("wlib-install-archive", {
+            detail: { gameId: 91, archivePath: "/downloads/Versioned_Quest-1.0.zip" },
+          }),
+        );
+      });
+      const installDialog = page.getByRole("dialog", { name: /Install update for Versioned Quest/i });
+      await installDialog.waitFor({ state: "visible", timeout: 10000 });
+
+      const radios = installDialog.getByTestId("old-version-radios");
+      await radios.waitFor({ state: "visible", timeout: 5000 });
+      const removeRadio = installDialog.getByTestId("old-version-remove");
+      const tryRadio = installDialog.getByTestId("old-version-try");
+      const keepRadio = installDialog.getByTestId("old-version-keep");
+      check(await removeRadio.isChecked(), `${theme}: Remove old version should be preselected`);
+      check(!(await tryRadio.isChecked()), `${theme}: Keep until tried should not be preselected`);
+      check(!(await keepRadio.isChecked()), `${theme}: Keep as previous version should not be preselected`);
+      check(
+        (await installDialog.getByTestId("old-version-checkbox").count()) === 0,
+        `${theme}: Checkbox should not show when keep is possible`,
       );
-    });
-    const installDialog = page.getByRole("dialog", { name: /Install update for Versioned Quest/i });
-    await installDialog.waitFor({ state: "visible", timeout: 10000 });
+      check(
+        (await radios.textContent()).includes("/games/Dev/Versioned Quest/0.9"),
+        `${theme}: Old folder path must appear in keep/remove choices`,
+      );
 
-    const radios = installDialog.getByTestId("old-version-radios");
-    await radios.waitFor({ state: "visible", timeout: 5000 });
-    const removeRadio = installDialog.getByTestId("old-version-remove");
-    const keepRadio = installDialog.getByTestId("old-version-keep");
-    check(await removeRadio.isChecked(), "Remove old version should be preselected");
-    check(!(await keepRadio.isChecked()), "Keep as previous version should not be preselected");
-    check(
-      (await installDialog.getByTestId("old-version-checkbox").count()) === 0,
-      "Checkbox should not show when keep is possible",
-    );
-    check(
-      (await radios.textContent()).includes("/games/Dev/Versioned Quest/0.9"),
-      "Old folder path must appear in keep/remove choices",
-    );
+      // Keyboard navigation: ArrowDown from Remove -> Try, Space selects Try and shows prune warning + trial note.
+      await removeRadio.focus();
+      await page.keyboard.press("ArrowDown");
+      const afterDown1 = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+      check(afterDown1 === "old-version-try", `${theme}: ArrowDown should focus old-version-try, got ${afterDown1}`);
+      await page.keyboard.press("Space");
+      check(await tryRadio.isChecked(), `${theme}: Space should select Keep until tried`);
+      const pruneWarn = installDialog.getByTestId("prune-versions-warning");
+      await pruneWarn.waitFor({ state: "visible", timeout: 5000 });
+      const warnText = await pruneWarn.textContent();
+      check(
+        warnText.includes("v0.8") && warnText.includes("/games/Dev/Versioned Quest/0.8") && /saves/i.test(warnText),
+        `${theme}: Prune warning should name v0.8 folder and saves: ${warnText}`,
+      );
+      const trialNote = installDialog.getByTestId("prune-trial-note");
+      await trialNote.waitFor({ state: "visible", timeout: 5000 });
+      const noteText = await trialNote.textContent();
+      check(
+        noteText.includes("v0.9") && noteText.includes("v0.8") && noteText.includes("Remove old version"),
+        `${theme}: Prune trial note should warn about unconfirmed v0.9 and keeping v0.8: ${noteText}`,
+      );
 
-    // Keyboard/controller spatial focus: ArrowDown moves focus from Remove to Keep, Space selects Keep.
-    await removeRadio.focus();
-    await page.keyboard.press("ArrowDown");
-    const afterDown = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
-    check(afterDown === "old-version-keep", `ArrowDown should focus old-version-keep, got ${afterDown}`);
-    await page.keyboard.press("Space");
-    check(await keepRadio.isChecked(), "Space should select Keep as previous version");
-    const pruneWarn = installDialog.getByTestId("prune-versions-warning");
-    await pruneWarn.waitFor({ state: "visible", timeout: 5000 });
-    const warnText = await pruneWarn.textContent();
-    check(
-      warnText.includes("v0.8") && warnText.includes("/games/Dev/Versioned Quest/0.8") && /saves/i.test(warnText),
-      `Prune warning should name v0.8 folder and saves: ${warnText}`,
-    );
+      // ArrowDown again -> Keep, Space selects Keep.
+      await page.keyboard.press("ArrowDown");
+      const afterDown2 = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+      check(afterDown2 === "old-version-keep", `${theme}: Second ArrowDown should focus old-version-keep, got ${afterDown2}`);
+      await page.keyboard.press("Space");
+      check(await keepRadio.isChecked(), `${theme}: Space should select Keep as previous version`);
 
-    // Switch Part to update to ordinary target "Config" -> checkbox form appears.
-    await installDialog.locator("#install-part").selectOption("912");
-    const checkboxLabel = installDialog.getByTestId("old-version-checkbox");
-    await checkboxLabel.waitFor({ state: "visible", timeout: 5000 });
-    check((await installDialog.getByTestId("old-version-radios").count()) === 0, "Radios should hide for ordinary target");
-    const checkboxInput = checkboxLabel.locator('input[type="checkbox"]');
-    check(await checkboxInput.isChecked(), "Remove old version checkbox starts checked");
-    await checkboxInput.focus();
-    await page.keyboard.press("Space");
-    check(!(await checkboxInput.isChecked()), "Space should untick Remove old version checkbox");
+      // Controller focus check on try radio.
+      await page.evaluate(() => {
+        document.documentElement.dataset.inputModality = "controller";
+      });
+      await tryRadio.focus();
+      const ctrlFocused = await page.evaluate(() => document.activeElement?.getAttribute("data-testid"));
+      check(ctrlFocused === "old-version-try", `${theme}: Controller focus should land on old-version-try, got ${ctrlFocused}`);
 
-    // Switch back to default target, then make destination equal old folder (in-place) -> checkbox appears.
-    await installDialog.locator("#install-part").selectOption({ index: 0 });
-    await radios.waitFor({ state: "visible", timeout: 5000 });
-    const versionInput = installDialog.locator('input[placeholder="1.0"]');
-    await versionInput.fill("0.9");
-    await checkboxLabel.waitFor({ state: "visible", timeout: 5000 });
-    check((await installDialog.getByTestId("old-version-radios").count()) === 0, "Radios should hide on in-place update");
+      if (theme === "dark") {
+        // Switch Part to update to ordinary target "Config" -> checkbox form appears.
+        await installDialog.locator("#install-part").selectOption("912");
+        const checkboxLabel = installDialog.getByTestId("old-version-checkbox");
+        await checkboxLabel.waitFor({ state: "visible", timeout: 5000 });
+        check((await installDialog.getByTestId("old-version-radios").count()) === 0, "Radios should hide for ordinary target");
+        const checkboxInput = checkboxLabel.locator('input[type="checkbox"]');
+        check(await checkboxInput.isChecked(), "Remove old version checkbox starts checked");
+        await checkboxInput.focus();
+        await page.keyboard.press("Space");
+        check(!(await checkboxInput.isChecked()), "Space should untick Remove old version checkbox");
 
-    // Controller focus check on the install dialog.
-    await page.evaluate(() => {
-      document.documentElement.dataset.inputModality = "controller";
-    });
-    await checkboxInput.focus();
-    const focusedTag = await page.evaluate(() => document.activeElement?.getAttribute("type"));
-    check(focusedTag === "checkbox", `Controller focus should land on checkbox, got ${focusedTag}`);
+        // Switch back to default target, then make destination equal old folder (in-place) -> checkbox appears.
+        await installDialog.locator("#install-part").selectOption({ index: 0 });
+        await radios.waitFor({ state: "visible", timeout: 5000 });
+        const versionInput = installDialog.locator('input[placeholder="1.0"]');
+        await versionInput.fill("0.9");
+        await checkboxLabel.waitFor({ state: "visible", timeout: 5000 });
+        check((await installDialog.getByTestId("old-version-radios").count()) === 0, "Radios should hide on in-place update");
+      }
 
-    await page.keyboard.press("Escape");
-    await installDialog.waitFor({ state: "hidden", timeout: 5000 });
+      await page.keyboard.press("Escape");
+      await installDialog.waitFor({ state: "hidden", timeout: 5000 });
+    }
 
     // --- Part 2: GameDetailModal Make default + Undo across dark, light, TV mode & controller ---
     for (const run of [
@@ -309,21 +331,72 @@ async (page) => {
       });
     }
 
-    // --- Part 3: SettingsView row check for previous_versions_keep ---
+    // --- Part 3: SettingsView rows for update_old_version and previous_versions_keep ---
     await page.goto("http://localhost:5173/#/settings", { waitUntil: "domcontentloaded" });
+    const updateOldSelect = page.locator("#update-old-version");
     const prevKeepSelect = page.locator("#previous-versions-keep");
+    await updateOldSelect.waitFor({ state: "visible", timeout: 10000 });
     await prevKeepSelect.waitFor({ state: "visible", timeout: 10000 });
+    // Verify update_old_version sits above previous_versions_keep.
+    const above = await page.evaluate(() => {
+      const a = document.querySelector("#update-old-version")?.getBoundingClientRect();
+      const b = document.querySelector("#previous-versions-keep")?.getBoundingClientRect();
+      return Boolean(a && b && a.top < b.top);
+    });
+    check(above, "Old version after an update should appear above Previous versions to keep");
+    check((await updateOldSelect.inputValue()) === "remove", "Settings update_old_version should default to remove");
     check((await prevKeepSelect.inputValue()) === "1", "Settings previous_versions_keep should show 1");
+
+    // Settings search finds the new row.
+    const searchInput = page.locator('input[type="search"], input[placeholder*="Search settings" i]').first();
+    await searchInput.fill("rollback");
+    const updateOldRow = page.locator('[data-settings-row="general-update-old-version"]');
+    check(await updateOldRow.isVisible(), "Settings search should find Old version after an update");
+    await searchInput.fill("");
+
+    // Changing update_old_version saves immediately and preselects in Install update.
+    await updateOldSelect.selectOption("try");
+    await page.waitForFunction(() => {
+      const raw = localStorage.getItem("wlib-mock-settings");
+      return raw && JSON.parse(raw).update_old_version === "try";
+    });
     await prevKeepSelect.selectOption("all");
     await page.waitForFunction(() => {
       const raw = localStorage.getItem("wlib-mock-settings");
       return raw && JSON.parse(raw).previous_versions_keep === "all";
     });
 
+    // Open Install update for a new archive and confirm "try" is preselected.
+    await page.evaluate(() => {
+      window.dispatchEvent(
+        new CustomEvent("wlib-install-archive", {
+          detail: { gameId: 91, archivePath: "/downloads/Versioned_Quest-1.1.zip" },
+        }),
+      );
+    });
+    const preselectedDialog = page.getByRole("dialog", { name: /Install update for Versioned Quest/i });
+    await preselectedDialog.waitFor({ state: "visible", timeout: 10000 });
+    check(
+      await preselectedDialog.getByTestId("old-version-try").isChecked(),
+      "Install update should preselect Keep until I've tried the new version from Settings",
+    );
+    await page.keyboard.press("Escape");
+    await preselectedDialog.waitFor({ state: "hidden", timeout: 5000 });
+
     check(errors.length === 0, `Page errors occurred: ${errors.join("; ")}`);
     return {
       ok: true,
-      checked: ["install-modal-radios", "install-modal-prune-warning", "install-modal-checkbox", "make-default-dark", "make-default-light", "make-default-tv", "make-default-undo", "settings-previous-versions-keep"],
+      checked: [
+        "install-modal-radios-dark-light",
+        "install-modal-try-and-trial-note",
+        "install-modal-checkbox",
+        "make-default-dark",
+        "make-default-light",
+        "make-default-tv",
+        "make-default-undo",
+        "settings-update-old-version-search-save-preselect",
+        "settings-previous-versions-keep",
+      ],
     };
   } finally {
     page.off("pageerror", onError);

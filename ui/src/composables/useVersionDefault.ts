@@ -2,12 +2,16 @@
 import { ref } from "vue";
 import { api, type LaunchTarget, type MakeVersionDefaultResponse } from "../services/api";
 import { launchTargetDisplayLabel } from "../utils/libraryGames";
-import { notifyError, notifyUndo } from "../utils/toast";
+import { notifyError, notifyUndo, type ToastAction } from "../utils/toast";
 import { gamesStore } from "./useGamesStore";
 import { useEventListener } from "./useEventListener";
 
 const changed = "wlib-default-version-changed";
 const makingDefaultTargetId = ref<number | null>(null);
+
+export interface MakeVersionDefaultOptions {
+  action?: ToastAction | undefined;
+}
 
 export function useVersionDefault(onChange?: (gameId: number, result: MakeVersionDefaultResponse) => void) {
   if (onChange) {
@@ -19,7 +23,11 @@ export function useVersionDefault(onChange?: (gameId: number, result: MakeVersio
   return { makingDefaultTargetId, makeVersionTargetDefault };
 }
 
-async function makeVersionTargetDefault(target: LaunchTarget, undo = false): Promise<void> {
+async function makeVersionTargetDefault(
+  target: LaunchTarget,
+  undo = false,
+  options?: MakeVersionDefaultOptions,
+): Promise<void> {
   if (makingDefaultTargetId.value !== null) return;
   const gameId = target.game_id;
   makingDefaultTargetId.value = target.id;
@@ -34,11 +42,16 @@ async function makeVersionTargetDefault(target: LaunchTarget, undo = false): Pro
       ...(typeof game?.exe_path === "string" ? { exe_path: game.exe_path } : {}),
       ...(typeof game?.version === "string" ? { version: game.version } : {}),
       ...(typeof game?.default_target_label === "string" ? { default_target_label: game.default_target_label } : {}),
+      ...(game && "update_trial" in game ? { update_trial: game.update_trial ?? null } : {}),
       launch_targets: result.targets || [],
     });
     window.dispatchEvent(new CustomEvent(changed, { detail: { gameId, result } }));
     if (!undo) {
-      notifyUndo(`Default version switched to ${launchTargetDisplayLabel(target)}.`, () => makeVersionTargetDefault(target, true));
+      notifyUndo(
+        `Default version switched to ${launchTargetDisplayLabel(target)}.`,
+        () => makeVersionTargetDefault(target, true),
+        options?.action ? { action: options.action } : {},
+      );
     }
   } catch (error) {
     notifyError("Error changing default version: " + String(error));

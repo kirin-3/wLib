@@ -86,6 +86,7 @@ watch([onboarding.setupHeld, policyLoaded], ([held, loaded]) => {
 
 import { extensionAddQuery, extensionOpenQuery, type ExtensionGameDetail } from "./utils/storeLinks";
 import { convertSteamCovers } from "./utils/steamCovers";
+import { updateTrialToastText } from "./utils/updateTrial";
 
 const router = useRouter();
 const route = useRoute();
@@ -696,6 +697,44 @@ const handleLaunchCommandWarning = (event: Event) => {
   notify(detail.error, "error", title ? `${title}: After exit command` : "After exit command");
 };
 
+const handleUpdateTrialPlaytimeTick = (event: Event) => {
+  const detail = (
+    event as CustomEvent<{
+      gameId?: number | null;
+      isFinal?: boolean;
+      updateTrial?: {
+        targetId?: number;
+        version?: string;
+        oldVersion?: string;
+        oldLabel?: string;
+      } | null;
+    }>
+  ).detail;
+  if (!detail?.isFinal || !detail.updateTrial || typeof detail.gameId !== "number") return;
+  const gameId = detail.gameId;
+  const game = gamesStore.games.value.find((item) => item.id === gameId);
+  const text = updateTrialToastText({
+    title: game?.title,
+    version: detail.updateTrial.version,
+    oldVersion: detail.updateTrial.oldVersion,
+    oldLabel: detail.updateTrial.oldLabel,
+  });
+  notify(
+    text.message,
+    "info",
+    text.title,
+    {
+      label: text.actionLabel,
+      run: () => {
+        void router
+          .push({ path: "/", query: { action: "open", gameId: String(gameId) } })
+          .catch((err) => console.error("Router error:", err));
+      },
+    },
+    { key: `update-trial:${gameId}` },
+  );
+};
+
 // One toast after an update to a version with release notes. A fresh install
 // only records the version, and the toast waits until onboarding closes.
 const showWhatsNewNotice = async (
@@ -825,6 +864,7 @@ onMounted(() => {
 });
 useEventListener(window, "wlib-launch-error", handleLaunchError);
 useEventListener(window, "wlib-launch-command-warning", handleLaunchCommandWarning);
+useEventListener(window, "wlib-playtime-tick", handleUpdateTrialPlaytimeTick);
 useEventListener(window, "wlib-steam-covers", handleSteamCovers);
 useEventListener(window, "keydown", handleGlobalShortcut);
 useEventListener(window, "wlib-extension-add", handleExtensionAdd);
@@ -1230,14 +1270,16 @@ onUnmounted(() => {
             <p class="copyable-feedback max-h-60 overflow-y-auto pr-1 text-xs leading-5" :class="toast.title ? 'mt-1' : ''">
               {{ toast.message }}
             </p>
-            <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action mt-2 px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">{{ toast.undoLabel || "Undo" }}</button>
-            <button
-              v-if="toast.action"
-              @click="dismissToast(toast.id); toast.action.run()"
-              class="toast-action mt-2 px-3 py-1.5 rounded-lg text-xs font-bold"
-            >
-              {{ toast.action.label }}
-            </button>
+            <div v-if="toast.undo || toast.action" class="mt-2 flex flex-wrap gap-2">
+              <button v-if="toast.undo" :data-undo-id="toast.id" class="toast-action px-3 py-1.5 rounded-lg text-xs font-bold" @click="runUndo(toast.id)">{{ toast.undoLabel || "Undo" }}</button>
+              <button
+                v-if="toast.action"
+                @click="dismissToast(toast.id); toast.action.run()"
+                class="toast-action px-3 py-1.5 rounded-lg text-xs font-bold"
+              >
+                {{ toast.action.label }}
+              </button>
+            </div>
           </div>
           <button
             @click="dismissOfferToast(toast.id)"

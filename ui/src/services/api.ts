@@ -1116,7 +1116,8 @@ export interface StartMoveResponse extends ApiBasicResponse {
   queued?: number[];
 }
 
-export type OldVersionChoice = "remove" | "keep" | "leave";
+export type UpdateOldVersionSetting = "remove" | "try" | "keep";
+export type OldVersionChoice = UpdateOldVersionSetting | "leave";
 
 export interface PruneVersionPreview {
   id: number;
@@ -1124,6 +1125,7 @@ export interface PruneVersionPreview {
   version: string;
   exe_path: string;
   install_root: string;
+  is_update_trial?: boolean;
 }
 
 interface InstallModeOptions {
@@ -1169,6 +1171,7 @@ export interface ArchiveInspectResponse extends ApiBasicResponse {
   removable?: boolean;
   remove_reason?: string;
   can_keep_old_version?: boolean;
+  old_version_default?: UpdateOldVersionSetting;
   prune_versions?: PruneVersionPreview[];
   mismatched_mods?: UpdateModMismatch[];
   library_folder?: string;
@@ -1474,8 +1477,17 @@ export interface LaunchTarget {
   version?: string;
   install_root?: string;
   version_kind?: LaunchTargetVersionKind;
+  trial_root?: string;
+  trial_seconds?: number;
   created_at?: string;
   updated_at?: string;
+}
+
+export interface UpdateTrial {
+  target_id: number;
+  version: string;
+  old_version: string;
+  old_label: string;
 }
 
 export interface LaunchTargetRootResponse extends ApiBasicResponse {
@@ -2166,6 +2178,7 @@ export interface GameRecord {
   thread_onhold?: number | null;
   thread_abandoned?: number | null;
   launch_targets?: LaunchTarget[];
+  update_trial?: UpdateTrial | null;
   // Decoded collection membership; names always match the collection list.
   collections?: string[];
   // Remote screenshot URLs collected from the thread starter post.
@@ -2385,6 +2398,8 @@ export interface SettingsPayload extends Partial<GamescopeSettings> {
   backup_saves_on_version_switch?: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99). */
   previous_versions_keep?: SaveBackupKeep;
+  /** Device-local: preselected old-version choice in Install Update ("remove", "try", or "keep"). */
+  update_old_version?: UpdateOldVersionSetting;
   catalog_enabled?: boolean;
   /** Device-local: download optional catalog packages (gallery references). */
   catalog_optional_data?: boolean;
@@ -2734,6 +2749,8 @@ export interface SettingsResponse extends GamescopeSettings {
   backup_saves_on_version_switch: boolean;
   /** Device-local: how many kept previous versions to retain per game ("all" or 1-99, default 1). */
   previous_versions_keep: SaveBackupKeep;
+  /** Device-local: preselected old-version choice in Install Update ("remove", "try", or "keep", default "remove"). */
+  update_old_version: UpdateOldVersionSetting;
   providers: SourceProvider[];
   catalog_enabled: boolean;
   catalog_optional_data: boolean;
@@ -4999,6 +5016,17 @@ class ApiService {
   ): Promise<MakeVersionDefaultResponse> {
     return this.invokeLibraryChange<MakeVersionDefaultResponse>(
       "make_version_default",
+      game_id,
+      target_id,
+    );
+  }
+
+  async closeUpdateTrial(
+    game_id: number,
+    target_id: number,
+  ): Promise<LaunchTargetResponse> {
+    return this.invokeLibraryChange<LaunchTargetResponse>(
+      "close_update_trial",
       game_id,
       target_id,
     );

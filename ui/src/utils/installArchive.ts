@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 /** Opens the global install-from-archive dialog (hosted in App.vue). */
-import type { GameOwnership, OldVersionChoice, PersonalBookmark, StoreLink } from "../services/api";
+import type { GameOwnership, OldVersionChoice, PersonalBookmark, StoreLink, UpdateOldVersionSetting } from "../services/api";
 
 export interface InstallArchiveSeed {
   droppedCoverStage?: string;
@@ -82,10 +82,10 @@ export const openInstallArchive = (request: InstallArchiveRequest = {}): void =>
 /** Select deletion only for archives staged by wLib. */
 export const defaultDeleteArchive = (downloadedByWlib: boolean | undefined): boolean => downloadedByWlib === true;
 
-/** The "Remove old version", "Keep as previous version" and "Delete archive after install" choices. */
+/** The "Remove old version", "Keep until I've tried the new version", "Keep as previous version" and "Delete archive after install" choices. */
 export interface ArchiveInstallChoices {
   removeOld: boolean;
-  oldVersionChoice: "remove" | "keep";
+  oldVersionChoice: UpdateOldVersionSetting;
   deleteArchive: boolean;
 }
 
@@ -99,28 +99,36 @@ export const choicesAfterInspect = (
   previous: ArchiveInstallChoices | null,
   downloadedByWlib: boolean | undefined,
   torrentSource: boolean,
+  oldVersionDefault?: UpdateOldVersionSetting,
 ): ArchiveInstallChoices =>
   previous
     ? { ...previous }
     : {
         removeOld: true,
-        oldVersionChoice: "remove",
+        oldVersionChoice:
+          oldVersionDefault === "try" || oldVersionDefault === "keep"
+            ? oldVersionDefault
+            : "remove",
         deleteArchive: torrentSource ? false : defaultDeleteArchive(downloadedByWlib),
       };
 
 /**
- * The `old_version` an update sends. With keep offered, "keep" only on the user's pick;
- * otherwise a folder that cannot be removed stays on disk ("leave").
+ * The `old_version` an update sends. With keep offered, "try" requires a removable
+ * folder and falls back to "keep" when the folder cannot be removed; "remove"
+ * falls back to "leave" so a keep is never chosen silently.
  */
 export const resolveOldVersionChoice = (state: {
   canKeep: boolean;
-  choice: "remove" | "keep";
+  choice: UpdateOldVersionSetting;
   removable: boolean;
   removeOld: boolean;
 }): OldVersionChoice => {
-  if (state.canKeep && state.choice === "keep") return "keep";
+  if (state.canKeep) {
+    if (state.choice === "keep") return "keep";
+    if (state.choice === "try") return state.removable ? "try" : "keep";
+    return state.removable ? "remove" : "leave";
+  }
   if (!state.removable) return "leave";
-  if (state.canKeep) return "remove";
   return state.removeOld ? "remove" : "leave";
 };
 

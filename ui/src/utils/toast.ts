@@ -74,6 +74,8 @@ export const notifyUndo = (
     timeoutMs?: number;
     /** The undo button's label, for example "Cancel". */
     undoLabel?: string;
+    /** Optional secondary action shown next to Undo (for example "Skip v0.9"). */
+    action?: ToastAction;
     /** Closes an open toast with the same key, for example "update-checks:12". */
     key?: string;
   } = {},
@@ -87,6 +89,7 @@ export const notifyUndo = (
     type: "success",
     title: "",
     message,
+    action: options.action,
     undo,
     undoLabel: options.undoLabel,
     onExpire: options.onExpire,

@@ -145,15 +145,20 @@ test("a first inspection applies the default choices", () => {
   assert.deepEqual(choicesAfterInspect(null, true, false), { removeOld: true, oldVersionChoice: "remove", deleteArchive: true });
   assert.deepEqual(choicesAfterInspect(null, false, false), { removeOld: true, oldVersionChoice: "remove", deleteArchive: false });
   assert.deepEqual(choicesAfterInspect(null, true, true), { removeOld: true, oldVersionChoice: "remove", deleteArchive: false });
+  assert.deepEqual(choicesAfterInspect(null, false, false, "try"), { removeOld: true, oldVersionChoice: "try", deleteArchive: false });
+  assert.deepEqual(choicesAfterInspect(null, false, false, "keep"), { removeOld: true, oldVersionChoice: "keep", deleteArchive: false });
+  assert.deepEqual(choicesAfterInspect(null, false, false, "remove"), { removeOld: true, oldVersionChoice: "remove", deleteArchive: false });
 });
 
 test("re-inspecting the same source keeps the user's choices", () => {
-  // The user unchecked both boxes or chose keep, then changed the library folder or launch target.
+  // The user unchecked both boxes or chose keep/try, then changed the library folder or launch target.
   const kept = { removeOld: false, oldVersionChoice: "keep" as const, deleteArchive: false };
-  assert.deepEqual(choicesAfterInspect(kept, true, false), kept);
-  assert.notEqual(choicesAfterInspect(kept, true, false), kept);
+  assert.deepEqual(choicesAfterInspect(kept, true, false, "try"), kept);
+  assert.notEqual(choicesAfterInspect(kept, true, false, "try"), kept);
+  const tried = { removeOld: true, oldVersionChoice: "try" as const, deleteArchive: false };
+  assert.deepEqual(choicesAfterInspect(tried, false, false, "remove"), tried);
   // A user who checked deletion of a non-staged archive keeps it too.
-  assert.deepEqual(choicesAfterInspect({ removeOld: true, oldVersionChoice: "remove", deleteArchive: true }, false, false), {
+  assert.deepEqual(choicesAfterInspect({ removeOld: true, oldVersionChoice: "remove", deleteArchive: true }, false, false, "try"), {
     removeOld: true,
     oldVersionChoice: "remove",
     deleteArchive: true,
@@ -185,18 +190,21 @@ test("a queued download's version wins over the game's newer latest version", ()
   assert.equal(knownInstallVersion("", ""), "");
 });
 
-test("the old version choice never keeps a version the user did not pick", () => {
+test("the old version choice handles remove, try, keep and unremovable folders", () => {
   const base = { canKeep: true, choice: "remove" as const, removable: true, removeOld: true };
   assert.equal(resolveOldVersionChoice(base), "remove");
+  assert.equal(resolveOldVersionChoice({ ...base, choice: "try" }), "try");
   assert.equal(resolveOldVersionChoice({ ...base, choice: "keep" }), "keep");
-  // A folder that cannot be removed stays on disk; it becomes a version only on the user's pick.
+  // A folder that cannot be removed stays on disk on remove; try falls back to keep.
   assert.equal(resolveOldVersionChoice({ ...base, removable: false }), "leave");
+  assert.equal(resolveOldVersionChoice({ ...base, removable: false, choice: "try" }), "keep");
   assert.equal(resolveOldVersionChoice({ ...base, removable: false, choice: "keep" }), "keep");
-  // Without keep (in place, ordinary target) the checkbox decides.
+  // Without keep (in place, ordinary target) the checkbox decides regardless of setting.
   const box = { ...base, canKeep: false };
   assert.equal(resolveOldVersionChoice(box), "remove");
   assert.equal(resolveOldVersionChoice({ ...box, removeOld: false }), "leave");
   assert.equal(resolveOldVersionChoice({ ...box, removable: false }), "leave");
+  assert.equal(resolveOldVersionChoice({ ...box, choice: "try" }), "remove");
   assert.equal(resolveOldVersionChoice({ ...box, choice: "keep" }), "remove");
 });
 

@@ -10,9 +10,11 @@ import {
   type InstallDestinationOptions,
   type OldVersionChoice,
   type PruneVersionPreview,
+  type UpdateOldVersionSetting,
   type UpdateModMismatch,
 } from "../../services/api";
 import { notify, notifyError } from "../../utils/toast";
+import { formatVersionTag } from "../../utils/updateTrial";
 import { turnedOffText, updateModLines } from "../../utils/gameMods";
 import { useVersionDefault } from "../../composables/useVersionDefault";
 import { useOpenGameMods } from "../../composables/useOpenGameMods";
@@ -73,11 +75,13 @@ const removeReason = ref("");
 const canKeepOldVersion = ref(false);
 const pruneVersions = ref<PruneVersionPreview[]>([]);
 const mismatchedMods = ref<UpdateModMismatch[]>([]);
-// Choice when keep is offered ("remove" preselected); checkbox fallback otherwise.
-// A folder that cannot be removed stays on disk ("leave") unless the user picks keep,
-// so a keep (and its pruning of older versions) is never chosen for the user.
-const oldVersionChoice = ref<"remove" | "keep">("remove");
+// Choice when keep is offered (preselected from Settings); checkbox fallback otherwise.
+// A folder that cannot be removed stays on disk ("leave") on remove, and disables "try"
+// in favor of "keep" when "try" was preselected.
+const oldVersionChoice = ref<UpdateOldVersionSetting>("remove");
 const removeOld = ref(true);
+const prunedTrialVersion = computed(() => pruneVersions.value.find((item) => item.is_update_trial) ?? null);
+const currentInstalledLabel = computed(() => formatVersionTag(target.value?.version) || "the installed version");
 const effectiveRadioChoice = computed<OldVersionChoice>(() =>
   resolveOldVersionChoice({
     canKeep: true,
@@ -440,6 +444,7 @@ const inspect = async () => {
         : null,
       info.downloaded_by_wlib,
       torrentSource.value,
+      info.old_version_default,
     );
     inspectedArchive = path;
     removeOld.value = choices.removeOld;
@@ -1035,6 +1040,31 @@ watch(phase, (next, prev) => {
             </label>
             <label
               class="flex items-start gap-2 text-sm cursor-pointer"
+              :class="{ 'ui-choice-disabled': !removable }"
+              style="color: var(--text-primary)"
+            >
+              <input
+                type="radio"
+                name="install-old-version"
+                value="try"
+                data-testid="old-version-try"
+                :checked="effectiveRadioChoice === 'try'"
+                :disabled="!removable || phase === 'installing'"
+                class="mt-1"
+                @change="oldVersionChoice = 'try'"
+              />
+              <span>
+                Keep until I've tried the new version
+                <span class="block text-xs" style="color: var(--text-muted)">
+                  Stays as a previous version, and wLib asks after you've tried the new one whether to remove it.
+                </span>
+                <span v-if="!removable && removeReason" class="block text-xs" style="color: var(--warning-text)">
+                  {{ removeReason }}
+                </span>
+              </span>
+            </label>
+            <label
+              class="flex items-start gap-2 text-sm cursor-pointer"
               style="color: var(--text-primary)"
             >
               <input
@@ -1055,7 +1085,7 @@ watch(phase, (next, prev) => {
               </span>
             </label>
             <div
-              v-if="effectiveRadioChoice === 'keep' && pruneVersions.length"
+              v-if="(effectiveRadioChoice === 'try' || effectiveRadioChoice === 'keep') && pruneVersions.length"
               class="install-warning"
               data-testid="prune-versions-warning"
             >
@@ -1071,6 +1101,10 @@ watch(phase, (next, prev) => {
                     — <span class="font-mono break-all">{{ item.install_root }}</span>
                   </li>
                 </ul>
+                <p v-if="prunedTrialVersion" data-testid="prune-trial-note">
+                  You haven't confirmed {{ currentInstalledLabel }} yet.
+                  <template v-if="removable">Choose <strong>Remove old version</strong> to remove {{ currentInstalledLabel }} and keep {{ prunedTrialVersion.label || prunedTrialVersion.version || "the previous version" }} instead.</template>
+                </p>
               </div>
             </div>
           </fieldset>

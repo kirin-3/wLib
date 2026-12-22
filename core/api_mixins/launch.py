@@ -762,6 +762,7 @@ class LaunchMixin(ApiBase):
             relocate_launch_targets,
         )
         from core.database import (
+            build_update_trial,
             format_version_target_label,
             get_game,
             get_game_launch_target,
@@ -919,6 +920,11 @@ class LaunchMixin(ApiBase):
                     "error_code": "target_not_found",
                 }
             updated_targets = list_game_launch_targets(coerced_game_id)
+            updated_game["update_trial"] = build_update_trial(
+                updated_game.get("version"),
+                updated_game.get("exe_path"),
+                updated_targets,
+            )
 
         self._schedule_steam_sync()
         self._post_ui_event("wlib-refresh-library", {"game_id": coerced_game_id})
@@ -929,6 +935,42 @@ class LaunchMixin(ApiBase):
             "targets": updated_targets,
             "relocated_targets": len(relocated_map),
         }
+
+    def close_update_trial(
+        self, game_id: object = None, target_id: object = None
+    ) -> dict[str, object]:
+        """Close the open update-trial question ("Keep both") without changing files."""
+        from core.database import close_update_trial, get_game
+
+        coerced_game_id = self._coerce_db_id(game_id)
+        if coerced_game_id is None:
+            return {
+                "success": False,
+                "error": "Invalid game id",
+                "error_code": "invalid_game_id",
+            }
+        coerced_target_id = self._coerce_db_id(target_id)
+        if coerced_target_id is None:
+            return {
+                "success": False,
+                "error": "Invalid launch target id",
+                "error_code": "invalid_target_id",
+            }
+        if get_game(coerced_game_id) is None:
+            return {
+                "success": False,
+                "error": "Game was not found",
+                "error_code": "game_not_found",
+            }
+        target = close_update_trial(coerced_game_id, coerced_target_id)
+        if target is None:
+            return {
+                "success": False,
+                "error": "Launch target was not found",
+                "error_code": "target_not_found",
+            }
+        self._post_ui_event("wlib-refresh-library", {"game_id": coerced_game_id})
+        return {"success": True, "target": target}
 
     def get_performance_tools(self, refresh: bool = False) -> dict[str, bool]:
         if self._performance_tools is None or refresh:

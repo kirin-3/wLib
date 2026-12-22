@@ -667,6 +667,10 @@ const prevKeepCancel = useTemplateRef<HTMLButtonElement>("prevKeepCancel");
 const prevKeepSelect = useTemplateRef<HTMLSelectElement>("prevKeepSelect");
 const savingPrevKeep = ref(false);
 const prevKeepStatus = useSaveStatus();
+// Preselected old-version choice in Install update (device-local).
+const updateOldVersion = ref<"remove" | "try" | "keep">("remove");
+const savingUpdateOldVersion = ref(false);
+const updateOldVersionStatus = useSaveStatus();
 const savingLogging = ref(false);
 const loggingStatus = useSaveStatus();
 const protonDownload = ref<ProtonDownloadStatus | null>(null);
@@ -1075,6 +1079,28 @@ const onPrevKeepCustom = (event: Event) => {
   if (value !== null) void persistPrevKeep(value);
 };
 
+const persistUpdateOldVersion = async (raw: "remove" | "try" | "keep", previous: "remove" | "try" | "keep") => {
+  if (savingUpdateOldVersion.value) return;
+  updateOldVersion.value = raw;
+  savingUpdateOldVersion.value = true;
+  const saved = await saveNow(updateOldVersionStatus, { update_old_version: raw }, () =>
+    persistUpdateOldVersion(raw, previous),
+  );
+  savingUpdateOldVersion.value = false;
+  if (saved) {
+    persistedGeneration++;
+  } else {
+    updateOldVersion.value = previous;
+  }
+};
+
+const onUpdateOldVersionChange = (event: Event) => {
+  if (savingUpdateOldVersion.value) return;
+  const raw = (event.target as HTMLSelectElement).value;
+  if (raw !== "remove" && raw !== "try" && raw !== "keep") return;
+  void persistUpdateOldVersion(raw, updateOldVersion.value);
+};
+
 const applySettings = (data: SettingsResponse) => {
   siteProviders.value = [...(data.providers || [])];
   if (!siteSaving.value) {
@@ -1148,6 +1174,10 @@ const applySettings = (data: SettingsResponse) => {
       (savedPrevKeep.value === "all" || prevKeepCustom.value !== String(savedPrevKeep.value) || prevKeepInput.value === document.activeElement);
     savedPrevKeep.value = data.previous_versions_keep ?? 1;
     if (!editing) resetPrevKeep();
+  }
+  if (!savingUpdateOldVersion.value) {
+    const val = data.update_old_version;
+    updateOldVersion.value = val === "try" || val === "keep" ? val : "remove";
   }
   savedValues.value = formValues();
 };
@@ -2989,6 +3019,31 @@ const browseUrm = async () => {
             />
             <div class="ui-toggle"></div>
           </label>
+        </SettingRow>
+
+        <SettingRow
+          data-settings-row="general-update-old-version"
+          data-settings-bound
+          data-keywords="update old version keep try rollback remove previous"
+          v-show="settingsRowVisible('general-update-old-version')"
+          label="Old version after an update"
+          control-id="update-old-version"
+          help="Preselects what to do with the previous version in the Install update window. You can still change it for each update."
+          :save-state="updateOldVersionStatus.state.value"
+          :save-error="updateOldVersionStatus.error.value"
+          :save-retry="updateOldVersionStatus.retry.value"
+        >
+          <select
+            id="update-old-version"
+            :value="updateOldVersion"
+            :disabled="savingUpdateOldVersion"
+            @change="onUpdateOldVersionChange"
+            class="settings-input"
+          >
+            <option value="remove">Remove it</option>
+            <option value="try">Keep it until I've tried the new version</option>
+            <option value="keep">Keep it as a previous version</option>
+          </select>
         </SettingRow>
 
         <SettingRow
