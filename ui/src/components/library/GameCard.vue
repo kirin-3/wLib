@@ -747,6 +747,10 @@ html[data-input="controller"] .update-marker:focus-visible .update-marker-body {
   font-weight: 600;
   white-space: nowrap;
 }
+/* The version is always the first fact, so it has no dot. It is right-to-left text: a dot would land on its last characters. */
+.card-version::before {
+  content: none;
+}
 /* Cancel the fact's own gap after its dot. */
 .card-fact::before {
   margin-right: -0.2rem;
