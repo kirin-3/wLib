@@ -275,6 +275,8 @@ _HOST_SUPERVISOR_SCRIPT = (
     'trap "kill -TERM -$g 2>/dev/null; (sleep 4; kill -KILL -$g 2>/dev/null) &" TERM INT HUP; '
     "while kill -0 $g 2>/dev/null || kill -0 -$g 2>/dev/null; do sleep 1; done"
 )
+# The loop above always ends with 0. This gives the command's own exit code.
+_HOST_SUPERVISOR_EXIT_CODE = '; wait "$g"'
 
 
 def is_flatpak() -> bool:
@@ -693,6 +695,7 @@ def host_command(
     cwd: str | None = None,
     supervise: bool = False,
     *,
+    keep_exit_code: bool = False,
     watch_bus: bool = True,
 ) -> list[str]:
     """Prefix `cmd` so it runs on the host when inside Flatpak (design D4/D5).
@@ -705,14 +708,18 @@ def host_command(
     [--env=K=V ...] -- <cmd>`, where only env vars that differ from `os.environ` are passed and
     sandbox-only vars are never forwarded. With `supervise=True` the host-side
     command is wrapped in a small `sh`/`setsid` supervisor so process-group
-    tracking keeps working across the sandbox boundary.
+    tracking keeps working across the sandbox boundary. The supervisor exits
+    with 0; with `keep_exit_code=True` it exits with the command's exit code.
     """
     base = [str(part) for part in cmd]
     if not is_flatpak():
         return base
     inner: list[str] = base
     if supervise:
-        inner = ["sh", "-c", _HOST_SUPERVISOR_SCRIPT, "sh", *base]
+        script = _HOST_SUPERVISOR_SCRIPT
+        if keep_exit_code:
+            script += _HOST_SUPERVISOR_EXIT_CODE
+        inner = ["sh", "-c", script, "sh", *base]
     argv: list[str] = [
         *_FLATPAK_SPAWN,
         *(["--watch-bus"] if watch_bus else []),

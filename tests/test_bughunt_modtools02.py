@@ -280,7 +280,6 @@ def test_winecfg_uses_selected_wine_executable(tmp_path, monkeypatch):
     sys.platform == "win32", reason="Wine prefix tools run only on Linux hosts"
 )
 def test_rtp_install_uses_selected_wine_executable(tmp_path, monkeypatch):
-    from unittest.mock import MagicMock
 
     from core.api import Api
     from core.database import init_db
@@ -300,11 +299,11 @@ def test_rtp_install_uses_selected_wine_executable(tmp_path, monkeypatch):
     monkeypatch.setattr(threading, "Thread", InlineThread)
     commands = []
 
-    def run(command, **kwargs):
+    def run(command, env, cancel, **kwargs):
         commands.append(command)
-        return MagicMock(returncode=0)
+        return 0
 
-    monkeypatch.setattr("subprocess.run", run)
+    patch_api_name(monkeypatch, "run_host_job", run)
     init_db()
     api = Api()
     rtp_dir = tmp_path / "rtps"

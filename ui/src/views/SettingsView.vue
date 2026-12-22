@@ -52,6 +52,7 @@ import { stickyScrollPaddingTop } from "../utils/libraryStickyContext";
 import { useEventListener } from "../composables/useEventListener";
 import { useKeepFocus } from "../composables/useKeepFocus";
 import { focusAfterRemoval, focusIfLost } from "../utils/removalFocus";
+import { canInstallAgain, cancelledInstallNote } from "../utils/runtimeInstall";
 import { controllerFocusText, useControllerActions } from "../utils/controllerActions";
 import { focusCandidates, pickNext } from "../utils/spatialFocus";
 import {
@@ -102,7 +103,8 @@ import {
 } from "../utils/textSizePreference";
 import type {
   CollectionsResponse,
-  InstallProgressStatus,
+  RuntimeInstallJob,
+  RuntimeInstallStatus,
   ProtonDownloadStatus,
   PerformanceToolHints,
   PlatformCapabilities,
@@ -670,6 +672,8 @@ const installingDeps = ref(false);
 const installError = ref("");
 const downloadingProton = ref(false);
 const protonError = ref("");
+const protonNote = ref("");
+const PROTON_CANCELLED = "Cancelled. Nothing was installed, and the default runner did not change.";
 const installingRtps = ref(false);
 const rtpError = ref("");
 const ceInstalled = ref(false);
@@ -680,20 +684,25 @@ const ceError = ref("");
 const installPrefix = ref("");
 const dllsInstalled = ref(false);
 const rtpsInstalled = ref(false);
-const depsProgress = ref<InstallProgressStatus>({
+const depsProgress = ref<RuntimeInstallStatus>({
   running: false,
   done: 0,
   total: 0,
   current: "",
   error: "",
 });
-const rtpProgress = ref<InstallProgressStatus>({
+const rtpProgress = ref<RuntimeInstallStatus>({
   running: false,
   done: 0,
   total: 0,
   current: "",
   error: "",
 });
+// A cancelled install: the prefix can be partly changed, so the page says so and offers it again.
+const depsNote = computed(() => cancelledInstallNote(depsProgress.value, installPrefix.value));
+const rtpNote = computed(() => cancelledInstallNote(rtpProgress.value, installPrefix.value));
+const depsAgain = computed(() => canInstallAgain(depsProgress.value, installPrefix.value));
+const rtpAgain = computed(() => canInstallAgain(rtpProgress.value, installPrefix.value));
 const settingsLoaded = ref(false);
 const settingsLoading = ref(false);
 const settingsLoadError = ref("");
@@ -1493,6 +1502,11 @@ const pollProtonDownload = async () => {
     downloadingProton.value = false;
     protonDownload.value = null;
     stopProtonDownloadPolling();
+    if (status?.cancelled) {
+      protonNote.value = PROTON_CANCELLED;
+      void focusIfLost(() => protonButton.value);
+      return;
+    }
     const settings = await api.getSettings();
     if (settings?.proton_path && settings.proton_path !== savedValues.value.protonPath) {
       await loadRunners().catch((e: unknown) => console.error("Could not list the runners", e));
@@ -1547,7 +1561,9 @@ onMounted(() => { void loadCoverCache(); });
 const downloadProton = async () => {
   downloadingProton.value = true;
   protonError.value = "";
-  protonDownload.value = { running: true, stage: "Starting", done: 0, total: 0 };
+  protonNote.value = "";
+  // Cancel works from the first status on: before that the backend may not know the download yet.
+  protonDownload.value = { running: true, stage: "Starting", done: 0, total: 0, cancellable: false };
   protonRequestPending = true;
   startProtonDownloadPolling();
   try {
@@ -1562,6 +1578,8 @@ const downloadProton = async () => {
       protonError.value = "";
       notify(`${runnerLabel(result.path, availableRunners.value)} is installed and is now the default runner.`, "success");
       void umuSettings.value?.refresh();
+    } else if (result?.cancelled) {
+      protonNote.value = PROTON_CANCELLED;
     } else {
       protonError.value = result?.error || "Failed to download Proton.";
     }
@@ -1572,7 +1590,19 @@ const downloadProton = async () => {
     downloadingProton.value = false;
     protonDownload.value = null;
     stopProtonDownloadPolling();
+    void focusIfLost(() => protonButton.value);
   }
+};
+const protonButton = useTemplateRef<HTMLButtonElement>("protonButton");
+const canCancelProton = computed(() => !!protonDownload.value && protonDownload.value.cancellable !== false && !protonDownload.value.cancelling);
+const cancelProton = async () => {
+  if (!protonDownload.value || !canCancelProton.value) return;
+  protonDownload.value = { ...protonDownload.value, cancelling: true };
+  try {
+    const result = await api.cancelProtonDownload();
+    // The download can end just before the click; the next status then says how.
+    if (!result.success && !result.error_code) throw new Error(result.error || "Unknown error");
+  } catch (e) { notifyError("Could not cancel the GE-Proton download: " + (e instanceof Error ? e.message : String(e))); }
 };
 
 const installRtps = async () => {
@@ -1581,6 +1611,8 @@ const installRtps = async () => {
   try {
     const result = await api.installRpgmakerRtp(prefixPath.value, protonPath.value);
     if (result && result.success) {
+      // Read the status now: it brings Cancel and clears the note of a cancelled run.
+      await pollInstallStatus();
       startPolling();
     } else {
       rtpError.value = result?.error || "Unknown error occurred";
@@ -1599,7 +1631,7 @@ const installDeps = async () => {
   const prefix = installPrefix.value || prefixPath.value;
   if (!(await confirmAction({
     title: "Install the Winetricks fix?",
-    message: `This takes 30 minutes or more, and wLib cannot stop it once it runs. Keep wLib open until it is done. It installs in ${prefix ? `the default Wine prefix, ${prefix}` : "the default Wine prefix"}.`,
+    message: `This takes 30 minutes or more. You can cancel it, but then the prefix can be partly changed. Keep wLib open until it is done. It installs in ${prefix ? `the default Wine prefix, ${prefix}` : "the default Wine prefix"}.`,
     confirmLabel: "Install",
   })) || installingDeps.value) return;
   installingDeps.value = true;
@@ -1607,6 +1639,8 @@ const installDeps = async () => {
   try {
     const result = await api.installRpgmakerDependencies(prefixPath.value, protonPath.value);
     if (result && result.success) {
+      // Read the status now: it brings Cancel and clears the note of a cancelled run.
+      await pollInstallStatus();
       startPolling();
     } else {
       installError.value = result?.error || "Unknown error occurred";
@@ -1618,12 +1652,30 @@ const installDeps = async () => {
   }
 };
 
+const depsButton = useTemplateRef<HTMLButtonElement>("depsButton");
+const rtpButton = useTemplateRef<HTMLButtonElement>("rtpButton");
+const cancelInstall = async (job: RuntimeInstallJob) => {
+  const progress = job === "deps" ? depsProgress : rtpProgress;
+  if (!progress.value.running || progress.value.cancelling) return;
+  progress.value = { ...progress.value, cancelling: true };
+  try {
+    const result = await api.cancelRuntimeInstall(job);
+    if (!result.success && !result.error_code) throw new Error(result.error || "Unknown error");
+  } catch (e) { notifyError("Could not cancel the install: " + (e instanceof Error ? e.message : String(e))); }
+  // The status says when the processes ended, and what is true now.
+  await pollInstallStatus();
+};
+// The Cancel button goes away with the job: give its focus to the install button.
+watch(installingDeps, running => { if (!running) void focusIfLost(() => depsButton.value); });
+watch(installingRtps, running => { if (!running) void focusIfLost(() => rtpButton.value); });
+
 const startPolling = () => {
   if (pageDisposed || pollTimer) return;
   const tick = async () => {
     await pollInstallStatus();
     if (!pageDisposed && (installingDeps.value || installingRtps.value)) {
-      pollTimer = setTimeout(tick, 2000);
+      const cancelling = depsProgress.value.cancelling || rtpProgress.value.cancelling;
+      pollTimer = setTimeout(tick, cancelling ? 500 : 2000);
     } else {
       pollTimer = null;
     }
@@ -3155,18 +3207,20 @@ const browseUrm = async () => {
             :save-state="protonSave.state.value" :save-error="protonSave.error.value" :save-retry="protonSave.retry.value"
             @change="chooseRunner">
             <div class="mt-3 flex flex-wrap items-center gap-x-3 gap-y-2">
-              <button type="button" @click="downloadProton" :disabled="downloadingProton" class="ui-card-btn shrink-0">
+              <button ref="protonButton" type="button" @click="downloadProton" :disabled="downloadingProton" class="ui-card-btn shrink-0">
                 <IconLoader2 v-if="downloadingProton" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
                 <IconDownloadFilled v-else class="w-3.5 h-3.5" aria-hidden="true" />
                 {{ downloadingProton ? "Downloading GE-Proton…" : "Download GE-Proton and set as default" }}
               </button>
+              <button v-if="protonDownload" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: GE-Proton download" :aria-disabled="canCancelProton ? undefined : 'true'" @click="cancelProton">Cancel</button>
               <p v-if="!protonDownload" class="text-xs flex-1 basis-56" style="color: var(--text-muted)">
                 Gets the newest build from GitHub, checks it and uses it as the default runner.
               </p>
             </div>
             <div v-if="protonDownload" class="mt-3 space-y-1.5" role="status">
               <div class="flex justify-between gap-3 text-xs" style="color: var(--text-secondary)">
-                <span>{{ protonDownload.stage }}… It keeps downloading if you leave this page.</span>
+                <span v-if="protonDownload.cancelling">Cancelling…</span>
+                <span v-else>{{ protonDownload.stage }}… It keeps downloading if you leave this page.</span>
                 <span v-if="protonDownload.total" class="font-mono">
                   {{ formatSize(protonDownload.done) }} / {{ formatSize(protonDownload.total) }}
                 </span>
@@ -3187,6 +3241,7 @@ const browseUrm = async () => {
                 ></div>
               </div>
             </div>
+            <p v-if="protonNote" class="text-xs mt-2" style="color: var(--text-secondary)" role="status">{{ protonNote }}</p>
             <p v-if="protonError" class="copyable-feedback save-status-error mt-2" role="alert">
               {{ protonError }}
             </p>
@@ -3406,7 +3461,9 @@ const browseUrm = async () => {
                       Adds Windows fonts, video parts and runtimes that many RPG Maker and
                       Unity games need. Fixes black screens in videos. Takes 30 minutes or more.
                     </p>
-                    <p v-if="installingDeps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
+                    <p v-if="depsNote" class="text-xs mt-1 [overflow-wrap:anywhere]" style="color: var(--text-secondary)" role="status">{{ depsNote }}</p>
+                    <p v-if="installingDeps && depsProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">Cancelling…</p>
+                    <p v-else-if="installingDeps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
                       Installing <span class="font-mono">{{ depsProgress.current }}</span> ({{ depsProgress.done }}/{{
                         depsProgress.total
                       }})… This can take 30 minutes or more. It keeps running if you leave this page.
@@ -3423,15 +3480,19 @@ const browseUrm = async () => {
                     </p>
                   </div>
                 </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
                 <button
+                  ref="depsButton"
                   @click="installDeps"
-                  :aria-label="dllsInstalled ? 'Installed: RPG Maker and Unity fix' : installingDeps ? 'Installing… RPG Maker and Unity fix' : undefined"
+                  :aria-label="dllsInstalled ? 'Installed: RPG Maker and Unity fix' : installingDeps ? 'Installing… RPG Maker and Unity fix' : depsAgain ? 'Install again: RPG Maker and Unity fix' : undefined"
                   :disabled="installingDeps || dllsInstalled"
                   class="ui-card-btn shrink-0"
                 >
                   <IconLoader2 v-if="installingDeps" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  {{ dllsInstalled ? "Installed" : installingDeps ? "Installing…" : "Install DLLs" }}
+                  {{ dllsInstalled ? "Installed" : installingDeps ? "Installing…" : depsAgain ? "Install again" : "Install DLLs" }}
                 </button>
+                <button v-if="depsProgress.running" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: RPG Maker and Unity fix" :aria-disabled="depsProgress.cancelling ? 'true' : undefined" @click="cancelInstall('deps')">Cancel</button>
+                </div>
               </div>
               <div v-if="installingDeps && depsProgress.total > 0" class="mt-3 ml-11">
                 <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-surface)">
@@ -3466,7 +3527,9 @@ const browseUrm = async () => {
                       that older RPG Maker games expect. Downloads the official packages, checks them and
                       installs them in the default Wine prefix.
                     </p>
-                    <p v-if="installingRtps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
+                    <p v-if="rtpNote" class="text-xs mt-1 [overflow-wrap:anywhere]" style="color: var(--text-secondary)" role="status">{{ rtpNote }}</p>
+                    <p v-if="installingRtps && rtpProgress.cancelling" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">Cancelling…</p>
+                    <p v-else-if="installingRtps" class="text-xs mt-1" style="color: var(--text-secondary)" role="status">
                       Installing <span class="font-mono">{{ rtpProgress.current }}</span> ({{ rtpProgress.done }}/{{
                         rtpProgress.total
                       }})… It keeps running if you leave this page.
@@ -3476,15 +3539,19 @@ const browseUrm = async () => {
                     </p>
                   </div>
                 </div>
+                <div class="flex flex-wrap gap-2 shrink-0">
                 <button
+                  ref="rtpButton"
                   @click="installRtps"
-                  :aria-label="rtpsInstalled ? 'Installed: RPG Maker RTP' : installingRtps ? 'Installing… RPG Maker RTP' : undefined"
+                  :aria-label="rtpsInstalled ? 'Installed: RPG Maker RTP' : installingRtps ? 'Installing… RPG Maker RTP' : rtpAgain ? 'Install again: RPG Maker RTP' : undefined"
                   :disabled="installingRtps || rtpsInstalled"
                   class="ui-card-btn shrink-0"
                 >
                   <IconLoader2 v-if="installingRtps" class="w-3.5 h-3.5 animate-spin" aria-hidden="true" />
-                  {{ rtpsInstalled ? "Installed" : installingRtps ? "Installing…" : "Install RTPs" }}
+                  {{ rtpsInstalled ? "Installed" : installingRtps ? "Installing…" : rtpAgain ? "Install again" : "Install RTPs" }}
                 </button>
+                <button v-if="rtpProgress.running" type="button" class="ui-card-btn shrink-0" aria-label="Cancel: RPG Maker RTP" :aria-disabled="rtpProgress.cancelling ? 'true' : undefined" @click="cancelInstall('rtps')">Cancel</button>
+                </div>
               </div>
               <div v-if="installingRtps && rtpProgress.total > 0" class="mt-3 ml-11">
                 <div class="w-full rounded-full h-1.5 overflow-hidden" style="background: var(--bg-surface)">

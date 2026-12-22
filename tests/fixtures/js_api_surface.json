@@ -136,6 +136,10 @@
     "game_id",
     "target_id"
   ],
+  "cancel_proton_download": [],
+  "cancel_runtime_install": [
+    "job"
+  ],
   "cancel_umu_runtime_prepare": [],
   "cancel_update_check": [],
   "cancel_web_media_conversion": [

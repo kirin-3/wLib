@@ -89,7 +89,7 @@ async page => {
     });
     const install = page.getByRole('button', { name: 'Install DLLs' });
     await install.click();
-    await expectDialog('30 minutes or more', 'cannot stop it', '/home/user/.local/share/wLib/prefix');
+    await expectDialog('30 minutes or more', 'can cancel it', 'partly changed', '/home/user/.local/share/wLib/prefix');
     await inDialog('Cancel').click(); await dialog.waitFor({ state: 'detached' });
     check(await page.evaluate(() => window.__installs) === 0, 'Cancel started the install');
     await install.click(); await inDialog('Install').click();

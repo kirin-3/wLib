@@ -115,6 +115,7 @@ import {
   mockStartAppUpdate,
 } from "./appUpdate";
 import { mockEasyrpgStatus, respondMockEasyrpg } from "./easyrpg";
+import { mockInstallsRun, respondMockRuntimeInstall } from "./runtimeInstalls";
 import { looksLikeRm2kTarget, normalizeEasyrpgMode } from "../../utils/easyrpg.ts";
 import { applyMockLaunchCommandFields, applyMockLaunchCommandSettings, mockAfterCommandFails, mockLaunchCommandRefusal, respondMockLaunchCommands } from "./launchCommands";
 import { DEFAULT_MOCK_SETTINGS, isActionableVersion, isMockOnboardingStep, isSaveBackupKeep, mockOnboardingStep, normalizeMockFilterPresets, normalizeMockSettings, readMockOnboarding, readMockSettings, writeMockOnboarding, writeMockSettings } from "./settings";
@@ -2223,6 +2224,7 @@ export class MockBackend {
       case "install_rpgmaker_dependencies":
       case "install_rpgmaker_rtp":
       case "download_cheat_engine": {
+        if (method !== "download_cheat_engine" && mockInstallsRun()) return respondMockRuntimeInstall(method, args);
         // Mocks mirror the real payloads: the actions that need no backend
         // report success, and the ones that download or install runtime
         // software report why they cannot run in a browser.
@@ -3148,8 +3150,11 @@ export class MockBackend {
         } catch { return { frequency: "weekly", last_check: "" }; }
       case "maybe_auto_check":
         return { triggered: false, reason: "mock" };
+      case "cancel_runtime_install":
+      case "cancel_proton_download":
       case "get_proton_download_status":
-        return { running: false, stage: "", done: 0, total: 0 };
+      case "get_install_status":
+        return respondMockRuntimeInstall(method, args);
       case "get_umu_status":
         return mockUmuReady()
           ? { success: true, source: "wlib", path: "/home/user/.local/share/wLib/umu/umu-run", version: "1.2.6", python3: true }
@@ -3162,17 +3167,6 @@ export class MockBackend {
       case "prepare_umu_runtime":
       case "cancel_umu_runtime_prepare":
         return { success: true, mock: true };
-      case "get_install_status":
-        return {
-          // The backend always reports success for the status read itself; only
-          // the unsupported-platform payload reports success: false.
-          success: true,
-          deps: { running: false, done: 0, total: 0, current: "", error: "" },
-          rtps: { running: false, done: 0, total: 0, current: "", error: "" },
-          dlls_installed: false,
-          rtps_installed: false,
-          prefix: String(args[0] || "") || "/home/user/.local/share/wLib/prefix",
-        };
       case "get_rpgmaker_runner_install_status": {
         const mockPlatform =
           localStorage.getItem("wlib-mock-platform") ||

@@ -33,7 +33,6 @@ def test_umu_api_and_unsupported_host(tmp_path, monkeypatch):
 
 
 def test_proton_installers_use_umu(tmp_path, monkeypatch):
-    from unittest.mock import MagicMock
 
     monkeypatch.setattr("core.database.DB_PATH", str(tmp_path / "api.db"))
     monkeypatch.setenv("WLIB_DATA_DIR", str(tmp_path / "data"))
@@ -53,11 +52,11 @@ def test_proton_installers_use_umu(tmp_path, monkeypatch):
     monkeypatch.setattr(threading, "Thread", InlineThread)
     commands = []
 
-    def run(command, **kwargs):
-        commands.append((command, kwargs["env"]))
-        return MagicMock(returncode=0)
+    def run(command, env, cancel, **kwargs):
+        commands.append((command, env))
+        return 0
 
-    monkeypatch.setattr("subprocess.run", run)
+    patch_api_name(monkeypatch, "run_host_job", run)
     init_db()
     api = Api()
     runner = tmp_path / "GE-Proton" / "proton"

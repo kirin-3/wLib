@@ -6,13 +6,16 @@ from __future__ import annotations
 import os
 import ssl
 import threading
+import time
 from contextlib import suppress
 from typing import cast
 
 
+from core.host_jobs import JobCancelled, check_cancel, run_host_job
 from core.host_platform import (
     get_rtp_dir,
     host_command,
+    host_which,
     is_flatpak,
     is_linux,
     unsupported_on_host,
@@ -20,7 +23,9 @@ from core.host_platform import (
 from core.api_mixins.base import ApiBase
 from core.api_mixins.types import (
     ProgressStatus,
+    RuntimeInstallTarget,
     URLResponseContext,
+    new_progress_status,
 )
 
 RTP_DOWNLOADS_PAGE_URL = "https://www.rpgmakerweb.com/run-time-package"
@@ -100,6 +105,10 @@ yOGBQMkKW+ESPMFgKuOXwIlCypTPRpgSabuY0MLTDXJLR27lk8QyKGOHQ+SwMj4K
 00u/I5sUKUErmgQfky3xxzlIPK1aEn8=
 -----END CERTIFICATE-----
 """
+
+# Proton's last processes (winedevice.exe and its container helper) end about
+# two seconds after the wineserver. The install counts as running until then.
+_PROTON_EXIT_SECONDS = 3.0
 
 
 class RpgmRuntimeMixin(ApiBase):
@@ -286,6 +295,100 @@ class RpgmRuntimeMixin(ApiBase):
             for relative_path in sentinels
         )
 
+    def _stop_install_prefix(
+        self, target: RuntimeInstallTarget, env: dict[str, str]
+    ) -> None:
+        """End every Windows program left in the prefix of a stopped install.
+
+        The wineserver and programs with their own session are not in the
+        installer's process group. No wLib game can start on this prefix
+        while the install counts as running.
+        """
+        import subprocess
+
+        prefix = target["resolved_prefix"]
+        # A game that Steam started on this prefix since then must keep running.
+        if not os.path.isdir(prefix) or self.launcher.game_using_prefix(prefix):
+            return
+        if target["is_proton"]:
+            from core.umu import resolve_codename
+
+            try:
+                runner = resolve_codename(target["proton_path"])
+            except ValueError:
+                return
+            folder = os.path.realpath(
+                runner if os.path.isdir(runner) else os.path.dirname(runner)
+            )
+            wineserver = next(
+                (
+                    path
+                    for layout in ("files", "dist")
+                    if os.path.isfile(
+                        path := os.path.join(folder, layout, "bin", "wineserver")
+                    )
+                ),
+                None,
+            )
+        else:
+            wine = os.path.realpath(self._plain_wine_binary(target) or "wine")
+            wineserver = host_which(
+                os.path.join(os.path.dirname(wine), "wineserver")
+            ) or host_which("wineserver")
+        if not wineserver:
+            return
+        stop_env = {**env, "WINEPREFIX": prefix}
+        try:
+            _ = subprocess.run(
+                host_command([wineserver, "-k"], env=stop_env),
+                env=stop_env,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=15,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired) as exc:
+            print(f"Could not stop the wineserver of {prefix}: {exc}")
+        if target["is_proton"]:
+            time.sleep(_PROTON_EXIT_SECONDS)
+
+    def _finish_runtime_install(
+        self, status: ProgressStatus, *, error: str = "", cancelled: bool = False
+    ) -> None:
+        with self._status_lock:
+            status.update(
+                running=False,
+                current="",
+                error=error,
+                cancelling=False,
+                cancelled=cancelled,
+            )
+
+    def cancel_runtime_install(self, job: object = None) -> dict[str, object]:
+        """Stop the running Winetricks ("deps") or RTP ("rtps") install.
+
+        Returns at once. get_install_status() keeps `running` with `cancelling`
+        until the processes ended, then reports `cancelled`.
+        """
+        if not is_linux():
+            return unsupported_on_host("Wine-prefix installs")
+        if job not in ("deps", "rtps"):
+            return {"success": False, "error": "Unknown install."}
+        with self._status_lock:
+            if job == "deps":
+                status, cancel = self._deps_install_status, self._deps_install_cancel
+            else:
+                status, cancel = self._rtp_install_status, self._rtp_install_cancel
+            if not status["running"]:
+                return {
+                    "success": False,
+                    "error": "This install is not running.",
+                    "error_code": "not_running",
+                }
+            status["cancelling"] = True
+            cancel.set()
+        return {"success": True}
+
     def install_rpgmaker_dependencies(
         self, prefix_path: str | None = None, proton_path: str | None = None
     ) -> dict[str, object]:
@@ -294,8 +397,6 @@ class RpgmRuntimeMixin(ApiBase):
         """
         if not is_linux():
             return unsupported_on_host("Winetricks dependency installation")
-
-        import subprocess
 
         try:
             env, target = self._build_runtime_install_env(prefix_path, proton_path)
@@ -366,13 +467,15 @@ class RpgmRuntimeMixin(ApiBase):
                     "success": False,
                     "error": "Another install is already running. Wait for it to finish.",
                 }
-            self._deps_install_status: ProgressStatus = {
-                "running": True,
-                "done": 0,
-                "total": len(verbs),
-                "current": verbs[0],
-                "error": "",
-            }
+            status = new_progress_status(
+                running=True,
+                total=len(verbs),
+                current=verbs[0],
+                prefix=target["base_prefix"],
+            )
+            cancel = threading.Event()
+            self._deps_install_status: ProgressStatus = status
+            self._deps_install_cancel: threading.Event = cancel
             self._deps_install_prefix: str = deps_prefix
 
         # We run this in a background thread so we don't block the UI returning 'success' immediately
@@ -381,33 +484,30 @@ class RpgmRuntimeMixin(ApiBase):
             try:
                 for i, verb in enumerate(verbs):
                     with self._status_lock:
-                        self._deps_install_status["done"] = i
-                        self._deps_install_status["current"] = verb
+                        check_cancel(cancel)
+                        status.update(done=i, current=verb, prefix_changed=True)
                     print(f"Installing winetricks verb {i + 1}/{len(verbs)}: {verb}")
-                    result = subprocess.run(
-                        host_command([*winetricks_command, "-q", verb], env=env),
-                        env=env,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
-                        check=False,
+                    exit_code = run_host_job(
+                        [*winetricks_command, "-q", verb],
+                        env,
+                        cancel,
+                        stop_prefix=lambda: self._stop_install_prefix(target, env),
                     )
-                    if result.returncode != 0:
+                    if exit_code != 0:
                         raise RuntimeError(
-                            f"Winetricks failed while installing '{verb}' (exit code {result.returncode})."
+                            f"Winetricks failed while installing '{verb}' (exit code {exit_code})."
                         )
                 with self._status_lock:
-                    self._deps_install_status["done"] = len(verbs)
-                    self._deps_install_status["current"] = ""
-                    self._deps_install_status["running"] = False
-                    self._deps_install_status["error"] = ""
+                    status["done"] = len(verbs)
+                self._finish_runtime_install(status)
                 print(
                     f"Finished installing winetricks dependencies for {target['resolved_prefix']}."
                 )
+            except JobCancelled:
+                self._finish_runtime_install(status, cancelled=True)
+                print("Winetricks install cancelled.")
             except Exception as e:
-                with self._status_lock:
-                    self._deps_install_status["running"] = False
-                    self._deps_install_status["current"] = ""
-                    self._deps_install_status["error"] = str(e)
+                self._finish_runtime_install(status, error=str(e))
                 print(f"Winetricks encountered an error: {e}")
 
         threading.Thread(target=_install_deps, daemon=True).start()
@@ -427,7 +527,6 @@ class RpgmRuntimeMixin(ApiBase):
             return unsupported_on_host("Wine-prefix RPG Maker RTP installation")
 
         import shutil
-        import subprocess
         import urllib.request
         import zipfile
 
@@ -465,6 +564,14 @@ class RpgmRuntimeMixin(ApiBase):
                 }
             runner_command = [wine_binary]
 
+        status = new_progress_status(
+            running=True,
+            total=len(rtps),
+            current=str(rtps[0]["name"]),
+            prefix=target["base_prefix"],
+        )
+        cancel = threading.Event()
+
         # We run this in a background thread so we don't block the UI returning 'success' immediately
         def _install_rtps():
             rtp_dir = get_rtp_dir()
@@ -475,8 +582,8 @@ class RpgmRuntimeMixin(ApiBase):
             for i, rtp in enumerate(rtps):
                 rtp_name = str(rtp["name"])
                 with self._status_lock:
-                    self._rtp_install_status["done"] = i
-                    self._rtp_install_status["current"] = rtp_name
+                    check_cancel(cancel)
+                    status.update(done=i, current=rtp_name)
                 download_path = os.path.join(rtp_dir, str(rtp["filename"]))
                 extract_path = os.path.join(rtp_dir, rtp_name.replace(" ", "_"))
 
@@ -497,8 +604,14 @@ class RpgmRuntimeMixin(ApiBase):
                             ) as response,
                             open(part_path, "wb") as out_file,
                         ):
-                            shutil.copyfileobj(response, out_file)
+                            while chunk := response.read(64 * 1024):
+                                check_cancel(cancel)
+                                _ = out_file.write(chunk)
                         os.replace(part_path, download_path)
+                    except JobCancelled:
+                        with suppress(OSError):
+                            os.remove(part_path)
+                        raise
                     except Exception as e:
                         formatted_error = self._format_rtp_download_error(
                             str(rtp["url"]), e
@@ -518,8 +631,14 @@ class RpgmRuntimeMixin(ApiBase):
                         try:
                             shutil.rmtree(staging_path, ignore_errors=True)
                             with zipfile.ZipFile(download_path, "r") as zf:
-                                zf.extractall(staging_path)
+                                for member in zf.infolist():
+                                    check_cancel(cancel)
+                                    _ = zf.extract(member, staging_path)
                             os.replace(staging_path, extract_path)
+                        except JobCancelled:
+                            # The download is complete: the next run uses it.
+                            shutil.rmtree(staging_path, ignore_errors=True)
+                            raise
                         except Exception as e:
                             # Start clean next time: re-download and re-extract.
                             shutil.rmtree(staging_path, ignore_errors=True)
@@ -548,14 +667,18 @@ class RpgmRuntimeMixin(ApiBase):
                 setup_exe_str = str(setup_exe)
                 command = [*runner_command, setup_exe_str, "/S", "/v/qn"]
                 try:
-                    _ = subprocess.run(
-                        host_command(command, env=env),
-                        env=env,
-                        stdout=subprocess.DEVNULL,
-                        stderr=subprocess.DEVNULL,
+                    with self._status_lock:
+                        check_cancel(cancel)
+                        status["prefix_changed"] = True
+                    exit_code = run_host_job(
+                        command,
+                        env,
+                        cancel,
+                        stop_prefix=lambda: self._stop_install_prefix(target, env),
                         timeout=120,
-                        check=True,
                     )
+                    if exit_code != 0:
+                        raise RuntimeError(f"exit code {exit_code}")
                     if not self._verify_rtp_packages(target["resolved_prefix"]).get(
                         rtp_name, False
                     ):
@@ -564,6 +687,8 @@ class RpgmRuntimeMixin(ApiBase):
                         )
                     else:
                         print(f"Finished installing {rtp_name} RTP.")
+                except JobCancelled:
+                    raise
                 except Exception as e:
                     failures.append(f"{rtp_name}: install failed ({e})")
                     print(f"Wine failed to run {rtp_name} setup: {e}")
@@ -585,10 +710,8 @@ class RpgmRuntimeMixin(ApiBase):
                 final_error = "Required RTP files were not found in the target prefix after installation."
 
             with self._status_lock:
-                self._rtp_install_status["done"] = len(rtps)
-                self._rtp_install_status["current"] = ""
-                self._rtp_install_status["running"] = False
-                self._rtp_install_status["error"] = final_error
+                status["done"] = len(rtps)
+            self._finish_runtime_install(status, error=final_error)
 
             if final_error:
                 print(
@@ -605,12 +728,12 @@ class RpgmRuntimeMixin(ApiBase):
             # running forever and block every later installer.
             try:
                 _install_rtps()
+            except JobCancelled:
+                self._finish_runtime_install(status, cancelled=True)
+                print("RTP installation cancelled.")
             except Exception as exc:
                 message = str(exc) or "RTP installation failed."
-                with self._status_lock:
-                    self._rtp_install_status["running"] = False
-                    self._rtp_install_status["current"] = ""
-                    self._rtp_install_status["error"] = message
+                self._finish_runtime_install(status, error=message)
                 print(f"RTP installation stopped unexpectedly: {message}")
 
         from core.game_sandbox import normalize_prefix
@@ -637,13 +760,8 @@ class RpgmRuntimeMixin(ApiBase):
                     "error": "Another install is already running. Wait for it to finish.",
                 }
             self._rtp_install_prefix: str = rtp_prefix
-            self._rtp_install_status: ProgressStatus = {
-                "running": True,
-                "done": 0,
-                "total": len(rtps),
-                "current": str(rtps[0]["name"]),
-                "error": "",
-            }
+            self._rtp_install_status: ProgressStatus = status
+            self._rtp_install_cancel: threading.Event = cancel
         threading.Thread(target=_download_and_install, daemon=True).start()
         return {"success": True}
 
@@ -658,60 +776,35 @@ class RpgmRuntimeMixin(ApiBase):
                 "success": False,
                 "error": "Wine/Proton runtime installers are only available on Linux.",
                 "code": "unsupported_platform",
-                "deps": {
-                    "running": False,
-                    "done": 0,
-                    "total": 0,
-                    "current": "",
-                    "error": "",
-                },
-                "rtps": {
-                    "running": False,
-                    "done": 0,
-                    "total": 0,
-                    "current": "",
-                    "error": "",
-                },
+                "deps": new_progress_status(),
+                "rtps": new_progress_status(),
                 "dlls_installed": False,
                 "rtps_installed": False,
             }
 
         with self._status_lock:
-            deps_status = dict(
-                getattr(
-                    self,
-                    "_deps_install_status",
-                    {
-                        "running": False,
-                        "done": 0,
-                        "total": 0,
-                        "current": "",
-                        "error": "",
-                    },
-                )
-            )
-            rtp_status = dict(
-                getattr(
-                    self,
-                    "_rtp_install_status",
-                    {
-                        "running": False,
-                        "done": 0,
-                        "total": 0,
-                        "current": "",
-                        "error": "",
-                    },
-                )
-            )
+            deps_status = self._deps_install_status.copy()
+            rtp_status = self._rtp_install_status.copy()
 
         target = self._resolve_runtime_install_target(prefix_path, proton_path)
+
+        def cancelled_here(status: ProgressStatus) -> bool:
+            # The files these checks look for can exist before the last package
+            # is in, so a cancelled install must not count as installed.
+            return (
+                status["cancelled"]
+                and status["prefix_changed"]
+                and status["prefix"] == target["base_prefix"]
+            )
 
         return {
             "success": True,
             "deps": deps_status,
             "rtps": rtp_status,
-            "dlls_installed": self._dlls_installed_in_prefix(target["resolved_prefix"]),
-            "rtps_installed": self._rtps_installed_in_prefix(target["resolved_prefix"]),
+            "dlls_installed": not cancelled_here(deps_status)
+            and self._dlls_installed_in_prefix(target["resolved_prefix"]),
+            "rtps_installed": not cancelled_here(rtp_status)
+            and self._rtps_installed_in_prefix(target["resolved_prefix"]),
             "prefix": target["base_prefix"],
         }
 

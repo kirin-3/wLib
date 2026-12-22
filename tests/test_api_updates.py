@@ -3101,9 +3101,6 @@ def test_install_rpgmaker_dependencies_reports_background_failure(
             if self._target is not None:
                 self._target()
 
-    class FailedRunResult:
-        returncode = 1
-
     monkeypatch.setattr(
         "shutil.which",
         lambda command: (
@@ -3111,7 +3108,7 @@ def test_install_rpgmaker_dependencies_reports_background_failure(
         ),
     )
     monkeypatch.setattr("threading.Thread", FakeThread)
-    monkeypatch.setattr("subprocess.run", lambda *_args, **_kwargs: FailedRunResult())
+    patch_api_name(monkeypatch, "run_host_job", lambda *_args, **_kwargs: 1)
 
     result = api.install_rpgmaker_dependencies(str(prefix_path), "")
     status = api.get_install_status(str(prefix_path), "")
@@ -3140,6 +3137,10 @@ def test_get_install_status_keeps_progress_shape_on_unsupported_hosts(monkeypatc
             "total": 0,
             "current": "",
             "error": "",
+            "cancelling": False,
+            "cancelled": False,
+            "prefix_changed": False,
+            "prefix": "",
         }
     assert status["dlls_installed"] is False
     assert status["rtps_installed"] is False
@@ -3272,7 +3273,7 @@ def test_install_rpgmaker_rtp_recovers_from_interrupted_download(monkeypatch, tm
     patch_api_name(monkeypatch, "get_rtp_dir", lambda: str(rtp_dir))
     monkeypatch.setattr("threading.Thread", RunInline)
     monkeypatch.setattr("shutil.which", lambda command: "/usr/bin/wine")
-    monkeypatch.setattr("subprocess.run", MagicMock())
+    patch_api_name(monkeypatch, "run_host_job", lambda *_args, **_kwargs: 0)
     monkeypatch.setattr(api, "_get_rtp_packages", lambda: packages)
     monkeypatch.setattr(api, "_open_url_with_targeted_tls_fallback", fake_open)
 
@@ -3310,8 +3311,8 @@ def test_install_rpgmaker_rtp_drops_a_failed_exe_download(monkeypatch, tmp_path)
     patch_api_name(monkeypatch, "get_rtp_dir", lambda: str(rtp_dir))
     monkeypatch.setattr("threading.Thread", RunInline)
     monkeypatch.setattr("shutil.which", lambda command: "/usr/bin/wine")
-    monkeypatch.setattr(
-        "subprocess.run", MagicMock(side_effect=RuntimeError("wine failed"))
+    patch_api_name(
+        monkeypatch, "run_host_job", MagicMock(side_effect=RuntimeError("wine failed"))
     )
     monkeypatch.setattr(api, "_get_rtp_packages", lambda: packages)
 
@@ -4225,15 +4226,15 @@ def test_install_rpgmaker_dependencies_flatpak_uses_host_spawn(monkeypatch, tmp_
             if self._target is not None:
                 self._target()
 
-    class OkRun:
-        returncode = 0
+    class OkProcess:
+        def __init__(self, cmd, **kwargs):
+            captured.append(list(cmd))
 
-    def _fake_run(cmd, **kwargs):
-        captured.append(list(cmd))
-        return OkRun()
+        def poll(self):
+            return 0
 
     monkeypatch.setattr("threading.Thread", FakeThread)
-    monkeypatch.setattr("subprocess.run", _fake_run)
+    monkeypatch.setattr("subprocess.Popen", OkProcess)
 
     result = api.install_rpgmaker_dependencies(str(prefix_path), "")
     assert result["success"] is True

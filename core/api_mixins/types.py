@@ -33,6 +33,45 @@ class ProgressStatus(TypedDict):
     total: int
     current: str
     error: str
+    # The user asked to stop; the processes are still ending.
+    cancelling: bool
+    # The last run was cancelled. Stays until the next run starts.
+    cancelled: bool
+    # An installer ran, so a cancelled run can leave the prefix partly changed.
+    prefix_changed: bool
+    # The Wine prefix that the run installs to.
+    prefix: str
+
+
+def new_progress_status(
+    *, running: bool = False, total: int = 0, current: str = "", prefix: str = ""
+) -> ProgressStatus:
+    return {
+        "running": running,
+        "done": 0,
+        "total": total,
+        "current": current,
+        "error": "",
+        "cancelling": False,
+        "cancelled": False,
+        "prefix_changed": False,
+        "prefix": prefix,
+    }
+
+
+def proton_download_status(
+    *, running: bool = False, stage: str = "", cancelled: bool = False
+) -> dict[str, object]:
+    return {
+        "running": running,
+        "stage": stage,
+        "done": 0,
+        "total": 0,
+        # Until the new build moves into place.
+        "cancellable": running,
+        "cancelling": False,
+        "cancelled": cancelled,
+    }
 
 
 class ExtensionSyncStatus(TypedDict):

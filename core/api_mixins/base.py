@@ -56,6 +56,8 @@ from core.app_version import APP_VERSION
 from core.catalog import CATALOG_OPTIONAL_SETTING
 from core.api_mixins.types import (
     ProgressStatus,
+    new_progress_status,
+    proton_download_status,
     ExtensionSyncStatus,
     OpenPathResult,
     PickerCommandResult,
@@ -490,12 +492,8 @@ class ApiBase:
         # _status_lock. The automatic restart after an update waits for them.
         self._library_imports_running: set[int] = set()
         # Polled by Settings while download_proton_ge runs; done/total are bytes.
-        self._proton_download_status: dict[str, object] = {
-            "running": False,
-            "stage": "",
-            "done": 0,
-            "total": 0,
-        }
+        self._proton_download_status: dict[str, object] = proton_download_status()
+        self._proton_download_cancel: threading.Event = threading.Event()
         # Games whose F95 metadata is still being fetched after add_game returned.
         self._metadata_pending: set[int] = set()
         self._metadata_lock: threading.Lock = threading.Lock()
@@ -518,20 +516,10 @@ class ApiBase:
         # Library game an archive install is updating, if any.
         self._archive_install_game_id: int | None = None
         self._saves_busy_lock: threading.Lock = threading.Lock()
-        self._deps_install_status: ProgressStatus = {
-            "running": False,
-            "done": 0,
-            "total": 0,
-            "current": "",
-            "error": "",
-        }
-        self._rtp_install_status: ProgressStatus = {
-            "running": False,
-            "done": 0,
-            "total": 0,
-            "current": "",
-            "error": "",
-        }
+        self._deps_install_status: ProgressStatus = new_progress_status()
+        self._deps_install_cancel: threading.Event = threading.Event()
+        self._rtp_install_status: ProgressStatus = new_progress_status()
+        self._rtp_install_cancel: threading.Event = threading.Event()
         self._sandbox_install_status: dict[str, object] = {
             "running": False,
             "done": 0,

@@ -4,10 +4,14 @@
 from __future__ import annotations
 
 import hashlib
+import io
+import os
 import subprocess
+import threading
 from contextlib import suppress
-from typing import cast
+from typing import cast, override
 
+from core.host_jobs import JobCancelled, check_cancel
 from core.host_platform import (
     get_cheat_engine_dir,
     get_proton_dir,
@@ -19,10 +23,24 @@ from core.host_platform import (
 from core.api_mixins.base import ApiBase
 from core.api_mixins.types import (
     URLResponseContext,
+    proton_download_status,
 )
 
 # Lunar.Engine.zip from visibou/lunarengine v.7.2 (uploaded 2020-11-29, 29738666 bytes).
 LUNAR_ENGINE_SHA256 = "c208f52ca1873007df3f7ef71b61f3c2870a58ad0ddadff7944785f6bf36de23"
+
+
+class _CancellableReader(io.BufferedReader):
+    """Stops an extraction at its next read of the archive."""
+
+    def __init__(self, path: str, cancel: threading.Event) -> None:
+        super().__init__(io.FileIO(path))
+        self._cancel: threading.Event = cancel
+
+    @override
+    def read(self, size: int | None = -1, /) -> bytes:
+        check_cancel(self._cancel)
+        return super().read(size)
 
 
 class RuntimesMixin(ApiBase):
@@ -158,22 +176,48 @@ class RuntimesMixin(ApiBase):
         with self._status_lock:
             if self._proton_download_status["running"]:
                 return {"success": False, "error": "GE-Proton is already downloading."}
-            self._proton_download_status: dict[str, object] = {
-                "running": True,
-                "stage": "Fetching release info",
-                "done": 0,
-                "total": 0,
-            }
+            cancel = threading.Event()
+            self._proton_download_cancel: threading.Event = cancel
+            self._proton_download_status: dict[str, object] = proton_download_status(
+                running=True, stage="Fetching release info"
+            )
+        cancelled = False
         try:
-            return self._download_proton_ge()
+            return self._download_proton_ge(cancel)
+        except JobCancelled:
+            cancelled = True
+            return {
+                "success": False,
+                "cancelled": True,
+                "error": "The GE-Proton download was cancelled.",
+            }
         finally:
             with self._status_lock:
-                self._proton_download_status = {
-                    "running": False,
-                    "stage": "",
-                    "done": 0,
-                    "total": 0,
+                self._proton_download_status = proton_download_status(
+                    cancelled=cancelled
+                )
+
+    def cancel_proton_download(self) -> dict[str, object]:
+        """Stop the GE-Proton download while the new build is not in place yet."""
+        if not is_linux():
+            return unsupported_on_host("Proton-GE installation")
+        with self._status_lock:
+            status = self._proton_download_status
+            if not status["running"]:
+                return {
+                    "success": False,
+                    "error": "No GE-Proton download is running.",
+                    "error_code": "not_running",
                 }
+            if not status["cancellable"]:
+                return {
+                    "success": False,
+                    "error": "The new build is already being moved into place; it can no longer be cancelled.",
+                    "error_code": "not_cancellable",
+                }
+            self._proton_download_cancel.set()
+            status["cancelling"] = True
+        return {"success": True}
 
     def get_proton_download_status(self) -> dict[str, object]:
         with self._status_lock:
@@ -185,14 +229,15 @@ class RuntimesMixin(ApiBase):
         with self._status_lock:
             self._proton_download_status.update(stage=stage, done=done, total=total)
 
-    def _download_proton_ge(self) -> dict[str, object]:
+    def _download_proton_ge(self, cancel: threading.Event) -> dict[str, object]:
         import json
-        import os
+        import shutil
         import tarfile
         import tempfile
         import urllib.request
 
         tar_path = ""
+        staging_dir = ""
         try:
             print("Fetching latest GE-Proton release info...")
             api_url = "https://api.github.com/repos/GloriousEggroll/proton-ge-custom/releases/latest"
@@ -252,6 +297,7 @@ class RuntimesMixin(ApiBase):
                     "error": "Release has no .sha512sum file to verify the download.",
                 }
 
+            check_cancel(cancel)
             wlib_share_dir = get_proton_dir()
             os.makedirs(wlib_share_dir, exist_ok=True)
 
@@ -290,7 +336,8 @@ class RuntimesMixin(ApiBase):
                 done = 0
                 stage = f"Downloading {release_name}"
                 self._set_proton_download_stage(stage, 0, total)
-                while chunk := response.read(1024 * 1024):
+                while chunk := response.read(64 * 1024):
+                    check_cancel(cancel)
                     _ = out_file.write(chunk)
                     done += len(chunk)
                     self._set_proton_download_stage(stage, done, total)
@@ -307,18 +354,41 @@ class RuntimesMixin(ApiBase):
 
             print(f"Extracting {tar_path}...")
             self._set_proton_download_stage("Extracting")
-            with tarfile.open(tar_path, "r:gz") as tar:
+            # Unpack beside the builds and move the finished build into place, so
+            # a cancelled or failed run never leaves a partial one to pick.
+            staging_dir = tempfile.mkdtemp(prefix=".download-", dir=wlib_share_dir)
+            with (
+                _CancellableReader(tar_path, cancel) as tar_source,
+                tarfile.open(fileobj=tar_source, mode="r:gz") as tar,
+            ):
                 members = tar.getmembers()
                 # Find the root extracted folder name (usually GE-Proton-X)
                 root_dir = members[0].name.split("/")[0]
-                tar.extractall(path=wlib_share_dir, filter="tar")
+                tar.extractall(path=staging_dir, filter="tar")
 
-            proton_executable = os.path.join(wlib_share_dir, root_dir, "proton")
-            if not os.path.exists(proton_executable):
+            build_dir = os.path.join(wlib_share_dir, root_dir)
+            proton_executable = os.path.join(build_dir, "proton")
+            staged_build = os.path.join(staging_dir, root_dir)
+            if not os.path.exists(os.path.join(staged_build, "proton")):
                 return {
                     "success": False,
                     "error": f"Proton executable not found at {proton_executable}",
                 }
+
+            with self._status_lock:
+                check_cancel(cancel)
+                self._proton_download_status.update(
+                    stage="Installing", done=0, total=0, cancellable=False
+                )
+            replaced = os.path.join(staging_dir, "replaced-build")
+            if os.path.lexists(build_dir):
+                os.rename(build_dir, replaced)
+            try:
+                os.rename(staged_build, build_dir)
+            except OSError:
+                if os.path.lexists(replaced):
+                    os.rename(replaced, build_dir)
+                raise
 
             from core.database import update_setting
 
@@ -326,7 +396,11 @@ class RuntimesMixin(ApiBase):
 
             print(f"Successfully installed GE-Proton to {proton_executable}")
             return {"success": True, "path": proton_executable}
+        except JobCancelled:
+            raise
         except Exception as e:
+            # The user cancelled; the error came from that or no longer matters.
+            check_cancel(cancel)
             return {"success": False, "error": str(e)}
         finally:
             # mkstemp names are unique, so a failed attempt would otherwise
@@ -334,6 +408,8 @@ class RuntimesMixin(ApiBase):
             if tar_path:
                 with suppress(OSError):
                     os.remove(tar_path)
+            if staging_dir:
+                shutil.rmtree(staging_dir, ignore_errors=True)
 
     def _find_cheat_engine_executable(self, install_dir: str) -> str:
         import os

@@ -855,6 +855,12 @@ export interface ProtonDownloadStatus {
   stage: string;
   done: number;
   total: number;
+  /** False once the new build moves into place. */
+  cancellable?: boolean;
+  /** The user asked to stop; the download is still ending. */
+  cancelling?: boolean;
+  /** The last download was cancelled. Stays until the next one starts. */
+  cancelled?: boolean;
 }
 
 export interface InstallProgressStatus {
@@ -865,9 +871,23 @@ export interface InstallProgressStatus {
   error: string;
 }
 
+/** A Winetricks ("deps") or RTP ("rtps") install in a Wine prefix. */
+export interface RuntimeInstallStatus extends InstallProgressStatus {
+  /** The user asked to stop; the installer processes are still ending. */
+  cancelling?: boolean;
+  /** The last run was cancelled. Stays until the next run starts. */
+  cancelled?: boolean;
+  /** An installer ran, so a cancelled run can leave the prefix partly changed. */
+  prefix_changed?: boolean;
+  /** The Wine prefix of this run: a game can have its own. */
+  prefix?: string;
+}
+
+export type RuntimeInstallJob = "deps" | "rtps";
+
 export interface InstallStatusResponse extends ApiBasicResponse {
-  deps: InstallProgressStatus;
-  rtps: InstallProgressStatus;
+  deps: RuntimeInstallStatus;
+  rtps: RuntimeInstallStatus;
   dlls_installed: boolean;
   rtps_installed: boolean;
   /** The Wine prefix that the installers write to. */
@@ -876,6 +896,7 @@ export interface InstallStatusResponse extends ApiBasicResponse {
 
 export interface DownloadProtonResponse extends ApiBasicResponse {
   success: boolean;
+  cancelled?: boolean;
   path?: string;
 }
 
@@ -5579,6 +5600,11 @@ class ApiService {
     return this.invoke<ApiBasicResponse>("install_rpgmaker_rtp", prefix_path, proton_path, game_id);
   }
 
+  /** Stops the install. getInstallStatus() reports `cancelled` once its processes ended. */
+  async cancelRuntimeInstall(job: RuntimeInstallJob): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_runtime_install", job);
+  }
+
   async installRpgmakerLinuxRunner(): Promise<ApiBasicResponse> {
     return this.invoke<ApiBasicResponse>("install_rpgmaker_linux_runner");
   }
@@ -5626,6 +5652,10 @@ class ApiService {
 
   async downloadProtonGe(): Promise<DownloadProtonResponse> {
     return this.invoke<DownloadProtonResponse>("download_proton_ge");
+  }
+
+  async cancelProtonDownload(): Promise<ApiBasicResponse> {
+    return this.invoke<ApiBasicResponse>("cancel_proton_download");
   }
 
   async getUmuStatus(): Promise<UmuStatus> { return this.invoke<UmuStatus>("get_umu_status"); }
